@@ -638,7 +638,7 @@ let test_webhook_confirmed_recovery () =
 let provision_owner_connection accounts ~root ~keeper ~key =
   let path = "/api/v1/keepers/" ^ keeper ^ "/webhook-credentials" in
   let declaration = Filename.concat root ".masc/config/lane-addons/composer.toml" in
-  let source_revision = Fs_compat.load_file declaration |> AC.sha256_hex in
+  let source_revision = Fs_compat.load_file declaration |> Agent_core_sha256.hex in
   let body = Yojson.Safe.to_string (obj ["installation_id",str "composer";"binding_id",str webhook_label;
     "expected_source_revision",str source_revision;"key",str key]) in
   let previous = Server_auth.For_testing.snapshot_server_state () in

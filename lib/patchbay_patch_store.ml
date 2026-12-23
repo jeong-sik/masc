@@ -316,8 +316,7 @@ let check_outside_text ~base_path (doc : Patchbay_toml.patch_doc) =
     | [], _ -> Ok ()
     | first :: _, _ -> Error first
 
-let revision_of_canonical_toml toml =
-  Agent_core_sha256.(to_hex (digest_string toml))
+let revision_of_canonical_toml = Agent_core_sha256.hex
 
 let revision doc = revision_of_canonical_toml (Patchbay_toml.to_toml_string doc)
 

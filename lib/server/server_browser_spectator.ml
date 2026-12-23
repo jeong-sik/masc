@@ -108,7 +108,7 @@ let observe watcher payload =
       let* () = scene_identity watcher.scope fields in
       let stable = `Assoc (List.remove_assoc "elapsed_ms" fields) in
       let revision =
-        Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string stable)))
+        Agent_core_sha256.hex (Yojson.Safe.to_string stable)
       in
       (match watcher.previous with
        | Some previous when String.equal previous revision -> Ok None

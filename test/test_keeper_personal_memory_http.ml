@@ -1229,7 +1229,7 @@ let test_scene_raster_retention () =
   let module Store = Keeper_memory_postcard_store in
   with_fixture @@ fun ~base_path ~router:_ ~fx:_ ~admin:_ ~worker:_ ->
   let moment key =
-    let revision = Agent_core_sha256.(to_hex (digest_string key)) in
+    let revision = Agent_core_sha256.hex key in
     require_ok (fun _ -> "invalid scene scope") (Store.scene_scope ~base_path ~keeper:keeper_name ~revision)
   in
   let publish (store, version_id) bytes =

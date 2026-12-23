@@ -34,7 +34,7 @@ let advance store expected event = match updated (Owner.advance ~store ~expected
   | Owner.Unconfirmed detail -> Alcotest.fail detail
 let stage_orphan store ~scope request =
   let bytes = Yojson.Safe.to_string request in
-  get (Store.save_tool_request_body store ~scope ~request_digest:(Store.digest bytes) bytes)
+  get (Store.save_tool_request_body store ~scope ~request_digest:(Agent_core_sha256.hex bytes) bytes)
 let run store = get (Result.map_error Inventory.error_to_string (Inventory.run ~store))
 let exists path = Sys.file_exists path
 let file_size path = Int64.of_int (Unix.stat path).Unix.st_size
@@ -125,7 +125,7 @@ let test_displaced_unknown_owner_preserves_original_body () = with_runtime_store
   let path = body_path root ~scope ~request in
   let bytes = Fs_compat.load_file path in
   let owner_path = Filename.concat root (Filename.concat Store.tool_request_owners_directory
-    (Filename.concat (Store.digest scope) (Store.digest id ^ ".json"))) in
+    (Filename.concat (Agent_core_sha256.hex scope) (Agent_core_sha256.hex id ^ ".json"))) in
   let aside = Filename.concat base_path "owner-aside.json" in
   Unix.rename owner_path aside;
   List.iter (fun () ->
@@ -190,9 +190,9 @@ let test_referenced_non_json_body_is_protected_but_not_loadable () = with_store 
   let scope = "owner" and request = `String "original" and orphan = `String "unrelated" in
   retain store ~scope ~id:"id" ~request;
   let record_path = Filename.concat root (Filename.concat Store.tool_request_owners_directory
-    (Filename.concat (Store.digest scope) (Store.digest "id" ^ ".json"))) in
+    (Filename.concat (Agent_core_sha256.hex scope) (Agent_core_sha256.hex "id" ^ ".json"))) in
   let bytes = "{not-json" in
-  let digest = Store.digest bytes in
+  let digest = Agent_core_sha256.hex bytes in
   get (Store.save_tool_request_body store ~scope ~request_digest:digest bytes);
   let record = Yojson.Safe.from_file record_path in
   let record = match record with
@@ -228,7 +228,7 @@ let test_unsafe_staging_entry_aborts_but_regular_partial_stage_is_kept () = with
 let test_digest_mismatch_aborts_before_removal () = with_store (fun root store ->
   let orphan = `String "unrelated" and original = "original bytes" in
   stage_orphan store ~scope:"valid" orphan;
-  let digest = Store.digest original in
+  let digest = Agent_core_sha256.hex original in
   get (Store.save_tool_request_body store ~scope:"invalid" ~request_digest:digest original);
   let path = Filename.concat root (Store.tool_request_body_path ~scope:"invalid" ~request_digest:digest) in
   get (Fs_compat.save_file_atomic_strict path "changed bytes");
@@ -239,7 +239,7 @@ let test_digest_mismatch_aborts_before_removal () = with_store (fun root store -
 
 let test_unreferenced_non_json_body_is_preserved () = with_store (fun root store ->
   let bytes = "{incomplete" and scope = "scope" in
-  let digest = Store.digest bytes in
+  let digest = Agent_core_sha256.hex bytes in
   get (Store.save_tool_request_body store ~scope ~request_digest:digest bytes);
   let report = run store in
   Alcotest.(check int) "store reports an unreferenced non-JSON body" 1 report.unprotected_files;
@@ -248,7 +248,7 @@ let test_unreferenced_non_json_body_is_preserved () = with_store (fun root store
 
 let test_sparse_body_mismatch_preserves_other_candidates () = with_store (fun root store ->
   let original = "original" and orphan = `String "unrelated" in
-  let digest = Store.digest original in
+  let digest = Agent_core_sha256.hex original in
   stage_orphan store ~scope:"valid" orphan;
   get (Store.save_tool_request_body store ~scope:"sparse" ~request_digest:digest original);
   let path = Filename.concat root (Store.tool_request_body_path ~scope:"sparse" ~request_digest:digest) in
@@ -266,7 +266,7 @@ let test_sparse_malformed_record_preserves_other_candidates () = with_store (fun
   retain store ~scope:"owner" ~id:"id" ~request:(`String "original");
   stage_orphan store ~scope:"valid" orphan;
   let path = Filename.concat root (Filename.concat Store.tool_request_owners_directory
-    (Filename.concat (Store.digest "owner") (Store.digest "id" ^ ".json"))) in
+    (Filename.concat (Agent_core_sha256.hex "owner") (Agent_core_sha256.hex "id" ^ ".json"))) in
   let fd = Unix.openfile path [Unix.O_WRONLY;Unix.O_TRUNC] 0 in
   Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
     ignore (Unix.LargeFile.lseek fd 8388607L Unix.SEEK_SET);
@@ -286,7 +286,7 @@ let test_inventory_errors_do_not_disclose_input () =
     | Ok _ -> Alcotest.fail "malformed input was accepted" in
   with_store (fun root store ->
     let bytes = "original" in
-    let digest = Store.digest bytes in
+    let digest = Agent_core_sha256.hex bytes in
     get (Store.save_tool_request_body store ~scope:"bad" ~request_digest:digest bytes);
     let path = Filename.concat root (Store.tool_request_body_path ~scope:"bad" ~request_digest:digest) in
     get (Fs_compat.save_file_atomic_strict path ("!" ^ sentinel));
@@ -294,7 +294,7 @@ let test_inventory_errors_do_not_disclose_input () =
   with_store (fun root store ->
     retain store ~scope:"owner" ~id:"id" ~request:(`String "original");
     let path = Filename.concat root (Filename.concat Store.tool_request_owners_directory
-      (Filename.concat (Store.digest "owner") (Store.digest "id" ^ ".json"))) in
+      (Filename.concat (Agent_core_sha256.hex "owner") (Agent_core_sha256.hex "id" ^ ".json"))) in
     get (Fs_compat.save_file_atomic_strict path ("!" ^ sentinel));
     refuses_without_leak store)
 

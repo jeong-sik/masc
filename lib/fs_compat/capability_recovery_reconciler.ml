@@ -6,12 +6,10 @@ include Capability_recovery_reconciler_model
 include Capability_recovery_reconciler_observation
 include Capability_recovery_reconciler_text
 
-let sha256 raw = Agent_core_sha256.(digest_string raw |> to_hex)
-
 let digest_json json =
   let canonical = json |> Yojson.Safe.sort |> Yojson.Safe.to_string in
   { canonical_json_byte_count = String.length canonical
-  ; canonical_json_sha256 = sha256 canonical
+  ; canonical_json_sha256 = Agent_core_sha256.hex canonical
   }
 ;;
 

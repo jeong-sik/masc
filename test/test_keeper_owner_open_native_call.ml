@@ -71,7 +71,7 @@ let checkpoint =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "open-native-trace" |> Result.get_ok)
       ~turn_count:1
-      ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "open native call seed")
+      ~sha256:(Agent_core_sha256.hex "open native call seed")
   with
   | Ok reference -> reference
   | Error _ -> fail "checkpoint fixture"

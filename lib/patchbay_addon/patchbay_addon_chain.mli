@@ -16,9 +16,6 @@
 (** Schema version stamped onto persisted Add-on chain receipt JSON files. *)
 val schema_version : int
 
-(** Lowercase 64-character hex SHA-256 digest of arbitrary bytes. *)
-val sha256_hex : string -> string
-
 (** {1 Pointer-only payload references (RFC §2.3)} *)
 
 (** The pointer is {!Patchbay_first_class.payload_ref}: the same value the

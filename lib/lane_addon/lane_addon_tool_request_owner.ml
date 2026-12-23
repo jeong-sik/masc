@@ -40,7 +40,7 @@ let validate_identity fields =
   match List.find_opt (fun (_, value) -> String.trim value = "") fields with
   | None -> Ok ()
   | Some (field, _) -> Error (Invalid_identity field)
-let digest request = Lane_addon_store.digest (Yojson.Safe.to_string request)
+let digest request = Agent_core_sha256.hex (Yojson.Safe.to_string request)
 let request_digest request = Result.map digest (Lane_addon_action.canonical request)
 (* The record names its request by digest; the body is stored once beside it,
    so progress rewrites only this record. The summary is the consumer's own
@@ -115,7 +115,7 @@ let remember_verified_canonical digest =
       Hashtbl.replace verified_canonical_digests digest ()))
 
 let check_body_digest ~request_digest bytes =
-  if String.equal (Lane_addon_store.digest bytes) request_digest then Ok ()
+  if String.equal (Agent_core_sha256.hex bytes) request_digest then Ok ()
   else Error "original request body does not match its record's digest"
 let check_body ~request_digest bytes =
   let* () = check_body_digest ~request_digest bytes in
@@ -183,7 +183,7 @@ let discover ~store ~scope =
             | Some (`String value) when String.trim value <> "" -> Ok value
             | _ -> Error "missing original request ID")
         | _ -> Error "invalid original request record") |> unavailable in
-      let* () = if String.equal name (Lane_addon_store.digest request_id ^ ".json") then Ok ()
+      let* () = if String.equal name (Agent_core_sha256.hex request_id ^ ".json") then Ok ()
         else Error (Store_unavailable "original request filename does not match its ID") in
       let* record = decode_record ~scope ~request_id json |> unavailable in
       decode_all (record :: records) rest in
@@ -198,9 +198,9 @@ let decode_published ~directory_name ~file_name json =
   let* scope = field "scope" in
   let* request_id = field "request_id" in
   let* record = decode ~scope ~request_id json in
-  if not (String.equal directory_name (Lane_addon_store.digest scope))
+  if not (String.equal directory_name (Agent_core_sha256.hex scope))
   then Error "original request directory does not match its scope"
-  else if not (String.equal file_name (Lane_addon_store.digest request_id ^ ".json"))
+  else if not (String.equal file_name (Agent_core_sha256.hex request_id ^ ".json"))
   then Error "original request filename does not match its ID"
   else Ok record
 
@@ -227,7 +227,7 @@ let observe ~store ~scope =
         | `String claimed when String.trim claimed <> "" && String.equal name "scope" ->
           not (String.equal claimed scope)
         | `String claimed when String.trim claimed <> "" && String.equal name "request_id" ->
-          not (String.equal file_name (Lane_addon_store.digest claimed ^ ".json"))
+          not (String.equal file_name (Agent_core_sha256.hex claimed ^ ".json"))
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> false)
         fields
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false in
@@ -331,7 +331,7 @@ let restore ~scope ~job rows =
             | Some (`String value) when String.trim value <> "" -> Ok value
             | _ -> Error "missing original request ID")
         | _ -> Error "invalid original request record") in
-      let* () = if String.equal name (Lane_addon_store.digest request_id ^ ".json") then Ok ()
+      let* () = if String.equal name (Agent_core_sha256.hex request_id ^ ".json") then Ok ()
         else Error "original request filename does not match its ID" in
       let* record = decode_record ~scope ~request_id json in
       let* bytes = Option.to_result body
@@ -385,7 +385,7 @@ let prepare_successor ~store ~scope ~request_id ~request =
   let* request = Lane_addon_action.canonical request
     |> Result.map_error (fun detail -> Invalid_request detail) in
   let bytes = Yojson.Safe.to_string request in
-  let request_digest = Lane_addon_store.digest bytes in
+  let request_digest = Agent_core_sha256.hex bytes in
   let* () = Lane_addon_store.save_tool_request_body store ~scope ~request_digest bytes |> unavailable in
   Ok {Lane_addon_request_progress.request_id;request_digest}
 let load_successor_request ~store ~scope (successor : Lane_addon_request_progress.successor) =
@@ -396,8 +396,8 @@ let load_successor_request ~store ~scope (successor : Lane_addon_request_progres
 let with_record_write_lock ~store ~scope ~request_id f =
   let key =
     Filename.concat (Lane_addon_store.root store)
-      ("tool-request-owner-cas/" ^ Lane_addon_store.digest scope
-       ^ "/" ^ Lane_addon_store.digest request_id)
+      ("tool-request-owner-cas/" ^ Agent_core_sha256.hex scope
+       ^ "/" ^ Agent_core_sha256.hex request_id)
   in
   File_lock_eio.with_mutex key f
 
@@ -410,7 +410,7 @@ let retain ~store ~scope ~request_id ~installation_id ~package_id ~tool ~summary
     |> Result.map_error (fun detail -> Invalid_request detail) in
   let bytes = Yojson.Safe.to_string request in
   let expected = {scope; request_id; installation_id; package_id; tool;
-    request_digest = Lane_addon_store.digest bytes; summary; request; progress=Lane_addon_request_progress.captured} in
+    request_digest = Agent_core_sha256.hex bytes; summary; request; progress=Lane_addon_request_progress.captured} in
   with_record_write_lock ~store ~scope ~request_id (fun () ->
     let* previous = load ~store ~scope ~request_id in
     match previous with

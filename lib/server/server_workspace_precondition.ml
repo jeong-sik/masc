@@ -90,7 +90,7 @@ let workspace_matches ~expected (served : Precondition.workspace) =
   String.equal expected served.base_path
   || String.equal
        (String.lowercase_ascii expected)
-       (Auth.sha256_hash served.base_path)
+       (Agent_core_sha256.hex served.base_path)
 ;;
 
 let invalid_guard_refusal message =
@@ -183,7 +183,7 @@ let check_v2_guard ~instance_id ~served ~ready ~path (request : Httpun.Request.t
                then
                  mismatch_refusal
                    ~reason:"workspace_mismatch"
-                   ~observed_workspace_sha256:(Auth.sha256_hash current.base_path)
+                   ~observed_workspace_sha256:(Agent_core_sha256.hex current.base_path)
                    "served workspace does not match X-Masc-Expected-Workspace"
                else if ready
                then Guard_pass

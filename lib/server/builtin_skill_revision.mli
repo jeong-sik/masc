@@ -11,9 +11,6 @@ type entry = { kind : entry_kind; path : string; mode : int; digest : string }
 val release_mode : entry_kind -> int
 (** The mode every published directory and file has. *)
 
-val file_digest : string -> string
-(** Hex SHA-256 of a file's bytes. *)
-
 val revision : entry list -> string
 
 val bundled_entries : (string * string) list -> entry list

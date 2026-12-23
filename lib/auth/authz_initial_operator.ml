@@ -11,7 +11,6 @@ module Invite = Authz_invite_event
 module Session = Authz_session_event
 
 open Result.Syntax
-let hash s = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string s)
 let id result = Result.map_error Authz_id.error_to_string result
 
 type t =
@@ -45,7 +44,7 @@ let encode p =
 ;;
 
 let workspace_id p =
-  id (Types.Workspace_id.of_string (hash ("masc-initial-operator-v1\n" ^ encode p)))
+  id (Types.Workspace_id.of_string (Agent_core_sha256.hex ("masc-initial-operator-v1\n" ^ encode p)))
 ;;
 
 let decode raw =
@@ -116,7 +115,7 @@ let create ~expires ~keepers =
       ; session_id
       ; invite_digest
       ; session_digest = Session.Secret_digest.of_secret secret
-      ; key_digest = hash key
+      ; key_digest = Agent_core_sha256.hex key
       ; keepers = List.sort_uniq Types.Engine_name.compare keepers
       }
     in
@@ -206,11 +205,11 @@ let renewal p ~expires =
   let binding = encode p ^ "\n" ^ string_of_int expires in
   let* invite_id =
     id
-      (Types.Invite_id.of_string (hash ("masc-initial-operator-renew-id-v1\n" ^ binding)))
+      (Types.Invite_id.of_string (Agent_core_sha256.hex ("masc-initial-operator-renew-id-v1\n" ^ binding)))
   in
   match
     Invite.Token_digest.of_hex
-      (hash ("masc-initial-operator-unpresentable-v1\n" ^ binding))
+      (Agent_core_sha256.hex ("masc-initial-operator-unpresentable-v1\n" ^ binding))
   with
   | None -> Error "could not form the initial operator enrollment digest"
   | Some token_digest ->
@@ -263,7 +262,7 @@ let finish ~base_path ~external_store ~now_ms ~invite_lifetime_ms p =
     in
     let* () =
       if
-        Eqaf.equal p.key_digest (hash key)
+        Eqaf.equal p.key_digest (Agent_core_sha256.hex key)
         && Types.Session_id.equal p.session_id (Cookie.session_id cookie)
         && Session.Secret_digest.equal p.session_digest (Cookie.secret_digest cookie)
       then Ok ()

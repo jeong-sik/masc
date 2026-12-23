@@ -68,8 +68,6 @@ let client_label = function
   | Acp -> "ACP"
 ;;
 
-let sha256_hex text = Agent_core_sha256.(to_hex (digest_string text))
-
 let must ~what rule = Error (Printf.sprintf "the Keeper %s must %s" what rule)
 
 (* Whether [path] is [dir] or lies below it. Folders are compared by device
@@ -138,7 +136,7 @@ let private_folder ~config_dir ~base_path ~keeper_name ~what ~folder =
            root)
     else (
       let segments =
-        [ official_clients_dirname; sha256_hex canonical_base; folder; sha256_hex keeper_name ]
+        [ official_clients_dirname; Agent_core_sha256.hex canonical_base; folder; Agent_core_sha256.hex keeper_name ]
       in
       let rec ensure_no_symlink_in_prefix current = function
         | [] -> Ok ()
@@ -201,7 +199,7 @@ let muse_empty_workspace ~temp_dir ~base_path ~keeper_name =
   catching_file_errors (fun () ->
     let name =
       String.concat "-"
-        [ "masc-muse-workspace"; sha256_hex (Unix.realpath base_path); sha256_hex keeper_name ]
+        [ "masc-muse-workspace"; Agent_core_sha256.hex (Unix.realpath base_path); Agent_core_sha256.hex keeper_name ]
     in
     let dir = Filename.concat (Unix.realpath temp_dir) name in
     (match Unix.mkdir dir 0o700 with
@@ -227,5 +225,5 @@ let base_folder ~config_dir ~canonical_base =
              (List.fold_left
                 Filename.concat
                 root
-                [ official_clients_dirname; sha256_hex canonical_base ])))
+                [ official_clients_dirname; Agent_core_sha256.hex canonical_base ])))
 ;;

@@ -29,7 +29,7 @@ let directory () =
     let parent = Filename.dirname record in
     if Filename.is_relative parent then None else Some (Filename.concat parent "credentials")
 let moved_key_path ~base_path ~provider_id =
-  let digest = Agent_core_sha256.(to_hex (digest_string (base_path ^ "\000" ^ provider_id))) in
+  let digest = Agent_core_sha256.hex (base_path ^ "\000" ^ provider_id) in
   Option.map (fun directory -> Filename.concat directory ("moved-" ^ digest)) (directory ())
 let save_at ~name ~secret () =
   let secret = String.trim secret in

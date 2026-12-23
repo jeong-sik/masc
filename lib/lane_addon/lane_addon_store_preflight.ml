@@ -701,7 +701,7 @@ let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_record
              names it. Both files are still read each time. *)
           let read_before=Hashtbl.create 16 in
           let read_name ~scope ~name =
-            let group=Lane_addon_store.digest scope in
+            let group=Agent_core_sha256.hex scope in
             let path=Filename.concat root (Filename.concat Lane_addon_store.tool_request_owners_directory
               (Filename.concat group name)) in
             let* bytes=read_text path in
@@ -726,13 +726,13 @@ let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_record
               Result.map_error (fun detail -> path ^ ": " ^ detail) result
           in
           let read ~scope ~request_id =
-            let* record=read_name ~scope ~name:(Lane_addon_store.digest request_id ^ ".json") in
+            let* record=read_name ~scope ~name:(Agent_core_sha256.hex request_id ^ ".json") in
             match record with
             | Some record when record.request_id<>request_id -> Error "original parent belongs to another request"
             | None | Some _ -> Ok record in
           let read_scope ~scope =
             let directory=Filename.concat root (Filename.concat Lane_addon_store.tool_request_owners_directory
-              (Lane_addon_store.digest scope)) in
+              (Agent_core_sha256.hex scope)) in
             let* names=entries directory in
             List.fold_right (fun name rest ->
               let* rest=rest in
@@ -742,7 +742,7 @@ let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_record
               | Record -> let* record=read_name ~scope ~name in
                 Ok (Option.fold ~none:rest ~some:(fun record -> record::rest) record)) names (Ok []) in
           let read_records ~scope =
-            let group=Lane_addon_store.digest scope in
+            let group=Agent_core_sha256.hex scope in
             let directory=Filename.concat root (Filename.concat Lane_addon_store.tool_request_owners_directory group) in
             let* names=entries directory in
             List.fold_right (fun name rest ->

@@ -494,7 +494,7 @@ let test_lane_addon_native_claims () = with_lane_store (fun base root ->
     List.iter (fun name -> write (Filename.concat directory name) "") ["gate"; "lease"; "owner.json"];
     put (Filename.concat directory "intent.json")
       (`Assoc ["instance_id", `String instance; "state", `String "admitted"]);
-    let history = Filename.concat directory ("instance-" ^ Lane_addon_store.digest instance ^ ".json") in
+    let history = Filename.concat directory ("instance-" ^ Agent_core_sha256.hex instance ^ ".json") in
     put history
       (`Assoc (["instance_id", `String instance; "state", `String "reserved"; "cleanup_context", context]
                @ match version with Some v -> ["version", `Int v] | None -> []));
@@ -509,24 +509,24 @@ let test_lane_addon_native_claims () = with_lane_store (fun base root ->
   let current = "01a162a0-f0f5-7000-a6c5-012f6785ec2f" in
   let old = "01a162a0-f0f5-7000-a6c5-012f6785ec30" in
   let earlier = "01a162a0-f0f5-7000-a6c5-012f6785ec31" in
-  let current_slot = slot (Lane_addon_store.digest "browser-work") in
+  let current_slot = slot (Agent_core_sha256.hex "browser-work") in
   ignore (reserve current_slot ~instance:current ~context:(descriptor current) ~version:(Some 2));
   (* The socket acquisition record cleanup reads beside the history. *)
-  put (Filename.concat current_slot ("browser-" ^ Lane_addon_store.digest current ^ ".json"))
+  put (Filename.concat current_slot ("browser-" ^ Agent_core_sha256.hex current ^ ".json"))
     (`Assoc ["state", `String "acquired"; "incarnation", `String current
             ; "directory", directory_of (descriptor current); "device", `Int 1; "inode", `Int 2]);
   (* The Chrome child slot of an instance the installation no longer holds is
      never read again, even in a shape this build does not read. *)
-  ignore (reserve (slot ("browser-" ^ Lane_addon_store.digest earlier)) ~instance:earlier
+  ignore (reserve (slot ("browser-" ^ Agent_core_sha256.hex earlier)) ~instance:earlier
             ~context:(`Assoc ["kind", `String "browser_addon_chrome"]) ~version:None);
   (* The #45106 record: written before #44364 with only kind and directory. *)
-  let old_slot = slot (Lane_addon_store.digest "browser-old") in
+  let old_slot = slot (Agent_core_sha256.hex "browser-old") in
   let old_history = reserve old_slot ~instance:old
       ~context:(`Assoc ["kind", `String "browser_socket"; "directory", directory_of (descriptor old)])
       ~version:(Some 2) in
   let old_binding = Filename.concat root (Lane_addon_store.binding_path old) in
   put old_binding (binding ~id:old Current);
-  let unversioned = slot (Lane_addon_store.digest "mcp-tools") in
+  let unversioned = slot (Agent_core_sha256.hex "mcp-tools") in
   ignore (reserve unversioned ~instance:"tools" ~context:`Null ~version:None);
   let tools_binding = Filename.concat root (Lane_addon_store.binding_path "tools") in
   put tools_binding (binding ~id:"tools" Current);
@@ -555,7 +555,7 @@ let receipt ~instance_id ~request_id ~executor =
 let grouped root directory ~group ~id =
   Filename.concat root
     (Filename.concat directory
-       (Filename.concat (Lane_addon_store.digest group) (Lane_addon_store.digest id ^ ".json")))
+       (Filename.concat (Agent_core_sha256.hex group) (Agent_core_sha256.hex id ^ ".json")))
 
 let test_lane_addon_actions () = with_lane_store (fun base root ->
   let path id = grouped root Lane_addon_store.actions_directory ~group:"instance" ~id in
@@ -590,7 +590,7 @@ let exact_record ~declaration_id ~request_id ~messages =
   let digest =
     match Lane_addon_exact.request_of_json request with
     | Ok request -> Lane_addon_exact.digest request
-    | Error _ -> Lane_addon_store.digest (Yojson.Safe.to_string request) in
+    | Error _ -> Agent_core_sha256.hex (Yojson.Safe.to_string request) in
   `Assoc ["declaration_id", `String declaration_id; "request_id", `String request_id
          ; "digest", `String digest; "request", request; "attempts", `List []; "final", `Null]
 
@@ -652,14 +652,14 @@ let tool_request_owner ~scope ~request_id ~schema ~request_digest =
 
 let test_lane_addon_tool_request_owners () = with_lane_store (fun base root ->
   let path id = grouped root Lane_addon_store.tool_request_owners_directory ~group:"scope" ~id in
-  let request_digest = Lane_addon_store.digest owner_request_bytes in
+  let request_digest = Agent_core_sha256.hex owner_request_bytes in
   let body = Filename.concat root (Lane_addon_store.tool_request_body_path ~scope:"scope" ~request_digest) in
   Fs_compat.mkdir_p (Filename.dirname body);
   write body owner_request_bytes;
   let owner = tool_request_owner ~scope:"scope" ~schema:"lane.addon.tool-request-owner.v4" in
   put (path "current") (owner ~request_id:"current" ~request_digest);
   put (path "without-body")
-    (owner ~request_id:"without-body" ~request_digest:(Lane_addon_store.digest "a body never published"));
+    (owner ~request_id:"without-body" ~request_digest:(Agent_core_sha256.hex "a body never published"));
   (* Records of an earlier schema, which carry the request, are refused. *)
   let carrying_request ~request_id ~schema =
     match tool_request_owner ~scope:"scope" ~request_id ~schema ~request_digest with
@@ -697,7 +697,7 @@ let test_a_record_settled_while_it_is_checked_is_absent () = with_lane_store (fu
   let path id = grouped root Lane_addon_store.tool_request_owners_directory ~group:"scope" ~id in
   let body_of request =
     let bytes = Yojson.Safe.to_string request in
-    let request_digest = Lane_addon_store.digest bytes in
+    let request_digest = Agent_core_sha256.hex bytes in
     let body = Filename.concat root (Lane_addon_store.tool_request_body_path ~scope:"scope" ~request_digest) in
     Fs_compat.mkdir_p (Filename.dirname body);
     write body bytes;
@@ -720,7 +720,7 @@ let test_a_record_settled_while_it_is_checked_is_absent () = with_lane_store (fu
 let test_body_reuse_observes_current_bytes () =
   let module Reader=Lane_addon_tool_request_owner.Published_reader in
   let scope="scope" in
-  let request_digest=Lane_addon_store.digest owner_request_bytes in
+  let request_digest=Agent_core_sha256.hex owner_request_bytes in
   let current=ref (Ok (Some owner_request_bytes)) and reads=ref 0 in
   let reader=Reader.create ~read_body:(fun ~scope:read_scope ~request_digest:read_digest ->
     incr reads;
@@ -746,7 +746,7 @@ let test_body_reuse_observes_current_bytes () =
 let test_body_changed_between_records_is_refused () =
   List.iter (fun remove -> with_lane_store (fun base root ->
     let scope="scope" in
-    let request_digest=Lane_addon_store.digest owner_request_bytes in
+    let request_digest=Agent_core_sha256.hex owner_request_bytes in
     let body=Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest) in
     Fs_compat.mkdir_p (Filename.dirname body);
     write body owner_request_bytes;
@@ -773,7 +773,7 @@ let test_body_changed_between_records_is_refused () =
 let test_a_record_read_again_from_the_same_bytes_is_the_same_record () = with_lane_store (fun base root ->
   let scope="scope" in
   let path id = grouped root Lane_addon_store.tool_request_owners_directory ~group:scope ~id in
-  let request_digest=Lane_addon_store.digest owner_request_bytes in
+  let request_digest=Agent_core_sha256.hex owner_request_bytes in
   let body=Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest) in
   Fs_compat.mkdir_p (Filename.dirname body);
   write body owner_request_bytes;

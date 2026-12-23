@@ -275,7 +275,7 @@ let responses_index_of_item_id state id =
    copying prompt text, reasoning text or ciphertext into the diagnostic. *)
 let responses_wire_item_digest ~output_index item =
   let json = Yojson.Safe.to_string item in
-  let digest = Agent_core_sha256.(to_hex (digest_string json)) in
+  let digest = Agent_core_sha256.hex json in
   let id = match responses_member_string_opt "id" item with
     | Some value when String.length value <= 12 -> value
     | Some value -> String.sub value 0 12 ^ "~"

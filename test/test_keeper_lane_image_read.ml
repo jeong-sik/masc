@@ -107,7 +107,7 @@ let under store parts = List.fold_left Filename.concat (Store.root store) parts
 let binding_file store ~instance_id = under store [ Store.binding_path instance_id ]
 
 let observation_file store ~instance_id seq =
-  under store [ "observations"; Store.digest instance_id; Printf.sprintf "%020d.json" seq ]
+  under store [ "observations"; Agent_core_sha256.hex instance_id; Printf.sprintf "%020d.json" seq ]
 ;;
 
 let overwrite path bytes =

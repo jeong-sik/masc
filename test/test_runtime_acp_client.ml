@@ -970,7 +970,7 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
       | Ok cwd -> cwd
       | Error err -> fail (Agent_core.Error.to_string err)
     in
-    let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
+    let sha256 text = Agent_core_sha256.hex text in
     let canonical_base = Unix.realpath base_path in
     let private_folder =
       List.fold_left Filename.concat config_dir

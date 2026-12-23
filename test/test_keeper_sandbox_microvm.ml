@@ -4283,7 +4283,7 @@ let test_preboot_refusals_retain_durable_identity_and_recheck_shim () =
        refuses the boot. A subsequent Boot must invalidate that verification. *)
     Out_channel.with_open_bin (Filename.concat shim_dir M.shim_sidecar_name)
       (fun channel -> output_string channel
-        (Agent_core_sha256.(to_hex (digest_string shim_contents)) ^ "  masc-exec-shim\n"));
+        (Agent_core_sha256.hex shim_contents ^ "  masc-exec-shim\n"));
     (* Whole seconds round-trip through utimes on both Linux and macOS. *)
     let timestamp = floor (Unix.stat shim).Unix.st_mtime in
     Unix.utimes shim timestamp timestamp;
@@ -4440,7 +4440,7 @@ let test_a_shim_of_another_source_refuses_the_replacement () =
     Unix.chmod shim 0o755;
     Out_channel.with_open_bin (Filename.concat shim_dir M.shim_sidecar_name) (fun out ->
       output_string out
-        (Agent_core_sha256.(to_hex (digest_string contents)) ^ "  masc-exec-shim-linux-arm64\n")) in
+        (Agent_core_sha256.hex contents ^ "  masc-exec-shim-linux-arm64\n")) in
   (* A release shim of another source: verified by its sidecar. *)
   install other_source_shim_fixture;
   let cli = Filename.concat bin "container" in
@@ -4553,7 +4553,7 @@ let test_a_shim_of_another_source_removes_no_process_bound_guest () =
       Unix.chmod shim 0o755;
       Out_channel.with_open_bin (Filename.concat shim_dir M.shim_sidecar_name) (fun out ->
         output_string out
-          (Agent_core_sha256.(to_hex (digest_string contents)) ^ "  masc-exec-shim-linux-arm64\n")) in
+          (Agent_core_sha256.hex contents ^ "  masc-exec-shim-linux-arm64\n")) in
     install other_source_shim_fixture;
     (* nerdctl inspect --mode dockercompat --format {{json .State.Running}} NAME
        answers a literal; msb inspect NAME --format json answers a status. *)
@@ -4720,7 +4720,7 @@ let test_the_shim_sidecar_decides_the_boot () =
   let write path content = ignore (Fs_compat.save_file_atomic path content) in
   let shim = "#!/bin/sh\necho shim\n# " ^ this_source_declaration ^ "\n" in
   write binary shim;
-  let digest = Agent_core_sha256.(to_hex (digest_string shim)) in
+  let digest = Agent_core_sha256.hex shim in
   (match M.inspect_shim ~dir with
    | Ok { M.provenance = M.Shim_unverified; source = Source_identity.Declared declared } ->
      Alcotest.(check string) "the declared source" (Source_identity.to_string this_source)
@@ -6338,7 +6338,7 @@ let test_policy_network_rollback_on_inspect_failure () =
   Unix.chmod shim 0o755;
   Out_channel.with_open_bin (Filename.concat shim_dir M.shim_sidecar_name)
     (fun channel -> output_string channel
-      (Agent_core_sha256.(to_hex (digest_string current_shim_fixture)) ^ "  masc-exec-shim\n"));
+      (Agent_core_sha256.hex current_shim_fixture ^ "  masc-exec-shim\n"));
   Out_channel.with_open_bin cli (fun channel ->
     Printf.fprintf channel {|#!/bin/sh
 log=%s

@@ -20,8 +20,8 @@ let with_store f = with_parent (fun parent ->
 let retain ?(scope=scope) store id = owned (Owner.retain ~store ~scope ~request_id:id
   ~installation_id:"original-installation" ~package_id:"curator" ~tool:"classify" ~summary:`Null ~request)
 let load store id = Owner.load ~store ~scope ~request_id:id
-let directory root = Filename.concat root (Filename.concat "tool-request-owners" (Store.digest scope))
-let path root id = Filename.concat (directory root) (Store.digest id ^ ".json")
+let directory root = Filename.concat root (Filename.concat "tool-request-owners" (Agent_core_sha256.hex scope))
+let path root id = Filename.concat (directory root) (Agent_core_sha256.hex id ^ ".json")
 let save path bytes = get (Fs_compat.save_file_atomic_strict path bytes)
 let fail_inventory value = match value with Error _ -> () | Ok _ -> Alcotest.fail "failed inventory became complete"
 let fail_load value = match value with Error _ -> () | Ok _ -> Alcotest.fail "unsafe original became valid or absent"
@@ -35,7 +35,7 @@ let test_restart_discovers_original_input_progress_and_scope () = with_store (fu
     | Owner.Stored value -> value
     | Owner.Already_stored _ | Owner.Unconfirmed _ -> Alcotest.fail "dispatch intent not stored" in
   let records = owned (Owner.discover ~store:(Store.create ~root) ~scope) in
-  let expected = ["a";"b"] |> List.sort (fun a b -> String.compare (Store.digest a) (Store.digest b)) in
+  let expected = ["a";"b"] |> List.sort (fun a b -> String.compare (Agent_core_sha256.hex a) (Agent_core_sha256.hex b)) in
   Alcotest.(check (list string)) "only original scope in stable filename order" expected
     (List.map Owner.Record.request_id records);
   let restored = List.find (fun record -> Owner.Record.request_id record="a") records in
@@ -57,7 +57,7 @@ let request_digest_of = function
   | _ -> Error "invalid original request record"
 let body_path store digest =
   Filename.concat (Store.root store)
-    (Filename.concat "tool-request-bodies" (Filename.concat (Store.digest scope) (digest ^ ".json")))
+    (Filename.concat "tool-request-bodies" (Filename.concat (Agent_core_sha256.hex scope) (digest ^ ".json")))
 let scope_rows ?(scope=scope) ?digest_of store () =
   Store.tool_request_scope_with_bodies store ~scope
     ~request_digest_of:(Option.value digest_of ~default:request_digest_of)
@@ -71,14 +71,14 @@ let test_a_scope_is_read_in_one_read_with_its_bodies () = with_store (fun root s
     Owner.Record.request_digest
       (List.find (fun (record : Owner.Record.t) -> Owner.Record.request_id record = id) records)
   in
-  let sorted = ["a";"b"] |> List.sort (fun a b -> String.compare (Store.digest a) (Store.digest b)) in
-  let body_of id rows = match List.find (fun (name, _, _) -> name = Store.digest id ^ ".json") rows with
+  let sorted = ["a";"b"] |> List.sort (fun a b -> String.compare (Agent_core_sha256.hex a) (Agent_core_sha256.hex b)) in
+  let body_of id rows = match List.find (fun (name, _, _) -> name = Agent_core_sha256.hex id ^ ".json") rows with
     | _, _, body -> body in
   (match get (scope_rows store ()) with
    | None -> Alcotest.fail "a scope with two records read as absent"
    | Some rows ->
      Alcotest.(check (list string)) "both records, in filename order"
-       (List.map (fun id -> Store.digest id ^ ".json") sorted)
+       (List.map (fun id -> Agent_core_sha256.hex id ^ ".json") sorted)
        (List.map (fun (name, _, _) -> name) rows);
      let body_as_json id rows = match body_of id rows with
        | Some body -> Yojson.Safe.from_string body
@@ -150,7 +150,7 @@ let test_a_chain_is_read_to_its_first_missing_number () = with_store (fun root s
    | Ok _ | Error _ -> Alcotest.fail "a blank scope must be refused");
   (* Records of other keys are not read: neither a broken one nor an entry the
      namespace does not know stops this chain. *)
-  let record name number = Filename.concat (directory root) (Store.digest (link name number) ^ ".json") in
+  let record name number = Filename.concat (directory root) (Agent_core_sha256.hex (link name number) ^ ".json") in
   save (record "b" 0) "{";
   save (Filename.concat (directory root) "unknown-entry") "not a record";
   Alcotest.(check (list string)) "another chain's broken record changes nothing"
@@ -410,7 +410,7 @@ let test_fresh_ancestor_and_file_permissions_are_checked_after_io () =
     fail_inventory (inventory store ~sync_file:(fun fd -> Unix.fsync fd;Unix.chmod (path root "original") 0o666)));
   with_store (fun root store -> retain store "original";
     let relative = get (Fs_compat.owned_relative_path
-      [Filename.basename root; "tool-request-owners"; Store.digest scope; Store.digest "original" ^ ".json"]) in
+      [Filename.basename root; "tool-request-owners"; Agent_core_sha256.hex scope; Agent_core_sha256.hex "original" ^ ".json"]) in
     let result = Fs_compat.with_owned_inventory_root (Filename.dirname root) (fun held ->
       Fs_compat.with_owned_inventory_regular_file ~owner_uid:(Unix.geteuid () + 1) held
         relative (fun ~file:_ ~parent:_ ~stat:_ -> ())) in
@@ -481,7 +481,7 @@ let test_held_root_through_a_symlink_reads_entries_by_relative_path () =
     let alias = Filename.concat parent "alias" in
     Unix.symlink parent alias;
     let relative = get (Fs_compat.owned_relative_path
-      [Filename.basename root; "tool-request-owners"; Store.digest scope; Store.digest "original" ^ ".json"]) in
+      [Filename.basename root; "tool-request-owners"; Agent_core_sha256.hex scope; Agent_core_sha256.hex "original" ^ ".json"]) in
     let read = Fs_compat.with_owned_inventory_root alias (fun held ->
       Fs_compat.with_owned_inventory_regular_file ~owner_uid:(Unix.geteuid ()) held relative
         (fun ~file:_ ~parent:_ ~stat -> stat.Unix.st_size)) in
@@ -629,8 +629,8 @@ let test_body_inventory_is_read_only_and_prune_removes_empty_scope_dirs () =
       (get (Store.prune_empty_tool_request_body_scopes store));
     retain_own store "live";
     let bodies_root = Filename.concat root "tool-request-bodies" in
-    let empty_scope_dir = Filename.concat bodies_root (Store.digest "settled-empty-scope") in
-    let staged_scope_dir = Filename.concat bodies_root (Store.digest "staged-scope") in
+    let empty_scope_dir = Filename.concat bodies_root (Agent_core_sha256.hex "settled-empty-scope") in
+    let staged_scope_dir = Filename.concat bodies_root (Agent_core_sha256.hex "staged-scope") in
     let staged_file = Filename.concat staged_scope_dir ".atomic_incomplete.tmp" in
     Unix.mkdir empty_scope_dir 0o700;
     Unix.mkdir staged_scope_dir 0o700;
@@ -854,9 +854,9 @@ let test_all_scope_refusals_never_become_partial_success () =
     retain store "valid";
     retain ~scope:"another-scope" store "bad";
     let namespace=Filename.concat root Store.tool_request_owners_directory in
-    let other=Filename.concat namespace (Store.digest "another-scope") in
-    let original=Filename.concat other (Store.digest "bad" ^ ".json") in
-    let wrong=Filename.concat other (Store.digest "another-id" ^ ".json") in
+    let other=Filename.concat namespace (Agent_core_sha256.hex "another-scope") in
+    let original=Filename.concat other (Agent_core_sha256.hex "bad" ^ ".json") in
+    let wrong=Filename.concat other (Agent_core_sha256.hex "another-id" ^ ".json") in
     Unix.rename original wrong;
     fail_inventory (Owner.discover_all ~store);
     fail_inventory (Owner.fold_all ~store ~init:[] ~f:(fun acc r -> r::acc));

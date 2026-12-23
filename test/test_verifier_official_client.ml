@@ -225,7 +225,7 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
       {AR.task_title="Owned CLI review";task_description="Read the proof";
         completion_notes="fixture";agent_name="producer";task_id="task-cli";evidence_refs=[];
         evidence_images=[{AR.image_reference="artifact:proof.png";
-          image_sha256=Lane_addon_store.digest bytes;image_bytes=String.length bytes;
+          image_sha256=Agent_core_sha256.hex bytes;image_bytes=String.length bytes;
           image_media_type="image/png";image_body_base64=png}]})
     else AR.run ~sw:(Some sw)
     ~log_info:(fun _ -> ()) ~log_warn:(fun _ -> ())

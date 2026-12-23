@@ -16,11 +16,6 @@ val directory : masc_dir:string -> string
 val of_config : Workspace.config -> t
 (** [create] over {!directory} of the workspace's [.masc] directory. *)
 
-val digest : string -> string
-(** SHA-256 of every original byte, unchanged by internal feed boundaries.
-    Bounded C feeds allow the runtime to service another systhread between
-    chunks; they neither cap the input nor introduce an Eio suspension. The
-    caller still owns CPU scheduling and cancellation of the complete work. *)
 val blob_reference : string -> Lane_addon_types.evidence
 (** Content-addressed reference without writing. It may be used to measure a
     complete acquisition envelope; publish it only after [write_blob] succeeds. *)
@@ -233,7 +228,7 @@ val tool_request_body_path : scope:string -> request_digest:string -> string
 (** One original request body, relative to {!root}: beside the scope's
     records, not inside their directory, which holds only records. *)
 val save_tool_request_body : t -> scope:string -> request_digest:string -> string -> (unit, string) result
-(** Publish one original request body, named by the {!digest} of its bytes.
+(** Publish one original request body, named by the SHA-256 of its bytes.
     Bytes that do not match [request_digest] are refused before writing.
     An existing identical body is strictly reobserved without replacement.
     A different or unreadable existing body is preserved and refused. Same

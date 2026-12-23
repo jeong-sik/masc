@@ -24,9 +24,6 @@ let equal a b =
   && FC.equal_slug a.walk_id b.walk_id
   && String.equal a.event_id b.event_id
 
-let sha256_hex data =
-  data |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
-
 let len_prefixed parts =
   let buf = Buffer.create 96 in
   List.iter
@@ -34,7 +31,7 @@ let len_prefixed parts =
     parts;
   Buffer.contents buf
 
-let digest_fields parts = sha256_hex (len_prefixed parts)
+let digest_fields parts = Agent_core_sha256.hex (len_prefixed parts)
 
 let hex key =
   digest_fields

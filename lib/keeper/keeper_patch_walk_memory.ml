@@ -72,7 +72,7 @@ let render ~facts =
       |> String.concat "\n"
       |> Printf.sprintf "%s\n%s" header
   in
-  { text; rev = Agent_core_sha256.(to_hex (digest_string text)) }
+  { text; rev = Agent_core_sha256.hex text }
 ;;
 
 (* The snapshot is where the Librarian commits it: the folder the memory

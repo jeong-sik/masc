@@ -115,7 +115,7 @@ let prompt_route_fingerprint (type c) (sealed : c sealed) =
       in
       `List [ text client; text source; text (Account.home account); `Assoc values ]
   in
-  Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string route)))
+  Agent_core_sha256.hex (Yojson.Safe.to_string route)
 ;;
 
 let same_client

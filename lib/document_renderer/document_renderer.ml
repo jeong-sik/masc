@@ -12,10 +12,8 @@ let control_timeout_sec = 30.0
 let control_output_max_bytes = Common.max_process_capture_head_bytes
 let stderr_evidence_max_bytes = 4096
 
-let sha256_hex s = Agent_core_sha256.(to_hex (digest_string s))
-
 let container_scope ~base_path =
-  "document-renderer:" ^ sha256_hex base_path
+  "document-renderer:" ^ Agent_core_sha256.hex base_path
 ;;
 
 type renderer =
@@ -31,7 +29,7 @@ let renderer_equal a b =
 ;;
 
 let renderer_key r =
-  sha256_hex
+  Agent_core_sha256.hex
     (Printf.sprintf
        "%s:%s:%s"
        (Lane_addon_types.runtime_to_string r.runtime)
@@ -655,14 +653,14 @@ let verify_png_bytes ~index bytes =
   else (
     match Attachment_store.detect_image_dimensions bytes with
     | Some (width_px, height_px) ->
-      Ok { index; png_sha256 = sha256_hex bytes; width_px; height_px }
+      Ok { index; png_sha256 = Agent_core_sha256.hex bytes; width_px; height_px }
     | None ->
       Error (Output_invalid (Printf.sprintf "page-%d.png has invalid PNG dimensions" index)))
 ;;
 
 let verify_pdf_bytes bytes =
   match Media_format.detect bytes with
-  | Media_format.Document Document_format.Pdf -> Ok (sha256_hex bytes)
+  | Media_format.Document Document_format.Pdf -> Ok (Agent_core_sha256.hex bytes)
   | Media_format.Document
       ( Document_format.Hwp
       | Document_format.Hwpx
@@ -739,7 +737,7 @@ let validate_render_tar ~source_sha256 ~renderer ~format archive =
          | None -> Error (Output_invalid "missing text.md")
          | Some raw when not (is_valid_utf8 raw) ->
            Error (Output_invalid "text.md is not valid UTF-8")
-         | Some raw -> Ok (Extracted { sha256 = sha256_hex raw }, Some raw))
+         | Some raw -> Ok (Extracted { sha256 = Agent_core_sha256.hex raw }, Some raw))
     in
     let* pdf, pdf_bytes =
       match format with
@@ -938,7 +936,7 @@ let validate_export_tar ~format archive =
     else (
       match Media_format.detect bytes with
       | Media_format.Document detected when document_format_equal detected expected_doc_fmt ->
-        Ok (bytes, sha256_hex bytes)
+        Ok (bytes, Agent_core_sha256.hex bytes)
       | Media_format.Document detected ->
         Error
           (Output_invalid
@@ -1207,7 +1205,7 @@ let default_docker_runner ?(docker = "docker") () =
     | Error msg, (Ok _ | Error _) | Ok _, Error msg -> Reply_unavailable (Spawn_failed msg)
     | Ok mgr, Ok clock ->
       let instance_id = Random_id.uuid_v7 () in
-      let name = "masc-doc-" ^ String.sub (sha256_hex instance_id) 0 24 in
+      let name = "masc-doc-" ^ String.sub (Agent_core_sha256.hex instance_id) 0 24 in
       let scope = container_scope ~base_path in
       let create_args =
         container_create_arguments
@@ -1510,7 +1508,7 @@ let ensure_dir ~base_path dir =
 
 let read_verified_file ~base_path ~path ~expected_sha256 =
   match Fs_compat.load_owned_regular_file ~ownership_root:base_path path with
-  | Ok (Some bytes) when String.equal (sha256_hex bytes) expected_sha256 -> Some bytes
+  | Ok (Some bytes) when String.equal (Agent_core_sha256.hex bytes) expected_sha256 -> Some bytes
   | Ok (Some _ | None) | Error _ -> None
 ;;
 
@@ -1682,7 +1680,7 @@ let get_page_png
         let load_cached () =
           match Fs_compat.load_owned_regular_file ~ownership_root:base_path page_path with
           | Ok (Some bytes) when is_png_mime (Attachment_store.sniff_mime bytes) ->
-            Some (bytes, sha256_hex bytes)
+            Some (bytes, Agent_core_sha256.hex bytes)
           | Ok (Some _ | None) | Error _ -> None
         in
         (match load_cached () with
@@ -1781,7 +1779,7 @@ let get_rendition_pdf
             match Fs_compat.load_owned_regular_file ~ownership_root:base_path pdf_path with
             | Ok (Some bytes) ->
               (match Media_format.detect bytes with
-               | Media_format.Document Document_format.Pdf -> Some (bytes, sha256_hex bytes)
+               | Media_format.Document Document_format.Pdf -> Some (bytes, Agent_core_sha256.hex bytes)
                | Media_format.Document
                    ( Document_format.Hwp
                    | Document_format.Hwpx

@@ -3,10 +3,6 @@ type handle = string
 let to_string h = h
 let of_string s = s
 
-(* Content hash = SHA-256 hex of the raw bytes. The full digest is kept rather
-   than a truncated prefix because this is an identity, not a display label. *)
-let hash (raw : string) : handle = Agent_core_sha256.(digest_string raw |> to_hex)
-
 let path_of ~dir (h : handle) = Filename.concat dir h
 let frames_dir ~dir = Filename.concat dir "frames"
 
@@ -30,7 +26,7 @@ let load_from_path (path : string) (h : handle) : (string, load_error) result =
     (* See Missing_artifact below: stat probes existence; metadata is unused. *)
     ignore (Unix.stat path);
     let bytes = Fs_compat.load_file path in
-    if String.equal (hash bytes) h then Ok bytes
+    if String.equal (Agent_core_sha256.hex bytes) h then Ok bytes
     else Error (Hash_mismatch path)
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Missing_artifact path)

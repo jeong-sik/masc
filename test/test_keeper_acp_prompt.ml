@@ -58,7 +58,7 @@ let start ?(driver = Acp.Antigravity) ?(use_meta_append = true)
 
 let check_address ~base_path ~inline ~prompt carrier =
   check bool "results sent by address" true (Outbox.carrier_form carrier = By_address);
-  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let sha256 = Agent_core_sha256.hex inline in
   let first = String_util.find_substring prompt sha256 in
   check bool "one copy of the address on the wire" true
     (Option.is_some first && first = String_util.rfind_substring prompt sha256);
@@ -176,7 +176,7 @@ let test_new_run_still_over () =
   let empty = Host.resume_prompt ~goal ~held:[] ~turn_observation:None [] in
   check string "new run omits the already delivered address" empty.prompt next.prompt;
   check bool "the pending receipt has the same digest" true (held = next.held_context);
-  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let sha256 = Agent_core_sha256.hex inline in
   check bool "the previously held blob is readable again" true
     (Tool_blob_store.fetch store ~sha256 = Ok (Some inline))
 ;;

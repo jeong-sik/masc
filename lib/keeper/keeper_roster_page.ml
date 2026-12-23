@@ -25,7 +25,7 @@ type t =
   }
 
 let digest json =
-  Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json)))
+  Agent_core_sha256.hex (Yojson.Safe.to_string json)
 
 let select ~offset ~limit all_names =
   let start = Option.value offset ~default:0 in

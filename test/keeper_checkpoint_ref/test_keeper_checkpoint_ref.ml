@@ -13,7 +13,7 @@ let create bytes =
   Keeper_checkpoint_ref.of_persisted
     ~trace_id
     ~turn_count:7
-    ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes bytes)
+    ~sha256:(Agent_core_sha256.hex bytes)
   |> result_ok
 ;;
 
@@ -32,7 +32,7 @@ let test_typed_rejections () =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id
       ~turn_count
-      ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "{}")
+      ~sha256:(Agent_core_sha256.hex "{}")
   in
   Alcotest.(check bool)
     "negative turn"
@@ -76,12 +76,8 @@ let test_sliced_digest_equals_one_shot_digest () =
     (fun size ->
        let bytes = String.init size (fun index -> Char.chr ((index * 31 + 7) land 255)) in
        Alcotest.(check string)
-         (Printf.sprintf "%d bytes" size)
-         Agent_core_sha256.(to_hex (digest_string bytes))
-         (Keeper_checkpoint_ref.sha256_of_canonical_bytes bytes);
-       Alcotest.(check string)
          (Printf.sprintf "a reference over %d bytes carries that digest" size)
-         (Keeper_checkpoint_ref.sha256_of_canonical_bytes bytes)
+         (Agent_core_sha256.hex bytes)
          (create bytes).sha256)
     [ 0; 1; four_mib - 1; four_mib; four_mib + 1 ]
 ;;

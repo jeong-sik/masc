@@ -3064,7 +3064,7 @@ let test_exact_anthropic_frozen_artifact_parity () =
   check
     string
     "measured generation receipt binds the actual wire bytes"
-    Agent_core_sha256.(to_hex (digest_string measured_body))
+    (Agent_core_sha256.hex measured_body)
     (EO.receipt_request_body_sha256 measured_success.receipt);
   let unmeasured_json = Yojson.Safe.from_string unmeasured_body in
   let measured_json = Yojson.Safe.from_string measured_body in
@@ -4255,7 +4255,7 @@ let test_responses_lifecycle_is_captured_with_actual_status () =
     check bool (label ^ " frozen response family") true
       (EO.generation_receipt_snapshot_response_family receipt
        = (if path="/v1/responses" then EO.Openai_responses_codec else EO.Other_http_codec));
-    let body_sha256=Agent_core_sha256.(to_hex (digest_string response)) in
+    let body_sha256=Agent_core_sha256.hex response in
     check (option string) (label ^ " complete response body digest") (Some body_sha256)
       (EO.generation_receipt_snapshot_response_body_sha256 receipt);
     check bool (label ^ " same-parse lifecycle") true

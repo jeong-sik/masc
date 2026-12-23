@@ -42,7 +42,7 @@ let check_bound max_bytes output =
     (String.length (Yojson.Safe.to_string (Types.output_to_json output)) <= max_bytes)
 let binding ~seq max_bytes = `Assoc ["observation_seq", `Int seq;
   "package", `Assoc ["resources", `Assoc ["max_reply_bytes", `Int max_bytes]]]
-let record root seq = Filename.concat root (Printf.sprintf "observations/%s/%020d.json" (Store.digest instance_id) seq)
+let record root seq = Filename.concat root (Printf.sprintf "observations/%s/%020d.json" (Agent_core_sha256.hex instance_id) seq)
 let write path text =
   let rec mkdir_p dir =
     if dir = "" || dir = Filename.dirname dir then ()
@@ -170,7 +170,7 @@ let single_binding_reading_reads_one_file () = with_store (fun root store ->
   let binding id seq = `Assoc ["instance_id", `String id; "observation_seq", `Int seq] in
   unwrap (Store.save_binding store ~instance_id (binding instance_id 2));
   unwrap (Store.save_binding store ~instance_id:"sibling" (binding "sibling" 1));
-  let path id = Filename.concat root (Printf.sprintf "bindings/%s.json" (Store.digest id)) in
+  let path id = Filename.concat root (Printf.sprintf "bindings/%s.json" (Agent_core_sha256.hex id)) in
   write (path "sibling") "{damaged sibling";
   let whole = unwrap (Store.read_bindings store) in
   check int "the whole reading reports the damaged sibling" 1 (List.length whole.unreadable);
@@ -187,7 +187,7 @@ let single_binding_reading_reads_one_file () = with_store (fun root store ->
 let same_values left right =
   List.length left = List.length right && List.for_all2 (fun a b -> a == b) left right
 let unchanged_bindings_are_not_parsed_again () = with_store (fun root store ->
-  let path id = Filename.concat root (Printf.sprintf "bindings/%s.json" (Store.digest id)) in
+  let path id = Filename.concat root (Printf.sprintf "bindings/%s.json" (Agent_core_sha256.hex id)) in
   let bytes id seq = Printf.sprintf {|{"instance_id":"%s","observation_seq":%d}|} id seq in
   (* More than the 256 entries a cache holds by default. *)
   let ids = List.init 300 (Printf.sprintf "binding-%d") in
@@ -248,7 +248,7 @@ let separate_source_and_output_envelopes () = with_store (fun root store ->
   Sys.remove (record root 1);
   let retained_bytes = In_channel.with_open_bin (retained |> member "path" |> to_string) In_channel.input_all in
   check string "exact record bytes survive original history deletion" original retained_bytes;
-  check string "retained record digest matches" (Store.digest original) (retained |> member "sha256" |> to_string))
+  check string "retained record digest matches" (Agent_core_sha256.hex original) (retained |> member "sha256" |> to_string))
 
 let artifact_of_json json = match Tool_output.normalized_artifact_ref_of_json json with
   | Tool_output.Decoded_normalized_artifact_ref reference -> reference
@@ -261,7 +261,7 @@ let read_as_keeper ~base_path (reference : Tool_output.artifact_ref) =
   | Some page ->
       check bool "fixture fits one reader page" true page.eof;
       check bool "fixture preserves UTF-8 bytes" true (page.encoding = Keeper_artifact_read.Utf_8);
-      check string "reader content keeps its SHA-256" reference.sha256 (Store.digest page.content);
+      check string "reader content keeps its SHA-256" reference.sha256 (Agent_core_sha256.hex page.content);
       page.content
 let retained_json (reference : Types.evidence) = `Assoc [
   "uri", `String reference.uri;
@@ -278,7 +278,7 @@ let published_evidence_is_readable_by_keeper () = with_store (fun root store ->
   let source = unwrap (Store.write_blob store source_bytes) in
   let sources = `List [`Assoc ["snapshot_evidence", retained_json source;
     "external", `Assoc ["uri", `String ("file://" ^ external_path);
-      "path", `String external_path; "sha256", `String (Store.digest external_bytes)]]] in
+      "path", `String external_path; "sha256", `String (Agent_core_sha256.hex external_bytes)]]] in
   unwrap (append_observation store ~instance_id ~seq:1 ~sources
     { rows = [row 1 "separate assertion"]; coverage = [] });
   let record_bytes = In_channel.with_open_bin (record root 1) In_channel.input_all in
@@ -309,12 +309,12 @@ let published_evidence_is_readable_by_keeper () = with_store (fun root store ->
          (read_as_keeper ~base_path:root original_bundle);
        List.iter (fun original ->
          let reference = List.find (fun (reference : Tool_output.artifact_ref) ->
-           reference.sha256 = Store.digest original) artifact_refs in
+           reference.sha256 = Agent_core_sha256.hex original) artifact_refs in
          check string "selected raw bytes cross the Keeper boundary unchanged" original
            (read_as_keeper ~base_path:root reference)) [record_bytes; source_bytes]
    | _ -> fail "invalid published artifact manifest");
   check bool "external URI was never imported" false
-    (List.mem (Store.digest external_bytes) (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root))))
+    (List.mem (Agent_core_sha256.hex external_bytes) (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root))))
 (* RFC "The DOS and MSX viewers play the sound each move made" §6: a Keeper
    is given no sound. A record that names a machine's WAV crosses with its
    other retained sources; the WAV itself stays in the Lane store. *)
@@ -343,11 +343,11 @@ let a_keeper_is_given_no_machine_sound () = with_store (fun root store ->
         |> List.map (fun entry -> entry |> member "lane_uri" |> to_string) in
       check bool "the record that names the sound crosses" true
         (List.exists (fun (reference : Tool_output.artifact_ref) ->
-           reference.sha256 = Store.digest record_bytes) artifact_refs);
+           reference.sha256 = Agent_core_sha256.hex record_bytes) artifact_refs);
       check bool "its other source crosses" true (List.mem screen.uri lane_uris);
       check bool "the WAV does not" false (List.mem sound.uri lane_uris);
       check bool "nor do its bytes reach the Keeper store" false
-        (List.mem (Store.digest wav) (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root)))
+        (List.mem (Agent_core_sha256.hex wav) (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root)))
   | _ -> fail "invalid published artifact manifest")
 let corrupted_source_is_not_delivered () = with_store (fun root store ->
   let source = unwrap (Store.write_blob store "original source bytes") in
@@ -433,7 +433,7 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
     (Result.is_error (Store.read_jsonl store opaque));
   let forge fields =
     let bytes = Yojson.Safe.to_string (`Assoc fields) in
-    let hash = Store.digest bytes in
+    let hash = Agent_core_sha256.hex bytes in
     write (Filename.concat root ("sequences/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json")) bytes;
     {Types.uri="lane-sequence:" ^ hash; sha256=Some hash} in
   let fields count previous = ["schema", `String "masc.lane-jsonl-sequence.v1";
@@ -637,7 +637,7 @@ let corrupt_and_symlink_flat_files_fail_closed () = with_store (fun root store -
   Sys.remove corrupt_flat;
 
   let seq_bytes = "{\"schema\":\"masc.lane-jsonl-sequence.v1\",\"entry_count\":0,\"previous\":null,\"record\":null}" in
-  let seq_hash = Store.digest seq_bytes in
+  let seq_hash = Agent_core_sha256.hex seq_bytes in
   let seq_ref = { Types.uri = "lane-sequence:" ^ seq_hash; sha256 = Some seq_hash } in
   let corrupt_seq_flat = flat_file root "sequences" seq_hash ".json" in
   let corrupt_seq_shard = shard_file root "sequences" seq_hash ".json" in
@@ -686,7 +686,7 @@ let batch_migrate_flat_retained_files_preserves_unrelated_entries () = with_stor
   let wav_ref = unwrap (Store.write_wav_blob store wav_bytes) in
   let wav_hash = Option.get wav_ref.sha256 in
   let seq_bytes = "{\"schema\":\"masc.lane-jsonl-sequence.v1\",\"entry_count\":0,\"previous\":null,\"record\":null}" in
-  let seq_hash = Store.digest seq_bytes in
+  let seq_hash = Agent_core_sha256.hex seq_bytes in
   let seq_ref = { Types.uri = "lane-sequence:" ^ seq_hash; sha256 = Some seq_hash } in
   demote_to_flat root "evidence" json_hash ".json";
   demote_to_flat root "evidence" png_hash ".png";

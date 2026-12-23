@@ -66,7 +66,7 @@ let test_file_rotation_keeps_exact_original_bytes () = with_store (fun dir store
   write path "{\"source_id\":\"rotated\"}";
   Sys.remove path;
   check string "rotation and deletion do not remove evidence" bytes (require (Store.read_blob store reference));
-  check string "retained SHA describes original bytes" (Store.digest bytes) (Option.get reference.sha256))
+  check string "retained SHA describes original bytes" (Agent_core_sha256.hex bytes) (Option.get reference.sha256))
 
 let test_duplicate_snapshot_keys_cannot_replace_host_evidence () = with_store (fun dir store ->
   let path = Filename.concat dir "duplicate.json" in
@@ -393,7 +393,7 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
    (#49804). *)
 let test_png_blob_is_a_png_file () = with_store (fun _dir store ->
   let png = require (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\001\002") in
-  let sha256 = Store.digest png in
+  let sha256 = Agent_core_sha256.hex png in
   let reference = require (Store.write_png_blob store png) in
   check string "a PNG blob is named lane-png" ("lane-png:" ^ sha256) reference.Types.uri;
   check bool "the name is the one computed without writing" true (Store.png_blob_reference png = reference);
@@ -408,7 +408,7 @@ let test_png_blob_is_a_png_file () = with_store (fun _dir store ->
   check bool "the PNG reads back by its name" true (Store.read_png_blob store reference = Ok png);
   check bool "bytes that are not a complete PNG are not a PNG blob" true
     (Result.is_error (Store.write_png_blob store "not a picture"));
-  let json_hash = Store.digest "{}" in
+  let json_hash = Agent_core_sha256.hex "{}" in
   let json = require (Store.write_blob store "{}") in
   check string "a JSON blob keeps lane-evidence" ("lane-evidence:" ^ json_hash) json.Types.uri;
   let json_path =
@@ -437,7 +437,7 @@ let tone = wav ~rate:49716 [0; 8192; -8192; 0]
    length is one. *)
 let test_wav_blob_is_a_wav_file () = with_store (fun _dir store ->
   check int "the fixture is a 44-byte header and four samples" 52 (String.length tone);
-  let sha256 = Store.digest tone in
+  let sha256 = Agent_core_sha256.hex tone in
   let reference = require (Store.write_wav_blob store tone) in
   check string "a WAV blob is named lane-wav" ("lane-wav:" ^ sha256) reference.Types.uri;
   check bool "the name is the one computed without writing" true (Store.wav_blob_reference tone = reference);
@@ -487,7 +487,7 @@ let test_machine_sound_travels_as_a_wav_blob () = with_store (fun _dir store ->
   (match sound with
    | P.Sound_reference.Clip (r, wav) ->
        check int "the clip keeps its first sample" 10 r.P.Sound.first_sample;
-       check string "the clip names the WAV's digest" (Store.digest tone) wav.sha256;
+       check string "the clip names the WAV's digest" (Agent_core_sha256.hex tone) wav.sha256;
        check bool "the WAV is declared row evidence" true
          (List.mem { Types.uri = wav.uri; sha256 = Some wav.sha256 } row.evidence);
        check bool "the host kept the WAV blob" true
@@ -511,10 +511,10 @@ let test_machine_sound_travels_as_a_wav_blob () = with_store (fun _dir store ->
      "a negative first sample", {|{"kind":"silent","origin":0,"first_sample":-1,"samples":3,"rate":49716}|};
      "a clip without samples", Printf.sprintf
        {|{"kind":"clip","origin":0,"first_sample":0,"samples":0,"rate":49716,"wav":{"uri":"lane-wav:%s","sha256":"%s"}}|}
-       (Store.digest tone) (Store.digest tone);
+       (Agent_core_sha256.hex tone) (Agent_core_sha256.hex tone);
      "a clip that names a PNG blob", Printf.sprintf
        {|{"kind":"clip","origin":0,"first_sample":0,"samples":4,"rate":49716,"wav":{"uri":"lane-png:%s","sha256":"%s"}}|}
-       (Store.digest tone) (Store.digest tone)])
+       (Agent_core_sha256.hex tone) (Agent_core_sha256.hex tone)])
 
 (* A capture reads every observation's sound and refuses a clip whose WAV the
    row does not declare, as it refuses such a PNG. *)

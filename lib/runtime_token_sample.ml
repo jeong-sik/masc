@@ -208,7 +208,7 @@ let run ~sw ~net ~emit { request; catalogue_revision; owner } =
     ; "provenance_source", `String identity.provenance_source
     ; "source_fingerprint", Json_encode.option (fun s -> `String s) identity.source_fingerprint
     ; "started_at", `String started_at
-    ; "scenario_source_sha256", `String Agent_core_sha256.(to_hex (digest_string scenario_source))
+    ; "scenario_source_sha256", `String (Agent_core_sha256.hex scenario_source)
     ; "schema_version", `Int 1
     ; "config_revision", `String source_revision
     ; "catalogue_revision", `Int catalogue_revision

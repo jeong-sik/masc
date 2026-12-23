@@ -49,7 +49,7 @@ let archived root ~scope id =
   Sys.file_exists (Filename.concat root (Store.tool_request_archive_record_path ~scope ~date ~request_id:id))
 let archive_day root ~scope =
   Filename.concat root (Filename.concat Store.tool_request_archive_directory
-    (Filename.concat (Store.digest scope) date))
+    (Filename.concat (Agent_core_sha256.hex scope) date))
 (* The named settled record stays; the stray settled beside it goes. *)
 let check_named_stays root ~scope ~named (report : Sweep.report) =
   Alcotest.(check int) "the named settled record is kept" 1 report.kept_records;

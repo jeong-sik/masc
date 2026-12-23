@@ -118,7 +118,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
       ensure (String.trim untracked="") "untracked worker source files prevent exact-head qualification";
       (* The workflow built this binary from the checked head and put it in
          the image; the container must run exactly these bytes. *)
-      let worker_sha = Store.digest (In_channel.with_open_bin worker_binary In_channel.input_all) in
+      let worker_sha = Agent_core_sha256.hex (In_channel.with_open_bin worker_binary In_channel.input_all) in
       summary := ["embedded_head_sha",`String compiled_sha;"mounted_head_sha",`String mounted_sha;
         "qualification_control_timeout_s",`Float control_timeout_s;
         "docker_server_version",`String daemon_version];
@@ -136,7 +136,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
         let data = docker ["container";"inspect";container] |> Yojson.Safe.from_string
           |> Yojson.Safe.Util.to_list |> List.hd in
         ensure (text "Id" data=container) "Docker cleanup identity changed";
-        ensure (text "Name" data="/masc-lane-" ^ Store.digest id) "Docker cleanup name is not owned by this worker";
+        ensure (text "Name" data="/masc-lane-" ^ Agent_core_sha256.hex id) "Docker cleanup name is not owned by this worker";
         ensure ((member "Config" data |> member "Labels" |> text "masc.lane.instance") = id)
           "Docker cleanup label does not identify the exact worker";
         data in
@@ -318,7 +318,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
                 && (member "response" record |> text "model")=actual_model) "model outcome lost the actual provider response";
               "model_" ^ kind,reference,bytes) ["request";"outcome"] in
           let snapshot_bytes = In_channel.with_open_bin source_path In_channel.input_all in
-          let snapshot_sha = Store.digest snapshot_bytes in
+          let snapshot_sha = Agent_core_sha256.hex snapshot_bytes in
           let snapshot_ref = List.concat_map (fun row -> row.T.evidence) current_rows.rows
             |> List.find (fun (reference : T.evidence) -> reference.sha256=Some snapshot_sha) in
           ensure ((Store.read_blob store snapshot_ref |> require) = snapshot_bytes) "shared snapshot evidence lost original source bytes";
@@ -387,7 +387,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
             let _,sha,_ = List.find (fun (uri,_,_) -> uri=reference.uri) retained in
             `Assoc ["label",`String label;"lane_reference",T.evidence_to_json reference;
               "keeper_artifact_sha256",`String sha;"byte_length",`Int (String.length bytes);
-              "byte_sha256",`String (Store.digest bytes);
+              "byte_sha256",`String (Agent_core_sha256.hex bytes);
               "read_after_detach_and_lane_store_removal",`Bool true]) required_evidence in
           Fs_compat.mkdir_p (Filename.concat output_dir "artifacts");
           List.iter (fun (_,sha,bytes) -> write (Filename.concat output_dir ("artifacts/" ^ sha ^ ".json")) bytes) retained;

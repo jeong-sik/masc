@@ -193,7 +193,7 @@ let request_to_json request =
         | Wait_when_unconfigured -> []
         | Refuse_when_unconfigured -> [ "unconfigured", `String "refuse" ]))
 
-let digest request = Lane_addon_store.digest (Yojson.Safe.to_string (request_to_json request))
+let digest request = Agent_core_sha256.hex (Yojson.Safe.to_string (request_to_json request))
 
 (* A request with the digest of that same request. Proofs and records name a
    request only by its [request_id] and [digest], so every read or write that

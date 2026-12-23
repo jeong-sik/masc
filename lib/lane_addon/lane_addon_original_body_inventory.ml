@@ -25,7 +25,7 @@ let protect_record marked record =
   let digest = Owner.Record.request_digest record in
   let digests = Digests.add digest marked.digests in
   let active_bodies =
-    Body_keys.add (Store.digest (Owner.Record.scope record),digest) marked.active_bodies in
+    Body_keys.add (Agent_core_sha256.hex (Owner.Record.scope record),digest) marked.active_bodies in
   let* digests = List.fold_left (fun result event ->
     let* digests = result in
     match event with

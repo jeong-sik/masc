@@ -510,7 +510,7 @@ let test_linked_frontier_and_staged_run_recovery () =
           |> Result.map_error Lane_addon_tool_request_owner.update_error_to_string));
         let orphan = Yojson.Safe.to_string (`String "unreferenced interrupted retain") in
         get (Lane_addon_store.save_tool_request_body store ~scope:"unused-scope"
-          ~request_digest:(Lane_addon_store.digest orphan) orphan);
+          ~request_digest:(Agent_core_sha256.hex orphan) orphan);
         let report = get (Lane_addon_original_body_inventory.run ~store
           |> Result.map_error Lane_addon_original_body_inventory.error_to_string) in
         Alcotest.(check int) "restart retains the unprotected body and staged Goal input" 1 report.unprotected_files);
@@ -1138,8 +1138,8 @@ let test_request_observation_reports_ambiguous_metadata () =
     ignore (retain_unattributable_metadata store);
     let path = Filename.concat (Lane_addon_store.root store)
       (Filename.concat Lane_addon_store.tool_request_owners_directory
-         (Filename.concat (Lane_addon_store.digest "goal-proof-reviews")
-            (Lane_addon_store.digest "malformed" ^ ".json"))) in
+         (Filename.concat (Agent_core_sha256.hex "goal-proof-reviews")
+            (Agent_core_sha256.hex "malformed" ^ ".json"))) in
     get (Fs_compat.save_file_atomic_strict path "{invalid JSON"))
 ;;
 

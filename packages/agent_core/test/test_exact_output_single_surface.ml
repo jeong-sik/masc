@@ -1000,7 +1000,7 @@ let test_no_measure_one_post_and_wire_authority () =
       check
         string
         (id ^ " frozen body digest")
-        Agent_core_sha256.(to_hex (digest_string capture.body))
+        (Agent_core_sha256.hex capture.body)
         (EO.receipt_request_body_sha256 success.receipt)
     | Error _ -> fail (id ^ " exact execution failed")
   in
@@ -1379,7 +1379,7 @@ let test_response_received_error_evidence_matrix () =
       check
         string
         (label ^ " exact body digest")
-        Agent_core_sha256.(to_hex (digest_string response))
+        (Agent_core_sha256.hex response)
         raw.body_sha256;
       check
         (option int)

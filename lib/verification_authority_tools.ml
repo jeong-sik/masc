@@ -1045,7 +1045,7 @@ let captured_review_route t =
 let projection_digest projection =
   let open Result.Syntax in
   let* canonical = Lane_addon_action.canonical projection in
-  Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical))
+  Ok (Agent_core_sha256.hex (Yojson.Safe.to_string canonical))
 
 let create_task_review ~config ~verification_id ~task_id ~producer ~evidence_access =
   let open Result.Syntax in

@@ -1621,7 +1621,7 @@ let test_input_response_http_requires_explicit_exact_proof () =
       ~net:(Eio.Stdenv.net env) ~base_path:dir in
   let checkpoint=Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "original-http-response-trace" |> Result.get_ok)
-      ~turn_count:2 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "original input bytes") |> Result.get_ok in
+      ~turn_count:2 ~sha256:(Agent_core_sha256.hex "original input bytes") |> Result.get_ok in
   let pending=inventory_pending ~run_id:"original-run" ~request_id:"original-request" ~question:"Original question?" in
   let fields=["action",`String "respond_input";"operation_id",`String "original-http-response";
     "checkpoint_ref",`Assoc ["trace_id",`String (Keeper_id.Trace_id.to_string checkpoint.trace_id);

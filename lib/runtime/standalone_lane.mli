@@ -45,26 +45,19 @@ val obligation : t -> obligation
     standalone-lane projection draws the same answer. *)
 
 val admission_class : t -> Llm_provider.Admission_class.t
-(** The admission queue the lane's provider requests join. It orders permit
-    waits only on an account that declares [admission-priority-run-limit].
-    This is the one place that says which lanes go first: the verifier's
-    reviewer config and every exact flow masc opens read their class here.
-    [Librarian], [Librarian_memory] and [Workspace_memory_curator] use [Background];
-    [Verifier], [Hitl_auto_judge], [Board_attention], and [Candle_appraiser]
-    use [Standard], reserving [Priority] for interactive chat turns. A
-    background request still receives bounded service while higher classes
-    wait; running requests are not preempted. *)
+(** The queue the lane's requests join while the permits of their account are
+    all held: [Standard] for a verdict other work waits on, [Background] for
+    memory upkeep. A running request is never preempted. *)
 
 type caller_lane =
-  | Interactive_chat
+  | Interactive_chat  (** A Keeper turn a person's message opened. *)
+  | Keeper_work
+      (** Any other Keeper turn, and the walks that run on a Keeper's account. *)
+  | Lane_addon  (** An exact request of a Lane Add-on. *)
   | Standalone of t
 
 val admission_class_of_caller : caller_lane -> Llm_provider.Admission_class.t
-(** Closed admission classification across interactive chat and standalone
-    lanes:
-    - [Interactive_chat] -> [Priority]
-    - [Standalone (Verifier | Hitl_auto_judge | Board_attention | Candle_appraiser)] -> [Standard]
-    - [Standalone (Librarian | Librarian_memory | Workspace_memory_curator)] -> [Background] *)
+(** The queue a caller's requests join. Only [Interactive_chat] is [Priority]. *)
 
 val required_ids : string list
 (** The {!to_id} of every [Required] lane, in {!all} order: the

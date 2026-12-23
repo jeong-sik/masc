@@ -779,6 +779,9 @@ val run_named :
   ?provider_config_transform:
     (Llm_provider.Provider_config.t ->
     (Llm_provider.Provider_config.t, Agent_core.Error.t) result) ->
+  ?caller_lane:Standalone_lane.caller_lane ->
+  (* Whose permit queue an HTTP candidate's requests join; [Keeper_work] when
+     absent. A [Tool_verdict] run joins the verifier's. *)
   ?sw:Eio.Switch.t ->
   ?net:Eio_context.eio_net ->
   unit ->

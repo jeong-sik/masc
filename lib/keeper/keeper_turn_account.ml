@@ -156,7 +156,8 @@ let with_account_seat ~has_remaining_candidates ~(runtime : Runtime_instance.t) 
         let deadline_at =
           Eio.Time.now clock +. Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec () in
         (match Seats.with_permit_until ~clock ~deadline_at
-                 ~admission_class:Llm_provider.Admission_class.Standard scheduler f with
+                 ~admission_class:(Standalone_lane.admission_class_of_caller Keeper_work)
+                 scheduler f with
          | Ok result -> result
          | Error `Permit_wait_expired -> busy ())
       | Fs_compat.Non_eio, _ | Fs_compat.Eio_fiber, None -> now ())

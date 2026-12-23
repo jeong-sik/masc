@@ -376,10 +376,10 @@ let runner_with ~cli_runner ~base_path : Addon.runner =
        | None -> Ok call))
 
 let runner ~base_path = runner_with ~cli_runner:None ~base_path
-(* No carried package checks its answers or its dispatch any more: every
-   request runs as Standard with the schema check alone. *)
+(* No carried package checks its answers or its dispatch: the schema check is
+   the only one. *)
 let authorize_request ~base_path:_ ~store:_ ~declaration_id:_ ~package:_ _request =
-  Ok {Addon.admission_class=Agent_core.Llm_provider.Admission_class.Standard;
+  Ok {Addon.admission_class=Standalone_lane.admission_class_of_caller Lane_addon;
       validate_output=(fun _ -> Ok ()); before_dispatch=(fun () -> Ok ()); with_execution=(fun run -> run ())}
 
 module For_testing = struct

@@ -2659,6 +2659,7 @@ let run_named
     ?on_deferred_runtime_consumed
     ?(output_contract = Provider_default)
     ?provider_config_transform
+    ?(caller_lane = Standalone_lane.Keeper_work)
     ?sw
     ?net
     ()
@@ -4291,6 +4292,11 @@ let run_named
              | Llm_provider.Capabilities.In_turn_codex_item
              | Llm_provider.Capabilities.In_turn_acp_chunk
              | Llm_provider.Capabilities.Endpoint_images_api _ -> provider_config)
+        in
+        let provider_config =
+          { provider_config with
+            admission_class = Standalone_lane.admission_class_of_caller caller_lane
+          }
         in
         let provider_config =
           match output_contract with

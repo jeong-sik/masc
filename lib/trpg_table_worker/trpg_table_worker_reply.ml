@@ -2,12 +2,8 @@ module S = Mcp_protocol.Mcp_types
 
 type t = S.tool_result
 
-let result ?structured ?meta ~is_error text : t =
-  { content = [ S.TextContent { type_ = "text"; text; annotations = None } ];
-    is_error = Some is_error; structured_content = structured; _meta = meta }
-
-let ok structured text = result ~structured ~is_error:false text
-let error text = result ~is_error:true text
+let ok structured text = Lane_worker_reply.text ~structured ~is_error:false text
+let error text = Lane_worker_reply.text ~is_error:true text
 
 let observation rows =
   ok (`Assoc [ "rows", `List rows; "coverage", `List [] ]) (Printf.sprintf "%d rows" (List.length rows))
@@ -35,5 +31,5 @@ let refused transfer why =
   let code, class_, message = match why with
     | Said_no message -> "refused", Tool_result.Workflow_rejection, message
     | Not_read message -> "unavailable", Tool_result.Runtime_failure, message in
-  result ~is_error:true message ~structured:(`Assoc [ "code", `String code; "message", `String message ])
+  Lane_worker_reply.text ~is_error:true message ~structured:(`Assoc [ "code", `String code; "message", `String message ])
     ~meta:(Lane_addon_tool_result.of_failure class_ disposition)

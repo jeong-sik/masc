@@ -53,7 +53,7 @@ let act worker request_id action =
 let compose worker request_id = act worker request_id [ "kind", `String "compose"; "questions", `Int 1 ]
 (* A persisted 0.7.0 boundary, independent of the current encoder. *)
 let former_listing_size requests =
-  let old = Worker.Reply.text_result
+  let old = Lane_worker_reply.text
     ~structured:(`Assoc ["requests", `List requests]) ~is_error:false
     (Printf.sprintf "%d host requests" (List.length requests)) in
   let line = `Assoc ["jsonrpc", `String "2.0"; "id", `Intlit "9007199254740992";

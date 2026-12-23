@@ -11,8 +11,16 @@ val keepers : int -> Say.t
 val keepers_stay : Say.t
 (** Of a new order that no Keeper goes to by itself. *)
 
-val step : Wire_models.t -> owner -> int -> Say.t
-(** Who calls the step at this place (from 0), and when. *)
+val jobs : int -> Say.t
+(** [내부 작업 2개]. *)
+
+val users : walkers:int -> followers:int -> Say.t option
+(** The Keepers and the jobs an order serves, as the subject of a sentence.
+    [None] when there are none. *)
+
+val step : Wire_models.t -> elsewhere:bool -> owner -> int -> Say.t option
+(** Who calls the step at this place (from 0), and when. [elsewhere] when more
+    than this step changes with it. *)
 
 val fusion : order list -> Say.t list
 (** The seats of Fusion that use one of these orders. *)

@@ -14,6 +14,7 @@ type t =
   | Without_order of apart  (** The Keepers that are on no order. *)
   | Order of string  (** The order itself: its name, and who uses it. *)
   | Step of Models_edit.at
+  | Empty_seat of media_seat  (** Where MASC picks until a person does. *)
   | Unused_orders  (** Folds and unfolds the orders nobody uses. *)
   | Context_cap
       (** The limit that holds for every order, in the title of the orders. *)
@@ -25,12 +26,16 @@ type t =
       (** A model a person wrote down for a service. *)
   | Off_services
       (** Folds and unfolds the services whose accounts are all off. *)
+  | Job of string
+  | Follows_default of string
+      (** Under the name of a job, in place of steps of its own. *)
 
 val equal : t -> t -> bool
 
 type section =
   | Orders
   | Accounts
+  | Jobs
 
 val section : t -> section
 
@@ -43,8 +48,8 @@ type folds = {
 val folded : folds
 
 val list : folds -> Wire_models.t -> t list
-(** In the order they are drawn: the orders, then the accounts. Empty while no
-    account is connected. *)
+(** In the order they are drawn: the orders, the accounts, the jobs MASC runs
+    itself. Empty while no account is connected. *)
 
 val first : section -> t list -> int option
 (** Where a person starts in a part of the list: below its title. *)
@@ -62,6 +67,25 @@ val walkers : Wire_models.t -> string -> keeper list
 (** The Keepers that walk an order. *)
 
 val without_order : Wire_models.t -> apart -> keeper list
+
+val follows_default : job -> bool
+
+val go_by_default : Wire_models.t -> job list
+(** The jobs that are on and have no steps of their own. Whichever order is the
+    default serves them, or will once there is one. *)
+
+val followers : Wire_models.t -> string -> job list
+(** Those jobs, when this order is the default. *)
+
+type jobs = {
+  waiting : job list;
+      (** While the first order would be everybody's: the jobs without a model.
+          It brings them one, and there is nothing else to do about them, so
+          nobody can stand on them. *)
+  shown : job list;
+}
+
+val jobs : Wire_models.t -> jobs
 
 val is_awaited : Wire_models.t -> string -> bool
 (** Whether the turn of some Keeper comes to this order: of one that walks it, or
@@ -110,7 +134,7 @@ val nearest : t list -> spot -> t option
 (** Without a step of that number, the last one of the same list: one that was to
     be added is refused, or the last one was taken out. *)
 
-val of_refusal : refusal -> spot option
+val of_refusal : Wire_models.t -> refusal -> spot option
 (** The line a refusal is about. [None] when the server names none. *)
 
 val of_edit : Wire_models.t -> Models_edit.t -> spot option

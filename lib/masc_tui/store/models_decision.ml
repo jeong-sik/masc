@@ -9,7 +9,7 @@ type tools = Its_own | Has_to_have | Not_known
 let tools settings choice line =
   match (service_of line).kind with
   | Client -> Its_own
-  | Api -> if needs_tools settings choice then Has_to_have else Not_known
+  | Api -> if needs_tools settings choice line then Has_to_have else Not_known
 
 (* A model that is called now is one the server has, whatever the list says. *)
 let is_described choice = function

@@ -36,7 +36,7 @@ export function toneOf(enabled: boolean, standing: Standing): Tone {
 export type Asked = 'login' | 'key'
 
 /** What a refused account needs a new one of. A subscription is logged in to through its client; a client can also be given a key. */
-const credentialOf = (kind: ServiceKind, billing: ModelAccount['billing'] | undefined): Asked =>
+export const credentialOf = (kind: ServiceKind, billing: ModelAccount['billing'] | undefined): Asked =>
   kind === 'CLIENT' && billing === 'SUBSCRIPTION' ? 'login' : 'key'
 
 /** The same of an account by its name, as a call has it. */

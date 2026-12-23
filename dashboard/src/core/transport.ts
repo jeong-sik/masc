@@ -871,7 +871,7 @@ export function apiGet<T>(
  * so other readers can keep their pending GETs and validators. */
 export function apiReadOnce<T>(
   request: IndependentRead,
-  options: Pick<ApiRequestOptions<T>, 'headers' | 'signal' | 'timeoutMs' | 'fetchImpl'> = {},
+  options: Pick<ApiRequestOptions<T>, 'headers' | 'signal' | 'timeoutMs' | 'fetchImpl' | 'decode'> = {},
 ): Promise<Result<T, ApiError>> {
   return executeRequest<T>({ ...options, ...request, kind: 'independent-read' })
 }

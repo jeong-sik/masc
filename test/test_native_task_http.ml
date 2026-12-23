@@ -272,7 +272,7 @@ let test_unchecked_hint_codec () =
         "store_id",`String "store";"through_sequence",`Int 3])::List.remove_assoc "hint" fields)
     | _ -> fail "object expected"]));
   check bool "route parses exact hints endpoint" true
-    (Api.route "/api/v1/keepers/alpha/native-tasks/hints"=Some (Api.Hints "alpha"))
+    (Api.route "/api/v1/keepers/alpha/native-tasks/hints"=Some (Server_keeper_journal_route.Hints "alpha"))
 
 let test_child_authenticated_routes () =
   let module Child_api = Server_dashboard_http_keeper_child_content in

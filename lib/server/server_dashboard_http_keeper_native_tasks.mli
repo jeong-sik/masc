@@ -1,6 +1,6 @@
 (** Authenticated operator read surface; never starts a provider or repairs storage. *)
-type route = Receivers of string | Records of string | Hints of string
-val route : string -> route option
+val route : string -> Server_keeper_journal_route.t option
 val permission : Masc_domain.permission
-val response : Mcp_server.server_state -> Httpun.Request.t -> route -> Httpun.Status.t * Yojson.Safe.t
-val handle_get : Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> route -> unit
+val response : Mcp_server.server_state -> Httpun.Request.t -> Server_keeper_journal_route.t -> Httpun.Status.t * Yojson.Safe.t
+val handle_get : Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t ->
+  Server_keeper_journal_route.t -> unit

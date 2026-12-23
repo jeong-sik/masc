@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for the questions that the operator quiz asks
+;; (proofs/quiz_questions/QuizQuestionLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_quiz_question_laws)
+ (public_name masc.quiz_question_laws)
+ (wrapped false))

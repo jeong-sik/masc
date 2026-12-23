@@ -64,3 +64,4 @@ proofs/camera_preview	MascCameraPreview	CameraPreviewLaws.v	camera_preview_laws	
 proofs/machine_pad	MascMachinePad	MachinePadLaws.v	machine_pad_laws	lib/machine_pad_laws	16
 proofs/dos_saves	MascDosSaves	DosSaveLaws.v	dos_save_laws	lib/dos_save_laws	10
 proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	16
+proofs/quiz_questions	MascQuizQuestions	QuizQuestionLaws.v	quiz_question_laws	lib/quiz_question_laws	4

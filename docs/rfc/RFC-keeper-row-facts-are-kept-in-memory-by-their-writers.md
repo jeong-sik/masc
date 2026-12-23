@@ -82,7 +82,7 @@ related: ["0477", "0474", "0204", "http-transport-runs-on-its-own-domain-and-eac
 | MCP 도구 `masc_operator_snapshot` | Reuse | 아니다. `snapshot_json` 을 바로 부른다(`operator_tool.ml:275`) | 도구 호출 |
 | `GET /api/v1/dashboard/briefing/sections` | Reuse | 그렇다 | 요청 |
 
-지금은 snapshot 을 짓는 루프가 없다. MCP 도구 `masc_operator_snapshot` 이 불릴 때 한 번 짓는다.
+지금은 snapshot 을 짓는 루프가 없다. MCP 도구 `masc_operator_snapshot` 이 불릴 때 한 번 짓는다. 위 표와 아래 설명은 루프가 돌던 2026-12-04 코드의 것이다.
 
 루프는 정해진 주기로 돌지 않는다. 처음 한 번 읽은 뒤에는 바뀐 것이 오거나, 지난 읽기가 돌려준 기한이 되면 읽는다(`proactive_refresh.mli:90-92`, `:108-125`). 간격은 바뀐 것 때문에 읽는 두 번 사이의 최소 시간이다(`:37-41`). Keeper 가 바쁘면 바뀐 것이 늘 와서 간격마다 한 번씩 돈다. 보는 사람이 없어도 돈다.
 

@@ -135,7 +135,12 @@ let test_what_two_accounts_say_of_efforts () =
   both "efforts only one of them says are open"
     (listed ~efforts:[ Effort_low; Effort_high ] ())
     nothing open_ not_by_every;
-  both "so is a switch" (listed ~thinking_switch:true ()) nothing open_ not_by_every;
+  let takes_none = (Some [], false) in
+  both "one that takes none leaves none to ask for" (listed ~efforts:[] ()) nothing
+    takes_none None;
+  both "so does one that is only turned on and off"
+    (listed ~efforts:[] ~thinking_switch:true ())
+    nothing takes_none None;
   both "and what neither says" nothing nothing open_ (Some Models_choice.By_nobody);
   both "what both say is what a step can ask for"
     (listed ~efforts:[ Effort_low ] ~thinking_switch:true ())

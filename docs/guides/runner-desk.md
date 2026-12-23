@@ -126,12 +126,14 @@ masc keeper-create --name=runner-desk \
   Do not set `observation_run = "guest_local"` either: that box writes
   wherever the account can, `write_roots` included, and its result counts as
   allowed without the judge.
-- **Models.** The result of a background command comes back to the Keeper
-  through the order it uses: the one on the Models screen, or the default order
-  ([Accounts, orders and models](models.md)). When the server has not loaded that
-  order, every background start is refused with "run_in_background needs a
-  runtime route that can receive tool-result receipts"
-  (`lib/keeper/keeper_client_tool_outbox_wake.ml`,
+- **Runtime route.** Background commands need a route that can receive
+  tool-result receipts. Give the Keeper a runtime assignment in
+  `[runtime.assignments]` of `runtime.toml`
+  ([Keeper manual](../KEEPER-USER-MANUAL.md)). Every candidate on its route,
+  spill candidates included, has to be in the runtime catalog. Otherwise every
+  background start is refused with "run_in_background needs a runtime route
+  that can receive tool-result receipts", whichever runtime is running at the
+  moment (`lib/keeper/keeper_client_tool_outbox_wake.ml`,
   `lib/keeper/keeper_execute_background.ml`).
 
 ## 4. The three box commands

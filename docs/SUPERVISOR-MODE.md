@@ -67,9 +67,8 @@ Other reviews without a verdict need no operator step here:
 
 - A review that a restart or a cancelled run cut is asked again as a new attempt
   when the server starts or the review is woken.
-- When an official client exits or a service's reply is lost before a verdict was
-  reported, the next step of that job (`verifier_exact`) is asked. If none gives a
-  verdict, a timer asks again.
+- When an official client exits or a provider's reply is lost before a verdict was
+  reported, the next slot is asked. If no slot gives a verdict, a timer asks again.
 - A verdict that could not be written to its Task is kept. When the log line says
   `will retry: Commit_failed`, the server writes it again and asks no reviewer.
 - `will retry: Infrastructure_unavailable` means the record store could not be

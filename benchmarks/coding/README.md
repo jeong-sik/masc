@@ -156,8 +156,8 @@ The suite's episode cost and cost-per-solve metrics exclude those prices and
 remain unknown wherever an episode lacks scoped spending. External system
 calls are outside the Keeper measurement.
 Quality, cost and confidence intervals are calculated per cohort. Provider/model
-labels identify the configured request; they do not attest which provider
-actually answered.
+labels identify the configured request; they do not attest which provider a
+failover actually selected.
 
 Within each cohort, `acceptance_with_worker_check` counts episodes that passed
 artifact grading and any check the case asked the worker to run after its edit.

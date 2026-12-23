@@ -496,22 +496,18 @@ worker 요청의 선택적인 `schema` JSON object를 모델 요구사항으로 
 
 ```toml
 [runtime.addon_exact_lanes.operator-quiz.author]
-steps = [
-  { service = "glm-coding", model = "glm-5.3" },
-  { service = "claude-code", model = "claude-haiku-5-5" },
-]
+slots = ["glm-coding.glm-5-3", "claude-code"]
 max_output_tokens = 8192
 ```
 
 - 첫 키는 설치 선언의 `id`, 둘째 키는 출력 이름이다. 선언 `id` 가 bare key 가 아니면 따옴표로 감싼다.
-- 표의 키와 규칙은 `[runtime.exact_output_lanes.<작업>]` 과 같다([참고 문서](../RUNTIME-TOML-REFERENCE.md#runtimeaddon_exact_lanesdeclarationoutput)). `enabled`, `steps`, `max_output_tokens` 를 쓴다.
-- `steps` 는 답할 모델의 순서다. 칸마다 서비스와 모델을 적고, 그 서비스의 계정이 적힌 순서대로 답한다. `steps` 가 없는 표는 기본 순서를 따른다.
-- 공식 클라이언트 계정은 `[providers.<계정>]` 에 `max-concurrent` 를 적는다. 부를 때마다 이 기계에 프로세스가 하나 뜨기 때문에, 적힌 수만큼만 띄운다. 없으면 로드가 거절된다.
-- HTTP 계정은 `exact-body-timeout-s` 를 적는다. 없는 계정을 새로 부르게 하는 저장은 거절된다.
-- 출력 스키마를 따로 받지 못하는 ACP 클라이언트도 부를 수 있다. 스키마 안내문을 프롬프트 끝에 붙이고 답의 JSON 을 엄격하게 읽는다.
+- 표의 키와 규칙은 `[runtime.exact_output_lanes.<lane>]` 와 같다. `enabled`, `steps`, `slots`, `max_output_tokens`, `thinking` 을 쓰고, body deadline 이 없는 provider 의 slot 은 같은 방식으로 거절된다. ACP host 처럼 output-schema 채널이 없는 CLI slot 은 받는다. 스키마 안내문을 프롬프트 끝에 붙이고 답의 JSON 을 엄격하게 읽는다.
+- `steps` 에는 `{ service = "claude-code", model = "claude-haiku-5-5" }` 처럼 서비스와 모델을 적는다. 칸의 키는 [순서의 칸](../RUNTIME-TOML-REFERENCE.md)과 같다. `slots` 나 `thinking` 과 같은 표에 적으면 로드가 거절한다.
+- `slots` 에는 HTTP runtime id 와 공식 클라이언트 runtime id 를 함께 적는다. 적힌 순서대로 걷는다. HTTP slot 인지 CLI slot 인지는 id 가 가리키는 runtime 이 정한다. `cli_slots` 키가 있는 표는 로드가 거절한다.
+- CLI slot 이 부르는 계정은 `[providers.<계정>]` 에 `max-concurrent` 를 적는다. CLI slot 하나는 이 기계에서 뜨는 프로세스라서, lane 은 적힌 수만큼만 띄운다. 없으면 로드가 거절된다.
 - add-on lane 은 필수가 아니다. `enabled = false` 로 꺼도 서버는 시작하고, 그 lane 은 `Exact_lane_off` 로 답한다.
 - `runtime.toml` 은 설치 선언보다 먼저 읽힌다. 그래서 선언에 없는 이름의 표도 로드된다. 선언된 출력에 표가 없으면 그 lane 은 `Exact_lane_unconfigured` 로 답한다.
-- 계정 연결을 끊으면 이 표의 칸에서도 그 계정이 빠지고, 그 계정만 부르던 칸은 칸째 빠진다. 화면은 같이 빠질 칸을 보여 주고 한 번 묻는다. 칸이 하나도 안 남은 표는 기본 순서를 따른다. prompt preset 은 이 표의 `steps`, `enabled`, `max_output_tokens` 를 저장하고 되돌린다.
+- 계정을 제거하면 이 표의 slot 도 함께 빠지고, 켜진 lane 을 비우는 제거는 거절된다. 칸이 `accounts` 에 적은 계정은 그 칸을 먼저 고쳐야 제거된다. prompt preset 은 이 표의 `steps`, `enabled`, `max_output_tokens` 를 저장하고 되돌린다.
 
 ### 플러그인의 역할별 모델 배정
 
@@ -641,12 +637,12 @@ host가 호출하지 않는다.
   모델 제공자에게 전송될 수 있다. 목록 응답 전체에 `max_reply_bytes`가 적용된다.
 - 호스트는 발화 역할과 순서, 한 발화 안의 이미지 배열 순서를 보존한다. 글과
   그림의 전송 형식은 제공자마다 다르다. 한 번의 `user` 발화에 질문과 그림을
-  함께 담으면 이미지를 읽는 모델을 HTTP 서비스와 공식 클라이언트 어느 쪽 칸으로든 적을 수 있다.
+  함께 담으면 이미지 입력을 지원하는 HTTP와 공식 CLI 연결을 사용할 수 있다.
   검수 패널의 해당 역할은 `images: true`와 `single_user_message: true`를 함께 선언한다.
-  그림이 여러 발화에 걸치거나 assistant 이력이 있으면 호스트가 공식 클라이언트를 건너뛴다.
-  이때 그림을 받을 수 있는 HTTP 서비스의 칸이 필요하다. 그림을 받을 수 없는 HTTP 부름은
-  실행 기록의 `excluded`에 남고, 공식 클라이언트가 그림을 뺀 질문으로 대신 답하는 일은 없다.
-  부를 수 있는 것이 없으면 설정 거절로 남고 설정 변경 후 같은 요청을 다시 낼 수 있다.
+  그림이 여러 발화에 걸치거나 assistant 이력이 있으면 호스트가 CLI를 건너뛴다.
+  이때 그림을 받을 수 있는 HTTP 연결이 필요하다. 글 전용 HTTP 연결은 실행 기록의
+  `excluded`에 남고 CLI가 그림을 뺀 질문으로 대신 답하는 일은 없다.
+  보낼 수 있는 슬롯이 없으면 설정 거절로 남고 설정 변경 후 같은 요청을 다시 낼 수 있다.
 - 독자 시험에서는 정답이나 제작 기록을 빼고 같은 화면의 조작 전후 그림과 질문을
   한 요청에 담는다. 다른 화면 폭이나 수정본은 새 요청으로 보낸다. 역할, 그림 내용,
   순서를 포함해 요청을 식별하므로 같은 ID로 그림을 바꾸면 `request_id_reused`다.
@@ -760,7 +756,7 @@ visibilities = ["public", "unlisted"]
 ```
 
 - `kind` 는 지금 `board`, `repository`, `wiki`, `github_pulls` 다(아래). `board` 는 `visibilities` 가 꼭 있어야 하고 Board 의 값(`public`, `unlisted`, `internal`, `direct`)을 소문자로 쓴다. 기본값은 없다. `direct` 는 적었을 때만 읽는다.
-- 이 visibility 의 글은 패키지의 exact output 에 답하는 서비스에게 갈 수 있다. `internal` 을 넣기 전에 그 서비스가 내부 글을 받아도 되는지 확인한다.
+- 이 visibility 의 글은 패키지의 exact output 에 묶인 slot 의 provider 에게 갈 수 있다. `internal` 을 넣기 전에 그 provider 가 내부 글을 받아도 되는지 확인한다.
 - 요청은 `{"kind": "read_records", "request_id", "source_id", "after"}` 다. `after` 는 이전 결과의 `next_cursor` 이거나, 처음부터 읽을 때는 없거나 `null` 이다.
 - 아직 커서가 없는 패키지는 `after` 대신 `since`(Unix 시각, 초)를 보내 그때부터 만든 기록만 읽는다. Board 는 글·댓글을 쓴 시각, `repository` 는 커밋 시각, `github_pulls` 는 그 PR 을 merge 한 커밋의 커밋 시각, `wiki` 는 `log.md` 에 찍힌 분으로 판다. `after` 에 커서를 적고 `since` 도 보내면 그 요청은 잘못된 요청이다. `after` 가 `null` 이면 `since` 와 같이 보내도 된다. 그 시각 뒤로 기록이 없으면 `records` 는 비고 `next_cursor` 는 `null` 이다. 다만 `github_pulls` 는 기록을 내지 않는 커밋을 지나쳤으면 지나친 마지막 커밋을 `next_cursor` 로 준다(아래).
 - 결과는 `{"status": "records", "source_id", "records", "next_cursor", "complete", "sha256"}` 다. 오래된 것부터, frame 에 들어가는 만큼 담는다. 도중에 읽을 수 없는 커밋이나 pull request 를 만나면 그 앞까지 `complete: false` 로 준다. Board 기록은 글(id, 작성자, 작성·수정 시각, visibility, 제목, 본문)과 그 글의 댓글(id, 글 id, 작성자, 작성 시각, 본문)이다.

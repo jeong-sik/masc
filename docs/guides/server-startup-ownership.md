@@ -87,25 +87,13 @@ a workspace whose lease was never taken. It says who holds the lease when it
 last asked the kernel, and does not keep a later `masc start` from taking
 the workspace.
 
-## A server that waits for its settings
-
-A server that finds no `runtime.toml`, or one it refuses, still takes the workspace
-and its port. It comes up without Keepers and logs why, and `/health` says
-`setup_required` in `startup.model_runtime` to a signed-in caller. The owner can sign
-in and change the settings. The first save the server accepts starts the Keepers at
-once: a change on the Models screen or with `masc models connect`, a connected account,
-or the whole file from the dashboard. When the file was corrected in an editor, choose
-**Read it now** on the Models screen, run `masc setup` or `masc runtime-resume` once, or
-restart the server. What each table takes is in the
-[runtime.toml reference](../RUNTIME-TOML-REFERENCE.md).
-
 ## Other commands
 
 `masc setup-server` and `masc setup-stop-previous-owner`, the read and the
 stop the setup journey runs, find the server the same way and refuse the
 same owners. So do `masc setup`, `masc runtime-resume` and the commands
-that save runtime.toml through the running server (`masc config set`,
-`masc models connect`). All of these but `masc setup-server` send the local
+that save runtime.toml through the running server (`masc config set` and
+the setup commands). All of these but `masc setup-server` send the local
 operator's credential. It goes only to the process the kernel names as
 lease owner and announcer of the port, which these commands take as a
 `Server_upgrade_preparation.server_listener` that only

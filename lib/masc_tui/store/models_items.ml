@@ -82,6 +82,7 @@ let both (one : Wire_model_listing.model) (other : Wire_model_listing.model) :
       (match one.efforts, other.efforts with
       | Some ones, Some others ->
           Some (List.filter (fun effort -> List.mem effort others) ones)
+      | Some [], None | None, Some [] -> Some []
       | Some _, None | None, (Some _ | None) -> None);
     thinking_switch = one.thinking_switch && other.thinking_switch;
   }

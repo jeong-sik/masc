@@ -481,6 +481,10 @@ val fork_completion : stimulus -> fork_completion option
 val validate_fork_completion : stimulus -> (unit, string) result
 (** Validate both digests and their binding to the durable post id. *)
 
+val validate_delivery_identity : stimulus -> (unit, string) result
+(** The fork and tool result identities that may cross the persistence
+    boundary. Both admission paths and the decoder use the same check. *)
+
 val patchbay_event : stimulus -> patchbay_event option
 (** The [Patchbay_event] carried by [stimulus], or [None] for every other
     kind. A reader that counts the patchbay's rows takes them through this
@@ -510,16 +514,20 @@ val stimulus_identity_equal : stimulus -> stimulus -> bool
     Urgency remains part of the queue identity. *)
 
 val admission_identity_equal : stimulus -> stimulus -> bool
-(** Match a direct or routing-pending Board delivery, or a [Patchbay_event],
-    by its event identity regardless of the urgency assigned by this producer.
-    An existing row owns its urgency. Other payloads use
-    {!stimulus_identity_equal}. *)
+(** A producer retry preserves the existing urgency of a Board signal,
+    routing-pending Board delivery, Patchbay event, fork result, check-run
+    result or tool result. Other payloads use {!stimulus_identity_equal}.
+    Selection and acknowledgement still check the exact queue identity. *)
 
 type stimulus_identity
 (** Canonical immutable identity projection for {!stimulus}, suitable as an
     ordered key in {!Stimulus_identity_set} and {!Stimulus_identity_map}. *)
 
 val stimulus_identity : stimulus -> stimulus_identity
+
+val admission_identity : stimulus -> stimulus_identity
+(** Producer index key for {!admission_identity_equal}. Never use it for
+    an acknowledgement or as the identity of a selected incarnation. *)
 
 module Stimulus_identity_set : Set.S with type elt = stimulus_identity
 module Stimulus_identity_map : Map.S with type key = stimulus_identity

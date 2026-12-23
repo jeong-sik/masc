@@ -522,6 +522,13 @@ val load_file : string -> string
     names for one inode do not share a mutex. *)
 val load_file_locked : string -> string
 
+(** [Unix.lstat] under that same mutex, so no append of this process is half
+    done: a write gives a file its new times before its new length, and a
+    plain [lstat] between the two reads like a same-length edit. Appends made
+    by another process are not waited for. Dispatch and cancellation follow
+    {!load_file_locked}; raises [Unix.Unix_error] as [lstat] does. *)
+val lstat_between_appends : string -> Unix.stats
+
 (** Read binary physical lines to EOF under that same mutex, in reverse file
     order. The final unterminated line is included; no JSON parsing, blank-line
     filtering, history cap or missing-file default is applied. Uses

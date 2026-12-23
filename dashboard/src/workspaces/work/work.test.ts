@@ -2350,7 +2350,8 @@ describe('workspaces/work', () => {
                 gqlDashboardGateResolvedItem({
                   approvalId: row.id,
                   keeperName: 'fixture-keeper',
-                  toolName: `tool-of-${row.id}`,
+                  toolName: row.id === 'res-mid' ? 'outside_text_auto' : `tool-of-${row.id}`,
+                  heldTool: row.id === 'res-mid' ? 'held-tool' : null,
                   decisionKind: 'APPROVE',
                   decisionSource: 'HUMAN_OPERATOR',
                   decisionReason: null,
@@ -2389,6 +2390,9 @@ describe('workspaces/work', () => {
       .map((row) => row.querySelector('td')?.textContent?.trim())
     expect(shownTimes()).toEqual(['3분 전', '12분 전', '2시간 전'])
     expect(timeHeader().getAttribute('aria-sort')).toBe('descending')
+    // An outside-text review shows the tool it held, not its own operation.
+    expect(container.querySelector('tbody')?.textContent).toContain('held-tool')
+    expect(container.querySelector('tbody')?.textContent).not.toContain('outside_text_auto')
 
     timeHeader().querySelector<HTMLButtonElement>('button')!.click()
     await flushUi()
@@ -2460,6 +2464,59 @@ describe('workspaces/work', () => {
     expect(preview('inbox-tool-args')).toBe("preview 'X-Auth-Token: [REDACTED]")
     await select('shell-nested')
     expect(preview('inbox-tool-args')).toBe('preview "Authorization: [REDACTED]')
+  })
+
+  it('names the tool a Patchbay rule holds and does not offer to remember the answer', async () => {
+    globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
+      const url = String(request)
+      if (isDashboardGateRead(url)) {
+        return jsonResponse({
+          data: gqlDashboardGateData({
+            approvalQueue: {
+              __typename: 'DashboardGateApprovalQueueReady',
+              items: [
+                gqlDashboardGatePendingItem({
+                  approvalId: 'held', keeperName: 'k', toolName: 'outside_text_auto', sequence: 1,
+                  inputJson: JSON.stringify({
+                    tool: 'keeper_skill_update', arguments: '{}', effect: 'persists', sources: ['bot_app', 'slack_account'],
+                  }),
+                }),
+                gqlDashboardGatePendingItem({
+                  approvalId: 'unread', keeperName: 'k', toolName: 'outside_text', sequence: 2, inputJson: null,
+                }),
+                gqlDashboardGatePendingItem({
+                  approvalId: 'plain', keeperName: 'k', toolName: 'gate-tool', sequence: 3,
+                  inputJson: '{"tool":"not-the-title"}',
+                }),
+              ],
+            },
+          }),
+        })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData([]) })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const open = async (title: string) => {
+      const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+        .find((button) => button.textContent?.includes(title))
+      expect(row, title).toBeDefined()
+      row!.click()
+      await flushUi()
+      return {
+        heading: container.querySelector('h2.wk-heading')?.textContent,
+        text: container.textContent ?? '',
+        remembers: container.querySelector('.wk-check-label') !== null,
+      }
+    }
+    const held = await open('keeper_skill_update')
+    expect(held).toMatchObject({ heading: 'keeper_skill_update', remembers: false })
+    expect(held.text).toContain('저장하거나 변경')
+    expect(held.text).toContain('봇 · Slack')
+    expect(await open('outside_text')).toMatchObject({ heading: 'outside_text', remembers: false })
+    expect(await open('gate-tool')).toMatchObject({ heading: 'gate-tool', remembers: true })
   })
 
   it('keeps only the recoverable prefix of a server-truncated tool approval', async () => {
@@ -5674,7 +5731,7 @@ describe('workspaces/work', () => {
           previous_mode: 'auto_judge',
           actor: 'admin',
           changed_at: '2026-12-07T06:00:01Z',
-          recovery_status: 'not_requested',
+          recovery_status: (reqBody.mode ?? 'manual') === 'manual' ? 'not_requested' : 'completed',
           recovery_error: null,
           started: 0,
           queued: 0,

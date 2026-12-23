@@ -1,0 +1,114 @@
+/* Connecting an account: the window, the rows in it, and what a row unfolds to. */
+
+/* The window keeps its height while a search or an open row changes what is in it. */
+.mdl-connect-window { display: flex; flex-direction: column; gap: var(--sp-3); block-size: min(760px, 100%); overflow: hidden; }
+.mdl-connect-window .mdl-connect { flex: 1 1 auto; min-block-size: 0; }
+.mdl-connect-window .mdl-connect-list { overflow-y: auto; overscroll-behavior: contain; margin-inline: calc(-1 * var(--sp-4)); padding: var(--sp-1) var(--sp-4) var(--sp-4); }
+.mdl-connect { display: flex; flex-direction: column; gap: var(--sp-3); min-inline-size: 0; }
+.mdl-connect .mdl-search { flex: none; }
+.mdl-connect-list { display: flex; flex-direction: column; gap: var(--sp-4); }
+.mdl-connect :is(h3, p, ul, pre) { margin: 0; }
+.mdl-connect ul { padding: 0; list-style: none; }
+
+/* With nothing connected the same list is the screen, as wide as the window is. */
+.mdl-first-connect { display: flex; flex-direction: column; gap: var(--sp-3); max-inline-size: 760px; }
+.mdl-first-connect h2 { font-size: var(--fs-16); font-weight: 650; }
+.mdl-first-connect > p { max-inline-size: 64ch; color: var(--fg-2); line-height: 1.6; }
+
+.mdl-connect-part { display: flex; flex-direction: column; gap: var(--sp-1); }
+.mdl-connect-part h3 { color: var(--fg-3); font-size: var(--fs-12); font-weight: 400; }
+.mdl-ways { border: 1px solid var(--card-border); border-radius: var(--card-inset-radius); background: var(--card-inset-bg); overflow: clip; }
+.mdl-way + .mdl-way { border-block-start: 1px solid var(--line-1); }
+
+/* ── A service, folded: one button as wide as the list ── */
+.mdl-way-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  background: none;
+  color: var(--fg-1);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.mdl-way-head:hover { background: var(--button-ghost-bg); }
+.mdl-way-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+.mdl-way-head > .ap-icon { flex: none; color: var(--fg-3); transition: transform var(--t-fast) var(--ease); }
+.mdl-way[data-open="true"] > .mdl-way-head > .ap-icon { transform: rotate(180deg); }
+.mdl-way-name { font-weight: 600; overflow-wrap: anywhere; }
+.mdl-way-side { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 var(--sp-3); margin-inline-start: auto; color: var(--fg-3); font-size: var(--fs-12); text-align: end; }
+
+/* ── What this computer has: what it is, and the press beside it ── */
+.mdl-way-line { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); }
+.mdl-way-what { display: flex; flex: 1 1 0; flex-direction: column; min-inline-size: 0; overflow-wrap: anywhere; }
+.mdl-way > :is(.mdl-outcome, .mdl-ask, .mdl-hint) { padding: 0 var(--sp-3) var(--sp-2); }
+
+/* ── A row unfolded ── */
+.mdl-way-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-1) var(--sp-3) var(--sp-4); }
+.mdl-way[data-open="true"] { background: var(--card-bg); }
+.mdl-dialog .mdl-key-form, .mdl-key-form { display: flex; flex-direction: column; gap: var(--sp-2); }
+.mdl-dialog .mdl-key-line, .mdl-key-line { display: flex; flex-flow: row wrap; align-items: center; gap: var(--sp-2); }
+.mdl-key-line .ap-input { flex: 1 1 200px; }
+.mdl-key-side { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-3); font-size: var(--fs-12); line-height: 1.5; }
+.mdl-dialog .mdl-address-form, .mdl-address-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); align-items: baseline; }
+.mdl-address-form .ap-input { inline-size: 100%; }
+.mdl-address-form > :is(.mdl-hint, .mdl-form-acts) { grid-column: 2; }
+.mdl-form-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.mdl-connect .mdl-save { display: inline-grid; place-items: center; }
+.mdl-page { color: var(--info-fg); text-decoration: underline; text-underline-offset: 3px; }
+
+.mdl-plan { display: flex; flex-direction: column; gap: var(--sp-2); }
+/* It stands inside a sentence, so what makes it large enough to touch does not push the words or the lines apart. */
+.mdl-plan .mdl-quiet {
+  margin-block: calc((1lh - max(1lh, var(--mdl-touch, 0px))) / 2);
+  margin-inline-start: calc(-1 * var(--sp-2));
+  padding: 0 var(--sp-2);
+  color: var(--fg-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mdl-plan-choice { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); }
+.mdl-plan-choice label { display: flex; flex: 0 1 auto; flex-direction: column; gap: var(--sp-0); min-inline-size: 0; }
+.mdl-plan-choice .ap-select { max-inline-size: 100%; }
+
+.mdl-command { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.mdl-command code, .mdl-code { padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-md); background: var(--chip-bg); overflow-wrap: anywhere; user-select: all; }
+.mdl-code { font-size: var(--fs-14); font-weight: 650; letter-spacing: 0.04em; }
+.mdl-code-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-block-start: var(--sp-1); }
+.mdl-login { display: flex; flex-direction: column; gap: var(--sp-2); outline: none; }
+.mdl-shown { max-block-size: 9em; overflow: auto; padding: var(--sp-2); border-radius: var(--radius-md); background: var(--bg-0); color: var(--fg-3); font-size: var(--fs-11); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A screen comes whole, with its rows as they are. The list around it is what scrolls down. */
+.mdl-shown[data-screen="true"] { max-block-size: none; white-space: pre; overflow-wrap: normal; }
+/* A word as short as “Up” leaves too little to touch. */
+.mdl-keys > button { min-inline-size: var(--mobile-touch-target-min); }
+
+/* ── What came of it ── */
+.mdl-outcome { display: flex; flex-direction: column; gap: 2px; }
+.mdl-result { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-3); line-height: 1.5; }
+/* These take the focus when what had it is gone. */
+:is(.mdl-result, .mdl-connect-list):focus { outline: none; }
+:is(.mdl-result, .mdl-connect-list):focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.mdl-result-head { font-weight: 600; }
+.mdl-verdict { display: flex; align-items: center; gap: var(--sp-2); }
+.mdl-verdict[data-tone="ok"] { color: var(--ok-fg); }
+.mdl-verdict[data-tone="rest"] { color: var(--warn-fg); }
+.mdl-verdict[data-tone="bad"] { color: var(--err-fg); }
+.mdl-ask { display: flex; flex-direction: column; gap: var(--sp-2); }
+.mdl-connect :is(.mdl-login, .mdl-result, .mdl-ask, .mdl-plan-choice) { scroll-margin-block: var(--sp-4); }
+
+/* ── Accounts that wait for a person, before the form for another one ── */
+.mdl-waiting { display: flex; flex-direction: column; gap: var(--sp-3); }
+.mdl-waiting > li { display: flex; flex-direction: column; gap: var(--sp-2); }
+.mdl-waiting .mdl-result { padding: 0; }
+.mdl-way-body > h4 { margin: 0; padding-block-start: var(--sp-3); border-block-start: 1px solid var(--line-1); font-size: var(--fs-13); font-weight: 600; }
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-connect-window { block-size: 100%; }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-plan { --mdl-touch: var(--mobile-touch-target-min); }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-way-head { min-block-size: var(--mobile-touch-target-min); }
+/* Beside the name, what removes a login would leave the sentences no room. */
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-way-line:has(> .mdl-quiet) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-way-line > .mdl-quiet { grid-area: 2 / 1; justify-self: start; margin-inline-start: calc(-1 * var(--sp-2)); }

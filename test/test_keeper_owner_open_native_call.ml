@@ -545,9 +545,13 @@ let test_recovery_projects_committed_batch fault () =
   in
   ignore (owner_ok (enqueue head "first"));
   ignore (owner_ok (enqueue member "second"));
-  Owner.For_testing.observe_state_changes ~sw (fun () ->
-    if !executed <> [] && Option.is_none (Owner.turn_in_flight owner)
-    then ignore (Eio.Promise.try_resolve notify_finished (Ok ())));
+  (* The Owner announces its turns when it frees the turn slot. *)
+  let subscriber = "open-native-batch" in
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
+    ~callback:(fun (_ : Sse.external_event) ->
+      if !executed <> [] && Option.is_none (Owner.turn_in_flight owner)
+      then ignore (Eio.Promise.try_resolve notify_finished (Ok ()))) ();
+  Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external subscriber);
   ready := true;
   owner_ok (Owner.wake_operation_drain owner);
   (match Eio.Time.with_timeout_exn env#clock settle_deadline_s

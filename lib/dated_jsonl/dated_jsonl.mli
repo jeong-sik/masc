@@ -826,6 +826,12 @@ module For_testing : sig
   (** Observe each open of this exact file after selecting the range
       and before opening the input for the reader. *)
 
+  val with_after_inspection :
+    path:string -> inspected:(unit -> unit) -> (unit -> 'a) -> 'a
+  (** Call [inspected] after each inspection of this exact path, before the
+      reader compares what it saw. An inspection made under the append mutex
+      is not reported. *)
+
   val with_settled_read_contention : path:string -> contended:(unit -> unit) ->
     acquired:(unit -> unit) -> (unit -> 'a) -> 'a
   (** Report a conflicting writer lock and the acquired read lock before fstat. *)

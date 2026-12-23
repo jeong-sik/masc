@@ -1,7 +1,6 @@
 (** The dice of a campaign.
 
-    A campaign keeps its seed in the log, and every die comes from the seed and
-    from what it is rolled for. So a call that is sent again rolls the same
+    A campaign keeps its seed in the log and shows it in no reply. Every die comes from the seed and from what it is rolled for. So a call that is sent again rolls the same
     dice: nobody rolls until they like the number. What the dice come to is
     counted by [proofs/trpg_rules]. *)
 

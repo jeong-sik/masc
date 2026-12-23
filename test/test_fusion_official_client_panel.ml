@@ -555,10 +555,10 @@ let test_claude_review_session () =
         Yojson.Safe.from_file (claude_cli ^ ".argv.json")
         |> Yojson.Safe.Util.to_list |> List.mem (`String "--no-session-persistence")
     in
-    check bool "guarded picture reviews leave no resumable session" true
+    check bool "a guarded picture review saves no session" true
       (unsaved ~model_guard:ignore [review_image]);
-    check bool "an ordinary operator image turn keeps its launch mode" false (unsaved [review_image]);
-    check bool "a text vote keeps its launch mode" false (unsaved ~model_guard:ignore []))
+    check bool "an operator's image turn saves no session" true (unsaved [review_image]);
+    check bool "a text vote saves no session" true (unsaved ~model_guard:ignore []))
 ;;
 
 let test_claude_panel_effort_ignores_http_catalog requested expected_effort expected_thinking () =

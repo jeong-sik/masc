@@ -1466,7 +1466,12 @@ describe('setGateMode', () => {
       },
     },
     {
-      label: 'non-auto mode without recovery',
+      label: 'always allow with a waiting outside-text review',
+      requestedMode: 'always_allow' as const,
+      response: { ...completedResponse, mode: 'always_allow' },
+    },
+    {
+      label: 'manual mode without recovery',
       requestedMode: 'manual' as const,
       response: {
         ...completedResponse,

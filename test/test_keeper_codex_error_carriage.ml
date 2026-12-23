@@ -51,11 +51,21 @@ let class_of (err : Agent_core.Error.t) =
         | Some (Keeper_provider_refusal.Spawn_refused _) -> "provider_refusal:spawn_refused"
         | Some (Keeper_provider_refusal.Key_refused _) -> "provider_refusal:key_refused"
         | Some (Keeper_provider_refusal.Account_busy _) -> "provider_refusal:account_busy"
-        | None -> "internal"))
+        | None ->
+          (match Masc.Keeper_required_tools.of_core_error carried with
+           | Some { reason = Installed_client_keeps_native_tools _; _ } ->
+             "required_tools:installed_client"
+           | Some
+               { reason =
+                   ( Native_tools_cannot_be_disabled | Model_tools_disabled
+                   | Binding_tools_unsupported | No_tools_supplied )
+               ; _
+               } -> "required_tools:other"
+           | None -> "internal")))
   | other -> "unexpected:" ^ Agent_core.Error.to_string other
 
 let check label error expected =
-  Alcotest.(check string) label expected (class_of (Map.codex_error_to_core_error error))
+  Alcotest.(check string) label expected (class_of (Map.codex_error_to_core_error ~runtime_id:"codex.fixture" error))
 
 (* Every constructor appears exactly once; a new variant fails to compile in
    [codex_error_to_core_error] (no catch-all) before it can be missed here. *)
@@ -78,9 +88,9 @@ let test_every_variant_lands_in_its_class () =
   check "reasoning effort admission failed"
     (Codex.Reasoning_effort_admission_failed {model="fixture";detail="no advertised tier"})
     "provider:unavailable";
-  check "pre-tool hook not in force"
-    (Codex.Pre_tool_hook_not_in_force Codex.No_hook_listed)
-    "provider:unavailable";
+  (* The lane asks its next candidate, as for any client that cannot hold a
+     run to MASC's tools. *)
+  check "thread not isolated" Codex.Thread_not_isolated "required_tools:installed_client";
   (* Split from [Spawn_failed]: a client that died after it
      started is a closed connection, and the pane needs to say so without
      reading the rendered sentence. Rotation is unchanged —
@@ -201,7 +211,7 @@ let test_codex_error_info_lands_in_its_class () =
    that records nothing. *)
 let test_usage_limit_routes_to_hard_quota () =
   let error =
-    Map.codex_error_to_core_error
+    Map.codex_error_to_core_error ~runtime_id:"codex.fixture"
       (Codex.Turn_failed
          { detail = "You've hit your usage limit."
          ; codex_error_info = Some Codex.Codex_error_info.Usage_limit_exceeded
@@ -227,7 +237,7 @@ let test_usage_limit_routes_to_hard_quota () =
 let test_host_stop_and_closed_connection_carry_their_fields () =
   let classify error =
     Keeper_internal_error.classify_masc_internal_error
-      (Map.codex_error_to_core_error error)
+      (Map.codex_error_to_core_error ~runtime_id:"codex.fixture" error)
   in
   (match classify Codex.Runtime_shutting_down with
    | Some (Keeper_internal_error.Host_stopped_turn { runtime_id; stop }) ->
@@ -354,7 +364,7 @@ let test_accepted_transport_failure_fences_replay_but_routes_timeout () =
   let after_dispatch = Codex.Timeout (Runtime_timeout_payload.of_codex ~seconds:300. ~turn_accepted:true) in
   match Keeper_runtime_failure_route.route_of_error
           ~boundary:Keeper_runtime_failure_route.Agent_core_execution
-          (Map.codex_error_to_core_error after_dispatch) with
+          (Map.codex_error_to_core_error ~runtime_id:"codex.fixture" after_dispatch) with
   | Keeper_runtime_failure_route.Retry_after_observed
       {retry_class = Provider_timeout; _} -> ()
   | _ -> Alcotest.fail "accepted timeout lost its next-turn provider evidence"

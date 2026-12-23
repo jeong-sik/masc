@@ -18,7 +18,8 @@ import {
   type SeatName,
 } from './model-types'
 
-export type AccountField = 'enabled' | 'label' | 'max_concurrent'
+/** `there` is whether there is an account of the name. */
+export type AccountField = 'enabled' | 'label' | 'max_concurrent' | 'there'
 
 /** What an edit is about. */
 export type Target =
@@ -92,6 +93,8 @@ function readField(account: ModelAccount, field: AccountField): unknown {
       return account.label
     case 'max_concurrent':
       return account.maxConcurrent
+    case 'there':
+      return true
   }
 }
 

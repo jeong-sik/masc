@@ -439,14 +439,14 @@ let rec tree_newest_mtime_nofollow ~expected_uid path =
        Some stat.Unix.st_mtime)
 ;;
 
-(* Remove an owned file or directory tree bottom-up without following symlinks.
+(* Remove an owned file or directory tree bottom-up without following symlinks:
+   a link is unlinked and what it names stays.
    Re-checks [lstat] ownership and file kind before every unlink/rmdir. *)
 let rec remove_owned_tree_nofollow ~expected_uid path =
   match Unix.lstat path with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
   | exception Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
   | stat when stat.Unix.st_uid <> expected_uid -> Error "entry is not owned by effective uid"
-  | { Unix.st_kind = Unix.S_LNK; _ } -> Error "refusing to remove symbolic link"
   | { Unix.st_kind = Unix.S_DIR; _ } ->
     (match Sys.readdir path with
      | exception Sys_error detail -> Error detail
@@ -468,7 +468,7 @@ let rec remove_owned_tree_nofollow ~expected_uid path =
           | () -> Ok ()
           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
           | exception Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)))
-  | { Unix.st_kind = Unix.S_REG; _ } ->
+  | { Unix.st_kind = (Unix.S_REG | Unix.S_LNK); _ } ->
     (match Unix.unlink path with
      | () -> Ok ()
      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
@@ -925,7 +925,6 @@ type temp_orphan_sweep_report =
 type temp_entry_class =
   | Temp_pid_dir of int
   | Temp_pid_file of int
-  | Temp_aged_dir
   | Temp_aged_file
   | Temp_aged_any
   | Temp_unrelated
@@ -954,34 +953,26 @@ let parse_positive_pid_after ~prefix ~sep ~suffix name =
 ;;
 
 let classify_temp_entry name =
-  match parse_positive_pid_after ~prefix:"masc-completion-review-" ~sep:'-' ~suffix:"" name with
+  match Runtime_process_folder.owner name with
   | Some pid -> Temp_pid_dir pid
   | None ->
-    (match parse_positive_pid_after ~prefix:"masc-agy-acp-" ~sep:'-' ~suffix:"" name with
-     | Some pid -> Temp_pid_dir pid
+    (match parse_positive_pid_after ~prefix:"masc-claude-system-" ~sep:'-' ~suffix:".txt" name with
+     | Some pid -> Temp_pid_file pid
      | None ->
-       (match parse_positive_pid_after ~prefix:"masc-claude-system-" ~sep:'-' ~suffix:".txt" name with
+       (match
+          parse_positive_pid_after ~prefix:"masc_process_eio_stderr_" ~sep:'_' ~suffix:".tmp" name
+        with
         | Some pid -> Temp_pid_file pid
         | None ->
-          (match
-             parse_positive_pid_after ~prefix:"masc_process_eio_stderr_" ~sep:'_' ~suffix:".tmp" name
-           with
-           | Some pid -> Temp_pid_file pid
-           | None ->
-             (* Untagged [masc-agy-acp-*] dirs may belong to long-lived persistent
-                ACP children (>24h) whose static config files are never rewritten,
-                so only PID-tagged [masc-agy-acp-<pid>-*] dirs are reclaimed here. *)
-             if String.starts_with ~prefix:"masc-antigravity-usage-" name
-             then Temp_aged_any
-             else if String.starts_with ~prefix:"masc-completion-review-" name
-             then Temp_aged_dir
-             else if String.starts_with ~prefix:"masc-claude-system-" name
-                     && String.ends_with ~suffix:".txt" name
-             then Temp_aged_file
-             else if String.starts_with ~prefix:"masc_process_eio_stderr" name
-                     && String.ends_with ~suffix:".tmp" name
-             then Temp_aged_file
-             else Temp_unrelated)))
+          if String.starts_with ~prefix:"masc-antigravity-usage-" name
+          then Temp_aged_any
+          else if String.starts_with ~prefix:"masc-claude-system-" name
+                  && String.ends_with ~suffix:".txt" name
+          then Temp_aged_file
+          else if String.starts_with ~prefix:"masc_process_eio_stderr" name
+                  && String.ends_with ~suffix:".tmp" name
+          then Temp_aged_file
+          else Temp_unrelated))
 ;;
 
 let sweep_stale_temp_orphans
@@ -1023,10 +1014,10 @@ let sweep_stale_temp_orphans
                   (match remove_owned_tree_nofollow ~expected_uid path with
                    | Ok () -> { acc with removed_files = acc.removed_files + 1 }
                    | Error _ -> { acc with failed = acc.failed + 1 })
-                | (Temp_pid_dir _ | Temp_pid_file _ | Temp_aged_dir | Temp_aged_file | Temp_aged_any | Temp_unrelated),
+                | (Temp_pid_dir _ | Temp_pid_file _ | Temp_aged_file | Temp_aged_any | Temp_unrelated),
                   (Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
                   acc))
-         | Temp_aged_dir | Temp_aged_file | Temp_aged_any ->
+         | Temp_aged_file | Temp_aged_any ->
            let path = Filename.concat temp_dir name in
            (match Unix.lstat path with
             | exception Unix.Unix_error _ -> acc
@@ -1035,10 +1026,9 @@ let sweep_stale_temp_orphans
               let st_kind = stat.Unix.st_kind in
               let kind_matches =
                 match entry_class, st_kind with
-                | Temp_aged_dir, Unix.S_DIR -> true
                 | Temp_aged_file, Unix.S_REG -> true
                 | Temp_aged_any, (Unix.S_DIR | Unix.S_REG) -> true
-                | (Temp_aged_dir | Temp_aged_file | Temp_aged_any | Temp_pid_dir _ | Temp_pid_file _ | Temp_unrelated),
+                | (Temp_aged_file | Temp_aged_any | Temp_pid_dir _ | Temp_pid_file _ | Temp_unrelated),
                   (Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
                   false
               in

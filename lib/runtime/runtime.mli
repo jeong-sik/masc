@@ -753,10 +753,10 @@ val verifier_runtime_admission : t -> (unit, string) result
 (** The one answer to "can this runtime judge a completion review?", used by
     lane resolution, readiness, dispatch and the runtime-file writer.
 
-    A verifier candidate must expose mediated tools without native reads, which
-    Agent Core and Claude Code meet and other official clients do not. An Agent
-    Core binding must additionally take inline tools and a system prompt,
-    because the review is dispatched with required tools and the managed
+    A verifier candidate must take MASC's tools and run without its own,
+    which every execution owner can. So what can fail is the model: an
+    official client's must have [tools-support]. An Agent Core binding must take inline tools and a system
+    prompt, because the review is dispatched with required tools and the managed
     verification.system prompt: without either, the dispatch is refused one
     attempt later by [Keeper_required_tools] or by AGENT_CORE's
     [Unsupported_system_prompt] (#37382). *)
@@ -764,7 +764,7 @@ val verifier_runtime_admission : t -> (unit, string) result
 val verifier_cli_slot_admission : runtime_id:string -> (unit, string) result
 (** Admit the exact official-client binding with required tool support, without
     expanding any same-named Keeper lane. Lane-only IDs, Agent Core runtimes,
-    and clients without native-tool suppression are refused. *)
+    and clients whose model takes no tools are refused. *)
 
 val verifier_cli_slot_admission_in
   :  runtimes:t list

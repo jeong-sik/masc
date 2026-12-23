@@ -1,64 +1,16 @@
 /** Every model a person can choose, by the service it is called through, narrowed by what they type. */
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
-import type { ModelOffer, ModelService } from './model-types'
+import { connectRefusalWords } from './connect/connect-refusals'
+import { useListings } from './listings'
+import { groupsFor, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
+import type { ModelSettings, StepUse } from './model-types'
 import { useModels } from './models-view'
-import { billingWords, say, tokenWords } from './words'
-import { resolveCopy } from '../../lib/copy'
-
-interface Option {
-  readonly id: string
-  readonly service: ModelService
-  readonly model: string
-  /** `null` for a name a person typed that no service lists. */
-  readonly offer: ModelOffer | null
-}
-
-interface Group {
-  readonly id: string
-  readonly head: string
-  readonly options: readonly Option[]
-}
-
-const plain = (text: string): string => text.toLowerCase().replace(/[-._]/g, '')
-
-function finds(query: string, service: ModelService, model: string): boolean {
-  const text = plain(`${model} ${service.name} ${service.label}`)
-  return query.split(/\s+/).every((word) => text.includes(plain(word)))
-}
-
-function serviceHead(service: ModelService): string {
-  const billings = [...new Set(service.accounts.map((account) => account.billing))].map((billing) => resolveCopy(billingWords(billing)))
-  const isOff = service.accounts.every((account) => !account.enabled)
-  return [service.label, ...billings, ...(isOff ? [say('켜진 계정이 없습니다', 'no account is on')] : [])].join(' · ')
-}
-
-const lists = (service: ModelService, model: string): boolean => service.offers.some((offer) => offer.model === model)
-
-/** Whether a service lists a model that cannot do what one is wanted for. */
-const listsUnfit = (service: ModelService, model: string, takes: (offer: ModelOffer) => boolean): boolean =>
-  service.offers.some((offer) => offer.model === model && !takes(offer))
-
-/** The models that match, and at the end the typed text itself through each service that does not list it: it may still take it. */
-function groupsFor(services: readonly ModelService[], query: string, takes: (offer: ModelOffer) => boolean): readonly Group[] {
-  const listed = services.flatMap((service): Group[] => {
-    const options = service.offers
-      .filter((offer) => takes(offer) && finds(query, service, offer.model))
-      .map((offer): Option => ({ id: `${service.name}/${offer.model}`, service, model: offer.model, offer }))
-    return options.length > 0 ? [{ id: service.name, head: serviceHead(service), options }] : []
-  })
-  const typed = query.trim()
-  const others = services.filter((service) => !lists(service, typed))
-  if (typed.length < 2 || /\s/.test(typed) || others.length === 0) return listed
-  return [...listed, {
-    id: '',
-    head: say('목록에 없는 이름으로 부르기', 'Call it by this name'),
-    options: others.map((service): Option => ({ id: `?${service.name}`, service, model: typed, offer: null })),
-  }]
-}
+import type { ModelRef } from './step-draft'
+import { accountName, say, tokenWords } from './words'
 
 /** Moves the list, and not the page around it. The option and the ones beside it come into sight. */
 function showIn(list: HTMLElement | null, selector: string): void {
@@ -70,13 +22,44 @@ function showIn(list: HTMLElement | null, selector: string): void {
   else if (bottom + height > frame.bottom) list.scrollTop += bottom + height - frame.bottom
 }
 
-export interface ModelPickerProps {
-  readonly takes: (offer: ModelOffer) => boolean
-  readonly isPicked: (service: string, model: string) => boolean
-  readonly onPick: (service: string, model: string) => void
+function ModelWords({ row, isPicked }: { readonly row: ModelRow; readonly isPicked: boolean }) {
+  return html`
+    <span className="mdl-option-name">${row.label}</span>
+    <span className="mdl-option-side tnum">
+      ${isPicked && html`<${ShellIcon} name="check" size=${13} />`}
+      ${!row.isTyped && (row.window === null ? say('컨텍스트 모름', 'context unknown') : tokenWords(row.window))}
+    </span>
+  `
 }
 
-export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
+function MoreWords({ row: { account, listing } }: { readonly row: MoreRow }) {
+  const { stored } = useModels()
+  const { ko, en } = accountName(stored, account)
+  return html`
+    <span className="mdl-option-name">${say(`${ko} 계정에서 더 찾기`, `Find more on ${en}`)}</span>
+    <span className="mdl-option-side">${listing?.kind === 'asking'
+      ? say('찾는 중입니다', 'Looking')
+      : listing && say('찾지 못했습니다', 'Could not look')}</span>
+  `
+}
+
+/** Why an account gave no list, `null` when it was not asked or has not answered yet. */
+function noListWords(stored: ModelSettings, { listing }: MoreRow): string | null {
+  if (listing === null || listing.kind === 'asking') return null
+  const reasons = listing.kind === 'refused'
+    ? listing.refusals.map((refusal) => connectRefusalWords(refusal, stored))
+    : [listing.message, say('다시 누르면 한 번 더 찾습니다.', 'Press it to look once more.')].filter((line) => line !== '')
+  return reasons.join(' ')
+}
+
+export interface ModelPickerProps {
+  /** Everything the model is wanted for. The list is narrowed to those that can do it. */
+  readonly uses: readonly StepUse[]
+  readonly isPicked: (service: string, model: string) => boolean
+  readonly onPick: (ref: ModelRef) => void
+}
+
+export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
   const { stored } = useModels()
   const [query, setQuery] = useState('')
   /**
@@ -87,11 +70,17 @@ export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
   const listId = useId()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const groups = groupsFor(stored.services, query, takes)
-  const options = groups.flatMap((group) => group.options)
-  const unfit = stored.services.filter((service) => listsUnfit(service, query.trim(), takes))
-  const chosenAt = options.findIndex((option) => isPicked(option.service.name, option.model))
-  const current = active === null ? chosenAt : options.findIndex((option) => option.id === active)
+  const { listings, askForModels } = useListings()
+  const groups = groupsFor(stored, listings, query, uses)
+  const rows = groups.flatMap((group) => group.rows)
+  const unfit = unfitServices(stored.services, listings, query.trim(), uses)
+  // The row that asks an account gives way to what was found there.
+  const current = active === null
+    ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
+    : rows.findIndex((row) => row.id === active || (row.kind === 'model' && row.after === active))
+  /** What the accounts said that were asked. A list has only its options read out, so it is told outside of it. */
+  const told = groups.flatMap((group) => [...group.rows.map((row) => (row.kind === 'more' ? noListWords(stored, row) : null)), group.note])
+    .filter((line) => line !== null)
   const optionId = (index: number) => `${listId}-${index}`
 
   // The list opens at the model that is chosen, and the typing goes to the search, unless the editor already
@@ -103,13 +92,18 @@ export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
   }, [])
 
   const goTo = (index: number) => {
-    const next = Math.max(0, Math.min(index, options.length - 1))
-    setActive(options[next]?.id ?? null)
+    const next = Math.max(0, Math.min(index, rows.length - 1))
+    setActive(rows[next]?.id ?? null)
     showIn(list.current, `#${CSS.escape(optionId(next))}`)
+  }
+  const press = (row: Row) => {
+    setActive(row.id)
+    if (row.kind === 'more') askForModels(row.account)
+    else onPick({ service: row.service, model: row.model, listed: row.listed ?? null, foundOn: row.foundOn ?? [] })
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (!isUnmodifiedKeyDown(event)) return
-    const chosen = options[current]
+    const at = rows[current]
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault()
@@ -119,7 +113,7 @@ export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
         return goTo(current - 1)
       case 'Enter':
         event.preventDefault()
-        if (chosen) onPick(chosen.service.name, chosen.model)
+        if (at) press(at)
     }
   }
 
@@ -144,7 +138,7 @@ export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
           onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
             const next = event.currentTarget.value
             setQuery(next)
-            setActive(groupsFor(stored.services, next, takes)[0]?.options[0]?.id ?? null)
+            setActive(groupsFor(stored, listings, next, uses).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
           }}
           onKeyDown=${onKeyDown}
         />
@@ -155,41 +149,38 @@ export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
         onMouseDown=${(event: MouseEvent) => event.preventDefault() /* The focus stays in the search, where the keys are read. */}
       >
         ${groups.map((group) => html`
-          <div key=${group.id} role="group" aria-label=${group.head}>
-            <div className="mdl-options-head" aria-hidden="true">${group.head}</div>
-            ${group.options.map((option) => {
+          <div key=${group.id} role="group" aria-label=${group.head ?? undefined}>
+            ${group.head !== null && html`<div className="mdl-options-head" aria-hidden="true">${group.head}</div>`}
+            ${group.rows.map((row) => {
               index += 1
               const at = index
-              const picked = isPicked(option.service.name, option.model)
+              const picked = row.kind === 'model' && isPicked(row.service, row.model)
+              const noList = row.kind === 'more' ? noListWords(stored, row) : null
               return html`
-                <div
-                  key=${option.id}
-                  id=${optionId(at)}
-                  role="option"
-                  className="mdl-option"
-                  aria-selected=${picked ? 'true' : 'false'}
-                  data-active=${at === current ? 'true' : undefined}
-                  onPointerMove=${() => { if (at !== current) setActive(option.id) }}
-                  onClick=${() => {
-                    setActive(option.id)
-                    onPick(option.service.name, option.model)
-                  }}
-                >
-                  <span className="mdl-option-name">${option.offer ? option.model : say(`${option.service.label} 서비스로`, `Through ${option.service.label}`)}</span>
-                  <span className="mdl-option-side tnum">
-                    ${picked && html`<${ShellIcon} name="check" size=${13} />`}
-                    ${option.offer && (typeof option.offer.window === 'number' ? tokenWords(option.offer.window) : say('컨텍스트 모름', 'context unknown'))}
-                  </span>
-                </div>
+                <${Fragment} key=${row.id}>
+                  <div
+                    id=${optionId(at)}
+                    role="option"
+                    className="mdl-option"
+                    aria-selected=${picked ? 'true' : 'false'}
+                    data-active=${at === current ? 'true' : undefined}
+                    data-more=${row.kind === 'more' ? 'true' : undefined}
+                    onPointerMove=${() => { if (at !== current) setActive(row.id) }}
+                    onClick=${() => press(row)}
+                  >${row.kind === 'more' ? html`<${MoreWords} row=${row} />` : html`<${ModelWords} row=${row} isPicked=${picked} />`}</div>
+                  ${noList !== null && html`<p className="mdl-options-none">${noList}</p>`}
+                <//>
               `
             })}
+            ${group.note !== null && html`<p className="mdl-options-none">${group.note}</p>`}
           </div>
         `)}
         ${unfit.map(({ name, label }) => html`
           <p key=${name} className="mdl-options-none">${say(`${label} 서비스의 이 모델은 이 일을 할 수 없습니다.`, `The one of ${label} cannot do this.`)}</p>
         `)}
-        ${options.length === 0 && unfit.length === 0 && html`<p className="mdl-options-none">${say('맞는 모델이 없습니다.', 'No model matches.')}</p>`}
+        ${!rows.some((row) => row.kind === 'model') && unfit.length === 0 && html`<p className="mdl-options-none">${say('맞는 모델이 없습니다.', 'No model matches.')}</p>`}
       </div>
+      <p className="sr-only" role="status">${told.join(' ')}</p>
     </div>
   `
 }

@@ -1048,6 +1048,29 @@ let test_a_refused_review_is_asked_again_by_a_sweep () =
       check_done config;
       check int "the sweep asked a reviewer again" 2 !calls))
 
+(* The installed Codex is too old to run a review without its own tools. Its slot
+   passes admission, so the refusal is what tells the operator. *)
+let outdated_codex ~evaluator_runtime ~on_runtime_attempt_error =
+  let error = Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error
+    ~runtime_id:evaluator_runtime Runtime_codex_app_server.Thread_not_isolated in
+  on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0
+    ~dispatch:Runtime_attempt_dispatch.Dispatched error;
+  Error error
+
+let test_an_outdated_codex_blocks_the_lane_until_it_answers () =
+  with_unreviewed_submission "completion_outdated_codex" (fun ~clock ~config ~meta:_ ~submit ->
+    let blocked = Masc.Completion_authority_agent.verifier_lane_blocked_slots in
+    Fun.protect ~finally:Masc.Completion_authority_agent.clear_verifier_lane_blocked (fun () ->
+      with_first_answer outdated_codex (fun _ ->
+        let verification_id = submit "ready for a reviewer on an old Codex" in
+        take_turn ~verification_id ();
+        check (option (list string)) "the lane is told as blocked"
+          (Some ["test-evaluator-runtime"]) (blocked ());
+        sweep ();
+        ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+        check_done config;
+        check (option (list string)) "an answer clears it" None (blocked ()))))
+
 (* The second Task shows when the sweep has passed the first one: a sweep looks
    at the Tasks in backlog order, and only the sweep asks about the second. *)
 let test_a_sweep_during_a_review_is_kept () =
@@ -1250,6 +1273,8 @@ let () =
             test_a_replaced_submission_is_not_reviewed
         ; test_case "a refused review is asked again by a sweep" `Quick
             test_a_refused_review_is_asked_again_by_a_sweep
+        ; test_case "an outdated Codex blocks the lane until it answers" `Quick
+            test_an_outdated_codex_blocks_the_lane_until_it_answers
         ; test_case "a sweep during a review is kept" `Quick
             test_a_sweep_during_a_review_is_kept
         ; test_case "a turn that cannot read its Task comes back" `Quick

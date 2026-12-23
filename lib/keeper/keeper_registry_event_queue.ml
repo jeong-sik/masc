@@ -7,15 +7,12 @@
     to that cell only after commit, under the queue owner lock. No coupling to
     the central registry Atomic state primitive. *)
 
-let notify_waiting_inventory ~base_path name =
-  Keeper_waiting_inventory_broadcast.changed
-    ~base_path
-    ~keeper_name:name
-    ~source:Event_queue
+let notify_waiting_inventory name =
+  Keeper_waiting_inventory_broadcast.changed ~keeper_name:name ~source:Event_queue
 ;;
 
 let notify_pending ~base_path name =
-  notify_waiting_inventory ~base_path name;
+  notify_waiting_inventory name;
   Keeper_working_context_signal.changed ~base_path ~keeper_name:name
 ;;
 
@@ -266,7 +263,7 @@ let enqueue_for_entry (entry : Keeper_registry.registry_entry) stimulus =
         Keeper_event_queue_persistence.update_checked_for_owner entry.event_queue_owner
           ~after_commit:(fun pending ->
             Keeper_event_queue_cells.publish_for_base_path ~base_path name pending;
-            notify_waiting_inventory ~base_path:entry.base_path name;
+            notify_waiting_inventory name;
             Keeper_working_context_signal.changed_for_entry entry)
           (enqueue_if_missing stimulus))
   in
@@ -476,6 +473,15 @@ let with_stimulus_admission ~base_path name f =
     Admission_shutdown_reserved operation_id
   | Error (Durable_intake_token_not_live as error) ->
     Admission_storage_error (durable_intake_error_to_string error)
+;;
+
+let enqueue_tool_results ~intake_token ~base_path name results =
+  with_durable_intake ~intake_token ~base_path ~keeper_name:name (fun () ->
+    Keeper_event_queue_persistence.enqueue_tool_results
+      ~after_commit:(publish_pending ~base_path name)
+      ~base_path ~keeper_name:name results)
+  |> Result.map_error durable_intake_error_to_string
+  |> Result.join
 ;;
 
 type 'a delivery = Ordinary of enqueue_stimulus_durable_result | Claimed of 'a

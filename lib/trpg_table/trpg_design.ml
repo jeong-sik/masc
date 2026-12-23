@@ -99,7 +99,7 @@ let base ruleset =
 let blank = Addon_records.Json.is_blank
 
 let said label ~one_line text =
-  let text = String.trim text in
+  let text = Addon_records.Json.stripped text in
   if blank text then Error (label ^ " must not be blank")
   else if one_line && not (Trpg_state.on_one_line text) then Error (label ^ " is one line of text")
   else Ok text
@@ -118,7 +118,7 @@ let propose designs ~opening ~by ~at ~premise ~goal ~ruleset ~difficulty ~reason
     Ok { proposal = Scenes.next_proposal designs.named opening; by; at; premise; goal; ruleset; difficulty; reason }
 
 let note designs ~opening ~by ~at ~on text =
-  let note = String.trim text in
+  let note = Addon_records.Json.stripped text in
   match Scenes.note_flaw designs.named opening on (not (blank note)) with
   | Some flaw -> Error (refusal ~opening on flaw)
   | None -> Ok { on; by; at; note }

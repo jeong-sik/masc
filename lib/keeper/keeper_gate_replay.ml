@@ -945,7 +945,7 @@ let message_for_stored_resolution ~base_path ~user_message = function
          replay_outcome
        |> append_model_evidence ~approval_id ~user_message
      | Ok { request; state = Keeper_approval_queue_result.Resolution_consumed
-          ; replay_outcome = None } when Keeper_gate_types.requires_human request.tool_name ->
+          ; replay_outcome = None } when Keeper_gate_types.is_scoped_review request.tool_name ->
        (* Retiring a review records no tool outcome and grants no new call. *)
        plain_model_message user_message
      | Ok
@@ -1212,7 +1212,7 @@ let replay_approved_effect_with_receipt_using
          ?terminal_effect_receipt
          replay_outcome)
   | Ok { request; state = Keeper_approval_queue_result.Resolution_consumed
-       ; replay_outcome = None } when Keeper_gate_types.requires_human request.tool_name ->
+       ; replay_outcome = None } when Keeper_gate_types.is_scoped_review request.tool_name ->
     replay_execution Not_applicable
   | Ok
       { request

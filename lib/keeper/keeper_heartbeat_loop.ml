@@ -1727,6 +1727,13 @@ let run_keepalive_unified_turn
         |> record_terminal_selection_result ~label:"turn completion" ~selection
       in
       let exit = turn_exit !cycle_outcome_ref in
+      (match exit with
+       | Failed route ->
+         (match Keeper_client_tool_outbox_wake.after_failure ~entry:registry_entry ~route
+                  ~selections:(Keeper_heartbeat_source_batch.selections !source_batch) with
+          | Ok () -> ()
+          | Error detail -> record_event_queue_failure ("tool result wake hold: " ^ detail))
+       | Completed _ | Checkpointed | Rolled_over | Input_required | Rested | Without_turn -> ());
       let projections = settle_hitl_continuations
         ~base_path:ctx.config.base_path ~keeper_name:meta_after_triage.name
         ~exit ~resolutions:!hitl_resolutions_for_cycle in

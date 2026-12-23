@@ -103,6 +103,11 @@ export type RuntimeAlertRow =
     readonly releaseAt: number | null
     readonly releaseRuntimeId: string | null
   }
+  | {
+    /** The server runs outside the Mac's open login, so it cannot read these runtimes' sign-ins. */
+    readonly kind: 'outside_mac_login'
+    readonly runtimeIds: NonEmptyNames
+  }
 
 export interface RuntimeAlertsFeed {
   /** Which server and workspace the list is about; a new one is a new list. */
@@ -154,6 +159,7 @@ function runtimeAlertSubject(alert: RuntimeAlertRow): string {
     case 'account_needs_person': return `account:${alert.scopeId}`
     case 'no_callable_candidate': return `assignment:${alert.assignmentId}`
     case 'verifier_lane_blocked': return `verifier_lane:${alert.laneId}`
+    case 'outside_mac_login': return 'mac_login'
   }
 }
 
@@ -174,7 +180,8 @@ function formatRuntimeRelease(epochMs: number): string {
 
 function runtimeAlertHref(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
-    case 'account_needs_person': return ROUTE.runtimeQuotas
+    case 'account_needs_person':
+    case 'outside_mac_login': return ROUTE.runtimeQuotas
     case 'no_callable_candidate':
     case 'verifier_lane_blocked': return ROUTE.runtimeLanes
   }
@@ -185,6 +192,7 @@ function runtimeAlertTitle(alert: RuntimeAlertRow): string {
     case 'account_needs_person': return `계정 확인 필요 · ${alert.runtimeIds.join(', ')}`
     case 'no_callable_candidate': return `부를 후보 없음 · ${alert.assignmentId}`
     case 'verifier_lane_blocked': return `판정 레인 막힘 · ${alert.laneId}`
+    case 'outside_mac_login': return 'masc를 다시 시작해 주세요'
   }
 }
 
@@ -196,7 +204,9 @@ function runtimeAlertBody(alert: RuntimeAlertRow): string {
     case 'verifier_lane_blocked':
       return alert.releaseAt !== null && alert.releaseRuntimeId !== null
         ? `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 먼저 풀리는 후보: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
-        : `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 자동 해제 시각이 없어 자격·한도 확인이 필요합니다.`
+        : `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 자동 해제 시각이 없습니다. 자격·한도, 모델의 도구 지원 설정, 공식 클라이언트 업데이트를 확인해 주세요.`
+    case 'outside_mac_login':
+      return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac 화면에서 새로 연 터미널로 masc를 다시 시작하세요. 원격 접속(ssh)에서 다시 시작하면 풀리지 않습니다. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 읽지 못한 런타임: ${alert.runtimeIds.join(', ')}`
   }
 }
 
@@ -206,6 +216,7 @@ function runtimeAlertClearedTitle(alert: RuntimeAlertRow): string {
     case 'account_needs_person': return `계정 알림 풀림 · ${alert.runtimeIds.join(', ')}`
     case 'no_callable_candidate': return `배정 알림 풀림 · ${alert.assignmentId}`
     case 'verifier_lane_blocked': return `판정 레인 알림 풀림 · ${alert.laneId}`
+    case 'outside_mac_login': return 'Mac 로그인 알림 풀림'
   }
 }
 
@@ -268,8 +279,12 @@ export class NotificationDiffer {
         href: runtimeAlertHref(alert),
       })
     }
+    // An account that the Mac login alert names is still refused: its own alert
+    // was replaced, not cleared.
+    const outside = new Set(feed.alerts.flatMap((alert) => alert.kind === 'outside_mac_login' ? alert.runtimeIds : []))
     for (const [subject, alert] of prev.alerts) {
       if (next.has(subject)) continue
+      if (alert.kind === 'account_needs_person' && alert.runtimeIds.some((id) => outside.has(id))) continue
       seeds.push({
         id: `runtime:cleared:${feed.instanceId}:${subject}:${observedAt}`,
         kind: 'runtime',

@@ -58,7 +58,7 @@
 .mdl-hint[data-tone="rest"] { color: var(--warn-fg); }
 
 /* A card is set off by its fill, and what lies in it by a tint of the ink over that fill. */
-.mdl-card, .mdl-job-list, .mdl-first {
+.mdl-card, .mdl-job-list {
   --card-fill: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: var(--card-radius);
@@ -113,6 +113,8 @@ span.mdl-quiet { padding-inline: 0; cursor: default; }
   border-radius: var(--radius-md);
 }
 .mdl-link { padding: 0; color: var(--warn-fg); text-decoration: underline; text-underline-offset: 3px; }
+/* For a session that may only look it is a plain sentence. */
+.mdl-link:disabled { text-decoration: none; cursor: default; }
 .mdl-more { padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-md); }
 .mdl-fold { padding: var(--sp-3); border: 1px dashed var(--line-2); border-radius: var(--radius-lg); }
 :is(button.mdl-quiet, .mdl-close, .mdl-more, .mdl-fold):hover { background: var(--button-ghost-bg); color: var(--fg-1); }
@@ -282,15 +284,13 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
   line-height: 1.5;
 }
 .mdl-note-text { display: flex; flex: 1 1 200px; flex-direction: column; gap: var(--sp-1); min-inline-size: 0; }
+.mdl-note-more { display: grid; gap: var(--sp-1); }
 .mdl-note-acts { display: flex; gap: var(--sp-2); }
 .mdl-note .mdl-hint { color: var(--fg-2); }
 
 /* ── Before there is anything to show ── */
 .mdl-ghost { block-size: 132px; border-radius: var(--card-radius); background: var(--card-bg); animation: mdl-ghost 1.6s ease-in-out infinite alternate; }
 @keyframes mdl-ghost { to { opacity: 0.45; } }
-.mdl-first { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-6); }
-.mdl-first h2 { font-size: var(--fs-16); font-weight: 650; }
-.mdl-first p { max-inline-size: 64ch; color: var(--fg-2); line-height: 1.6; }
 
 @container models (max-width: 940px) {
   .mdl-columns { grid-template: "orders" auto "accounts" auto "jobs" auto / minmax(0, 1fr); }

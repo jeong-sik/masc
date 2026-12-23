@@ -58,13 +58,14 @@ class Themes(unittest.TestCase):
             with self.subTest(said=said), self.assertRaisesRegex(LogError, said):
                 themes_of(value)
 
-    def test_the_tool_and_the_action_offer_the_same_themes_and_name_the_default(self):
+    def test_the_tool_and_the_action_offer_the_same_themes(self):
         tool = next(tool for tool in exports.TOOLS if tool["name"] == exports.OPEN)
         action = schemas.ACTIONS[schemas.Action.OPEN]
         by_tool, by_action = (obj(schema["properties"], "properties")["theme"]
                               for schema in (obj(tool["inputSchema"], "inputSchema"), action))
-        self.assertEqual(by_tool, by_action)
         offered = obj(by_tool, "theme")
+        # The form offers each value under a name of its own.
+        self.assertEqual([choice["const"] for choice in obj(by_action, "theme")["oneOf"]], list(THEMES))
         self.assertEqual(offered["enum"], list(THEMES))
         self.assertIn(DEFAULT_THEME, text(offered["description"], "description"))
 

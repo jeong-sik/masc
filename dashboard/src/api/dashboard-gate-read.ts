@@ -302,6 +302,7 @@ const dashboardGateQuery = graphql`
             event
             keeperName
             toolName
+            heldTool
             decision
             decisionKind
             decisionReason

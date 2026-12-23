@@ -2,13 +2,16 @@
 # 채널 경로를 바꾸지 않고 기존 세션의 도구 승인에 적용합니다.
 [patch]
 name = "다른 사람이 쓴 글을 읽은 뒤의 도구 승인"
-description = "지정한 출처의 글이 남은 세션에서 외부에 영향을 주는 일을 실행하기 전에 사람에게 묻습니다."
+description = "지정한 출처의 글이 남은 세션에서 외부에 영향을 주는 일을 실행하기 전에 승인을 받습니다. 승인 모드가 Auto나 항상 허용이면 Auto가 먼저 보고, 손님 글이 있으면 사람이 봅니다."
 enabled = false
 operator_authority = true
 mounted = ["keeper:host"]
 
 [[outside_text]]
 keeper = "host"
-# unknown은 누가 썼는지 모르는 글입니다. 작성자를 기록하기 전에 나눈 대화도 여기에 듭니다.
-writers = ["linked_person", "guest", "stranger", "bot", "unknown", "web", "addon_outside"]
+# unknown(누가 썼는지 모르는 글)을 더하면 웹과 네트워크 명령의 결과, 다른
+# Keeper가 넘긴 글, 규칙을 켜기 전에 나눈 대화도 묻습니다. 할 일과 기억에도
+# 글쓴이 기록이 없어서, unknown을 더하면 거의 모든 일을 묻습니다.
+# web은 웹 글의 도메인을 기록하는 기능이 들어온 뒤부터 적용됩니다.
+writers = ["linked_person", "guest", "stranger", "bot", "web", "addon_outside"]
 ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_network", "runs_code"]

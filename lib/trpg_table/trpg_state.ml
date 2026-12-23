@@ -317,8 +317,9 @@ let step table event =
     Ok { table with turns; decision = None; at }
   | Event.Decision_written { ask_id = _; words; responder = _; at } ->
     let* turns = turned Turns.Decision_answered in
-    let stall = Option.map (fun stall -> { stall with words = Some words }) table.stall in
-    Ok { table with turns; decision = None; stall; at }
+    (match table.stall with
+     | Some stall -> Ok { table with turns; decision = None; stall = Some { stall with words = Some words }; at }
+     | None -> out_of_place table event "the operator wrote about a scene that was not refused")
   | Event.Declared declared ->
     let choice = match declared.taken with Event.Chose { choice; roll = _ } -> Some choice | Event.Held_back -> None in
     let* turns = turned (Turns.Declared (declared.in_round, declared.seat, choice)) in

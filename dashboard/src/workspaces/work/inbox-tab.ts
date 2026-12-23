@@ -91,6 +91,8 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { ApprovalInputPreview } from './approval-input-preview'
+import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
+import { outsideTextQuestion } from './outside-text-question'
 import './inbox.css'
 import { answersOf, AskQuestionEditor, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-question-editor'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
@@ -307,6 +309,7 @@ export function mapRelayDashboardGateToInbox(
             id,
             keeper,
             toolName,
+            outsideText: outsideTextQuestion(toolName, inputPreview),
             inputPreview,
             waitingSec: asFiniteNumber(row.waitingSec),
             requestedAt: asFiniteNumber(row.requestedAt),
@@ -371,7 +374,8 @@ export function mapRelayDashboardGateToInbox(
           rows.push({
             id,
             keeper,
-            toolName,
+            // An outside-text review is recorded under its own operation.
+            toolName: asNonEmptyString(row.heldTool) ?? toolName,
             decision,
             decisionSource: row.decisionSource ? mapRelayDecisionSource(row.decisionSource) : null,
             reason,
@@ -794,6 +798,7 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
         entry.item.id,
         entry.item.keeper,
         entry.item.toolName,
+        entry.item.outsideText?.tool,
         entry.item.taskId,
         entry.item.goalId,
         entry.item.summaryText,
@@ -829,6 +834,9 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
       ], normalizedSearch)
   }
 }
+
+/** The tool the row holds. A row whose request cannot be read keeps its operation. */
+const heldToolName = (item: GatePendingItem) => item.outsideText?.tool ?? item.toolName
 
 function auditRowMatchesSearch(row: GateResolvedAuditRow, normalizedSearch: string): boolean {
   return matchesSearchText([
@@ -1281,7 +1289,8 @@ export function InboxTab(props: WorkspaceViewProps) {
     const body: Record<string, unknown> = {
       id: item.id,
       decision,
-      remember_rule: decision === 'approve' ? gateRememberRule : false,
+      // The server refuses to remember an answer about text others wrote.
+      remember_rule: decision === 'approve' && item.outsideText === null ? gateRememberRule : false,
     }
     if (decision === 'reject') body.reason = gateRejectReason.trim()
     const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/gate/resolve', body)
@@ -1300,8 +1309,8 @@ export function InboxTab(props: WorkspaceViewProps) {
     setFeedback({
       kind: auditFailed ? 'err' : 'ok',
       message: auditFailed
-        ? `Gate ${item.id} (${item.toolName}) → ${gateDecisionLabel(decision)}됨 · 감사 기록 저장 실패`
-        : `Gate ${item.id} (${item.toolName}) → ${gateDecisionLabel(decision)}됨`,
+        ? `Gate ${item.id} (${heldToolName(item)}) → ${gateDecisionLabel(decision)}됨 · 감사 기록 저장 실패`
+        : `Gate ${item.id} (${heldToolName(item)}) → ${gateDecisionLabel(decision)}됨`,
     })
     rereadHitlAfterDecision(['gate'])
     await loadInbox('manual', ['channel_gate'])
@@ -1756,7 +1765,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             : entry.kind === 'keeper_ask'
               ? entry.item.questions[0]?.header ?? entry.item.askId
               : entry.kind === 'channel_gate'
-                ? `${entry.item.toolName} · ${gatePhaseLabel(entry.item.phase)}`
+                ? `${heldToolName(entry.item)} · ${gatePhaseLabel(entry.item.phase)}`
                 : entry.kind === 'goal_confirmation'
                   ? entry.goal.title
                   : `${entry.item.scheduleId} — ${entry.item.error}`
@@ -1890,11 +1899,25 @@ export function InboxTab(props: WorkspaceViewProps) {
             <div className="wk-section-head">
               <div className="wk-min-w-0">
                 <span className="wk-badge wk-badge--warn">Channel Gate · ${gatePhaseLabel(selectedEntry.item.phase)}</span>
-                <h2 className="wk-heading">${selectedEntry.item.toolName}</h2>
+                <h2 className="wk-heading">${heldToolName(selectedEntry.item)}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
             </div>
             <div className="wk-kv-grid">
+              ${selectedEntry.item.outsideText && html`
+                ${selectedEntry.item.outsideText.effect && html`
+                  <div className="wk-kv">
+                    <span className="wk-kv-k">하려는 일</span>
+                    <span className="wk-kv-v">${approvalRuleLabel(selectedEntry.item.outsideText.effect)}</span>
+                  </div>
+                `}
+                ${selectedEntry.item.outsideText.sources.length > 0 && html`
+                  <div className="wk-kv">
+                    <span className="wk-kv-k">이 대화에서 읽은 글</span>
+                    <span className="wk-kv-v">${selectedEntry.item.outsideText.sources.join(' · ')}</span>
+                  </div>
+                `}
+              `}
               <div className="wk-kv">
                 <span className="wk-kv-k">상태</span>
                 <span className="wk-kv-v">${selectedEntry.item.phase === null ? '서버 응답에서 단계를 읽을 수 없음' : approvalPhaseView(selectedEntry.item.phase).detail}</span>
@@ -1944,14 +1967,16 @@ export function InboxTab(props: WorkspaceViewProps) {
                 onInput=${(e: SyntheticEvent) => setGateRejectReason((e.target as HTMLInputElement).value)}
               />
             </div>
-            <label className="wk-check-label">
-              <input
-                type="checkbox"
-                checked=${gateRememberRule}
-                onChange=${(e: SyntheticEvent) => setGateRememberRule((e.target as HTMLInputElement).checked)}
-              />
-              동일 요청 규칙 기억하기
-            </label>
+            ${selectedEntry.item.outsideText === null && html`
+              <label className="wk-check-label">
+                <input
+                  type="checkbox"
+                  checked=${gateRememberRule}
+                  onChange=${(e: SyntheticEvent) => setGateRememberRule((e.target as HTMLInputElement).checked)}
+                />
+                동일 요청 규칙 기억하기
+              </label>
+            `}
             <${TargetLockedAction}
               target=${{
                 workspaceId: wsId,

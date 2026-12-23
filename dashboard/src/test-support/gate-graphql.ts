@@ -501,6 +501,7 @@ export function gqlDashboardGateResolvedItem(
     event: 'resolved',
     keeperName: 'keeper-a',
     toolName: 'fs_write',
+    heldTool: null,
     decision: decisionKind === 'APPROVE' ? 'approve' : 'reject:operator denied',
     decisionKind,
     decisionReason: decisionKind === 'APPROVE' ? null : 'operator denied',

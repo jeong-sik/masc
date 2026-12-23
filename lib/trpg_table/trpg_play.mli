@@ -23,9 +23,9 @@ type call = {
   pictures : bool;
 }
 
-val opens : Trpg_write.host -> number:int -> call -> at:float -> (events, string) result
-(** Campaign [number]. Its number is in its id and its seed, so the same words
-    open another campaign the next time. *)
+val opens : Trpg_write.host -> number:int -> seed:int -> call -> at:float -> (events, string) result
+(** Campaign [number]. Its number is in its id, so the same words open another
+    campaign the next time. *)
 
 (** {1 Playing} *)
 

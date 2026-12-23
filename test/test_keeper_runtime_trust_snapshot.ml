@@ -389,7 +389,7 @@ let test_snapshot_counts_malformed_decision_rows () =
             [ Yojson.Safe.to_string
                 (`Assoc
                     [ "turn_id", `Int 11
-                    ; "turn_verdict", `String "run"
+                    ; "event", `String "turn"
                     ; "telemetry", `Assoc [ "selected_model", `String "test-model" ]
                     ])
             ; Yojson.Safe.to_string (`List [])
@@ -447,10 +447,10 @@ let test_snapshot_counts_unterminated_tail_separately () =
             [ Yojson.Safe.to_string
                 (`Assoc
                     [ "turn_id", `Int 21
-                    ; "turn_verdict", `String "run"
+                    ; "event", `String "turn"
                     ; "telemetry", `Assoc [ "selected_model", `String "tail-model" ]
                     ])
-            ; {|{"turn_id": 22, "turn_verdict": "ru|}
+            ; {|{"turn_id": 22, "event": "tu|}
             ]);
        let snapshot = K.snapshot_json ~config ~meta in
        let open Yojson.Safe.Util in

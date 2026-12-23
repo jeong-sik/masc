@@ -145,9 +145,7 @@ let terminal_reason_timeline_event ~latest_decision ~latest_receipt =
         match terminal_reason_from_decision decision with
         | Some reason ->
             ( Some decision,
-              (match json_float_opt_member "ts_unix" decision with
-               | Some _ as value -> value
-               | None -> json_float_opt_member "wall_clock" decision),
+              json_float_opt_member "ts_unix" decision,
               Some reason )
         | None -> (None, None, None))
     | None -> (None, None, None)
@@ -673,7 +671,6 @@ let latest_causal_event_summary ~observed_at_unix ~meta ~latest_decision
   in
   [
     terminal_reason_timeline_event ~latest_decision ~latest_receipt;
-    Option.bind latest_decision decision_timeline_event;
     Option.bind latest_receipt receipt_timeline_event;
     Option.bind latest_tool_call tool_call_timeline_event;
     Option.bind latest_approval_audit approval_event_timeline_event;
@@ -885,12 +882,6 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
   let transition_events =
     List.filter_map transition_timeline_event recent_transition_rows
   in
-  let decision_events =
-    (match latest_decision with
-     | Some json -> [ decision_timeline_event json ]
-     | None -> [])
-    |> List.filter_map Fun.id
-  in
   let receipt_events =
     (match latest_receipt with
      | Some receipt -> [ receipt_timeline_event receipt ]
@@ -942,7 +933,7 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
       ]
   in
   tool_events @ approval_events @ transition_events @ terminal_reason_events
-  @ decision_events @ receipt_events @ blocker_events @ live_pending_events
+  @ receipt_events @ blocker_events @ live_pending_events
   @ approval_queue_state_events
   @ (List.filter_map Fun.id [ latest_tool_call_event; latest_approval_event ])
   |> List.fold_left dedupe []

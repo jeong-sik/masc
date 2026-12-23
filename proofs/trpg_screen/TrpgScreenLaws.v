@@ -177,7 +177,9 @@ Proof.
   intros before first upto after E. exact (General seen (opened last) before first upto after E).
 Qed.
 
-(** Whoever watches sees every line of the log, one after the other. *)
+(** Whoever watches a log sees every line of it, one after the other, as long
+    as no more than [most] come at once. When more come, and when the page
+    connects again, it is sent the newest and reads the rest by itself. *)
 Theorem nothing_is_skipped_while_it_follows : forall most p log frames listed,
   told p = Some log -> just_opened p = false -> shown p < frames <= shown p + most ->
   snd (follow most p (Readable log frames listed)) = head p log frames listed ++ [Frames (S (shown p)) frames].
@@ -190,23 +192,27 @@ Proof.
   unfold tail. rewrite H, J. cbn iota. rewrite L, M. reflexivity.
 Qed.
 
-(** After each message the page has the newest frame, or was told a new name
-    and reads that log by itself. *)
+(** After each message the page has the newest frame of this log, or was told
+    its name and reads the log by itself. *)
 Theorem the_newest_frame_always_comes : forall most p log frames listed,
   shown (fst (follow most p (Readable log frames listed))) = frames /\
-  (frames <= shown p \/ (exists first, In (Frames first frames) (snd (follow most p (Readable log frames listed)))) \/
+  ((told p = Some log /\ frames <= shown p) \/
+   (exists first, In (Frames first frames) (snd (follow most p (Readable log frames listed)))) \/
    In (Table log frames listed) (snd (follow most p (Readable log frames listed)))).
 Proof.
   intros most [known list trouble newest fresh] log frames listed. set (p := Page known list trouble newest fresh).
   cbn [follow fst snd shown]. split; [reflexivity |].
-  destruct (Nat.le_gt_cases frames (shown p)) as [G | L]; [left; exact G | right].
   destruct (is_named p log) eqn:N.
-  - right. apply in_or_app. left. unfold head. rewrite N. left. reflexivity.
-  - left. eexists. apply in_or_app. right. apply Nat.ltb_lt in L. change (shown p) with newest in L.
+  - right. right. apply in_or_app. left. unfold head. rewrite N. left. reflexivity.
+  - assert (K : known = Some log).
+    { unfold is_named, p in N. cbn [told problem] in N. destruct known as [old |]; [| discriminate N].
+      destruct (same_name old log) eqn:S; [| discriminate N]. apply same_name_is_equal in S. subst old.
+      reflexivity. }
+    destruct (Nat.le_gt_cases frames (shown p)) as [G | L]; [left; split; [exact K | exact G] |].
+    right. left. eexists. apply in_or_app. right. apply Nat.ltb_lt in L. change (shown p) with newest in L.
     assert (H : had p log frames = newest).
-    { unfold had, p. cbn [told shown]. rewrite L. unfold is_named, p in N. cbn [told problem] in N.
-      destruct known as [old |]; [| discriminate N].
-      destruct (same_name old log); [reflexivity | discriminate N]. }
+    { unfold had, p. cbn [told shown]. rewrite L, K. replace (same_name log log) with true; [reflexivity |].
+      symmetry. apply same_name_is_equal. reflexivity. }
     unfold tail. rewrite H, L. left. reflexivity.
 Qed.
 

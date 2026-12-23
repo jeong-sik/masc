@@ -6,13 +6,13 @@ Offline replay and request-contract checks have passed; live MiniMax HTTP,
 installed Keeper operation and production compatibility have not been verified.
 This guide does not enable a provider or change any running workspace.
 
-## Configure an explicit binding
+## Connect the account and add a step
 
 Use your workspace's `<base-path>/.masc/config/runtime.toml`, through the normal
 runtime configuration flow. See the [TOML reference](../RUNTIME-TOML-REFERENCE.md)
 and [reload matrix](../TOML-RELOAD-MATRIX.md). Append or merge these tables into
 that configuration; this snippet is not a replacement for the existing file.
-Keep any existing lane selections until the candidate has been verified.
+Leave the orders Keepers use as they are until this model has been verified.
 
 ```toml
 [providers.minimax_responses]
@@ -25,15 +25,12 @@ request-path = "/v1/responses"
 type = "env"
 key = "MINIMAX_API_KEY"
 
-[models.minimax-responses-m3-1]
-api-name = "MiniMax-M3.1-Flash"
+[runtime.services.minimax_responses.models."MiniMax-M3.1-Flash"]
 max-context = 1000000
 tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "max"
 
-[minimax_responses.minimax-responses-m3-1]
+[runtime.orders.minimax-trial]
+steps = [{ service = "minimax_responses", model = "MiniMax-M3.1-Flash", effort = "max" }]
 ```
 
 `MINIMAX_API_KEY` must be available to the server process, through its service
@@ -43,17 +40,16 @@ already running service. Do not paste the key into this document or commit it.
 
 Keep the provider id `minimax_responses`: the catalog binds that identity to the
 native endpoint, required API-key authentication, model capabilities and replay
-contract. The local model id `minimax-responses-m3-1` is an operator label;
-`api-name` is the exact model id sent to MiniMax. No inline capability override
-or vendor-name inference is needed. The resulting slot id is
-`minimax_responses.minimax-responses-m3-1`; select it only where you intend to
-trial this experimental runtime. Adding the tables alone does not replace the
-fleet's selected slots.
+contract. `model` is the exact model id sent to MiniMax. The catalog does not state
+its window, so its table does; no capability override or vendor-name inference is
+needed. The new order answers nobody by itself: move a Keeper to it only where you
+intend to try this experimental model. Adding the tables does not change the orders
+other Keepers use.
 
-## Supported candidate scope
+## Supported models
 
 The [official Responses schema](https://platform.minimax.io/docs/api-reference/text/api/openapi-responses.json)
-directly names `MiniMax-M3` and `MiniMax-M3.1-Flash`. This candidate declares
+directly names `MiniMax-M3` and `MiniMax-M3.1-Flash`. The catalog declares
 only those two Responses models. Exact M2 Responses identities remain
 unverified; the Chat model list is not a Responses availability list.
 
@@ -82,7 +78,7 @@ from a previous source.
 ## When a trial fails
 
 - An absent `minimax_responses` catalog provider means the build does not carry
-  this candidate. Editing runtime TOML cannot add a missing SDK declaration.
+  this service. Editing runtime TOML cannot add a missing SDK declaration.
 - An unset declared environment variable or unavailable credential is surfaced
   before dispatch; configure the server's environment rather than changing the
   provider identity to bypass authentication.
@@ -92,12 +88,11 @@ from a previous source.
 - A vendor HTTP refusal or uncertain dispatched outcome remains an observed
   failure. The offline fixtures are not evidence that a live request succeeded.
 
-To stop using the candidate, remove its slot from the selected Keeper/lane
-configuration through the normal runtime configuration flow. Once nothing
-references the slot, remove the example binding, its dedicated model table and
-provider/credential tables if they have no other users. Remove the environment
-credential from the service if it is no longer needed. Do not delete durable
-conversation or replay evidence as a way to disable a runtime.
+To stop using the model, move its Keepers to another order and remove the trial order
+on the Models screen, or take its step out of the orders that have it. Then disconnect
+the account, or remove its `[providers]` tables and the model's table. Remove the
+environment credential from the service if it is no longer needed. Do not delete durable
+conversation or replay evidence as a way to stop using a model.
 
 ## Evidence and limits
 

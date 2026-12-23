@@ -76,6 +76,9 @@ type t =
   | Slack_caches  (** how long Slack users.info answers stay and how many viewing contexts are kept *)
   | Patch_walks  (** how many patch walks run at once and how long their answers stay *)
   | Graphql_hive  (** the GraphQL Hive target and the settings of each Hive feature *)
+  | Keeper_oauth  (** how a Keeper's MCP server login registers and returns *)
+  | Mcp_client  (** the names MASC gives itself as an MCP client *)
+  | One_password  (** where the server reads 1Password references *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)
 

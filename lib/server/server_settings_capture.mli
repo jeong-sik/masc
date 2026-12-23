@@ -85,6 +85,8 @@ type approval =
   | External_services
   | Keeper_tools of string  (** The Keeper's name. *)
 
+val approval_name : approval -> string
+
 val approval_of_name : string -> approval option
 (** Which mode a document of {!Settings_item.Approval_modes} is. *)
 
@@ -117,4 +119,4 @@ val survey
 
 val error_to_string : error -> string
 (** Names the document and the reason. A parser's reason can name the key it
-    refused; the document itself is never quoted. *)
+    refused, and the word it could not read there. *)

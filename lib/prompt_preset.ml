@@ -584,6 +584,19 @@ let operator_definitions dir =
     (Ok [])
 ;;
 
+let holds_anothers_words (s : snapshot) =
+  let holds = preset_holds () in
+  List.fold_left
+    (fun found (keeper, (_ : string)) ->
+      let* found = found in
+      match holds keeper with
+      | Ok () -> Ok found
+      | Error (Not_the_operators (_ : string)) -> Ok true
+      | Error (Owner_unread reason) -> Error reason)
+    (Ok false)
+    s.instructions
+;;
+
 let definition_instructions keeper (defaults : Keeper_types_profile.keeper_profile_defaults) =
   Option.map
     (fun text -> keeper, text)

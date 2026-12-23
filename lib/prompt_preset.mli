@@ -120,6 +120,10 @@ val capture :
     workspace state reads a preset, and a person's instructions are private
     to them ({!Keeper_access.check}). *)
 
+val holds_anothers_words : snapshot -> (bool, string) result
+(** Whether it has the instructions of a Keeper {!capture} would leave out as
+    not the operator's. [Error]: the authorization records cannot say. *)
+
 val save : base_path:string -> snapshot -> (unit, string) result
 (** Writes the preset directory, replacing a preset of the same name. *)
 

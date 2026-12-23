@@ -16,7 +16,7 @@ import './settings-export-panel.css'
 
 const STAYS_HERE = [
   '포트, TLS 인증서, 로그인과 권한 기록, 늘 허용한 승인',
-  '사람이 주인인 Keeper 와 패치',
+  '사람이 주인인 Keeper 와 패치, 그 Keeper 의 지시문이 든 프리셋',
   'Claude, Codex, GitHub 로그인: 받는 서버에서 새로 로그인합니다',
   '환경 변수로 준 키와 토큰',
   'Memory, 대화, Task, Goal, Board',

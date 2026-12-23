@@ -592,6 +592,98 @@ epic = 5000
 let skill_md text = "---\nname: mine\ndescription: Fixture\n---\n" ^ text ^ "\n"
 
 (* Each of these was taken by the preview and then refused or lost. *)
+let test_a_preset_with_a_persons_words () =
+  with_place (fun place ->
+    Masc_test_rbac_fixture.with_fixture
+      ~base_path:place.base
+      ~operator_keepers:[ "alpha" ]
+      (fun people ->
+        let person = "kp-preset-person" in
+        Masc_test_rbac_fixture.create_person_keeper
+          people
+          ~owner:people.worker_user_id
+          ~keeper_id:"preset-person"
+          ~engine_name:person;
+        let save snapshot =
+          ok "preset" (Masc.Prompt_preset.save ~base_path:place.base snapshot)
+        in
+        save preset;
+        save
+          { preset with
+            name = "theirs"
+          ; instructions = preset.instructions @ [ person, "Only for me.\n" ]
+          };
+        let receipt = captured place [ Item.Presets ] in
+        Alcotest.check
+          names
+          "only the operator's preset is in the file"
+          [ preset.name ]
+          (documents receipt Item.Presets
+           |> List.map (fun (path, (_ : string)) -> List.hd (String.split_on_char '/' path))
+           |> List.sort_uniq String.compare);
+        Alcotest.check
+          names
+          "the other is named"
+          [ Masc.Prompt_preset.presets_dirname ^ "/theirs" ]
+          (left_out receipt Bundle.Persons_own)))
+;;
+
+(* Most Keepers have no row: the preview compares with the default they are on,
+   and the save has to take that for what was judged. *)
+let test_an_approval_mode_over_the_default () =
+  let module Tools = Masc.Keeper_tool_approval_mode in
+  let set registry place mode =
+    let (_ : Tools.set_outcome) =
+      ok
+        "approval mode"
+        (Tools.set registry ~base_path:place.base ~actor:"operator" ~keeper_name:"alpha" mode)
+    in
+    ()
+  in
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "keepers/alpha.toml" keeper;
+      set (Tools.create ()) first Tools.Yolo;
+      (captured first [ Item.Approval_modes ]).bundle)
+  in
+  with_place (fun second ->
+    Masc_test_deps.with_workspace second.base (fun () ->
+      let config = Masc.Workspace.default_config second.base in
+      put second.config_root "keepers/alpha.toml" keeper;
+      let name = Capture.approval_name (Capture.Keeper_tools "alpha") in
+      let row =
+        match
+          Plan.plan ~config ~bundled_skills:[] bundle
+          |> List.filter (fun (row : Plan.row) ->
+            String.equal (Bundle.Document_name.to_string row.name) name)
+        with
+        | [ row ] -> row
+        | rows -> Alcotest.failf "%d rows for the Keeper's mode" (List.length rows)
+      in
+      Alcotest.(check string) "it changes the default" "change" (standing_word row);
+      Alcotest.check
+        named
+        "and is written"
+        [ name, "written" ]
+        (Apply.apply
+           ~config
+           ~agent:"operator"
+           ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+           ~bundled_skills:[]
+           bundle
+           [ { Apply.item = row.item; name; seen = row.seen } ]
+         |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied));
+      Alcotest.check
+        named
+        "as the Keeper's own"
+        [ "alpha", "yolo" ]
+        (ok "overrides" (Tools.keeper_overrides ~base_path:second.base)
+         |> List.map (fun (row : Tools.override_row) ->
+           row.keeper_name, Tools.mode_to_string row.mode));
+      (* The import set the registry of this process. *)
+      set (Tools.shared ()) second Tools.Auto))
+;;
+
 let test_what_a_store_would_not_take () =
   let ruled =
     {|[patch]
@@ -1264,6 +1356,10 @@ let () =
             "what a person owns is left out"
             `Quick
             test_what_a_person_owns_is_left_out
+        ; Alcotest.test_case
+            "a preset with a person's words"
+            `Quick
+            test_a_preset_with_a_persons_words
         ] )
     ; ( "import"
       , [ Alcotest.test_case "what the preview says" `Quick test_plan
@@ -1276,6 +1372,10 @@ let () =
             "an edit during the apply is left alone"
             `Quick
             test_an_edit_during_the_apply
+        ; Alcotest.test_case
+            "an approval mode over the default"
+            `Quick
+            test_an_approval_mode_over_the_default
         ; Alcotest.test_case
             "what a store would not take"
             `Quick

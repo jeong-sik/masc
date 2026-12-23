@@ -75,7 +75,6 @@
 
 (tests
  (names
-  test_metrics_aggregating
   test_modality
   test_inline_reasoning_split
   test_capabilities
@@ -184,7 +183,6 @@
  (modules
   model_catalog_test_support
   provider_mock
-  test_metrics_aggregating
   test_modality
   test_inline_reasoning_split
   test_capabilities

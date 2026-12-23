@@ -114,16 +114,6 @@ let observed_to_yojson = function
   | Quantified { value } -> `Assoc [ "kind", `String "quantified"; "value", `Float value ]
   | Decided value -> `Assoc [ "kind", `String "decided"; "value", `Bool value ]
 
-(* Exactly these keys, each once: a missing or extra field is refused rather
-   than defaulted or ignored. *)
-let exact_fields ~what ~expected fields =
-  let names = List.sort String.compare (List.map fst fields) in
-  if names = List.sort String.compare expected then Ok ()
-  else
-    Error
-      (Printf.sprintf "%s: expected exactly the fields %s" what
-         (String.concat ", " expected))
-
 let field what fields name =
   match List.assoc_opt name fields with
   | Some value -> Ok value
@@ -170,7 +160,9 @@ let of_yojson json =
   let* kind, fields = kind_of what json in
   match kind with
   | "count" ->
-    let* () = exact_fields ~what ~expected:[ "kind"; "noun"; "total" ] fields in
+    let* () =
+      Json_decode_fields.object_members ~context:what ~required:[ "kind"; "noun"; "total" ] fields
+    in
     let* noun = label_field what fields "noun" in
     let* total = int_field what fields "total" in
     let* total =
@@ -179,7 +171,8 @@ let of_yojson json =
     Ok (count ~noun ~total)
   | "quantity" ->
     let* () =
-      exact_fields ~what ~expected:[ "kind"; "unit"; "direction"; "target" ] fields
+      Json_decode_fields.object_members ~context:what
+        ~required:[ "kind"; "unit"; "direction"; "target" ] fields
     in
     let* unit = label_field what fields "unit" in
     let* direction_text = string_field what fields "direction" in
@@ -190,7 +183,9 @@ let of_yojson json =
     let* target = finite_field what fields "target" in
     Ok (quantity ~unit ~direction ~target)
   | "done_when" ->
-    let* () = exact_fields ~what ~expected:[ "kind"; "condition" ] fields in
+    let* () =
+      Json_decode_fields.object_members ~context:what ~required:[ "kind"; "condition" ] fields
+    in
     let* condition = label_field what fields "condition" in
     Ok (done_when ~condition)
   | other -> Error (Printf.sprintf "%s: unknown kind %S" what other)
@@ -200,15 +195,19 @@ let observed_of_yojson json =
   let* kind, fields = kind_of what json in
   match kind with
   | "counted" ->
-    let* () = exact_fields ~what ~expected:[ "kind"; "done" ] fields in
+    let* () = Json_decode_fields.object_members ~context:what ~required:[ "kind"; "done" ] fields in
     let* done_ = int_field what fields "done" in
     Result.map_error (fun reason -> what ^ ": " ^ reason) (counted done_)
   | "quantified" ->
-    let* () = exact_fields ~what ~expected:[ "kind"; "value" ] fields in
+    let* () =
+      Json_decode_fields.object_members ~context:what ~required:[ "kind"; "value" ] fields
+    in
     let* value = finite_field what fields "value" in
     Ok (quantified value)
   | "decided" ->
-    let* () = exact_fields ~what ~expected:[ "kind"; "value" ] fields in
+    let* () =
+      Json_decode_fields.object_members ~context:what ~required:[ "kind"; "value" ] fields
+    in
     let* value = field what fields "value" in
     (match value with
      | `Bool value -> Ok (decided value)

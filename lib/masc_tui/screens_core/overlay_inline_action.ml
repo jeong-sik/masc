@@ -646,7 +646,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                        ~style:crit_st
                        (Grapheme.truncate_to_width ~max_width:padded.w
                           (Glyph.to_utf8 Glyph.Live_failing ^ " "
-                           ^ Chat_transcript.scrub_secrets_in_text err)))
+                           ^ Chat_secrets.scrub_secrets_in_text err)))
               | Some _ | None -> ())
           | Drafts.Btw_sending { keeper; prompt; _ } ->
               draw_btw_header ~style:acc_st ~max_s:0 ("Q: " ^ prompt);
@@ -678,7 +678,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 ignore
                   (Markdown.draw grid ~rect:md_r ~theme ~scroll
                      ~osc8:caps.osc8_hyperlinks
-                     (Chat_transcript.scrub_secrets_in_text buffer))
+                     (Chat_secrets.scrub_secrets_in_text buffer))
               end
           | Drafts.Btw_answered { keeper; prompt; reply } ->
               let max_s = Update_nav.btw_max_scroll model in
@@ -696,7 +696,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 ignore
                   (Markdown.draw grid ~rect:md_r ~theme ~scroll
                      ~osc8:caps.osc8_hyperlinks
-                     (Chat_transcript.scrub_secrets_in_text reply))
+                     (Chat_secrets.scrub_secrets_in_text reply))
               end
           | Drafts.Btw_failed { keeper; prompt; reason } ->
               draw_btw_header ~style:acc_st ~max_s:0 ("Q: " ^ prompt);
@@ -707,7 +707,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      (Grapheme.truncate_to_width ~max_width:padded.w
                         (Printf.sprintf "%s @%s: %s"
                            (Glyph.to_utf8 Glyph.Live_failing) keeper
-                           (Chat_transcript.scrub_secrets_in_text reason)))))
+                           (Chat_secrets.scrub_secrets_in_text reason)))))
       | Nav.Gate_reject _
       | Nav.Verification_reject _
       | Nav.Harness_overrule _
@@ -920,7 +920,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       let sample =
                         goals
                         |> List.filteri (fun i _ -> i < 4)
-                        |> List.map (fun (g : Wire_work.goal) -> g.id)
+                        |> List.map (fun (g : Wire_goals.goal) -> g.id)
                         |> String.concat ", "
                       in
                       "Goals: " ^ sample
@@ -1013,7 +1013,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       let line =
                         String.map
                           (function '\r' | '\n' | '\t' -> ' ' | c -> c)
-                          (Chat_transcript.scrub_secrets_in_text line)
+                          (Chat_secrets.scrub_secrets_in_text line)
                       in
                       ignore
                         (Cell_grid.put_text ~clip:er grid ~x:er.x
@@ -1036,7 +1036,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       | first :: rest ->
                           let n = 1 + List.length rest in
                           let sanitized =
-                            Chat_transcript.scrub_secrets_in_text first
+                            Chat_secrets.scrub_secrets_in_text first
                             |> String.map (function
                                  | '\r' | '\n' | '\t' -> ' '
                                  | c -> c)
@@ -1103,7 +1103,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             match modal.error with
             | Some err ->
                 let clean_err =
-                  Masc_tui_store.Chat_transcript.scrub_secrets_in_text err
+                  Masc_tui_store.Chat_secrets.scrub_secrets_in_text err
                 in
                 ignore
                   (Cell_grid.put_text ~clip:sr grid ~x:padded.x ~y:sy
@@ -1131,7 +1131,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   let glyph =
                     (match kind with
                     | Nav.Keeper_operator_note_form _ ->
-                        Masc_tui_store.Chat_transcript.progress_glyph model
+                        Masc_tui_store.Chat_live_phase.progress_glyph model
                     | _ -> Glyph.Live_working) [@warning "-4"]
                   in
                   ignore

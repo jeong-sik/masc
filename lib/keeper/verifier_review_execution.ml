@@ -28,7 +28,8 @@ let execution_of_json = function
   | `Assoc [("kind",`String "official_session")] -> Ok Types_core.Official_session
   | `Assoc fields ->
     let module J=Run_registry_core.Json in
-    let* ()=J.exact_fields ~required:["kind";"call_id"] fields in
+    let* ()=Json_decode_fields.object_members ~context:"review execution"
+      ~required:["kind";"call_id"] fields in
     let* kind=J.string_field "kind" fields in
     let* call_id=J.string_field "call_id" fields in
     let* _=Keeper_id.Trace_id.of_string call_id in
@@ -48,8 +49,12 @@ let capture ~original ~runtime_id ~execution =
 
 let decode ~original json =
   let module J = Run_registry_core.Json in
-  let* fields = J.object_fields json in
-  let* () = J.exact_fields ~required:["schema";"original_digest";"keeper_name";"runtime_id";"execution"] fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"review capture"
+      ~required:["schema";"original_digest";"keeper_name";"runtime_id";"execution"]
+      json
+  in
   let* version = J.string_field "schema" fields in
   let* original_digest = J.string_field "original_digest" fields in
   let* captured_keeper_name = J.string_field "keeper_name" fields in

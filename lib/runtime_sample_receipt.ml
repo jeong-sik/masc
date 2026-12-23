@@ -23,8 +23,12 @@ let to_json receipt =
            "input_sha256", `String (Digest.to_hex receipt.input); "state", `String state ]
 
 let of_json ~expected json =
-  let* fields = Json.object_fields json in
-  let* () = Json.exact_fields ~required:["kind"; "request_id"; "input_sha256"; "state"] fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"sample receipt"
+      ~required:["kind"; "request_id"; "input_sha256"; "state"]
+      json
+  in
   let* kind = Json.string_field "kind" fields in
   let* id = Json.string_field "request_id" fields in
   let* digest = Json.string_field "input_sha256" fields in

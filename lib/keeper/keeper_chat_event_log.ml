@@ -50,15 +50,14 @@ let occurrence_to_json (o : tool_stream_occurrence) =
          (Option.map (fun value -> `String value) o.provider_message_id))
 ;;
 
-let object_fields ~label ?allowed = function
+(* An event row's other members depend on its tag, so only a repeated name is
+   refused here. *)
+let unique_object_fields ~label = function
   | `Assoc fields ->
       let names = List.map fst fields in
       if List.length names <> List.length (List.sort_uniq String.compare names)
       then Error (label ^ ": duplicate field")
-      else (match allowed with
-        | Some names when List.exists (fun (name, _) -> not (List.mem name names)) fields ->
-            Error (label ^ ": unknown field")
-        | None | Some _ -> Ok fields)
+      else Ok fields
   | _ -> Error (label ^ ": expected object")
 ;;
 
@@ -72,7 +71,13 @@ let optional_identity ~label name fields =
 let occurrence_of_fields ~scope ~index ~provider json =
   let open Result.Syntax in
   let label = "tool_stream_occurrence" in
-  let* fields = object_fields ~label ~allowed:[scope; index; provider] json in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:label
+      ~required:[ scope; index ]
+      ~optional:[ provider ]
+      json
+  in
   let nonnegative name =
     match List.assoc_opt name fields with
     | None -> Error (label ^ ": missing " ^ name)
@@ -416,15 +421,20 @@ let keeper_chat_event_of_json json =
   let open Result.Syntax in
   (* The members every native tool row carries, plus the one its kind adds. *)
   let native_tool ~extra =
-    let* fields = object_fields ~label:"native_tool"
-        ~allowed:(["type"; "occurrence"; "tool_call_id"; "tool_call_name"] @ extra) json in
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"native_tool"
+        ~required:[ "type"; "occurrence" ]
+        ~optional:([ "tool_call_id"; "tool_call_name" ] @ extra)
+        json
+    in
     let* occurrence = occurrence_of_json (json |> member "occurrence") in
     let* tool_call_id = optional_identity ~label:"native_tool" "tool_call_id" fields in
     let* tool_call_name = optional_identity ~label:"native_tool" "tool_call_name" fields in
     Ok ({ occurrence; tool_call_id; tool_call_name }, fields)
   in
   try
-    let* fields = object_fields ~label:"keeper_chat_event" json in
+    let* fields = unique_object_fields ~label:"keeper_chat_event" json in
     let tag = json |> member "type" |> to_string in
     match tag with
     | "run_started" ->
@@ -649,7 +659,7 @@ let keeper_chat_event_of_json json =
       (* Rows written before the writer kept a completion have none.
          Whether the provider reported a status for them is not known, so
          they read as completion_unrecorded, not as an end seen with no
-         status. object_fields in native_tool already rejects a duplicate
+         status. The field check in native_tool already rejects a duplicate
          member; a malformed present completion is unreadable. *)
       let* completion = match List.assoc_opt "completion" fields with
         | None -> Ok Runtime_native_tools.completion_unrecorded
@@ -811,8 +821,14 @@ let operation_settlement_to_json settlement =
 ;;
 
 let operation_settlement_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = ["completed_at";"operation_id"] ->
+  | `Assoc fields ->
       let open Result.Syntax in
+      let* () =
+        Json_decode_fields.object_members
+          ~context:"operation settlement"
+          ~required:[ "completed_at"; "operation_id" ]
+          fields
+      in
       let* operation_id = match List.assoc "operation_id" fields with
         | `String id -> Keeper_chat_operation.Operation_id.of_string id
         | _ -> Error "operation settlement operation_id is not a string" in
@@ -821,7 +837,7 @@ let operation_settlement_of_json = function
         | `Int value when value >= 0 -> Ok (float_of_int value)
         | _ -> Error "operation settlement completed_at is not a finite nonnegative timestamp" in
       Ok {operation_id;completed_at}
-  | _ -> Error "operation settlement has an invalid shape"
+  | _ -> Error "operation settlement must be an object"
 ;;
 
 let journaled_event_fields { seq; ts; event } =
@@ -838,7 +854,13 @@ let journaled_event_payload_of_json json =
   let open Yojson.Safe.Util in
   let open Result.Syntax in
   try
-    let* _ = object_fields ~label:"journaled_event" ~allowed:["v"; "seq"; "ts"; "event"; "operation_settlement"] json in
+    let* (_ : (string * Yojson.Safe.t) list) =
+      Json_decode_fields.object_fields
+        ~context:"journaled_event"
+        ~required:[ "seq"; "ts"; "event" ]
+        ~optional:[ "v"; "operation_settlement" ]
+        json
+    in
     let* seq = Shared_types.Json_safe_integer.of_json (json |> member "seq") in
     let* () = if seq >= 0 then Ok () else Error "journaled_event: negative seq" in
     let ts = json |> member "ts" |> to_float in

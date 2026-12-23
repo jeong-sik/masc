@@ -153,13 +153,13 @@ let apply_staged_tui_pref_if_needed ~now ~key (m : Model.t)
                 ] )
           | Wire_config.Set_scalar { value; _ }
             when String.equal key "tui.board_sort" -> (
-              match Wire_knowledge.board_sort_of_string value with
+              match Wire_board.board_sort_of_string value with
               | Some sort ->
-                  let norm = Wire_knowledge.board_sort_to_string sort in
+                  let norm = Wire_board.board_sort_to_string sort in
                   ( {
                       m1 with
                       knowledge =
-                        Knowledge_store.set_board_sort sort m1.knowledge;
+                        Knowledge_board_store.set_board_sort sort m1.knowledge;
                     }
                   , [
                       Cmd.Http_post
@@ -240,10 +240,10 @@ let dry_run_keeper_config ~now (m : Model.t) =
     , [] )
 
 let step_artifact_revision ~now ~delta (m : Model.t) =
-  match Knowledge_store.artifact_revision_step ~delta m.knowledge with
+  match Knowledge_documents_store.artifact_revision_step ~delta m.knowledge with
   | Some (id, rev) ->
       let knowledge =
-        Knowledge_store.set_pending_artifact_revision (Some (id, Some rev))
+        Knowledge_documents_store.set_pending_artifact_revision (Some (id, Some rev))
           m.knowledge
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
@@ -327,7 +327,7 @@ let step_settings_pane_lr ~now (m : Model.t) (dir : Keymap.move_dir) =
    operator saw. Until [/health] has named it there is nothing true to name,
    so the key posts nothing and says why. *)
 let request_goal_transition ~now (m : Model.t) ~level ~toast
-    (g : Wire_work.goal) action =
+    (g : Wire_goals.goal) action =
   match Update_nav.expected_workspace_of m with
   | Some expected_workspace ->
       ( Model.with_toast ~now ~level toast m
@@ -348,9 +348,9 @@ let request_goal_transition ~now (m : Model.t) ~level ~toast
           m
       , [] )
 
-let goal_action_on_approve ~now (m : Model.t) (g : Wire_work.goal) =
+let goal_action_on_approve ~now (m : Model.t) (g : Wire_goals.goal) =
   match g.phase with
-  | Wire_work.Awaiting_confirmation -> (
+  | Wire_goals.Awaiting_confirmation -> (
       let rev_opt =
         match g.criterion_revision with
         | Some r when not (String.equal (String.trim r) "") -> Some (String.trim r)
@@ -377,48 +377,48 @@ let goal_action_on_approve ~now (m : Model.t) (g : Wire_work.goal) =
                     (criterion_revision / workspace / runtime instance)")
               m
           , [] ))
-  | Wire_work.Executing ->
+  | Wire_goals.Executing ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make
              ~ko:("목표 완료 검증 요청: " ^ g.title)
              ~en:("Requesting goal completion verification: " ^ g.title))
-        g Wire_work.Request_complete
-  | Wire_work.Verifying ->
+        g Wire_goals.Request_complete
+  | Wire_goals.Verifying ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"목표가 현재 검증 진행 중입니다"
              ~en:"Goal is already verifying")
           m
       , [] )
-  | Wire_work.Paused _ ->
+  | Wire_goals.Paused _ ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make ~ko:("목표 재개 요청: " ^ g.title) ~en:("Resuming goal: " ^ g.title))
-        g Wire_work.Resume
-  | Wire_work.Blocked _ ->
+        g Wire_goals.Resume
+  | Wire_goals.Blocked _ ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make ~ko:("목표 차단 해제: " ^ g.title) ~en:("Unblocking goal: " ^ g.title))
-        g Wire_work.Unblock
-  | Wire_work.Completed | Wire_work.Dropped ->
+        g Wire_goals.Unblock
+  | Wire_goals.Completed | Wire_goals.Dropped ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make ~ko:("목표 재개(Reopen): " ^ g.title) ~en:("Reopening goal: " ^ g.title))
-        g Wire_work.Reopen
+        g Wire_goals.Reopen
 
-let goal_action_on_stop ~now (m : Model.t) (g : Wire_work.goal) =
+let goal_action_on_stop ~now (m : Model.t) (g : Wire_goals.goal) =
   match g.phase with
-  | Wire_work.Paused _ ->
+  | Wire_goals.Paused _ ->
       Update_nav.open_inline_modal m (Nav.Goal_drop g.id)
-  | Wire_work.Executing
-  | Wire_work.Verifying
-  | Wire_work.Awaiting_confirmation
-  | Wire_work.Blocked _ ->
+  | Wire_goals.Executing
+  | Wire_goals.Verifying
+  | Wire_goals.Awaiting_confirmation
+  | Wire_goals.Blocked _ ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make ~ko:("목표 일시정지 요청: " ^ g.title) ~en:("Pausing goal: " ^ g.title))
-        g Wire_work.Pause
-  | Wire_work.Completed | Wire_work.Dropped ->
+        g Wire_goals.Pause
+  | Wire_goals.Completed | Wire_goals.Dropped ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"이미 종료된 목표입니다 ([a] 재개)"
              ~en:"Goal is already terminal ([a] to reopen)")
@@ -431,10 +431,10 @@ let upvote_board_target ~now (m : Model.t) =
   | Some p ->
       if
         Model.is_board_detail_active m
-        && m.knowledge.thread_view = Knowledge_store.Thread_comments
+        && m.knowledge.thread_view = Knowledge_state.Thread_comments
       then
         match thread_vote_target ~post_id:p.id m.knowledge with
-        | Some (Knowledge_store.Vote_comment { post_id; comment_id }) ->
+        | Some (Knowledge_state.Vote_comment { post_id; comment_id }) ->
             ( Model.with_toast ~now ~level:Model.Toast_info
                 (Say.make ~ko:"추천 전송 중..." ~en:"Submitting upvote...")
                 m
@@ -447,7 +447,7 @@ let upvote_board_target ~now (m : Model.t) =
                         { post_id; comment_id; direction = `Up };
                   };
               ] )
-        | Some (Knowledge_store.Vote_post post_id) ->
+        | Some (Knowledge_state.Vote_post post_id) ->
             ( Model.with_toast ~now ~level:Model.Toast_info
                 (Say.make ~ko:("추천 전송: " ^ p.title) ~en:("Upvoting: " ^ p.title))
                 m
@@ -499,11 +499,11 @@ let toggle_board_pin ~now (m : Model.t) =
 let dismiss_keeper_chat_errors ~now ~keeper (m : Model.t) =
   let drafts, removed = Drafts.dismiss_notices_for_keeper ~keeper m.drafts in
   let had_err_stream =
-    match Fleet_store.String_map.find_opt keeper m.fleet.chat_streams with
+    match Fleet_state.String_map.find_opt keeper m.fleet.chat_streams with
     | Some b -> (not b.active) && Option.is_some b.last_error
     | None -> false
   in
-  let fleet = Fleet_store.clear_inactive_chat_stream_error ~keeper m.fleet in
+  let fleet = Fleet_chat_stream.clear_inactive_chat_stream_error ~keeper m.fleet in
   if removed > 0 || had_err_stream then
     let count = Int.max 1 removed in
     ( Model.with_toast ~now ~level:Model.Toast_info
@@ -514,11 +514,11 @@ let dismiss_keeper_chat_errors ~now ~keeper (m : Model.t) =
     , [] )
   else (m, [])
 
-let artifact_search_match_lines (m : Model.t) (a : Wire_knowledge.artifact_entry) =
+let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry) =
   let q = String.trim m.knowledge.artifact_search_query in
   if String.equal q "" then []
   else
-    let detail_opt = Knowledge_store.artifact_detail_for_entry a m.knowledge in
+    let detail_opt = Knowledge_documents_store.artifact_detail_for_entry a m.knowledge in
     let raw_opt =
       match detail_opt with
       | Some d when not (String.equal d.content "") -> Some d.content
@@ -561,9 +561,9 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_knowledge.artifact_entry
         let inner_w = max 0 (right_rect.w - 2) in
         let pad_x = Masc_tui_ui.Layout.card_pad_x_for_width bp inner_w in
         let width = max 1 (inner_w - (2 * pad_x)) in
-        let is_json = Knowledge_store.is_json_artifact a in
+        let is_json = Knowledge_documents_store.is_json_artifact a in
         match
-          (m.knowledge.artifact_view_mode, Wire_knowledge.artifact_format_of_entry a)
+          (m.knowledge.artifact_view_mode, Wire_artifacts.artifact_format_of_entry a)
         with
         | `Document, `Html ->
             Masc_tui_ui.Html_doc.search_match_lines ~theme ~width ~lang:m.lang
@@ -615,7 +615,7 @@ let step_artifact_search ~now ~delta (m : Model.t) =
           , [] )
       | _ ->
           let knowledge0 =
-            Knowledge_store.step_artifact_search_match ~delta
+            Knowledge_documents_store.step_artifact_search_match ~delta
               ~match_count:(List.length matches) m.knowledge
           in
           let line_idx =
@@ -703,9 +703,9 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
   let fleet0, drafts =
     match target with
     | `Turn_token interrupt_token ->
-        (Fleet_store.mark_turn_interrupting ~keeper ~interrupt_token m.fleet, m.drafts)
+        (Fleet_turn_interrupts.mark_turn_interrupting ~keeper ~interrupt_token m.fleet, m.drafts)
     | `Operation_id operation_id ->
-        ( Fleet_store.set_operation_interrupting ~keeper ~operation_id
+        ( Fleet_turn_interrupts.set_operation_interrupting ~keeper ~operation_id
             ~interrupting:true m.fleet
         , Drafts.set_operation_interrupting ~now ~keeper ~operation_id
             ~interrupting:true m.drafts )
@@ -715,10 +715,10 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
     else
       match target with
       | `Turn_token interrupt_token ->
-          Fleet_store.mark_esc_interrupt_attempted_turn ~keeper ~interrupt_token
+          Fleet_turn_interrupts.mark_esc_interrupt_attempted_turn ~keeper ~interrupt_token
             fleet0
       | `Operation_id operation_id ->
-          Fleet_store.mark_esc_interrupt_attempted_op ~keeper ~operation_id
+          Fleet_turn_interrupts.mark_esc_interrupt_attempted_op ~keeper ~operation_id
             fleet0
   in
   ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -736,7 +736,7 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
 
 let expected_ws_pair (m : Model.t) =
   Option.map
-    (fun (ws : Wire_work.expected_workspace) -> (ws.base_path, ws.masc_root))
+    (fun (ws : Wire_common.expected_workspace) -> (ws.base_path, ws.masc_root))
     (Update_nav.expected_workspace_of m)
 
 let dispatch_keeper_lifecycle ~now ~op ~toast ~include_expected_workspace
@@ -881,14 +881,14 @@ let restore_preset_on_second_press ~now ~name (m : Model.t) =
       , [] )
 
 let dispatch_keeper_smart_wake ~now ~name (m : Model.t) =
-  match Fleet_store.find_keeper ~name m.fleet with
+  match Fleet_state.find_keeper ~name m.fleet with
   | Some k when k.paused -> dispatch_keeper_resume ~now ~name m
   | Some k when not k.keepalive_running -> dispatch_keeper_boot ~now ~name m
   | Some _ -> dispatch_keeper_wakeup ~now ~name m
   | None -> dispatch_keeper_boot ~now ~name m
 
 let dispatch_keeper_up ~now ~name (m : Model.t) =
-  match Fleet_store.find_keeper ~name m.fleet with
+  match Fleet_state.find_keeper ~name m.fleet with
   | Some k when k.paused -> dispatch_keeper_resume ~now ~name m
   | Some _ | None -> dispatch_keeper_boot ~now ~name m
 
@@ -925,14 +925,14 @@ let apply_slash_tools ~now mode_opt (m : Model.t) =
   let prev_mode = m.fleet.chat_tools_mode in
   let fleet =
     match mode_opt with
-    | None -> Fleet_store.cycle_tools_mode m.fleet
-    | Some mode -> Fleet_store.set_tools_mode mode m.fleet
+    | None -> Fleet_transcript_view.cycle_tools_mode m.fleet
+    | Some mode -> Fleet_transcript_view.set_tools_mode mode m.fleet
   in
   finalize_tools_mode_change ~now ~prev_mode { m with fleet }
 
 let apply_toggle_turn_details ~now (m : Model.t) =
   let prev_mode = m.fleet.chat_tools_mode in
-  let fleet = Fleet_store.toggle_turn_details m.fleet in
+  let fleet = Fleet_transcript_view.toggle_turn_details m.fleet in
   finalize_tools_mode_change ~now ~prev_mode { m with fleet }
 
 let missing_composer_choice ~now m =

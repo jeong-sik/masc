@@ -192,7 +192,7 @@ catalog 와 client 는 파일 이름 대신 하위 폴더로 나눈다. 서비�
 - 끊기는 계정 칩마다 있다.
 - 앱을 넣을 때 계정을 고른다. 계정 칩마다 「자기 앱」인지 「default 앱을 씀」인지 보인다. Google 처럼 앱 만드는 순서를 선언한 서비스는 계정마다 같은 순서를 보인다.
 - 「계정 추가」는 이미 앱이 있는 계정 이름을 먼저 보인다(§3.5 앱은 설치 전체의 것).
-- TUI 의 Identity 탭도 같은 경로를 쓴다(`lib/masc_tui/protocol/wire_keeper_context.ml`).
+- TUI 의 Identity 탭도 같은 경로를 쓴다(`lib/masc_tui/protocol/wire_keeper_oauth.ml`).
 
 ### 3.5 운영자 앱을 계정별로 둔다
 

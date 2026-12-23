@@ -362,7 +362,7 @@ let draw_observed_placeholder ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?b
           match Observed.refusal_notice failure with
           | Some notice -> notice, Theme.Status_attention
           | None ->
-              let reason = Chat_transcript.scrub_secrets_in_text failure.reason in
+              let reason = Chat_secrets.scrub_secrets_in_text failure.reason in
               let retry =
                 if failure.retryable then Say.make ~ko:" (재시도 가능)" ~en:" (retryable)"
                 else Say.literal ""
@@ -496,4 +496,4 @@ let json_kv_summary = function
 let contains_ci = Text_util.contains_ci
 
 let redact_secrets_in_text s =
-  Chat_transcript.scrub_secrets_in_text_with ~replacement:"[REDACTED]" s
+  Chat_secrets.scrub_secrets_in_text_with ~replacement:"[REDACTED]" s

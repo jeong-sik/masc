@@ -113,3 +113,9 @@ val draw_locked_panel :
 (** Render a truthful RBAC-locked card naming the required capability, current
     session mode/role/binding, and actionable guidance instead of empty tables
     or speculative 403 errors. *)
+
+val int_s : int -> string
+
+val sep_dot_space : string
+
+val put_left_right : Masc_tui_term.Cell_grid.t -> clip:Masc_tui_core.Rect.t -> y:int -> left_text:string -> left_style:Masc_tui_term.Style.t -> right_text:String.t -> right_style:Masc_tui_term.Style.t -> unit

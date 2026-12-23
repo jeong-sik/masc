@@ -140,19 +140,6 @@ let required_field ~context name fields =
   | Some value -> Ok value
   | None -> Error (Printf.sprintf "%s missing required field %s" context name)
 
-let exact_fields ~context ~expected fields =
-  let actual = List.map fst fields |> List.sort String.compare in
-  let expected = List.sort String.compare expected in
-  if actual = expected
-  then Ok ()
-  else
-    Error
-      (Printf.sprintf
-         "%s fields must be exactly [%s], got [%s]"
-         context
-         (String.concat "," expected)
-         (String.concat "," actual))
-
 let optional_field name fields =
   match List.assoc_opt name fields with
   | Some `Null | None -> None
@@ -390,7 +377,7 @@ let payload_of_yojson json =
              "hearth"; "updated_at_unix"; "audience"; "content_updated_at" ]
            @ if kind = "board_attention" then [ "candidate_id"; "admission" ] else [])
         in
-        let* () = exact_fields ~context ~expected fields in
+        let* () = Json_decode_fields.object_members ~context ~required:expected fields in
         let* content_updated_at = float_field ~context "content_updated_at" fields in
         if Float.is_finite content_updated_at then Ok (Post_updated {content_updated_at})
         else Error (context ^ ".content_updated_at must be finite")
@@ -400,7 +387,7 @@ let payload_of_yojson json =
              "hearth"; "updated_at_unix"; "audience"; "comment_id"; "parent_id" ]
            @ if kind = "board_attention" then [ "candidate_id"; "admission" ] else [])
         in
-        let* () = exact_fields ~context ~expected fields in
+        let* () = Json_decode_fields.object_members ~context ~required:expected fields in
         let nonempty_id name =
           let* value = string_field ~context name fields in
           if String.trim value = "" then Error (context ^ "." ^ name ^ " must not be empty")
@@ -451,7 +438,7 @@ let payload_of_yojson json =
   | "board_routing_pending" ->
     let* signal = parse_board_stimulus () in
     let expected = "kind" :: List.map fst (board_stimulus_fields signal) in
-    let* () = exact_fields ~context ~expected fields in
+    let* () = Json_decode_fields.object_members ~context ~required:expected fields in
     let* () = match signal.updated_at with
       | Some timestamp when not (Float.is_finite timestamp) ->
         Error (context ^ ".updated_at_unix must be finite")
@@ -468,42 +455,26 @@ let payload_of_yojson json =
       let* signal = parse_board_stimulus () in
       Ok (Board_attention { candidate_id; signal; admission })
   | "tool_result_ready" ->
-    let* () = exact_fields ~context ~expected:[ "kind"; "receipt_id"; "channel" ] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:[ "kind"; "receipt_id"; "channel" ] fields in
     let* receipt_id = string_field ~context "receipt_id" fields in
     let* channel = required_field ~context "channel" fields in
     let* tr_channel = Keeper_continuation_channel.of_yojson channel in
     Ok (Tool_result_ready { tr_receipt_id = receipt_id; tr_channel })
   | "bootstrap" -> Ok Bootstrap
   | "schedule_due" ->
-    let allowed_fields =
-      [ "kind"
-      ; "occurrence_id"
-      ; "schedule_instance_id"
-      ; "schedule_id"
-      ; "due_at_unix"
-      ; "payload_digest"
-      ; "title"
-      ; "message"
-      ; "result_delivery"
-      ]
-    in
-    let field_names = List.map fst fields in
     let* () =
-      if
-        List.length field_names
-        = List.length (List.sort_uniq String.compare field_names)
-      then Ok ()
-      else Error "stimulus.payload.schedule_due has duplicate fields"
-    in
-    let* () =
-      match
-        List.find_opt
-          (fun name -> not (List.mem name allowed_fields))
-          field_names
-      with
-      | None -> Ok ()
-      | Some name ->
-        Error ("stimulus.payload.schedule_due has unknown field: " ^ name)
+      Json_decode_fields.object_members
+        ~context:"stimulus.payload.schedule_due"
+        ~required:
+          [ "kind"
+          ; "schedule_instance_id"
+          ; "schedule_id"
+          ; "due_at_unix"
+          ; "payload_digest"
+          ; "message"
+          ]
+        ~optional:[ "occurrence_id"; "title"; "result_delivery" ]
+        fields
     in
     let* occurrence_id =
       match List.assoc_opt "occurrence_id" fields with
@@ -566,9 +537,9 @@ let payload_of_yojson json =
     Ok (Hitl_resolved { approval_id; decision; channel })
   | "completion_authority_rejected" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        ~expected:
+        ~required:
           [ "kind"
           ; "task_id"
           ; "verification_id"
@@ -609,9 +580,9 @@ let payload_of_yojson json =
          })
   | "task_cancelled" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        ~expected:[ "kind"; "task_id"; "cancelled_by"; "reason" ]
+        ~required:[ "kind"; "task_id"; "cancelled_by"; "reason" ]
         fields
     in
     let* task_id = string_field ~context "task_id" fields in
@@ -631,16 +602,16 @@ let payload_of_yojson json =
          { tc_task_id = task_id; tc_cancelled_by = cancelled_by; tc_reason = reason })
   | "workspace_message" ->
     let* () =
-      exact_fields ~context ~expected:[ "kind"; "request_id"; "from" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "request_id"; "from" ] fields
     in
     let* request_id = string_field ~context "request_id" fields in
     let* from = string_field ~context "from" fields in
     Ok (Workspace_message { wmsg_request_id = request_id; wmsg_from = from })
   | "keeper_delegate_completed" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        ~expected:[ "kind"; "operation_id"; "keeper"; "terminal" ]
+        ~required:[ "kind"; "operation_id"; "keeper"; "terminal" ]
         fields
     in
     let* operation_id = string_field ~context "operation_id" fields in
@@ -654,9 +625,9 @@ let payload_of_yojson json =
     in
     let with_message terminal =
       let* () =
-        exact_fields
+        Json_decode_fields.object_members
           ~context:"stimulus.payload.terminal"
-          ~expected:[ "kind"; "message" ]
+          ~required:[ "kind"; "message" ]
           terminal_fields
       in
       let* message =
@@ -670,9 +641,9 @@ let payload_of_yojson json =
       | "failed" -> with_message (fun message -> Delegate_failed message)
       | "no_reply" ->
         let* () =
-          exact_fields
+          Json_decode_fields.object_members
             ~context:"stimulus.payload.terminal"
-            ~expected:[ "kind" ]
+            ~required:[ "kind" ]
             terminal_fields
         in
         Ok Delegate_no_reply
@@ -684,9 +655,9 @@ let payload_of_yojson json =
          { dc_operation_id = operation_id; dc_keeper = keeper; dc_terminal = terminal })
   | "task_outcome" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        ~expected:
+        ~required:
           [ "kind"
           ; "task_id"
           ; "verification_id"
@@ -727,9 +698,9 @@ let payload_of_yojson json =
          })
   | "keeper_composition_completed" ->
     let* () =
-      exact_fields
+      Json_decode_fields.object_members
         ~context
-        ~expected:[ "kind"; "request_id"; "tool"; "terminal" ]
+        ~required:[ "kind"; "request_id"; "tool"; "terminal" ]
         fields
     in
     let* request_id = string_field ~context "request_id" fields in
@@ -743,9 +714,9 @@ let payload_of_yojson json =
     in
     let with_message terminal =
       let* () =
-        exact_fields
+        Json_decode_fields.object_members
           ~context:"stimulus.payload.terminal"
-          ~expected:[ "kind"; "message" ]
+          ~required:[ "kind"; "message" ]
           terminal_fields
       in
       let* message =
@@ -757,9 +728,9 @@ let payload_of_yojson json =
       match terminal_kind with
       | "succeeded" ->
         let* () =
-          exact_fields
+          Json_decode_fields.object_members
             ~context:"stimulus.payload.terminal"
-            ~expected:[ "kind" ]
+            ~required:[ "kind" ]
             terminal_fields
         in
         Ok Composition_succeeded
@@ -772,7 +743,7 @@ let payload_of_yojson json =
       (Composition_completed
          { cc_request_id = request_id; cc_tool = tool; cc_terminal = terminal })
   | "fork_completed" ->
-    let* () = exact_fields ~context ~expected:["kind";"fork_id";"receipt";"channel"] fields in
+    let* () = Json_decode_fields.object_members ~context ~required:["kind";"fork_id";"receipt";"channel"] fields in
     let* fk_id = string_field ~context "fork_id" fields in
     let* fk_receipt = string_field ~context "receipt" fields in
     let* channel = required_field ~context "channel" fields in
@@ -780,7 +751,7 @@ let payload_of_yojson json =
     Ok (Fork_completed {fk_id;fk_receipt;fk_channel})
   | "check_run_finished" ->
     let* () =
-      exact_fields ~context ~expected:[ "kind"; "run_id"; "sentence"; "channel" ] fields
+      Json_decode_fields.object_members ~context ~required:[ "kind"; "run_id"; "sentence"; "channel" ] fields
     in
     let* cr_run_id = string_field ~context "run_id" fields in
     let* cr_sentence = string_field ~context "sentence" fields in
@@ -788,20 +759,15 @@ let payload_of_yojson json =
     let* cr_channel = Keeper_continuation_channel.of_yojson channel in
     Ok (Check_run_finished { cr_run_id; cr_sentence; cr_channel })
   | "patchbay_event" ->
-    let* operator_summary, fields =
-      match List.filter (fun (name, _) -> String.equal name "operator_summary") fields with
-      | [] -> Ok (None, fields)
-      | [ _, `Null ] -> Ok (None, List.remove_assoc "operator_summary" fields)
-      | [ _, `String value ] -> Ok (Some value, List.remove_assoc "operator_summary" fields)
-      | [ _, _ ] -> Error (Printf.sprintf "%s.operator_summary must be a string or null" context)
-      | _ :: _ :: _ -> Error (Printf.sprintf "%s has duplicate field operator_summary" context)
-    in
     let* () =
-      exact_fields ~context
-        ~expected:
+      Json_decode_fields.object_members
+        ~context
+        ~required:
           [ "kind"; "event_id"; "sentence"; "outcome"; "operator_authority"; "cue" ]
+        ~optional:[ "operator_summary" ]
         fields
     in
+    let* operator_summary = optional_string_field ~context "operator_summary" fields in
     let* event_id = string_field ~context "event_id" fields in
     let* sentence = string_field ~context "sentence" fields in
     let* outcome = optional_string_field ~context "outcome" fields in
@@ -811,9 +777,11 @@ let payload_of_yojson json =
       | None -> Ok None
       | Some json ->
         let context = context ^ ".cue" in
-        let* cue_fields = assoc_fields ~context json in
-        let* () =
-          exact_fields ~context ~expected:[ "installation_id"; "output_id" ] cue_fields
+        let* cue_fields =
+          Json_decode_fields.object_fields
+            ~context
+            ~required:[ "installation_id"; "output_id" ]
+            json
         in
         let* cue_installation_id = string_field ~context "installation_id" cue_fields in
         let* cue_output_id = string_field ~context "output_id" cue_fields in
@@ -840,12 +808,11 @@ let stimulus_to_yojson (stimulus : stimulus) =
 
 let stimulus_of_yojson json =
   let context = "stimulus" in
-  let* fields = assoc_fields ~context json in
-  let* () =
-    exact_fields
+  let* fields =
+    Json_decode_fields.object_fields
       ~context
-      ~expected:[ "post_id"; "urgency"; "arrived_at_unix"; "payload" ]
-      fields
+      ~required:[ "post_id"; "urgency"; "arrived_at_unix"; "payload" ]
+      json
   in
   let* post_id = string_field ~context "post_id" fields in
   let* urgency_s = string_field ~context "urgency" fields in

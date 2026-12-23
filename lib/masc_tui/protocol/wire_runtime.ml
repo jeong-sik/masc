@@ -3659,8 +3659,8 @@ type lane_addon_ask_row = {
   ask_id : string;
   asked_at : float;
   context : string option;
-  questions : Wire_work.ask_question list;
-  resolution : Wire_work.ask_resolution;
+  questions : Wire_approvals.ask_question list;
+  resolution : Wire_approvals.ask_resolution;
 }
 
 let decode_lane_addon_ask_row json =
@@ -3671,10 +3671,10 @@ let decode_lane_addon_ask_row json =
   let* context = optional_nonblank_string json "context" in
   let* q_items = required_list_field json "questions" in
   let* questions =
-    decode_list "questions" Wire_work.decode_ask_question q_items
+    decode_list "questions" Wire_approvals.decode_ask_question q_items
   in
   let* res_json = required_object_field json "resolution" in
-  let* resolution = Wire_work.decode_ask_resolution res_json in
+  let* resolution = Wire_approvals.decode_ask_resolution res_json in
   Ok { declaration_id; title; ask_id; asked_at; context; questions; resolution }
 
 let decode_lane_addon_asks json =
@@ -3722,7 +3722,7 @@ let encode_lane_addon_ask_answer ~declaration_id ~ask_id ?session_id ~answers ()
                 `Assoc
                   [
                     ("question_id", `String question_id);
-                    ("response", Wire_work.encode_ask_response response);
+                    ("response", Wire_approvals.encode_ask_response response);
                   ])
               answers) );
      ]

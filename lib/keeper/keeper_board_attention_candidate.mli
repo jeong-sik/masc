@@ -297,15 +297,6 @@ val assoc :
 (** [assoc ~context json] returns the fields of a [`Assoc], or an error
     saying [context] must be an object. *)
 
-val exact_fields :
-  context:string ->
-  string list ->
-  (string * Yojson.Safe.t) list ->
-  (unit, string) result
-(** [exact_fields ~context expected fields] returns [Ok ()] when the keys
-    of [fields] are exactly [expected], counting duplicates.  The error
-    lists both the expected and the actual keys. *)
-
 val field :
   context:string ->
   string ->

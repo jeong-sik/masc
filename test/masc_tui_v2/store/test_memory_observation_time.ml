@@ -3,7 +3,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Masc_tui_store
 
-let fact memory_id last_seen_unix retrieval : Wire_knowledge.keeper_ordinary_fact =
+let fact memory_id last_seen_unix retrieval : Wire_keeper_memory.keeper_ordinary_fact =
   { memory_id; claim = memory_id; category = Cat_fact; origin = Origin_authored
   ; basis = Basis_observed; first_seen_unix = 100.; last_seen_unix; merged_from = []
   ; events = { retrieval; search_turns = []; retracted_count = 0; revised_from = [] } }
@@ -14,19 +14,19 @@ let order () =
       (Retrieved { count = 9; distinct_days = 1; last_at_unix = 1e18 }) in
   let valid = fact "seen" 200. Never_retrieved in
   let last = fact "end" 253402300799.75 Never_retrieved in
-  let facts : Wire_knowledge.keeper_memory_facts =
+  let facts : Wire_keeper_memory.keeper_memory_facts =
     { keeper = "alpha"; source_bound = Memory_store_absent
     ; ordinary = Memory_store_present
         { revision = 1; snapshot_sha256 = "sha"; updated_at_unix = 300.
         ; facts = [ hot; valid; last ]; support_invalidations = [] }
     ; events_unreadable_lines = 0; search_history = None; events_read_error = None }
   in
-  let state = Knowledge_store.apply_keeper_memory_facts ~observed_at:Clock.Mono.zero
-      facts Knowledge_store.empty in
+  let state = Knowledge_memory_store.apply_keeper_memory_facts ~observed_at:Clock.Mono.zero
+      facts Knowledge_state.empty in
   let ranked state =
-    Knowledge_store.filtered_memory_fact_rows ~keeper:"alpha" state
+    Knowledge_memory_store.filtered_memory_fact_rows ~keeper:"alpha" state
     |> List.filter_map (function
-      | Knowledge_store.Fact_ordinary { fact; _ } -> Some (fact.memory_id, fact.last_seen_unix)
+      | Knowledge_state.Fact_ordinary { fact; _ } -> Some (fact.memory_id, fact.last_seen_unix)
       | _ -> None)
   in
   check (list (pair string (float 0.))) "unknown dates rank last and retain their raw time"
@@ -34,21 +34,21 @@ let order () =
     (ranked state);
   check (list string) "retrieval counts remain available"
     ["old"; "end"; "seen"]
-    (List.map fst (ranked (Knowledge_store.toggle_memory_facts_sort state)))
+    (List.map fst (ranked (Knowledge_memory_store.toggle_memory_facts_sort state)))
 ;;
 
 let timeline () =
-  let event revision recorded_at_unix : Wire_knowledge.memory_activity_event =
+  let event revision recorded_at_unix : Wire_keeper_memory.memory_activity_event =
     { identity = string_of_int revision; recorded_at_unix; revision; kind = Activity_revised
     ; before = []; after = [{ memory_id = "f"; claim = Some "fact" }]; reason = None }
   in
-  let activity : Wire_knowledge.keeper_memory_activity =
+  let activity : Wire_keeper_memory.keeper_memory_activity =
     { keeper = "alpha"; limit = 10; journal_lines = 3; undecodable_lines = 0
     ; events = [event 3 253402300800.; event 2 100.; event 1 1e18]; notes = [] }
   in
   let latest = Memory_diagram.find_latest_event_for_fact ~memory_id:"f" activity in
   check (option int) "unknown hours cannot win a comparison" (Some 2)
-    (Option.map (fun (e : Wire_knowledge.memory_activity_event) -> e.revision) latest);
+    (Option.map (fun (e : Wire_keeper_memory.memory_activity_event) -> e.revision) latest);
   let series = Memory_diagram.merge_velocity_of_activity activity in
   check (pair (option (float 0.)) (option (float 0.))) "bounds reflect actual dates"
     (Some 100., Some 100.) (series.from_unix, series.to_unix);
@@ -76,7 +76,7 @@ let range () =
 ;;
 
 let removals () =
-  let diff : Wire_knowledge.memory_diff =
+  let diff : Wire_memory_diff.memory_diff =
     { scope = Scope_keeper "alpha"; retrieval_heat = None
     ; range = { window = None; from_rev = Some 1; to_rev = Some 2;
                 end_total = None;
@@ -90,15 +90,15 @@ let removals () =
                         added = 0; removed = 2; invalidated = 1}]
         ; added = []; updated = []; retracted = []; invalidated = []; writer_status = None } }
   in
-  let input = Knowledge_store.memory_flow_input_of_diff diff
+  let input = Knowledge_memory_store.memory_flow_input_of_diff diff
       (Window_revs { from_rev = 1; to_rev = 2 }) in
   check int "loss of support counted once" 2 (List.hd input.revisions).removed
 ;;
 
 let world_flow () =
-  let row rev recorded_at : Wire_knowledge.world_revision_tick =
+  let row rev recorded_at : Wire_memory_diff.world_revision_tick =
     { rev; recorded_at; batch_id = "b"; fact_id = string_of_int rev; op = "added" } in
-  let diff : Wire_knowledge.memory_diff =
+  let diff : Wire_memory_diff.memory_diff =
     { scope = Scope_world; retrieval_heat = None
     ; range = { window = None; from_rev = Some 1; to_rev = Some 3;
                 end_total = None;
@@ -110,7 +110,7 @@ let world_flow () =
         ; revisions = [row 1 "2026-01-02T00:00:00Z"; row 2 "bad"; row 3 "2026-01-03T00:00:00Z"]
         ; added = []; updated = []; retracted = [] } }
   in
-  let input = Knowledge_store.memory_flow_input_of_diff diff
+  let input = Knowledge_memory_store.memory_flow_input_of_diff diff
       (Window_revs { from_rev = 1; to_rev = 3 }) in
   check int "preserve every delta before reconstruction" 3 (List.length input.revisions);
   let dated (row : Masc_tui_ui.Memory_flow.revision_tick) =
@@ -130,7 +130,7 @@ let endpoint () =
     let tick rev = `Assoc
       ["rev", `Int rev; "at_unix", `Float (100. *. Float.of_int rev);
        "added", `Int 1; "removed", `Int 0; "invalidated", `Int 0; "source", `String "librarian"] in
-    Wire_knowledge.decode_memory_diff (`Assoc
+    Wire_memory_diff.decode_memory_diff (`Assoc
       ["scope", `Assoc ["kind", `String "keeper"; "keeper", `String "alpha"];
        "range", `Assoc (["from_rev", `Int 1; "to_rev", `Int 2] @ evidence);
        "counts", `Assoc ["total_facts_now", `Int 3; "added", `Int 2; "updated", `Int 0;
@@ -142,7 +142,7 @@ let endpoint () =
        "added", `List []; "updated", `List []; "retracted", `List []; "invalidated", `List []])
   in
   let input ?(to_rev = 2) data =
-    Knowledge_store.memory_flow_input_of_diff data (Window_revs {from_rev = 1; to_rev}) in
+    Knowledge_memory_store.memory_flow_input_of_diff data (Window_revs {from_rev = 1; to_rev}) in
   let diff = Result.get_ok (decode ["end_total", `Int 2]) in
   let past = input diff in
   check (option int) "use the past endpoint" (Some 2) past.end_total;
@@ -157,7 +157,7 @@ let endpoint () =
     check bool "invalid endpoint type or sign" true (Result.is_error (decode ["end_total", field])))
     [`Int (-1); `Bool false; `String "2"; `Float 2.5];
   let missing = match diff.body with
-    | Keeper_diff k -> Wire_knowledge.Keeper_diff {k with counts =
+    | Keeper_diff k -> Wire_memory_diff.Keeper_diff {k with counts =
         { k.counts with history_coverage = None }}
     | World_diff _ -> fail "wrong scope" in
   check (option int) "no coverage statement" None (input {diff with body = missing}).end_total
@@ -169,7 +169,7 @@ let world_endpoint () =
      "recorded_at", `String at; "op", `String op] in
   let project ?(missing = 0) ?(undated = 0) ?(second = "2026-01-02T00:00:00Z")
       ?(op = "retracted") () =
-    let diff = Wire_knowledge.decode_memory_diff (`Assoc
+    let diff = Wire_memory_diff.decode_memory_diff (`Assoc
       ["scope", `Assoc ["kind", `String "world"];
        "range", `Assoc ["from_rev", `Int 1; "to_rev", `Int 2; "end_total", `Int 0];
        "counts", `Assoc ["total_claims_now", `Int 7; "added", `Int 1; "updated", `Int 0;
@@ -181,7 +181,7 @@ let world_endpoint () =
        "revisions", `List [tick 1 "2026-01-01T00:00:00Z" "added"; tick 2 second op];
        "added", `List []; "updated", `List []; "retracted", `List []])
       |> Result.get_ok in
-    Knowledge_store.memory_flow_input_of_diff diff (Window_revs {from_rev = 1; to_rev = 2})
+    Knowledge_memory_store.memory_flow_input_of_diff diff (Window_revs {from_rev = 1; to_rev = 2})
   in
   check (option int) "zero is a verified endpoint" (Some 0) (project ()).end_total;
   check int "two transitions end at zero" 2 (flow_count Net_total (project ()));
@@ -194,7 +194,7 @@ let world_endpoint () =
 ;;
 
 let coverage () =
-  let row keeper_id facts age_bins : Wire_knowledge.keeper_memory_health_row =
+  let row keeper_id facts age_bins : Wire_keeper_memory_health.keeper_memory_health_row =
     { keeper_id; revision = 1; updated_at_unix = Some 100.; facts; observed_facts = facts
     ; derived_facts = 0; support_invalidations = 0; snapshot_bytes = 40; added = 0; removed = 0
     ; snapshot_present = true; age_bins; facts_by_hour = []

@@ -73,37 +73,28 @@ let input_error_to_json error =
      @ details)
 ;;
 
-let required_fields = [ "task_id"; "expected_assignee"; "expected_version"; "reason" ]
-let allowed_fields = required_fields @ [ "expected_verification_id" ]
-
-let duplicate_fields fields =
-  let rec loop seen duplicates = function
-    | [] -> List.rev duplicates |> List.sort_uniq String.compare
-    | (field, _) :: rest ->
-      if List.mem field seen
-      then loop seen (field :: duplicates) rest
-      else loop (field :: seen) duplicates rest
-  in
-  loop [] [] fields
-;;
-
 let validate_exact_fields fields =
-  match duplicate_fields fields with
-  | _ :: _ as duplicates -> Error (Duplicate_fields duplicates)
-  | [] ->
-    let unsupported =
-      List.filter_map
-        (fun (field, _) -> if List.mem field allowed_fields then None else Some field)
-        fields
-    in
-    let missing =
-      List.filter (fun field -> not (List.mem_assoc field fields)) required_fields
-    in
-    if unsupported <> []
-    then Error (Unsupported_fields unsupported)
-    else if missing <> []
-    then Error (Missing_fields missing)
-    else Ok ()
+  Json_decode_fields.Typed.object_members
+    ~context:"operator task recovery command"
+    ~required:[ "task_id"; "expected_assignee"; "expected_version"; "reason" ]
+    ~optional:[ "expected_verification_id" ]
+    fields
+  |> Result.map_error (function
+    | Json_decode_fields.Object_mismatch { repeated = _ :: _ as repeated; _ } ->
+      Duplicate_fields repeated
+    | Json_decode_fields.Object_mismatch { unknown = _ :: _ as unknown; _ } ->
+      Unsupported_fields unknown
+    | Json_decode_fields.Object_mismatch { missing; _ } -> Missing_fields missing
+    | ( Json_decode_fields.Invalid_json_syntax _
+      | Json_decode_fields.Expected_object _
+      | Json_decode_fields.Missing_field _
+      | Json_decode_fields.Field_type_mismatch _
+      | Json_decode_fields.Invalid_field_value _
+      | Json_decode_fields.Element_error _ ) as error ->
+      Invalid_field
+        { field = "operator task recovery command"
+        ; expectation = Json_decode_fields.decode_error_to_string error
+        })
 ;;
 
 let required field fields =

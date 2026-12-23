@@ -11,7 +11,8 @@
     workspace.
 
     The module opens {!Update_nav} and sits above it. The helpers that only
-    this function reads are here too and are not exported.
+    this function reads are here too and are not exported. How far a surface
+    scrolls is {!Update_nav_scroll_limits}.
 
     Warning 44 is on in the implementation: if {!Update_nav} comes to export a
     value with the name of one this code already uses from elsewhere, the build

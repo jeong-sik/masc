@@ -162,7 +162,7 @@ type palette_mode =
   | Palette_keepers
   | Palette_discord_replies of {
       epoch : Epoch.t;
-      workspace : Wire_work.expected_workspace;
+      workspace : Wire_common.expected_workspace;
       sources : discord_source list;
     }
 
@@ -219,7 +219,7 @@ type ask_question_draft = {
 }
 
 type ask_modal_row =
-  | Ask_row_choice of int * Wire_work.ask_choice
+  | Ask_row_choice of int * Wire_approvals.ask_choice
   | Ask_row_free_text
   | Ask_row_skip
 
@@ -229,7 +229,7 @@ type ask_live_status =
   | Ask_live_closed
 
 type ask_modal = {
-  ask : Wire_work.ask_row;
+  ask : Wire_approvals.ask_row;
   lane_addon_declaration_id : string option;
   question_idx : int;
   cursor : int;
@@ -333,10 +333,10 @@ type t = {
           the name is not put there again. Every notice with one still reads
           the screen again. *)
   drafts : Drafts.t;
-  fleet : Fleet_store.t;
+  fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
-  knowledge : Knowledge_store.t;
+  knowledge : Knowledge_state.t;
   studio : Tui_studio.state;
   runtime : Runtime_store.t;
   infra : Infra_store.t;
@@ -645,7 +645,7 @@ val inspected_tool_backend : t -> string option
 val active_machine_view : t -> Runtime_store.machine_view option
 
 val drawer_queue :
-  keeper:string -> t -> Fleet_store.chat_queue * Drafts.pending_message list
+  keeper:string -> t -> Fleet_state.chat_queue * Drafts.pending_message list
 (** Server waiting rows and local transmissions not represented by those rows. *)
 
 val target_keeper : t -> string option
@@ -664,7 +664,7 @@ val selected_keeper_name : t -> string option
     falls back to [fleet.selected_keeper] during cold-start jumps before the
     roster snapshot lands. *)
 
-val memory_prompt_captures : keeper:string -> t -> Wire_keeper_context.prompt_capture_index Observed.t
+val memory_prompt_captures : keeper:string -> t -> Wire_prompt_capture.prompt_capture_index Observed.t
 
 val is_memory_explorer_surface : t -> bool
 (** [true] iff no overlay is open and the active body surface is Memory
@@ -777,7 +777,7 @@ val is_viewing_wiki_slug : slug:string -> t -> bool
 (** [true] when no overlay is open and the user is currently viewing [slug]
     in the Knowledge Wiki tab. *)
 val open_wiki_edit_modal_for_detail :
-  Wire_knowledge.wiki_page_detail -> t -> t
+  Wire_wiki.wiki_page_detail -> t -> t
 (** Open the inline Wiki edit modal seeded with [detail], recording [detail]
     as [knowledge.wiki_edit_base] and clearing any pending wiki edit slug. *)
 val modal_field_value : key:string -> inline_modal_state -> string
@@ -795,7 +795,7 @@ val modal_update_active_field :
   (string -> string) -> inline_modal_state -> inline_modal_state
 val modal_cycle_field : delta:int -> inline_modal_state -> inline_modal_state
 
-val tool_approval_markdown : lang:Say.lang -> Wire_work.held_tool_approval -> string
+val tool_approval_markdown : lang:Say.lang -> Wire_approvals.held_tool_approval -> string
 (** The full approval request, including the reason when one was supplied. *)
 
 (** {1 Dedicated Ask Answer Modal State & Pure Transitions} *)
@@ -811,18 +811,18 @@ val ask_choice_index_of_char : char -> int option
 
 val empty_ask_question_draft : ask_question_draft
 val ask_modal_for :
-  ?preselect_choice_1based:int -> Wire_work.ask_row -> ask_modal
+  ?preselect_choice_1based:int -> Wire_approvals.ask_row -> ask_modal
 val ask_modal_for_lane_addon : Wire_runtime.lane_addon_ask_row -> ask_modal
-val ask_modal_current_question : ask_modal -> Wire_work.ask_question option
-val ask_modal_rows : Wire_work.ask_question -> ask_modal_row list
+val ask_modal_current_question : ask_modal -> Wire_approvals.ask_question option
+val ask_modal_rows : Wire_approvals.ask_question -> ask_modal_row list
 val ask_modal_current_row : ask_modal -> ask_modal_row option
 val ask_question_draft_for :
-  ask_modal -> Wire_work.ask_question -> ask_question_draft
+  ask_modal -> Wire_approvals.ask_question -> ask_question_draft
 val ask_question_response :
-  ask_modal -> Wire_work.ask_question -> Wire_work.ask_response option
+  ask_modal -> Wire_approvals.ask_question -> Wire_approvals.ask_response option
 val ask_modal_all_answered : ask_modal -> bool
 val ask_modal_build_answers :
-  ask_modal -> ((string * Wire_work.ask_response) list, int) result
+  ask_modal -> ((string * Wire_approvals.ask_response) list, int) result
 val ask_live_status : t -> string -> ask_live_status
 (** Derive whether [ask_id] is still open, in-flight, or already
     answered/withdrawn in live [m.attention]. *)
@@ -831,7 +831,7 @@ val ask_modal_move_cursor : delta:int -> ask_modal -> ask_modal
 val ask_modal_set_cursor : int -> ask_modal -> ask_modal
 val ask_modal_scroll_prompt : ?max_scroll:int -> delta:int -> ask_modal -> ask_modal
 val ask_modal_prompt_markdown :
-  compact:bool -> Wire_work.ask_row -> Wire_work.ask_question -> string
+  compact:bool -> Wire_approvals.ask_row -> Wire_approvals.ask_question -> string
 val ask_modal_select_question : int -> ask_modal -> ask_modal
 val ask_modal_step_question : delta:int -> ask_modal -> ask_modal
 val ask_modal_set_editing_free_text : bool -> ask_modal -> ask_modal
@@ -942,9 +942,9 @@ val build_commit_mismatch : t -> bool
 (** [true] iff both the TUI's embedded commit and the server's reported commit
     are non-empty and disagree. *)
 
-val focused_artifact : t -> Wire_knowledge.artifact_entry option
+val focused_artifact : t -> Wire_artifacts.artifact_entry option
 (** Authoritative artifact for [Nav.Media_viewer] rendering, scrolling, and
-    actions: returns [Knowledge_store.selected_artifact m.knowledge]. *)
+    actions: returns [Knowledge_documents_store.selected_artifact m.knowledge]. *)
 
 type keeper_banner_row = {
   tone : Theme.status_token;

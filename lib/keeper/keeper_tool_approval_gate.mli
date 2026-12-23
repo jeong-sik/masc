@@ -66,7 +66,9 @@ val create :
     index has exactly the same lifetime, so another turn cannot overwrite the
     plan this gate judges.
 
-    [redact_text] is the turn's secret redaction, applied to the arguments,
+    [redact_text] is the turn's secret redaction for a text a person approves
+    ({!Keeper_secret_redaction.redact_approval_text}: the one for logs hides what
+    runs behind a secret), applied to each string of the arguments and to the
     question and reason of every [Tool_approval_requested] before it is
     published, and to the call's argument before the question shortens it:
     the bus feeds the canonical journal, so what is

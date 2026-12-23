@@ -1724,10 +1724,10 @@ visibilities = ["public"]
   let grant fields = declaration ("timezone = \"Asia/Seoul\"\n\n[[binding.records]]\n" ^ fields) in
   grant "source_id = \"notes\"\nkind = \"board\"\n";
   check_refusal "a Board grant without visibilities is refused" path
-    "binding.records: visibilities requires a non-empty array";
+    "binding.records: record grant fields mismatch (missing=[visibilities])";
   grant "source_id = \"wiki\"\nkind = \"wiki\"\npaths = [\"docs/\"]\n";
   check_refusal "a wiki grant with paths is refused" path
-    "binding.records: a record grant has no key paths";
+    "binding.records: record grant fields mismatch (unknown=[paths])";
   grant "source_id = \"board\"\nkind = \"wiki\"\n";
   check_refusal "a second grant under a granted source_id is refused" path
     "binding.records: records names the same source_id twice")

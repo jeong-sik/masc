@@ -19,7 +19,7 @@ let measured_context ratio : Wire_fleet.context_reading =
 
 let obs v = Observed.known ~observed_at:Clock.Mono.zero v
 
-let empty_gate_snapshot : Wire_work.gate_snapshot =
+let empty_gate_snapshot : Wire_gate.gate_snapshot =
   { generated_at = None; pending = []; pending_error = None; retry_meta = [];
     rules = []; rules_error = None; recent_resolved = [];
     recent_resolved_error = None; recent_resolved_partial = false; hitl = None }
@@ -227,10 +227,10 @@ let populated_model ~cols ~rows ~lang =
     }
   in
   let fleet =
-    Fleet_store.empty
-    |> Fleet_store.apply_shell ~observed_at:Clock.Mono.zero shell
-    |> Fleet_store.apply_keepers ~observed_at:Clock.Mono.zero keepers
-    |> Fleet_store.apply_fleet_stream_event ~observed_at:Clock.Mono.zero
+    Fleet_state.empty
+    |> Fleet_roster.apply_shell ~observed_at:Clock.Mono.zero shell
+    |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero keepers
+    |> Fleet_turns.apply_fleet_stream_event ~observed_at:Clock.Mono.zero
          (Wire_fleet.Fleet_snapshot
             {
               schema = 1;
@@ -239,22 +239,22 @@ let populated_model ~cols ~rows ~lang =
               reading = fleet_reading;
               degraded = None;
             })
-    |> Fleet_store.apply_chat_history ~observed_at:Clock.Mono.zero
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:Clock.Mono.zero
          ~keeper:"e-masc-the-leader" chat_page
-    |> Fleet_store.select_keeper "e-masc-the-leader"
+    |> Fleet_roster.select_keeper "e-masc-the-leader"
   in
-  let goals : Wire_work.goal list =
+  let goals : Wire_goals.goal list =
     [
       {
         id = "goal-1";
         title = "MASC Core Overhaul (Clockwork/ACP/Memory)";
-        phase = Wire_work.Executing;
+        phase = Wire_goals.Executing;
         priority = 1;
         due_date = None;
         measure = "3 Native Stacks merged";
         procedure = "Verify head reviews";
         criterion_revision = Some "rev-2";
-        criterion_verdict = Wire_work.Criterion_valid;
+        criterion_verdict = Wire_goals.Criterion_valid;
         last_review_note = None;
         last_review_at = None;
         created_at = None;
@@ -264,13 +264,13 @@ let populated_model ~cols ~rows ~lang =
       {
         id = "goal-2";
         title = "TUI V2 Ground-Up Redesign";
-        phase = Wire_work.Awaiting_confirmation;
+        phase = Wire_goals.Awaiting_confirmation;
         priority = 1;
         due_date = None;
         measure = "All 6 workspaces verified";
         procedure = "Visual PNG verification";
         criterion_revision = Some "rev-1";
-        criterion_verdict = Wire_work.Criterion_valid;
+        criterion_verdict = Wire_goals.Criterion_valid;
         last_review_note = None;
         last_review_at = None;
         created_at = None;
@@ -280,13 +280,13 @@ let populated_model ~cols ~rows ~lang =
       {
         id = "goal-3";
         title = "Completed Previous Wave";
-        phase = Wire_work.Completed;
+        phase = Wire_goals.Completed;
         priority = 2;
         due_date = None;
         measure = "Done";
         procedure = "Merged";
         criterion_revision = None;
-        criterion_verdict = Wire_work.Criterion_valid;
+        criterion_verdict = Wire_goals.Criterion_valid;
         last_review_note = None;
         last_review_at = None;
         created_at = None;
@@ -295,7 +295,7 @@ let populated_model ~cols ~rows ~lang =
       };
     ]
   in
-  let tasks : Wire_work.task list =
+  let tasks : Wire_tasks.task list =
     [
       {
         id = "task-3898";
@@ -303,20 +303,20 @@ let populated_model ~cols ~rows ~lang =
         description = None;
         priority = 1;
         status =
-          Wire_work.Done
+          Wire_tasks.Done
             {
               assignee = "e-masc-the-leader";
               completed_at = "2026-11-21T02:00:00Z";
               notes = None;
             };
-        goal_link = Wire_work.Unlinked;
+        goal_link = Wire_tasks.Unlinked;
         created_at = None;
         updated_at = None;
         unanswered_rejection = None;
       };
     ]
   in
-  let asks : Wire_work.ask_row list =
+  let asks : Wire_approvals.ask_row list =
     [
       {
         ask_id = "ask-1";
@@ -329,7 +329,7 @@ let populated_model ~cols ~rows ~lang =
               question_id = "q1";
               header = "Merge Stack";
               prompt = "Merge Native Stack #54340 (all 4 layers approved)?";
-              mode = Wire_work.Ask_single;
+              mode = Wire_approvals.Ask_single;
               allow_free_text = true;
               free_text_hint = None;
               choices =
@@ -339,11 +339,11 @@ let populated_model ~cols ~rows ~lang =
                 ];
             };
           ];
-        resolution = Wire_work.Ask_open;
+        resolution = Wire_approvals.Ask_open;
       };
     ]
   in
-  let tool_approvals : Wire_work.held_tool_approval list =
+  let tool_approvals : Wire_approvals.held_tool_approval list =
     [
       {
         approval_id = "appr-1";
@@ -358,9 +358,9 @@ let populated_model ~cols ~rows ~lang =
       };
     ]
   in
-  let candle_ledger : Wire_work.candle_ledger =
+  let candle_ledger : Wire_candle.candle_ledger =
     {
-      ledger_state = Wire_work.Ledger_present;
+      ledger_state = Wire_candle.Ledger_present;
       total_events = 14;
       balance_error = None;
       policy_configuration = "active";
@@ -383,12 +383,12 @@ let populated_model ~cols ~rows ~lang =
       recent_events = [];
     }
   in
-  let schedules : Wire_work.schedule_row list =
+  let schedules : Wire_schedules.schedule_row list =
     [
       {
         schedule_instance_id = "si-1";
         schedule_id = "sched-patrol";
-        status = Wire_work.Sched_scheduled;
+        status = Wire_schedules.Sched_scheduled;
         source = "keeper";
         due_at_unix = now_unix +. 600.0;
         next_due_at_unix = Some (now_unix +. 3600.0);
@@ -400,13 +400,13 @@ let populated_model ~cols ~rows ~lang =
         payload_keeper_name = Some "e-masc-the-leader";
         payload_summary = Some "PR patrol sweep";
         last_wake_unix = Some (now_unix -. 3000.0);
-        last_disposition = Wire_work.Wake_succeeded;
+        last_disposition = Wire_schedules.Wake_succeeded;
         observation = None;
       };
       {
         schedule_instance_id = "si-2";
         schedule_id = "sched-wkbl";
-        status = Wire_work.Sched_failed;
+        status = Wire_schedules.Sched_failed;
         source = "keeper";
         due_at_unix = now_unix +. 1200.0;
         next_due_at_unix = None;
@@ -418,7 +418,7 @@ let populated_model ~cols ~rows ~lang =
         payload_keeper_name = Some "wkbl-growth";
         payload_summary = Some "Daily campaign digest";
         last_wake_unix = Some (now_unix -. 600.0);
-        last_disposition = Wire_work.Wake_failed (Some "provider timeout");
+        last_disposition = Wire_schedules.Wake_failed (Some "provider timeout");
         observation = None;
       };
     ]
@@ -431,7 +431,7 @@ let populated_model ~cols ~rows ~lang =
     |> Work_store.apply_candle_ledger ~observed_at:Clock.Mono.zero candle_ledger
     |> Work_store.apply_schedules ~observed_at:Clock.Mono.zero (schedules, None)
   in
-  let board_feed : Wire_knowledge.board_feed =
+  let board_feed : Wire_board.board_feed =
     {
       posts =
         [
@@ -441,8 +441,8 @@ let populated_model ~cols ~rows ~lang =
             body = "Campaign progress update";
             author = "wkbl-web-leader";
             hearth = Some "wkbl";
-            post_kind = Some Wire_knowledge.Automation_post;
-            visibility = Some Wire_knowledge.Vis_internal;
+            post_kind = Some Wire_board.Automation_post;
+            visibility = Some Wire_board.Vis_internal;
             created_at_unix = now_unix -. 840.0;
             updated_at_unix = None;
             score = 5;
@@ -461,8 +461,8 @@ let populated_model ~cols ~rows ~lang =
             body = "Clockwork / ACP / Living Memory";
             author = "codex-mcp-client";
             hearth = Some "ops";
-            post_kind = Some Wire_knowledge.Human_post;
-            visibility = Some Wire_knowledge.Vis_internal;
+            post_kind = Some Wire_board.Human_post;
+            visibility = Some Wire_board.Vis_internal;
             created_at_unix = now_unix -. 900.0;
             updated_at_unix = None;
             score = 8;
@@ -481,8 +481,8 @@ let populated_model ~cols ~rows ~lang =
             body = "Automated verification spam";
             author = "verifier-bot";
             hearth = Some "sandbox";
-            post_kind = Some Wire_knowledge.System_post;
-            visibility = Some Wire_knowledge.Vis_internal;
+            post_kind = Some Wire_board.System_post;
+            visibility = Some Wire_board.Vis_internal;
             created_at_unix = now_unix -. 60.0;
             updated_at_unix = None;
             score = 999;
@@ -501,9 +501,9 @@ let populated_model ~cols ~rows ~lang =
       signal_only = true;
     }
   in
-  let world_memory : Wire_knowledge.world_memory =
+  let world_memory : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = Some "abc123";
       claims_count = 1025;
       facts_count = 1134;
@@ -513,14 +513,14 @@ let populated_model ~cols ~rows ~lang =
       active_conflicts = [];
       briefing =
         {
-          status = Wire_knowledge.Briefing_current;
+          status = Wire_world_memory.Briefing_current;
           text = Some "3-Stack Native Overhaul active across 5 companies";
           source_ids_count = 12;
         };
-      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
-  let wiki_index : Wire_knowledge.wiki_index =
+  let wiki_index : Wire_wiki.wiki_index =
     {
       pages_total = 25;
       pages =
@@ -530,7 +530,7 @@ let populated_model ~cols ~rows ~lang =
             file = "wkbl-seo-playbook.md";
             title = "WKBL SEO Playbook";
             summary = "Organic growth strategy";
-            source = Wire_knowledge.Source_research;
+            source = Wire_wiki.Source_research;
             author = "wkbl-growth";
             created = "2026-11-01";
             updated = "2026-11-19";
@@ -568,7 +568,7 @@ let populated_model ~cols ~rows ~lang =
         };
     }
   in
-  let artifacts : Wire_knowledge.artifact_entry list =
+  let artifacts : Wire_artifacts.artifact_entry list =
     [
       {
         id = "artifact-0123456789abcdef0123456789abcdef";
@@ -588,11 +588,11 @@ let populated_model ~cols ~rows ~lang =
     ]
   in
   let knowledge =
-    Knowledge_store.empty
-    |> Knowledge_store.apply_board ~observed_at:Clock.Mono.zero board_feed
-    |> Knowledge_store.apply_world_memory ~observed_at:Clock.Mono.zero world_memory
-    |> Knowledge_store.apply_wiki_index ~observed_at:Clock.Mono.zero wiki_index
-    |> Knowledge_store.apply_artifacts ~observed_at:Clock.Mono.zero artifacts
+    Knowledge_state.empty
+    |> Knowledge_board_store.apply_board ~observed_at:Clock.Mono.zero board_feed
+    |> Knowledge_memory_store.apply_world_memory ~observed_at:Clock.Mono.zero world_memory
+    |> Knowledge_documents_store.apply_wiki_index ~observed_at:Clock.Mono.zero wiki_index
+    |> Knowledge_documents_store.apply_artifacts ~observed_at:Clock.Mono.zero artifacts
   in
   let efficiency : Wire_runtime.efficiency_month =
     {
@@ -1452,7 +1452,7 @@ let test_pulse_selection_scroll_and_velocity_units () =
     {
       base with
       nav = { base.nav with pane_index = 1 };
-      fleet = Fleet_store.select_keeper "wkbl-growth" base.fleet;
+      fleet = Fleet_roster.select_keeper "wkbl-growth" base.fleet;
     }
   in
   let g_wkbl, _ = render_full ~model:m_wkbl ~cols:140 ~rows:40 in
@@ -1471,8 +1471,8 @@ let test_pulse_selection_scroll_and_velocity_units () =
           ~company:(Printf.sprintf "Company-%02d" (i + 1))
           ~health:Wire_fleet.Keeper_working ())
   in
-  let many_asks : Wire_work.ask_row list =
-    List.init 8 (fun i : Wire_work.ask_row ->
+  let many_asks : Wire_approvals.ask_row list =
+    List.init 8 (fun i : Wire_approvals.ask_row ->
         {
           ask_id = Printf.sprintf "ask-%02d" (i + 1);
           keeper = Printf.sprintf "ask-keeper-%02d" (i + 1);
@@ -1484,20 +1484,20 @@ let test_pulse_selection_scroll_and_velocity_units () =
                 question_id = "q1";
                 header = "Approve";
                 prompt = Printf.sprintf "Confirm action #%d?" (i + 1);
-                mode = Wire_work.Ask_single;
+                mode = Wire_approvals.Ask_single;
                 allow_free_text = false;
                 free_text_hint = None;
                 choices = [];
               };
             ];
-          resolution = Wire_work.Ask_open;
+          resolution = Wire_approvals.Ask_open;
         })
   in
   let m_scroll =
     let fleet =
       base.fleet
-      |> Fleet_store.apply_keepers ~observed_at:Clock.Mono.zero many_keepers
-      |> Fleet_store.select_keeper "keeper-c08"
+      |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero many_keepers
+      |> Fleet_roster.select_keeper "keeper-c08"
     in
     let work =
       base.work
@@ -1589,8 +1589,8 @@ let test_v25_pulse_4kpi_hero_and_5_companies () =
   in
   let fleet =
     base.fleet
-    |> Fleet_store.apply_keepers ~observed_at:Clock.Mono.zero five_co_keepers
-    |> Fleet_store.select_keeper "wkbl-growth"
+    |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero five_co_keepers
+    |> Fleet_roster.select_keeper "wkbl-growth"
   in
   let m = { base with fleet } in
   let g, _ = render_full ~model:m ~cols:140 ~rows:40 in
@@ -1788,17 +1788,17 @@ let test_attention_reserves_an_approval_strip () =
   let long_goal_title =
     "MASC Core Overhaul (Clockwork / ACP / Living Memory / Runtime Failover / MCP Streamable HTTP Transport)"
   in
-  let long_goal : Wire_work.goal =
+  let long_goal : Wire_goals.goal =
     {
       id = "goal-long";
       title = long_goal_title;
-      phase = Wire_work.Awaiting_confirmation;
+      phase = Wire_goals.Awaiting_confirmation;
       priority = 1;
       due_date = None;
       measure = "All 3 stacks merged cleanly with zero regressions across 140x40 and 90x28";
       procedure = "Visual Retina verification";
       criterion_revision = Some "rev-9";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
       created_at = None;
@@ -1806,7 +1806,7 @@ let test_attention_reserves_an_approval_strip () =
       linked_task_count = obs 4;
     }
   in
-  let long_approval : Wire_work.held_tool_approval =
+  let long_approval : Wire_approvals.held_tool_approval =
     {
       approval_id = "appr-long";
       tool_call_id = "tc-long";
@@ -1876,9 +1876,9 @@ let test_p1_pulse_collapsed_company_highlight_and_scroll () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:Clock.Mono.zero ks
-    |> Fleet_store.toggle_company_collapsed "org-beta"
-    |> Fleet_store.move_company_selection ~viewport_rows:10 ~delta:1
+    |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero ks
+    |> Fleet_roster.toggle_company_collapsed "org-beta"
+    |> Fleet_roster.move_company_selection ~viewport_rows:10 ~delta:1
   in
   let m = { m0 with fleet; nav = { m0.nav with workspace = Nav.Pulse } } in
   let g, _ = render_full ~model:m ~cols:140 ~rows:40 in
@@ -1979,19 +1979,19 @@ let test_setup_key_inline_modal_masks_secret () =
 
 let test_memory_activity_journal_window () =
   let keeper = "alpha" in
-  let event : Wire_knowledge.memory_activity_event =
+  let event : Wire_keeper_memory.memory_activity_event =
     { identity = "event-1"; recorded_at_unix = 1.; revision = 1;
       kind = Activity_created; before = [];
       after = [ { memory_id = "fact-1"; claim = Some "visible claim" } ]; reason = None }
   in
   let render ~journal_lines ~rows =
     let model = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en () in
-    let activity : Wire_knowledge.keeper_memory_activity =
+    let activity : Wire_keeper_memory.keeper_memory_activity =
       { keeper; limit = 3; journal_lines; undecodable_lines = 0; events = [ event ]; notes = [] }
     in
     let knowledge = model.knowledge
-      |> Knowledge_store.set_memory_view_mode Knowledge_store.View_evolution
-      |> Knowledge_store.set_keeper_memory_activity ~keeper (obs activity)
+      |> Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_evolution
+      |> Knowledge_memory_store.set_keeper_memory_activity ~keeper (obs activity)
     in
     let grid = Cell_grid.create ~cols:80 ~rows in
     Memory_explorer.render_keeper_memory ~grid ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:rows)
@@ -2008,7 +2008,7 @@ let test_memory_health_os_read_errors () =
   let keeper = "alpha" in
   let health_lines result =
     let model = Model.initial ~auth_session:Rbac.admin_session () in
-    let knowledge = model.knowledge |> Knowledge_store.set_keeper_memory_subview Kmem_health in
+    let knowledge = model.knowledge |> Knowledge_memory_store.set_keeper_memory_subview Kmem_health in
     let reply = Msg.Reply_keeper_memory_os_internals { keeper; result } in
     let model, _ =
       Update.step ~now:Clock.Mono.zero { model with knowledge }
@@ -2026,7 +2026,7 @@ let test_memory_health_os_read_errors () =
     "librarian_molt":{"writer_kind":"resting","available_acts":[]}
   }|} in
   let internals =
-    match Wire_knowledge.decode_memory_os_internals wire with
+    match Wire_keeper_memory_journal.decode_memory_os_internals wire with
     | Ok value -> value
     | Error reason -> Alcotest.fail reason
   in
@@ -2338,7 +2338,7 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
         |> Work_store.apply_tool_approvals ~observed_at:t0 []
         |> Work_store.apply_gate_snapshot ~observed_at:t0 empty_gate_snapshot
         |> Work_store.apply_planning ~observed_at:t0
-             { Wire_work.goals = []; tasks = [] };
+             { Wire_planning.goals = []; tasks = [] };
     }
   in
   let _g, _pill_lbl, pill_tone =

@@ -200,7 +200,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
         | Slash.Cmd_quit ->
             None
       in
-      Fleet_store.keepers_list m.fleet
+      Fleet_state.keepers_list m.fleet
       |> List.filter (fun (k : Wire_fleet.keeper_summary) ->
              contains_ci ~needle:arg_raw k.name
              || contains_ci ~needle:arg_raw k.company)
@@ -361,7 +361,7 @@ let resolve (m : Model.t) : t =
             Composer_popup_none
           else
             let keepers =
-              Fleet_store.filtered_keepers { m.fleet with filter_query = "" }
+              Fleet_roster.filtered_keepers { m.fleet with filter_query = "" }
               |> List.filter (fun (k : Wire_fleet.keeper_summary) ->
                      contains_ci ~needle:after k.name
                      || contains_ci ~needle:after k.company)

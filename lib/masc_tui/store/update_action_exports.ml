@@ -5,13 +5,13 @@ open Update_action_modals
 open Update_action_steps
 
 let copy_selected ~now (m : Model.t) =
-  let copy_artifact_body (a : Wire_knowledge.artifact_entry) =
+  let copy_artifact_body (a : Wire_artifacts.artifact_entry) =
     let fmt_label =
-      match Wire_knowledge.artifact_format_of_entry a with
+      match Wire_artifacts.artifact_format_of_entry a with
       | `Html -> "HTML"
       | `Markdown -> "Markdown"
     in
-    match Knowledge_store.artifact_detail_for_entry a m.knowledge with
+    match Knowledge_documents_store.artifact_detail_for_entry a m.knowledge with
     | Some detail ->
         ( Model.with_toast ~now ~level:Model.Toast_info
             (Say.make
@@ -62,7 +62,7 @@ let copy_selected ~now (m : Model.t) =
               && Nav.equal_knowledge_tab m.knowledge.active_tab
                    Nav.Knowledge_artifacts
             then
-              match Knowledge_store.selected_artifact m.knowledge with
+              match Knowledge_documents_store.selected_artifact m.knowledge with
               | Some a -> `Artifact a
               | None -> `Other
             else `Other)
@@ -74,7 +74,7 @@ let copy_selected ~now (m : Model.t) =
          && Option.is_none (Model.active_inspector m)
          && Nav.equal_workspace m.nav.workspace Nav.Work
          && Nav.equal_work_tab m.work.active_tab Nav.Work_harness ->
-      open_harness_overrule_for_selected ~verdict:Wire_work.Harness_approve ~now m
+      open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_approve ~now m
   | `Other ->
   let copy_identity_for ~name =
     let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
@@ -82,9 +82,9 @@ let copy_selected ~now (m : Model.t) =
     | Some code -> Some code
     | None -> (
         match ks.oauth_pending_login with
-        | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; _ } ->
+        | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange ex; _ } ->
             Some ex.authorize_url
-        | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_direct _; _ }
+        | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_direct _; _ }
         | None ->
             Some name)
   in
@@ -94,10 +94,10 @@ let copy_selected ~now (m : Model.t) =
         match m.drafts.btw with
         | Drafts.Btw_answered { reply; _ }
           when not (String.equal (String.trim reply) "") ->
-            Some (Chat_transcript.scrub_secrets_in_text reply)
+            Some (Chat_secrets.scrub_secrets_in_text reply)
         | Drafts.Btw_streaming { buffer; _ }
           when not (String.equal (String.trim buffer) "") ->
-            Some (Chat_transcript.scrub_secrets_in_text buffer)
+            Some (Chat_secrets.scrub_secrets_in_text buffer)
         | Drafts.Btw_answered _
         | Drafts.Btw_streaming _
         | Drafts.Btw_idle
@@ -180,10 +180,10 @@ let copy_selected ~now (m : Model.t) =
           | None -> (
               match active_memory_reading m with
           | None -> None
-          | Some (Knowledge_store.Reading_activity { event; _ }) ->
+          | Some (Knowledge_state.Reading_activity { event; _ }) ->
               let claims =
                 List.filter_map
-                  (fun (f : Wire_knowledge.memory_activity_fact) -> f.claim)
+                  (fun (f : Wire_keeper_memory.memory_activity_fact) -> f.claim)
                   (event.after @ event.before)
               in
               let parts =
@@ -195,26 +195,26 @@ let copy_selected ~now (m : Model.t) =
               in
               if parts <> [] then Some (String.concat "\n" parts)
               else Some event.identity
-          | Some (Knowledge_store.Reading_ordinary_fact { fact; _ }) ->
+          | Some (Knowledge_state.Reading_ordinary_fact { fact; _ }) ->
               Some fact.claim
-          | Some (Knowledge_store.Reading_source_fact { fact; _ }) ->
+          | Some (Knowledge_state.Reading_source_fact { fact; _ }) ->
               Some (fact.path ^ "\n" ^ fact.claim)
           | Some
-              (Knowledge_store.Reading_source_invalidation
+              (Knowledge_state.Reading_source_invalidation
                  { invalidation; _ }) ->
               Some invalidation.source_path
-          | Some (Knowledge_store.Reading_diff_item { item; _ }) -> (
+          | Some (Knowledge_state.Reading_diff_item { item; _ }) -> (
               match item with
-              | Knowledge_store.Keeper_added f -> Some f.text
-              | Knowledge_store.Keeper_updated u ->
+              | Knowledge_state.Keeper_added f -> Some f.text
+              | Knowledge_state.Keeper_updated u ->
                   Some ("- " ^ u.before.text ^ "\n+ " ^ u.after.text)
-              | Knowledge_store.Keeper_retracted r -> Some r.text
-              | Knowledge_store.Keeper_invalidated inv -> Some inv.text
-              | Knowledge_store.World_current c -> Some c.claim
-              | Knowledge_store.World_added e
-              | Knowledge_store.World_retracted e ->
+              | Knowledge_state.Keeper_retracted r -> Some r.text
+              | Knowledge_state.Keeper_invalidated inv -> Some inv.text
+              | Knowledge_state.World_current c -> Some c.claim
+              | Knowledge_state.World_added e
+              | Knowledge_state.World_retracted e ->
                   Some (Option.value ~default:e.summary e.claim_text)
-              | Knowledge_store.World_updated u -> Some u.summary))
+              | Knowledge_state.World_updated u -> Some u.summary))
         in
         match reading_copy_opt with
         | Some txt -> Some txt
@@ -223,7 +223,7 @@ let copy_selected ~now (m : Model.t) =
         | Some (Nav.Verification_inspector id) -> (
             match
               List.find_opt
-                (fun (v : Wire_work.verification_request) ->
+                (fun (v : Wire_verification.verification_request) ->
                   String.equal v.request_id id)
                 (Work_store.verifications_list m.work)
             with
@@ -238,27 +238,27 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Knowledge -> (
                 match m.knowledge.active_tab with
                 | Nav.Knowledge_board -> (
-                    match Knowledge_store.board_detail_post m.knowledge with
+                    match Knowledge_board_store.board_detail_post m.knowledge with
                     | None -> None
                     | Some p ->
                         if
                           Model.is_board_detail_active m
                           && m.knowledge.thread_view
-                             = Knowledge_store.Thread_comments
+                             = Knowledge_state.Thread_comments
                         then
                           Option.map
-                            (fun (tc : Knowledge_store.threaded_comment) ->
+                            (fun (tc : Knowledge_state.threaded_comment) ->
                               tc.comment.body)
-                            (Knowledge_store.selected_thread_comment
+                            (Knowledge_board_store.selected_thread_comment
                                ~post_id:p.id m.knowledge)
                         else Some p.body)
                 | Nav.Knowledge_wiki -> (
-                    match Knowledge_store.selected_wiki_slug m.knowledge with
+                    match Knowledge_documents_store.selected_wiki_slug m.knowledge with
                     | None -> None
                     | Some slug -> (
                         match
                           Observed.to_option
-                            (Knowledge_store.wiki_page_for ~slug
+                            (Knowledge_documents_store.wiki_page_for ~slug
                                m.knowledge)
                         with
                         | Some detail
@@ -331,20 +331,20 @@ let copy_selected ~now (m : Model.t) =
                     match m.nav.pane_index with
                     | 1 when Model.work_pipeline_has_linked_card m ->
                         Option.map
-                          (fun (v : Wire_work.verification_request) ->
+                          (fun (v : Wire_verification.verification_request) ->
                             v.task_title)
                           (Work_store.selected_verification m.work)
                     | _ ->
                         Option.map
-                          (fun (g : Wire_work.goal) -> g.title)
+                          (fun (g : Wire_goals.goal) -> g.title)
                           (Work_store.selected_goal m.work))
                 | Nav.Work_tasks ->
                     Option.map
-                      (fun (task : Wire_work.task) -> task.title)
+                      (fun (task : Wire_tasks.task) -> task.title)
                       (Work_store.selected_task m.work)
                 | Nav.Work_schedules ->
                     Option.map
-                      (fun (s : Wire_work.schedule_row) -> s.schedule_id)
+                      (fun (s : Wire_schedules.schedule_row) -> s.schedule_id)
                       (Work_store.selected_schedule m.work)
                 | Nav.Work_inbox -> (
                     if
@@ -371,7 +371,7 @@ let copy_selected ~now (m : Model.t) =
                       | None -> None
                     else
                       Option.map
-                        (fun (a : Wire_work.ask_row) -> a.ask_id)
+                        (fun (a : Wire_approvals.ask_row) -> a.ask_id)
                         (Work_store.selected_open_ask m.work))
                 | Nav.Work_candle_scorecard -> (
                     let rows = Work_store.filtered_candle_balances m.work in
@@ -499,18 +499,18 @@ let copy_selected ~now (m : Model.t) =
   | None -> (m, [])
 
 let open_external ~now (m : Model.t) =
-  let export_and_open_artifact (a : Wire_knowledge.artifact_entry) =
+  let export_and_open_artifact (a : Wire_artifacts.artifact_entry) =
     let ext =
-      Wire_knowledge.artifact_extension
-        (Wire_knowledge.artifact_format_of_entry a)
+      Wire_artifacts.artifact_extension
+        (Wire_artifacts.artifact_format_of_entry a)
     in
     let filename_stem =
       if String.trim a.title <> "" then a.title else a.id
     in
     let content_opt =
       Option.map
-        (fun (d : Wire_knowledge.published_artifact_detail) -> d.content)
-        (Knowledge_store.artifact_detail_for_entry a m.knowledge)
+        (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
+        (Knowledge_documents_store.artifact_detail_for_entry a m.knowledge)
     in
     ( Model.with_toast ~now ~level:Model.Toast_info
         (Say.make
@@ -616,18 +616,18 @@ let open_external ~now (m : Model.t) =
       let wiki_external_url ~expected_slug () =
         match
           Observed.to_option
-            (Knowledge_store.wiki_page_for ~slug:expected_slug m.knowledge)
+            (Knowledge_documents_store.wiki_page_for ~slug:expected_slug m.knowledge)
         with
         | Some detail -> (
             match
               List.find_map
-                (fun (lnk : Wire_knowledge.wiki_outgoing_link) ->
+                (fun (lnk : Wire_wiki.wiki_outgoing_link) ->
                   match lnk.target with
-                  | Wire_knowledge.Link_external url -> Some url
-                  | Wire_knowledge.Link_page _
-                  | Wire_knowledge.Link_own_file _
-                  | Wire_knowledge.Link_invalid_name _
-                  | Wire_knowledge.Link_unsupported _ ->
+                  | Wire_wiki.Link_external url -> Some url
+                  | Wire_wiki.Link_page _
+                  | Wire_wiki.Link_own_file _
+                  | Wire_wiki.Link_invalid_name _
+                  | Wire_wiki.Link_unsupported _ ->
                       None)
                 detail.outgoing_links
             with
@@ -657,11 +657,11 @@ let open_external ~now (m : Model.t) =
           | Nav.Knowledge -> (
               match m.knowledge.active_tab with
               | Nav.Knowledge_artifacts -> (
-                  match Knowledge_store.selected_artifact m.knowledge with
+                  match Knowledge_documents_store.selected_artifact m.knowledge with
                   | Some a -> export_and_open_artifact a
                   | None -> open_url_or_notice None)
               | Nav.Knowledge_wiki -> (
-                  match Knowledge_store.selected_wiki_slug m.knowledge with
+                  match Knowledge_documents_store.selected_wiki_slug m.knowledge with
                   | Some slug ->
                       open_url_or_notice
                         (wiki_external_url ~expected_slug:slug ())
@@ -669,8 +669,8 @@ let open_external ~now (m : Model.t) =
               | Nav.Knowledge_board ->
                   let url_opt =
                     Option.bind
-                      (Knowledge_store.board_detail_post m.knowledge)
-                      (fun (p : Wire_knowledge.board_post) ->
+                      (Knowledge_board_store.board_detail_post m.knowledge)
+                      (fun (p : Wire_board.board_post) ->
                         extract_first_http_url p.body)
                   in
                   open_url_or_notice url_opt
@@ -680,7 +680,7 @@ let open_external ~now (m : Model.t) =
               | Nav.Work_pipeline ->
                   let url_opt =
                     Option.bind (Work_store.selected_goal m.work)
-                      (fun (g : Wire_work.goal) ->
+                      (fun (g : Wire_goals.goal) ->
                         match extract_first_http_url g.procedure with
                         | Some u -> Some u
                         | None -> extract_first_http_url g.measure)
@@ -689,7 +689,7 @@ let open_external ~now (m : Model.t) =
               | Nav.Work_tasks ->
                   let url_opt =
                     Option.bind (Work_store.selected_task m.work)
-                      (fun (t : Wire_work.task) ->
+                      (fun (t : Wire_tasks.task) ->
                         Option.bind t.description extract_first_http_url)
                   in
                   open_url_or_notice url_opt
@@ -714,11 +714,11 @@ let open_external ~now (m : Model.t) =
                         match ks.oauth_pending_login with
                         | Some
                             { Keeper_context_store.login =
-                                Wire_keeper_context.Oauth_login_exchange ex; _ } ->
+                                Wire_keeper_oauth.Oauth_login_exchange ex; _ } ->
                             Some ex.authorize_url
                         | Some
                             { Keeper_context_store.login =
-                                Wire_keeper_context.Oauth_login_direct _; _ }
+                                Wire_keeper_oauth.Oauth_login_direct _; _ }
                         | None ->
                             None)
                   in
@@ -822,7 +822,7 @@ let toggle_artifact_share ~now (m : Model.t) =
   | Some art -> (
       match
         ( m.server_identity.workspace
-        , Knowledge_store.artifact_detail_for_entry art m.knowledge )
+        , Knowledge_documents_store.artifact_detail_for_entry art m.knowledge )
       with
       | Some ws, Some ({ sharing = Some sharing; _ } as detail) ->
           let operation_id = Random_id.uuid_v7 () in
@@ -886,7 +886,7 @@ let copy_hash ~now (m : Model.t) =
   match active_artifact_target m with
   | Some list_art ->
       let art =
-        match Knowledge_store.artifact_detail_for_entry list_art m.knowledge with
+        match Knowledge_documents_store.artifact_detail_for_entry list_art m.knowledge with
         | Some d -> d.artifact
         | None -> list_art
       in
@@ -919,7 +919,7 @@ let copy_public_url ~now (m : Model.t) =
   | Some art ->
       let url =
         let id =
-          match Knowledge_store.artifact_detail_for_entry art m.knowledge with
+          match Knowledge_documents_store.artifact_detail_for_entry art m.knowledge with
           | Some d -> d.artifact.id
           | None -> art.id
         in

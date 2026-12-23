@@ -24,7 +24,7 @@ let human_slot ~lang slot =
   | other -> other
 
 let candle_event_summary ~lang = function
-  | Wire_work.Candle_paid { goal_id; total_milli; allocations } ->
+  | Wire_candle.Candle_paid { goal_id; total_milli; allocations } ->
       let amount = Ops_common.format_milli_candles total_milli in
       let count = List.length allocations in
       ( tr ~lang ~ko:"지급" ~en:"paid"
@@ -32,7 +32,7 @@ let candle_event_summary ~lang = function
       , tr ~lang
           ~ko:(Printf.sprintf "%s · %s (%d명)" goal_id amount count)
           ~en:(Printf.sprintf "%s · %s (%d keepers)" goal_id amount count) )
-  | Wire_work.Candle_purchased { keeper; item; amount_milli; equipped } ->
+  | Wire_candle.Candle_purchased { keeper; item; amount_milli; equipped } ->
       let amount = Ops_common.format_milli_candles amount_milli in
       ( tr ~lang ~ko:"구매" ~en:"purchase"
       , Theme.Status_active
@@ -45,33 +45,33 @@ let candle_event_summary ~lang = function
             (Printf.sprintf "%s %s %s (%s)" keeper
                (if equipped then "bought and equipped" else "bought")
                item amount) )
-  | Wire_work.Candle_granted { keeper; amount_milli; reason } ->
+  | Wire_candle.Candle_granted { keeper; amount_milli; reason } ->
       ( tr ~lang ~ko:"부여" ~en:"grant"
       , Theme.Status_ai
       , Printf.sprintf "%s +%s (%s)" keeper
           (Ops_common.format_milli_candles amount_milli)
           reason )
-  | Wire_work.Candle_gifted { from_keeper; to_keeper; amount_milli; _ } ->
+  | Wire_candle.Candle_gifted { from_keeper; to_keeper; amount_milli; _ } ->
       let amount = Ops_common.format_milli_candles amount_milli in
       ( tr ~lang ~ko:"선물" ~en:"gift"
       , Theme.Status_active
       , tr ~lang
           ~ko:(Printf.sprintf "%s → %s (%s)" from_keeper to_keeper amount)
           ~en:(Printf.sprintf "%s -> %s (%s)" from_keeper to_keeper amount) )
-  | Wire_work.Candle_gifted_item { from_keeper; to_keeper; item } ->
+  | Wire_candle.Candle_gifted_item { from_keeper; to_keeper; item } ->
       ( tr ~lang ~ko:"물품 선물" ~en:"gift-item"
       , Theme.Status_active
       , tr ~lang
           ~ko:(Printf.sprintf "%s → %s (%s)" from_keeper to_keeper item)
           ~en:(Printf.sprintf "%s -> %s (%s)" from_keeper to_keeper item) )
-  | Wire_work.Candle_equipped { keeper; slot; choice } ->
+  | Wire_candle.Candle_equipped { keeper; slot; choice } ->
       ( tr ~lang ~ko:"장착" ~en:"equip"
       , Theme.Status_ok
       , tr ~lang
           ~ko:
             (Printf.sprintf "%s [%s: %s]" keeper (human_slot ~lang slot) choice)
           ~en:(Printf.sprintf "%s [%s=%s]" keeper slot choice) )
-  | Wire_work.Candle_half_life_set { mode; half_life_hours; _ } ->
+  | Wire_candle.Candle_half_life_set { mode; half_life_hours; _ } ->
       let h =
         match half_life_hours with
         | Some n ->
@@ -83,15 +83,15 @@ let candle_event_summary ~lang = function
       ( tr ~lang ~ko:"반감기" ~en:"half-life"
       , Theme.Status_historical
       , human_policy ~lang mode ^ h )
-  | Wire_work.Candle_snapshot { goal_id; title; linked_task_count } ->
+  | Wire_candle.Candle_snapshot { goal_id; title; linked_task_count } ->
       ( tr ~lang ~ko:"스냅샷" ~en:"snapshot"
       , Theme.Status_historical
       , tr ~lang
           ~ko:(Printf.sprintf "%s (작업 %d건) %s" goal_id linked_task_count title)
           ~en:(Printf.sprintf "%s (%d tasks) %s" goal_id linked_task_count title) )
-  | Wire_work.Candle_payout_owed { goal_id } ->
+  | Wire_candle.Candle_payout_owed { goal_id } ->
       (tr ~lang ~ko:"지급 대기" ~en:"owed", Theme.Status_attention, goal_id)
-  | Wire_work.Candle_candidates
+  | Wire_candle.Candle_candidates
       { goal_id; candidate_task_count; candidate_keeper_count; _ } ->
       ( tr ~lang ~ko:"후보 집계" ~en:"candidates"
       , Theme.Status_active
@@ -102,19 +102,19 @@ let candle_event_summary ~lang = function
           ~en:
             (Printf.sprintf "%s (%dt / %dk)" goal_id candidate_task_count
                candidate_keeper_count) )
-  | Wire_work.Candle_candidates_fenced { goal_id; observation; _ } ->
+  | Wire_candle.Candle_candidates_fenced { goal_id; observation; _ } ->
       ( tr ~lang ~ko:"보류" ~en:"fenced"
       , Theme.Status_attention
       , Printf.sprintf "%s · %s" goal_id observation )
-  | Wire_work.Candle_window_held { goal_id; task_count } ->
+  | Wire_candle.Candle_window_held { goal_id; task_count } ->
       ( tr ~lang ~ko:"창 보류" ~en:"held"
       , Theme.Status_attention
       , tr ~lang
           ~ko:(Printf.sprintf "%s (작업 %d건)" goal_id task_count)
           ~en:(Printf.sprintf "%s (%d tasks)" goal_id task_count) )
-  | Wire_work.Candle_window_released { goal_id } ->
+  | Wire_candle.Candle_window_released { goal_id } ->
       (tr ~lang ~ko:"보류 해제" ~en:"released", Theme.Status_ok, goal_id)
-  | Wire_work.Candle_unattributed { goal_id; reason; diagnostic_hint; _ } ->
+  | Wire_candle.Candle_unattributed { goal_id; reason; diagnostic_hint; _ } ->
       let hint =
         match diagnostic_hint with
         | Some h -> " · " ^ h
@@ -126,14 +126,14 @@ let candle_event_summary ~lang = function
       ( tr ~lang ~ko:"미귀속" ~en:"unattrib"
       , Theme.Status_critical
       , Printf.sprintf "%s (%s)%s" goal_id reason hint )
-  | Wire_work.Candle_payout_failed { goal_id; due_date } ->
+  | Wire_candle.Candle_payout_failed { goal_id; due_date } ->
       ( tr ~lang ~ko:"지급 실패" ~en:"failed"
       , Theme.Status_critical
       , tr ~lang
           ~ko:(Printf.sprintf "%s (마감 %s)" goal_id due_date)
           ~en:(Printf.sprintf "%s (due %s)" goal_id due_date) )
 
-let candle_decay_parameters (ledger : Wire_work.candle_ledger) =
+let candle_decay_parameters (ledger : Wire_candle.candle_ledger) =
   match
     ( ledger.balance_error
     , float_of_string_opt ledger.circulating_milli
@@ -156,7 +156,7 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~cache ~ledger_opt ~unlinked_n ~unattrib_n ~fenced_n =
   let circ_str, issued_str, burned_str, hl_label, active_k, policy_s =
     match ledger_opt with
-    | Some (l : Wire_work.candle_ledger) ->
+    | Some (l : Wire_candle.candle_ledger) ->
         let hl =
           match l.half_life_sec with
           | Some s when Float.is_finite s && s > 0.0 ->
@@ -493,7 +493,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               else
                 let max_bal =
                   List.fold_left
-                    (fun acc (b : Wire_work.candle_balance_row) ->
+                    (fun acc (b : Wire_candle.candle_balance_row) ->
                       Int.max acc b.balance_milli)
                     1 filtered_balances
                 in
@@ -530,7 +530,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 in
                 let rows =
                   List.map
-                    (fun (b : Wire_work.candle_balance_row) ->
+                    (fun (b : Wire_candle.candle_balance_row) ->
                       let ratio =
                         Float.max 0.0
                           (Float.min 1.0
@@ -633,7 +633,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               in
               let rows =
                 List.map
-                  (fun (ev : Wire_work.candle_event) ->
+                  (fun (ev : Wire_candle.candle_event) ->
                     let kind_s, tok, detail =
                       candle_event_summary ~lang:model.lang ev.kind
                     in
@@ -799,7 +799,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           let unfiltered_fleet = { model.fleet with filter_query = "" } in
           let costs_assoc = Runtime_store.keeper_costs_24h_assoc model.runtime in
           let groups =
-            Fleet_store.company_groups_with_costs
+            Fleet_roster.company_groups_with_costs
               ~now_unix:model.freshness.last_wall_unix
               ~keeper_costs_24h:costs_assoc unfiltered_fleet
           in
@@ -824,7 +824,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) grp.keepers
             in
             List.fold_left
-              (fun acc (tk : Wire_work.task) ->
+              (fun acc (tk : Wire_tasks.task) ->
                 if Ops_common.task_is_done tk.status then
                   match Ops_common.task_assignee_opt tk.status with
                   | Some a when List.exists (String.equal a) names -> acc + 1
@@ -920,11 +920,11 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               grid ~rect:content ~y:!y ~theme;
             incr y
           end;
-          let keepers = Fleet_store.filtered_keepers unfiltered_fleet in
+          let keepers = Fleet_roster.filtered_keepers unfiltered_fleet in
           let keeper_score (k : Wire_fleet.keeper_summary) =
             let done_t =
               List.fold_left
-                (fun acc (tk : Wire_work.task) ->
+                (fun acc (tk : Wire_tasks.task) ->
                   if Ops_common.task_is_done tk.status then
                     match Ops_common.task_assignee_opt tk.status with
                     | Some a when String.equal a k.name -> acc + 1

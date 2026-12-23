@@ -1,7 +1,7 @@
 (** Model changes, with the commands they send, that the key and slash
     reducers of [Update_actions] apply and that do not open a form. One
     reducer branch reads some of them, several branches read others, and
-    [Update_input] reads seven directly.
+    the [Update_key] modules read seven directly.
 
     By topic: opening a file peek in Code; opening the Models screen; saving,
     dry-running and stepping settings; stepping artifact revisions and search
@@ -50,10 +50,10 @@ val step_settings_pane_lr :
   now:Clock.Mono.t -> Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
 
 val goal_action_on_approve :
-  now:Clock.Mono.t -> Model.t -> Wire_work.goal -> Model.t * Cmd.t list
+  now:Clock.Mono.t -> Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
 
 val goal_action_on_stop :
-  now:Clock.Mono.t -> Model.t -> Wire_work.goal -> Model.t * Cmd.t list
+  now:Clock.Mono.t -> Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
 
 val upvote_board_target : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

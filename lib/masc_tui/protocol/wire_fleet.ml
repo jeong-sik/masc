@@ -84,7 +84,7 @@ let keeper_lifecycle_path ~keeper = function
       Printf.sprintf "/api/v1/keepers/%s/reset" (percent_encode keeper)
 
 let encode_ws_pair (base_path, masc_root) =
-  Wire_work.encode_expected_workspace { Wire_work.base_path; masc_root }
+  Wire_common.encode_expected_workspace { Wire_common.base_path; masc_root }
 
 let encode_keeper_lifecycle_body ?expected_workspace = function
   | Keeper_boot | Keeper_shutdown | Keeper_reset -> `Assoc []

@@ -3,11 +3,12 @@
     Exercises the exact query generated from
     [lib/masc_tui/protocol/planning_graphql.atd] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON response
-    through [Masc_tui_protocol.Wire_work.decode_planning_graphql]. *)
+    through [Masc_tui_protocol.Wire_planning.decode_planning_graphql]. *)
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
-module Wire_work = Masc_tui_protocol.Wire_work
+module Wire_planning = Masc_tui_protocol.Wire_planning
+module Wire_goals = Masc_tui_protocol.Wire_goals
 module Planning_query = Masc_tui_protocol.Planning_graphql_query
 module Planning_t = Masc_tui_protocol.Planning_graphql_t
 module Planning_j = Masc_tui_protocol.Planning_graphql_j
@@ -73,10 +74,10 @@ let read_first_existing candidates =
 let test_generated_query_covers_atd_and_fits_get_budget () =
   Alcotest.(check bool)
     "planning_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_work.planning_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_planning.planning_path);
   Alcotest.(check bool)
     "planning_path well under 7500-char GET limit" true
-    (String.length Wire_work.planning_path < 7500);
+    (String.length Wire_planning.planning_path < 7500);
   let atd =
     read_first_existing
       [ "../lib/masc_tui/protocol/planning_graphql.atd"
@@ -150,7 +151,7 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
 (* 2. Execute both formatted and compacted generated queries against the live
       OCaml Graphql_api server with all 3 measure union variants, a suspended
       Paused goal carrying Resume_verifying, and a task in the backlog, then
-      decode the real server JSON through Wire_work.decode_planning_graphql. *)
+      decode the real server JSON through Wire_planning.decode_planning_graphql. *)
 let test_live_graphql_snapshot_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
   let count_measure =
@@ -216,12 +217,12 @@ let test_live_graphql_snapshot_roundtrip () =
           Alcotest.failf "%s returned 400: %s" label resp.body);
       let json = Yojson.Safe.from_string resp.body in
       let snap, counts =
-        ok_or_fail label (Wire_work.decode_planning_graphql ~observed_at:t0 json)
+        ok_or_fail label (Wire_planning.decode_planning_graphql ~observed_at:t0 json)
       in
       Alcotest.(check int) (label ^ " 3 goals") 3 (List.length snap.goals);
       Alcotest.(check int) (label ^ " tasks empty") 0 (List.length snap.tasks);
       let by_id id =
-        match List.find_opt (fun (g : Wire_work.goal) -> g.id = id) snap.goals with
+        match List.find_opt (fun (g : Wire_goals.goal) -> g.id = id) snap.goals with
         | Some g -> g
         | None -> Alcotest.failf "%s missing goal %s" label id
       in
@@ -234,7 +235,7 @@ let test_live_graphql_snapshot_roundtrip () =
         (label ^ " done_when measure") "All 4 tests pass" dg3.measure;
       Alcotest.(check bool)
         (label ^ " paused resume verifying") true
-        (dg2.phase = Wire_work.Paused Wire_work.Resume_verifying);
+        (dg2.phase = Wire_goals.Paused Wire_goals.Resume_verifying);
       Alcotest.(check bool)
         (label ^ " linked_task_count unreported before enrichment") true
         (dg1.linked_task_count = Observed.unreported);
@@ -258,7 +259,7 @@ let test_live_graphql_unavailable_roundtrip () =
   | `OK -> ()
   | `Bad_request -> Alcotest.failf "expected 200 OK, got 400: %s" resp.body);
   let json = Yojson.Safe.from_string resp.body in
-  match Wire_work.decode_planning_graphql ~observed_at:(Clock.Mono.now ()) json with
+  match Wire_planning.decode_planning_graphql ~observed_at:(Clock.Mono.now ()) json with
   | Ok _ -> Alcotest.fail "expected GoalStoreUnavailable to fail closed"
   | Error msg ->
       Alcotest.(check bool)
@@ -297,7 +298,7 @@ let test_normalizer_and_errors () =
       Alcotest.(check string) "error message extracted" "CanReadState denied" msg
 
 (* 5. Compile-time atdgen query_root writers round-trip through
-      denormalize_unions / wrap_graphql_data into Wire_work.decode_planning_graphql
+      denormalize_unions / wrap_graphql_data into Wire_planning.decode_planning_graphql
       for both PlanningSnapshot and GoalStoreUnavailable, while leaving
       homogeneous JSON lists intact. *)
 let test_atdgen_denormalize_roundtrip () =
@@ -374,12 +375,12 @@ let test_atdgen_denormalize_roundtrip () =
   in
   let snap, counts =
     ok_or_fail "atdgen snapshot roundtrip"
-      (Wire_work.decode_planning_graphql ~observed_at:(Clock.Mono.now ())
+      (Wire_planning.decode_planning_graphql ~observed_at:(Clock.Mono.now ())
          snap_env)
   in
   Alcotest.(check int) "3 goals decoded" 3 (List.length snap.goals);
   let by_id id =
-    match List.find_opt (fun (g : Wire_work.goal) -> String.equal g.id id) snap.goals with
+    match List.find_opt (fun (g : Wire_goals.goal) -> String.equal g.id id) snap.goals with
     | Some g -> g
     | None -> Alcotest.failf "missing goal %s" id
   in
@@ -388,10 +389,10 @@ let test_atdgen_denormalize_roundtrip () =
   let dg_done = by_id "g-done" in
   Alcotest.(check string) "count measure" "3 stacks" dg_count.measure;
   Alcotest.(check bool) "count phase executing" true
-    (dg_count.phase = Wire_work.Executing);
+    (dg_count.phase = Wire_goals.Executing);
   Alcotest.(check string) "quantity measure" "<= 50 ms" dg_qty.measure;
   Alcotest.(check bool) "quantity phase paused verifying" true
-    (dg_qty.phase = Wire_work.Paused Wire_work.Resume_verifying);
+    (dg_qty.phase = Wire_goals.Paused Wire_goals.Resume_verifying);
   Alcotest.(check string) "done_when measure" "All 4 tests pass" dg_done.measure;
   Alcotest.(check int) "todo" 2 counts.todo;
   Alcotest.(check int) "claimed" 1 counts.claimed;
@@ -422,7 +423,7 @@ let test_atdgen_denormalize_roundtrip () =
     |> Normalize.wrap_graphql_data
   in
   (match
-     Wire_work.decode_planning_graphql ~observed_at:(Clock.Mono.now ())
+     Wire_planning.decode_planning_graphql ~observed_at:(Clock.Mono.now ())
        unavailable_env
    with
   | Ok _ -> Alcotest.fail "expected GoalStoreUnavailable roundtrip error"

@@ -37,10 +37,6 @@ let preparation t = t.preparation
 let replacement t = t.replacement
 let settlement t = t.settlement
 let observer t = t.observer
-let object_fields names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) =
-      List.sort String.compare names -> Ok fields
-  | _ -> Error "invalid request progress event fields"
 let envelope kind fields = `Assoc (("event", `String kind) :: fields)
 let evidence_event kind evidence = envelope kind ["evidence",evidence]
 let event_to_json = function
@@ -78,7 +74,8 @@ let event_of_json json =
     | `Assoc fields -> (match List.assoc_opt "event" fields with
         | Some (`String kind) -> Ok kind | _ -> Error "missing request progress event")
     | _ -> Error "request progress event must be an object" in
-  let fields names = object_fields ("event" :: names) json in
+  let fields names =
+    Json_decode_fields.object_fields ~context:"request progress event" ~required:("event" :: names) json in
   let evidence ctor = let* fields = fields ["evidence"] in Ok (ctor (List.assoc "evidence" fields)) in
   let value key ctor = let* fields = fields [key] in Ok (ctor (List.assoc key fields)) in
   match kind with

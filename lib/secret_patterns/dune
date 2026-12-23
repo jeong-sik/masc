@@ -14,7 +14,7 @@
  (name masc_secret_patterns)
  (public_name masc.secret_patterns)
  (wrapped false)
- (modules secret_patterns)
+ (modules secret_patterns approval_text_mask)
  (flags
   (:standard -w +4 -w +33))
  (libraries re yojson))

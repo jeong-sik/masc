@@ -252,7 +252,7 @@ and submit_composer ~now ~mode (m : Model.t) =
                 String.trim (String.sub trimmed sp_idx (len - sp_idx))
               else ""
             in
-            match Fleet_store.find_keeper ~name:candidate m.fleet with
+            match Fleet_state.find_keeper ~name:candidate m.fleet with
             | Some k -> Some (k.name, rest)
             | None -> None
           else None
@@ -360,8 +360,8 @@ and submit_composer ~now ~mode (m : Model.t) =
               , [] )
             else
             let keeper_is_busy =
-              Option.is_some (Fleet_store.active_turn_for ~keeper m.fleet)
-              || Fleet_store.has_active_chat_stream ~keeper m.fleet
+              Option.is_some (Fleet_state.active_turn_for ~keeper m.fleet)
+              || Fleet_turns.has_active_chat_stream ~keeper m.fleet
               || Drafts.has_active_tx_for ~keeper m.drafts
             in
             (* A busy Keeper queues the message. Of the ways to send, only a
@@ -406,10 +406,10 @@ and submit_composer ~now ~mode (m : Model.t) =
                 let fleet0 =
                   if keeper_is_busy then m.fleet
                   else
-                    Fleet_store.start_chat_stream ~keeper
+                    Fleet_chat_stream.start_chat_stream ~keeper
                       ~request_id:tx.request_id m.fleet
                 in
-                let fleet = Fleet_store.reset_chat_scroll fleet0 in
+                let fleet = Fleet_transcript_view.reset_chat_scroll fleet0 in
                 let cmd =
                   Update_nav.build_chat_submit_cmd m tx ~mode:wire_mode
                     ~is_btw:false
@@ -469,7 +469,7 @@ and confirm_palette ~now (m : Model.t) =
               Update_nav.jump_to_keeper ~preserve_return:true
                 ~tab:Nav.Keeper_chat m_closed name
           | Update_nav.Pal_select_company company ->
-              let fleet = Fleet_store.set_filter company m_closed.fleet in
+              let fleet = Fleet_roster.set_filter company m_closed.fleet in
               Update_nav.switch_workspace { m_closed with fleet } Nav.Keepers
           | Update_nav.Pal_dive_goal id ->
               Update_nav.jump_to_goal ~zoomed:true ~return_from:m_closed m_closed
@@ -724,12 +724,12 @@ and execute_action ~now (m : Model.t) action =
                   with
                   | Some q, Some (Model.Ask_row_choice (idx, _)) -> (
                       match q.mode with
-                      | Wire_work.Ask_single ->
+                      | Wire_approvals.Ask_single ->
                           let md1 =
                             Model.ask_modal_toggle_or_select_choice idx modal
                           in
                           advance_or_submit { m with ask_modal = Some md1 }
-                      | Wire_work.Ask_multi ->
+                      | Wire_approvals.Ask_multi ->
                           let d = Model.ask_question_draft_for modal q in
                           if
                             Model.equal_ask_answer_mode d.mode
@@ -865,13 +865,13 @@ and execute_action ~now (m : Model.t) action =
       in
       if in_memory_surface then
         Update_nav.open_memory_diagram ~now
-          ~kind:Knowledge_store.Diagram_formation_tree m
+          ~kind:Knowledge_state.Diagram_formation_tree m
       else apply_slash_tools ~now None m
   | Keymap.Open_queue_context -> Update_action_focus.open_queue_context m
   | Keymap.Toggle_thinking ->
-      ({ m with fleet = Fleet_store.cycle_thinking_mode m.fleet }, [])
+      ({ m with fleet = Fleet_transcript_view.cycle_thinking_mode m.fleet }, [])
   | Keymap.Cycle_origin_mode ->
-      ({ m with fleet = Fleet_store.cycle_origin_mode m.fleet }, [])
+      ({ m with fleet = Fleet_transcript_view.cycle_origin_mode m.fleet }, [])
   | Keymap.Composer_kill_word ->
       ({ m with drafts = Drafts.kill_word m.drafts }, [])
   | Keymap.Composer_newline ->
@@ -1017,7 +1017,7 @@ and execute_action ~now (m : Model.t) action =
                   | Nav.Work_schedules ->
                       Update_nav.open_schedule_form_populated m
                   | Nav.Work_harness ->
-                      open_harness_overrule_for_selected ~verdict:Wire_work.Harness_reject ~now m
+                      open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_reject ~now m
                   | Nav.Work_inbox | Nav.Work_candle_scorecard ->
                       ( Model.with_toast ~now ~level:Model.Toast_info
                           (Say.make
@@ -1091,18 +1091,18 @@ and execute_action ~now (m : Model.t) action =
       ( set_personal_memory m (Personal_memory_store.close m.personal_memory)
       , [] )
   | Keymap.Cycle_memory_view when Model.is_memory_explorer_surface m && not (Model.sidebar_has_focus m)
-      && Option.is_some (Option.bind (active_memory_reading m) Knowledge_store.reading_turn) ->
-      let knowledge = Knowledge_store.next_reading_turn m.knowledge in
+      && Option.is_some (Option.bind (active_memory_reading m) Knowledge_memory_reading.reading_turn) ->
+      let knowledge = Knowledge_memory_reading.next_reading_turn m.knowledge in
       if knowledge == m.knowledge then m, []
       else View_fetches.read_memory_transcript { m with knowledge }
   | Keymap.Cycle_memory_view ->
       Update_action_views.cycle_memory_view ~now m
   | Keymap.Toggle_memory_sort when Model.is_memory_explorer_surface m
       && Nav.equal_workspace m.nav.workspace Nav.Knowledge && Option.is_none m.knowledge.memory_diff_keeper
-      && Knowledge_store.equal_memory_subview m.knowledge.memory_subview Knowledge_store.Mem_diff_flow
+      && Knowledge_state.equal_memory_subview m.knowledge.memory_subview Knowledge_state.Mem_diff_flow
       && Option.is_none (active_memory_reading m) && Option.is_none (Memory_diagram.active_diagram m)
       && Option.is_none m.knowledge.world_chart ->
-      {m with knowledge = Knowledge_store.cycle_world_order m.knowledge}, []
+      {m with knowledge = Knowledge_memory_store.cycle_world_order m.knowledge}, []
   | Keymap.Toggle_memory_sort ->
       Update_action_views.toggle_memory_sort m
   | Keymap.Cycle_signal_or_source -> Update_action_views.cycle_signal_or_source ~now m
@@ -1112,13 +1112,13 @@ and execute_action ~now (m : Model.t) action =
     when Model.is_memory_explorer_surface m
          && Option.is_none (Memory_diagram.active_diagram m)
          && Option.is_none (active_memory_reading m)
-         && Knowledge_store.equal_memory_view_mode m.knowledge.memory_view_mode Knowledge_store.View_facts
+         && Knowledge_state.equal_memory_view_mode m.knowledge.memory_view_mode Knowledge_state.View_facts
          && ((Nav.equal_workspace m.nav.workspace Nav.Keepers
-              && Knowledge_store.equal_keeper_memory_subview m.knowledge.keeper_memory_subview Knowledge_store.Kmem_diff_flow)
+              && Knowledge_state.equal_keeper_memory_subview m.knowledge.keeper_memory_subview Knowledge_state.Kmem_diff_flow)
             || (Nav.equal_workspace m.nav.workspace Nav.Knowledge
                 && Option.is_some m.knowledge.memory_diff_keeper
-                && Knowledge_store.equal_memory_subview m.knowledge.memory_subview Knowledge_store.Mem_diff_flow)) ->
-      {m with knowledge = Knowledge_store.toggle_memory_turn_window m.knowledge}, []
+                && Knowledge_state.equal_memory_subview m.knowledge.memory_subview Knowledge_state.Mem_diff_flow)) ->
+      {m with knowledge = Knowledge_memory_store.toggle_memory_turn_window m.knowledge}, []
   | Keymap.Cycle_time_window -> Update_action_views.cycle_time_window m
   | Keymap.Cycle_view_mode -> Update_action_views.cycle_view_mode ~now m
   | Keymap.Draft_wardrobe_request -> Update_action_requests.draft_wardrobe_request ~now m
@@ -1141,7 +1141,7 @@ and execute_action ~now (m : Model.t) action =
         | Some (Nav.Verification_inspector req_id) -> (
             match
               List.find_opt
-                (fun (v : Wire_work.verification_request) ->
+                (fun (v : Wire_verification.verification_request) ->
                   String.equal v.request_id req_id)
                 (Work_store.verifications_list m.work)
             with
@@ -1186,7 +1186,7 @@ and execute_action ~now (m : Model.t) action =
                         Update_nav.open_inline_modal m (Nav.Task_cancel tk.id)
                     | None -> (m, []))
                 | Nav.Work_harness ->
-                    open_harness_overrule_for_selected ~verdict:Wire_work.Harness_reject ~now m
+                    open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_reject ~now m
                 | Nav.Work_inbox -> (
                     match m.work.inbox_subview with
                     | Work_store.Inbox_rules -> (
@@ -1340,21 +1340,21 @@ and execute_action ~now (m : Model.t) action =
       match active_artifact_target m with
       | Some list_art ->
           let detail_opt =
-            Knowledge_store.artifact_detail_for_entry list_art m.knowledge
+            Knowledge_documents_store.artifact_detail_for_entry list_art m.knowledge
           in
           let art =
             match detail_opt with Some d -> d.artifact | None -> list_art
           in
           let ext =
-            Wire_knowledge.artifact_extension
-              (Wire_knowledge.artifact_format_of_entry art)
+            Wire_artifacts.artifact_extension
+              (Wire_artifacts.artifact_format_of_entry art)
           in
           let filename_stem =
             if String.trim art.title <> "" then art.title else art.id
           in
           let content_opt =
             Option.map
-              (fun (d : Wire_knowledge.published_artifact_detail) -> d.content)
+              (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
               detail_opt
           in
           ( Model.with_toast ~now ~level:Model.Toast_info
@@ -1405,7 +1405,7 @@ and execute_action ~now (m : Model.t) action =
                   && Nav.equal_knowledge_tab m.knowledge.active_tab
                        Nav.Knowledge_wiki
                 then
-                  match Knowledge_store.selected_wiki_slug m.knowledge with
+                  match Knowledge_documents_store.selected_wiki_slug m.knowledge with
                   | Some slug -> open_wiki_edit_modal ~now m ~slug
                   | None -> (m, [])
                 else if
@@ -1447,16 +1447,16 @@ and execute_action ~now (m : Model.t) action =
                   (Nav.equal_workspace m.nav.workspace Nav.Knowledge
                    && Nav.equal_knowledge_tab m.knowledge.active_tab
                         Nav.Knowledge_memory
-                   && Knowledge_store.equal_memory_subview
-                        m.knowledge.memory_subview Knowledge_store.Mem_diff_flow)
+                   && Knowledge_state.equal_memory_subview
+                        m.knowledge.memory_subview Knowledge_state.Mem_diff_flow)
                   || (Nav.equal_workspace m.nav.workspace Nav.Keepers
                       && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                       && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                            Nav.Keeper_memory)
                 then
                   let knowledge =
-                    Knowledge_store.set_memory_view_mode
-                      Knowledge_store.View_evolution m.knowledge
+                    Knowledge_memory_store.set_memory_view_mode
+                      Knowledge_state.View_evolution m.knowledge
                   in
                   let nav =
                     if Nav.equal_workspace m.nav.workspace Nav.Keepers then
@@ -1657,7 +1657,7 @@ and execute_action ~now (m : Model.t) action =
                   && Nav.equal_knowledge_tab m.knowledge.active_tab
                        Nav.Knowledge_wiki
                 then
-                  Knowledge_store.selected_wiki_slug m.knowledge
+                  Knowledge_documents_store.selected_wiki_slug m.knowledge
                 else None
           in
           match wiki_slug with

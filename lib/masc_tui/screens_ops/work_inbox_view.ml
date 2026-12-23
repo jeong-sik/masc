@@ -87,7 +87,7 @@ let draw_inbox_queue_status ~(model : Model.t) ~banner_rect
   (* Narrower than this, the banner keeps its whole width for the left text. *)
   let summary_min_banner_w = 72 in
   let verify_summary =
-    if show_verifications && Option.is_none (Work_views.verification_notice model)
+    if show_verifications && Option.is_none (Work_verification_parts.verification_notice model)
        && banner_rect.w >= summary_min_banner_w then
       let two =
         Printf.sprintf "%s %d  ·  %s %d"
@@ -320,12 +320,12 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
               model.work.recent_decisions_24h
           else
             List.map
-              (fun (r : Wire_work.gate_resolved_row) ->
+              (fun (r : Wire_gate.gate_resolved_row) ->
                 let kind_raw = Option.value r.decision_kind ~default:r.decision in
                 let g, tok =
-                  match Wire_work.classify_gate_decision r with
-                  | Wire_work.Gate_approved -> (Glyph.Check_mark, Theme.Status_ok)
-                  | Wire_work.Gate_rejected_or_other _ ->
+                  match Wire_gate.classify_gate_decision r with
+                  | Wire_gate.Gate_approved -> (Glyph.Check_mark, Theme.Status_ok)
+                  | Wire_gate.Gate_rejected_or_other _ ->
                       (Glyph.Live_failing, Theme.Status_critical)
                 in
                 let summary =
@@ -404,14 +404,14 @@ let render_inbox_gate_bar ~(model : Model.t) ~(rect : Rect.t) ~(theme : Theme.t)
         | None -> ""
         | Some h ->
             let ko_gate_mode = function
-              | Wire_work.Gate_manual -> "수동"
-              | Wire_work.Gate_auto_judge -> "자동판정"
-              | Wire_work.Gate_always_allow -> "항상허용"
+              | Wire_gate.Gate_manual -> "수동"
+              | Wire_gate.Gate_auto_judge -> "자동판정"
+              | Wire_gate.Gate_always_allow -> "항상허용"
             in
             let jl =
               match h.judge_lane with
-              | Wire_work.Judge_lane_available { lane_id; _ } -> lane_id
-              | Wire_work.Judge_lane_unavailable { reason; _ } ->
+              | Wire_gate.Judge_lane_available { lane_id; _ } -> lane_id
+              | Wire_gate.Judge_lane_unavailable { reason; _ } ->
                   Ops_common.say model
                     ~ko:("꺼짐:" ^ Ops_common.scrub_secrets_in_text reason)
                     ~en:("off:" ^ Ops_common.scrub_secrets_in_text reason)
@@ -424,8 +424,8 @@ let render_inbox_gate_bar ~(model : Model.t) ~(rect : Rect.t) ~(theme : Theme.t)
                    jl)
               ~en:
                 (Printf.sprintf "WS:%s · Ext:%s · Judge:%s"
-                   (Wire_work.gate_mode_to_string h.gate_mode.mode)
-                   (Wire_work.gate_mode_to_string h.external_gate_mode.mode)
+                   (Wire_gate.gate_mode_to_string h.gate_mode.mode)
+                   (Wire_gate.gate_mode_to_string h.external_gate_mode.mode)
                    jl)
       in
       let yolo_part =
@@ -435,8 +435,8 @@ let render_inbox_gate_bar ~(model : Model.t) ~(rect : Rect.t) ~(theme : Theme.t)
               List.filter_map
                 (fun (k, md) ->
                   match md with
-                  | Wire_work.Approval_yolo -> Some k
-                  | Wire_work.Approval_auto -> None)
+                  | Wire_gate.Approval_yolo -> Some k
+                  | Wire_gate.Approval_auto -> None)
                 m.overrides
             in
             if yolos = [] then ""
@@ -554,7 +554,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
         in
         let rows =
           List.map
-            (fun (r : Wire_work.gate_rule) ->
+            (fun (r : Wire_gate.gate_rule) ->
               let exp_s =
                 match r.expires_at with
                 | None -> Ops_common.say model ~ko:"영구" ~en:"never"
@@ -628,13 +628,13 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
              (`Kv
                 ( "Workspace"
                 , Printf.sprintf "%s (%s)"
-                    (Wire_work.gate_mode_to_string h.gate_mode.mode)
+                    (Wire_gate.gate_mode_to_string h.gate_mode.mode)
                     h.gate_mode.state ));
            push_row
              (`Kv
                 ( "External"
                 , Printf.sprintf "%s (%s)"
-                    (Wire_work.gate_mode_to_string h.external_gate_mode.mode)
+                    (Wire_gate.gate_mode_to_string h.external_gate_mode.mode)
                     h.external_gate_mode.state ))
        | None -> ());
       (match Observed.to_option model.work.tool_approval_modes with
@@ -646,7 +646,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
                tm.overrides
                |> List.map (fun (k, md) ->
                       Printf.sprintf "%s=%s" k
-                        (Wire_work.keeper_tool_approval_mode_to_string md))
+                        (Wire_gate.keeper_tool_approval_mode_to_string md))
                |> String.concat ", "
            in
            push_row (`Kv ("Overrides", ov_s))
@@ -789,14 +789,14 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
         in
         let tbl_rows =
           List.map
-            (fun (r : Wire_work.gate_resolved_row) ->
+            (fun (r : Wire_gate.gate_resolved_row) ->
               let kind_s =
                 Option.value r.decision_kind ~default:r.decision
               in
               let tone =
-                match Wire_work.classify_gate_decision r with
-                | Wire_work.Gate_approved -> Theme.Status_ok
-                | Wire_work.Gate_rejected_or_other _ -> Theme.Status_critical
+                match Wire_gate.classify_gate_decision r with
+                | Wire_gate.Gate_approved -> Theme.Status_ok
+                | Wire_gate.Gate_rejected_or_other _ -> Theme.Status_critical
               in
               let src_s =
                 match (r.decision_source, r.actor) with
@@ -862,7 +862,7 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
           let card_bg = Color.of_rgb theme.surface_1 in
           let content = Card.pad_inner ~pad_x:(Ops_common.pad_x_for ~model b_inner) b_inner in
           List.iteri
-            (fun i (a : Wire_work.late_approval_attempt) ->
+            (fun i (a : Wire_gate.late_approval_attempt) ->
               if content.y + i < Rect.bottom content then
                 ignore
                   (Ops_common.put_line ~clip:content grid ~x:content.x
@@ -1089,8 +1089,8 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                           match ask.questions with
                           | [ q ] -> (
                               match q.mode with
-                              | Wire_work.Ask_single -> true
-                              | Wire_work.Ask_multi -> false)
+                              | Wire_approvals.Ask_single -> true
+                              | Wire_approvals.Ask_multi -> false)
                           | [] | _ :: _ :: _ -> false
                         in
                         if instant_single then
@@ -1274,9 +1274,9 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                       | Some q ->
                           let mode_b =
                             match q.mode with
-                            | Wire_work.Ask_multi ->
+                            | Wire_approvals.Ask_multi ->
                                 [ Ops_common.say model ~ko:"[다중 선택]" ~en:"[Multi-select]" ]
-                            | Wire_work.Ask_single -> []
+                            | Wire_approvals.Ask_single -> []
                           in
                           let free_b =
                             if q.allow_free_text then
@@ -1338,8 +1338,8 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                         Int.equal q_total 1
                         &&
                         match q.mode with
-                        | Wire_work.Ask_single -> true
-                        | Wire_work.Ask_multi -> false
+                        | Wire_approvals.Ask_single -> true
+                        | Wire_approvals.Ask_multi -> false
                       in
                       if !y < content_bot then begin
                         let lbl =
@@ -1375,12 +1375,12 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                           , total_choices - choice_rows_budget )
                       in
                       List.iteri
-                        (fun idx (ch : Wire_work.ask_choice) ->
+                        (fun idx (ch : Wire_approvals.ask_choice) ->
                           if idx < max_show && !y < content_bot then begin
                             let marker =
                               match q.mode with
-                              | Wire_work.Ask_single -> "○"
-                              | Wire_work.Ask_multi -> "[ ]"
+                              | Wire_approvals.Ask_single -> "○"
+                              | Wire_approvals.Ask_multi -> "[ ]"
                             in
                             let key_prefix =
                               if instant_single && idx < 4 then
@@ -1449,7 +1449,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                          ])
               | Attention.Payload_goal_confirmation g ->
                   let step_h =
-                    Work_views.draw_goal_pipeline_stepper grid
+                    Work_goal_zoomed_view.draw_goal_pipeline_stepper grid
                       ~rect:
                         (Rect.make ~x:content.x ~y:!y ~w:content.w
                            ~h:(Int.min 2 (Int.max 0 (bot - !y))))

@@ -173,13 +173,14 @@ module Payload = struct
         ]
   ;;
 
-  let review_registration_of_yojson json fields =
+  let review_registration_of_yojson json =
     let open Result.Syntax in
-    let* () =
-      Run_registry_core.Json.exact_fields
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"review registration"
         ~required:
           [ "kind"; "goal_id"; "request_id"; "criterion"; "review_kind"; "authority_actor" ]
-        fields
+        json
     in
     let* goal_id = Run_registry_core.Json.string_field "goal_id" fields in
     let* request_id = Run_registry_core.Json.string_field "request_id" fields in
@@ -193,9 +194,14 @@ module Payload = struct
     Ok (Review_registration { goal_id; request_id; criterion; review_kind; authority_actor })
   ;;
 
-  let scan_skipped_registration_of_yojson json fields =
+  let scan_skipped_registration_of_yojson json =
     let open Result.Syntax in
-    let* () = Run_registry_core.Json.exact_fields ~required:[ "kind"; "unavailable" ] fields in
+    let* _ =
+      Json_decode_fields.object_fields
+        ~context:"scan skipped registration"
+        ~required:[ "kind"; "unavailable" ]
+        json
+    in
     let* unavailable =
       Goal_store_unavailable.record_of_yojson (Yojson.Safe.Util.member "unavailable" json)
     in
@@ -204,12 +210,11 @@ module Payload = struct
 
   let registration_of_yojson json =
     let open Result.Syntax in
-    let* fields = Run_registry_core.Json.object_fields json in
-    let* kind = Run_registry_core.Json.string_field "kind" fields in
+    let* kind = Json_decode_fields.required_string_field json "kind" in
     let* kind = row_kind_of_label kind in
     match kind with
-    | Review_kind -> review_registration_of_yojson json fields
-    | Scan_skipped_kind -> scan_skipped_registration_of_yojson json fields
+    | Review_kind -> review_registration_of_yojson json
+    | Scan_skipped_kind -> scan_skipped_registration_of_yojson json
   ;;
 
   let evaluated_verdict_to_yojson = function
@@ -221,8 +226,12 @@ module Payload = struct
     | `Null -> Ok None
     | json ->
       let open Result.Syntax in
-      let* fields = Run_registry_core.Json.object_fields json in
-      let* () = Run_registry_core.Json.exact_fields ~required:[ "decision"; "reason" ] fields in
+      let* fields =
+        Json_decode_fields.object_fields
+          ~context:"evaluated verdict"
+          ~required:[ "decision"; "reason" ]
+          json
+      in
       let* reason = Run_registry_core.Json.string_field "reason" fields in
       let* () = if String.trim reason = "" then Error "evaluated verdict reason is blank" else Ok () in
       let* decision = Run_registry_core.Json.string_field "decision" fields in
@@ -264,9 +273,9 @@ module Payload = struct
     | Scan_skipped_completion -> `Assoc [ kind_field Scan_skipped_kind ]
   ;;
 
-  let review_completion_of_yojson json fields =
+  let review_completion_of_yojson json =
     let open Result.Syntax in
-    let* outcome_label = Run_registry_core.Json.string_field "outcome" fields in
+    let* outcome_label = Json_decode_fields.required_string_field json "outcome" in
     let* outcome_tag = outcome_tag_of_label outcome_label in
     let detail_fields =
       match outcome_tag with
@@ -274,12 +283,13 @@ module Payload = struct
       | Out_superseded | Out_deferred | Out_raised | Out_review_cancelled ->
         [ "detail" ]
     in
-    let* () =
-      Run_registry_core.Json.exact_fields
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"review completion"
         ~required:
           ([ "kind"; "outcome"; "evaluated_verdict"; "elapsed_s"; "tools" ] @ detail_fields)
         ~optional:[ "evaluator_runtime" ]
-        fields
+        json
     in
     let* evaluated_verdict = evaluated_verdict_of_yojson (Yojson.Safe.Util.member "evaluated_verdict" json) in
     let* elapsed_s = Run_registry_core.Json.float_field "elapsed_s" fields in
@@ -325,13 +335,17 @@ module Payload = struct
 
   let completion_of_yojson json =
     let open Result.Syntax in
-    let* fields = Run_registry_core.Json.object_fields json in
-    let* kind = Run_registry_core.Json.string_field "kind" fields in
+    let* kind = Json_decode_fields.required_string_field json "kind" in
     let* kind = row_kind_of_label kind in
     match kind with
-    | Review_kind -> review_completion_of_yojson json fields
+    | Review_kind -> review_completion_of_yojson json
     | Scan_skipped_kind ->
-      let* () = Run_registry_core.Json.exact_fields ~required:[ "kind" ] fields in
+      let* _ =
+        Json_decode_fields.object_fields
+          ~context:"scan skipped completion"
+          ~required:[ "kind" ]
+          json
+      in
       Ok Scan_skipped_completion
   ;;
 

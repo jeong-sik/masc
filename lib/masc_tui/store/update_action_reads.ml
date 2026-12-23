@@ -5,7 +5,7 @@ open Masc_tui_protocol
 let file_peek_context_lines = 3
 
 let active_memory_reading (m : Model.t) :
-    Knowledge_store.memory_reading_entry option =
+    Knowledge_state.memory_reading_entry option =
   let scope_opt =
     match Model.active_inspector m with
     | Some _ -> None
@@ -28,7 +28,7 @@ let active_memory_reading (m : Model.t) :
   in
   match scope_opt, m.knowledge.memory_reading with
   | Some keeper_opt, Some entry
-    when Knowledge_store.memory_reading_matches_scope ~keeper_opt entry ->
+    when Knowledge_memory_reading.memory_reading_matches_scope ~keeper_opt entry ->
       Some entry
   | (Some _ | None), (Some _ | None) -> None
 
@@ -87,7 +87,7 @@ let latest_keeper_reply_text (m : Model.t) : (string * string) option =
   | None -> None
   | Some keeper -> (
       let stream_text =
-        match Fleet_store.String_map.find_opt keeper m.fleet.chat_streams with
+        match Fleet_state.String_map.find_opt keeper m.fleet.chat_streams with
         | Some s when s.active && not (String.equal (String.trim s.text) "") ->
             Some s.text
         | Some _ | None -> None
@@ -96,7 +96,7 @@ let latest_keeper_reply_text (m : Model.t) : (string * string) option =
       | Some txt -> Some (keeper, txt)
       | None -> (
           match
-            Fleet_store.String_map.find_opt keeper m.fleet.chat_histories
+            Fleet_state.String_map.find_opt keeper m.fleet.chat_histories
           with
           | None -> None
           | Some obs -> (
@@ -123,7 +123,7 @@ let latest_keeper_reply_text (m : Model.t) : (string * string) option =
 let loaded_alphatex_sources (m : Model.t) : string list option =
   Option.map
     (fun keeper ->
-      match Fleet_store.String_map.find_opt keeper m.fleet.chat_histories with
+      match Fleet_state.String_map.find_opt keeper m.fleet.chat_histories with
       | None -> []
       | Some observed -> (
           match Observed.to_option observed with
@@ -202,7 +202,7 @@ let find_actionable_ask (m : Model.t) =
 
 let sync_settings_live_tui (m : Model.t) (cfg : Config_store.t) =
   Config_store.sync_live_tui_values ~theme_preset:m.theme_preset ~lang:m.lang
-    ~board_sort:(Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by)
+    ~board_sort:(Wire_board.board_sort_to_string m.knowledge.board_sort_by)
     cfg
 
 let resolve_memory_act_keeper (m : Model.t) =
@@ -221,21 +221,21 @@ let resolve_memory_act_keeper (m : Model.t) =
           match Observed.to_option m.knowledge.world_memory with
           | Some wm -> (
               match wm.librarian_writers with
-              | Wire_knowledge.Writers_running { keepers; _ } -> (
+              | Wire_world_memory.Writers_running { keepers; _ } -> (
                   match
                     List.find_opt
-                      (fun (w : Wire_knowledge.librarian_writer_row) ->
+                      (fun (w : Wire_world_memory.librarian_writer_row) ->
                         match w.state with
-                        | Wire_knowledge.Writer_stopped _
-                        | Wire_knowledge.Writer_refused_at_bottom ->
+                        | Wire_world_memory.Writer_stopped _
+                        | Wire_world_memory.Writer_refused_at_bottom ->
                             true
-                        | Wire_knowledge.Writer_open
-                        | Wire_knowledge.Writer_idle
-                        | Wire_knowledge.Writer_asking
-                        | Wire_knowledge.Writer_resting
-                        | Wire_knowledge.Writer_booting
-                        | Wire_knowledge.Writer_retired
-                        | Wire_knowledge.Writer_no_writer ->
+                        | Wire_world_memory.Writer_open
+                        | Wire_world_memory.Writer_idle
+                        | Wire_world_memory.Writer_asking
+                        | Wire_world_memory.Writer_resting
+                        | Wire_world_memory.Writer_booting
+                        | Wire_world_memory.Writer_retired
+                        | Wire_world_memory.Writer_no_writer ->
                             w.available_act_tokens <> [])
                       keepers
                   with
@@ -244,28 +244,28 @@ let resolve_memory_act_keeper (m : Model.t) =
                       match keepers with
                       | first :: _ -> Some first.keeper
                       | [] -> Update_nav.resolve_target_keeper m))
-              | Wire_knowledge.Writers_none_in_process ->
+              | Wire_world_memory.Writers_none_in_process ->
                   Update_nav.resolve_target_keeper m)
           | None -> Update_nav.resolve_target_keeper m))
 
-let selected_board_post_for_crud (m : Model.t) : Wire_knowledge.board_post option =
+let selected_board_post_for_crud (m : Model.t) : Wire_board.board_post option =
   match Model.active_inspector m with
   | Some _ -> None
   | None ->
       if
         Nav.equal_workspace m.nav.workspace Nav.Knowledge
         && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board
-      then Knowledge_store.board_detail_post m.knowledge
+      then Knowledge_board_store.board_detail_post m.knowledge
       else None
 
-let thread_vote_target ~post_id (knowledge : Knowledge_store.t) =
+let thread_vote_target ~post_id (knowledge : Knowledge_state.t) =
   match knowledge.thread_view with
-  | Knowledge_store.Thread_post -> Some (Knowledge_store.Vote_post post_id)
-  | Knowledge_store.Thread_comments ->
+  | Knowledge_state.Thread_post -> Some (Knowledge_state.Vote_post post_id)
+  | Knowledge_state.Thread_comments ->
       Option.map
-        (fun (tc : Knowledge_store.threaded_comment) ->
-          Knowledge_store.Vote_comment { post_id; comment_id = tc.comment.id })
-        (Knowledge_store.selected_thread_comment ~post_id knowledge)
+        (fun (tc : Knowledge_state.threaded_comment) ->
+          Knowledge_state.Vote_comment { post_id; comment_id = tc.comment.id })
+        (Knowledge_board_store.selected_thread_comment ~post_id knowledge)
 
 let keeper_is_offline = function
   | Wire_fleet.Keeper_offline -> true
@@ -284,7 +284,7 @@ let selected_keeper_for_lifecycle (m : Model.t) :
     Wire_fleet.keeper_summary option =
   match selected_keeper_name_for_lifecycle m with
   | None -> None
-  | Some _ -> Fleet_store.selected_keeper_summary m.fleet
+  | Some _ -> Fleet_roster.selected_keeper_summary m.fleet
 
 let active_keeper_for_tab target_tab (m : Model.t) =
   if Option.is_some m.nav.overlay then None
@@ -350,7 +350,7 @@ let active_artifact_target (m : Model.t) =
             Nav.equal_workspace m.nav.workspace Nav.Knowledge
             && Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_artifacts
-          then Knowledge_store.selected_artifact m.knowledge
+          then Knowledge_documents_store.selected_artifact m.knowledge
           else None)
 
 let active_keeper_for_context (m : Model.t) =

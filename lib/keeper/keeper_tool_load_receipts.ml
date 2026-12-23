@@ -66,15 +66,6 @@ type t =
 let context_key = "keeper_tool_loads_within_compaction_epoch"
 open Result.Syntax
 
-let exact_fields expected = function
-  | `Assoc fields as json ->
-    let names = List.map fst fields |> List.sort String.compare in
-    if names = List.sort String.compare expected
-    then Ok json
-    else Error "missing, duplicate, or unexpected fields"
-  | _ -> Error "expected an object"
-;;
-
 let nonempty_string json name =
   let* value = Json_util.require_string json name in
   if String.trim value = "" then Error (name ^ " must not be blank") else Ok value
@@ -86,8 +77,11 @@ let nonnegative_int json name =
 ;;
 
 let decode_load json =
-  let* json =
-    exact_fields [ "name"; "keeper_turn"; "tool_use_id"; "turn"; "planned_index" ] json
+  let* (_ : (string * Yojson.Safe.t) list) =
+    Json_decode_fields.object_fields
+      ~context:"tool load"
+      ~required:[ "name"; "keeper_turn"; "tool_use_id"; "turn"; "planned_index" ]
+      json
   in
   let* name = nonempty_string json "name" in
   let* keeper_turn = nonnegative_int json "keeper_turn" in
@@ -98,18 +92,33 @@ let decode_load json =
 ;;
 
 let decode_compaction_epoch = function
-  | `Assoc _ as json ->
+  | `Assoc fields as json ->
     let* kind = Json_util.require_string json "kind" in
     (match kind with
      | "none" ->
-       let* (_ : Yojson.Safe.t) = exact_fields [ "kind" ] json in
+       let* () =
+         Json_decode_fields.object_members
+           ~context:"compaction_epoch"
+           ~required:[ "kind" ]
+           fields
+       in
        Ok No_epoch
      | "epoch" ->
-       let* json = exact_fields [ "kind"; "id" ] json in
+       let* () =
+         Json_decode_fields.object_members
+           ~context:"compaction_epoch"
+           ~required:[ "kind"; "id" ]
+           fields
+       in
        let* id = nonnegative_int json "id" in
        Ok (Epoch id)
      | "unreadable" ->
-       let* (_ : Yojson.Safe.t) = exact_fields [ "kind" ] json in
+       let* () =
+         Json_decode_fields.object_members
+           ~context:"compaction_epoch"
+           ~required:[ "kind" ]
+           fields
+       in
        Ok Unreadable
      | other -> Error ("unknown compaction_epoch kind " ^ other))
   | _ -> Error "compaction_epoch must be an object"
@@ -122,9 +131,10 @@ let compaction_epoch_to_json = function
 ;;
 
 let decode_snapshot json =
-  let* json =
-    exact_fields
-      [ "trace_id"; "task_id"; "surface_sha256"; "compaction_epoch"; "pending" ]
+  let* (_ : (string * Yojson.Safe.t) list) =
+    Json_decode_fields.object_fields
+      ~context:"tool load snapshot"
+      ~required:[ "trace_id"; "task_id"; "surface_sha256"; "compaction_epoch"; "pending" ]
       json
   in
   let* trace_id = Json_util.require_string json "trace_id" in

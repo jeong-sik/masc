@@ -242,6 +242,30 @@ type decode_error =
   | Invalid_field_value of { field : string; reason : string }
   | Element_error of { context : string; index : int; cause : decode_error }
 
+(* The names come from the text being refused, so a sentence shows a bounded
+   part of them, and none of their control characters. *)
+let shown_name_bytes = 80
+let shown_names = 8
+
+let shown_name name =
+  let rec plain i =
+    i >= String.length name
+    ||
+    match name.[i] with
+    | '\000' .. '\031' | '\127' -> false
+    | '\xC2' when i + 1 < String.length name && name.[i + 1] < '\xA0' -> false
+    | _ -> plain (i + 1)
+  in
+  let text = if plain 0 then name else String.escaped name in
+  let prefix = String_util.utf8_prefix ~max_bytes:shown_name_bytes text in
+  if String.length prefix < String.length text then prefix ^ "..." else text
+
+let names_to_string names =
+  let shown = String.concat ", " (List.map shown_name (List.take shown_names names)) in
+  match List.length names - shown_names with
+  | more when more > 0 -> Printf.sprintf "%s and %d more" shown more
+  | _ -> shown
+
 let rec decode_error_to_string = function
   | Invalid_json_syntax { detail } ->
       Printf.sprintf "invalid JSON: %s" detail
@@ -256,7 +280,7 @@ let rec decode_error_to_string = function
          the surface cuts it. *)
       let group label = function
         | [] -> None
-        | names -> Some (Printf.sprintf "%s=[%s]" label (String.concat ", " names))
+        | names -> Some (Printf.sprintf "%s=[%s]" label (names_to_string names))
       in
       let groups =
         List.filter_map Fun.id

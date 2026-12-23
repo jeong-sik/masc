@@ -193,7 +193,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               | Some err ->
                   draw_banner ~tone:Theme.Status_critical
                     (Printf.sprintf "✕ %s"
-                       (Chat_transcript.scrub_secrets_in_text
+                       (Chat_secrets.scrub_secrets_in_text
                           (Say.resolve lang err)))
               | None -> ()));
           (* 2. Question Progress Chips Row *)
@@ -201,13 +201,13 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             let chip_r = Rect.make ~x:x0 ~y:!y ~w:content_w ~h:1 in
             let cx = ref x0 in
             List.iteri
-              (fun idx (qi : Wire_work.ask_question) ->
+              (fun idx (qi : Wire_approvals.ask_question) ->
                 if !cx < x0 + content_w then begin
                   let is_act = Int.equal idx modal.question_idx in
                   let mark, mark_st =
                     match Model.ask_question_response modal qi with
-                    | Some Wire_work.Ask_skipped -> ("⊘", whisper_st)
-                    | Some (Wire_work.Ask_chose _ | Wire_work.Ask_wrote _) ->
+                    | Some Wire_approvals.Ask_skipped -> ("⊘", whisper_st)
+                    | Some (Wire_approvals.Ask_chose _ | Wire_approvals.Ask_wrote _) ->
                         ("✓", ok_st)
                     | None -> ("○", attn_st)
                   in
@@ -304,11 +304,11 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               if sep_h > 0 && !y < body_bot then begin
                 let base_lbl =
                   match q.mode with
-                  | Wire_work.Ask_single ->
+                  | Wire_approvals.Ask_single ->
                       Say.resolve lang
                         (Say.make ~ko:"선택지 (단일 선택)"
                            ~en:"Choices (single-select)")
-                  | Wire_work.Ask_multi ->
+                  | Wire_approvals.Ask_multi ->
                       Say.resolve lang
                         (Say.make ~ko:"선택지 (다중 선택 · Space 토글)"
                            ~en:"Choices (multi-select · Space toggle)")
@@ -368,8 +368,8 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       in
                       let mark =
                         match q.mode with
-                        | Wire_work.Ask_single -> if selected then "●" else "○"
-                        | Wire_work.Ask_multi ->
+                        | Wire_approvals.Ask_single -> if selected then "●" else "○"
+                        | Wire_approvals.Ask_multi ->
                             if selected then "[x]" else "[ ]"
                       in
                       let key_s =

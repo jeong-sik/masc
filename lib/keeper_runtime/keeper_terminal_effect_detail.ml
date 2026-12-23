@@ -289,25 +289,6 @@ let to_yojson = function
 
 open Result.Syntax
 
-(* Every object this module writes has a closed field set. A field this
-   decoder does not know is refused, the same as a missing one. *)
-let object_with_fields ~context ~expected = function
-  | `Assoc fields ->
-    let actual = List.sort String.compare (List.map fst fields) in
-    let expected = List.sort String.compare expected in
-    if List.equal String.equal actual expected
-    then Ok fields
-    else
-      Error
-        (Printf.sprintf
-           "%s fields must be exactly [%s], got [%s]"
-           context
-           (String.concat "," expected)
-           (String.concat "," actual))
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error (context ^ " is not an object")
-;;
-
 let field ~context fields name =
   match List.assoc_opt name fields with
   | Some value -> Ok value
@@ -344,7 +325,7 @@ let composition_cause_of_yojson json =
   in
   let context = "composition cause " ^ kind in
   let with_fields expected =
-    object_with_fields ~context ~expected:("kind" :: expected) json
+    Json_decode_fields.object_fields ~context ~required:("kind" :: expected) json
   in
   match kind with
   | "run_journal_rejected" ->
@@ -386,7 +367,7 @@ let of_yojson json =
   in
   let context = "terminal effect detail " ^ kind in
   let with_fields expected =
-    object_with_fields ~context ~expected:("kind" :: expected) json
+    Json_decode_fields.object_fields ~context ~required:("kind" :: expected) json
   in
   match kind with
   | "tool_failed" ->

@@ -635,7 +635,7 @@ let prepare t ~sw ~now ~base_path ~endpoint ~fetch_retained ~on_ready
    retained image's fallback. A reason longer than the rest keeps its start,
    which names the install script, and gives up its tail. *)
 let paint_unavailable grid ~style { rect; reason } =
-  let lines = Masc_tui_store.Chat_transcript.wrap_plain_lines ~width:rect.w reason in
+  let lines = Masc_tui_store.Chat_tool_output.wrap_plain_lines ~width:rect.w reason in
   let shown = List.filteri (fun index _ -> index < rect.h - 1) lines in
   let top = rect.y + rect.h - List.length shown in
   List.iteri

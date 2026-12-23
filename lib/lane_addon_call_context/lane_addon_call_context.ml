@@ -37,16 +37,10 @@ let to_json_with_admission ~admission ~tool ~arguments ~principal =
 let to_json_with_controller ~controller =
   to_json_with_admission ~admission:(Option.map (fun c -> Controller c) controller)
 let to_json = to_json_with_controller ~controller:None
-let object_fields expected = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)
-      = List.sort String.compare expected -> Ok fields
-  | _ -> Error "invalid or duplicate Lane call context fields"
 open Result.Syntax
 let of_json json =
-  let expected = ["tool";"arguments";"caller"] @ (match json with
-    | `Assoc fields -> List.filter (fun key -> List.mem_assoc key fields) ["controller"; "webhook_event_id"]
-    | _ -> []) in
-  let* fields = object_fields expected json in
+  let* fields = Json_decode_fields.object_fields ~context:"Lane call context"
+    ~required:["tool";"arguments";"caller"] ~optional:["controller"; "webhook_event_id"] json in
   let* controller = match List.assoc_opt "controller" fields with
     | None -> Ok None
     | Some value -> Result.map Option.some (Machine_controller_contract.admission_of_json value) in
@@ -60,7 +54,8 @@ let of_json json =
     | `Assoc [("kind", `String "operator")] -> Ok Operator
     | `Assoc [("kind", `String "anonymous")] -> Ok Anonymous
     | value ->
-        let* caller = object_fields ["kind";"name"] value in
+        let* caller = Json_decode_fields.object_fields ~context:"Lane call principal"
+          ~required:["kind";"name"] value in
         match List.assoc "kind" caller, List.assoc "name" caller with
         | `String "keeper", `String name when name <> "" && String.equal name (String.trim name) -> Ok (Keeper name)
         | `String "agent", `String name when name <> "" && String.equal name (String.trim name) -> Ok (Authenticated_agent name)

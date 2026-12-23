@@ -7,9 +7,9 @@ open Masc_tui_protocol
 open Masc_tui_store
 open Masc_tui_app
 
-let rendering (d : Knowledge_store.memory_diagram_state) =
+let rendering (d : Knowledge_state.memory_diagram_state) =
   match d.render with
-  | Knowledge_store.Diagram_rendering _ -> true
+  | Knowledge_state.Diagram_rendering _ -> true
   | Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _) -> false
 
 let now0 = Clock.Mono.zero
@@ -38,29 +38,29 @@ let sample_palette () =
   |> Option.get
 
 let mk_ev ~id ~rev ~ts ~kind ?(before = []) ?(after = []) ?reason () :
-    Wire_knowledge.memory_activity_event =
+    Wire_keeper_memory.memory_activity_event =
   { identity = id; recorded_at_unix = ts; revision = rev; kind; before; after; reason }
 
-let mk_fact id claim : Wire_knowledge.memory_activity_fact =
+let mk_fact id claim : Wire_keeper_memory.memory_activity_fact =
   { memory_id = id; claim }
 
-let sample_activity ~keeper : Wire_knowledge.keeper_memory_activity =
+let sample_activity ~keeper : Wire_keeper_memory.keeper_memory_activity =
   let e1 =
     mk_ev ~id:"ev-1" ~rev:1 ~ts:1_700_000_100.0
-      ~kind:Wire_knowledge.Activity_created
+      ~kind:Wire_keeper_memory.Activity_created
       ~after:[ mk_fact "m-1" None ]
       ~reason:"initial observation" ()
   in
   let e2 =
     mk_ev ~id:"ev-2" ~rev:2 ~ts:1_700_000_200.0
-      ~kind:Wire_knowledge.Activity_revised
+      ~kind:Wire_keeper_memory.Activity_revised
       ~before:[ mk_fact "m-1" None ]
       ~after:[ mk_fact "m-2" (Some "Revised claim body for m-2") ]
       ~reason:"refined after review" ()
   in
   let e3 =
     mk_ev ~id:"ev-3" ~rev:3 ~ts:1_700_000_300.0
-      ~kind:Wire_knowledge.Activity_relation_unavailable
+      ~kind:Wire_keeper_memory.Activity_relation_unavailable
       ~before:[ mk_fact "m-2" None ]
       ~after:[ mk_fact "m-3" None ]
       ~reason:"legacy journal entry" ()
@@ -74,20 +74,20 @@ let sample_activity ~keeper : Wire_knowledge.keeper_memory_activity =
     notes = [ "window covers last 50 journal lines" ];
   }
 
-let sample_facts ~keeper : Wire_knowledge.keeper_memory_facts =
+let sample_facts ~keeper : Wire_keeper_memory.keeper_memory_facts =
   let mk_ord id claim =
     {
-      Wire_knowledge.memory_id = id;
+      Wire_keeper_memory.memory_id = id;
       claim;
-      category = Wire_knowledge.Cat_fact;
-      origin = Wire_knowledge.Origin_authored;
-      basis = Wire_knowledge.Basis_observed;
+      category = Wire_keeper_memory.Cat_fact;
+      origin = Wire_keeper_memory.Origin_authored;
+      basis = Wire_keeper_memory.Basis_observed;
       first_seen_unix = 1_700_000_100.0;
       last_seen_unix = 1_700_000_300.0;
       merged_from = [];
       events =
         {
-          retrieval = Wire_knowledge.Never_retrieved;
+          retrieval = Wire_keeper_memory.Never_retrieved;
           search_turns = [];
           retracted_count = 0;
           revised_from = [];
@@ -97,7 +97,7 @@ let sample_facts ~keeper : Wire_knowledge.keeper_memory_facts =
   {
     keeper;
     ordinary =
-      Wire_knowledge.Memory_store_present
+      Wire_keeper_memory.Memory_store_present
         {
           revision = 3;
           snapshot_sha256 = "abc123";
@@ -110,7 +110,7 @@ let sample_facts ~keeper : Wire_knowledge.keeper_memory_facts =
             ];
           support_invalidations = [];
         };
-    source_bound = Wire_knowledge.Memory_store_absent;
+    source_bound = Wire_keeper_memory.Memory_store_absent;
     events_unreadable_lines = 0;
     search_history = None;
     events_read_error = None;
@@ -152,18 +152,18 @@ let key_special key : Keymap.Input.key_event =
 let model_in_keeper_memory_dive ~keeper =
   let m0 = Model.initial ~cols:140 ~rows:40 ~lang:Say.Lang_ko ~wall_unix:1_700_000_500.0 () in
   let fleet =
-    Fleet_store.empty
-    |> Fleet_store.apply_keepers ~observed_at:now0
+    Fleet_state.empty
+    |> Fleet_roster.apply_keepers ~observed_at:now0
          [ sample_keeper keeper; sample_keeper "beta" ]
-    |> Fleet_store.select_keeper keeper
+    |> Fleet_roster.select_keeper keeper
   in
   let knowledge =
-    Knowledge_store.empty
-    |> Knowledge_store.set_memory_diff_keeper (Some keeper)
-    |> Knowledge_store.set_memory_view_mode Knowledge_store.View_evolution
-    |> Knowledge_store.set_keeper_memory_activity ~keeper
+    Knowledge_state.empty
+    |> Knowledge_memory_store.set_memory_diff_keeper (Some keeper)
+    |> Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_evolution
+    |> Knowledge_memory_store.set_keeper_memory_activity ~keeper
          (Observed.known ~observed_at:now0 (sample_activity ~keeper))
-    |> Knowledge_store.set_keeper_memory_facts ~keeper
+    |> Knowledge_memory_store.set_keeper_memory_facts ~keeper
          (Observed.known ~observed_at:now0 (sample_facts ~keeper))
   in
   let m1 = { m0 with fleet; knowledge } in
@@ -178,14 +178,14 @@ let model_in_keeper_memory_dive ~keeper =
 let test_wire_to_lineage_adapter () =
   let pairs =
     [
-      (Wire_knowledge.Activity_created, Memory_lineage.Created);
-      (Wire_knowledge.Activity_reobserved, Memory_lineage.Reobserved);
-      (Wire_knowledge.Activity_revised, Memory_lineage.Revised);
-      (Wire_knowledge.Activity_absorbed, Memory_lineage.Absorbed);
-      (Wire_knowledge.Activity_retracted, Memory_lineage.Retracted);
-      (Wire_knowledge.Activity_removed, Memory_lineage.Removed);
-      (Wire_knowledge.Activity_invalidated, Memory_lineage.Invalidated);
-      ( Wire_knowledge.Activity_relation_unavailable
+      (Wire_keeper_memory.Activity_created, Memory_lineage.Created);
+      (Wire_keeper_memory.Activity_reobserved, Memory_lineage.Reobserved);
+      (Wire_keeper_memory.Activity_revised, Memory_lineage.Revised);
+      (Wire_keeper_memory.Activity_absorbed, Memory_lineage.Absorbed);
+      (Wire_keeper_memory.Activity_retracted, Memory_lineage.Retracted);
+      (Wire_keeper_memory.Activity_removed, Memory_lineage.Removed);
+      (Wire_keeper_memory.Activity_invalidated, Memory_lineage.Invalidated);
+      ( Wire_keeper_memory.Activity_relation_unavailable
       , Memory_lineage.Relation_unavailable );
     ]
   in
@@ -237,7 +237,7 @@ let test_wire_to_lineage_adapter () =
   let chart = Memory_lineage.Single_lineage chart in
   let narrow_rows, narrow_note =
     Memory_diagram.render_mermaid_fallback ~ko:false ~now:1_700_000_500.0
-      ~max_width:14 ~kind:Knowledge_store.Diagram_pele_card chart
+      ~max_width:14 ~kind:Knowledge_state.Diagram_pele_card chart
   in
   check bool "narrow Mermaid fallback produces lines" true
     (List.length narrow_rows > 0);
@@ -408,11 +408,11 @@ let test_store_diagram_keybindings_and_scope_safety () =
         check string "event_identity matches first event" "ev-1"
           d.event_identity;
         check bool "kind is Diagram_pele_card" true
-          (Knowledge_store.equal_memory_diagram_kind d.kind
-             Knowledge_store.Diagram_pele_card);
+          (Knowledge_state.equal_memory_diagram_kind d.kind
+             Knowledge_state.Diagram_pele_card);
         check bool "mode is Auto" true
-          (Knowledge_store.equal_memory_diagram_mode d.mode
-             Knowledge_store.Diagram_mode_auto);
+          (Knowledge_state.equal_memory_diagram_mode d.mode
+             Knowledge_state.Diagram_mode_auto);
         check bool "diagram is rendering" true (rendering d);
         check bool "copy_source populated" true (String.length d.copy_source > 0);
         check bool "request_id is positive" true (d.request_id > 0);
@@ -431,9 +431,9 @@ let test_store_diagram_keybindings_and_scope_safety () =
         request_id = req_id1;
         keeper = "alpha";
         event_identity = "ev-1";
-        kind = Knowledge_store.Diagram_pele_card;
-        mode = Knowledge_store.Diagram_mode_auto;
-        result = Ok (Knowledge_store.Diagram_text { lines = long_lines; note = None });
+        kind = Knowledge_state.Diagram_pele_card;
+        mode = Knowledge_state.Diagram_mode_auto;
+        result = Ok (Knowledge_state.Diagram_text { lines = long_lines; note = None });
       }
   in
   let m_stale_ep, _ = Update.step ~now:now0 m1 stale_epoch_msg in
@@ -448,9 +448,9 @@ let test_store_diagram_keybindings_and_scope_safety () =
         request_id = req_id1 - 1;
         keeper = "alpha";
         event_identity = "ev-1";
-        kind = Knowledge_store.Diagram_pele_card;
-        mode = Knowledge_store.Diagram_mode_auto;
-        result = Ok (Knowledge_store.Diagram_text { lines = long_lines; note = None });
+        kind = Knowledge_state.Diagram_pele_card;
+        mode = Knowledge_state.Diagram_mode_auto;
+        result = Ok (Knowledge_state.Diagram_text { lines = long_lines; note = None });
       }
   in
   let m_stale_req, _ = Update.step ~now:now0 m1 stale_req_msg in
@@ -465,9 +465,9 @@ let test_store_diagram_keybindings_and_scope_safety () =
         request_id = req_id1;
         keeper = "beta";
         event_identity = "ev-1";
-        kind = Knowledge_store.Diagram_pele_card;
-        mode = Knowledge_store.Diagram_mode_auto;
-        result = Ok (Knowledge_store.Diagram_text { lines = long_lines; note = None });
+        kind = Knowledge_state.Diagram_pele_card;
+        mode = Knowledge_state.Diagram_mode_auto;
+        result = Ok (Knowledge_state.Diagram_text { lines = long_lines; note = None });
       }
   in
   let m_wrong_kp, _ = Update.step ~now:now0 m1 wrong_keeper_msg in
@@ -482,9 +482,9 @@ let test_store_diagram_keybindings_and_scope_safety () =
         request_id = req_id1;
         keeper = "alpha";
         event_identity = "ev-1";
-        kind = Knowledge_store.Diagram_pele_card;
-        mode = Knowledge_store.Diagram_mode_tree;
-        result = Ok (Knowledge_store.Diagram_text { lines = long_lines; note = None });
+        kind = Knowledge_state.Diagram_pele_card;
+        mode = Knowledge_state.Diagram_mode_tree;
+        result = Ok (Knowledge_state.Diagram_text { lines = long_lines; note = None });
       }
   in
   let m_wrong_mode, _ = Update.step ~now:now0 m1 wrong_mode_msg in
@@ -499,17 +499,17 @@ let test_store_diagram_keybindings_and_scope_safety () =
         request_id = req_id1;
         keeper = "alpha";
         event_identity = "ev-1";
-        kind = Knowledge_store.Diagram_pele_card;
-        mode = Knowledge_store.Diagram_mode_auto;
+        kind = Knowledge_state.Diagram_pele_card;
+        mode = Knowledge_state.Diagram_mode_auto;
         result =
           Ok
-            (Knowledge_store.Diagram_text
+            (Knowledge_state.Diagram_text
                { lines = long_lines; note = Some "fallback note" });
       }
   in
   let m2, _ = Update.step ~now:now0 m1 ok_msg in
   check bool "matching reply applied" true
-    (Option.is_some (Knowledge_store.memory_diagram_rendered (Option.get m2.knowledge.memory_diagram)));
+    (Option.is_some (Knowledge_memory_store.memory_diagram_rendered (Option.get m2.knowledge.memory_diagram)));
 
   (* Exact scroll bounds: j increments, G clamps strictly to (total - body_h) *)
   let body_rect = Option.get (Memory_diagram.active_diagram_body_rect m2) in
@@ -568,21 +568,21 @@ let test_store_diagram_keybindings_and_scope_safety () =
   let m_v1, cmds_v1 = Update.step ~now:now0 m2 (Msg.Key_event (key_char "v")) in
   let d_v1 = Option.get m_v1.knowledge.memory_diagram in
   check bool "v #1 switches to Mermaid" true
-    (Knowledge_store.equal_memory_diagram_mode d_v1.mode
-       Knowledge_store.Diagram_mode_mermaid);
+    (Knowledge_state.equal_memory_diagram_mode d_v1.mode
+       Knowledge_state.Diagram_mode_mermaid);
   check bool "v #1 increments request_id" true (d_v1.request_id > req_id1);
   check bool "v #1 re-dispatches Render_memory_diagram" true
     (Option.is_some (find_render_cmd cmds_v1));
   let m_v2, _ = Update.step ~now:now0 m_v1 (Msg.Key_event (key_char "v")) in
   let d_v2 = Option.get m_v2.knowledge.memory_diagram in
   check bool "v #2 switches to Tree" true
-    (Knowledge_store.equal_memory_diagram_mode d_v2.mode
-       Knowledge_store.Diagram_mode_tree);
+    (Knowledge_state.equal_memory_diagram_mode d_v2.mode
+       Knowledge_state.Diagram_mode_tree);
   let m_v3, _ = Update.step ~now:now0 m_v2 (Msg.Key_event (key_char "v")) in
   let d_v3 = Option.get m_v3.knowledge.memory_diagram in
   check bool "v #3 wraps back to Auto" true
-    (Knowledge_store.equal_memory_diagram_mode d_v3.mode
-       Knowledge_store.Diagram_mode_auto);
+    (Knowledge_state.equal_memory_diagram_mode d_v3.mode
+       Knowledge_state.Diagram_mode_auto);
   check bool "v #3 request_id strictly > initial Auto request_id" true
     (d_v3.request_id > req_id1);
   (* Late reply from initial Auto request_id MUST NOT overwrite v #3 Auto diagram *)
@@ -619,8 +619,8 @@ let test_store_diagram_keybindings_and_scope_safety () =
   (match m_tree.knowledge.memory_diagram with
   | Some d ->
       check bool "Ctrl+O opens Diagram_formation_tree" true
-        (Knowledge_store.equal_memory_diagram_kind d.kind
-           Knowledge_store.Diagram_formation_tree)
+        (Knowledge_state.equal_memory_diagram_kind d.kind
+           Knowledge_state.Diagram_formation_tree)
   | None -> fail "expected Diagram_formation_tree on Ctrl+O");
   check bool "Ctrl+O emits Render_memory_diagram" true
     (Option.is_some (find_render_cmd cmds_tree));
@@ -634,7 +634,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
     {
       m_tree with
       knowledge =
-        Knowledge_store.set_memory_diff_keeper (Some "beta") m_tree.knowledge;
+        Knowledge_memory_store.set_memory_diff_keeper (Some "beta") m_tree.knowledge;
     }
   in
   check bool "keeper switch closes diagram" true
@@ -653,7 +653,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
     {
       m0 with
       knowledge =
-        Knowledge_store.set_memory_view_mode Knowledge_store.View_facts
+        Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_facts
           m0.knowledge;
     }
   in
@@ -691,61 +691,61 @@ let test_cmd_executor_render_decisions () =
   (* Auto + Kitty + Palette + Pele Ok -> Diagram_pele_png with parsed dimensions *)
   let called = ref 0 in
   let payload_svg =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr called;
         Ok png)
       ~probe:kitty_probe ~term_program:None ~palette:(Some pal) ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_pele_card
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_pele_card
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
   in
   check int "Pele invoked once" 1 !called;
   (match payload_svg with
-  | Knowledge_store.Diagram_pele_png
+  | Knowledge_state.Diagram_pele_png
       { pixel_size = Some (1240, 540); fallback_lines = _ :: _; _ } ->
       ()
-  | Knowledge_store.Diagram_pele_png _ | Knowledge_store.Diagram_text _ ->
+  | Knowledge_state.Diagram_pele_png _ | Knowledge_state.Diagram_text _ ->
       fail "expected Diagram_pele_png with parsed IHDR 1240x540 and fallback lines");
 
   (* Auto + unsupported graphics -> Mermaid fallback with diagnostic note, Pele NOT called *)
   let called_no_gfx = ref 0 in
   let payload_no_gfx =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr called_no_gfx;
         Ok png)
       ~probe:Probe.empty_observation ~term_program:None ~palette:(Some pal)
-      ~keeper:"alpha" ~kind:Knowledge_store.Diagram_pele_card
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~keeper:"alpha" ~kind:Knowledge_state.Diagram_pele_card
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
   in
   check int "Pele skipped without graphics" 0 !called_no_gfx;
   (match payload_no_gfx with
-  | Knowledge_store.Diagram_text { lines = _ :: _; note = Some _ } -> ()
-  | Knowledge_store.Diagram_text _ | Knowledge_store.Diagram_pele_png _ ->
+  | Knowledge_state.Diagram_text { lines = _ :: _; note = Some _ } -> ()
+  | Knowledge_state.Diagram_text _ | Knowledge_state.Diagram_pele_png _ ->
       fail "expected Diagram_text fallback with note when graphics unsupported");
 
   (* Auto + Kitty + missing terminal OSC 11 palette on SVG card -> falls back to active TUI Theme
      palette and STILL emits Diagram_pele_png! *)
   let no_pal_scene = ref None in
   let payload_no_pal =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun sc ->
         no_pal_scene := Some sc;
         Ok png)
       ~theme_preset:Theme.Paper_light
       ~probe:{ kitty_probe with palette = None }
       ~term_program:None ~palette:None ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_pele_card
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_pele_card
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
   in
   (match payload_no_pal with
-  | Knowledge_store.Diagram_pele_png
+  | Knowledge_state.Diagram_pele_png
       { pixel_size = Some (1240, 540); format_label = "Pele SVG"; _ } ->
       ()
-  | Knowledge_store.Diagram_pele_png _ | Knowledge_store.Diagram_text _ ->
+  | Knowledge_state.Diagram_pele_png _ | Knowledge_state.Diagram_text _ ->
       fail "expected Diagram_pele_png using Theme fallback palette when OSC 11 palette is None");
   let expected_paper_colors =
     Pele.colors_of_palette (Palette.of_theme (Theme.of_preset Theme.Paper_light))
@@ -760,84 +760,84 @@ let test_cmd_executor_render_decisions () =
   (* Auto + Ghostty TERM_PROGRAM with probe.graphics=None -> Kitty_protocol -> Pele SVG PNG *)
   let ghostty_called = ref 0 in
   let payload_ghostty =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr ghostty_called;
         Ok png)
       ~probe:Probe.empty_observation ~term_program:(Some "ghostty")
       ~palette:None ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_pele_card
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_pele_card
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
   in
   check int "Ghostty fallback invokes Pele without startup probe reply" 1
     !ghostty_called;
   (match payload_ghostty with
-  | Knowledge_store.Diagram_pele_png { pixel_size = Some (1240, 540); _ } -> ()
-  | Knowledge_store.Diagram_pele_png _ | Knowledge_store.Diagram_text _ ->
+  | Knowledge_state.Diagram_pele_png { pixel_size = Some (1240, 540); _ } -> ()
+  | Knowledge_state.Diagram_pele_png _ | Knowledge_state.Diagram_text _ ->
       fail "expected Diagram_pele_png on Ghostty when probe.graphics = None");
 
   (* Auto + Kitty + Pele error on Formation Tree -> Memory_tree fallback with note *)
   let payload_tree_err =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ -> Error "masc-pele is not installed")
       ~probe:kitty_probe ~term_program:None ~palette:None ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_formation_tree
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_formation_tree
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:80 ~chart ()
   in
   (match payload_tree_err with
-  | Knowledge_store.Diagram_text { lines = _ :: _; note = Some _ } -> ()
-  | Knowledge_store.Diagram_text _ | Knowledge_store.Diagram_pele_png _ ->
+  | Knowledge_state.Diagram_text { lines = _ :: _; note = Some _ } -> ()
+  | Knowledge_state.Diagram_text _ | Knowledge_state.Diagram_pele_png _ ->
       fail "expected Formation tree fallback with note when Pele fails");
 
   (* Auto + Kitty + Pele returns corrupt/truncated PNG -> text fallback, NEVER Diagram_pele_png *)
   let payload_corrupt_svg =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ -> Ok (String.sub png 0 29))
       ~probe:kitty_probe ~term_program:None ~palette:(Some pal) ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_pele_card
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_pele_card
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
   in
   (match payload_corrupt_svg with
-  | Knowledge_store.Diagram_text { lines = _ :: _; note = Some _ } -> ()
-  | Knowledge_store.Diagram_text _ | Knowledge_store.Diagram_pele_png _ ->
+  | Knowledge_state.Diagram_text { lines = _ :: _; note = Some _ } -> ()
+  | Knowledge_state.Diagram_text _ | Knowledge_state.Diagram_pele_png _ ->
       fail "expected Diagram_text fallback when Pele returns truncated PNG");
   let payload_corrupt_tree =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ -> Ok "not-a-png")
       ~probe:kitty_probe ~term_program:None ~palette:(Some pal) ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_formation_tree
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_formation_tree
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:80 ~chart ()
   in
   (match payload_corrupt_tree with
-  | Knowledge_store.Diagram_text { lines = _ :: _; note = Some _ } -> ()
-  | Knowledge_store.Diagram_text _ | Knowledge_store.Diagram_pele_png _ ->
+  | Knowledge_state.Diagram_text { lines = _ :: _; note = Some _ } -> ()
+  | Knowledge_state.Diagram_text _ | Knowledge_state.Diagram_pele_png _ ->
       fail
         "expected Formation tree text fallback when Pele returns invalid PNG");
 
   (* Forced Mermaid / Tree modes NEVER invoke Pele *)
   let forced_calls = ref 0 in
   let _ =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr forced_calls;
         Ok png)
       ~probe:kitty_probe ~term_program:None ~palette:(Some pal) ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_pele_card
-      ~mode:Knowledge_store.Diagram_mode_mermaid ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_pele_card
+      ~mode:Knowledge_state.Diagram_mode_mermaid ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
   in
   let _ =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr forced_calls;
         Ok png)
       ~probe:kitty_probe ~term_program:None ~palette:(Some pal) ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_formation_tree
-      ~mode:Knowledge_store.Diagram_mode_tree ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_formation_tree
+      ~mode:Knowledge_state.Diagram_mode_tree ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
   in
   check int "forced Mermaid/Tree never invoke Pele" 0 !forced_calls
@@ -857,11 +857,11 @@ let test_graphics_overlay_lifecycle () =
            request_id = req_id;
            keeper = "alpha";
            event_identity = "ev-1";
-           kind = Knowledge_store.Diagram_pele_card;
-           mode = Knowledge_store.Diagram_mode_auto;
+           kind = Knowledge_state.Diagram_pele_card;
+           mode = Knowledge_state.Diagram_mode_auto;
            result =
              Ok
-               (Knowledge_store.Diagram_pele_png
+               (Knowledge_state.Diagram_pele_png
                   {
                     png;
                     pixel_size = Some (1240, 540);
@@ -1110,20 +1110,20 @@ let test_term_dumb_masks_term_program () =
   in
   let pele_calls = ref 0 in
   let payload =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun _ ->
         incr pele_calls;
         Ok (sample_png ~w:1240 ~h:540))
       ~probe:Probe.empty_observation ~term_program
       ~palette:(Some (sample_palette ())) ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_pele_card
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_pele_card
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:80 ~chart ()
   in
   check int "dumb + iTerm.app never calls Pele" 0 !pele_calls;
   (match payload with
-  | Knowledge_store.Diagram_text { lines = _ :: _; note = Some _ } -> ()
-  | Knowledge_store.Diagram_text _ | Knowledge_store.Diagram_pele_png _ ->
+  | Knowledge_state.Diagram_text { lines = _ :: _; note = Some _ } -> ()
+  | Knowledge_state.Diagram_text _ | Knowledge_state.Diagram_pele_png _ ->
       fail "expected text fallback on TERM=dumb");
   let m0 = model_in_keeper_memory_dive ~keeper:"alpha" in
   let m_open, _ = Update.step ~now:now0 m0 (Msg.Key_event (key_char ".")) in
@@ -1136,11 +1136,11 @@ let test_term_dumb_masks_term_program () =
            request_id = req_id;
            keeper = "alpha";
            event_identity = "ev-1";
-           kind = Knowledge_store.Diagram_pele_card;
-           mode = Knowledge_store.Diagram_mode_auto;
+           kind = Knowledge_state.Diagram_pele_card;
+           mode = Knowledge_state.Diagram_mode_auto;
            result =
              Ok
-               (Knowledge_store.Diagram_pele_png
+               (Knowledge_state.Diagram_pele_png
                   {
                     png = sample_png ~w:1240 ~h:540;
                     pixel_size = Some (1240, 540);
@@ -1182,18 +1182,18 @@ let test_visibility_enter_refresh_and_resize () =
       ~wall_unix:1_700_000_500.0 ()
   in
   let fleet =
-    Fleet_store.empty
-    |> Fleet_store.apply_keepers ~observed_at:now0
+    Fleet_state.empty
+    |> Fleet_roster.apply_keepers ~observed_at:now0
          [ sample_keeper "alpha"; sample_keeper "beta" ]
-    |> Fleet_store.select_keeper "alpha"
-    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory
+    |> Fleet_roster.select_keeper "alpha"
+    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory
   in
   let knowledge =
-    Knowledge_store.empty
-    |> Knowledge_store.set_memory_diff_keeper (Some "alpha")
-    |> Knowledge_store.set_keeper_memory_activity ~keeper:"alpha"
+    Knowledge_state.empty
+    |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
+    |> Knowledge_memory_store.set_keeper_memory_activity ~keeper:"alpha"
          (Observed.known ~observed_at:now0 (sample_activity ~keeper:"alpha"))
-    |> Knowledge_store.set_keeper_memory_facts ~keeper:"alpha"
+    |> Knowledge_memory_store.set_keeper_memory_facts ~keeper:"alpha"
          (Observed.known ~observed_at:now0 (sample_facts ~keeper:"alpha"))
   in
   let m_kp0, _ = Update_nav.switch_workspace { m0 with fleet; knowledge } Nav.Keepers in
@@ -1212,9 +1212,9 @@ let test_visibility_enter_refresh_and_resize () =
     Update.step ~now:now0 m_compact_open (Msg.Key_event (key_char "v"))
   in
   check bool "v cycles mode on compact 4 Keepers > Memory" true
-    (Knowledge_store.equal_memory_diagram_mode
+    (Knowledge_state.equal_memory_diagram_mode
        (Option.get m_compact_v.knowledge.memory_diagram).mode
-       Knowledge_store.Diagram_mode_mermaid);
+       Knowledge_state.Diagram_mode_mermaid);
   let m_compact_esc, _ =
     Update.step ~now:now0 m_compact_v (Msg.Key_event (key_special Keymap.Input.Escape))
   in
@@ -1228,7 +1228,7 @@ let test_visibility_enter_refresh_and_resize () =
   let m_hidden =
     {
       m_kp_open with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat m_kp_open.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat m_kp_open.fleet;
     }
   in
   check bool "non-Memory tab hides active_memory_keeper" true
@@ -1241,9 +1241,9 @@ let test_visibility_enter_refresh_and_resize () =
   check bool "v does not re-render hidden diagram" true
     (Option.is_none (find_render_cmd cmds_hidden_v));
   check bool "hidden diagram mode unchanged by v" true
-    (Knowledge_store.equal_memory_diagram_mode
+    (Knowledge_state.equal_memory_diagram_mode
        (Option.get m_hidden_v.knowledge.memory_diagram).mode
-       Knowledge_store.Diagram_mode_auto);
+       Knowledge_state.Diagram_mode_auto);
   let _, cmds_hidden_y =
     Update.step ~now:now0 m_hidden (Msg.Key_event (key_char "y"))
   in
@@ -1307,9 +1307,9 @@ let test_visibility_enter_refresh_and_resize () =
     (Option.is_none (Memory_diagram.active_diagram m_micro));
 
   (* 7b. Enter in 3 -> Memory with open diagram is a no-op (never pins or pushes a dive) *)
-  let diff_snap : Wire_knowledge.memory_diff =
+  let diff_snap : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_keeper "alpha";
+      scope = Wire_memory_diff.Scope_keeper "alpha";
       range =
         {
           from_rev = Some 1;
@@ -1329,7 +1329,7 @@ let test_visibility_enter_refresh_and_resize () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -1355,9 +1355,9 @@ let test_visibility_enter_refresh_and_resize () =
   let k_mem =
     knowledge
     |> Knowledge_store.set_tab Nav.Knowledge_memory
-    |> Knowledge_store.set_memory_diff_keeper (Some "alpha")
-    |> Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
-         ~window:Knowledge_store.Window_24h
+    |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
+    |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
+         ~window:Knowledge_state.Window_24h
          (Observed.known ~observed_at:now0 diff_snap)
   in
   let m_k3, _ =
@@ -1377,8 +1377,8 @@ let test_visibility_enter_refresh_and_resize () =
   let missing_id = "m-retracted-outside-activity-window" in
   let selected_diff =
     match diff_snap.body with
-    | Wire_knowledge.Keeper_diff body ->
-        let retracted : Wire_knowledge.memory_retracted_fact =
+    | Wire_memory_diff.Keeper_diff body ->
+        let retracted : Wire_memory_diff.memory_retracted_fact =
           {
             event_order = None;
             memory_id = missing_id;
@@ -1391,22 +1391,22 @@ let test_visibility_enter_refresh_and_resize () =
           }
         in
         { diff_snap with
-          body = Wire_knowledge.Keeper_diff
+          body = Wire_memory_diff.Keeper_diff
             { body with counts = { body.counts with retracted = 1 };
               retracted = [ retracted ] } }
-    | Wire_knowledge.World_diff _ -> fail "expected a keeper diff fixture"
+    | Wire_memory_diff.World_diff _ -> fail "expected a keeper diff fixture"
   in
   let selection =
     m_k3.knowledge
-    |> Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
-    |> Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
-         ~window:Knowledge_store.Window_24h
+    |> Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff
+    |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
+         ~window:Knowledge_state.Window_24h
          (Observed.known ~observed_at:now0 selected_diff)
   in
   check bool "the retracted row is selected" true
-    (match Knowledge_store.selected_memory_diff_item_for
+    (match Knowledge_memory_store.selected_memory_diff_item_for
        ~keeper_opt:(Some "alpha") selection with
-    | Some (Knowledge_store.Keeper_retracted fact) -> String.equal fact.memory_id missing_id
+    | Some (Knowledge_state.Keeper_retracted fact) -> String.equal fact.memory_id missing_id
     | _ -> false);
   let m_missing, missing_commands =
     Update.step ~now:now0 { m_k3 with knowledge = selection }
@@ -1427,14 +1427,14 @@ let test_visibility_enter_refresh_and_resize () =
            request_id = req_failed;
            keeper = "alpha";
            event_identity = "ev-1";
-           kind = Knowledge_store.Diagram_pele_card;
-           mode = Knowledge_store.Diagram_mode_auto;
+           kind = Knowledge_state.Diagram_pele_card;
+           mode = Knowledge_state.Diagram_mode_auto;
            result = Error "transient pele failure";
          })
   in
   check bool "diagram enters Failed state" true
     (match (Option.get m_failed.knowledge.memory_diagram).render with
-    | Knowledge_store.Diagram_render_failed _ -> true
+    | Knowledge_state.Diagram_render_failed _ -> true
     | Knowledge_store.(Diagram_rendering _ | Diagram_rendered _) -> false);
   let preferences =
     match
@@ -1483,11 +1483,11 @@ let test_visibility_enter_refresh_and_resize () =
            request_id = d_retry.request_id;
            keeper = "alpha";
            event_identity = "ev-1";
-           kind = Knowledge_store.Diagram_pele_card;
-           mode = Knowledge_store.Diagram_mode_auto;
+           kind = Knowledge_state.Diagram_pele_card;
+           mode = Knowledge_state.Diagram_mode_auto;
            result =
              Ok
-               (Knowledge_store.Diagram_text
+               (Knowledge_state.Diagram_text
                   { lines = [ "wide-layout" ]; note = None });
          })
   in
@@ -1514,11 +1514,11 @@ let test_visibility_enter_refresh_and_resize () =
            request_id = d_resized.request_id;
            keeper = "alpha";
            event_identity = "ev-1";
-           kind = Knowledge_store.Diagram_pele_card;
-           mode = Knowledge_store.Diagram_mode_auto;
+           kind = Knowledge_state.Diagram_pele_card;
+           mode = Knowledge_state.Diagram_mode_auto;
            result =
              Ok
-               (Knowledge_store.Diagram_pele_png
+               (Knowledge_state.Diagram_pele_png
                   {
                     png = sample_png ~w:1240 ~h:540;
                     pixel_size = Some (1240, 540);
@@ -1603,31 +1603,31 @@ let test_all_subviews_and_orphan_fact_category_graph () =
     let d_tree = Option.get m_tree.knowledge.memory_diagram in
     if expect_category_graph then begin
       check bool (label ^ ": opens Diagram_category_graph") true
-        (Knowledge_store.equal_memory_diagram_kind d_tree.kind
-           Knowledge_store.Diagram_category_graph);
+        (Knowledge_state.equal_memory_diagram_kind d_tree.kind
+           Knowledge_state.Diagram_category_graph);
       check bool (label ^ ": Ctrl+O switches Category_graph to Tree mode") true
-        (Knowledge_store.equal_memory_diagram_mode d_tree.mode
-           Knowledge_store.Diagram_mode_tree)
+        (Knowledge_state.equal_memory_diagram_mode d_tree.mode
+           Knowledge_state.Diagram_mode_tree)
     end
     else
       check bool (label ^ ": Ctrl+O switches to Formation Tree") true
-        (Knowledge_store.equal_memory_diagram_kind d_tree.kind
-           Knowledge_store.Diagram_formation_tree);
+        (Knowledge_state.equal_memory_diagram_kind d_tree.kind
+           Knowledge_state.Diagram_formation_tree);
     let m_esc, _ =
       Update.step ~now:now0 m_tree (Msg.Key_event (key_special Keymap.Input.Escape))
     in
     check bool (label ^ ": Esc closes diagram") true
       (Option.is_none m_esc.knowledge.memory_diagram);
     check bool (label ^ ": Esc preserves exact prior keeper_memory_subview") true
-      (Knowledge_store.equal_keeper_memory_subview
+      (Knowledge_state.equal_keeper_memory_subview
          m_esc.knowledge.keeper_memory_subview subview)
   in
   check_keeper_subview ~expect_category_graph:true "Kmem_facts_tree"
-    Knowledge_store.Kmem_facts_tree;
+    Knowledge_state.Kmem_facts_tree;
   check_keeper_subview ~expect_category_graph:false "Kmem_health"
-    Knowledge_store.Kmem_health;
+    Knowledge_state.Kmem_health;
   check_keeper_subview ~expect_category_graph:false "Kmem_journal"
-    Knowledge_store.Kmem_journal;
+    Knowledge_state.Kmem_journal;
 
   (* 2. Non-Diff_flow subviews in 3 Knowledge -> Memory (Mem_health_ledger, Mem_context)
         allow '.' and Ctrl+O when a keeper is selected *)
@@ -1637,12 +1637,12 @@ let test_all_subviews_and_orphan_fact_category_graph () =
         ~wall_unix:1_700_000_500.0 ()
     in
     let knowledge =
-      Knowledge_store.empty
+      Knowledge_state.empty
       |> Knowledge_store.set_tab Nav.Knowledge_memory
-      |> Knowledge_store.set_memory_diff_keeper (Some "alpha")
-      |> Knowledge_store.set_keeper_memory_activity ~keeper:"alpha"
+      |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
+      |> Knowledge_memory_store.set_keeper_memory_activity ~keeper:"alpha"
            (Observed.known ~observed_at:now0 (sample_activity ~keeper:"alpha"))
-      |> Knowledge_store.set_keeper_memory_facts ~keeper:"alpha"
+      |> Knowledge_memory_store.set_keeper_memory_facts ~keeper:"alpha"
            (Observed.known ~observed_at:now0 (sample_facts ~keeper:"alpha"))
     in
     fst (Update_nav.switch_workspace { m_init with knowledge } Nav.Knowledge)
@@ -1666,11 +1666,11 @@ let test_all_subviews_and_orphan_fact_category_graph () =
       check bool (label ^ ": Esc closes diagram") true
         (Option.is_none m_esc.knowledge.memory_diagram);
       check bool (label ^ ": Esc preserves exact prior memory_subview") true
-        (Knowledge_store.equal_memory_subview m_esc.knowledge.memory_subview
+        (Knowledge_state.equal_memory_subview m_esc.knowledge.memory_subview
            subview))
     [
-      ("Mem_health_ledger", Knowledge_store.Mem_health_ledger);
-      ("Mem_context", Knowledge_store.Mem_context);
+      ("Mem_health_ledger", Knowledge_state.Mem_health_ledger);
+      ("Mem_context", Knowledge_state.Mem_context);
     ];
 
   (* 3. Ordinary fact absent from last 50 activity events (m-orphan) opens the
@@ -1683,7 +1683,7 @@ let test_all_subviews_and_orphan_fact_category_graph () =
     let fleet = m0.fleet in
     let knowledge =
       m0.knowledge
-      |> Knowledge_store.set_memory_view_mode Knowledge_store.View_facts
+      |> Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_facts
     in
     let m1, _ =
       Update_nav.jump_to_keeper ~preserve_return:false ~zoomed:true
@@ -1707,17 +1707,17 @@ let test_all_subviews_and_orphan_fact_category_graph () =
   check string "orphan fact category graph event_identity" "category:m-orphan"
     d_orphan.event_identity;
   check bool "orphan fact opens Diagram_category_graph" true
-    (Knowledge_store.equal_memory_diagram_kind d_orphan.kind
-       Knowledge_store.Diagram_category_graph);
+    (Knowledge_state.equal_memory_diagram_kind d_orphan.kind
+       Knowledge_state.Diagram_category_graph);
   check bool "orphan fact uses Diagram_source_category_graph (Some m-orphan)" true
     (match d_orphan.source with
-    | Knowledge_store.Diagram_source_category_graph (Some id) ->
+    | Knowledge_state.Diagram_source_category_graph (Some id) ->
         String.equal id "m-orphan"
-    | Knowledge_store.Diagram_source_category_graph None
-    | Knowledge_store.Diagram_source_event _
-    | Knowledge_store.Diagram_source_merge_pipeline _
-    | Knowledge_store.Diagram_source_merge_metrics _
-    | Knowledge_store.Diagram_source_world_graph ->
+    | Knowledge_state.Diagram_source_category_graph None
+    | Knowledge_state.Diagram_source_event _
+    | Knowledge_state.Diagram_source_merge_pipeline _
+    | Knowledge_state.Diagram_source_merge_metrics _
+    | Knowledge_state.Diagram_source_world_graph ->
         false);
   (match find_render_cmd orphan_cmds with
   | Some (Cmd.Render_memory_diagram { chart = Category_graph cg; _ }) ->
@@ -1734,9 +1734,9 @@ let test_all_subviews_and_orphan_fact_category_graph () =
       let chart = Memory_lineage.Category_graph cg in
       let probe = { Probe.empty_observation with graphics = Some Probe.Graphics_supported } in
       let render ~mode run_pele =
-        Cmd_executor.render_memory_diagram_payload ~run_pele ~probe
+        Memory_diagram_render.render_memory_diagram_payload ~run_pele ~probe
           ~term_program:None ~palette:None ~keeper:"alpha"
-          ~kind:Knowledge_store.Diagram_category_graph ~mode ~ko:false
+          ~kind:Knowledge_state.Diagram_category_graph ~mode ~ko:false
           ~tz_offset_sec:0 ~now_unix:1_700_000_500.0 ~max_width:100 ~chart ()
       in
       let scene_for_category (scene : Pele.scene) =
@@ -1747,28 +1747,28 @@ let test_all_subviews_and_orphan_fact_category_graph () =
           && has_substring scene.source "m-orphan");
         Ok (sample_png ~w:960 ~h:640)
       in
-      (match render ~mode:Knowledge_store.Diagram_mode_auto scene_for_category with
-      | Knowledge_store.Diagram_pele_png { format_label; _ } ->
+      (match render ~mode:Knowledge_state.Diagram_mode_auto scene_for_category with
+      | Knowledge_state.Diagram_pele_png { format_label; _ } ->
           check string "category graph graphics format" "Pele Graph" format_label
       | Diagram_text _ -> fail "expected Pele Graph PNG for Category_graph");
       let no_pele _ = fail "forced text must not call Pele" in
       List.iter
         (fun mode ->
           match render ~mode no_pele with
-          | Knowledge_store.Diagram_text { lines = _ :: _ as lines; _ } ->
+          | Knowledge_state.Diagram_text { lines = _ :: _ as lines; _ } ->
               let body = String.concat "\n" lines in
               check bool "text contains focused m-orphan fact" true
                 (has_substring body "m-orphan")
-          | Knowledge_store.Diagram_text _ | Diagram_pele_png _ ->
+          | Knowledge_state.Diagram_text _ | Diagram_pele_png _ ->
               fail "expected non-empty text fallback for Category_graph")
-        [ Knowledge_store.Diagram_mode_mermaid; Diagram_mode_tree ]
+        [ Knowledge_state.Diagram_mode_mermaid; Diagram_mode_tree ]
   | Some _ | None -> fail "expected Category_graph render command for orphan fact");
   (* Works even when activity is Observed.absent *)
   let unobserved =
     {
       m_facts_en with
       knowledge =
-        Knowledge_store.set_keeper_memory_activity ~keeper:"alpha"
+        Knowledge_memory_store.set_keeper_memory_activity ~keeper:"alpha"
           Observed.absent m_facts_en.knowledge;
     }
   in
@@ -1786,9 +1786,9 @@ let test_all_subviews_and_orphan_fact_category_graph () =
     Update.step ~now:now0 m_orphan_open (Msg.Key_event (key_char "v"))
   in
   check bool "v cycles Category_graph to Mermaid" true
-    (Knowledge_store.equal_memory_diagram_mode
+    (Knowledge_state.equal_memory_diagram_mode
        (Option.get m_orphan_v1.knowledge.memory_diagram).mode
-       Knowledge_store.Diagram_mode_mermaid);
+       Knowledge_state.Diagram_mode_mermaid);
   check bool "v re-dispatches Render_memory_diagram for Category_graph" true
     (Option.is_some (find_render_cmd cmds_v1))
 
@@ -1800,7 +1800,7 @@ let test_multi_diagram_cycle_and_world_graph () =
     let m_next, cmds = Update.step ~now:now0 m (Msg.Key_event (key_char "t")) in
     let d = Option.get m_next.knowledge.memory_diagram in
     check bool (label ^ ": kind matches") true
-      (Knowledge_store.equal_memory_diagram_kind d.kind expected_kind);
+      (Knowledge_state.equal_memory_diagram_kind d.kind expected_kind);
     (match find_render_cmd cmds with
     | Some (Cmd.Render_memory_diagram { chart; _ }) ->
         check bool (label ^ ": chart variant matches") true (check_chart chart)
@@ -1809,7 +1809,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let m_tree =
     expect_step "t #1 -> Formation Tree" m_card
-      Knowledge_store.Diagram_formation_tree
+      Knowledge_state.Diagram_formation_tree
       (function
         | Memory_lineage.Single_lineage _ -> true
         | Memory_lineage.(
@@ -1819,7 +1819,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let m_cat =
     expect_step "t #2 -> Category Graph" m_tree
-      Knowledge_store.Diagram_category_graph
+      Knowledge_state.Diagram_category_graph
       (function
         | Memory_lineage.Category_graph _ -> true
         | Memory_lineage.(
@@ -1829,7 +1829,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let m_merge =
     expect_step "t #3 -> Merge Pipeline" m_cat
-      Knowledge_store.Diagram_merge_pipeline
+      Knowledge_state.Diagram_merge_pipeline
       (function
         | Memory_lineage.Merge_pipeline mg -> List.length mg.events = 3
         | Memory_lineage.(
@@ -1839,7 +1839,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let m_mcat =
     expect_step "t #4 -> Merge Metrics (Categories)" m_merge
-      Knowledge_store.Diagram_merge_metrics
+      Knowledge_state.Diagram_merge_metrics
       (function
         | Memory_lineage.Merge_metrics_chart { kind = Chart_categories; _ } ->
             true
@@ -1851,7 +1851,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let m_mvel =
     expect_step "t #5 -> Merge Metrics (Velocity)" m_mcat
-      Knowledge_store.Diagram_merge_metrics
+      Knowledge_state.Diagram_merge_metrics
       (function
         | Memory_lineage.Merge_metrics_chart { kind = Chart_merge_velocity; _ }
           ->
@@ -1864,7 +1864,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let _m_wrap =
     expect_step "t #6 -> wraps to Pele Card" m_mvel
-      Knowledge_store.Diagram_pele_card
+      Knowledge_state.Diagram_pele_card
       (function
         | Memory_lineage.Single_lineage _ -> true
         | Memory_lineage.(
@@ -1897,13 +1897,13 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let seen_merge_fmt = ref None in
   let _ =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun sc ->
         seen_merge_fmt := Some sc.format;
         Ok png)
       ~probe ~term_program:None ~palette:None ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_merge_pipeline
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_merge_pipeline
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:100
       ~chart:(Memory_lineage.Merge_pipeline mg) ()
   in
@@ -1913,13 +1913,13 @@ let test_multi_diagram_cycle_and_world_graph () =
     | Some (Pele.Svg | Pele.Mermaid | Pele.Chart) | None -> false);
   let seen_chart_fmt = ref None in
   let _ =
-    Cmd_executor.render_memory_diagram_payload
+    Memory_diagram_render.render_memory_diagram_payload
       ~run_pele:(fun sc ->
         seen_chart_fmt := Some sc.format;
         Ok png)
       ~probe ~term_program:None ~palette:None ~keeper:"alpha"
-      ~kind:Knowledge_store.Diagram_merge_metrics
-      ~mode:Knowledge_store.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
+      ~kind:Knowledge_state.Diagram_merge_metrics
+      ~mode:Knowledge_state.Diagram_mode_auto ~ko:false ~tz_offset_sec:0
       ~now_unix:1_700_000_500.0 ~max_width:100
       ~chart:(Memory_lineage.Merge_metrics_chart mc) ()
   in
@@ -1929,9 +1929,9 @@ let test_multi_diagram_cycle_and_world_graph () =
     | Some (Pele.Svg | Pele.Mermaid | Pele.Graph) | None -> false);
 
   (* 3. World Memory scope (3 Knowledge > Memory, memory_diff_keeper = None) *)
-  let wm : Wire_knowledge.world_memory =
+  let wm : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = Some "sha-world";
       claims_count = 2;
       facts_count = 2;
@@ -1962,18 +1962,18 @@ let test_multi_diagram_cycle_and_world_graph () =
           {
             from_fact_id = "wc-1";
             to_fact_id = "wc-2";
-            kind = Wire_knowledge.World_edge_contradicts;
+            kind = Wire_world_memory.World_edge_contradicts;
             reason = "scope mismatch";
           };
         ];
       active_conflicts = [];
       briefing =
         {
-          status = Wire_knowledge.Briefing_current;
+          status = Wire_world_memory.Briefing_current;
           text = Some "world summary";
           source_ids_count = 2;
         };
-      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
   let m_world =
@@ -1982,9 +1982,9 @@ let test_multi_diagram_cycle_and_world_graph () =
         ~wall_unix:1_700_000_500.0 ()
     in
     let knowledge =
-      Knowledge_store.empty
+      Knowledge_state.empty
       |> Knowledge_store.set_tab Nav.Knowledge_memory
-      |> Knowledge_store.apply_world_memory ~observed_at:now0 wm
+      |> Knowledge_memory_store.apply_world_memory ~observed_at:now0 wm
     in
     fst (Update_nav.switch_workspace { m_init with knowledge } Nav.Knowledge)
   in
@@ -1993,8 +1993,8 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let d_world = Option.get (Memory_diagram.active_diagram m_w_open) in
   check bool "World '.' opens Diagram_world_graph" true
-    (Knowledge_store.equal_memory_diagram_kind d_world.kind
-       Knowledge_store.Diagram_world_graph);
+    (Knowledge_state.equal_memory_diagram_kind d_world.kind
+       Knowledge_state.Diagram_world_graph);
   check bool "World scope active_diagram_body_rect is Some" true
     (Option.is_some (Memory_diagram.active_diagram_body_rect m_w_open));
   (match find_render_cmd w_cmds with
@@ -2006,11 +2006,11 @@ let test_multi_diagram_cycle_and_world_graph () =
     Update.step ~now:now0 m_w_open (Msg.Key_event (key_char ~ctrl:true "o"))
   in
   check bool "World Ctrl+O switches to Tree mode" true
-    (Knowledge_store.equal_memory_diagram_mode
+    (Knowledge_state.equal_memory_diagram_mode
        (Option.get m_w_tree.knowledge.memory_diagram).mode
-       Knowledge_store.Diagram_mode_tree);
+       Knowledge_state.Diagram_mode_tree);
   check bool "World diagram never matches a Keeper scope" false
-    (Knowledge_store.memory_diagram_matches_scope ~keeper_opt:(Some "alpha")
+    (Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt:(Some "alpha")
        d_world);
   let m_w_png, _ =
     Update.step ~now:now0 m_w_open
@@ -2020,11 +2020,11 @@ let test_multi_diagram_cycle_and_world_graph () =
            request_id = d_world.request_id;
            keeper = d_world.keeper;
            event_identity = d_world.event_identity;
-           kind = Knowledge_store.Diagram_world_graph;
-           mode = Knowledge_store.Diagram_mode_auto;
+           kind = Knowledge_state.Diagram_world_graph;
+           mode = Knowledge_state.Diagram_mode_auto;
            result =
              Ok
-               (Knowledge_store.Diagram_pele_png
+               (Knowledge_state.Diagram_pele_png
                   {
                     png;
                     pixel_size = Some (1024, 512);
@@ -2049,11 +2049,11 @@ let test_multi_diagram_cycle_and_world_graph () =
            request_id = d_world.request_id;
            keeper = d_world.keeper;
            event_identity = d_world.event_identity;
-           kind = Knowledge_store.Diagram_world_graph;
-           mode = Knowledge_store.Diagram_mode_auto;
+           kind = Knowledge_state.Diagram_world_graph;
+           mode = Knowledge_state.Diagram_mode_auto;
            result =
              Ok
-               (Knowledge_store.Diagram_text
+               (Knowledge_state.Diagram_text
                   { lines = [ "wide-world-tree" ]; note = None });
          })
   in
@@ -2075,8 +2075,8 @@ let test_multi_diagram_cycle_and_world_graph () =
   (* 5. [t] skips empty metrics views when only facts or only activity exist (P2-2) *)
   let m_facts_only =
     let knowledge =
-      { m0.knowledge with keeper_memory_subview = Knowledge_store.Kmem_facts_tree }
-      |> Knowledge_store.set_keeper_memory_activity ~keeper:"alpha" Observed.absent
+      { m0.knowledge with keeper_memory_subview = Knowledge_state.Kmem_facts_tree }
+      |> Knowledge_memory_store.set_keeper_memory_activity ~keeper:"alpha" Observed.absent
     in
     { m0 with knowledge }
   in
@@ -2085,7 +2085,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let m_fo_mcat =
     expect_step "facts-only t #1 -> Chart_categories" m_fo_cat
-      Knowledge_store.Diagram_merge_metrics
+      Knowledge_state.Diagram_merge_metrics
       (function
         | Memory_lineage.Merge_metrics_chart { kind = Chart_categories; _ } ->
             true
@@ -2097,7 +2097,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let _m_fo_wrap =
     expect_step "facts-only t #2 -> wraps directly to Category_graph (skips velocity)"
-      m_fo_mcat Knowledge_store.Diagram_category_graph
+      m_fo_mcat Knowledge_state.Diagram_category_graph
       (function
         | Memory_lineage.Category_graph _ -> true
         | Memory_lineage.(
@@ -2109,7 +2109,7 @@ let test_multi_diagram_cycle_and_world_graph () =
     {
       m0 with
       knowledge =
-        Knowledge_store.set_keeper_memory_facts ~keeper:"alpha" Observed.absent
+        Knowledge_memory_store.set_keeper_memory_facts ~keeper:"alpha" Observed.absent
           m0.knowledge;
     }
   in
@@ -2118,7 +2118,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let m_ao_tree =
     expect_step "activity-only t #1 -> Formation Tree" m_ao_card
-      Knowledge_store.Diagram_formation_tree
+      Knowledge_state.Diagram_formation_tree
       (function
         | Memory_lineage.Single_lineage _ -> true
         | Memory_lineage.(
@@ -2128,7 +2128,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let m_ao_merge =
     expect_step "activity-only t #2 -> Merge Pipeline" m_ao_tree
-      Knowledge_store.Diagram_merge_pipeline
+      Knowledge_state.Diagram_merge_pipeline
       (function
         | Memory_lineage.Merge_pipeline _ -> true
         | Memory_lineage.(
@@ -2138,7 +2138,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let m_ao_vel =
     expect_step "activity-only t #3 -> Chart_merge_velocity (skips categories)"
-      m_ao_merge Knowledge_store.Diagram_merge_metrics
+      m_ao_merge Knowledge_state.Diagram_merge_metrics
       (function
         | Memory_lineage.Merge_metrics_chart { kind = Chart_merge_velocity; _ }
           ->
@@ -2151,7 +2151,7 @@ let test_multi_diagram_cycle_and_world_graph () =
   in
   let _m_ao_wrap =
     expect_step "activity-only t #4 -> wraps to Pele Card" m_ao_vel
-      Knowledge_store.Diagram_pele_card
+      Knowledge_state.Diagram_pele_card
       (function
         | Memory_lineage.Single_lineage _ -> true
         | Memory_lineage.(
@@ -2162,11 +2162,11 @@ let test_multi_diagram_cycle_and_world_graph () =
   ()
 
 let test_pure_multi_node_adapters () =
-  let facts : Wire_knowledge.keeper_memory_facts =
+  let facts : Wire_keeper_memory.keeper_memory_facts =
     {
       keeper = "alpha";
       ordinary =
-        Wire_knowledge.Memory_store_present
+        Wire_keeper_memory.Memory_store_present
           {
             revision = 7;
             snapshot_sha256 = "sha7";
@@ -2174,29 +2174,29 @@ let test_pure_multi_node_adapters () =
             facts =
               [
                 {
-                  Wire_knowledge.memory_id = "f-obs";
+                  Wire_keeper_memory.memory_id = "f-obs";
                   claim = "Observed constraint";
-                  category = Wire_knowledge.Cat_constraint;
-                  origin = Wire_knowledge.Origin_authored;
-                  basis = Wire_knowledge.Basis_observed;
+                  category = Wire_keeper_memory.Cat_constraint;
+                  origin = Wire_keeper_memory.Origin_authored;
+                  basis = Wire_keeper_memory.Basis_observed;
                   first_seen_unix = 1_700_000_100.0;
                   last_seen_unix = 1_700_000_200.0;
                   merged_from = [ "f-raw-a" ];
                   events =
                     {
-                      retrieval = Wire_knowledge.Never_retrieved;
+                      retrieval = Wire_keeper_memory.Never_retrieved;
                       search_turns = [];
                       retracted_count = 0;
                       revised_from = [];
                     };
                 };
                 {
-                  Wire_knowledge.memory_id = "f-drv";
+                  Wire_keeper_memory.memory_id = "f-drv";
                   claim = "Derived lesson";
-                  category = Wire_knowledge.Cat_lesson;
-                  origin = Wire_knowledge.Origin_authored;
+                  category = Wire_keeper_memory.Cat_lesson;
+                  origin = Wire_keeper_memory.Origin_authored;
                   basis =
-                    Wire_knowledge.Basis_derived
+                    Wire_keeper_memory.Basis_derived
                       [ { rule_id = "r-1"; premise_ids = [ "f-obs" ] } ];
                   first_seen_unix = 1_700_000_200.0;
                   last_seen_unix = 1_700_000_300.0;
@@ -2204,7 +2204,7 @@ let test_pure_multi_node_adapters () =
                   events =
                     {
                       retrieval =
-                        Wire_knowledge.Retrieved
+                        Wire_keeper_memory.Retrieved
                           {
                             count = 3;
                             distinct_days = 2;
@@ -2216,17 +2216,17 @@ let test_pure_multi_node_adapters () =
                     };
                 };
                 {
-                  Wire_knowledge.memory_id = "f-c2";
+                  Wire_keeper_memory.memory_id = "f-c2";
                   claim = "Second constraint";
-                  category = Wire_knowledge.Cat_constraint;
-                  origin = Wire_knowledge.Origin_injected;
-                  basis = Wire_knowledge.Basis_observed;
+                  category = Wire_keeper_memory.Cat_constraint;
+                  origin = Wire_keeper_memory.Origin_injected;
+                  basis = Wire_keeper_memory.Basis_observed;
                   first_seen_unix = 1_700_000_150.0;
                   last_seen_unix = 1_700_000_250.0;
                   merged_from = [];
                   events =
                     {
-                      retrieval = Wire_knowledge.Never_retrieved;
+                      retrieval = Wire_keeper_memory.Never_retrieved;
                       search_turns = [];
                       retracted_count = 0;
                       revised_from = [];
@@ -2238,18 +2238,18 @@ let test_pure_multi_node_adapters () =
                 {
                   memory_id = "f-inv";
                   claim = "Invalidated derived";
-                  basis = Wire_knowledge.Basis_observed;
+                  basis = Wire_keeper_memory.Basis_observed;
                   missing_premise_ids = [ "f-missing" ];
                 };
               ];
           };
-      source_bound = Wire_knowledge.Memory_store_absent;
+      source_bound = Wire_keeper_memory.Memory_store_absent;
       events_unreadable_lines = 0;
       search_history = None;
       events_read_error = None;
     }
   in
-  let internals : Wire_knowledge.memory_os_internals =
+  let internals : Wire_keeper_memory_journal.memory_os_internals =
     {
       keeper = "alpha";
       compaction =
@@ -2330,7 +2330,7 @@ let test_pure_multi_node_adapters () =
   | [] | [ _ ] | _ :: _ :: _ :: _ -> fail "expected exactly 2 category buckets");
 
   (* Merge activity counts and velocity ticks spanning multi-week history *)
-  let act : Wire_knowledge.keeper_memory_activity =
+  let act : Wire_keeper_memory.keeper_memory_activity =
     {
       keeper = "alpha";
       limit = 50;
@@ -2339,15 +2339,15 @@ let test_pure_multi_node_adapters () =
       events =
         [
           mk_ev ~id:"e1" ~rev:10 ~ts:1_700_000_100.0
-            ~kind:Wire_knowledge.Activity_created ();
+            ~kind:Wire_keeper_memory.Activity_created ();
           mk_ev ~id:"e2" ~rev:11 ~ts:1_700_600_200.0
-            ~kind:Wire_knowledge.Activity_absorbed ();
+            ~kind:Wire_keeper_memory.Activity_absorbed ();
           mk_ev ~id:"e3" ~rev:11 ~ts:1_700_600_210.0
-            ~kind:Wire_knowledge.Activity_revised ();
+            ~kind:Wire_keeper_memory.Activity_revised ();
           mk_ev ~id:"e4" ~rev:12 ~ts:1_701_800_300.0
-            ~kind:Wire_knowledge.Activity_retracted ();
+            ~kind:Wire_keeper_memory.Activity_retracted ();
           mk_ev ~id:"e-bad-ts" ~rev:99 ~ts:0.0
-            ~kind:Wire_knowledge.Activity_removed ();
+            ~kind:Wire_keeper_memory.Activity_removed ();
         ];
       notes = [];
     }
@@ -2412,9 +2412,9 @@ let test_pure_multi_node_adapters () =
     [ (36, 6); (80, 7) ];
 
   (* World graph preserves legacy & unknown stages without coercing to World_working *)
-  let wm : Wire_knowledge.world_memory =
+  let wm : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = None;
       claims_count = 2;
       facts_count = 2;
@@ -2444,11 +2444,11 @@ let test_pure_multi_node_adapters () =
       active_conflicts = [];
       briefing =
         {
-          status = Wire_knowledge.Briefing_missing;
+          status = Wire_world_memory.Briefing_missing;
           text = None;
           source_ids_count = 0;
         };
-      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
   let wg = Option.get (Memory_diagram.world_graph_of_world_memory wm) in
@@ -2485,7 +2485,7 @@ let test_dot_without_selected_event_opens_nothing () =
     {
       m_dive with
       knowledge =
-        Knowledge_store.set_keeper_memory_activity ~keeper:"alpha" no_events
+        Knowledge_memory_store.set_keeper_memory_activity ~keeper:"alpha" no_events
           m_dive.knowledge;
     }
   in
@@ -2497,18 +2497,18 @@ let test_dot_without_selected_event_opens_nothing () =
           knowledge = { m_dive.knowledge with keeper_memory_subview = subview };
         })
     [
-      ("Kmem_health", Knowledge_store.Kmem_health);
-      ("Kmem_journal", Knowledge_store.Kmem_journal);
+      ("Kmem_health", Knowledge_state.Kmem_health);
+      ("Kmem_journal", Knowledge_state.Kmem_journal);
     ];
   (* Diff/Flow in evolution mode has no event row to stand on. *)
   press_dot "View_evolution"
     {
       m_dive with
       knowledge =
-        Knowledge_store.set_memory_view_mode Knowledge_store.View_evolution
+        Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_evolution
           {
             m_dive.knowledge with
-            keeper_memory_subview = Knowledge_store.Kmem_diff_flow;
+            keeper_memory_subview = Knowledge_state.Kmem_diff_flow;
           };
     };
   (* 3 Knowledge > Memory: Health & Ledger and Context. *)
@@ -2517,11 +2517,11 @@ let test_dot_without_selected_event_opens_nothing () =
       ~wall_unix:1_700_000_500.0 ()
   in
   let knowledge =
-    Knowledge_store.empty
+    Knowledge_state.empty
     |> Knowledge_store.set_tab Nav.Knowledge_memory
-    |> Knowledge_store.set_memory_diff_keeper (Some "alpha")
-    |> Knowledge_store.set_keeper_memory_activity ~keeper:"alpha" no_events
-    |> Knowledge_store.set_keeper_memory_facts ~keeper:"alpha"
+    |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
+    |> Knowledge_memory_store.set_keeper_memory_activity ~keeper:"alpha" no_events
+    |> Knowledge_memory_store.set_keeper_memory_facts ~keeper:"alpha"
          (obs (sample_facts ~keeper:"alpha"))
   in
   let m_knowledge, _ =
@@ -2535,8 +2535,8 @@ let test_dot_without_selected_event_opens_nothing () =
           knowledge = { m_knowledge.knowledge with memory_subview = subview };
         })
     [
-      ("Mem_health_ledger", Knowledge_store.Mem_health_ledger);
-      ("Mem_context", Knowledge_store.Mem_context);
+      ("Mem_health_ledger", Knowledge_state.Mem_health_ledger);
+      ("Mem_context", Knowledge_state.Mem_context);
     ];
   (* With a selected journal event the same subview opens that event. *)
   let m_health = model_in_keeper_memory_dive ~keeper:"alpha" in
@@ -2546,7 +2546,7 @@ let test_dot_without_selected_event_opens_nothing () =
       knowledge =
         {
           m_health.knowledge with
-          keeper_memory_subview = Knowledge_store.Kmem_health;
+          keeper_memory_subview = Knowledge_state.Kmem_health;
         };
     }
   in
@@ -2555,7 +2555,7 @@ let test_dot_without_selected_event_opens_nothing () =
   in
   check bool "Kmem_health with a selected event opens that event" true
     (match m_opened.knowledge.memory_diagram with
-     | Some { source = Knowledge_store.Diagram_source_event "ev-1"; _ } -> true
+     | Some { source = Knowledge_state.Diagram_source_event "ev-1"; _ } -> true
      | Some _ | None -> false)
 
 (* The picture of a diagram is drawn over the tab's body, whatever the cells
@@ -2595,7 +2595,7 @@ let test_progress_belongs_to_the_open_render () =
   in
   let remains_in model expected =
     match (Option.get model.Model.knowledge.memory_diagram).render with
-    | Knowledge_store.Diagram_rendering { phase; started_at } ->
+    | Knowledge_state.Diagram_rendering { phase; started_at } ->
         phase = expected && Clock.Mono.equal opened_at started_at
     | Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _) -> false
   in
@@ -2615,19 +2615,19 @@ let test_progress_belongs_to_the_open_render () =
       (Msg.Memory_diagram_rendered
          { epoch; request_id; keeper = diagram.keeper; event_identity = diagram.event_identity;
            kind = diagram.kind; mode = diagram.mode;
-           result = Ok (Knowledge_store.Diagram_text { lines = []; note = None }) })
+           result = Ok (Knowledge_state.Diagram_text { lines = []; note = None }) })
   in
   let model = progress model ~epoch ~request_id Rasterizing in
   check bool "a late phase cannot reopen a completed render" true
     (Option.is_some
-       (Knowledge_store.memory_diagram_rendered (Option.get model.knowledge.memory_diagram)))
+       (Knowledge_memory_store.memory_diagram_rendered (Option.get model.knowledge.memory_diagram)))
 
 let () =
   run "masc_tui_v2_memory_diagram_wiring"
     [
       ( "memory_diagram_wiring",
         [
-          test_case "Wire_knowledge -> Memory_lineage adapter & fallbacks" `Quick
+          test_case "Wire_keeper_memory -> Memory_lineage adapter & fallbacks" `Quick
             test_wire_to_lineage_adapter;
           test_case "PNG IHDR parser validation" `Quick test_png_ihdr_parser;
           test_case

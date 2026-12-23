@@ -2,7 +2,7 @@
  * What the Keeper chat stream says beside the reply text: which model's
  * attempt is streaming, a provider retry in progress, a broken stream, a
  * continuation checkpoint, an interrupt that did not land. The TUI shows the
- * same facts (lib/masc_tui/store/fleet_store.ml, keeper_dive.ml).
+ * same facts (lib/masc_tui/store/fleet_store.ml, keeper_live_turn_rows.ml).
  */
 
 import type { KeeperProviderRetry } from '../../lib/keeper-chat-stream-contract'

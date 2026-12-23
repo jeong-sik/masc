@@ -475,7 +475,7 @@ let test_streams_and_d4_elevations () =
   let schedule =
     Cmd.Post_schedule_create
       { keeper_name = "alpha"; message = "Scheduled wake"; first_due_in_sec = 60;
-        repeat = Wire_work.Repeat_once }
+        repeat = Wire_schedules.Repeat_once }
   in
   check_verdict "account Worker can create a Schedule on unified server" Rbac.Allowed
     (Rbac_policy.decide_post Rbac.worker_session schedule);
@@ -618,14 +618,14 @@ let test_streams_and_d4_elevations () =
       Cmd.Get_artifacts { generation = 1 };
       Cmd.Get_artifact_detail { id = "art-1"; revision = None };
       Cmd.Get_memory_diff
-        { keeper = Some "alpha"; window = Knowledge_store.Window_24h };
+        { keeper = Some "alpha"; window = Knowledge_state.Window_24h };
     ];
 
   (* World memory diff remains Workspace_read (Service allowed) *)
   check_verdict "world memory diff allowed for service_worker" Rbac.Allowed
     (Rbac_policy.decide_get Rbac.service_worker
        (Cmd.Get_memory_diff
-          { keeper = None; window = Knowledge_store.Window_24h }));
+          { keeper = None; window = Knowledge_state.Window_24h }));
 
   (* Infra tab granularity: Worker can enter Infra -> Code/Repos, locked on Sandboxes/Logs *)
   check_verdict "worker can enter Infra workspace" Rbac.Allowed

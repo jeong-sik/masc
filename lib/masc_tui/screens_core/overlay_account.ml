@@ -241,7 +241,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
       (match Rbac.auth_error_detail_of_session session with
       | Some detail when line_ok () ->
           let clean =
-            Chat_transcript.scrub_secrets_in_text detail
+            Chat_secrets.scrub_secrets_in_text detail
             |> Text_util.sanitize_single_line
           in
           ignore
@@ -303,7 +303,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
           (match model.account.own_provider_forbidden with
           | Some detail when line_ok () ->
               let clean =
-                Chat_transcript.scrub_secrets_in_text detail
+                Chat_secrets.scrub_secrets_in_text detail
                 |> Text_util.sanitize_single_line
               in
               ignore
@@ -326,7 +326,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 next_line ()
             | Observed.Failed { reason; _ } ->
                 let clean =
-                  Chat_transcript.scrub_secrets_in_text reason
+                  Chat_secrets.scrub_secrets_in_text reason
                   |> Text_util.sanitize_single_line
                 in
                 ignore
@@ -396,7 +396,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
           | Some (acc_id, resp) when line_ok () ->
               let module Check = Wire_account.Verification in
               let clean text =
-                Chat_transcript.scrub_secrets_in_text text |> Text_util.sanitize_single_line in
+                Chat_secrets.scrub_secrets_in_text text |> Text_util.sanitize_single_line in
               let st, detail =
                 match resp.outcome with
                 | Check.Recorded record ->
@@ -446,7 +446,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 next_line ()
             | Observed.Failed { reason; _ } ->
                 let clean =
-                  Chat_transcript.scrub_secrets_in_text reason
+                  Chat_secrets.scrub_secrets_in_text reason
                   |> Text_util.sanitize_single_line
                 in
                 ignore

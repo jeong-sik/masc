@@ -916,23 +916,22 @@ let agent_error_of_carried_terminal_effect_failure = function
 (* Reverse direction: agent-core envelope -> typed variant.                  *)
 (* ------------------------------------------------------------------ *)
 
-let exact_fields expected fields =
-  let sort = List.sort String.compare in
-  sort expected = sort (List.map fst fields)
+let exact_members =
+  Json_decode_fields.object_members ~context:"masc internal error"
 ;;
 
 let rec parse_fenced_cause_json (json : Yojson.Safe.t) : fenced_cause option =
   match json with
   | `Assoc fields -> (
       match List.assoc_opt "kind" fields with
-      | Some (`String "fenced_masc") when exact_fields [ "kind"; "error" ] fields ->
+      | Some (`String "fenced_masc") when Result.is_ok (exact_members ~required:[ "kind"; "error" ] fields) ->
         Option.bind
           (List.assoc_opt "error" fields)
           (fun error ->
              Option.map
                (fun error -> Fenced_masc error)
                (parse_masc_internal_error_json error))
-      | Some (`String "fenced_core") when exact_fields [ "kind"; "core" ] fields ->
+      | Some (`String "fenced_core") when Result.is_ok (exact_members ~required:[ "kind"; "core" ] fields) ->
         Option.bind
           (List.assoc_opt "core" fields)
           (fun core ->
@@ -1033,9 +1032,9 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
              | None -> None)
           | _ -> None)
       | Some (`String "terminal_effect_failed")
-        when exact_fields
-               [ "kind"; "failure_class"; "effect_disposition"; "detail" ]
-               fields -> (
+        when Result.is_ok (exact_members
+               ~required:[ "kind"; "failure_class"; "effect_disposition"; "detail" ]
+               fields) -> (
           match
             string_opt_of_assoc "failure_class" json,
             string_opt_of_assoc "effect_disposition" json,
@@ -1057,9 +1056,9 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
           | _ -> None)
       | Some (`String kind)
         when String.equal kind provider_attempt_effect_fenced_kind
-             && exact_fields
-                  [ "kind"; "runtime_id"; "effect_disposition"; "cause" ]
-                  fields ->
+             && Result.is_ok (exact_members
+                  ~required:[ "kind"; "runtime_id"; "effect_disposition"; "cause" ]
+                  fields) ->
         (match
            string_opt_of_assoc "runtime_id" json,
            string_opt_of_assoc "effect_disposition" json,
@@ -1074,14 +1073,14 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
          | _ -> None)
       | Some (`String kind)
         when String.equal kind tool_correction_lost_kind
-             && exact_fields
-                  [ "kind"
+             && Result.is_ok (exact_members
+                  ~required:[ "kind"
                   ; "runtime_id"
                   ; "effect_disposition"
                   ; "reject_count"
                   ; "cause"
                   ]
-                  fields ->
+                  fields) ->
         (match
            string_opt_of_assoc "runtime_id" json,
            string_opt_of_assoc "effect_disposition" json,
@@ -1098,7 +1097,7 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
          | _ -> None)
       | Some (`String kind)
         when String.equal kind host_stopped_turn_kind
-             && exact_fields [ "kind"; "runtime_id"; "stop" ] fields ->
+             && Result.is_ok (exact_members ~required:[ "kind"; "runtime_id"; "stop" ] fields) ->
         (match
            string_opt_of_assoc "runtime_id" json, string_opt_of_assoc "stop" json
          with
@@ -1109,9 +1108,9 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
          | _ -> None)
       | Some (`String kind)
         when String.equal kind runtime_connection_closed_kind
-             && exact_fields
-                  [ "kind"; "runtime_id"; "detail"; "turn_accepted" ]
-                  fields ->
+             && Result.is_ok (exact_members
+                  ~required:[ "kind"; "runtime_id"; "detail"; "turn_accepted" ]
+                  fields) ->
         (match
            string_opt_of_assoc "runtime_id" json,
            string_opt_of_assoc "detail" json,
@@ -1125,9 +1124,9 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
           | Some detail -> Some (Receipt_persistence_failed { detail })
           | _ -> None)
       | Some (`String "gate_replay_repair_required")
-        when exact_fields
-               [ "kind"; "approval_id"; "operation"; "stage"; "detail" ]
-               fields -> (
+        when Result.is_ok (exact_members
+               ~required:[ "kind"; "approval_id"; "operation"; "stage"; "detail" ]
+               fields) -> (
           match
             string_opt_of_assoc "approval_id" json,
             string_opt_of_assoc "operation" json,
@@ -1143,7 +1142,7 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
           | _ -> None)
       | Some (`String kind)
         when String.equal kind provider_paths_waiting_kind
-             && exact_fields [ "kind"; "runtime_id"; "release_at" ] fields ->
+             && Result.is_ok (exact_members ~required:[ "kind"; "runtime_id"; "release_at" ] fields) ->
         (match
            string_opt_of_assoc "runtime_id" json,
            List.assoc_opt "release_at" fields

@@ -476,13 +476,13 @@ let step_raw ~now (m : Model.t) = function
   | Msg.Key_event ev ->
       let m = Model.clear_mouse_selection m in
       (match studio_key m ev with
-       | None -> Update_input.apply_key_event ~now m ev
+       | None -> Update_key.apply_key_event ~now m ev
        | Some key ->
            let studio, effects = Tui_studio.step_key m.studio key in
            (apply_studio_effects ~now { m with studio } effects, []))
   | Msg.Paste_text text ->
-      Update_input.apply_paste ~now (Model.clear_mouse_selection m) text
-  | Msg.Mouse_event ev -> Update_input.apply_mouse ~now m ev
+      Update_paste.apply_paste ~now (Model.clear_mouse_selection m) text
+  | Msg.Mouse_event ev -> Update_mouse.apply_mouse ~now m ev
   | Msg.Terminal_focus focused ->
       if Bool.equal m.terminal_focused focused then (m, [])
       else ({ m with terminal_focused = focused }, [])
@@ -499,7 +499,7 @@ let step_raw ~now (m : Model.t) = function
       let freshness, fleet =
         if wall_advanced then
           ( { m.freshness with last_wall_unix = wall_unix }
-          , Fleet_store.set_wall_unix wall_unix m.fleet )
+          , Fleet_roster.set_wall_unix wall_unix m.fleet )
         else (m.freshness, m.fleet)
       in
       let drafts = Drafts.voice_tick_elapsed ~now m.drafts in
@@ -603,7 +603,7 @@ let step_raw ~now (m : Model.t) = function
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else
         let knowledge =
-          Knowledge_store.apply_memory_diagram_progress ~request_id phase
+          Knowledge_memory_store.apply_memory_diagram_progress ~request_id phase
             m.knowledge
         in
         ({ m with knowledge }, [])
@@ -612,7 +612,7 @@ let step_raw ~now (m : Model.t) = function
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else
         let knowledge =
-          Knowledge_store.apply_memory_diagram_result
+          Knowledge_memory_store.apply_memory_diagram_result
             ~request_id ~keeper ~event_identity ~kind ~mode result m.knowledge
         in
         ({ m with knowledge }, [])
@@ -903,8 +903,8 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
     let knowledge =
       let k0 =
         match after.knowledge.memory_diagram with
-        | Some { render = Knowledge_store.Diagram_rendering _; _ } ->
-            Knowledge_store.close_memory_diagram after.knowledge
+        | Some { render = Knowledge_state.Diagram_rendering _; _ } ->
+            Knowledge_memory_store.close_memory_diagram after.knowledge
         | Some
             { render =
                 Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _);
@@ -912,8 +912,8 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         | None -> after.knowledge
       in
       k0
-      |> Knowledge_store.clear_pending_wiki_edit
-      |> Knowledge_store.clear_pending_artifact_revision
+      |> Knowledge_documents_store.clear_pending_wiki_edit
+      |> Knowledge_documents_store.clear_pending_artifact_revision
     in
     let infra = Infra_store.forget_log_cursor after.infra in
     let code = infra.code in
@@ -939,10 +939,10 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
           Infra_store.detach_keeper_sandbox_reads infra
           |> Infra_store.drop_file_peek_content;
         fleet =
-          Fleet_store.detach_chat_streams
-            { after.fleet with worked = Fleet_store.String_map.empty }
-          |> Fleet_store.clear_turn_preview_updates
-          |> Fleet_store.clear_roster_read_order;
+          Fleet_chat_stream.detach_chat_streams
+            { after.fleet with worked = Fleet_state.String_map.empty }
+          |> Fleet_turns.clear_turn_preview_updates
+          |> Fleet_roster.clear_roster_read_order;
         drafts = Drafts.detach_streams ~now after.drafts;
         attention = Attention.clear_all_in_flight after.attention;
         work = clear_work_reads after.work |> Work_store.detach_harness;
@@ -1175,13 +1175,13 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
   match flat_cmds with
   | [] -> m
   | _ :: _ ->
-      let reserve (k : Knowledge_store.t) cmd =
+      let reserve (k : Knowledge_state.t) cmd =
         (match cmd with
         | Cmd.Http_get { epoch; req = Cmd.Get_wiki_page { page } as req }
           when Epoch.equal epoch m.epoch ->
-            Knowledge_store.set_wiki_page ~slug:page
+            Knowledge_documents_store.set_wiki_page ~slug:page
               (Observed.reserve (Cmd.read_of_get ~epoch ~now req)
-                 (Knowledge_store.wiki_page_for ~slug:page k))
+                 (Knowledge_documents_store.wiki_page_for ~slug:page k))
               k
         | _ -> k)
         [@warning "-4"]
@@ -1220,7 +1220,7 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
              { m with runtime }
          | Cmd.Get_chat_history { keeper; cursor = None; _ } ->
              let history =
-               match Fleet_store.String_map.find_opt keeper m.fleet.chat_histories with
+               match Fleet_state.String_map.find_opt keeper m.fleet.chat_histories with
                | Some history -> history
                | None -> Observed.unreported
              in
@@ -1229,7 +1229,7 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
                    fleet =
                      { m.fleet with
                        chat_histories =
-                         Fleet_store.String_map.add keeper history
+                         Fleet_state.String_map.add keeper history
                            m.fleet.chat_histories } })
          | Cmd.Get_tools_catalog { keeper } ->
              let tools_dashboard = Tool_dashboard.reserve ~keeper ~read m.runtime.tools_dashboard in
@@ -1261,7 +1261,7 @@ let admit_keeper_turn_reads ~now (m : Model.t) cmds =
   let admit (fleet, admitted, deferred) cmd =
     (match cmd with
      | Cmd.Http_get { epoch; req = Cmd.Get_keeper_turns } when Epoch.equal epoch m.epoch ->
-         (match fleet.Fleet_store.turns with
+         (match fleet.Fleet_state.turns with
           | Observed.Value { reading = Observed.Reading current; _ }
           | Observed.Loading current when Epoch.equal current.epoch epoch ->
               ({ fleet with turns_refresh_queued = true }, admitted, true)

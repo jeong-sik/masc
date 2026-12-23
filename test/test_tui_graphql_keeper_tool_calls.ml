@@ -2,12 +2,12 @@
     contract test.
 
     Decodes answers shaped as the server's schema gives them through
-    [Masc_tui_protocol.Wire_keeper_context], and checks that the enum names the
+    [Masc_tui_protocol.Wire_keeper_tool_calls], and checks that the enum names the
     two ATD files read are the names [schema.graphql] declares. A call's result
     is one enum; the TUI never reads a disposition string. *)
 
 module Graphql_api = Masc.Graphql_api
-module Wire = Masc_tui_protocol.Wire_keeper_context
+module Wire_keeper_tool_calls = Masc_tui_protocol.Wire_keeper_tool_calls
 module Calls_t = Masc_tui_protocol.Keeper_tool_calls_graphql_t
 module Calls_j = Masc_tui_protocol.Keeper_tool_calls_graphql_j
 module Lookup_t = Masc_tui_protocol.Keeper_tool_call_lookup_graphql_t
@@ -76,12 +76,12 @@ let refused = function
   | Error e -> e
 ;;
 
-let outcome_name = Wire.tool_call_outcome_label
+let outcome_name = Wire_keeper_tool_calls.tool_call_outcome_label
 
 let test_a_page_decodes_typed_and_newest_first () =
   let page =
     ok
-      (Wire.decode_keeper_tool_calls
+      (Wire_keeper_tool_calls.decode_keeper_tool_calls
          (page_answer
             [ call ~ts:1.0 ~tool:"older" ()
             ; call ~ts:2.0 ~tool:"newer" ~execution_id:(`String "e2")
@@ -100,14 +100,14 @@ let test_a_page_decodes_typed_and_newest_first () =
   Alcotest.(check (option string)) "health" (Some "healthy") page.health;
   Alcotest.(check (option string)) "stale reason" None page.stale_reason;
   Alcotest.(check (list string)) "newest first" [ "newer"; "older" ]
-    (List.map (fun (e : Wire.tool_call_entry) -> e.tool) page.entries);
+    (List.map (fun (e : Wire_keeper_tool_calls.tool_call_entry) -> e.tool) page.entries);
   match page.entries with
   | [ newer; older ] ->
     Alcotest.(check string) "outcome" "failed" (outcome_name newer.outcome);
     Alcotest.(check (option string)) "failure class" (Some "policy_rejection")
-      (Option.map Wire.tool_failure_class_label newer.failure_class);
+      (Option.map Wire_keeper_tool_calls.tool_failure_class_label newer.failure_class);
     Alcotest.(check (option string)) "execution mode" (Some "serial")
-      (Option.map Wire.tool_execution_mode_label newer.execution_mode);
+      (Option.map Wire_keeper_tool_calls.tool_execution_mode_label newer.execution_mode);
     Alcotest.(check (option string)) "execution id" (Some "e2") newer.execution_id;
     Alcotest.(check string) "input parsed back to JSON" {|{"a":1}|}
       (Yojson.Safe.to_string newer.input);
@@ -125,7 +125,7 @@ let test_every_outcome_reads_its_own_variant () =
     (fun (wire, label) ->
       let page =
         ok
-          (Wire.decode_keeper_tool_calls
+          (Wire_keeper_tool_calls.decode_keeper_tool_calls
              (page_answer [ call ~ts:1.0 ~tool:"t" ~outcome:wire () ]))
       in
       match page.entries with
@@ -142,7 +142,7 @@ let test_every_outcome_reads_its_own_variant () =
 let test_a_lookup_carries_no_health () =
   let page =
     ok
-      (Wire.decode_keeper_tool_call_lookup ~keeper:"alpha"
+      (Wire_keeper_tool_calls.decode_keeper_tool_call_lookup ~keeper:"alpha"
          (lookup_answer [ call ~ts:1.0 ~tool:"t" ~execution_id:(`String "e1") () ]))
   in
   Alcotest.(check string) "keeper is the one asked" "alpha" page.keeper;
@@ -152,7 +152,7 @@ let test_a_lookup_carries_no_health () =
 ;;
 
 let test_an_answer_it_cannot_read_is_refused () =
-  let decode_one c = Wire.decode_keeper_tool_calls (page_answer [ c ]) in
+  let decode_one c = Wire_keeper_tool_calls.decode_keeper_tool_calls (page_answer [ c ]) in
   Alcotest.(check bool) "inputJson that is not JSON names the key" true
     (contains ~sub:"inputJson" (refused (decode_one (call ~ts:1.0 ~tool:"t" ~input_json:"{" ()))));
   Alcotest.(check bool) "an outcome the schema does not have" true
@@ -171,24 +171,24 @@ let test_an_answer_it_cannot_read_is_refused () =
   Alcotest.(check bool) "a GraphQL error is carried" true
     (contains ~sub:"denied"
        (refused
-          (Wire.decode_keeper_tool_calls
+          (Wire_keeper_tool_calls.decode_keeper_tool_calls
              (`Assoc [ "errors", `List [ `Assoc [ "message", `String "denied" ] ] ]))))
 ;;
 
 let test_the_lookup_ids_and_the_path_follow_one_rule () =
   Alcotest.(check (option (list string))) "trimmed, non-blank, distinct"
     (Some [ "a"; "b" ])
-    (Wire.tool_call_lookup_ids (Some [ "a"; " a "; ""; "b" ]));
+    (Wire_keeper_tool_calls.tool_call_lookup_ids (Some [ "a"; " a "; ""; "b" ]));
   Alcotest.(check (option (list string))) "an empty list reads the recent calls" None
-    (Wire.tool_call_lookup_ids (Some []));
+    (Wire_keeper_tool_calls.tool_call_lookup_ids (Some []));
   Alcotest.(check (option (list string))) "only blanks read the recent calls" None
-    (Wire.tool_call_lookup_ids (Some [ " "; "" ]));
+    (Wire_keeper_tool_calls.tool_call_lookup_ids (Some [ " "; "" ]));
   let lookup_path =
-    Wire.keeper_tool_calls_path ~keeper:"alpha" ~execution_ids:[ "a"; "b" ] ()
+    Wire_keeper_tool_calls.keeper_tool_calls_path ~keeper:"alpha" ~execution_ids:[ "a"; "b" ] ()
   in
   Alcotest.(check bool) "ids read the lookup field" true
     (contains ~sub:"keeperToolCallsByExecutionIds" lookup_path);
-  let recent_path = Wire.keeper_tool_calls_path ~keeper:"alpha" ~limit:9999 () in
+  let recent_path = Wire_keeper_tool_calls.keeper_tool_calls_path ~keeper:"alpha" ~limit:9999 () in
   Alcotest.(check bool) "no ids read the page field" false
     (contains ~sub:"keeperToolCallsByExecutionIds" recent_path);
   Alcotest.(check bool) "the page field is read" true

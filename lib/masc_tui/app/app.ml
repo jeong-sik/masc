@@ -10,7 +10,7 @@ type render_frame =
 let drain_budget_ns = 3_000_000L
 let voice_tick_interval_ns = 100_000_000L
 let progress_animation_interval_ns =
-  Int64.div 1_000_000_000L (Int64.of_int Chat_transcript.animation_frames_per_second)
+  Int64.div 1_000_000_000L (Int64.of_int Chat_live_phase.animation_frames_per_second)
 let progress_elapsed_interval_ns = 1_000_000_000L
 let probe_timeout_s = 0.15
 let probe_grace_s = 2.0
@@ -343,9 +343,9 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
       with
       | Some (keeper_opt, content_rect), Some d
         when Memory_diagram.can_render_png_in_rect ~content_rect d -> (
-          match Knowledge_store.memory_diagram_rendered d with
+          match Knowledge_memory_store.memory_diagram_rendered d with
           | Some
-              (Knowledge_store.Diagram_pele_png
+              (Knowledge_state.Diagram_pele_png
                  { png; pixel_size; _ })
             when String.length png > 0 ->
               let rect, _ = Memory_diagram.diagram_body_rect ~content_rect d in
@@ -356,16 +356,16 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
                 let scope_key =
                   match keeper_opt with
                   | Some k -> k
-                  | None -> Knowledge_store.world_diagram_scope_key
+                  | None -> Knowledge_state.world_diagram_scope_key
                 in
                 let kind_s =
                   match d.kind with
-                  | Knowledge_store.Diagram_pele_card -> "card"
-                  | Knowledge_store.Diagram_formation_tree -> "tree"
-                  | Knowledge_store.Diagram_category_graph -> "category"
-                  | Knowledge_store.Diagram_merge_pipeline -> "merge"
-                  | Knowledge_store.Diagram_merge_metrics -> "metrics"
-                  | Knowledge_store.Diagram_world_graph -> "world"
+                  | Knowledge_state.Diagram_pele_card -> "card"
+                  | Knowledge_state.Diagram_formation_tree -> "tree"
+                  | Knowledge_state.Diagram_category_graph -> "category"
+                  | Knowledge_state.Diagram_merge_pipeline -> "merge"
+                  | Knowledge_state.Diagram_merge_metrics -> "metrics"
+                  | Knowledge_state.Diagram_world_graph -> "world"
                 in
                 let fit_cols, fit_rows =
                   match protocol with
@@ -381,7 +381,7 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
                 in
                 Some ({ key; rect; protocol }, png, pixel_size)
               else None
-          | Some (Knowledge_store.Diagram_pele_png _ | Knowledge_store.Diagram_text _)
+          | Some (Knowledge_state.Diagram_pele_png _ | Knowledge_state.Diagram_text _)
           | None ->
               None)
       | (Some _ | None), (Some _ | None) -> None)
@@ -571,7 +571,7 @@ module Work_task_presentation = struct
     | Some _ | None -> empty
 
   let selected (m : Model.t) =
-    Option.map (fun (task : Masc_tui_protocol.Wire_work.task) -> task.id)
+    Option.map (fun (task : Masc_tui_protocol.Wire_tasks.task) -> task.id)
       (Work_store.selected_task m.work)
 
   let selection_inputs_changed (before : Work_store.t) (after : Work_store.t) =
@@ -629,7 +629,7 @@ let mark_updated_frame ~(before : Model.t) ~(after : Model.t) msg scheduler =
   (match msg with
    | Msg.Http_reply { reply = Msg.Reply_keeper_row { keeper; started_at; result = Ok _; _ }; _ }
      when Nav.equal_workspace after.nav.workspace Nav.Keepers
-          && Fleet_store.applied_keeper_row ~keeper ~started_at ~before:before.fleet after.fleet ->
+          && Fleet_roster.applied_keeper_row ~keeper ~started_at ~before:before.fleet after.fleet ->
        Frame_scheduler.mark_observation scheduler
    | _ -> Frame_scheduler.mark_dirty ~pace:(msg_pace msg) scheduler)
   [@warning "-4"]
@@ -831,7 +831,7 @@ let next_minute_tick ~now_ns ~wall_unix ~last_minute =
   (minute_due, cur_min, next_deadline_ns)
 
 let progress_refresh_interval m =
-  if Chat_transcript.reduce_motion m then progress_elapsed_interval_ns
+  if Chat_live_phase.reduce_motion m then progress_elapsed_interval_ns
   else progress_animation_interval_ns
 
 let visible_harness_or_keeper_progress_interval (m : Model.t) =
@@ -843,7 +843,7 @@ let visible_harness_or_keeper_progress_interval (m : Model.t) =
         modal.submitting || Option.is_some modal.note_prefill_id
     | _ -> false) [@warning "-4"]
   then
-    if Chat_transcript.reduce_motion m then None else Some progress_animation_interval_ns
+    if Chat_live_phase.reduce_motion m then None else Some progress_animation_interval_ns
   else
     let harness_reading =
       Option.is_none m.nav.overlay
@@ -869,11 +869,11 @@ let visible_harness_or_keeper_progress_interval (m : Model.t) =
     (* Only a glyph with an animation frame needs a presentation clock. *)
     let keeper_working =
       (match Option.bind keeper (fun keeper ->
-            Chat_transcript.live_chat_phase_badge ~model:m ~keeper) with
+            Chat_live_phase.live_chat_phase_badge ~model:m ~keeper) with
       | Some (Glyph.Live_working_frame _, _, _) -> true
       | Some _ | None -> false) [@warning "-4"]
     in
-    if Memory_scene_view.has_visible_painting m && not (Chat_transcript.reduce_motion m)
+    if Memory_scene_view.has_visible_painting m && not (Chat_live_phase.reduce_motion m)
     then Some progress_animation_interval_ns
     else if harness_reading || keeper_working then Some (progress_refresh_interval m)
     else None
@@ -881,7 +881,7 @@ let visible_harness_or_keeper_progress_interval (m : Model.t) =
 let visible_progress_interval (m : Model.t) =
   let diagram_is_rendering =
     match Memory_diagram.active_diagram m with
-    | Some { render = Knowledge_store.Diagram_rendering _; _ } -> true
+    | Some { render = Knowledge_state.Diagram_rendering _; _ } -> true
     | Some { render = Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _); _ }
     | None -> false
   in
@@ -1477,7 +1477,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
              Wake_bell.ring bell Wake_bell.Terminate
            in
 
-           let editor_handoff : Cmd_executor.editor_handoff =
+           let editor_handoff : Executor_state.editor_handoff =
              {
                pause_terminal =
                  (fun () ->
@@ -1520,12 +1520,12 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
            in
 
            let bus =
-             Cmd_executor.create_bus
+             Executor_bus.create_bus
                ~on_wake:(fun () -> Wake_bell.ring bell Wake_bell.Ui_bus)
                ()
            in
            let executor =
-             Cmd_executor.create ~sw:work_sw ~io ~worker ~clock ~cli ~bus
+             Executor_state.create ~sw:work_sw ~io ~worker ~clock ~cli ~bus
                ~in_tmux ~term_program ~editor_handoff
                ~music_theme:(fun () -> Theme.of_preset !model.theme_preset,
                  (Presenter.capabilities presenter).color_depth)
@@ -1798,7 +1798,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
               drain_inputs ~now ~deadline_ns:drain_deadline_ns;
               drain_bus ~now ~deadline_ns:drain_deadline_ns;
               if not !should_quit then
-                Cmd_executor.run_pending_editor
+                Terminal_handoff.run_pending_editor
                   ~can_launch_music:(fun selected ->
                     let m = !model in
                     music_handoff_allowed ~now m
@@ -1923,7 +1923,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                         } =
                       Document_graphics.prepare document_graphics ~sw:work_sw ~now:now_after
                         ~base_path:cli.base_path
-                        ~endpoint:(Cmd_executor.current_endpoint executor)
+                        ~endpoint:(Executor_state.current_endpoint executor)
                         ~fetch_retained:(fun endpoint ~path ~max_body_bytes ->
                           Http_client.get_raw_limited ~io ~clock ~max_body_bytes endpoint ~path)
                         ~on_ready:(fun () -> Wake_bell.ring bell Wake_bell.Ui_bus)
@@ -2076,7 +2076,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     Wake_bell.is_rung bell
                     || (not (Ui_bus.is_empty bus))
                     || not (Eio.Stream.is_empty input_queue)
-                    || Cmd_executor.has_pending_editor executor
+                    || Terminal_handoff.has_pending_editor executor
                   then Eio.Fiber.yield ()
                   else
                     let sleep_now_ns = Clock.Mono.to_ns (Clock.Mono.now ()) in

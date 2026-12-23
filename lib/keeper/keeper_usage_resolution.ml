@@ -113,13 +113,6 @@ let sample_to_json sample =
 
 open Result.Syntax
 
-let exact_fields expected fields =
-  let names = List.map fst fields in
-  List.length names = List.length expected
-  && List.for_all (fun name -> List.mem name expected) names
-  && List.length names = List.length (List.sort_uniq String.compare names)
-;;
-
 let int_field name fields =
   match List.assoc_opt name fields with
   | Some (`Int value) -> Ok value
@@ -147,35 +140,37 @@ let float_field name fields =
   | _ -> Error (name ^ " must be finite")
 ;;
 
-let sample_of_json = function
-  | `Assoc fields
-    when exact_fields
-           [ "input_tokens"
-           ; "output_tokens"
-           ; "cache_creation_input_tokens"
-           ; "cache_read_input_tokens"
-           ; "cost_usd"
-           ]
-           fields ->
-    let* input_tokens = int_field "input_tokens" fields in
-    let* output_tokens = int_field "output_tokens" fields in
-    let* cache_creation_input_tokens = count_field "cache_creation_input_tokens" fields in
-    let* cache_read_input_tokens = count_field "cache_read_input_tokens" fields in
-    let* cost_usd =
-      match List.assoc_opt "cost_usd" fields with
-      | Some `Null -> Ok None
-      | Some (`Float value) when Float.is_finite value -> Ok (Some value)
-      | Some (`Int value) -> Ok (Some (Float.of_int value))
-      | _ -> Error "cost_usd must be null or a finite number"
-    in
-    Ok
-      { input_tokens
-      ; output_tokens
-      ; cache_creation_input_tokens
-      ; cache_read_input_tokens
-      ; cost_usd
-      }
-  | _ -> Error "usage sample fields are not exact"
+let sample_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"usage sample"
+      ~required:
+        [ "input_tokens"
+        ; "output_tokens"
+        ; "cache_creation_input_tokens"
+        ; "cache_read_input_tokens"
+        ; "cost_usd"
+        ]
+      json
+  in
+  let* input_tokens = int_field "input_tokens" fields in
+  let* output_tokens = int_field "output_tokens" fields in
+  let* cache_creation_input_tokens = count_field "cache_creation_input_tokens" fields in
+  let* cache_read_input_tokens = count_field "cache_read_input_tokens" fields in
+  let* cost_usd =
+    match List.assoc_opt "cost_usd" fields with
+    | Some `Null -> Ok None
+    | Some (`Float value) when Float.is_finite value -> Ok (Some value)
+    | Some (`Int value) -> Ok (Some (Float.of_int value))
+    | _ -> Error "cost_usd must be null or a finite number"
+  in
+  Ok
+    { input_tokens
+    ; output_tokens
+    ; cache_creation_input_tokens
+    ; cache_read_input_tokens
+    ; cost_usd
+    }
 ;;
 
 let count_is_valid = Option.fold ~none:true ~some:(fun count -> count >= 0)
@@ -208,8 +203,13 @@ let basis_of_json = function
   | `Assoc [ "kind", `String "per_request" ] -> Ok Per_request
   | `Assoc [ "kind", `String "turn_total" ] -> Ok Turn_total
   | `Assoc [ "kind", `String "unavailable" ] -> Ok Unavailable
-  | `Assoc fields
-    when exact_fields [ "kind"; "runtime_id"; "conversation_id"; "position" ] fields ->
+  | json ->
+    let* fields =
+      Json_decode_fields.object_fields
+        ~context:"usage basis"
+        ~required:[ "kind"; "runtime_id"; "conversation_id"; "position" ]
+        json
+    in
     let* kind = string_field "kind" fields in
     if not (String.equal kind "conversation_counter")
     then Error (Printf.sprintf "unknown usage basis %S" kind)
@@ -219,7 +219,6 @@ let basis_of_json = function
       let* position_raw = string_field "position" fields in
       let* position = position_of_string position_raw in
       Ok (Conversation_counter { runtime_id; conversation_id; position })
-  | _ -> Error "usage basis fields are not exact"
 ;;
 
 let cursor_to_json cursor =
@@ -230,20 +229,24 @@ let cursor_to_json cursor =
     ]
 ;;
 
-let cursor_of_json = function
-  | `Assoc fields when exact_fields [ "runtime_id"; "conversation_id"; "cumulative" ] fields ->
-    let* runtime_id = string_field "runtime_id" fields in
-    let* conversation_id = string_field "conversation_id" fields in
-    let* cumulative_json =
-      match List.assoc_opt "cumulative" fields with
-      | Some value -> Ok value
-      | None -> Error "cumulative is required"
-    in
-    let* cumulative = sample_of_json cumulative_json in
-    if not (sample_is_valid cumulative)
-    then Error "usage cursor cumulative sample must be non-negative and finite"
-    else Ok { runtime_id; conversation_id; cumulative }
-  | _ -> Error "usage cursor fields are not exact"
+let cursor_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"usage cursor"
+      ~required:[ "runtime_id"; "conversation_id"; "cumulative" ]
+      json
+  in
+  let* runtime_id = string_field "runtime_id" fields in
+  let* conversation_id = string_field "conversation_id" fields in
+  let* cumulative_json =
+    match List.assoc_opt "cumulative" fields with
+    | Some value -> Ok value
+    | None -> Error "cumulative is required"
+  in
+  let* cumulative = sample_of_json cumulative_json in
+  if not (sample_is_valid cumulative)
+  then Error "usage cursor cumulative sample must be non-negative and finite"
+  else Ok { runtime_id; conversation_id; cumulative }
 ;;
 
 let cursors_to_json cursors =
@@ -348,39 +351,41 @@ let to_json resolution =
     ]
 ;;
 
-let of_json = function
-  | `Assoc fields
-    when exact_fields
-           [ "observation"; "usage_scope"; "basis"; "delta"; "status"; "observed_at" ]
-           fields ->
-    let optional_sample name =
-      match List.assoc_opt name fields with
-      | Some `Null -> Ok None
-      | Some value -> Result.map Option.some (sample_of_json value)
-      | None -> Error (name ^ " is required")
-    in
-    let* observation = optional_sample "observation" in
-    let* basis_json =
-      match List.assoc_opt "basis" fields with Some value -> Ok value | None -> Error "basis is required"
-    in
-    let* basis = basis_of_json basis_json in
-    let* usage_scope_raw = string_field "usage_scope" fields in
-    let* () =
-      if
-        String.equal
-          usage_scope_raw
-          (Runtime_usage_scope.to_string (scope_of_basis basis))
-      then Ok ()
-      else Error "usage_scope does not match usage basis"
-    in
-    let* delta = optional_sample "delta" in
-    let* status_raw = string_field "status" fields in
-    let* status = status_of_string status_raw in
-    let* observed_at = float_field "observed_at" fields in
-    let resolution = { observation; basis; delta; status; observed_at } in
-    let* () = validate_resolution resolution in
-    Ok resolution
-  | _ -> Error "usage resolution fields are not exact"
+let of_json json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"usage resolution"
+      ~required:
+        [ "observation"; "usage_scope"; "basis"; "delta"; "status"; "observed_at" ]
+      json
+  in
+  let optional_sample name =
+    match List.assoc_opt name fields with
+    | Some `Null -> Ok None
+    | Some value -> Result.map Option.some (sample_of_json value)
+    | None -> Error (name ^ " is required")
+  in
+  let* observation = optional_sample "observation" in
+  let* basis_json =
+    match List.assoc_opt "basis" fields with Some value -> Ok value | None -> Error "basis is required"
+  in
+  let* basis = basis_of_json basis_json in
+  let* usage_scope_raw = string_field "usage_scope" fields in
+  let* () =
+    if
+      String.equal
+        usage_scope_raw
+        (Runtime_usage_scope.to_string (scope_of_basis basis))
+    then Ok ()
+    else Error "usage_scope does not match usage basis"
+  in
+  let* delta = optional_sample "delta" in
+  let* status_raw = string_field "status" fields in
+  let* status = status_of_string status_raw in
+  let* observed_at = float_field "observed_at" fields in
+  let resolution = { observation; basis; delta; status; observed_at } in
+  let* () = validate_resolution resolution in
+  Ok resolution
 ;;
 
 (* A cache count's delta is a count only when both counts were reported: a

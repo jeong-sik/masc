@@ -21,7 +21,7 @@ let read_err_reply ~now ~source ~ko ~en ~fail err m =
   err_reply ~now ~source ~ko ~en ~fail:(fail { settle_failed_read }) err m
 
 let rejected_read ~now ~source ~summary ~retryable ~fail message (m : Model.t) =
-  let reason = Chat_transcript.scrub_secrets_in_text message in
+  let reason = Chat_secrets.scrub_secrets_in_text message in
   let failure = Observed.failure ~reason ~retryable ~at:now in
   let m : Model.t = fail failure m in
   let incidents, _ =

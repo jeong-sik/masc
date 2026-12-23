@@ -18,10 +18,10 @@ let context_gauge_reading (k : Wire_fleet.keeper_summary) =
   match k.context with
   | Observed.Value { data; observed_at = _; freshness = _; reading = _ } ->
       let used, estimated =
-        match Fleet_store.context_display data with
-        | Fleet_store.Context_fill { ratio; estimated } ->
+        match Fleet_live_state.context_display data with
+        | Fleet_live_state.Context_fill { ratio; estimated } ->
             (Observed.map (fun _ -> ratio *. 100.0) k.context, estimated)
-        | Fleet_store.Context_tokens_only _ | Fleet_store.Context_unavailable _
+        | Fleet_live_state.Context_tokens_only _ | Fleet_live_state.Context_unavailable _
           ->
             (Observed.absent, false)
       in
@@ -47,7 +47,7 @@ let context_gauge_reading (k : Wire_fleet.keeper_summary) =
                   ~ko:(Printf.sprintf "%s tok · 창 크기 미보고%s" tok turn)
                   ~en:(Printf.sprintf "%s tok · window unreported%s" tok turn))
         | Wire_fleet.Context_not_measured { reason; _ } ->
-            Fleet_store.context_unavailable_label reason
+            Fleet_live_state.context_unavailable_label reason
       in
       (used, Some hint, estimated)
   | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
@@ -171,16 +171,16 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             let rows_acc = ref [] in
             let push_runs runs = rows_acc := runs :: !rows_acc in
             let push style txt = push_runs [ style, txt ] in
-            let overview = Chat_transcript.keeper_work_overview ~model ~keeper in
+            let overview = Chat_live_phase.keeper_work_overview ~model ~keeper in
             if overview <> [] then begin
               push (Typography.anchor ~bg theme)
                 (Say.resolve lang (Say.make ~ko:"Keeper 작업" ~en:"Keeper work"));
               List.iter
                 (function
-                  | Chat_transcript.Work_status status ->
+                  | Chat_live_phase.Work_status status ->
                       push_runs (Composer.activity_runs ~theme ~bg ~lang
-                        ~animate:(not (Chat_transcript.reduce_motion model)) status)
-                  | Chat_transcript.Work_detail line -> push pri_st (Say.resolve lang line))
+                        ~animate:(not (Chat_live_phase.reduce_motion model)) status)
+                  | Chat_live_phase.Work_detail line -> push pri_st (Say.resolve lang line))
                 overview;
               push pri_st ""
             end;
@@ -372,7 +372,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 end)
               (Store_scroll.drop skip rows)
         | Nav.Drawer_context ->
-            let keeper_opt = Fleet_store.find_keeper ~name:keeper model.fleet in
+            let keeper_opt = Fleet_state.find_keeper ~name:keeper model.fleet in
             let ctx_st =
               Keeper_context_store.get_keeper ~keeper model.keeper_context
             in
@@ -772,15 +772,15 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              | Some fc ->
                  let next_s =
                    match (fc.walk, fc.candidates) with
-                   | Wire_keeper_context.Walk_order _, c :: _ ->
+                   | Wire_turn_forecast.Walk_order _, c :: _ ->
                        say
                          ~ko:(Printf.sprintf "다음 요청: %s" c.runtime_id)
                          ~en:(Printf.sprintf "Next: %s" c.runtime_id)
-                   | Wire_keeper_context.Walk_order { lane_id; _ }, [] ->
+                   | Wire_turn_forecast.Walk_order { lane_id; _ }, [] ->
                        say
                          ~ko:(Printf.sprintf "다음 요청: %s (후보 없음)" lane_id)
                          ~en:(Printf.sprintf "Next: %s (no candidates)" lane_id)
-                   | Wire_keeper_context.Walk_refused reason, _ ->
+                   | Wire_turn_forecast.Walk_refused reason, _ ->
                        say
                          ~ko:("다음 요청 거부: " ^ reason)
                          ~en:("Next refused: " ^ reason)
@@ -789,7 +789,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              | None -> ());
             incr vy;
             (* Per-turn fill from the keeper's recent turn records. *)
-            (match Fleet_store.turn_records_for ~keeper model.fleet with
+            (match Fleet_transcript_view.turn_records_for ~keeper model.fleet with
              | Observed.Value { data; _ } -> (
                  let fills =
                    List.map Wire_fleet.turn_record_context_fill data.rows
@@ -855,7 +855,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             incr vy;
             (* Latest compaction and history reset facts. *)
             (match
-               Knowledge_store.memory_os_internals_for ~keeper model.knowledge
+               Knowledge_memory_store.memory_os_internals_for ~keeper model.knowledge
              with
              | Observed.Value { data; _ } ->
                  let compaction =
@@ -913,7 +913,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             let scheds = Work_store.schedules_list model.work in
             let sorted =
               List.sort
-                (fun (a : Wire_work.schedule_row) (b : Wire_work.schedule_row) ->
+                (fun (a : Wire_schedules.schedule_row) (b : Wire_schedules.schedule_row) ->
                   let ma =
                     Option.equal String.equal a.payload_keeper_name (Some keeper)
                   in
@@ -963,25 +963,25 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 let row_r = Rect.make ~x:body_r.x ~y:py ~w:body_r.w ~h:1 in
                 let g, st_style =
                   match s.status with
-                  | Wire_work.Sched_running -> (Glyph.Live_working, acc_st)
-                  | Wire_work.Sched_due -> (Glyph.Action_required, attn_st)
-                  | Wire_work.Sched_scheduled -> (Glyph.Live_healthy, ok_st)
-                  | Wire_work.Sched_succeeded -> (Glyph.Check_mark, ok_st)
-                  | Wire_work.Sched_failed -> (Glyph.Live_failing, crit_st)
-                  | Wire_work.Sched_cancelled | Wire_work.Sched_expired ->
+                  | Wire_schedules.Sched_running -> (Glyph.Live_working, acc_st)
+                  | Wire_schedules.Sched_due -> (Glyph.Action_required, attn_st)
+                  | Wire_schedules.Sched_scheduled -> (Glyph.Live_healthy, ok_st)
+                  | Wire_schedules.Sched_succeeded -> (Glyph.Check_mark, ok_st)
+                  | Wire_schedules.Sched_failed -> (Glyph.Live_failing, crit_st)
+                  | Wire_schedules.Sched_cancelled | Wire_schedules.Sched_expired ->
                       (Glyph.Live_idle, whisper_st)
                 in
                 let disp =
                   match s.last_disposition with
-                  | Wire_work.Wake_succeeded ->
+                  | Wire_schedules.Wake_succeeded ->
                       Glyph.to_utf8 Glyph.Check_mark ^ " ok"
-                  | Wire_work.Wake_failed (Some r) ->
+                  | Wire_schedules.Wake_failed (Some r) ->
                       Glyph.to_utf8 Glyph.Live_failing ^ " fail: " ^ r
-                  | Wire_work.Wake_failed None ->
+                  | Wire_schedules.Wake_failed None ->
                       Glyph.to_utf8 Glyph.Live_failing ^ " fail"
-                  | Wire_work.Wake_running ->
+                  | Wire_schedules.Wake_running ->
                       Glyph.to_utf8 Glyph.Live_working ^ " running"
-                  | Wire_work.Wake_never -> Glyph.to_utf8 Glyph.Missing_absent
+                  | Wire_schedules.Wake_never -> Glyph.to_utf8 Glyph.Missing_absent
                 in
                 let target =
                   match s.payload_keeper_name with

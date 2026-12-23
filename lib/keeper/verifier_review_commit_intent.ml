@@ -7,8 +7,12 @@ open Result.Syntax
 
 let before_status ~original before =
   let request=V.review_request original in
-  let* fields=Run_registry_core.Json.object_fields before in
-  let* ()=Run_registry_core.Json.exact_fields ~required:["task_id";"status"] fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"before-state"
+      ~required:["task_id";"status"]
+      before
+  in
   let* task_id=Run_registry_core.Json.string_field "task_id" fields in
   let* ()=if task_id=request.AR.task_id then Ok () else Error "captured before-state names another Task" in
   let* raw=match List.assoc_opt "status" fields with

@@ -36,8 +36,8 @@ type get_request =
       offset : int;
     }
   | Get_schedules of { cursor : string option }
-  | Get_schedule_page of Wire_work.schedule_page_query
-  | Get_schedule_history of Wire_work.schedule_history_query
+  | Get_schedule_page of Wire_schedules.schedule_page_query
+  | Get_schedule_history of Wire_schedules.schedule_history_query
   | Get_asks of { keeper : string option; include_resolved : bool }
   | Get_tool_approvals
   | Get_gate_pending
@@ -67,7 +67,7 @@ type get_request =
   | Get_world_memory
   | Get_memory_diff of {
       keeper : string option;
-      window : Knowledge_store.memory_diff_window;
+      window : Knowledge_state.memory_diff_window;
     }
   | Get_keeper_memory_os_internals of { keeper : string }
   | Get_keeper_memory_facts of { keeper : string }
@@ -229,14 +229,14 @@ type post_request =
   | Post_ask_answer of {
       keeper : string;
       ask_id : string;
-      answers : (string * Wire_work.ask_response) list;
+      answers : (string * Wire_approvals.ask_response) list;
     }
   | Post_tool_approval of {
       keeper : string;
       tool_call_id : string;
       approval_id : string;
-      decision : Wire_work.tool_approval_decision;
-      expected_workspace : Wire_work.expected_workspace option;
+      decision : Wire_approvals.tool_approval_decision;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_gate_resolution of {
       id : string;
@@ -245,20 +245,20 @@ type post_request =
     }
   | Post_goal_transition of {
       goal_id : string;
-      action : Wire_work.goal_action;
+      action : Wire_goals.goal_action;
       note : string option;
-      expected_workspace : Wire_work.expected_workspace;
+      expected_workspace : Wire_common.expected_workspace;
     }
-  | Post_goal_confirmation of Wire_work.goal_confirmation_request
+  | Post_goal_confirmation of Wire_goals.goal_confirmation_request
   | Post_verification_verdict of {
       task_id : string;
       verification_id : string;
-      verdict : Wire_work.operator_verdict;
+      verdict : Wire_verification.operator_verdict;
       notes : string option;
     }
   | Post_memory_act of {
       keeper : string;
-      act : Wire_knowledge.memory_recovery_act;
+      act : Wire_world_memory.memory_recovery_act;
     }
   | Post_models of {
       expected_revision : string;
@@ -348,7 +348,7 @@ type post_request =
       expected_artifact_revision : int;
       expected_artifact_sha256 : string;
     }
-  | Post_schedule_create of Wire_work.schedule_create_request
+  | Post_schedule_create of Wire_schedules.schedule_create_request
   | Post_connector_bind of {
       connector : string;
       target : Wire_runtime.binding_target;
@@ -364,7 +364,7 @@ type post_request =
   | Post_task_cancel of {
       task_id : string;
       reason : string option;
-      expected_workspace : Wire_work.expected_workspace;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_harness_overrule of {
       notes_hash : string;
@@ -376,7 +376,7 @@ type post_request =
   | Post_oauth_identity_refresh of {
       keeper : string;
       provider : string;
-      account : string;  (** {!Wire_keeper_context.default_account} is sent as no account. *)
+      account : string;  (** {!Wire_keeper_oauth.default_account} is sent as no account. *)
     }
   | Post_oauth_identity_switch of {
       keeper : string;
@@ -397,27 +397,27 @@ type post_request =
       priority : int;
       description : string option;
       goal_id : string option;
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_task_transition of {
       task_id : string;
-      action : Wire_work.task_transition_action;
+      action : Wire_tasks.task_transition_action;
       notes : string option;
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_task_link_goal of {
       task_id : string;
       goal_id : string;
-      expected_workspace : Wire_work.expected_workspace;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_goal_upsert of {
       id : string option;
       title : string;
-      measure : Wire_work.goal_measure option;
+      measure : Wire_goals.goal_measure option;
       procedure : string;
       priority : int option;
       due_date : string option;
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_board_pin of {
       post_id : string;
@@ -451,12 +451,12 @@ type post_request =
   | Post_lane_addon_ask_answer of {
       declaration_id : string;
       ask_id : string;
-      answers : (string * Wire_work.ask_response) list;
+      answers : (string * Wire_approvals.ask_response) list;
     }
   | Post_keeper_control_lifecycle of {
       keeper : string;
       action : [ `Boot | `Up | `Shutdown | `Reset ];
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_keeper_clear of {
       keeper : string;
@@ -465,14 +465,14 @@ type post_request =
     }
   | Post_keeper_directive of {
       keeper : string;
-      directive : Wire_keeper_context.keeper_directive;
-      expected_workspace : Wire_work.expected_workspace;
+      directive : Wire_keeper_control.keeper_directive;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_keeper_checkpoints of {
       keeper : string;
       action : [ `Preview_purge | `Apply_purge | `Delete_history of string list ];
     }
-  | Post_discord_reply of { request : Wire_discord_reply.request; workspace : Wire_work.expected_workspace }
+  | Post_discord_reply of { request : Wire_discord_reply.request; workspace : Wire_common.expected_workspace }
   | Post_keeper_operator_note of {
       keeper : string;
       text : string;
@@ -489,17 +489,17 @@ type post_request =
       reason : string option;
       remember_rule : bool;
       rule_expires_at : float option;
-      expected_workspace : Wire_work.expected_workspace option;
+      expected_workspace : Wire_common.expected_workspace option;
     }
-  | Post_gate_mode of { external_lane : bool; mode : Wire_work.gate_mode }
+  | Post_gate_mode of { external_lane : bool; mode : Wire_gate.gate_mode }
   | Post_gate_rule_delete of { id : string }
   | Post_gate_retry of {
-      meta : Wire_work.gate_retry_meta;
-      expected_workspace : Wire_work.expected_workspace option;
+      meta : Wire_gate.gate_retry_meta;
+      expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_keeper_tool_approval_mode of {
       keeper : string;
-      mode : Wire_work.keeper_tool_approval_mode;
+      mode : Wire_gate.keeper_tool_approval_mode;
     }
   | Post_hitl_ack_uncertain of { keeper : string; consume_id : string }
   | Post_hitl_late_approval_restore
@@ -599,7 +599,7 @@ type post_request =
     }
 
 type put_request =
-  | Put_wiki_page of { page : string; request : Wire_knowledge.wiki_put_request }
+  | Put_wiki_page of { page : string; request : Wire_wiki.wiki_put_request }
   | Put_ma_setup_account_key of {
       provider_account_id : string;
       key : string;
@@ -674,8 +674,8 @@ type t =
       request_id : int;
       keeper : string;
       event_identity : string;
-      kind : Knowledge_store.memory_diagram_kind;
-      mode : Knowledge_store.memory_diagram_mode;
+      kind : Knowledge_state.memory_diagram_kind;
+      mode : Knowledge_state.memory_diagram_mode;
       theme_preset : Masc_tui_core.Theme.preset;
       ko : bool;
       tz_offset_sec : int;
@@ -763,81 +763,81 @@ let get_request_path = function
       Wire_fleet.keeper_chat_history_page_path ~keeper ?limit ?cursor ()
   | Get_chat_operation_events { keeper; operation_id; from } ->
       Wire_chat_journal.path ~keeper ~operation_id ~from
-  | Get_planning -> Wire_work.planning_path
+  | Get_planning -> Wire_planning.planning_path
   | Get_verifications { view; limit; offset; _ } ->
-      Wire_work.verification_requests_path ~view ~limit ~offset
-  | Get_schedules { cursor } -> Wire_work.schedules_path ?cursor ()
-  | Get_schedule_page query -> Wire_work.schedule_page_path query
-  | Get_schedule_history query -> Wire_work.schedule_history_path query
+      Wire_verification.verification_requests_path ~view ~limit ~offset
+  | Get_schedules { cursor } -> Wire_schedules.schedules_path ?cursor ()
+  | Get_schedule_page query -> Wire_schedules.schedule_page_path query
+  | Get_schedule_history query -> Wire_schedules.schedule_history_path query
   | Get_asks { keeper; include_resolved } ->
-      Wire_work.keeper_asks_path ?keeper ~include_resolved ()
-  | Get_tool_approvals -> Wire_work.keeper_tool_approvals_path
-  | Get_gate_pending -> Wire_work.gate_path
+      Wire_approvals.keeper_asks_path ?keeper ~include_resolved ()
+  | Get_tool_approvals -> Wire_approvals.keeper_tool_approvals_path
+  | Get_gate_pending -> Wire_gate.gate_path
   | Get_shop_receipts { target; before_seq; _ } -> Wire_wardrobe.receipts_path ?before_seq target
   | Get_memory_scene request -> Wire_wardrobe.scene_path request
   | Get_memory_scene_image (request, revision) -> Wire_wardrobe.scene_image_path request revision
   | Get_machine_screen { source; _ } -> Wire_machine_stream.screen_path source
   | Get_keeper_items { target; _ } -> Wire_wardrobe.path target
-  | Get_candle_ledger { limit } -> Wire_work.candle_ledger_path ?limit ()
+  | Get_candle_ledger { limit } -> Wire_candle.candle_ledger_path ?limit ()
   | Get_board_feed { sort_by; hearth; signal_only; limit; offset } ->
-      Wire_knowledge.board_list_path ~sort_by ?hearth ~signal_only ?limit
+      Wire_board.board_list_path ~sort_by ?hearth ~signal_only ?limit
         ?offset ()
-  | Get_board_hearths -> Wire_knowledge.board_hearths_path
+  | Get_board_hearths -> Wire_board.board_hearths_path
   | Get_board_thread { post_id; comment_limit } ->
-      Wire_knowledge.board_post_path ~post_id ?comment_limit ()
-  | Get_wiki_index -> Wire_knowledge.wiki_index_path
-  | Get_wiki_page { page } -> Wire_knowledge.wiki_page_path ~page
-  | Get_wiki_log { limit } -> Wire_knowledge.wiki_log_path ~limit
+      Wire_board.board_post_path ~post_id ?comment_limit ()
+  | Get_wiki_index -> Wire_wiki.wiki_index_path
+  | Get_wiki_page { page } -> Wire_wiki.wiki_page_path ~page
+  | Get_wiki_log { limit } -> Wire_wiki.wiki_log_path ~limit
   | Get_wiki_search { query; limit } ->
-      Wire_knowledge.wiki_search_path ~query ~limit
-  | Get_wiki_lint -> Wire_knowledge.wiki_lint_path
-  | Get_artifacts _ -> Wire_knowledge.published_artifacts_path
+      Wire_wiki.wiki_search_path ~query ~limit
+  | Get_wiki_lint -> Wire_wiki.wiki_lint_path
+  | Get_artifacts _ -> Wire_artifacts.published_artifacts_path
   | Get_artifact_detail { id; revision } ->
-      Wire_knowledge.published_artifact_detail_path ~id ?revision ()
-  | Get_artifact_checks -> Wire_knowledge.published_artifact_checks_read_path
-  | Get_world_memory -> Wire_knowledge.world_memory_path
+      Wire_artifacts.published_artifact_detail_path ~id ?revision ()
+  | Get_artifact_checks -> Wire_artifacts.published_artifact_checks_read_path
+  | Get_world_memory -> Wire_world_memory.world_memory_path
   | Get_memory_diff { keeper; window } -> (
       match window with
-      | Knowledge_store.Window_revs { from_rev; to_rev } ->
-          Wire_knowledge.memory_diff_path ~keeper ~from_rev ~to_rev ()
-      | Knowledge_store.Window_24h
-      | Knowledge_store.Window_7d
-      | Knowledge_store.Window_30d ->
-          let window = Knowledge_store.memory_diff_window_query window in
-          Wire_knowledge.memory_diff_path ~keeper ?window ())
+      | Knowledge_state.Window_revs { from_rev; to_rev } ->
+          Wire_memory_diff.memory_diff_path ~keeper ~from_rev ~to_rev ()
+      | Knowledge_state.Window_24h
+      | Knowledge_state.Window_7d
+      | Knowledge_state.Window_30d ->
+          let window = Knowledge_state.memory_diff_window_query window in
+          Wire_memory_diff.memory_diff_path ~keeper ?window ())
   | Get_keeper_memory_os_internals { keeper } ->
-      Wire_knowledge.keeper_memory_os_internals_path ~keeper
+      Wire_keeper_memory_journal.keeper_memory_os_internals_path ~keeper
   | Get_keeper_memory_facts { keeper } ->
-      Wire_knowledge.keeper_memory_facts_path ~keeper
+      Wire_keeper_memory.keeper_memory_facts_path ~keeper
   | Get_keeper_memory_activity { keeper; limit } ->
-      Wire_knowledge.keeper_memory_activity_path ~keeper ~limit ()
+      Wire_keeper_memory.keeper_memory_activity_path ~keeper ~limit ()
   | Get_keeper_memory_health { keeper } ->
-      Wire_knowledge.keeper_memory_health_path ?keeper ()
+      Wire_keeper_memory_health.keeper_memory_health_path ?keeper ()
   | Get_keeper_context_turn_records { keeper; limit; turn_ref } ->
-      Wire_keeper_context.keeper_turn_records_path ~keeper ?limit ?turn_ref ()
+      Wire_turn_records.keeper_turn_records_path ~keeper ?limit ?turn_ref ()
   | Get_keeper_provider_input { keeper; turn_ref } ->
-      Wire_keeper_context.keeper_provider_input_path ~keeper ~turn_ref
+      Wire_turn_records.keeper_provider_input_path ~keeper ~turn_ref
   | Get_keeper_provider_input_part { keeper; turn_ref; index } ->
-      Wire_keeper_context.keeper_provider_input_part_path ~keeper ~turn_ref
+      Wire_turn_records.keeper_provider_input_part_path ~keeper ~turn_ref
         ~index
   | Get_keeper_cache_outcome { keeper; turn_ref } ->
-      Wire_keeper_context.keeper_cache_outcome_path ~keeper ~turn_ref
+      Wire_turn_records.keeper_cache_outcome_path ~keeper ~turn_ref
   | Get_keeper_next_request { keeper } ->
-      Wire_keeper_context.keeper_next_request_path ~keeper
+      Wire_turn_forecast.keeper_next_request_path ~keeper
   | Get_keeper_prompt_captures { keeper; limit } ->
-      Wire_keeper_context.keeper_prompt_captures_path ~keeper ~limit
+      Wire_prompt_capture.keeper_prompt_captures_path ~keeper ~limit
   | Get_keeper_prompt_capture { keeper; turn_ref } ->
-      Wire_keeper_context.keeper_prompt_capture_path ~keeper ~turn_ref
+      Wire_prompt_capture.keeper_prompt_capture_path ~keeper ~turn_ref
   | Get_keeper_prompt_diff { keeper; from_ref; to_ref } ->
-      Wire_keeper_context.keeper_prompt_diff_path ~keeper ~from_ref ~to_ref
+      Wire_prompt_capture.keeper_prompt_diff_path ~keeper ~from_ref ~to_ref
   | Get_keeper_turn_transcript { keeper; turn_ref } ->
-      Wire_keeper_context.keeper_turn_transcript_path ~keeper ~turn_ref
+      Wire_turn_records.keeper_turn_transcript_path ~keeper ~turn_ref
   | Get_keeper_tool_stats { keeper; window_hours } ->
-      Wire_keeper_context.keeper_tool_stats_path ~keeper ?window_hours ()
+      Wire_keeper_tool_calls.keeper_tool_stats_path ~keeper ?window_hours ()
   | Get_keeper_tool_calls { keeper; limit; execution_ids; turn_ref = _ } ->
-      Wire_keeper_context.keeper_tool_calls_path ~keeper ?limit ?execution_ids ()
+      Wire_keeper_tool_calls.keeper_tool_calls_path ~keeper ?limit ?execution_ids ()
   | Get_keeper_tool_result { keeper; execution_id; offset; max_bytes; source_id } ->
-      Wire_keeper_context.keeper_tool_result_path ~keeper ~execution_id ?offset
+      Wire_keeper_tool_calls.keeper_tool_result_path ~keeper ~execution_id ?offset
         ?max_bytes ?source_id ()
   | Get_keeper_costs { window_minutes } ->
       Wire_runtime.keeper_costs_path ~window_minutes
@@ -875,18 +875,18 @@ let get_request_path = function
       Wire_infra.system_logs_path ?limit ?level ()
   | Get_tui_preferences -> Wire_config.tui_preferences_read_path
   | Get_config_schema target -> Wire_config.config_schema_path target
-  | Get_harness_health -> Wire_work.harness_health_path
+  | Get_harness_health -> Wire_verification.harness_health_path
   | Get_verification_evidence { task_id; verification_id } ->
-      Wire_work.verification_evidence_path ~task_id ~verification_id
-  | Get_verification_summary -> Wire_work.verification_summary_path
-  | Get_verification_rocq _ -> Wire_work.verification_rocq_path
+      Wire_verification.verification_evidence_path ~task_id ~verification_id
+  | Get_verification_summary -> Wire_verification.verification_summary_path
+  | Get_verification_rocq _ -> Wire_verification.verification_rocq_path
   | Get_activity_events { limit; after_seq } ->
       Wire_infra.activity_events_path ?limit ?after_seq ()
   | Get_keeper_runtime_trace { keeper; limit } ->
       Wire_infra.keeper_runtime_trace_path ~keeper ?limit ()
-  | Get_keeper_metrics { keeper } -> Wire_keeper_context.keeper_metrics_path ~keeper
+  | Get_keeper_metrics { keeper } -> Wire_keeper_metrics.keeper_metrics_path ~keeper
   | Get_keeper_sandbox_logs { keeper; tail } ->
-      Wire_keeper_context.keeper_sandbox_logs_path ~keeper ?tail ()
+      Wire_keeper_metrics.keeper_sandbox_logs_path ~keeper ?tail ()
   | Get_workspace_children { scope; dir } ->
       Wire_infra.workspace_children_path ~scope ~path:dir ()
   | Get_workspace_files { scope } -> Wire_infra.workspace_files_path ~scope ()
@@ -901,36 +901,36 @@ let get_request_path = function
   | Get_lsp_question attempt -> Wire_infra.lsp_question_path attempt.request
   | Get_git_log { scope; path } -> Wire_infra.git_log_path ~scope ~path ()
   | Get_git_diff { scope; path } -> Wire_infra.git_diff_path ~scope ~path ()
-  | Get_workspace_memory_ledger -> Wire_knowledge.workspace_memory_ledger_path
-  | Get_workspace_memory_context -> Wire_knowledge.workspace_memory_context_path
+  | Get_workspace_memory_ledger -> Wire_workspace_memory.workspace_memory_ledger_path
+  | Get_workspace_memory_context -> Wire_workspace_memory.workspace_memory_context_path
   | Get_keeper_memory_journal { keeper; limit } ->
-      Wire_knowledge.keeper_memory_journal_path ~keeper ?limit ~activity:true ()
-  | Get_oauth_providers -> Wire_keeper_context.oauth_providers_path
+      Wire_keeper_memory_journal.keeper_memory_journal_path ~keeper ?limit ~activity:true ()
+  | Get_oauth_providers -> Wire_keeper_oauth.oauth_providers_path
   | Get_oauth_attached_tools { keeper } ->
-      Wire_keeper_context.oauth_attached_tools_path ~keeper
+      Wire_keeper_oauth.oauth_attached_tools_path ~keeper
   | Get_oauth_attempt_status { keeper; provider; attempt_id } ->
-      Wire_keeper_context.oauth_attempt_status_path ~keeper ~provider ~attempt_id
+      Wire_keeper_oauth.oauth_attempt_status_path ~keeper ~provider ~attempt_id
   | Get_keeper_personal_memory { keeper; generation = _ } ->
       Wire_personal_memory.path ~keeper
   | Get_github_identity { keeper } ->
-      Wire_keeper_context.github_identity_path ~keeper
+      Wire_keeper_oauth.github_identity_path ~keeper
   | Get_addon_package_catalog -> Wire_runtime.lane_addon_package_catalog_path ()
   | Get_addon_package_preview { manifest_path } ->
       Wire_runtime.lane_addon_package_preview_path ~manifest_path
   | Get_connector_names { connector; scope } ->
       Wire_runtime.connector_names_path ~connector ~scope
   | Get_keeper_turn_flow { keeper; trace_id; turn_id; cursor; _ } ->
-      Wire_keeper_context.keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ()
+      Wire_turn_records.keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ()
   | Get_keeper_checkpoints { keeper } ->
-      Wire_keeper_context.keeper_checkpoints_read_path ~keeper
+      Wire_keeper_checkpoints.keeper_checkpoints_read_path ~keeper
   | Get_keeper_operator_note { keeper; _ } ->
-      Wire_keeper_context.keeper_operator_note_path ~keeper
-  | Get_tool_approval_modes -> Wire_work.tool_approval_modes_path
-  | Get_late_approval_attempts -> Wire_work.hitl_late_approval_attempts_path
+      Wire_keeper_control.keeper_operator_note_path ~keeper
+  | Get_tool_approval_modes -> Wire_gate.tool_approval_modes_path
+  | Get_late_approval_attempts -> Wire_gate.hitl_late_approval_attempts_path
   | Get_tool_quality { window_hours } ->
       Wire_runtime.tool_quality_path ~window_hours
   | Get_gate_tool_events { window_minutes } ->
-      Wire_work.gate_tool_events_path ?window_minutes ()
+      Wire_gate.gate_tool_events_path ?window_minutes ()
   | Get_keeper_waiting_inventory { keeper } ->
       Wire_runtime.keeper_waiting_inventory_path ~keeper
   | Get_keeper_board_attention_status { keeper } ->
@@ -945,7 +945,7 @@ let get_request_path = function
   | Get_exact_lane_run_detail { run_id } ->
       Wire_runtime.exact_lane_run_detail_path ~run_id
   | Get_goal_confirmation { goal_id } ->
-      Wire_work.goal_confirmation_get_path ~goal_id
+      Wire_goals.goal_confirmation_get_path ~goal_id
   | Get_lane_addon_declaration { source_path } ->
       Wire_runtime.lane_addon_declaration_read_path ~source_path
   | Get_lane_addon_action_status { instance_id; request_id } ->
@@ -956,14 +956,14 @@ let get_request_path = function
       Wire_runtime.lane_addon_asks_path ~include_resolved ()
 
 let post_request_path = function
-  | Post_ask_answer _ -> Wire_work.keeper_ask_answer_path
-  | Post_tool_approval _ -> Wire_work.keeper_tool_approval_path
+  | Post_ask_answer _ -> Wire_approvals.keeper_ask_answer_path
+  | Post_tool_approval _ -> Wire_approvals.keeper_tool_approval_path
   | Post_gate_resolution _ -> "/api/v1/dashboard/gate/resolve"
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
-  | Post_goal_confirmation _ -> Wire_work.goal_confirmation_path
-  | Post_verification_verdict _ -> Wire_work.verification_verdict_path
+  | Post_goal_confirmation _ -> Wire_goals.goal_confirmation_path
+  | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
-      Wire_knowledge.keeper_memory_act_path ~keeper
+      Wire_world_memory.keeper_memory_act_path ~keeper
   | Post_models { changes; _ } -> Wire_models_write.path changes
   | Post_model_account_key _ -> Wire_runtime.setup_credential_path
   | Post_model_login { login; request; _ } -> Wire_model_login.path ~login request
@@ -986,11 +986,11 @@ let post_request_path = function
   | Post_tui_preference _ -> Wire_config.tui_preferences_path
   | Post_keeper_turn_interrupt _ -> Wire_fleet.keeper_turn_interrupt_path
   | Post_board_create _ -> "/api/v1/tools/masc_board_post"
-  | Post_board_comment _ -> Wire_knowledge.board_comment_path
-  | Post_board_vote _ -> Wire_knowledge.board_vote_path
-  | Post_board_comment_vote _ -> Wire_knowledge.board_comment_vote_path
-  | Post_artifact_check _ -> Wire_knowledge.published_artifact_checks_path
-  | Post_artifact_share _ -> Wire_knowledge.published_artifact_shares_path
+  | Post_board_comment _ -> Wire_board.board_comment_path
+  | Post_board_vote _ -> Wire_board.board_vote_path
+  | Post_board_comment_vote _ -> Wire_board.board_comment_vote_path
+  | Post_artifact_check _ -> Wire_artifacts.published_artifact_checks_path
+  | Post_artifact_share _ -> Wire_artifacts.published_artifact_shares_path
   | Post_schedule_create _ -> "/api/v1/tools/masc_schedule_create"
   | Post_connector_bind { connector; _ } ->
       Wire_runtime.connector_bind_path ~connector
@@ -1000,25 +1000,25 @@ let post_request_path = function
   | Post_task_cancel _ -> "/api/v1/dashboard/tasks/cancel"
   | Post_harness_overrule _ -> "/api/v1/dashboard/harness-label"
   | Post_browser_tabs _ -> Wire_runtime.browser_lane_read_path
-  | Post_oauth_login { keeper; _ } -> Wire_keeper_context.oauth_login_path ~keeper
+  | Post_oauth_login { keeper; _ } -> Wire_keeper_oauth.oauth_login_path ~keeper
   | Post_oauth_identity_refresh { keeper; _ } ->
-      Wire_keeper_context.oauth_identity_refresh_path ~keeper
+      Wire_keeper_oauth.oauth_identity_refresh_path ~keeper
   | Post_oauth_identity_switch { keeper; _ } ->
-      Wire_keeper_context.oauth_identity_switch_path ~keeper
-  | Post_oauth_disconnect _ -> Wire_keeper_context.oauth_disconnect_path
+      Wire_keeper_oauth.oauth_identity_switch_path ~keeper
+  | Post_oauth_disconnect _ -> Wire_keeper_oauth.oauth_disconnect_path
   | Post_memory_scene (request, _) -> Wire_wardrobe.scene_path request
   | Post_keeper_personal_memory_retraction request ->
       Wire_personal_memory.retraction_path ~keeper:request.keeper
   | Post_github_token { keeper; _ } ->
-      Wire_keeper_context.github_token_path ~keeper
+      Wire_keeper_oauth.github_token_path ~keeper
   | Post_task_create _
   | Post_task_transition _
   | Post_goal_upsert _ ->
       Wire_runtime.mcp_rpc_path
   | Post_task_link_goal { task_id; _ } ->
-      Wire_work.task_link_goal_path ~task_id
-  | Post_board_pin _ -> Wire_knowledge.board_pin_path
-  | Post_board_delete _ -> Wire_knowledge.board_delete_path
+      Wire_tasks.task_link_goal_path ~task_id
+  | Post_board_pin _ -> Wire_board.board_pin_path
+  | Post_board_delete _ -> Wire_board.board_delete_path
   | Post_keeper_lifecycle { keeper; op; _ } ->
       Wire_fleet.keeper_lifecycle_path ~keeper op
   | Post_keeper_purge _ -> Wire_fleet.keeper_purge_path
@@ -1028,30 +1028,30 @@ let post_request_path = function
   | Post_lane_addon_ask_answer _ -> Wire_runtime.lane_addon_ask_answer_path
   | Post_keeper_control_lifecycle { keeper; action; _ } -> (
       match action with
-      | `Boot -> Wire_keeper_context.keeper_boot_path ~keeper
-      | `Up -> Wire_keeper_context.keeper_up_path ~keeper
-      | `Shutdown -> Wire_keeper_context.keeper_shutdown_path ~keeper
-      | `Reset -> Wire_keeper_context.keeper_reset_path ~keeper)
+      | `Boot -> Wire_keeper_control.keeper_boot_path ~keeper
+      | `Up -> Wire_keeper_control.keeper_up_path ~keeper
+      | `Shutdown -> Wire_keeper_control.keeper_shutdown_path ~keeper
+      | `Reset -> Wire_keeper_control.keeper_reset_path ~keeper)
   | Post_keeper_clear { keeper; _ } ->
-      Wire_keeper_context.keeper_clear_path ~keeper
+      Wire_keeper_control.keeper_clear_path ~keeper
   | Post_keeper_directive { keeper; _ } ->
-      Wire_keeper_context.keeper_directive_path ~keeper
+      Wire_keeper_control.keeper_directive_path ~keeper
   | Post_keeper_checkpoints { keeper; _ } ->
-      Wire_keeper_context.keeper_checkpoints_path ~keeper
+      Wire_keeper_checkpoints.keeper_checkpoints_path ~keeper
   | Post_discord_reply { request; _ } -> Wire_discord_reply.path request
   | Post_keeper_operator_note { keeper; _ } ->
-      Wire_keeper_context.keeper_operator_note_path ~keeper
-  | Post_keeper_run_next _ -> Wire_keeper_context.keeper_run_next_path
-  | Post_gate_resolution_policy _ -> Wire_work.gate_resolve_path
-  | Post_gate_mode { external_lane = false; _ } -> Wire_work.gate_mode_path
+      Wire_keeper_control.keeper_operator_note_path ~keeper
+  | Post_keeper_run_next _ -> Wire_keeper_control.keeper_run_next_path
+  | Post_gate_resolution_policy _ -> Wire_gate.gate_resolve_path
+  | Post_gate_mode { external_lane = false; _ } -> Wire_gate.gate_mode_path
   | Post_gate_mode { external_lane = true; _ } ->
-      Wire_work.gate_external_mode_path
-  | Post_gate_rule_delete _ -> Wire_work.gate_rules_delete_path
-  | Post_gate_retry _ -> Wire_work.gate_retry_path
-  | Post_keeper_tool_approval_mode _ -> Wire_work.keeper_tool_approval_mode_path
+      Wire_gate.gate_external_mode_path
+  | Post_gate_rule_delete _ -> Wire_gate.gate_rules_delete_path
+  | Post_gate_retry _ -> Wire_gate.gate_retry_path
+  | Post_keeper_tool_approval_mode _ -> Wire_gate.keeper_tool_approval_mode_path
   | Post_hitl_ack_uncertain { consume_id; _ } ->
-      Wire_work.hitl_approval_recover_path ~approval_id:consume_id
-  | Post_hitl_late_approval_restore -> Wire_work.hitl_late_approval_restore_path
+      Wire_gate.hitl_approval_recover_path ~approval_id:consume_id
+  | Post_hitl_late_approval_restore -> Wire_gate.hitl_late_approval_restore_path
   | Post_mcp_tools_list _ | Post_mcp_tools_call _ -> Wire_runtime.mcp_rpc_path
   | Post_skill_editor_read _ -> Wire_runtime.skill_editor_read_path
   | Post_skill_editor_preview_new _ -> Wire_runtime.skill_editor_preview_new_path
@@ -1179,21 +1179,21 @@ let mcp_tool_name_of_post_request = function
 
 let post_request_body = function
   | Post_ask_answer { keeper; ask_id; answers } ->
-      Wire_work.encode_ask_answer ~keeper ~ask_id ~answers ()
+      Wire_approvals.encode_ask_answer ~keeper ~ask_id ~answers ()
   | Post_tool_approval
       { keeper; tool_call_id; approval_id; decision; expected_workspace } ->
-      Wire_work.encode_tool_approval_decision ~keeper ~tool_call_id ~approval_id
+      Wire_approvals.encode_tool_approval_decision ~keeper ~tool_call_id ~approval_id
         ~decision ?expected_workspace ()
   | Post_gate_resolution { id; approved; reason } ->
-      Wire_work.encode_gate_resolution ~id ~approved ~reason
+      Wire_gate.encode_gate_resolution ~id ~approved ~reason
   | Post_goal_transition { goal_id; action; note; expected_workspace } ->
-      Wire_work.encode_goal_transition ~goal_id ~action ~note
+      Wire_goals.encode_goal_transition ~goal_id ~action ~note
         ~expected_workspace
-  | Post_goal_confirmation req -> Wire_work.encode_goal_confirmation req
+  | Post_goal_confirmation req -> Wire_goals.encode_goal_confirmation req
   | Post_verification_verdict { task_id; verification_id; verdict; notes } ->
-      Wire_work.encode_verification_verdict ~task_id ~verification_id ~verdict
+      Wire_verification.encode_verification_verdict ~task_id ~verification_id ~verdict
         ~notes
-  | Post_memory_act { act; _ } -> Wire_knowledge.encode_memory_act_request act
+  | Post_memory_act { act; _ } -> Wire_world_memory.encode_memory_act_request act
   | Post_models { expected_revision; changes } ->
       Wire_models_write.body ~expected_revision changes
   | Post_model_account_key { account; key; revision; attempt = _ } ->
@@ -1233,13 +1233,13 @@ let post_request_body = function
       in
       `Assoc [ ("name", `String keeper); target_field ]
   | Post_board_create { title; body; hearth; attachment_ids; modal_submission_id = _ } ->
-      Wire_knowledge.encode_board_create ~title ~body ?hearth ~attachment_ids ()
+      Wire_board.encode_board_create ~title ~body ?hearth ~attachment_ids ()
   | Post_board_comment { post_id; content; parent_id; modal_submission_id = _ } ->
-      Wire_knowledge.encode_board_comment ~post_id ~content ?parent_id ()
+      Wire_board.encode_board_comment ~post_id ~content ?parent_id ()
   | Post_board_vote { post_id; direction } ->
-      Wire_knowledge.encode_board_vote ~post_id ~direction
+      Wire_board.encode_board_vote ~post_id ~direction
   | Post_board_comment_vote { post_id = _; comment_id; direction } ->
-      Wire_knowledge.encode_board_comment_vote ~comment_id ~direction
+      Wire_board.encode_board_comment_vote ~comment_id ~direction
   | Post_artifact_check
       {
         expected_workspace;
@@ -1249,7 +1249,7 @@ let post_request_body = function
         checked;
         expected_change_id;
       } ->
-      Wire_knowledge.encode_artifact_check_request ?expected_workspace ~id
+      Wire_artifacts.encode_artifact_check_request ?expected_workspace ~id
         ~revision ~body_sha256 ~checked ~expected_change_id ()
   | Post_artifact_share
       {
@@ -1261,10 +1261,10 @@ let post_request_body = function
         expected_artifact_revision;
         expected_artifact_sha256;
       } ->
-      Wire_knowledge.encode_artifact_share_request ~expected_workspace ~id
+      Wire_artifacts.encode_artifact_share_request ~expected_workspace ~id
         ~shared ~operation_id ~expected_version ~expected_artifact_revision
         ~expected_artifact_sha256
-  | Post_schedule_create req -> Wire_work.encode_schedule_create req
+  | Post_schedule_create req -> Wire_schedules.encode_schedule_create req
   | Post_connector_bind { connector = _; target; keeper_name; stance } ->
       Wire_runtime.encode_connector_bind ~target ~keeper_name ~stance
   | Post_connector_unbind { connector = _; target; keeper_name } ->
@@ -1279,7 +1279,7 @@ let post_request_body = function
       in
       `Assoc fields
   | Post_task_cancel { task_id; reason; expected_workspace } ->
-      Wire_work.encode_task_cancel ~task_id ~reason ~expected_workspace
+      Wire_tasks.encode_task_cancel ~task_id ~reason ~expected_workspace
   | Post_harness_overrule { notes_hash; verdict; reason } ->
       let verdict_str =
         match verdict with `Approve -> "approve" | `Reject -> "reject"
@@ -1293,49 +1293,49 @@ let post_request_body = function
   | Post_browser_tabs { client_id } ->
       Wire_runtime.encode_browser_tabs_request ~client_id
   | Post_oauth_login { provider; _ } ->
-      Wire_keeper_context.encode_oauth_provider_body ~provider
-        ~account:Wire_keeper_context.default_account
+      Wire_keeper_oauth.encode_oauth_provider_body ~provider
+        ~account:Wire_keeper_oauth.default_account
   | Post_oauth_identity_refresh { provider; account; _ } ->
-      Wire_keeper_context.encode_oauth_provider_body ~provider ~account
+      Wire_keeper_oauth.encode_oauth_provider_body ~provider ~account
   | Post_oauth_identity_switch { provider; enabled; _ } ->
-      Wire_keeper_context.encode_oauth_switch_body ~provider ~enabled
+      Wire_keeper_oauth.encode_oauth_switch_body ~provider ~enabled
   | Post_oauth_disconnect { keeper; provider; account } ->
-      Wire_keeper_context.encode_oauth_disconnect_body ~keeper ~provider ~account
+      Wire_keeper_oauth.encode_oauth_disconnect_body ~keeper ~provider ~account
   | Post_memory_scene (request, revision) ->
       `Assoc ["revision", `String revision; "expected_workspace", `String request.target.workspace]
   | Post_keeper_personal_memory_retraction request ->
       Wire_personal_memory.retraction_body request
   | Post_github_token { token; hostname; _ } ->
-      Wire_keeper_context.encode_github_token_body ~token ?hostname ()
+      Wire_keeper_oauth.encode_github_token_body ~token ?hostname ()
   | Post_task_create { title; priority; description; goal_id; expected_workspace } ->
       let arguments =
-        Wire_work.encode_task_create ~title ~priority ?description ?goal_id
+        Wire_tasks.encode_task_create ~title ~priority ?description ?goal_id
           ?expected_workspace ()
       in
       Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-task-create")
         ~tool_name:"masc_add_task" ~arguments
   | Post_task_transition { task_id; action; notes; expected_workspace } ->
       let arguments =
-        Wire_work.encode_task_transition ~task_id ~action ?notes
+        Wire_tasks.encode_task_transition ~task_id ~action ?notes
           ?expected_workspace ()
       in
       Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-task-transition")
         ~tool_name:"masc_transition" ~arguments
   | Post_task_link_goal { task_id = _; goal_id; expected_workspace } ->
-      Wire_work.encode_task_link_goal ~goal_id ~expected_workspace
+      Wire_tasks.encode_task_link_goal ~goal_id ~expected_workspace
   | Post_goal_upsert
       { id; title; measure; procedure; priority; due_date; expected_workspace }
     ->
       let arguments =
-        Wire_work.encode_goal_upsert ?id ~title ?measure ~procedure ?priority
+        Wire_goals.encode_goal_upsert ?id ~title ?measure ~procedure ?priority
           ?due_date ?expected_workspace ()
       in
       Wire_runtime.encode_mcp_tools_call_body ~id:(`String "tui-goal-upsert")
         ~tool_name:"masc_goal_upsert" ~arguments
   | Post_board_pin { post_id; pinned } ->
-      Wire_knowledge.encode_board_pin ~post_id ~pinned
+      Wire_board.encode_board_pin ~post_id ~pinned
   | Post_board_delete { post_id; modal_submission_id = _ } ->
-      Wire_knowledge.encode_board_delete ~post_id
+      Wire_board.encode_board_delete ~post_id
   | Post_keeper_lifecycle
       {
         keeper = _;
@@ -1359,39 +1359,39 @@ let post_request_body = function
       Wire_runtime.encode_lane_addon_ask_answer ~declaration_id ~ask_id
         ~answers ()
   | Post_keeper_control_lifecycle { action = `Up; expected_workspace; _ } ->
-      Wire_keeper_context.encode_keeper_up_body ?expected_workspace ()
+      Wire_keeper_control.encode_keeper_up_body ?expected_workspace ()
   | Post_keeper_control_lifecycle { action = `Boot | `Shutdown | `Reset; _ } ->
       `Assoc []
   | Post_keeper_clear { reason; preserve_system_prompt; _ } ->
-      Wire_keeper_context.encode_keeper_clear_body ~reason ~preserve_system_prompt
+      Wire_keeper_control.encode_keeper_clear_body ~reason ~preserve_system_prompt
   | Post_keeper_directive { directive; expected_workspace; _ } ->
-      Wire_keeper_context.encode_keeper_directive_body ~expected_workspace
+      Wire_keeper_control.encode_keeper_directive_body ~expected_workspace
         directive
   | Post_keeper_checkpoints { action = `Preview_purge; _ } ->
-      Wire_keeper_context.encode_checkpoint_purge_body ~apply:false
+      Wire_keeper_checkpoints.encode_checkpoint_purge_body ~apply:false
   | Post_keeper_checkpoints { action = `Apply_purge; _ } ->
-      Wire_keeper_context.encode_checkpoint_purge_body ~apply:true
+      Wire_keeper_checkpoints.encode_checkpoint_purge_body ~apply:true
   | Post_keeper_checkpoints { action = `Delete_history snapshot_ids; _ } ->
-      Wire_keeper_context.encode_checkpoint_delete_history_body ~snapshot_ids
+      Wire_keeper_checkpoints.encode_checkpoint_delete_history_body ~snapshot_ids
   | Post_discord_reply { request; workspace } -> Wire_discord_reply.encode ~workspace request
   | Post_keeper_operator_note { text; _ } ->
-      Wire_keeper_context.encode_operator_note_body ~text
+      Wire_keeper_control.encode_operator_note_body ~text
   | Post_keeper_run_next { keeper; request_id; interrupt_token } ->
-      Wire_keeper_context.encode_keeper_run_next_body ~keeper ~request_id
+      Wire_keeper_control.encode_keeper_run_next_body ~keeper ~request_id
         ?interrupt_token ()
   | Post_gate_resolution_policy
       { id; approved; reason; remember_rule; rule_expires_at; expected_workspace }
     ->
-      Wire_work.encode_gate_resolution_with_policy ~id ~approved ~reason
+      Wire_gate.encode_gate_resolution_with_policy ~id ~approved ~reason
         ~remember_rule ?rule_expires_at ?expected_workspace ()
-  | Post_gate_mode { mode; _ } -> Wire_work.encode_gate_mode ~mode
-  | Post_gate_rule_delete { id } -> Wire_work.encode_gate_rule_delete ~id
+  | Post_gate_mode { mode; _ } -> Wire_gate.encode_gate_mode ~mode
+  | Post_gate_rule_delete { id } -> Wire_gate.encode_gate_rule_delete ~id
   | Post_gate_retry { meta; expected_workspace } ->
-      Wire_work.encode_gate_retry ?expected_workspace meta
+      Wire_gate.encode_gate_retry ?expected_workspace meta
   | Post_keeper_tool_approval_mode { keeper; mode } ->
-      Wire_work.encode_tool_approval_mode_set ~keeper ~mode
+      Wire_gate.encode_tool_approval_mode_set ~keeper ~mode
   | Post_hitl_ack_uncertain { keeper; consume_id } ->
-      Wire_work.encode_hitl_ack_uncertain ~keeper_name:keeper ~consume_id
+      Wire_gate.encode_hitl_ack_uncertain ~keeper_name:keeper ~consume_id
   | Post_hitl_late_approval_restore -> `Assoc []
   | Post_mcp_tools_list { rpc_id } ->
       Wire_runtime.encode_mcp_tools_list_body ~id:rpc_id
@@ -1449,12 +1449,12 @@ let post_request_body = function
         ?expected_url ~action ?selector ?text ?x ?y ()
 
 let put_request_path = function
-  | Put_wiki_page { page; _ } -> Wire_knowledge.wiki_put_path ~page
+  | Put_wiki_page { page; _ } -> Wire_wiki.wiki_put_path ~page
   | Put_ma_setup_account_key { provider_account_id; _ } ->
       Wire_account.setup_accounts_key_entry_path ~provider_account_id
 
 let put_request_body = function
-  | Put_wiki_page { request; _ } -> Wire_knowledge.encode_wiki_put_request request
+  | Put_wiki_page { request; _ } -> Wire_wiki.encode_wiki_put_request request
   | Put_ma_setup_account_key { key; _ } -> Wire_account.encode_key_replace ~key
 
 let delete_request_path = function

@@ -14,9 +14,9 @@ let render_with_task_selection ~on_selected ~(model : Model.t) ~cache ~(rect : R
     | Rbac.Allowed -> (
         match model.work.active_tab with
         | Nav.Work_pipeline ->
-            Work_views.render_pipeline ~model ~cache ~rect grid
+            Work_goals_view.render_pipeline ~model ~cache ~rect grid
         | Nav.Work_tasks ->
-            Work_views.render_tasks ~on_selected ~model ~cache ~rect grid
+            Work_tasks_view.render_tasks ~on_selected ~model ~cache ~rect grid
         | Nav.Work_schedules ->
             Work_schedules_view.render_schedules ~model ~cache ~rect grid
         | Nav.Work_inbox ->

@@ -1,5 +1,5 @@
 (** What the key and slash reducers of [Update_actions] and the key handling
-    of [Update_input] look up before they act: the Keeper, lane, post, artifact
+    of [Update_key] look up before they act: the Keeper, lane, post, artifact
     or wardrobe an action applies to, and a few values derived from them.
 
     No function here returns a model or a command. [sync_settings_live_tui]
@@ -13,7 +13,7 @@ open Masc_tui_protocol
 val file_peek_context_lines : int
 
 val active_memory_reading :
-  Model.t -> Knowledge_store.memory_reading_entry option
+  Model.t -> Knowledge_state.memory_reading_entry option
 
 val next_theme_preset : Theme.preset -> Theme.preset
 
@@ -25,16 +25,16 @@ val latest_keeper_reply_text : Model.t -> (string * string) option
 
 val loaded_alphatex_sources : Model.t -> string list option
 
-val find_actionable_ask : Model.t -> Wire_work.ask_row option
+val find_actionable_ask : Model.t -> Wire_approvals.ask_row option
 
 val sync_settings_live_tui : Model.t -> Config_store.t -> Config_store.t
 
 val resolve_memory_act_keeper : Model.t -> string option
 
-val selected_board_post_for_crud : Model.t -> Wire_knowledge.board_post option
+val selected_board_post_for_crud : Model.t -> Wire_board.board_post option
 
 val thread_vote_target :
-  post_id:string -> Knowledge_store.t -> Knowledge_store.vote_target option
+  post_id:string -> Knowledge_state.t -> Knowledge_state.vote_target option
 
 val keeper_is_offline : Wire_fleet.keeper_health -> bool
 
@@ -46,7 +46,7 @@ val active_keeper_for_tab : Nav.keeper_tab -> Model.t -> string option
 
 val next_code_scope : Model.t -> Wire_infra.workspace_scope
 
-val active_artifact_target : Model.t -> Wire_knowledge.artifact_entry option
+val active_artifact_target : Model.t -> Wire_artifacts.artifact_entry option
 
 val active_keeper_for_context : Model.t -> string option
 

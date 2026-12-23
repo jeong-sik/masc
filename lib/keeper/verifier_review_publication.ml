@@ -90,8 +90,12 @@ let captured_execution retained =
   let* receipt=match (P.observer (O.progress retained)).registration with
     | Receipt.Pending receipt | Acknowledged receipt -> Ok receipt
     | Unobserved -> Error "original execution observations were not retained; recovery cannot reconstruct tools or elapsed time" in
-  let* fields=Run_registry_core.Json.object_fields receipt.payload in
-  let* ()=Run_registry_core.Json.exact_fields ~required:["before";"execution"] fields in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"review observer"
+      ~required:["before";"execution"]
+      receipt.payload
+  in
   let* before=match List.assoc_opt "before" fields with
     | Some json -> Ok json | None -> Error "review observer has no original before-state" in
   let* _=Verifier_review_commit_intent.before_status ~original:(O.original retained) before in

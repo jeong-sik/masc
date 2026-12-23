@@ -785,9 +785,9 @@ let verification_graphql_page
         ]
     ]
 
-(* 3. Wire_work: Goal phase, Task strict priority, Verification, Schedules, Asks, Approvals, 15 Candle events *)
+(* 3. Goal phase, Task strict priority, Verification, Schedules, Asks, Approvals, 15 Candle events *)
 let test_verification_outcome_and_evidence () =
-  let open Wire_work in
+  let open Wire_verification in
   let request ?evidence ?evidence_error ?aggregate state =
     match
       (expect_ok "verification snapshot"
@@ -851,11 +851,11 @@ let test_wire_work () =
   in
   let valid_snap, _ =
     expect_ok "valid goal via GraphQL"
-      (Wire_work.decode_planning_graphql ~observed_at:t0 valid_goal_graphql)
+      (Wire_planning.decode_planning_graphql ~observed_at:t0 valid_goal_graphql)
   in
   let g = List.hd valid_snap.goals in
   Alcotest.(check bool) "paused resume verifying" true
-    (g.phase = Wire_work.Paused Wire_work.Resume_verifying);
+    (g.phase = Wire_goals.Paused Wire_goals.Resume_verifying);
   (* Suspended PAUSED goal without resumePhase MUST be rejected *)
   (* Hand JSON kept: resumePhase is deliberately null, and the payload is in [__typename] wire shape. *)
   let bad_paused_graphql =
@@ -888,11 +888,11 @@ let test_wire_work () =
   in
   ignore
     (expect_err "reject paused goal missing resumePhase"
-       (Wire_work.decode_planning_graphql ~observed_at:t0 bad_paused_graphql)
+       (Wire_planning.decode_planning_graphql ~observed_at:t0 bad_paused_graphql)
       : string);
   (* POST /api/v1/goals/confirmation exact 7-key allowlist *)
   let confirm_json =
-    Wire_work.encode_goal_confirmation
+    Wire_goals.encode_goal_confirmation
       {
         goal_id = "goal-1";
         criterion_revision = "rev-3";
@@ -913,24 +913,24 @@ let test_wire_work () =
   (* Task missing priority MUST fail (zero silent default) *)
   ignore
     (expect_err "reject task missing priority"
-       (Wire_work.decode_task (parse_json {|{ "id": "t-1", "title": "No prio", "status": "todo" }|}))
+       (Wire_tasks.decode_task (parse_json {|{ "id": "t-1", "title": "No prio", "status": "todo" }|}))
       : string);
   let task_linked =
     expect_ok "linked task"
-      (Wire_work.decode_task
+      (Wire_tasks.decode_task
          (parse_json
             {|{
               "id": "task-10", "title": "Verify", "priority": 2, "goal_id": "goal-1",
               "status": "awaiting_verification", "assignee": "m2", "started_at": "2026-11-21T18:00:00Z", "submitted_at": "2026-11-21T18:30:00Z", "verification_id": "ver-99"
             }|}))
   in
-  ignore (expect_err "already linked refused" (Wire_work.check_goal_link_assignable task_linked) : string);
+  ignore (expect_err "already linked refused" (Wire_tasks.check_goal_link_assignable task_linked) : string);
   (* A row's unanswered rejection. Absent and null are none; the commit time
      and the delivery are read; any other shape does not decode. *)
   Alcotest.(check bool) "a row without the field carries no rejection" true
-    (Option.is_none task_linked.Wire_work.unanswered_rejection);
+    (Option.is_none task_linked.Wire_tasks.unanswered_rejection);
   let row_with rejection =
-    Wire_work.decode_task
+    Wire_tasks.decode_task
       (parse_json
          (Printf.sprintf
             {|{ "id": "task-11", "title": "Sent back", "priority": 2,
@@ -940,7 +940,7 @@ let test_wire_work () =
             rejection))
   in
   let rejection_of label rejection =
-    (expect_ok label (row_with rejection)).Wire_work.unanswered_rejection
+    (expect_ok label (row_with rejection)).Wire_tasks.unanswered_rejection
   in
   Alcotest.(check bool) "null is no rejection" true
     (Option.is_none (rejection_of "null rejection" "null"));
@@ -950,15 +950,15 @@ let test_wire_work () =
            "authority": { "kind": "system_llm_agent", "actor": "run-1" },
            "committed_at": "2026-11-22T00:00:00Z", "delivery": "delivered" }|}
      = Some
-         { Wire_work.committed_at = "2026-11-22T00:00:00Z"
-         ; delivery = Wire_work.Delivered
+         { Wire_tasks.committed_at = "2026-11-22T00:00:00Z"
+         ; delivery = Wire_tasks.Delivered
          });
   Alcotest.(check bool) "a rejection still to be delivered" true
     (rejection_of "waiting rejection"
        {|{ "committed_at": "2026-11-22T00:00:00Z", "delivery": "awaiting_delivery" }|}
      = Some
-         { Wire_work.committed_at = "2026-11-22T00:00:00Z"
-         ; delivery = Wire_work.Awaiting_delivery
+         { Wire_tasks.committed_at = "2026-11-22T00:00:00Z"
+         ; delivery = Wire_tasks.Awaiting_delivery
          });
   List.iter
     (fun (label, rejection) ->
@@ -973,7 +973,7 @@ let test_wire_work () =
   (* Verification requests with review state + strict verdict allowlist *)
   let ver_reqs =
     expect_ok "verification requests"
-      (Wire_work.decode_verification_snapshot
+      (Wire_verification.decode_verification_snapshot
          (verification_graphql_page
             ~requests:[ verification_graphql_row ~evidence:[ "test.log" ] "RUNNING" ]
             ()))
@@ -983,20 +983,20 @@ let test_wire_work () =
     ver_reqs.coverage.unreadable_total;
   let recovered =
     expect_ok "recovered verification backlog"
-      (Wire_work.decode_verification_snapshot
+      (Wire_verification.decode_verification_snapshot
          (verification_graphql_page ~backlog_recovery:"last durable backlog"
             ~awaiting_unresolved_total:7 ~unreadable_total:2 ~truncated:true ()))
   in
   Alcotest.(check bool) "recovery provenance" true
-    (recovered.coverage.backlog_issue = Some (Wire_work.Backlog_recovered "last durable backlog"));
+    (recovered.coverage.backlog_issue = Some (Wire_verification.Backlog_recovered "last durable backlog"));
   Alcotest.(check (option int)) "exact unresolved total outside the current page"
     (Some 7) recovered.coverage.awaiting_unresolved_total;
   Alcotest.(check (option int)) "unreadable records" (Some 2) recovered.coverage.unreadable_total;
   Alcotest.(check bool) "additional rows exist" true recovered.coverage.truncated;
   let verdict_json =
-    Wire_work.encode_verification_verdict ~task_id:"task-10"
+    Wire_verification.encode_verification_verdict ~task_id:"task-10"
       ~verification_id:"ver-99"
-      ~verdict:(Wire_work.Verdict_reject { reason = "missing test" })
+      ~verdict:(Wire_verification.Verdict_reject { reason = "missing test" })
       ~notes:(Some "please add")
   in
   Alcotest.(check (list string)) "verdict allowlist"
@@ -1007,7 +1007,7 @@ let test_wire_work () =
   (* Schedules via GraphQL Query.scheduledAutomation page *)
   let scheds, next_cur =
     expect_ok "schedules"
-      (Wire_work.decode_schedules_snapshot
+      (Wire_schedules.decode_schedules_snapshot
          (parse_json
             {|{
               "data": {
@@ -1085,21 +1085,21 @@ let test_wire_work () =
   in
   Alcotest.(check (list string)) "both schedule identities survive an opaque payload definition"
     [ "sched-daily"; "sched-no-preview" ]
-    (List.map (fun (row : Wire_work.schedule_row) -> row.schedule_id) scheds);
+    (List.map (fun (row : Wire_schedules.schedule_row) -> row.schedule_id) scheds);
   let previews =
     List.map
-      (fun (row : Wire_work.schedule_row) ->
+      (fun (row : Wire_schedules.schedule_row) ->
         Option.bind row.observation (fun observation -> observation.payload_text))
       scheds
   in
   Alcotest.(check bool) "only KeeperWakeDefinition payloads have a prompt preview" true
-    (previews = [ Some (Wire_work.Schedule_prompt "Run the daily standup"); None ]);
+    (previews = [ Some (Wire_schedules.Schedule_prompt "Run the daily standup"); None ]);
   Alcotest.(check (option string)) "next cursor" (Some "cur-2") next_cur;
   (* GraphQL ScheduledAutomationUnavailable is a failed read, not "no schedules". *)
   Alcotest.(check string) "unreadable schedule store is an error"
     "schedule store read failed: lock timeout"
     (expect_err "schedule store unavailable"
-       (Wire_work.decode_schedules_snapshot
+       (Wire_schedules.decode_schedules_snapshot
           (parse_json
              {|{
                "data": {
@@ -1111,17 +1111,17 @@ let test_wire_work () =
              }|})));
   let unreadable =
     expect_ok "unreadable backlog receipt"
-      (Wire_work.decode_verification_snapshot
+      (Wire_verification.decode_verification_snapshot
          (verification_graphql_page ~backlog_error:"backlog file corrupt"
             ~awaiting_unresolved_total:0 ~unreadable_total:2 ()))
   in
   Alcotest.(check bool) "unreadable backlog keeps the reason and independent scan count" true
-    (unreadable.coverage.backlog_issue = Some (Wire_work.Backlog_unreadable "backlog file corrupt")
+    (unreadable.coverage.backlog_issue = Some (Wire_verification.Backlog_unreadable "backlog file corrupt")
      && unreadable.coverage.unreadable_total = Some 2);
   (* Ask answer uses "name" and tagged response *)
   let ask_ans =
-    Wire_work.encode_ask_answer ~keeper:"wkbl-growth" ~ask_id:"ask-1"
-      ~answers:[ ("q1", Wire_work.Ask_chose [ "c1" ]); ("q2", Wire_work.Ask_wrote "yes") ]
+    Wire_approvals.encode_ask_answer ~keeper:"wkbl-growth" ~ask_id:"ask-1"
+      ~answers:[ ("q1", Wire_approvals.Ask_chose [ "c1" ]); ("q2", Wire_approvals.Ask_wrote "yes") ]
       ()
   in
   Alcotest.(check string) "ask answer name" "wkbl-growth"
@@ -1129,7 +1129,7 @@ let test_wire_work () =
   (* Tool approvals GET reads the GraphQL answer, POST uses name + tool_call_id + approval_id + decision *)
   let approvals =
     expect_ok "tool approvals"
-      (Wire_work.decode_tool_approvals
+      (Wire_approvals.decode_tool_approvals
          (parse_json
             {|{
               "data": { "keeperToolApprovals": [
@@ -1139,15 +1139,15 @@ let test_wire_work () =
   in
   Alcotest.(check int) "1 pending approval" 1 (List.length approvals);
   let ap_dec =
-    Wire_work.encode_tool_approval_decision ~keeper:"k1" ~tool_call_id:"tc-1"
-      ~approval_id:"ap-1" ~decision:Wire_work.Tool_deny ()
+    Wire_approvals.encode_tool_approval_decision ~keeper:"k1" ~tool_call_id:"tc-1"
+      ~approval_id:"ap-1" ~decision:Wire_approvals.Tool_deny ()
   in
   Alcotest.(check string) "decision deny" "deny"
     (expect_ok "decision" (Wire_common.required_nonblank_string ap_dec "decision"));
   (* The tool-approval answer, with the fields the route writes in
      server_routes_http_keeper_control.ml. *)
   let approval_answer ~settled ~remembered =
-    Wire_work.decode_tool_approval_outcome
+    Wire_approvals.decode_tool_approval_outcome
       (`Assoc
         [
           ("settled", `Bool settled);
@@ -1160,16 +1160,16 @@ let test_wire_work () =
     (match
        expect_ok "settled" (approval_answer ~settled:true ~remembered:false)
      with
-    | Wire_work.Tool_approval_settled -> true
-    | Wire_work.Tool_approval_remembered | Wire_work.Tool_approval_no_waiting_call
+    | Wire_approvals.Tool_approval_settled -> true
+    | Wire_approvals.Tool_approval_remembered | Wire_approvals.Tool_approval_no_waiting_call
       ->
         false);
   Alcotest.(check bool) "remembered answer" true
     (match
        expect_ok "remembered" (approval_answer ~settled:false ~remembered:true)
      with
-    | Wire_work.Tool_approval_remembered -> true
-    | Wire_work.Tool_approval_settled | Wire_work.Tool_approval_no_waiting_call
+    | Wire_approvals.Tool_approval_remembered -> true
+    | Wire_approvals.Tool_approval_settled | Wire_approvals.Tool_approval_no_waiting_call
       ->
         false);
   Alcotest.(check bool) "answer no call took" true
@@ -1177,14 +1177,14 @@ let test_wire_work () =
        expect_ok "no waiting call"
          (approval_answer ~settled:false ~remembered:false)
      with
-    | Wire_work.Tool_approval_no_waiting_call -> true
-    | Wire_work.Tool_approval_settled | Wire_work.Tool_approval_remembered ->
+    | Wire_approvals.Tool_approval_no_waiting_call -> true
+    | Wire_approvals.Tool_approval_settled | Wire_approvals.Tool_approval_remembered ->
         false);
   ignore
     (expect_err "settled and remembered"
        (approval_answer ~settled:true ~remembered:true));
   (* Real Candle Ledger (GraphQL Query.candleLedger): MISSING, nullable halfLifeSec, all 15 event kinds *)
-  let candle_path = Wire_work.candle_ledger_path ~limit:50 () in
+  let candle_path = Wire_candle.candle_ledger_path ~limit:50 () in
   Alcotest.(check bool) "candle_ledger_path uses GET /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" candle_path);
   Alcotest.(check bool) "candle_ledger_path <= 7500B" true
@@ -1295,8 +1295,8 @@ let test_wire_work () =
          }|}
          candle_events_json)
   in
-  let cl = expect_ok "candle ledger 15 events" (Wire_work.decode_candle_ledger candle_json) in
-  Alcotest.(check bool) "ledger_state missing" true (cl.ledger_state = Wire_work.Ledger_missing);
+  let cl = expect_ok "candle ledger 15 events" (Wire_candle.decode_candle_ledger candle_json) in
+  Alcotest.(check bool) "ledger_state missing" true (cl.ledger_state = Wire_candle.Ledger_missing);
   Alcotest.(check (option (float 0.001))) "nullable half_life_sec" None cl.half_life_sec;
   Alcotest.(check int) "all 15 candle event kinds decoded" 15 (List.length cl.recent_events);
   let unavail_candle_json =
@@ -1305,14 +1305,14 @@ let test_wire_work () =
   in
   (match
      expect_ok "candle ledger unavailable union"
-       (Wire_work.decode_candle_ledger_read unavail_candle_json)
+       (Wire_candle.decode_candle_ledger_read unavail_candle_json)
    with
-   | Wire_work.Candle_ledger_unavailable { reason } ->
+   | Wire_candle.Candle_ledger_unavailable { reason } ->
        Alcotest.(check string) "unavailable reason" "ledger corrupt" reason
-   | Wire_work.Candle_ledger_ready _ ->
+   | Wire_candle.Candle_ledger_ready _ ->
        Alcotest.fail "expected Candle_ledger_unavailable")
 
-(* 4. Wire_knowledge: Board, Wiki (all 5 endpoints), World Memory, Keeper+World Memory Diff, Act_skip_line *)
+(* 4. Board, Wiki (all 5 endpoints), World Memory, Keeper+World Memory Diff, Act_skip_line *)
 let test_wire_knowledge () =
   let board_json =
     parse_json
@@ -1335,16 +1335,16 @@ let test_wire_knowledge () =
         }
       }|}
   in
-  let feed = expect_ok "board feed" (Wire_knowledge.decode_board_feed ~observed_at:t0 board_json) in
+  let feed = expect_ok "board feed" (Wire_board.decode_board_feed ~observed_at:t0 board_json) in
   let p = List.hd feed.posts in
   Alcotest.(check bool) "board_list_path uses GET /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" (Wire_knowledge.board_list_path ()));
+    (String.starts_with ~prefix:"/graphql?query=" (Wire_board.board_list_path ()));
   Alcotest.(check bool) "board_post_path uses GET /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" (Wire_knowledge.board_post_path ~post_id:"p-2" ()));
+    (String.starts_with ~prefix:"/graphql?query=" (Wire_board.board_post_path ~post_id:"p-2" ()));
   Alcotest.(check bool) "HUMAN postKind -> Human_post" true
-    (p.post_kind = Some Wire_knowledge.Human_post);
+    (p.post_kind = Some Wire_board.Human_post);
   Alcotest.(check bool) "PUBLIC visibility -> Vis_public" true
-    (p.visibility = Some Wire_knowledge.Vis_public);
+    (p.visibility = Some Wire_board.Vis_public);
   Alcotest.(check int) "replyCount -> comment_count" 3 p.comment_count;
   Alcotest.(check (option int)) "chain_depth" (Some 3) p.chain_depth;
   (* The index as the GraphQL field answers: a count row for every lint kind *)
@@ -1383,22 +1383,22 @@ let test_wire_knowledge () =
          } } }|}
          pages_total counts)
   in
-  let wi = expect_ok "wiki index" (Wire_knowledge.decode_wiki_index (wiki_index_json ())) in
+  let wi = expect_ok "wiki index" (Wire_wiki.decode_wiki_index (wiki_index_json ())) in
   Alcotest.(check string) "wiki slug" "ops-runbook" (List.hd wi.pages).slug;
   Alcotest.(check bool) "the source reads as its constructor" true
-    ((List.hd wi.pages).source = Wire_knowledge.Source_direct_experience);
+    ((List.hd wi.pages).source = Wire_wiki.Source_direct_experience);
   Alcotest.(check int) "unreadable finding count" 1 wi.lint.counts.unreadable_page;
   Alcotest.(check int) "zero row stays zero" 0 wi.lint.counts.broken_link;
   Alcotest.(check (list string)) "orphans" [ "lonely" ] wi.lint.orphans;
   Alcotest.(check bool) "a negative page total is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_index (wiki_index_json ~pages_total:(-1) ())));
+       (Wire_wiki.decode_wiki_index (wiki_index_json ~pages_total:(-1) ())));
   Alcotest.(check bool) "a lint kind the TUI does not know is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_index
+       (Wire_wiki.decode_wiki_index
           (wiki_index_json ~first_kind:"KIND_FROM_A_NEWER_SERVER" ())));
   Alcotest.(check bool) "index read is a GET of /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_knowledge.wiki_index_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_wiki.wiki_index_path);
   (* Wiki page detail as the GraphQL field answers it: an external link and an
      unchecked embed carry a null [exists] *)
   let wiki_page_json ?(link_kind = "EXTERNAL") ?(link_exists = "null")
@@ -1432,71 +1432,71 @@ let test_wire_knowledge () =
   in
   let wp =
     expect_ok "wiki page"
-      (Wire_knowledge.decode_wiki_page_detail (wiki_page_json ()))
+      (Wire_wiki.decode_wiki_page_detail (wiki_page_json ()))
   in
   Alcotest.(check string) "the page name is the slug" "ops-runbook" wp.page;
   Alcotest.(check (list string)) "backlinks" [ "home" ] wp.backlinks;
   (match wp.lint_findings with
   | [ f ] ->
       Alcotest.(check bool) "a finding's kind reads as its constructor" true
-        (f.kind = Wire_knowledge.Broken_link)
+        (f.kind = Wire_wiki.Broken_link)
   | findings -> Alcotest.failf "expected 1 finding, got %d" (List.length findings));
-  (match List.map (fun (e : Wire_knowledge.wiki_embed) -> e.target) wp.embeds with
+  (match List.map (fun (e : Wire_wiki.wiki_embed) -> e.target) wp.embeds with
   | [ artifact; unsupported; media ] ->
       (match artifact with
-      | Wire_knowledge.Embed_artifact { exists; _ } ->
+      | Wire_wiki.Embed_artifact { exists; _ } ->
           Alcotest.(check (option bool))
             "an artifact embed the server could not check keeps exists unknown" None exists
-      | Wire_knowledge.Embed_media _ | Wire_knowledge.Embed_wiki _
-      | Wire_knowledge.Embed_invalid | Wire_knowledge.Embed_unsupported ->
+      | Wire_wiki.Embed_media _ | Wire_wiki.Embed_wiki _
+      | Wire_wiki.Embed_invalid | Wire_wiki.Embed_unsupported ->
           Alcotest.fail "the first embed decodes as an artifact");
       (match unsupported with
-      | Wire_knowledge.Embed_unsupported -> ()
-      | Wire_knowledge.Embed_media _ | Wire_knowledge.Embed_wiki _
-      | Wire_knowledge.Embed_artifact _ | Wire_knowledge.Embed_invalid ->
+      | Wire_wiki.Embed_unsupported -> ()
+      | Wire_wiki.Embed_media _ | Wire_wiki.Embed_wiki _
+      | Wire_wiki.Embed_artifact _ | Wire_wiki.Embed_invalid ->
           Alcotest.fail "an unknown scheme decodes as unsupported");
       (match media with
-      | Wire_knowledge.Embed_media { media = Media_unavailable; _ } -> ()
-      | Wire_knowledge.Embed_media _ ->
+      | Wire_wiki.Embed_media { media = Media_unavailable; _ } -> ()
+      | Wire_wiki.Embed_media _ ->
           Alcotest.fail "an unchecked media embed stays unavailable"
-      | Wire_knowledge.Embed_wiki _ | Wire_knowledge.Embed_artifact _
-      | Wire_knowledge.Embed_invalid | Wire_knowledge.Embed_unsupported ->
+      | Wire_wiki.Embed_wiki _ | Wire_wiki.Embed_artifact _
+      | Wire_wiki.Embed_invalid | Wire_wiki.Embed_unsupported ->
           Alcotest.fail "the third embed decodes as media")
   | targets -> Alcotest.failf "expected 3 embeds, got %d" (List.length targets));
   (match (List.hd wp.outgoing_links).target with
-  | Wire_knowledge.Link_external url ->
+  | Wire_wiki.Link_external url ->
       Alcotest.(check string) "external link keeps its url" "https://example.com" url
-  | Wire_knowledge.Link_page _ | Wire_knowledge.Link_own_file _
-  | Wire_knowledge.Link_invalid_name _ | Wire_knowledge.Link_unsupported _ ->
+  | Wire_wiki.Link_page _ | Wire_wiki.Link_own_file _
+  | Wire_wiki.Link_invalid_name _ | Wire_wiki.Link_unsupported _ ->
       Alcotest.fail "an external link decodes as Link_external");
   Alcotest.(check bool) "a page link with no [exists] is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_page_detail (wiki_page_json ~link_kind:"PAGE" ())));
+       (Wire_wiki.decode_wiki_page_detail (wiki_page_json ~link_kind:"PAGE" ())));
   Alcotest.(check bool) "an unsupported link of an unknown shape is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_page_detail
+       (Wire_wiki.decode_wiki_page_detail
           (wiki_page_json ~link_kind:"UNSUPPORTED" ~link_shape:{|"banana"|} ())));
   (match
-     Wire_knowledge.decode_wiki_page_detail
+     Wire_wiki.decode_wiki_page_detail
        (wiki_page_json ~link_kind:"UNSUPPORTED" ~link_shape:{|"anchor"|} ())
    with
   | Ok page ->
       (match (List.hd page.outgoing_links).target with
-      | Wire_knowledge.Link_unsupported Wire_knowledge.Unsupported_anchor -> ()
-      | Wire_knowledge.Link_unsupported _ | Wire_knowledge.Link_page _
-      | Wire_knowledge.Link_own_file _ | Wire_knowledge.Link_external _
-      | Wire_knowledge.Link_invalid_name _ ->
+      | Wire_wiki.Link_unsupported Wire_wiki.Unsupported_anchor -> ()
+      | Wire_wiki.Link_unsupported _ | Wire_wiki.Link_page _
+      | Wire_wiki.Link_own_file _ | Wire_wiki.Link_external _
+      | Wire_wiki.Link_invalid_name _ ->
           Alcotest.fail "the anchor shape reads as Unsupported_anchor")
   | Error e -> Alcotest.fail ("an unsupported anchor link was refused: " ^ e));
   Alcotest.(check bool) "page read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query="
-       (Wire_knowledge.wiki_page_path ~page:"ops-runbook"));
+       (Wire_wiki.wiki_page_path ~page:"ops-runbook"));
   Alcotest.(check string) "the write stays on the REST route"
-    "/api/v1/wiki/ops-runbook" (Wire_knowledge.wiki_put_path ~page:"ops-runbook");
+    "/api/v1/wiki/ops-runbook" (Wire_wiki.wiki_put_path ~page:"ops-runbook");
   (* Wiki log, search, put *)
   let wl =
     expect_ok "wiki log"
-      (Wire_knowledge.decode_wiki_log
+      (Wire_wiki.decode_wiki_log
          (parse_json
             {|{ "data": { "wikiLog": {
               "totalLines": 1, "unknownAction": 0, "unreadableLine": 0, "limit": 50,
@@ -1509,7 +1509,7 @@ let test_wire_knowledge () =
     (List.hd wl.entries).written_at_unix;
   Alcotest.(check bool) "log with a negative revision is refused" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_log
+       (Wire_wiki.decode_wiki_log
           (parse_json
              {|{ "data": { "wikiLog": {
                "totalLines": 1, "unknownAction": 0, "unreadableLine": 0, "limit": 50,
@@ -1517,10 +1517,10 @@ let test_wire_knowledge () =
              } } }|})));
   Alcotest.(check bool) "wiki log read names its limit as a variable" true
     (String.ends_with ~suffix:"&variables=%7B%22limit%22%3A30%7D"
-       (Wire_knowledge.wiki_log_path ~limit:30));
+       (Wire_wiki.wiki_log_path ~limit:30));
   let ws =
     expect_ok "wiki search"
-      (Wire_knowledge.decode_wiki_search
+      (Wire_wiki.decode_wiki_search
          (parse_json
             {|{ "data": { "wikiSearch": {
               "query": "ops", "limit": 30,
@@ -1538,12 +1538,12 @@ let test_wire_knowledge () =
   Alcotest.(check bool) "search source and tier are read from the enums" true
     (match ws.results with
      | [ r ] ->
-         r.source = Wire_knowledge.Source_direct_experience
-         && r.match_tier = Wire_knowledge.Tier_whole_query
+         r.source = Wire_wiki.Source_direct_experience
+         && r.match_tier = Wire_wiki.Tier_whole_query
      | _ -> false);
   Alcotest.(check bool) "search refuses a negative revision" true
     (Result.is_error
-       (Wire_knowledge.decode_wiki_search
+       (Wire_wiki.decode_wiki_search
           (parse_json
              {|{ "data": { "wikiSearch": {
                "query": "ops", "limit": 30,
@@ -1557,18 +1557,18 @@ let test_wire_knowledge () =
                }]
              } } }|})));
   Alcotest.(check bool) "search path asks for the query and the limit" true
-    (let path = Wire_knowledge.wiki_search_path ~query:"ops runbook" ~limit:30 in
+    (let path = Wire_wiki.wiki_search_path ~query:"ops runbook" ~limit:30 in
      String.length path > 9
      && String.sub path 0 9 = "/graphql?"
      && String.ends_with ~suffix:"%7B%22limit%22%3A30%2C%22query%22%3A%22ops%20runbook%22%7D" path);
   let put_create =
-    Wire_knowledge.encode_wiki_put_request
+    Wire_wiki.encode_wiki_put_request
       {
         expected_revision = None;
         expected_sha256 = None;
         title = "New";
         summary = "S";
-        source = Wire_knowledge.Source_research;
+        source = Wire_wiki.Source_research;
         tags = [];
         body = "hello";
         note = "create";
@@ -1589,7 +1589,7 @@ let test_wire_knowledge () =
   in
   let world_mem =
     expect_ok "world memory"
-      (Wire_knowledge.decode_world_memory
+      (Wire_world_memory.decode_world_memory
          (parse_json
             (Printf.sprintf
                {|{ "data": { "worldMemory": {
@@ -1616,7 +1616,7 @@ let test_wire_knowledge () =
   Alcotest.(check int) "claims_count" 2 world_mem.claims_count;
   Alcotest.(check int) "no edges" 0 (List.length world_mem.edges);
   Alcotest.(check bool) "no digest is a missing briefing" true
-    (world_mem.briefing.status = Wire_knowledge.Briefing_missing
+    (world_mem.briefing.status = Wire_world_memory.Briefing_missing
      && world_mem.ledger_sha256 = None);
   (match world_mem.active_conflicts with
   | [ { conflict_id = "c1:c2"; description = "Port conflict"; member_count = 2;
@@ -1628,7 +1628,7 @@ let test_wire_knowledge () =
   (* World Memory with a digest, edges and a stopped writer *)
   let world_mem_mvcc =
     expect_ok "world memory mvcc edges"
-      (Wire_knowledge.decode_world_memory
+      (Wire_world_memory.decode_world_memory
          (parse_json
             (Printf.sprintf
                {|{ "data": { "worldMemory": {
@@ -1655,27 +1655,27 @@ let test_wire_knowledge () =
     (List.hd world_mem_mvcc.claims).scope;
   Alcotest.(check int) "decoded 2 world edges" 2 (List.length world_mem_mvcc.edges);
   Alcotest.(check bool) "edge0 kind contradicts" true
-    (Wire_knowledge.equal_world_edge_kind
+    (Wire_world_memory.equal_world_edge_kind
        (List.hd world_mem_mvcc.edges).kind
-       Wire_knowledge.World_edge_contradicts);
+       Wire_world_memory.World_edge_contradicts);
   Alcotest.(check bool) "a digest is the current briefing" true
     (world_mem_mvcc.briefing
-     = { status = Wire_knowledge.Briefing_current; text = Some "ok";
+     = { status = Wire_world_memory.Briefing_current; text = Some "ok";
          source_ids_count = 2 }
      && world_mem_mvcc.ledger_sha256 = Some "dead");
   (match world_mem_mvcc.librarian_writers with
-  | Wire_knowledge.Writers_running
+  | Wire_world_memory.Writers_running
       { error_count = 1; keepers =
-          [ { keeper = "k5"; state = Wire_knowledge.Writer_stopped "log diverged";
+          [ { keeper = "k5"; state = Wire_world_memory.Writer_stopped "log diverged";
               available_act_tokens = [ "resume"; "adopt" ];
               snapshot_file =
-                Some (Wire_knowledge.Snapshot_file_present { sha = "abc"; bytes = 12 }) } ];
+                Some (Wire_world_memory.Snapshot_file_present { sha = "abc"; bytes = 12 }) } ];
         _ } -> ()
-  | Wire_knowledge.Writers_none_in_process | Wire_knowledge.Writers_running _ ->
+  | Wire_world_memory.Writers_none_in_process | Wire_world_memory.Writers_running _ ->
       Alcotest.fail "expected one stopped writer with its acts and snapshot file");
   ignore
     (expect_err "reject unknown world edge kind"
-       (Wire_knowledge.decode_world_memory
+       (Wire_world_memory.decode_world_memory
           (parse_json
              {|{ "data": { "worldMemory": {
                "state": "AVAILABLE", "digest": null, "claims": [],
@@ -1684,7 +1684,7 @@ let test_wire_knowledge () =
              } } }|})));
   ignore
     (expect_err "reject a stopped writer without its reason"
-       (Wire_knowledge.decode_world_memory
+       (Wire_world_memory.decode_world_memory
           (parse_json
              {|{ "data": { "worldMemory": {
                "state": "AVAILABLE", "digest": null, "claims": [], "edges": [],
@@ -1694,19 +1694,19 @@ let test_wire_knowledge () =
                  "availableActs": [], "snapshotFile": null }] }
              } } }|})));
   (match world_mem.librarian_writers with
-  | Wire_knowledge.Writers_running
+  | Wire_world_memory.Writers_running
       {
         keepers =
           [
-            { state = Wire_knowledge.Writer_idle; _ };
-            { state = Wire_knowledge.Writer_asking; _ };
-            { state = Wire_knowledge.Writer_resting; _ };
-            { state = Wire_knowledge.Writer_refused_at_bottom; _ };
+            { state = Wire_world_memory.Writer_idle; _ };
+            { state = Wire_world_memory.Writer_asking; _ };
+            { state = Wire_world_memory.Writer_resting; _ };
+            { state = Wire_world_memory.Writer_refused_at_bottom; _ };
           ];
         _;
       } ->
       ()
-  | Wire_knowledge.Writers_none_in_process | Wire_knowledge.Writers_running _ ->
+  | Wire_world_memory.Writers_none_in_process | Wire_world_memory.Writers_running _ ->
       Alcotest.fail "expected live idle/asking/resting/refused_at_bottom writer states");
   (* Real Keeper Memory Diff: nullable range, updated/retracted, retrieval_count, relation=revision, writer_status object *)
   let keeper_diff_fixture = parse_json
@@ -1729,7 +1729,7 @@ let test_wire_knowledge () =
                 "writer_status": { "kind": "writer", "row": { "state": "resting" } }
               }
             }|} in
-  let decode body = expect_ok "keeper memory diff" (Wire_knowledge.decode_memory_diff body) in
+  let decode body = expect_ok "keeper memory diff" (Wire_memory_diff.decode_memory_diff body) in
   let kdiff = decode keeper_diff_fixture in
   let covered coverage =
     match keeper_diff_fixture with
@@ -1740,7 +1740,7 @@ let test_wire_knowledge () =
   let folded = `Assoc ["through_seq", `Int 3; "min_revision", `Int 1; "max_revision", `Int 2;
                        "min_at", `Float 1.; "max_at", `Float 3.] in
   (match covered (`Assoc ["status", `String "complete"; "folded_detail", folded]) with
-   | Wire_knowledge.Keeper_diff { counts = { history_coverage = Some (Complete_with_retention f); _ }; _ } ->
+   | Wire_memory_diff.Keeper_diff { counts = { history_coverage = Some (Complete_with_retention f); _ }; _ } ->
      Alcotest.(check int) "recent complete response retains its historical boundary" 3 f.through_seq
    | _ -> Alcotest.fail "missing retention boundary");
   let partial = `Assoc ["status", `String "partial"; "folded_detail", folded; "retention_applies", `Bool true;
@@ -1749,7 +1749,7 @@ let test_wire_knowledge () =
     "missing_sequences", `List []; "unsequenced_in_window", `Int 0; "unplaced_in_revision_range", `Int 0;
     "unreadable_lines", `Int 1; "unresolved_successors", `Int 0; "snapshot_ahead", `Bool false; "snapshot_behind", `Bool false] in
   (match covered partial with
-   | Wire_knowledge.Keeper_diff { counts = { history_coverage = Some (Partial_history p); _ }; _ } ->
+   | Wire_memory_diff.Keeper_diff { counts = { history_coverage = Some (Partial_history p); _ }; _ } ->
      Alcotest.(check bool) "range, cause and damaged versus conflicting records remain distinguishable" true
        (p.retention_applies && p.limit_causes = [Archive_bytes; Result_rows] && p.missing_sequences = []
         && p.unreadable_lines = 1 && p.conflicting_sequences = 2)
@@ -1775,27 +1775,27 @@ let test_wire_knowledge () =
        body = Keeper_diff { added = [{ retrieval = None; _ }]; _ }; _ } -> ()
    | _ -> Alcotest.fail "the diff keeps the fact and leaves retrieval unobserved");
   (match kdiff.body with
-  | Wire_knowledge.Keeper_diff
+  | Wire_memory_diff.Keeper_diff
       {
         writer_status =
-          Some (Wire_knowledge.Keeper_writer_active { state = Wire_knowledge.Writer_resting; _ });
+          Some (Wire_memory_diff.Keeper_writer_active { state = Wire_world_memory.Writer_resting; _ });
         _;
       } ->
       ()
-  | Wire_knowledge.Keeper_diff _ | Wire_knowledge.World_diff _ ->
+  | Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _ ->
       Alcotest.fail "expected Keeper_writer_active Writer_resting");
   (* POST /memory/act still decodes "store": "open" *)
   let act_ans =
     expect_ok "memory act open"
-      (Wire_knowledge.decode_memory_act_answer ~status_code:200
+      (Wire_world_memory.decode_memory_act_answer ~status_code:200
          (parse_json {|{ "store": "open" }|}))
   in
   Alcotest.(check bool) "memory act done open" true
-    (act_ans = Wire_knowledge.Memory_act_done Wire_knowledge.Writer_open);
+    (act_ans = Wire_world_memory.Memory_act_done Wire_world_memory.Writer_open);
   (* World scope diff *)
   let wdiff =
     expect_ok "world memory diff"
-      (Wire_knowledge.decode_memory_diff
+      (Wire_memory_diff.decode_memory_diff
          (parse_json
             {|{
               "scope": { "kind": "world" },
@@ -1814,17 +1814,17 @@ let test_wire_knowledge () =
             }|}))
   in
   (match wdiff.body with
-  | Wire_knowledge.World_diff
+  | Wire_memory_diff.World_diff
       { counts = { total_claims_now = 3; added = 1; _ }
       ; history = Some { edge_changes = 2; index_updates = 3; digest_commits = 4; missing_evidence = 5; retained_from_seq = Some 2 }
       ; added = [{ claim_text = Some "Original claim"; _ }]
       ; updated = [{ before_text = Some "Original claim"; claim_text = Some "Current claim"; _ }]
       ; _
       } -> ()
-  | Wire_knowledge.Keeper_diff _ | Wire_knowledge.World_diff _ ->
+  | Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _ ->
       Alcotest.fail "expected World_diff");
   (* Act_skip_line sends integer offset, NOT target *)
-  let skip_req = Wire_knowledge.encode_memory_act_request (Wire_knowledge.Act_skip_line { offset = 128 }) in
+  let skip_req = Wire_world_memory.encode_memory_act_request (Wire_world_memory.Act_skip_line { offset = 128 }) in
   Alcotest.(check (list string)) "skip_line keys" [ "action"; "offset" ] (assoc_keys skip_req);
   Alcotest.(check int) "skip_line offset" 128
     (match json_field "offset" skip_req with
@@ -1872,12 +1872,12 @@ let test_wiki_lint_embed_kinds_and_tally () =
   in
   let lint =
     expect_ok "wiki lint report"
-      (Wire_knowledge.decode_wiki_lint (lint_of (counts, kinds_json)))
+      (Wire_wiki.decode_wiki_lint (lint_of (counts, kinds_json)))
   in
-  let kinds = List.map (fun (f : Wire_knowledge.wiki_lint_finding) -> f.kind) lint.findings in
+  let kinds = List.map (fun (f : Wire_wiki.wiki_lint_finding) -> f.kind) lint.findings in
   Alcotest.(check bool) "every embed kind decodes to its own constructor" true
     (kinds
-     = Wire_knowledge.
+     = Wire_wiki.
          [
            Broken_media_embed;
            Broken_wiki_embed;
@@ -1889,16 +1889,16 @@ let test_wiki_lint_embed_kinds_and_tally () =
   Alcotest.(check int) "a kind the list omits counts 0" 0 lint.counts.unsupported_embed;
   Alcotest.(check int) "duplicate count is the candidate list's length" 1
     lint.counts.duplicate_title_candidates;
-  let tally = Wire_knowledge.wiki_lint_tally lint.counts in
+  let tally = Wire_wiki.wiki_lint_tally lint.counts in
   Alcotest.(check (list int)) "duplicates, orphans, broken, other, informational"
     [ 1; 1; 5; 1; 109 ]
     [ tally.duplicates; tally.orphans; tally.broken; tally.other; tally.informational ];
   Alcotest.(check bool) "unsupported links are informational" true
-    (Wire_knowledge.wiki_lint_kind_is_informational Wire_knowledge.Unsupported_link);
+    (Wire_wiki.wiki_lint_kind_is_informational Wire_wiki.Unsupported_link);
   Alcotest.(check bool) "unconfirmed orphans are informational" true
-    (Wire_knowledge.wiki_lint_kind_is_informational Wire_knowledge.Orphan_unconfirmed);
+    (Wire_wiki.wiki_lint_kind_is_informational Wire_wiki.Orphan_unconfirmed);
   Alcotest.(check bool) "broken links are warnings" false
-    (Wire_knowledge.wiki_lint_kind_is_informational Wire_knowledge.Broken_link);
+    (Wire_wiki.wiki_lint_kind_is_informational Wire_wiki.Broken_link);
   (* The shape the server sends: a row for every kind, and findings that carry
      the optional fields of a gap, a hole and an unreadable page. *)
   let all_kinds =
@@ -1932,7 +1932,7 @@ let test_wiki_lint_embed_kinds_and_tally () =
   in
   let full =
     expect_ok "wiki lint report with a row for every kind"
-      (Wire_knowledge.decode_wiki_lint (lint_of (full_counts, full_findings)))
+      (Wire_wiki.decode_wiki_lint (lint_of (full_counts, full_findings)))
   in
   Alcotest.(check int) "log gap count" 3 full.counts.revision_log_gap;
   Alcotest.(check int) "zero rows stay zero" 0 full.counts.broken_link;
@@ -1949,7 +1949,7 @@ let test_wiki_lint_embed_kinds_and_tally () =
        Alcotest.(check (option string)) "a blank form is absent" None unreadable.form
    | _ -> Alcotest.fail "expected three findings");
   let refused label body =
-    ignore (expect_err label (Wire_knowledge.decode_wiki_lint (lint_of body)))
+    ignore (expect_err label (Wire_wiki.decode_wiki_lint (lint_of body)))
   in
   refused "a blank subject"
     (counts, {|[ { "kind": "ORPHAN", "subject": " ", "page": null, "file": null, "line": null,
@@ -1960,7 +1960,7 @@ let test_wiki_lint_embed_kinds_and_tally () =
     ({|[ { "kind": "ORPHAN", "count": 1 }, { "kind": "ORPHAN", "count": 2 } ]|}, "[]");
   refused "a negative count" ({|[ { "kind": "ORPHAN", "count": -1 } ]|}, "[]");
   Alcotest.(check bool) "lint read is a GET of /graphql" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_knowledge.wiki_lint_path)
+    (String.starts_with ~prefix:"/graphql?query=" Wire_wiki.wiki_lint_path)
 
 (* 5. Wire_runtime: $0 Sub/$0 Exhausted/? Unreported, real paths, browser-lane, clients *)
 let test_wire_runtime () =
@@ -3177,12 +3177,12 @@ let test_live_round1_wire_payloads () =
   in
   let feed =
     expect_ok "live board with postKind=HUMAN"
-      (Wire_knowledge.decode_board_feed ~observed_at:t0 live_board_json)
+      (Wire_board.decode_board_feed ~observed_at:t0 live_board_json)
   in
   Alcotest.(check int) "2 board posts decoded" 2 (List.length feed.posts);
   (match (List.hd feed.posts).post_kind with
-  | Some Wire_knowledge.Human_post -> ()
-  | Some (Wire_knowledge.Automation_post | Wire_knowledge.System_post) | None ->
+  | Some Wire_board.Human_post -> ()
+  | Some (Wire_board.Automation_post | Wire_board.System_post) | None ->
       Alcotest.fail "expected postKind=HUMAN -> Human_post");
 
   (* P1-2: Live GraphQL Query.planning with criterionReview.state,
@@ -3255,7 +3255,7 @@ let test_live_round1_wire_payloads () =
   in
   let snap, live_counts =
     expect_ok "live planning snapshot via GraphQL"
-      (Wire_work.decode_planning_graphql ~observed_at:t0 live_planning_json)
+      (Wire_planning.decode_planning_graphql ~observed_at:t0 live_planning_json)
   in
   Alcotest.(check int) "live backlog done = 5" 5 live_counts.done_total;
   Alcotest.(check int) "3 live goals decoded" 3 (List.length snap.goals);
@@ -3266,20 +3266,20 @@ let test_live_round1_wire_payloads () =
   Alcotest.(check string) "quantity measure formatted" "<= 50 ms" g1.measure;
   Alcotest.(check string) "done_when measure formatted" "All 37 PNGs pass gate" g2.measure;
   (match g0.criterion_verdict with
-  | Wire_work.Criterion_valid -> ()
-  | Wire_work.Criterion_pending | Wire_work.Criterion_invalid _
-  | Wire_work.Criterion_unavailable _ ->
+  | Wire_goals.Criterion_valid -> ()
+  | Wire_goals.Criterion_pending | Wire_goals.Criterion_invalid _
+  | Wire_goals.Criterion_unavailable _ ->
       Alcotest.fail "expected state=viable -> Criterion_valid");
   (match g1.criterion_verdict with
-  | Wire_work.Criterion_pending -> ()
-  | Wire_work.Criterion_valid | Wire_work.Criterion_invalid _
-  | Wire_work.Criterion_unavailable _ ->
+  | Wire_goals.Criterion_pending -> ()
+  | Wire_goals.Criterion_valid | Wire_goals.Criterion_invalid _
+  | Wire_goals.Criterion_unavailable _ ->
       Alcotest.fail "expected state=unchecked -> Criterion_pending");
   (match g2.criterion_verdict with
-  | Wire_work.Criterion_invalid reason ->
+  | Wire_goals.Criterion_invalid reason ->
       Alcotest.(check string) "needs_revision reason" "Add exact viewport list" reason
-  | Wire_work.Criterion_pending | Wire_work.Criterion_valid
-  | Wire_work.Criterion_unavailable _ ->
+  | Wire_goals.Criterion_pending | Wire_goals.Criterion_valid
+  | Wire_goals.Criterion_unavailable _ ->
       Alcotest.fail "expected state=needs_revision -> Criterion_invalid");
 
   (* Live GraphQL Query.tasks + linked_task_count enrichment *)
@@ -3326,10 +3326,10 @@ let test_live_round1_wire_payloads () =
   in
   let tasks =
     expect_ok "live GraphQL tasks"
-      (Wire_work.decode_tasks_graphql live_tasks_graphql_json)
+      (Wire_tasks.decode_tasks_graphql live_tasks_graphql_json)
   in
   Alcotest.(check int) "2 live tasks decoded" 2 (List.length tasks);
-  let enriched = Wire_work.enrich_planning_with_tasks ~observed_at:t0 snap tasks in
+  let enriched = Wire_planning.enrich_planning_with_tasks ~observed_at:t0 snap tasks in
   Alcotest.(check int) "enriched has 2 tasks" 2 (List.length enriched.tasks);
   let g0_e = List.nth enriched.goals 0 in
   let g1_e = List.nth enriched.goals 1 in
@@ -3435,7 +3435,7 @@ let test_round2_wire_regressions () =
          default_gate_tail)
   in
   let live_gate =
-    expect_ok "live gate approval_queue" (Wire_work.decode_gate_snapshot live_gate_json)
+    expect_ok "live gate approval_queue" (Wire_gate.decode_gate_snapshot live_gate_json)
   in
   Alcotest.(check int) "1 live gate decoded" 1 (List.length live_gate.pending);
   let g0 = List.hd live_gate.pending in
@@ -3445,7 +3445,7 @@ let test_round2_wire_regressions () =
   Alcotest.(check string) "gate phase" "human_required" g0.phase;
   let empty_gate =
     expect_ok "live gate empty approval_queue"
-      (Wire_work.decode_gate_snapshot
+      (Wire_gate.decode_gate_snapshot
          (parse_json
             (Printf.sprintf
                {|{ "data": { "dashboardGate": {
@@ -3459,7 +3459,7 @@ let test_round2_wire_regressions () =
     None empty_gate.pending_error;
   let unreadable_gate =
     expect_ok "gate snapshot with an unavailable queue"
-      (Wire_work.decode_gate_snapshot
+      (Wire_gate.decode_gate_snapshot
          (parse_json
             (Printf.sprintf
                {|{ "data": { "dashboardGate": {
@@ -4309,7 +4309,7 @@ let test_v25_data_pipeline_decoders () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let _, backlog =
     expect_ok "decode_planning_graphql backlog counts"
-      (Wire_work.decode_planning_graphql ~observed_at:t0
+      (Wire_planning.decode_planning_graphql ~observed_at:t0
          (parse_json
             {|{ "data": { "planning": { "__typename": "PlanningSnapshot", "goals": [], "taskBacklog": { "todo": 5, "claimed": 2, "inProgress": 3, "awaitingVerification": 0, "done": 9, "cancelled": 1 } } } }|}))
   in
@@ -4317,18 +4317,18 @@ let test_v25_data_pipeline_decoders () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   ignore
     (expect_err "GoalStoreUnavailable returns Error"
-       (Wire_work.decode_planning_graphql ~observed_at:t0
+       (Wire_planning.decode_planning_graphql ~observed_at:t0
           (parse_json
              {|{ "data": { "planning": { "__typename": "GoalStoreUnavailable", "reason": "NOT_JSON", "field": null, "file": "/tmp/goals.json", "mirror": { "status": "MIRROR_ABSENT", "goalCount": null }, "resetStep": "RESET_GOAL_STORE" } } }|}))
       : string);
   (* Hand JSON kept: [data] is null with an errors list, so there is no query_root to encode. *)
   ignore
     (expect_err "GraphQL errors envelope returns Error"
-       (Wire_work.decode_planning_graphql ~observed_at:t0
+       (Wire_planning.decode_planning_graphql ~observed_at:t0
           (parse_json {|{ "data": null, "errors": [ { "message": "boom" } ] }|}))
       : string);
   Alcotest.(check bool) "board_list_path sends excludeSystem=true via GraphQL variables" true
-    (let p = Wire_knowledge.board_list_path ~signal_only:true () in
+    (let p = Wire_board.board_list_path ~signal_only:true () in
      let needle = "%22excludeSystem%22%3Atrue" in
      let plen = String.length p in
      let nlen = String.length needle in
@@ -4340,7 +4340,7 @@ let test_v25_data_pipeline_decoders () =
      String.starts_with ~prefix:"/graphql?query=" p && find 0);
   let verify_feed =
     expect_ok "decode Verify: post with isSignal=false"
-      (Wire_knowledge.decode_board_feed ~observed_at:t0
+      (Wire_board.decode_board_feed ~observed_at:t0
          (parse_json
             {|{
               "data": {
@@ -4599,22 +4599,22 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
       }|}
   in
   let decoded_diff = expect_ok "memory diff with canonical stop & snapshot_file"
-      (Wire_knowledge.decode_memory_diff diff_json) in
+      (Wire_memory_diff.decode_memory_diff diff_json) in
   (match decoded_diff.body with
-  | Wire_knowledge.Keeper_diff
+  | Wire_memory_diff.Keeper_diff
       {
         writer_status =
           Some
-            (Wire_knowledge.Keeper_writer_active
+            (Wire_memory_diff.Keeper_writer_active
                { state; available_act_tokens; snapshot_file });
         _;
       } ->
       Alcotest.(check bool) "state decodes canonical stop field" true
-        (state = Wire_knowledge.Writer_stopped "store_stopped_log_unreadable");
+        (state = Wire_world_memory.Writer_stopped "store_stopped_log_unreadable");
       Alcotest.(check (list string)) "available_acts decoded"
         [ "adopt"; "restart_reading" ] available_act_tokens;
       Alcotest.(check bool) "snapshot_file present decoded" true
-        (snapshot_file = Some (Wire_knowledge.Snapshot_file_present { sha = "abcdef0123456789"; bytes = 512 }))
+        (snapshot_file = Some (Wire_world_memory.Snapshot_file_present { sha = "abcdef0123456789"; bytes = 512 }))
   | _ -> Alcotest.fail "expected Keeper_diff with Keeper_writer_active");
   (* 2. decode_memory_os_internals *)
   let internals_json =
@@ -4646,7 +4646,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
       }|}
   in
   let mi = expect_ok "memory_os_internals"
-      (Wire_knowledge.decode_memory_os_internals internals_json) in
+      (Wire_keeper_memory_journal.decode_memory_os_internals internals_json) in
   Alcotest.(check string) "internals keeper" "alpha" mi.keeper;
   Alcotest.(check int) "compaction epochs" 2 mi.compaction.epoch_count;
   Alcotest.(check (option int)) "typed observation count" (Some 9) mi.compaction.observations_count;
@@ -5630,16 +5630,16 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
   (* 1. Endpoint builders *)
   Alcotest.(check string) "memory-facts path"
     "/api/v1/keepers/e-masc-leader/memory-facts"
-    (Wire_knowledge.keeper_memory_facts_path ~keeper:"e-masc-leader");
+    (Wire_keeper_memory.keeper_memory_facts_path ~keeper:"e-masc-leader");
   Alcotest.(check string) "memory-activity path"
     "/api/v1/keepers/e-masc-leader/memory-journal?activity=1&limit=50"
-    (Wire_knowledge.keeper_memory_activity_path ~keeper:"e-masc-leader" ());
+    (Wire_keeper_memory.keeper_memory_activity_path ~keeper:"e-masc-leader" ());
   Alcotest.(check string) "memory-health fleet path"
     "/api/v1/dashboard/keeper-memory-health"
-    (Wire_knowledge.keeper_memory_health_path ());
+    (Wire_keeper_memory_health.keeper_memory_health_path ());
   Alcotest.(check string) "memory-health scoped path"
     "/api/v1/dashboard/keeper-memory-health?keeper=alpha%201"
-    (Wire_knowledge.keeper_memory_health_path ~keeper:"alpha 1" ());
+    (Wire_keeper_memory_health.keeper_memory_health_path ~keeper:"alpha 1" ());
 
   (* 2. decode_keeper_memory_facts: present + observed/board/derived + retrieval + source_bound *)
   let facts_json =
@@ -5711,42 +5711,42 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
         "events_read_error": null
       }|}
   in
-  let mf = expect_ok "memory facts present" (Wire_knowledge.decode_keeper_memory_facts facts_json) in
+  let mf = expect_ok "memory facts present" (Wire_keeper_memory.decode_keeper_memory_facts facts_json) in
   Alcotest.(check string) "facts keeper" "alpha" mf.keeper;
   (match mf.ordinary with
-  | Wire_knowledge.Memory_store_present ord ->
+  | Wire_keeper_memory.Memory_store_present ord ->
       Alcotest.(check int) "ordinary rev" 12 ord.revision;
       Alcotest.(check int) "2 ordinary facts" 2 (List.length ord.facts);
       Alcotest.(check int) "1 support invalidation" 1 (List.length ord.support_invalidations);
       let f0 = List.nth ord.facts 0 in
       let f1 = List.nth ord.facts 1 in
       Alcotest.(check string) "cat0" "lesson"
-        (Wire_knowledge.memory_fact_category_to_string f0.category);
+        (Wire_keeper_memory.memory_fact_category_to_string f0.category);
       Alcotest.(check string) "cat1 custom" "custom_topic"
-        (Wire_knowledge.memory_fact_category_to_string f1.category);
+        (Wire_keeper_memory.memory_fact_category_to_string f1.category);
       Alcotest.(check (list string)) "f0 merged_from decoded"
         [ "m-raw-1"; "m-raw-2" ] f0.merged_from;
       Alcotest.(check (list string)) "f1 absent merged_from defaults empty"
         [] f1.merged_from;
       (match f0.events.retrieval with
-      | Wire_knowledge.Retrieved { count = 5; distinct_days = 2; _ } -> ()
-      | Wire_knowledge.Retrieved _ | Wire_knowledge.Never_retrieved ->
+      | Wire_keeper_memory.Retrieved { count = 5; distinct_days = 2; _ } -> ()
+      | Wire_keeper_memory.Retrieved _ | Wire_keeper_memory.Never_retrieved ->
           Alcotest.fail "expected Retrieved 5/2");
       (match f1.events.retrieval with
-      | Wire_knowledge.Never_retrieved -> ()
-      | Wire_knowledge.Retrieved _ -> Alcotest.fail "expected Never_retrieved")
-  | Wire_knowledge.Memory_store_absent | Wire_knowledge.Memory_store_read_error _ ->
+      | Wire_keeper_memory.Never_retrieved -> ()
+      | Wire_keeper_memory.Retrieved _ -> Alcotest.fail "expected Never_retrieved")
+  | Wire_keeper_memory.Memory_store_absent | Wire_keeper_memory.Memory_store_read_error _ ->
       Alcotest.fail "expected present ordinary memory");
   (match mf.source_bound with
-  | Wire_knowledge.Memory_store_present sb ->
+  | Wire_keeper_memory.Memory_store_present sb ->
       Alcotest.(check int) "1 source fact" 1 (List.length sb.facts);
       Alcotest.(check int) "1 source invalidation" 1 (List.length sb.invalidations)
-  | Wire_knowledge.Memory_store_absent | Wire_knowledge.Memory_store_read_error _ ->
+  | Wire_keeper_memory.Memory_store_absent | Wire_keeper_memory.Memory_store_read_error _ ->
       Alcotest.fail "expected present source_bound memory");
   (* Absent & read_error states *)
   let mf_states =
     expect_ok "absent + read_error"
-      (Wire_knowledge.decode_keeper_memory_facts
+      (Wire_keeper_memory.decode_keeper_memory_facts
          (parse_json
             {|{
               "keeper": "beta",
@@ -5757,12 +5757,12 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
             }|}))
   in
   (match mf_states.ordinary, mf_states.source_bound with
-  | Wire_knowledge.Memory_store_absent, Wire_knowledge.Memory_store_read_error "disk corrupt" -> ()
+  | Wire_keeper_memory.Memory_store_absent, Wire_keeper_memory.Memory_store_read_error "disk corrupt" -> ()
   | _ -> Alcotest.fail "expected absent ordinary + read_error source_bound");
   (* Strict rejections on memory-facts *)
   ignore
     (expect_err "reject blank merged_from entry"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{
                "keeper": "alpha",
@@ -5783,7 +5783,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
              }|})));
   ignore
     (expect_err "reject forbidden category 'all'"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{
                "keeper": "alpha",
@@ -5803,7 +5803,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
       : string);
   ignore
     (expect_err "reject inconsistent retrieval count=0 with timestamp"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{
                "keeper": "alpha",
@@ -5847,79 +5847,79 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
         }
       }|}
   in
-  let act = expect_ok "memory activity 8 kinds" (Wire_knowledge.decode_keeper_memory_activity act_json) in
+  let act = expect_ok "memory activity 8 kinds" (Wire_keeper_memory.decode_keeper_memory_activity act_json) in
   Alcotest.(check int) "8 events decoded" 8 (List.length act.events);
   Alcotest.(check int) "undecodable_lines" 1 act.undecodable_lines;
   Alcotest.(check bool) "kind 0 created" true
-    (Wire_knowledge.equal_memory_activity_kind (List.nth act.events 0).kind
-       Wire_knowledge.Activity_created);
+    (Wire_keeper_memory.equal_memory_activity_kind (List.nth act.events 0).kind
+       Wire_keeper_memory.Activity_created);
   Alcotest.(check bool) "kind 7 relation_unavailable" true
-    (Wire_knowledge.equal_memory_activity_kind (List.nth act.events 7).kind
-       Wire_knowledge.Activity_relation_unavailable);
+    (Wire_keeper_memory.equal_memory_activity_kind (List.nth act.events 7).kind
+       Wire_keeper_memory.Activity_relation_unavailable);
   ignore
     (expect_err "reject unknown activity kind"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"teleported","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null}]}}|}))
       : string);
   ignore
     (expect_err "reject created with non-empty before"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"created","before":[{"memory_id":"f0","claim":"old"}],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null}]}}|}))
       : string);
   ignore
     (expect_err "reject removed with null claim"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"removed","before":[{"memory_id":"f0","claim":null}],"after":[],"reason":null}]}}|}))
       : string);
   ignore
     (expect_err "reject relation_unavailable with empty before"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"relation_unavailable","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":"missing link"}]}}|}))
       : string);
   ignore
     (expect_err "reject activity event missing reason field"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":1.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}]}]}}|}))
       : string);
   ignore
     (expect_err "reject activity event with negative recorded_at"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":1,"notes":[],"events":[{"identity":"x","recorded_at":-5.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null}]}}|}))
       : string);
   ignore
     (expect_err "reject duplicate activity identities"
-       (Wire_knowledge.decode_keeper_memory_activity
+       (Wire_keeper_memory.decode_keeper_memory_activity
           (parse_json
              {|{"keeper":"alpha","undecodable_lines":0,"activity":{"limit":10,"journal_lines":2,"notes":[],"events":[{"identity":"dup","recorded_at":1.0,"revision":1,"kind":"created","before":[],"after":[{"memory_id":"f1","claim":"c1"}],"reason":null},{"identity":"dup","recorded_at":2.0,"revision":2,"kind":"created","before":[],"after":[{"memory_id":"f2","claim":"c2"}],"reason":null}]}}|}))
       : string);
   (* Additional strict memory-facts rejections: bad custom category, empty premise_ids, missing support_invalidations *)
   ignore
     (expect_err "reject consecutive underscore category a__b"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[{"memory_id":"m1","claim":"x","category":"a__b","origin":"authored","first_seen":1.0,"last_seen":2.0,"basis":{"kind":"observed"},"events":{"retrieved_count":0,"retrieved_distinct_days":0,"last_retrieved_at":null,"retracted_count":0,"revised_from":[]}}],"support_invalidations":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
       : string);
   ignore
     (expect_err "reject trailing underscore category a_"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[{"memory_id":"m1","claim":"x","category":"a_","origin":"authored","first_seen":1.0,"last_seen":2.0,"basis":{"kind":"observed"},"events":{"retrieved_count":0,"retrieved_distinct_days":0,"last_retrieved_at":null,"retracted_count":0,"revised_from":[]}}],"support_invalidations":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
       : string);
   ignore
     (expect_err "reject derived fact with empty premise_ids"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[{"memory_id":"m1","claim":"x","category":"fact","origin":"authored","first_seen":1.0,"last_seen":2.0,"basis":{"kind":"derived","derivations":[{"rule_id":"r1","premise_ids":[]}]},"events":{"retrieved_count":0,"retrieved_distinct_days":0,"last_retrieved_at":null,"retracted_count":0,"revised_from":[]}}],"support_invalidations":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
       : string);
   ignore
     (expect_err "reject ordinary present missing support_invalidations"
-       (Wire_knowledge.decode_keeper_memory_facts
+       (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
       : string);
@@ -5994,7 +5994,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
          }|}
          bins_24_str)
   in
-  let fleet = expect_ok "memory health v19" (Wire_knowledge.decode_keeper_memory_health_fleet health_json) in
+  let fleet = expect_ok "memory health v19" (Wire_keeper_memory_health.decode_keeper_memory_health_fleet health_json) in
   Alcotest.(check int) "2 health rows" 2 (List.length fleet.keepers);
   let h0 = List.nth fleet.keepers 0 in
   let h1 = List.nth fleet.keepers 1 in
@@ -6009,12 +6009,12 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
   Alcotest.(check bool) "beta absent age_bins is None" true (Option.is_none h1.age_bins);
   ignore
     (expect_err "reject wrong health schema"
-       (Wire_knowledge.decode_keeper_memory_health_fleet
+       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
           (parse_json {|{"schema":"keeper.memory_os.current_health.v18","generated_at":1.0,"keepers":[]}|}))
       : string);
   ignore
     (expect_err "reject missing v19 source_* fields on health row"
-       (Wire_knowledge.decode_keeper_memory_health_fleet
+       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
           (parse_json
              (Printf.sprintf
                 {|{"schema":"keeper.memory_os.current_health.v19","generated_at":1.0,"keepers":[{"keeper_id":"a","revision":1,"updated_at":1.0,"facts":1,"observed_facts":1,"derived_facts":0,"support_invalidations":0,"snapshot_bytes":10,"added":0,"removed":0,"snapshot_present":true,"age_bins":%s,"facts_by_hour":[],"librarian_failures":0,"vision_ingest_errors":0,"read_error":null,"alerts":[]}]}|}
@@ -6022,7 +6022,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
       : string);
   ignore
     (expect_err "reject blank source_read_error on health row"
-       (Wire_knowledge.decode_keeper_memory_health_fleet
+       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
           (parse_json
              (Printf.sprintf
                 {|{"schema":"keeper.memory_os.current_health.v19","generated_at":1.0,"keepers":[{"keeper_id":"a","revision":1,"updated_at":1.0,"facts":1,"observed_facts":1,"derived_facts":0,"support_invalidations":0,"snapshot_bytes":10,"added":0,"removed":0,"snapshot_present":true,"age_bins":%s,"facts_by_hour":[],"librarian_failures":0,"vision_ingest_errors":0,"read_error":null,"source_revision":0,"source_facts":0,"source_invalidations":0,"source_snapshot_bytes":0,"source_snapshot_present":false,"source_read_error":"   ","alerts":[]}]}|}
@@ -6030,7 +6030,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
       : string);
   ignore
     (expect_err "reject 23-element age_bins"
-       (Wire_knowledge.decode_keeper_memory_health_fleet
+       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
           (parse_json
              {|{"schema":"keeper.memory_os.current_health.v19","generated_at":1.0,"keepers":[{"keeper_id":"a","revision":1,"updated_at":1.0,"facts":1,"observed_facts":1,"derived_facts":0,"support_invalidations":0,"snapshot_bytes":10,"added":0,"removed":0,"snapshot_present":true,"age_bins":[0,0,0],"facts_by_hour":[],"librarian_failures":0,"vision_ingest_errors":0,"read_error":null,"source_revision":0,"source_facts":0,"source_invalidations":0,"source_snapshot_bytes":0,"source_snapshot_present":false,"source_read_error":null,"alerts":[]}]}|}))
       : string)
@@ -6690,7 +6690,7 @@ let test_feature_wave1_wire_decoders () =
   (* 1. Live GraphQL Query.publishedArtifacts & Query.publishedArtifact *)
   let live_artifacts =
     expect_ok "live publishedArtifacts GraphQL"
-      (Wire_knowledge.decode_artifacts_list
+      (Wire_artifacts.decode_artifacts_list
          (parse_json
             {|{
               "data": {
@@ -6738,20 +6738,20 @@ let test_feature_wave1_wire_decoders () =
   Alcotest.(check string) "live id" "artifact-0123456789abcdef0123456789abcdef" a0.id;
   Alcotest.(check int) "live revision" 3 a0.revision;
   Alcotest.(check bool) "live format = Html" true
-    (Wire_knowledge.artifact_format_of_entry a0 = `Html);
+    (Wire_artifacts.artifact_format_of_entry a0 = `Html);
   Alcotest.(check string) "live body sha256" "abc123def456" a0.body.sha256;
   Alcotest.(check int) "live body bytes" 2048 a0.body.bytes;
   Alcotest.(check string) "live body mime" "text/html" a0.body.mime;
   Alcotest.(check string) "second artifact sha" "direct777" a1.body.sha256;
   Alcotest.(check bool) "second artifact format = Markdown" true
-    (Wire_knowledge.artifact_format_of_entry a1 = `Markdown);
+    (Wire_artifacts.artifact_format_of_entry a1 = `Markdown);
   Alcotest.(check string) "detail path with revision uses GraphQL GET"
     (Masc_tui_protocol.Published_artifact_graphql_query.get_path
        ~artifact_id:"art-weekly-01" ~revision:(Some 3))
-    (Wire_knowledge.published_artifact_detail_path ~id:"art-weekly-01" ~revision:3 ());
+    (Wire_artifacts.published_artifact_detail_path ~id:"art-weekly-01" ~revision:3 ());
   let detail =
     expect_ok "published artifact detail GraphQL"
-      (Wire_knowledge.decode_published_artifact_detail
+      (Wire_artifacts.decode_published_artifact_detail
          (parse_json
             {|{
               "data": {
@@ -6795,7 +6795,7 @@ let test_feature_wave1_wire_decoders () =
     (List.hd detail.revisions).sha256;
   Alcotest.(check (option (pair bool int))) "detail sharing includes its version"
     (Some (true, 2))
-    (Option.map (fun (s : Wire_knowledge.artifact_sharing) -> (s.shared, s.version))
+    (Option.map (fun (s : Wire_artifacts.artifact_sharing) -> (s.shared, s.version))
        detail.sharing);
 
   (* 2. Rich Browser Lane clients + inventoryIssues + per-tab read *)
@@ -7209,13 +7209,13 @@ let test_wave3_live_wire_codecs () =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   in
   Alcotest.(check bool) "valid 64 lowercase hex" true
-    (Wire_work.is_valid_notes_hash valid_hash);
+    (Wire_verification.is_valid_notes_hash valid_hash);
   Alcotest.(check bool) "rejects uppercase hex" false
-    (Wire_work.is_valid_notes_hash (String.uppercase_ascii valid_hash));
+    (Wire_verification.is_valid_notes_hash (String.uppercase_ascii valid_hash));
   Alcotest.(check bool) "rejects 63-char hex" false
-    (Wire_work.is_valid_notes_hash (String.sub valid_hash 0 63));
+    (Wire_verification.is_valid_notes_hash (String.sub valid_hash 0 63));
   Alcotest.(check bool) "rejects non-hex" false
-    (Wire_work.is_valid_notes_hash (String.make 64 'z'));
+    (Wire_verification.is_valid_notes_hash (String.make 64 'z'));
   (* The TUI reads harnessHealth over GraphQL (#57836), so the reply is a
      typed [Harness_health_graphql_t.query_root] encoded with [atdgen] inside
      the GraphQL [data] envelope, as the test_app stub does (#57860). *)
@@ -7269,7 +7269,7 @@ let test_wave3_live_wire_codecs () =
   in
   let hh =
     expect_ok "decode_harness_health"
-      (Wire_work.decode_harness_health
+      (Wire_verification.decode_harness_health
          (`Assoc
             [
               ( "data",
@@ -7282,17 +7282,17 @@ let test_wave3_live_wire_codecs () =
     (List.hd hh.recent_verdicts).gate;
   Alcotest.(check bool) "harness decision approve" true
     (match (List.hd hh.recent_verdicts).decision with
-     | Wire_work.Harness_approve -> true
-     | Wire_work.Harness_reject -> false);
+     | Wire_verification.Harness_approve -> true
+     | Wire_verification.Harness_reject -> false);
   Alcotest.(check string) "harness reason empty" ""
     (List.hd hh.recent_verdicts).reason;
   Alcotest.(check string) "harness verdict" "approve"
-    (Wire_work.harness_verdict_label (List.hd hh.recent_verdicts));
+    (Wire_verification.harness_verdict_label (List.hd hh.recent_verdicts));
   Alcotest.(check string) "harness notes_hash exact" valid_hash
     (List.hd hh.recent_verdicts).notes_hash;
   let vev =
     expect_ok "decode_verification_evidence"
-      (Wire_work.decode_verification_evidence
+      (Wire_verification.decode_verification_evidence
          (parse_json
             {|{ "data": { "verificationEvidence": {
                 "taskId": "task-1",
@@ -7335,37 +7335,37 @@ let test_wave3_live_wire_codecs () =
      the word the server names the reason by, and an item with no parseable
      reference has none. *)
   (match vev.items with
-   | [ Wire_work.Verif_ev_note _
-     ; Wire_work.Verif_ev_artifact
+   | [ Wire_verification.Verif_ev_note _
+     ; Wire_verification.Verif_ev_artifact
          { reference = "report.md"; content = "# OK"; bytes = 4 }
-     ; Wire_work.Verif_ev_stored_body
+     ; Wire_verification.Verif_ev_stored_body
          { reference = "long.log"; bytes = 300000
          ; sha256 =
              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
-     ; Wire_work.Verif_ev_binary
+     ; Wire_verification.Verif_ev_binary
          { reference = "shot.png"; bytes = 9; sha256 = "ab"; format = "png"
          ; body = Some "/tmp/shot.png" }
-     ; Wire_work.Verif_ev_check
+     ; Wire_verification.Verif_ev_check
          { reference = "check:run-1"; run = {|{"run_id":"run-1"}|}
          ; files = "a file the run saw was left out or changed since" }
-     ; Wire_work.Verif_ev_check
+     ; Wire_verification.Verif_ev_check
          { reference = "check:run-3"; run = "{}"
          ; files = "the run saw these files, but not artifact:b.txt, artifact:c.txt" }
-     ; Wire_work.Verif_ev_check
+     ; Wire_verification.Verif_ev_check
          { reference = "check:run-2"; run = "{}"
          ; files = "not compared with these files: artifact:a.css: missing" }
-     ; Wire_work.Verif_ev_collab
+     ; Wire_verification.Verif_ev_collab
          { reference = "board:p1"; content = "thread"; sha256 = "cd" }
-     ; Wire_work.Verif_ev_unreadable { reference = Some "missing.bin"; code = "read_error"; detail = Some "deleted" }
-     ; Wire_work.Verif_ev_unreadable
+     ; Wire_verification.Verif_ev_unreadable { reference = Some "missing.bin"; code = "read_error"; detail = Some "deleted" }
+     ; Wire_verification.Verif_ev_unreadable
          { reference = Some "huge.log"; code = "too_large"
          ; detail = Some "at least 67108865 bytes, ceiling 67108864 bytes" }
-     ; Wire_work.Verif_ev_unreadable
+     ; Wire_verification.Verif_ev_unreadable
          { reference = None; code = "invalid_reference"; detail = None } ] -> ()
    | items -> Alcotest.failf "unexpected verification evidence items: %d" (List.length items));
   let vev_unavailable =
     expect_ok "decode_verification_evidence unavailable"
-      (Wire_work.decode_verification_evidence
+      (Wire_verification.decode_verification_evidence
          (parse_json
             {|{ "data": { "verificationEvidence": {
                 "taskId": "task-1", "verificationId": "verif-1", "producer": null,
@@ -7381,7 +7381,7 @@ let test_wave3_live_wire_codecs () =
     (List.length vev_unavailable.items);
   let vsum =
     expect_ok "decode_verification_summary"
-      (Wire_work.decode_verification_summary
+      (Wire_verification.decode_verification_summary
          (parse_json
             {|{ "data": { "verificationSummary": { "__typename": "VerificationSummary", "generatedAt": "2026-11-23T08:00:00Z", "total": 10, "unreadable": [ { "path": "vrf-a.json", "detail": "bad criteria" } ], "fdObservation": { "processExhaustionTotal": 1, "systemExhaustionTotal": 0, "lastExhaustionAt": 1700000000.5, "externalWarnTotal": 2, "externalCritTotal": 0, "lastExternalSignalAt": null, "lastExternalSignalReason": null } } } }|}))
   in
@@ -7393,7 +7393,7 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check (option string)) "verif summary unreported signal reason" None
     vsum.fd_observation.last_external_signal_reason;
   (match
-     Wire_work.decode_verification_summary
+     Wire_verification.decode_verification_summary
        (parse_json
           {|{ "data": { "verificationSummary": { "__typename": "VerificationSummaryUnavailable", "detail": "cannot list" } } }|})
    with
@@ -7403,7 +7403,7 @@ let test_wave3_live_wire_codecs () =
    | Ok _ -> Alcotest.fail "an unavailable summary must be an error");
   let observation =
     expect_ok "decode_verification_rocq"
-      (Wire_work.decode_verification_rocq
+      (Wire_verification.decode_verification_rocq
          (parse_json {|{ "data": { "verificationRocq": {
            "generatedAt": "2026-11-23T08:00:00Z", "status": "UNAVAILABLE",
            "problem": "NO_REGISTRY", "suites": [], "verifiedAt": null,
@@ -7411,7 +7411,7 @@ let test_wave3_live_wire_codecs () =
   in
   Alcotest.(check bool) "the source is unavailable" true
     (match observation.rocq with
-     | Wire_work.Rocq.Unavailable NO_REGISTRY -> true
+     | Wire_verification.Rocq.Unavailable NO_REGISTRY -> true
      | _ -> false);
   let act_events, next_seq =
     expect_ok "decode_activity_events_page"
@@ -7428,7 +7428,7 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check string) "runtime trace id" "tr-9" rtrace.trace_id;
   let kslog =
     expect_ok "decode_keeper_sandbox_logs"
-      (Wire_keeper_context.decode_keeper_sandbox_logs
+      (Wire_keeper_metrics.decode_keeper_sandbox_logs
          (parse_json {|{ "keeper": "alpha", "backend": "microvm", "state": "ok", "tail": 200, "instances": [{ "instance_id": "vm-1", "instance_name": "alpha-vm", "running": true, "stdout": "ready\n", "stderr": "" }] }|}))
   in
   Alcotest.(check int) "1 sandbox log instance" 1 (List.length kslog.instances);
@@ -7613,47 +7613,47 @@ let test_wave3_live_wire_codecs () =
   (* Surface 4: Memory Health, Ledger, Context, Facts Tree, Journal *)
   let mhf =
     expect_ok "decode_keeper_memory_health_fleet"
-      (Wire_knowledge.decode_keeper_memory_health_fleet
+      (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
          (parse_json {|{ "schema": "keeper.memory_os.current_health.v19", "generated_at": 1795254000.0, "keepers": [{ "keeper_id": "alpha", "revision": 5, "updated_at": 1795254000.0, "facts": 30, "observed_facts": 20, "derived_facts": 10, "support_invalidations": 1, "snapshot_bytes": 4096, "added": 2, "removed": 0, "snapshot_present": true, "age_bins": null, "facts_by_hour": [], "librarian_failures": 0, "vision_ingest_errors": 0, "read_error": null, "source_revision": 1, "source_facts": 3, "source_invalidations": 0, "source_snapshot_bytes": 512, "source_snapshot_present": true, "source_read_error": null, "alerts": [{ "severity": "warn", "code": "stale_digest", "target": "alpha", "label": "Stale", "message": "digest lag" }] }] }|}))
   in
   let total_facts, _, total_alerts, warn_alerts, _ =
-    Wire_knowledge.memory_health_fleet_totals mhf
+    Wire_keeper_memory_health.memory_health_fleet_totals mhf
   in
   Alcotest.(check int) "fleet memory total_facts" 30 total_facts;
   Alcotest.(check int) "fleet memory total_alerts" 1 total_alerts;
   Alcotest.(check int) "fleet memory warn_alerts" 1 warn_alerts;
   let wml =
     expect_ok "decode_workspace_memory_ledger"
-      (Wire_knowledge.decode_workspace_memory_ledger
+      (Wire_workspace_memory.decode_workspace_memory_ledger
          (parse_json {|{ "data": { "workspaceMemoryLedger": { "status": "AVAILABLE", "ledgerSha256": "deadbeef", "claims": [{ "id": "c-1", "text": "main is squash-only" }], "conflicts": [], "facts": [{ "currentClaim": "ci passes", "sourceState": "PRESENT", "disposition": { "kind": "CLAIM", "detail": "c-1" } }] } } }|}))
   in
   Alcotest.(check int) "1 workspace ledger claim" 1 (List.length wml.claims);
   let wmc =
     expect_ok "decode_workspace_memory_context"
-      (Wire_knowledge.decode_workspace_memory_context
+      (Wire_workspace_memory.decode_workspace_memory_context
          (parse_json {|{ "data": { "workspaceMemoryContext": { "generatedAt": 1795254000.0, "discovery": { "__typename": "WorkspaceMemoryContextDiscovered", "keepers": [{ "keeperId": "alpha", "ordinary": { "__typename": "WorkspaceMemoryContextStoreAvailable", "revision": 5, "factCount": 2 }, "sourceBound": { "__typename": "WorkspaceMemoryContextStoreMissing", "missing": true } }] } } } }|}))
   in
   let context_keepers =
     match wmc.discovery with
-    | Wire_knowledge.Discovery_available keepers -> keepers
-    | Wire_knowledge.Discovery_unavailable detail -> Alcotest.fail detail
+    | Wire_workspace_memory.Discovery_available keepers -> keepers
+    | Wire_workspace_memory.Discovery_unavailable detail -> Alcotest.fail detail
   in
   Alcotest.(check int) "1 workspace context keeper" 1 (List.length context_keepers);
   let kmf =
     expect_ok "decode_keeper_memory_facts"
-      (Wire_knowledge.decode_keeper_memory_facts
+      (Wire_keeper_memory.decode_keeper_memory_facts
          (parse_json {|{ "keeper": "alpha", "ordinary": { "present": true, "revision": 5, "snapshot_sha256": "deadbeef", "updated_at": 1795254000.0, "facts": [{ "memory_id": "m-1", "claim": "use result types", "category": "fact", "origin": "authored", "first_seen": 1795250000.0, "last_seen": 1795254000.0, "basis": { "kind": "observed" }, "events": { "retrieved_count": 0, "retrieved_distinct_days": 0, "last_retrieved_at": null, "retracted_count": 0, "revised_from": [] } }], "support_invalidations": [] }, "source_bound": { "present": true, "revision": 1, "updated_at": 1795254000.0, "facts": [{ "claim": "docs contract", "path": "AGENTS.md", "first_seen": 1795250000.0, "sha256": "abc" }], "invalidations": [] }, "events_unreadable_lines": 0, "events_read_error": null }|}))
   in
   let ordinary_count =
     match kmf.ordinary with
-    | Wire_knowledge.Memory_store_present om -> List.length om.facts
-    | Wire_knowledge.Memory_store_absent
-    | Wire_knowledge.Memory_store_read_error _ -> 0
+    | Wire_keeper_memory.Memory_store_present om -> List.length om.facts
+    | Wire_keeper_memory.Memory_store_absent
+    | Wire_keeper_memory.Memory_store_read_error _ -> 0
   in
   Alcotest.(check int) "1 ordinary fact" 1 ordinary_count;
   let kmj =
     expect_ok "decode_keeper_memory_journal (live List change fields)"
-      (Wire_knowledge.decode_keeper_memory_journal
+      (Wire_keeper_memory_journal.decode_keeper_memory_journal
          (parse_json {|{ "keeper": "alpha", "returned": 1, "undecodable_lines": 0, "entries": [{ "structural_id": "j-1", "ok": true, "outcome": "committed", "recorded_at": 1795253900.0, "revision": 5, "source": { "kind": "explicit_write", "trace_id": "tr-1" }, "change": { "added": [{ "memory_id": "m-1", "claim": "c1" }, { "memory_id": "m-2", "claim": "c2" }], "removed": [], "retained": 10, "invalidated": [{ "fact": { "memory_id": "m-0" }, "missing_premise_ids": ["p-1"] }] } }], "activity": { "events": [{ "identity": "ev-1", "recorded_at": 1795253900.0, "revision": 5, "kind": "fact_added", "before": [], "after": [{ "claim": "use result types" }] }], "notes": ["clean run"] } }|}))
   in
   Alcotest.(check int) "1 journal entry" 1 (List.length kmj.entries);
@@ -7667,66 +7667,66 @@ let test_wave3_live_wire_codecs () =
   (* Surface 5: Keeper Identity (OAuth + GitHub), Addon Package Catalog/Preview, Connector Names *)
   let op =
     expect_ok "decode_oauth_providers (live on_file)"
-      (Wire_keeper_context.decode_oauth_providers
+      (Wire_keeper_oauth.decode_oauth_providers
          (parse_json {|{ "callback": { "url": "http://127.0.0.1:8935/oauth/cb" }, "providers": [{ "id": "slack", "label": "Slack", "app_state": { "kind": "on_file" } }] }|}))
   in
   Alcotest.(check int) "1 oauth provider" 1 (List.length op.providers);
   let oa =
     expect_ok "decode_oauth_attached_tools (live on_file)"
-      (Wire_keeper_context.decode_oauth_attached_tools
+      (Wire_keeper_oauth.decode_oauth_attached_tools
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "slack", "provider_label": "Slack", "attached": true, "app_state": { "kind": "on_file" }, "enabled": true, "tools": ["slack_post"] }] }|}))
   in
   Alcotest.(check int) "1 attached provider" 1 (List.length oa.providers);
   let oa_accounts =
     expect_ok "decode_oauth_attached_tools (accounts)"
-      (Wire_keeper_context.decode_oauth_attached_tools
+      (Wire_keeper_oauth.decode_oauth_attached_tools
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts": [{ "account": "default", "tool_count": 2, "discovered_at": 1.0 }, { "account": "work", "problem": "unreadable" }] }] }|}))
   in
   let accounts_of json =
     List.concat_map
-      (fun (p : Wire_keeper_context.oauth_attached_provider) ->
+      (fun (p : Wire_keeper_oauth.oauth_attached_provider) ->
         match p.accounts with
-        | Wire_keeper_context.Accounts_unlisted problem -> [ "unlisted:" ^ problem ]
-        | Wire_keeper_context.Accounts_listed accounts ->
+        | Wire_keeper_oauth.Accounts_unlisted problem -> [ "unlisted:" ^ problem ]
+        | Wire_keeper_oauth.Accounts_listed accounts ->
             List.map
               (function
-                | Wire_keeper_context.Account_held { account; tool_count } ->
+                | Wire_keeper_oauth.Account_held { account; tool_count } ->
                     Printf.sprintf "%s:%d" account tool_count
-                | Wire_keeper_context.Account_unreadable { account; problem } ->
+                | Wire_keeper_oauth.Account_unreadable { account; problem } ->
                     account ^ ":" ^ problem)
               accounts)
-      json.Wire_keeper_context.providers
+      json.Wire_keeper_oauth.providers
   in
   Alcotest.(check (list string)) "each account is read with its state"
     [ "default:2"; "work:unreadable" ] (accounts_of oa_accounts);
   let oa_unlisted =
     expect_ok "decode_oauth_attached_tools (accounts_problem)"
-      (Wire_keeper_context.decode_oauth_attached_tools
+      (Wire_keeper_oauth.decode_oauth_attached_tools
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts_problem": "permission denied" }] }|}))
   in
   Alcotest.(check (list string)) "an unlisted account folder is not read as no accounts"
     [ "unlisted:permission denied" ] (accounts_of oa_unlisted);
   Alcotest.(check bool) "an account item with neither tool count nor problem is refused" true
     (Result.is_error
-       (Wire_keeper_context.decode_oauth_attached_tools
+       (Wire_keeper_oauth.decode_oauth_attached_tools
           (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts": [{ "account": "work" }] }] }|})));
   Alcotest.(check (list string)) "an account is sent only when it is not default"
     [ {|{"provider":"google"}|}; {|{"provider":"google","account":"work"}|} ]
     (List.map
        (fun account ->
          Yojson.Safe.to_string
-           (Wire_keeper_context.encode_oauth_provider_body ~provider:"google" ~account))
+           (Wire_keeper_oauth.encode_oauth_provider_body ~provider:"google" ~account))
        [ "default"; "work" ]);
   let ost =
     expect_ok "decode_oauth_attempt_status"
-      (Wire_keeper_context.decode_oauth_attempt_status
+      (Wire_keeper_oauth.decode_oauth_attempt_status
          (parse_json {|{ "kind": "awaiting_consent", "expires_in": 590.0 }|}))
   in
   Alcotest.(check string) "oauth attempt kind" "awaiting_consent" ost.kind;
   Alcotest.(check (option (float 0.))) "seconds of consent left" (Some 590.0) ost.expires_in;
   let ghi =
     expect_ok "decode_github_identity (live host_process_credential_only)"
-      (Wire_keeper_context.decode_github_identity
+      (Wire_keeper_oauth.decode_github_identity
          (parse_json {|{ "keeper": "alpha", "hostname": "github.com", "config_dir": "/tmp/gh", "projected_token_env_names": ["GH_TOKEN"], "stored": { "authenticated": true, "login": "bot-alpha", "scopes": ["repo"] }, "effective": { "authenticated": true, "login": "bot-alpha", "scopes": ["repo"] }, "effective_probe_scope": "host_process_credential_only", "checked_at_unix": 1795254000.0 }|}))
   in
   Alcotest.(check (option string)) "github login" (Some "bot-alpha") ghi.effective.login;
@@ -7761,30 +7761,30 @@ let test_wave3_live_wire_codecs () =
   (* Negative malformed decoder Error paths *)
   ignore
     (expect_err "decode_verification_evidence missing evidence rejected"
-       (Wire_work.decode_verification_evidence
+       (Wire_verification.decode_verification_evidence
           (parse_json {|{ "data": { "verificationEvidence": null } }|}))
       : string);
   ignore
     (expect_err "decode_verification_evidence stored body without a digest rejected"
-       (Wire_work.decode_verification_evidence
+       (Wire_verification.decode_verification_evidence
           (parse_json
              {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceStoredBody", "reference": "long.log", "bytes": 3 }] } } } }|}))
       : string);
   ignore
     (expect_err "decode_verification_evidence unknown item type rejected"
-       (Wire_work.decode_verification_evidence
+       (Wire_verification.decode_verification_evidence
           (parse_json
              {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceMystery" }] } } } }|}))
       : string);
   ignore
     (expect_err "decode_verification_evidence GraphQL error surfaces"
-       (Wire_work.decode_verification_evidence
+       (Wire_verification.decode_verification_evidence
           (parse_json {|{ "errors": [{ "message": "forbidden" }], "data": null }|}))
       : string);
   (* Hand JSON kept: a non-object body is deliberately malformed; no atdgen value encodes it. *)
   ignore
     (expect_err "decode_harness_health malformed non-object rejected"
-       (Wire_work.decode_harness_health (parse_json "[]"))
+       (Wire_verification.decode_harness_health (parse_json "[]"))
       : string);
   ignore
     (expect_err "decode_workspace_file missing content rejected"
@@ -7792,7 +7792,7 @@ let test_wave3_live_wire_codecs () =
       : string);
   ignore
     (expect_err "decode_github_identity malformed non-object rejected"
-       (Wire_keeper_context.decode_github_identity (parse_json "42"))
+       (Wire_keeper_oauth.decode_github_identity (parse_json "42"))
       : string)
 
 let test_ui_bus_concurrent_no_lost_wakeup () =
@@ -8668,7 +8668,7 @@ let test_wave4_layer1_wire_codecs () =
   (* 2. Turn Flow decoder validates exact turn identity and decodes intake + outcomes *)
   let flow =
     expect_ok "decode_turn_flow observed"
-      (Wire_keeper_context.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
+      (Wire_turn_records.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
          ~turn_id:4
          (parse_json
             {|{
@@ -8743,22 +8743,22 @@ let test_wave4_layer1_wire_codecs () =
   Alcotest.(check (option string)) "earlier page boundary" (Some "previous/window") flow.older_cursor;
   Alcotest.(check string) "cursor survives request encoding"
     "/api/v1/keepers/alpha/runtime-trace?trace_id=tr-1&turn_id=4&limit=500&cursor=previous%2Fwindow"
-    (Wire_keeper_context.keeper_turn_flow_path ~keeper:"alpha" ~trace_id:"tr-1" ~turn_id:4
+    (Wire_turn_records.keeper_turn_flow_path ~keeper:"alpha" ~trace_id:"tr-1" ~turn_id:4
        ?cursor:flow.older_cursor ());
   (match flow.intake with
-  | Wire_keeper_context.Intake_observed { channel = Some "direct"; sources = [ s ] } ->
+  | Wire_turn_records.Intake_observed { channel = Some "direct"; sources = [ s ] } ->
       Alcotest.(check string) "stimulus_id" "stim-1" s.stimulus_id
   | _ -> Alcotest.fail "expected Intake_observed");
   ignore
     (expect_err "decode_turn_flow rejects wrong turn_id"
-       (Wire_keeper_context.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
+       (Wire_turn_records.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
           ~turn_id:99
           (parse_json {|{"keeper":"alpha","trace_id":"tr-1","turn_id":4}|}))
       : string);
   (* 3. Checkpoints inventory + purge + operator note + directive/clear encoders *)
   let inv =
     expect_ok "decode_keeper_checkpoints_inventory"
-      (Wire_keeper_context.decode_keeper_checkpoints_inventory
+      (Wire_keeper_checkpoints.decode_keeper_checkpoints_inventory
          (parse_json
             {|{
               "keeper": "alpha",
@@ -8780,7 +8780,7 @@ let test_wave4_layer1_wire_codecs () =
   Alcotest.(check string) "ckpt status" "available" inv.current_status;
   let del_res =
     expect_ok "decode_checkpoint_delete_result server keys"
-      (Wire_keeper_context.decode_checkpoint_delete_result
+      (Wire_keeper_checkpoints.decode_checkpoint_delete_result
          (parse_json
             {|{
               "deleted_snapshot_ids": ["snap-1", "snap-2"],
@@ -8797,7 +8797,7 @@ let test_wave4_layer1_wire_codecs () =
     del_res.refused;
   let note =
     expect_ok "decode_keeper_operator_note"
-      (Wire_keeper_context.decode_keeper_operator_note ~keeper:"alpha"
+      (Wire_keeper_control.decode_keeper_operator_note ~keeper:"alpha"
          (parse_json
             {|{
               "keeper": "alpha",
@@ -8812,12 +8812,12 @@ let test_wave4_layer1_wire_codecs () =
             }|}))
   in
   Alcotest.(check bool) "note pending" true note.pending;
-  let ws : Wire_work.expected_workspace =
+  let ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
   let dir_json =
-    Wire_keeper_context.encode_keeper_directive_body ~expected_workspace:ws
-      (Wire_keeper_context.Directive_resume { operator_operation_id = "op-uuid-1" })
+    Wire_keeper_control.encode_keeper_directive_body ~expected_workspace:ws
+      (Wire_keeper_control.Directive_resume { operator_operation_id = "op-uuid-1" })
     |> Yojson.Safe.to_string
   in
   Alcotest.(check bool) "resume body carries operator_operation_id" true
@@ -9020,7 +9020,7 @@ let test_keeper_turn_records_wire () =
     (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
 
 let test_keeper_checkpoints_wire () =
-  let path = Wire_keeper_context.keeper_checkpoints_read_path in
+  let path = Wire_keeper_checkpoints.keeper_checkpoints_read_path in
   Alcotest.(check bool) "the read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" (path ~keeper:"alpha"));
   Alcotest.(check bool) "the trimmed Keeper travels as a variable" true
@@ -9030,7 +9030,7 @@ let test_keeper_checkpoints_wire () =
        (path ~keeper:" alpha "));
   Alcotest.(check string) "a purge or delete still POSTs to the route"
     "/api/v1/keepers/alpha/checkpoints"
-    (Wire_keeper_context.keeper_checkpoints_path ~keeper:"alpha");
+    (Wire_keeper_checkpoints.keeper_checkpoints_path ~keeper:"alpha");
   let summary ~id ~kind ~size =
     Printf.sprintf
       {|{"snapshotId":"%s","sourceKind":"%s","createdAt":1795252000.5,"messageCount":42,"systemPromptPresent":true,"latestPreview":"hello","sizeBytes":%s}|}
@@ -9047,7 +9047,7 @@ let test_keeper_checkpoints_wire () =
   in
   let decoded =
     expect_ok "decode_keeper_checkpoints"
-      (Wire_keeper_context.decode_keeper_checkpoints
+      (Wire_keeper_checkpoints.decode_keeper_checkpoints
          (answer ~current_status:"AVAILABLE"
             ~current:(summary ~id:"tr-1.json" ~kind:"AGENT_CORE_CURRENT" ~size:"8192")
             ~current_error:"null"
@@ -9060,7 +9060,7 @@ let test_keeper_checkpoints_wire () =
                   ~detail:{|"invalid checkpoint"|}
               ^ "}")))
   in
-  let expected : Wire_keeper_context.keeper_checkpoints_inventory =
+  let expected : Wire_keeper_checkpoints.keeper_checkpoints_inventory =
     {
       keeper = "alpha";
       trace_id = "tr-1";
@@ -9120,7 +9120,7 @@ let test_keeper_checkpoints_wire () =
     (decoded = expected);
   let missing =
     expect_ok "an absent canonical"
-      (Wire_keeper_context.decode_keeper_checkpoints
+      (Wire_keeper_checkpoints.decode_keeper_checkpoints
          (answer ~current_status:"MISSING" ~current:"null" ~current_error:"null"
             ~history:"" ~history_errors:""))
   in
@@ -9131,7 +9131,7 @@ let test_keeper_checkpoints_wire () =
      missing.current_error_detail);
   let unavailable =
     expect_ok "an unreadable canonical"
-      (Wire_keeper_context.decode_keeper_checkpoints
+      (Wire_keeper_checkpoints.decode_keeper_checkpoints
          (answer ~current_status:"UNAVAILABLE" ~current:"null"
             ~current_error:
               (load_error ~status:"UNAVAILABLE" ~kind:"SUPERSEDED_VERSION"
@@ -9144,7 +9144,7 @@ let test_keeper_checkpoints_wire () =
     (unavailable.current_status, unavailable.current_error_kind,
      unavailable.current_error_detail);
   let refuses name json =
-    match Wire_keeper_context.decode_keeper_checkpoints json with
+    match Wire_keeper_checkpoints.decode_keeper_checkpoints json with
     | Error _ -> ()
     | Ok _ -> Alcotest.fail (name ^ " must not decode")
   in
@@ -9175,7 +9175,7 @@ let test_keeper_checkpoints_wire () =
     (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
 
 let test_keeper_metrics_wire () =
-  let path = Wire_keeper_context.keeper_metrics_path in
+  let path = Wire_keeper_metrics.keeper_metrics_path in
   Alcotest.(check bool) "the read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" (path ~keeper:"alpha"));
   Alcotest.(check bool) "the trimmed Keeper travels as a variable" true
@@ -9197,7 +9197,7 @@ let test_keeper_metrics_wire () =
   in
   let decoded =
     expect_ok "decode_keeper_metrics"
-      (Wire_keeper_context.decode_keeper_metrics
+      (Wire_keeper_metrics.decode_keeper_metrics
          (answer
             ~series:
               (point ~channel:"REACTIVE" ~cost:"0.02" ~message_count:"7"
@@ -9206,7 +9206,7 @@ let test_keeper_metrics_wire () =
                   ~message_count:"null")
             ()))
   in
-  let expected : Wire_keeper_context.keeper_metrics_snapshot =
+  let expected : Wire_keeper_metrics.keeper_metrics_snapshot =
     {
       keeper = "alpha";
       sample_points = 5;
@@ -9248,14 +9248,14 @@ let test_keeper_metrics_wire () =
     (decoded = expected);
   let empty =
     expect_ok "an empty window"
-      (Wire_keeper_context.decode_keeper_metrics
+      (Wire_keeper_metrics.decode_keeper_metrics
          (answer ~samples:0 ~top_tools:"" ~series:"" ()))
   in
   Alcotest.(check (triple int int int)) "an empty window has no points"
     (0, 0, 0)
     (empty.sample_points, List.length empty.series, List.length empty.top_tools);
   let refuses name json =
-    match Wire_keeper_context.decode_keeper_metrics json with
+    match Wire_keeper_metrics.decode_keeper_metrics json with
     | Error _ -> ()
     | Ok _ -> Alcotest.fail (name ^ " must not decode")
   in
@@ -9269,7 +9269,7 @@ let test_keeper_metrics_wire () =
     (answer ~top_tools:{|{"tool":" ","count":1}|} ~series:"" ())
 
 let test_keeper_tool_stats_wire () =
-  let path = Wire_keeper_context.keeper_tool_stats_path ~keeper:" alpha " ~window_hours:500 () in
+  let path = Wire_keeper_tool_calls.keeper_tool_stats_path ~keeper:" alpha " ~window_hours:500 () in
   Alcotest.(check bool) "the read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" path);
   Alcotest.(check bool) "the trimmed keeper name and the clamped window travel as variables" true
@@ -9283,16 +9283,16 @@ let test_keeper_tool_stats_wire () =
        ~suffix:
          ("&variables="
           ^ Wire_common.percent_encode {|{"keeper":"alpha","windowHours":24}|})
-       (Wire_keeper_context.keeper_tool_stats_path ~keeper:"alpha" ()));
+       (Wire_keeper_tool_calls.keeper_tool_stats_path ~keeper:"alpha" ()));
   let stats =
     expect_ok "decode_keeper_tool_stats"
-      (Wire_keeper_context.decode_keeper_tool_stats
+      (Wire_keeper_tool_calls.decode_keeper_tool_stats
          (parse_json
             {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":24,"totalEntries":18,"health":"fresh","staleReason":null,
                "tools":[{"name":"masc_board_post","callCount":10,"successCount":9,"failureCount":1,"avgDurationMs":42,"p95DurationMs":110,"maxDurationMs":200,"lastUsedAt":"2026-11-23T05:00:00Z"}],
                "timeline":[{"hour":"2026-11-23T05:00:00Z","callCount":6,"errorCount":1}]}}}|}))
   in
-  let expected : Wire_keeper_context.keeper_tool_stats =
+  let expected : Wire_keeper_tool_calls.keeper_tool_stats =
     { keeper = "alpha"
     ; window_hours = 24
     ; total_entries = 18
@@ -9314,7 +9314,7 @@ let test_keeper_tool_stats_wire () =
   Alcotest.(check bool) "the statistics decode as the server answers them" true
     (stats = expected);
   (match
-     Wire_keeper_context.decode_keeper_tool_stats
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":0,"health":"coverage_gap","staleReason":"store behind",
              "tools":[],"timeline":[]}}}|})
@@ -9322,14 +9322,14 @@ let test_keeper_tool_stats_wire () =
    | Ok { health = Some "coverage_gap"; stale_reason = Some "store behind"; tools = []; _ } -> ()
    | Ok _ | Error _ -> Alcotest.fail "a stale source decodes with its reason");
   (match
-     Wire_keeper_context.decode_keeper_tool_stats
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":-1,"health":"fresh","staleReason":null,"tools":[],"timeline":[]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a negative total must not decode");
   (match
-     Wire_keeper_context.decode_keeper_tool_stats
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":1,"health":"fresh","staleReason":null,
              "tools":[{"name":" ","callCount":1,"successCount":1,"failureCount":0,"avgDurationMs":1,"p95DurationMs":1,"maxDurationMs":1,"lastUsedAt":""}],"timeline":[]}}}|})
@@ -9337,14 +9337,14 @@ let test_keeper_tool_stats_wire () =
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a blank tool name must not decode");
   (match
-     Wire_keeper_context.decode_keeper_tool_stats
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":1,"health":"fresh","staleReason":null,"tools":[]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a missing timeline must not read as an empty one");
   match
-    Wire_keeper_context.decode_keeper_tool_stats
+    Wire_keeper_tool_calls.decode_keeper_tool_stats
       (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
   with
   | Error _ -> ()
@@ -9436,7 +9436,7 @@ let test_wave4_layer2_wire_codecs () =
   (* 1. Full GraphQL Query.dashboardGate snapshot: pending + retry_meta + rules + recent_resolved + hitl *)
   let snap =
     expect_ok "decode_gate_snapshot full"
-      (Wire_work.decode_gate_snapshot
+      (Wire_gate.decode_gate_snapshot
          (parse_json
             {|{
               "data": {
@@ -9520,7 +9520,7 @@ let test_wave4_layer2_wire_codecs () =
   Alcotest.(check int) "gate recent_resolved count" 1 (List.length snap.recent_resolved);
   let partial =
     expect_ok "gate snapshot retains audit when the queue is unavailable"
-      (Wire_work.decode_gate_snapshot
+      (Wire_gate.decode_gate_snapshot
          (parse_json
             {|{
               "data": {
@@ -9569,11 +9569,11 @@ let test_wave4_layer2_wire_codecs () =
     partial.recent_resolved_partial;
   let rm = List.hd snap.retry_meta in
   Alcotest.(check (option string)) "summary_judgment" (Some "require_human") rm.summary_judgment;
-  let ws : Wire_work.expected_workspace =
+  let ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
   let res_body =
-    Wire_work.encode_gate_resolution_with_policy ~id:"appr-1" ~approved:true
+    Wire_gate.encode_gate_resolution_with_policy ~id:"appr-1" ~approved:true
       ~reason:None ~remember_rule:true ~rule_expires_at:1800000000.0
       ~expected_workspace:ws ()
   in
@@ -9581,7 +9581,7 @@ let test_wave4_layer2_wire_codecs () =
     (Wire_common.has_field res_body "remember_rule"
      && Wire_common.has_field res_body "rule_expires_at"
      && Wire_common.has_field res_body "expected_workspace");
-  let retry_body = Wire_work.encode_gate_retry ~expected_workspace:ws rm in
+  let retry_body = Wire_gate.encode_gate_retry ~expected_workspace:ws rm in
   Alcotest.(check bool) "retry closed fields" true
     (Wire_common.has_field retry_body "input_hash"
      && Wire_common.has_field retry_body "sequence"
@@ -9590,65 +9590,65 @@ let test_wave4_layer2_wire_codecs () =
   (* 2. Tool approval modes + late approval attempts + ack_uncertain + gate tool events *)
   let modes =
     expect_ok "decode_tool_approval_modes"
-      (Wire_work.decode_tool_approval_modes
+      (Wire_gate.decode_tool_approval_modes
          (parse_json
             {|{"data":{"keeperToolApprovalModes":{"overrides":[{"keeper":"alpha","mode":"YOLO"}],"defaultMode":"AUTO","restoreError":null}}}|}))
   in
   Alcotest.(check int) "1 override" 1 (List.length modes.overrides);
   let attempts =
     expect_ok "decode_late_approval_attempts"
-      (Wire_work.decode_late_approval_attempts
+      (Wire_gate.decode_late_approval_attempts
          (parse_json
             {|{"data":{"keeperLateApprovalAttempts":{"__typename":"KeeperLateApprovalAttempts","attempts":[{"consumeId":"c-1","keeperName":"alpha","toolName":"Bash","argsFingerprint":"fp-1","consumedAt":1795250000.0}]}}}|}))
   in
   (match attempts with
-   | Wire_work.Late_approval_attempts rows ->
+   | Wire_gate.Late_approval_attempts rows ->
        Alcotest.(check int) "1 late attempt" 1 (List.length rows)
-   | Wire_work.Late_approval_journal_fault _ ->
+   | Wire_gate.Late_approval_journal_fault _ ->
        Alcotest.fail "expected the attempts member");
   (match
      expect_ok "decode_late_approval_attempts fenced journal"
-       (Wire_work.decode_late_approval_attempts
+       (Wire_gate.decode_late_approval_attempts
           (parse_json
              {|{"data":{"keeperLateApprovalAttempts":{"__typename":"KeeperLateApprovalUnavailable","reason":"CORRUPT_JOURNAL"}}}|}))
    with
-   | Wire_work.Late_approval_journal_fault Wire_work.Late_journal_corrupt -> ()
-   | Wire_work.Late_approval_attempts _
-   | Wire_work.Late_approval_journal_fault Wire_work.Late_journal_unavailable ->
+   | Wire_gate.Late_approval_journal_fault Wire_gate.Late_journal_corrupt -> ()
+   | Wire_gate.Late_approval_attempts _
+   | Wire_gate.Late_approval_journal_fault Wire_gate.Late_journal_unavailable ->
        Alcotest.fail "expected the corrupt-journal fault");
   let ack_body =
-    Wire_work.encode_hitl_ack_uncertain ~keeper_name:"alpha" ~consume_id:"c-1"
+    Wire_gate.encode_hitl_ack_uncertain ~keeper_name:"alpha" ~consume_id:"c-1"
   in
   (match ack_body with
    | `Assoc fields -> Alcotest.(check int) "ack_uncertain exact 3 fields" 3 (List.length fields)
    | _ -> Alcotest.fail "expected object");
   let gte =
     expect_ok "decode_gate_tool_events"
-      (Wire_work.decode_gate_tool_events
+      (Wire_gate.decode_gate_tool_events
          (parse_json
             {|{"data":{"gateToolEvents":{"generatedAt":1795597200.0,"windowMinutes":60,"toolRejections":[{"tool":"Bash","reason":"policy","count":4}],"approvalQueue":{"__typename":"GateApprovalQueue","depth":2,"p50WaitSec":3.5,"p95WaitSec":10.0,"oldestPendingSec":12.0}}}}|}))
   in
   Alcotest.(check int) "gate tool_rejections" 1 (List.length gte.tool_rejections);
   (match gte.queue with
-   | Wire_work.Gate_queue_ready q ->
+   | Wire_gate.Gate_queue_ready q ->
        Alcotest.(check int) "gate queue depth" 2 q.depth
-   | Wire_work.Gate_queue_unavailable _ -> Alcotest.fail "expected a readable queue");
+   | Wire_gate.Gate_queue_unavailable _ -> Alcotest.fail "expected a readable queue");
   let unavailable =
     expect_ok "decode_gate_tool_events unavailable"
-      (Wire_work.decode_gate_tool_events
+      (Wire_gate.decode_gate_tool_events
          (parse_json
             {|{"data":{"gateToolEvents":{"generatedAt":1795597200.0,"windowMinutes":60,"toolRejections":[],"approvalQueue":{"__typename":"GateApprovalQueueUnavailable","title":"Gate durable queue unavailable","operatorDetail":"/q: reset required"}}}}|}))
   in
   (match unavailable.queue with
-   | Wire_work.Gate_queue_unavailable msg ->
+   | Wire_gate.Gate_queue_unavailable msg ->
        Alcotest.(check string) "unavailable queue carries its reason"
          "Gate durable queue unavailable: /q: reset required" msg
-   | Wire_work.Gate_queue_ready _ ->
+   | Wire_gate.Gate_queue_ready _ ->
        Alcotest.fail "an unreadable queue must not decode as an empty one");
   Alcotest.(check bool) "gate path carries the window variable" true
     (String.ends_with
        ~suffix:"&variables=%7B%22windowMinutes%22%3A180%7D"
-       (Wire_work.gate_tool_events_path ~window_minutes:180 ()));
+       (Wire_gate.gate_tool_events_path ~window_minutes:180 ()));
   (* 3. Tool Quality + Keeper Waiting Inventory + Stateless MCP 2026-07-28 *)
   let tq_json sampling =
     Printf.sprintf
@@ -10145,18 +10145,18 @@ let test_wave4_layer4_wire_codecs () =
   in
   Alcotest.(check int) "addon asks count" 1 (List.length asks);
   Alcotest.(check bool) "addon ask resolution state" true
-    (match (List.hd asks).resolution with Wire_work.Ask_open -> true | _ -> false);
+    (match (List.hd asks).resolution with Wire_approvals.Ask_open -> true | _ -> false);
   let answers = parse_json
       {|[{"question_id":"q-1","response":{"kind":"chose","choice_ids":["yes"]}},
           {"question_id":"q-2","response":{"kind":"wrote","text":"note"}},
           {"question_id":"q-3","response":{"kind":"skipped"}}]|} in
-  let decoded = expect_ok "decode structured slash answers" (Wire_work.decode_ask_answers answers) in
+  let decoded = expect_ok "decode structured slash answers" (Wire_approvals.decode_ask_answers answers) in
   let answer_request = Wire_runtime.encode_lane_addon_ask_answer
       ~declaration_id:"decl-1" ~ask_id:"ask-1" ~answers:decoded () in
   Alcotest.(check string) "slash and modal use the same answer shape"
     (Yojson.Safe.to_string answers) (Yojson.Safe.to_string (member "answers" answer_request));
   Alcotest.(check bool) "answers reject unknown response kinds" true
-    (Result.is_error (Wire_work.decode_ask_answers
+    (Result.is_error (Wire_approvals.decode_ask_answers
         (parse_json {|[{"question_id":"q-1","response":{"kind":"choose"}}]|})));
   (* 4. Browser operator codecs *)
   let sc_req =
@@ -10304,12 +10304,12 @@ let test_keeper_lifecycle_wire_codecs () =
 let test_unfold_json_strings_bounded () =
   (* 1. Shallow JSON-in-string unfolds cleanly. *)
   let shallow = `Assoc [ ("payload", `String {|{"ok":true}|}) ] in
-  (match Wire_keeper_context.unfold_json_strings shallow with
+  (match Wire_keeper_tool_calls.unfold_json_strings shallow with
   | `Assoc [ ("payload", `Assoc [ ("ok", `Bool true) ]) ] -> ()
   | _ -> Alcotest.fail "expected shallow JSON string to unfold");
   (* 2. Oversized JSON-in-string (>128 KB) stays untouched as a String. *)
   let big_inner = {|{"blob":"|} ^ String.make 140_000 'a' ^ {|"}|} in
-  (match Wire_keeper_context.unfold_json_strings (`String big_inner) with
+  (match Wire_keeper_tool_calls.unfold_json_strings (`String big_inner) with
   | `String s -> Alcotest.(check int) "oversized string preserved" (String.length big_inner) (String.length s)
   | _ -> Alcotest.fail "expected oversized JSON string to remain folded");
   (* 3. Deeply nested JSON-in-string stops unfolding past depth cap. *)
@@ -10328,12 +10328,12 @@ let test_unfold_json_strings_bounded () =
     | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> 0
   in
   Alcotest.(check bool) "deep nested unfold bounded by depth cap" true
-    (max_depth (Wire_keeper_context.unfold_json_strings deep) <= 5);
+    (max_depth (Wire_keeper_tool_calls.unfold_json_strings deep) <= 5);
   (* 4. Wide list of >64 JSON strings stops unfolding once budget is spent. *)
   let many =
     `List (List.init 80 (fun i -> `String (Printf.sprintf {|{"i":%d}|} i)))
   in
-  match Wire_keeper_context.unfold_json_strings many with
+  match Wire_keeper_tool_calls.unfold_json_strings many with
   | `List items ->
       let unfolded_count =
         List.fold_left
@@ -10780,7 +10780,7 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
   in
   let fm =
     expect_ok "decode_board_feed_meta"
-      (Wire_knowledge.decode_board_feed_meta feed_json)
+      (Wire_board.decode_board_feed_meta feed_json)
   in
   Alcotest.(check bool) "feed has_more" true fm.has_more;
   Alcotest.(check int) "feed filtered_out_count" 7 fm.filtered_out_count;
@@ -10847,7 +10847,7 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
   in
   let tm =
     expect_ok "decode_board_thread_meta"
-      (Wire_knowledge.decode_board_thread_meta thread_json)
+      (Wire_board.decode_board_thread_meta thread_json)
   in
   Alcotest.(check bool) "comment_page 40/95 next=40" true
     (match tm.comment_page with
@@ -11078,23 +11078,23 @@ let test_r2_pr7_closed_sum_decoders () =
   | Wire_fleet.Action_none | Wire_fleet.Action_other _ ->
       Alcotest.fail "expected Action_direct_message");
 
-  (* 2. Wire_keeper_context turn_flow_status *)
-  (match Wire_keeper_context.turn_flow_status_of_string "Succeeded" with
-  | Wire_keeper_context.Flow_ok "Succeeded" -> ()
-  | Wire_keeper_context.Flow_ok _
-  | Wire_keeper_context.Flow_failed _
-  | Wire_keeper_context.Flow_active _ ->
+  (* 2. Turn flow status *)
+  (match Wire_turn_records.turn_flow_status_of_string "Succeeded" with
+  | Wire_turn_records.Flow_ok "Succeeded" -> ()
+  | Wire_turn_records.Flow_ok _
+  | Wire_turn_records.Flow_failed _
+  | Wire_turn_records.Flow_active _ ->
       Alcotest.fail "expected Flow_ok");
-  (match Wire_keeper_context.turn_flow_status_of_string "error" with
-  | Wire_keeper_context.Flow_failed "error" -> ()
-  | Wire_keeper_context.Flow_ok _
-  | Wire_keeper_context.Flow_failed _
-  | Wire_keeper_context.Flow_active _ ->
+  (match Wire_turn_records.turn_flow_status_of_string "error" with
+  | Wire_turn_records.Flow_failed "error" -> ()
+  | Wire_turn_records.Flow_ok _
+  | Wire_turn_records.Flow_failed _
+  | Wire_turn_records.Flow_active _ ->
       Alcotest.fail "expected Flow_failed");
   Alcotest.(check string) "turn_flow_status preserves original raw text"
     "running"
-    (Wire_keeper_context.turn_flow_status_to_string
-       (Wire_keeper_context.turn_flow_status_of_string "running"));
+    (Wire_turn_records.turn_flow_status_to_string
+       (Wire_turn_records.turn_flow_status_of_string "running"));
 
   (* 3. Wire_config entity: the server's object, decoded to a closed sum *)
   Alcotest.(check bool) "an SSH pool decodes with its name" true
@@ -11225,20 +11225,20 @@ let test_r2_pr7_closed_sum_decoders () =
   Alcotest.(check bool) "raw secret in shipped_value fails decode" true
     (Result.is_error (Wire_config.decode_config_schema bad_shipped_secret));
 
-  (* 4. Wire_knowledge board_sort SSOT & full cycle *)
+  (* 4. Board sort cycle *)
   let cycled =
     let rec go n cur acc =
       if n <= 0 then List.rev acc
       else
-        let nxt = Wire_knowledge.next_board_sort cur in
-        go (n - 1) nxt (Wire_knowledge.board_sort_to_string nxt :: acc)
+        let nxt = Wire_board.next_board_sort cur in
+        go (n - 1) nxt (Wire_board.board_sort_to_string nxt :: acc)
     in
-    go 5 Wire_knowledge.Sort_recent []
+    go 5 Wire_board.Sort_recent []
   in
   Alcotest.(check (list string)) "board_sort cycles all 5 canonical values"
     [ "hot"; "trending"; "updated"; "discussed"; "recent" ] cycled;
   Alcotest.(check bool) "board_sort rejects unknown string" true
-    (Option.is_none (Wire_knowledge.board_sort_of_string "bogus"));
+    (Option.is_none (Wire_board.board_sort_of_string "bogus"));
 
   (* 5. Wire_runtime closed classifiers *)
   (match Wire_runtime.classify_window_provider_label "Weekly" with
@@ -11541,7 +11541,7 @@ let test_discord_reply_body_wire () =
       kind = Wire_attachment.Kind_image; bytes = 8; width = None;
       height = None; filename = None; origin = None; retention = None }
   in
-  let workspace : Wire_work.expected_workspace =
+  let workspace : Wire_common.expected_workspace =
     { base_path = "/workspace"; masc_root = "/workspace/.masc" }
   in
   let target =
@@ -11574,7 +11574,7 @@ let test_discord_reply_body_wire () =
   let wire fields =
     Yojson.Safe.to_string
       (`Assoc
-         ([ ("expected_workspace", Wire_work.encode_expected_workspace workspace);
+         ([ ("expected_workspace", Wire_common.encode_expected_workspace workspace);
             ("operation_id", `String "op");
             ("keeper_name", `String "alpha");
             ("chat_id", `String "row") ]
@@ -11672,10 +11672,10 @@ let () =
             test_chat_history_speaker;
           Alcotest.test_case "wire_chat_journal refusals" `Quick
             test_wire_chat_journal_refusals;
-          Alcotest.test_case "wire_work" `Quick test_wire_work;
+          Alcotest.test_case "goal, task, approval and candle wires" `Quick test_wire_work;
           Alcotest.test_case "verification outcomes and evidence reads" `Quick
             test_verification_outcome_and_evidence;
-          Alcotest.test_case "wire_knowledge" `Quick test_wire_knowledge;
+          Alcotest.test_case "board, wiki and memory wires" `Quick test_wire_knowledge;
           Alcotest.test_case "wiki lint embed kinds and tally" `Quick
             test_wiki_lint_embed_kinds_and_tally;
           Alcotest.test_case "wire_runtime" `Quick test_wire_runtime;

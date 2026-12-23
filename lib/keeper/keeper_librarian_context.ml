@@ -73,9 +73,7 @@ let public_snapshot_json (s : snapshot) =
   snapshot_json {s with sources = List.map public_source s.sources}
 let snapshot_bytes snapshot = Yojson.Safe.to_string (snapshot_json snapshot) ^ "\n"
 let snapshot_sha256 snapshot = digest (snapshot_bytes snapshot)
-let object_fields keys = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare keys -> Ok fields
-  | _ -> Error "working context object fields mismatch"
+let closed_object = Json_decode_fields.object_fields ~context:"working context"
 let field key fields = List.assoc key fields
 let nonempty = function
   | `String value when String.trim value <> "" -> Ok value
@@ -92,7 +90,7 @@ let validate_partition ~sources pockets =
   else Ok pockets
 let pockets_of_json ~sources json =
   let* pockets = list (fun json ->
-    let* fields = object_fields ["merge_contexts"; "sources"; "context"; "next_steps"] json in
+    let* fields = closed_object ~required:["merge_contexts"; "sources"; "context"; "next_steps"] json in
     let* references = list nonempty (field "sources" fields) in
     let* merge_contexts = list nonempty (field "merge_contexts" fields) in
     let* context = nonempty (field "context" fields) in
@@ -134,15 +132,15 @@ let prompt_json (input : input) =
 let filename_suffix = ".working-context.json"
 let path ~keepers_dir ~keeper_id = Filename.concat keepers_dir (keeper_id ^ filename_suffix)
 let decode json =
-  let* fields = object_fields ["generation"; "revision"; "execution_basis"; "sources"; "pockets"] json in
+  let* fields = closed_object ~required:["generation"; "revision"; "execution_basis"; "sources"; "pockets"] json in
   let* generation = nonempty (field "generation" fields) in
   let* revision = match field "revision" fields with `Int n when n > 0 -> Ok n | _ -> Error "invalid working context revision" in
   let* execution_basis = optional_text (field "execution_basis" fields) in
   let* sources = list (fun json ->
-    let* fields = object_fields ["reference"; "content"] json in
+    let* fields = closed_object ~required:["reference"; "content"] json in
     let* reference = nonempty (field "reference" fields) in Ok {reference; content = field "content" fields}) (field "sources" fields) in
   let* pockets = list (fun json ->
-    let* fields = object_fields ["id"; "sources"; "context"; "next_steps"; "completeness"] json in
+    let* fields = closed_object ~required:["id"; "sources"; "context"; "next_steps"; "completeness"] json in
     let* id = nonempty (field "id" fields) in
     let* sources = list nonempty (field "sources" fields) in
     let* context = nonempty (field "context" fields) in

@@ -202,7 +202,7 @@ let field_label ~lang (f : Wire_config.schema_field) =
   | _ -> Wire_config.field_leaf_label ~lang f
 
 let valid_board_sort_values =
-  List.map Wire_knowledge.board_sort_to_string Wire_knowledge.all_board_sorts
+  List.map Wire_board.board_sort_to_string Wire_board.all_board_sorts
 
 let valid_candle_values = [ "painted"; "dotted" ]
 
@@ -296,9 +296,9 @@ let normalize_tui_schema_field ~(prefs : Wire_config.tui_preferences option)
       let value =
         match Option.bind prefs (fun p -> p.board_sort) with
         | Some s -> (
-            match Wire_knowledge.board_sort_of_string s with
+            match Wire_board.board_sort_of_string s with
             | Some sort ->
-                Wire_config.Val_string (Wire_knowledge.board_sort_to_string sort)
+                Wire_config.Val_string (Wire_board.board_sort_to_string sort)
             | None -> f.value)
         | None -> f.value
       in
@@ -939,8 +939,8 @@ let sync_live_tui_values ?theme_preset ?lang ?board_sort t =
   let lang_str = Option.map Say.lang_code lang in
   let board_sort_str =
     Option.bind board_sort (fun s ->
-        Option.map Wire_knowledge.board_sort_to_string
-          (Wire_knowledge.board_sort_of_string s))
+        Option.map Wire_board.board_sort_to_string
+          (Wire_board.board_sort_of_string s))
   in
   let t1 =
     match theme_str with
@@ -1446,9 +1446,9 @@ let apply_tui_pref_op ~observed_at ~full_key op t =
           ( { prefs0 with language = Some lang }
           , Some ("tui.language", Wire_config.Val_string (Say.lang_code lang)) )
         else if String.equal full_key "tui.board_sort" then
-          match Wire_knowledge.board_sort_of_string value with
+          match Wire_board.board_sort_of_string value with
           | Some sort ->
-              let norm = Wire_knowledge.board_sort_to_string sort in
+              let norm = Wire_board.board_sort_to_string sort in
               ( { prefs0 with board_sort = Some norm }
               , Some ("tui.board_sort", Wire_config.Val_string norm) )
           | None -> (prefs0, None)

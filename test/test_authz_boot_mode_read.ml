@@ -180,7 +180,7 @@ let test_check_config_without_the_lease () =
     write_config dirs {|{}|};
     check "no login client" (Ok ());
     write_config dirs {|{"account_mode":"Multi_account"}|};
-    let unknown = B.Config_unreadable {|auth_config_of_yojson: unknown field "account_mode" (google, github, slack, slack_apps)|} in
+    let unknown = B.Config_unreadable {|auth_config_of_yojson fields mismatch (unknown=[account_mode])|} in
     check "a removed key" (Error unknown);
     check_decision
       "and the boot refuses it with the same reason"
@@ -189,7 +189,7 @@ let test_check_config_without_the_lease () =
     write_config dirs {|{"google":{"client_id":"x"},"google":{"client_id":"y"}}|};
     check
       "twice"
-      (Error (B.Config_unreadable {|auth_config_of_yojson: duplicate field "google"|})))
+      (Error (B.Config_unreadable {|auth_config_of_yojson fields mismatch (repeated=[google])|})))
 ;;
 
 (* ---- the table, on real installations ---- *)
@@ -480,11 +480,10 @@ let test_boot_multi_account () =
           Alcotest.(check string) ("the reason of " ^ label) (B.refusal_to_string refusal) first)
       [ ( "a removed key"
         , {|{"enabled":false}|}
-        , B.Config_unreadable {|auth_config_of_yojson: unknown field "enabled" (google, github, slack, slack_apps)|} )
+        , B.Config_unreadable {|auth_config_of_yojson fields mismatch (unknown=[enabled])|} )
       ; ( "a login client that does not decode"
-        , {|{"github":{"client_id":""}}|}
-        , B.Config_unreadable
-            {|auth_config_of_yojson: field "github": field "client_id" is empty|} )
+        , {|{"github":{"client_id":"","redirect_uri":"https://masc.example/callback"}}|}
+        , B.Config_unreadable {|auth_config_of_yojson: field "github": field "client_id" is empty|} )
       ])
 ;;
 

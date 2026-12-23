@@ -191,7 +191,7 @@ type t = {
   tools_dashboard : Tool_dashboard.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
   tool_quality_absent : bool;
-  gate_tool_events : Wire_work.gate_tool_events_snapshot Observed.t;
+  gate_tool_events : Wire_gate.gate_tool_events_snapshot Observed.t;
   gate_tool_events_absent : bool;
   keeper_waiting_inventory :
     (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
@@ -607,7 +607,7 @@ val connector_channel_names :
 val apply_tool_quality :
   observed_at:Clock.Mono.t -> Wire_runtime.tool_quality_snapshot -> t -> t
 val apply_gate_tool_events :
-  observed_at:Clock.Mono.t -> Wire_work.gate_tool_events_snapshot -> t -> t
+  observed_at:Clock.Mono.t -> Wire_gate.gate_tool_events_snapshot -> t -> t
 val apply_keeper_waiting_inventory :
   observed_at:Clock.Mono.t ->
   keeper:string ->

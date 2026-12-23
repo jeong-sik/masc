@@ -54,19 +54,6 @@ let step_context index value =
        | []|[_]|_::_::_ -> None)
     | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> None in
   Step {index;method_}
-let object_fields allowed = function
-  | `Assoc fields ->
-    let names=List.map fst fields in
-    let unknown=List.sort_uniq String.compare (List.filter (fun name -> not (List.mem name allowed)) names) in
-    let rec duplicates acc = function
-      | first::(second::_ as rest) -> duplicates (if first=second then first::acc else acc) rest
-      | []|[_] -> List.sort_uniq String.compare acc in
-    let duplicate=duplicates [] (List.sort String.compare names) in
-    let describe kind names = match names with
-      | [] -> [] | _::_ -> [kind ^ " fields: " ^ String.concat ", " (List.map quoted names)] in
-    (match describe "unknown" unknown @ describe "duplicate" duplicate with
-     | [] -> Ok fields | messages -> Error (String.concat "; " messages))
-  | `Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _ -> Error "must be an object"
 let required name fields = Option.to_result ~none:("workflow requires " ^ name) (List.assoc_opt name fields)
 let text name fields = let* value = required name fields in match value with
   | `String value when String.trim value <> "" -> Ok value
@@ -123,7 +110,8 @@ let url_matcher fields =
   match List.assoc_opt "url" fields, List.assoc_opt "urlRegex" fields with
   | Some _, None -> let* value=text "url" fields in Ok (Glob value)
   | None, Some raw ->
-    let* fields=object_fields ["source";"flags"] raw in
+    let* fields=Json_decode_fields.object_fields ~context:"urlRegex"
+      ~required:["source"] ~optional:["flags"] raw in
     let* source=string_field "source" fields in
     let* flags=match List.assoc_opt "flags" fields with
       | None -> Ok None
@@ -134,7 +122,8 @@ let url_matcher fields =
 let option_choice = function
   | `String value -> Ok (Text value)
   | (`Assoc _ as raw) ->
-    let* fields=object_fields ["value";"label";"index"] raw in
+    let* fields=Json_decode_fields.object_fields ~context:"selection"
+      ~required:[] ~optional:["value";"label";"index"] raw in
     let optional_string key=match List.assoc_opt key fields with
       | None -> Ok None | Some (`String value) -> Ok (Some value)
       | Some _ -> Error ("selection " ^ key ^ " must be a string") in
@@ -172,11 +161,11 @@ let options_of_json action raw =
     | Snapshot -> Some ["scope";"root";"includeActionMarks";"includeStableLocator"]
     | Keyboard_insert_text _|Keyboard_paste _|Evaluate _|Cancel_download _|Url|Title|Info|Events|Wait_for_timeout _ -> None in
   let* allowed=Option.to_result ~none:"this SDK method accepts no options" allowed in
-  let* fields=object_fields allowed raw in
+  let* fields=Json_decode_fields.object_fields ~context:"options" ~required:[] ~optional:allowed raw in
   let strings values=List.for_all (function _,`String _ -> true | _,_ -> false) values in
-  let position value=match object_fields ["x";"y"] value with
-    | Error _ -> false | Ok fields -> List.length fields=2
-        && Result.is_ok (number "x" fields) && Result.is_ok (number "y" fields) in
+  let position value=match Json_decode_fields.object_fields ~context:"position" ~required:["x";"y"] value with
+    | Error _ -> false
+    | Ok fields -> Result.is_ok (number "x" fields) && Result.is_ok (number "y" fields) in
   let valid name value=match name,value with
     | "saveAs",`String value -> String.trim value<>"" && value<>"." && value<>".."
         && not (String.exists (fun c -> c='/' || c='\\' || Char.code c<32 || Char.code c=127) value)
@@ -221,19 +210,23 @@ let fetch_save_name step = match step.action,step.options with
     |Evaluate _|Wait_for_function _|Cancel_download _|Url|Title|Info|Snapshot|Events|Wait_for_timeout _),_
   | Fetch _,(None|Some (`Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _)) -> None
 let step_of_json value =
-  let* fields = object_fields ["method";"selector";"destination";"x";"y";"text";"html";"key";"url";
-    "selectionJson";"state";"source";"argumentJson";"milliseconds";"options";"urlRegex";"downloadId";"popupOptions"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"step" ~required:["method"]
+    ~optional:["selector";"destination";"x";"y";"text";"html";"key";"url";"selectionJson";"state";"source";
+      "argumentJson";"milliseconds";"options";"urlRegex";"downloadId";"popupOptions"] value in
   let* method_ = text "method" fields in
-  let arguments names = object_fields ("method" :: "options" :: names) value in
+  let arguments ?(optional=[]) required =
+    Json_decode_fields.object_members ~context:"step" ~required:("method" :: required)
+      ~optional:("options" :: optional) fields in
   let selector () = text "selector" fields in
   let* action = match method_ with
     | "clickAndWaitForPopup" ->
-      let* _=arguments ["selector";"popupOptions"] in
+      let* ()=arguments ~optional:["popupOptions"] ["selector"] in
       let* selector=selector () in
       let* popup_options=match List.assoc_opt "popupOptions" fields with
         | None -> Ok None
         | Some value ->
-          let* options=object_fields ["timeout"] value in
+          let* options=Json_decode_fields.object_fields ~context:"popupOptions"
+            ~required:[] ~optional:["timeout"] value in
           let* ()=match List.assoc_opt "timeout" options with
             | None -> Ok ()
             | Some value -> (match finite_number value with
@@ -242,36 +235,36 @@ let step_of_json value =
           Ok (Some value) in
       Ok (Click_and_wait_for_popup {selector;popup_options})
     | "click" | "dblclick" | "hover" ->
-      let* _ = arguments ["selector"] in let* selector = selector () in
+      let* () = arguments ["selector"] in let* selector = selector () in
       (match method_ with "click" -> Ok (Click selector) | "dblclick" -> Ok (Double_click selector)
        | "hover" -> Ok (Hover selector) | _ -> Error "unknown native pointer method")
     | "dragAndDrop" ->
-      let* _=arguments ["selector";"destination"] in
+      let* ()=arguments ["selector";"destination"] in
       let* selector=selector () in let* destination=text "destination" fields in
       Ok (Drag_and_drop {selector;destination})
     | "mouse.click"|"mouse.move"|"mouse.wheel" ->
-      let* _=arguments ["x";"y"] in let* x=number "x" fields in let* y=number "y" fields in
+      let* ()=arguments ["x";"y"] in let* x=number "x" fields in let* y=number "y" fields in
       (match method_ with
        | "mouse.click" -> Ok (Mouse_click {x;y}) | "mouse.move" -> Ok (Mouse_move {x;y})
        | "mouse.wheel" -> Ok (Mouse_wheel {x;y}) | _ -> Error "unknown native mouse method")
     | "fill" ->
-      let* _ = arguments ["selector";"text"] in let* selector = selector () in
+      let* () = arguments ["selector";"text"] in let* selector = selector () in
       let* raw = required "text" fields in
       (match raw with `String text -> Ok (Fill {selector;text}) | _ -> Error "fill requires string text")
-    | "press" -> let* _ = arguments ["selector";"key"] in
+    | "press" -> let* () = arguments ["selector";"key"] in
       let* selector = selector () in let* key = text "key" fields in Ok (Press {selector;key})
-    | "focus" -> let* _ = arguments ["selector"] in
+    | "focus" -> let* () = arguments ["selector"] in
       let* selector = selector () in Ok (Focus selector)
-    | "reload" -> let* _ = arguments [] in Ok Reload
+    | "reload" -> let* () = arguments [] in Ok Reload
     | "keyboard.type" | "keyboard.insertText" ->
-      let* _ = arguments ["text"] in
+      let* () = arguments ["text"] in
       let* text = string_field "text" fields in
       (match method_ with
        | "keyboard.type" -> Ok (Keyboard_type text)
        | "keyboard.insertText" -> Ok (Keyboard_insert_text text)
        | _ -> Error "unknown native keyboard text method")
     | "keyboard.paste" ->
-      let* _ = arguments ["text";"html"] in
+      let* () = arguments ~optional:["html"] ["text"] in
       let* text = string_field "text" fields in
       let* html = match List.assoc_opt "html" fields with
         | None -> Ok None
@@ -279,32 +272,32 @@ let step_of_json value =
         | Some _ -> Error "html must be a string" in
       Ok (Keyboard_paste {text;html})
     | "keyboard.press" ->
-      let* _ = arguments ["key"] in
+      let* () = arguments ["key"] in
       let* key = text "key" fields in Ok (Keyboard_press key)
     | "selectOption" ->
-      let* _ = arguments ["selector";"selectionJson"] in let* selector = selector () in
+      let* () = arguments ["selector";"selectionJson"] in let* selector = selector () in
       let* raw=json_field "selectionJson" fields in let* selection=selection_of_json raw in
       Ok (Select_option {selector;selection})
-    | "goto" -> let* _ = arguments ["url"] in let* raw = text "url" fields in
+    | "goto" -> let* () = arguments ["url"] in let* raw = text "url" fields in
       let* url = url raw in Ok (Goto url)
-    | "waitForURL" -> let* _ = arguments ["url";"urlRegex"] in
+    | "waitForURL" -> let* () = arguments ~optional:["url";"urlRegex"] [] in
       let* matcher = url_matcher fields in Ok (Wait_for_url matcher)
-    | "waitForSelector" -> let* _ = arguments ["selector";"state"] in
+    | "waitForSelector" -> let* () = arguments ["selector";"state"] in
       let* selector = selector () in let* raw = text "state" fields in let* state = element_state raw in
       Ok (Wait_for_selector {selector;state})
-    | "waitForLoadState" -> let* _ = arguments ["state"] in
+    | "waitForLoadState" -> let* () = arguments ~optional:["state"] [] in
       let* state=match List.assoc_opt "state" fields with None -> Ok None
         | Some _ -> let* raw=text "state" fields in Result.map Option.some (load_state raw) in
       Ok (Wait_for_load_state state)
     | "evaluate" ->
-      let* _=arguments ["source";"argumentJson"] in
+      let* ()=arguments ~optional:["argumentJson"] ["source"] in
       let* code=page_code fields in Ok (Evaluate code)
     | "waitForFunction" ->
-      let* _=arguments ["source";"argumentJson"] in
+      let* ()=arguments ~optional:["argumentJson"] ["source"] in
       let* code=page_code fields in
       Ok (Wait_for_function code)
     | "fetch" ->
-      let* _=arguments ["url"] in
+      let* ()=arguments ["url"] in
       let* raw=string_field "url" fields in
       let* url =
         match Uri.scheme (Uri.of_string raw) with
@@ -316,19 +309,19 @@ let step_of_json value =
       in
       Ok (Fetch url)
     | "download.cancel" ->
-      let* _=arguments ["downloadId"] in let* id=text "downloadId" fields in
+      let* ()=arguments ["downloadId"] in let* id=text "downloadId" fields in
       let* ()=match Uuidm.of_string id with
         | Some uuid when Uuidm.to_string uuid=id -> Ok ()
         | None|Some _ -> Error "downloadId must be a canonical UUID" in
       Ok (Cancel_download id)
     | "url"|"title"|"info"|"snapshot"|"events" ->
-      let* _=arguments [] in
+      let* ()=arguments [] in
       (match method_ with
        | "url" -> Ok Url | "title" -> Ok Title | "info" -> Ok Info
        | "snapshot" -> Ok Snapshot | "events" -> Ok Events
        | _ -> Error "unknown native Page observation method")
     | "waitForTimeout" ->
-      let* _=arguments ["milliseconds"] in let* milliseconds=number "milliseconds" fields in
+      let* ()=arguments ["milliseconds"] in let* milliseconds=number "milliseconds" fields in
       if milliseconds>=0. then Ok (Wait_for_timeout milliseconds)
       else Error "waitForTimeout milliseconds must be nonnegative"
     | _ -> Error "unsupported native Page method" in
@@ -337,7 +330,8 @@ let step_of_json value =
   Ok {action;options}
 let of_json value =
   let decoded =
-    let* fields = at_context Workflow (object_fields ["tabId";"expectedUrl";"steps";"snapshotScope";"maxChars"] value) in
+    let* fields = at_context Workflow (Json_decode_fields.object_fields ~context:"request"
+      ~required:["tabId";"expectedUrl";"steps";"maxChars"] ~optional:["snapshotScope"] value) in
     let* tab_id = at_context Workflow (integer "tabId" fields) in
     let* expected_url = at_context Workflow (text "expectedUrl" fields) in
     let* max_chars = at_context Workflow (integer "maxChars" fields) in

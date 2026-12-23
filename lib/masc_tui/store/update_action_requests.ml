@@ -8,7 +8,7 @@ let ask_select_choice ~now (m : Model.t) (choice_1based : int) =
   match find_actionable_ask m with
   | Some ask -> (
       match ask.questions with
-      | [ q ] when q.mode = Wire_work.Ask_single ->
+      | [ q ] when q.mode = Wire_approvals.Ask_single ->
           Update_nav.submit_ask_choice ~now ask ~choice_1based m
       | _ ->
           Update_nav.open_ask_modal ~preselect_choice_1based:choice_1based
@@ -130,7 +130,7 @@ let refresh ~now (m : Model.t) =
                       epoch = next.epoch;
                       req =
                         Cmd.Post_oauth_identity_refresh
-                          { keeper; provider; account = Wire_keeper_context.default_account };
+                          { keeper; provider; account = Wire_keeper_oauth.default_account };
                     };
                 ],
                 None )
@@ -144,7 +144,7 @@ let refresh ~now (m : Model.t) =
                           {
                             keeper;
                             provider;
-                            account = Wire_keeper_context.oauth_account_name account;
+                            account = Wire_keeper_oauth.oauth_account_name account;
                           };
                     };
                 ],
@@ -197,12 +197,12 @@ let context_primary_action ~now (m : Model.t) =
       | Rbac.Denied reason -> rbac_denied_toast ~now reason m
       | Rbac.Allowed ->
       let rev, sha =
-        match Knowledge_store.artifact_detail_for_entry art m.knowledge with
+        match Knowledge_documents_store.artifact_detail_for_entry art m.knowledge with
         | Some d -> (d.artifact.revision, d.artifact.body.sha256)
         | None -> (art.revision, art.body.sha256)
       in
       let cur_check =
-        Knowledge_store.artifact_check_for ~id:art.id ~revision:rev
+        Knowledge_documents_store.artifact_check_for ~id:art.id ~revision:rev
           m.knowledge
       in
       let checked =
@@ -284,7 +284,7 @@ let context_primary_action ~now (m : Model.t) =
                       if already_chat then m.fleet
                       else
                         m.fleet
-                        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
+                        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
                     in
                     let config =
                       if already_chat then m.config
@@ -294,8 +294,8 @@ let context_primary_action ~now (m : Model.t) =
                       if already_chat then m.knowledge
                       else
                         m.knowledge
-                        |> Knowledge_store.close_memory_reading
-                        |> Knowledge_store.close_memory_diagram
+                        |> Knowledge_memory_store.close_memory_reading
+                        |> Knowledge_memory_store.close_memory_diagram
                     in
                     let drafts =
                       m.drafts
@@ -414,8 +414,8 @@ let find_or_show_facts (m : Model.t) =
           (Nav.equal_workspace m.nav.workspace Nav.Knowledge
            && Nav.equal_knowledge_tab m.knowledge.active_tab
                 Nav.Knowledge_memory
-           && Knowledge_store.equal_memory_subview
-                m.knowledge.memory_subview Knowledge_store.Mem_diff_flow)
+           && Knowledge_state.equal_memory_subview
+                m.knowledge.memory_subview Knowledge_state.Mem_diff_flow)
           || (Nav.equal_workspace m.nav.workspace Nav.Keepers
               && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
               && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
@@ -423,7 +423,7 @@ let find_or_show_facts (m : Model.t) =
     in
     if in_memory then
       let knowledge =
-        Knowledge_store.set_memory_view_mode Knowledge_store.View_facts
+        Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_facts
           m.knowledge
       in
       let nav =
@@ -472,11 +472,11 @@ let unbind_connector ~now (m : Model.t) =
                _;
              }) ->
           unbind_oauth ~now ~keeper ~provider
-            ~account:Wire_keeper_context.default_account ~named:provider m
+            ~account:Wire_keeper_oauth.default_account ~named:provider m
       | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
-          let account = Wire_keeper_context.oauth_account_name account in
+          let account = Wire_keeper_oauth.oauth_account_name account in
           unbind_oauth ~now ~keeper ~provider ~account
-            ~named:(Wire_keeper_context.account_scoped ~provider ~account) m
+            ~named:(Wire_keeper_oauth.account_scoped ~provider ~account) m
       (* The service's row reaches [default] alone: with account rows, each
          account is disconnected from its own row. *)
       | Some
@@ -618,7 +618,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
     | Some (Nav.Verification_inspector req_id) -> (
         match
           List.find_opt
-            (fun (v : Wire_work.verification_request) ->
+            (fun (v : Wire_verification.verification_request) ->
               String.equal v.request_id req_id)
             (Work_store.verifications_list m.work)
         with
@@ -633,7 +633,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
         match m.nav.workspace with
         | Nav.Work
           when Nav.equal_work_tab m.work.active_tab Nav.Work_harness ->
-            open_harness_overrule_for_selected ~verdict:Wire_work.Harness_approve ~now m
+            open_harness_overrule_for_selected ~verdict:Wire_verification.Harness_approve ~now m
         | Nav.Work
           when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline -> (
             if m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m
@@ -697,7 +697,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                             epoch = m.epoch;
                             req =
                               Cmd.Post_memory_act
-                                { keeper; act = Wire_knowledge.Act_resume };
+                                { keeper; act = Wire_world_memory.Act_resume };
                           };
                       ] ))
             | None -> open_memory_act_modal m ~keeper_default:"")
@@ -727,7 +727,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                               Cmd.Post_memory_act
                                 {
                                   keeper = name;
-                                  act = Wire_knowledge.Act_resume;
+                                  act = Wire_world_memory.Act_resume;
                                 };
                           };
                       ] ))
@@ -802,8 +802,8 @@ let account_login ~now (m : Model.t) =
       match Update_nav.selected_identity_entry m ~name:keeper with
       | Some (Update_nav.Identity_oauth { provider; _ }) -> default_login provider
       | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
-          let account = Wire_keeper_context.oauth_account_name account in
-          if String.equal account Wire_keeper_context.default_account then
+          let account = Wire_keeper_oauth.oauth_account_name account in
+          if String.equal account Wire_keeper_oauth.default_account then
             default_login provider
           else
             (* The pending login and its status reads carry no account yet, so
@@ -813,11 +813,11 @@ let account_login ~now (m : Model.t) =
                    ~ko:
                      (Printf.sprintf
                         "%s 로그인은 대시보드 Keeper 설정의 OAuth 연결에서 합니다"
-                        (Wire_keeper_context.account_scoped ~provider ~account))
+                        (Wire_keeper_oauth.account_scoped ~provider ~account))
                    ~en:
                      (Printf.sprintf
                         "Log in %s from the OAuth card of the Keeper's settings in the dashboard"
-                        (Wire_keeper_context.account_scoped ~provider ~account)))
+                        (Wire_keeper_oauth.account_scoped ~provider ~account)))
                 m
             , [] )
       | Some Update_nav.Identity_github ->
@@ -849,7 +849,7 @@ let poll_account_login ~now (m : Model.t) =
         Keeper_context_store.get_keeper ~keeper m.keeper_context
       in
       match ks.oauth_pending_login with
-      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; _ } ->
+      | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange ex; _ } ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:("OAuth 시도 상태 조회: " ^ ex.attempt_id)
@@ -868,7 +868,7 @@ let poll_account_login ~now (m : Model.t) =
                       };
                 };
             ] )
-      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_direct _; _ }
+      | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_direct _; _ }
       | None ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make ~ko:"진행 중인 OAuth 로그인이 없습니다 ([l] 시작)"
@@ -888,7 +888,7 @@ let dismiss_errors ~now (m : Model.t) =
   else
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector _) ->
-        Update_nav.open_harness_overrule_for_context ~verdict:Wire_work.Harness_reject ~now
+        Update_nav.open_harness_overrule_for_context ~verdict:Wire_verification.Harness_reject ~now
           m
     | Some
         ( Nav.Tool_inspector _
@@ -907,7 +907,7 @@ let dismiss_errors ~now (m : Model.t) =
             match m.work.active_tab with
             | Nav.Work_pipeline | Nav.Work_tasks | Nav.Work_harness ->
                 Update_nav.open_harness_overrule_for_context
-                  ~verdict:Wire_work.Harness_reject ~now m
+                  ~verdict:Wire_verification.Harness_reject ~now m
             | Nav.Work_schedules
             | Nav.Work_inbox
             | Nav.Work_candle_scorecard ->
@@ -933,19 +933,19 @@ let board_vote ~now (m : Model.t) (dir : [ `Up | `Down ]) =
           then
             if Model.is_board_detail_active m then
               Option.bind
-                (Knowledge_store.board_detail_post_id m.knowledge)
+                (Knowledge_board_store.board_detail_post_id m.knowledge)
                 (fun post_id -> thread_vote_target ~post_id m.knowledge)
             else
               Option.map
-                (fun (p : Wire_knowledge.board_post) ->
-                  Knowledge_store.Vote_post p.id)
-                (Knowledge_store.selected_post m.knowledge)
+                (fun (p : Wire_board.board_post) ->
+                  Knowledge_state.Vote_post p.id)
+                (Knowledge_board_store.selected_post m.knowledge)
           else None
   in
   match target_opt with
   | None -> (m, [])
   | Some target -> (
-      match Knowledge_store.press_vote ~target ~dir m.knowledge with
+      match Knowledge_board_store.press_vote ~target ~dir m.knowledge with
       | `Armed knowledge ->
           let sym = match dir with `Up -> "+" | `Down -> "-" in
           ( Model.with_toast ~now ~level:Model.Toast_info
@@ -962,9 +962,9 @@ let board_vote ~now (m : Model.t) (dir : [ `Up | `Down ]) =
       | `Confirmed knowledge ->
           let req =
             match target with
-            | Knowledge_store.Vote_post post_id ->
+            | Knowledge_state.Vote_post post_id ->
                 Cmd.Post_board_vote { post_id; direction = dir }
-            | Knowledge_store.Vote_comment { post_id; comment_id } ->
+            | Knowledge_state.Vote_comment { post_id; comment_id } ->
                 Cmd.Post_board_comment_vote
                   { post_id; comment_id; direction = dir }
           in
@@ -1197,9 +1197,9 @@ let interrupt_turn ~now (m : Model.t) =
           m
       , [] )
   | Some keeper ->
-      let active_turn = Fleet_store.active_turn_for ~keeper m.fleet in
-      (match Chat_transcript.explicit_interrupt_target ~model:m ~keeper active_turn with
-      | Some target when Chat_transcript.interrupt_target_pending ~model:m ~keeper target ->
+      let active_turn = Fleet_state.active_turn_for ~keeper m.fleet in
+      (match Chat_live_phase.explicit_interrupt_target ~model:m ~keeper active_turn with
+      | Some target when Chat_live_phase.interrupt_target_pending ~model:m ~keeper target ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:("이미 중단 요청을 전송했습니다: " ^ keeper)
@@ -1244,7 +1244,7 @@ let delete_selected ~now (m : Model.t) =
           | None -> (m, [])
         else if Model.is_memory_explorer_surface m then
           let knowledge =
-            Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
+            Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff
               m.knowledge
           in
           let nav =
@@ -1309,7 +1309,7 @@ let keeper_stop_armed ~now (m : Model.t) =
             m
         , [] )
     | Some name -> (
-        match Fleet_store.find_keeper ~name m.fleet with
+        match Fleet_state.find_keeper ~name m.fleet with
         | Some k when (not k.keepalive_running) && k.paused ->
             ( Model.with_toast ~now ~level:Model.Toast_info
                 (Say.make

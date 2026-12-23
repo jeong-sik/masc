@@ -13,7 +13,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
     Option.map
       (fun (ws : Wire_common.workspace_identity) ->
         {
-          Wire_work.base_path = ws.base_path;
+          Wire_common.base_path = ws.base_path;
           masc_root = ws.masc_root;
         })
       m.server_identity.workspace
@@ -107,7 +107,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
                     Cmd.Post_keeper_directive
                       {
                         keeper;
-                        directive = Wire_keeper_context.Directive_pause;
+                        directive = Wire_keeper_control.Directive_pause;
                         expected_workspace;
                       };
                 };
@@ -129,7 +129,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
                     Cmd.Post_keeper_directive
                       {
                         keeper;
-                        directive = Wire_keeper_context.Directive_wakeup;
+                        directive = Wire_keeper_control.Directive_wakeup;
                         expected_workspace;
                       };
                 };
@@ -152,7 +152,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
                       {
                         keeper;
                         directive =
-                          Wire_keeper_context.Directive_resume
+                          Wire_keeper_control.Directive_resume
                             { operator_operation_id = Random_id.uuid_v7 () };
                         expected_workspace;
                       };
@@ -288,7 +288,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
               let interrupt_token =
                 Option.map
                   (fun (t : Wire_fleet.active_turn) -> t.interrupt_token)
-                  (Fleet_store.active_turn_for ~keeper m.fleet)
+                  (Fleet_state.active_turn_for ~keeper m.fleet)
               in
               ( Model.with_toast ~now ~level:Model.Toast_info
                   (Say.make
@@ -308,12 +308,12 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
 let gate ~now (m : Model.t) (gate_act : Slash.gate_action) =
   let ws_opt =
     Option.map
-      (fun (w : Wire_common.workspace_identity) : Wire_work.expected_workspace
+      (fun (w : Wire_common.workspace_identity) : Wire_common.expected_workspace
         -> { base_path = w.base_path; masc_root = w.masc_root })
       m.server_identity.workspace
   in
   let parse_mode_or_err raw ~external_lane =
-    match Wire_work.gate_mode_of_string raw with
+    match Wire_gate.gate_mode_of_string raw with
     | None ->
         ( Model.with_toast ~now ~level:Model.Toast_error
             (Say.make
@@ -329,10 +329,10 @@ let gate ~now (m : Model.t) (gate_act : Slash.gate_action) =
             (Say.make
                ~ko:(Printf.sprintf "%s Gate 모드 변경 중: %s"
                       (if external_lane then "외부 서비스" else "워크스페이스")
-                      (Wire_work.gate_mode_to_string mode))
+                      (Wire_gate.gate_mode_to_string mode))
                ~en:(Printf.sprintf "Updating %s Gate mode: %s"
                       (if external_lane then "external" else "workspace")
-                      (Wire_work.gate_mode_to_string mode)))
+                      (Wire_gate.gate_mode_to_string mode)))
             { m with work }
         , [
             Cmd.Http_post
@@ -405,7 +405,7 @@ let gate ~now (m : Model.t) (gate_act : Slash.gate_action) =
                 };
             ] ))
   | Slash.Gate_keeper_mode_set { keeper; mode = raw_mode } -> (
-      match Wire_work.keeper_tool_approval_mode_of_string raw_mode with
+      match Wire_gate.keeper_tool_approval_mode_of_string raw_mode with
       | None ->
           ( Model.with_toast ~now ~level:Model.Toast_error
               (Say.make
@@ -424,10 +424,10 @@ let gate ~now (m : Model.t) (gate_act : Slash.gate_action) =
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:(Printf.sprintf "키퍼 승인 모드 설정 중: %s=%s" keeper
-                        (Wire_work.keeper_tool_approval_mode_to_string mode))
+                        (Wire_gate.keeper_tool_approval_mode_to_string mode))
                  ~en:(Printf.sprintf "Setting keeper approval mode: %s=%s"
                         keeper
-                        (Wire_work.keeper_tool_approval_mode_to_string mode)))
+                        (Wire_gate.keeper_tool_approval_mode_to_string mode)))
               { m with work }
           , [
               Cmd.Http_post

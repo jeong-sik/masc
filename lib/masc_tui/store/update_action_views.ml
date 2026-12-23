@@ -165,9 +165,9 @@ let toggle_expand ~now (m : Model.t) =
                      Nav.Keeper_memory
               then
                 if
-                  Knowledge_store.equal_keeper_memory_subview
+                  Knowledge_state.equal_keeper_memory_subview
                     m.knowledge.keeper_memory_subview
-                    Knowledge_store.Kmem_facts_tree
+                    Knowledge_state.Kmem_facts_tree
                 then
                   match Model.selected_keeper_name m with
                   | Some name ->
@@ -188,20 +188,20 @@ let toggle_expand ~now (m : Model.t) =
                     ( {
                         m with
                         fleet =
-                          Fleet_store.toggle_company_collapsed company
+                          Fleet_roster.toggle_company_collapsed company
                             m.fleet;
                       }
                     , [] )
                 | None -> (
-                    match Fleet_store.selected_keeper_summary m.fleet with
+                    match Fleet_roster.selected_keeper_summary m.fleet with
                     | Some k ->
                         let group_key =
-                          Fleet_store.group_key_of_keeper m.fleet k
+                          Fleet_roster.group_key_of_keeper m.fleet k
                         in
                         ( {
                             m with
                             fleet =
-                              Fleet_store.toggle_company_collapsed group_key
+                              Fleet_roster.toggle_company_collapsed group_key
                                 m.fleet;
                           }
                         , [] )
@@ -213,14 +213,14 @@ let toggle_expand ~now (m : Model.t) =
                   (* Space strictly controls Succession Chain expand/collapse
                      for chains with >1 member! Signal-only toggle is on [s]. *)
                   match
-                    Knowledge_store.selected_post_expandable_chain_root
+                    Knowledge_board_store.selected_post_expandable_chain_root
                       m.knowledge
                   with
                   | Some root_id ->
                       ( {
                           m with
                           knowledge =
-                            Knowledge_store.toggle_succession_chain ~root_id
+                            Knowledge_board_store.toggle_succession_chain ~root_id
                               m.knowledge;
                         }
                       , [] )
@@ -436,9 +436,9 @@ let cycle_memory_view ~now (m : Model.t) =
             | Nav.Knowledge ->
                 Nav.equal_knowledge_tab m.knowledge.active_tab
                   Nav.Knowledge_memory
-                && Knowledge_store.equal_memory_subview
+                && Knowledge_state.equal_memory_subview
                      m.knowledge.memory_subview
-                     Knowledge_store.Mem_diff_flow
+                     Knowledge_state.Mem_diff_flow
             | Nav.Keepers ->
                 Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                   Nav.Keeper_memory
@@ -446,7 +446,7 @@ let cycle_memory_view ~now (m : Model.t) =
       in
       if in_memory then
         let knowledge =
-          Knowledge_store.cycle_memory_view_mode m.knowledge
+          Knowledge_memory_store.cycle_memory_view_mode m.knowledge
         in
         let nav =
           if Nav.equal_workspace m.nav.workspace Nav.Keepers then
@@ -469,8 +469,8 @@ let toggle_memory_sort (m : Model.t) =
         | Nav.Knowledge ->
             Nav.equal_knowledge_tab m.knowledge.active_tab
               Nav.Knowledge_memory
-            && Knowledge_store.equal_memory_subview
-                 m.knowledge.memory_subview Knowledge_store.Mem_diff_flow
+            && Knowledge_state.equal_memory_subview
+                 m.knowledge.memory_subview Knowledge_state.Mem_diff_flow
         | Nav.Keepers ->
             Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
         | Nav.Pulse | Nav.Work | Nav.Runtime | Nav.Infra -> false)
@@ -478,7 +478,7 @@ let toggle_memory_sort (m : Model.t) =
   if in_memory then
     ( {
         m with
-        knowledge = Knowledge_store.toggle_memory_facts_sort m.knowledge;
+        knowledge = Knowledge_memory_store.toggle_memory_facts_sort m.knowledge;
       }
     , [] )
   else (m, [])
@@ -491,7 +491,7 @@ let cycle_signal_or_source ~now (m : Model.t) =
     | Nav.Knowledge
       when Nav.equal_knowledge_tab m.knowledge.active_tab
              Nav.Knowledge_board ->
-        let knowledge = Knowledge_store.toggle_signal_only m.knowledge in
+        let knowledge = Knowledge_board_store.toggle_signal_only m.knowledge in
         let next = { m with knowledge } in
         (next, View_fetches.fetches_for_current_view next)
     | Nav.Infra
@@ -548,9 +548,9 @@ let cycle_sort_or_speak ~now (m : Model.t) =
         | Nav.Knowledge
           when Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_board ->
-            let knowledge = Knowledge_store.cycle_board_sort m.knowledge in
+            let knowledge = Knowledge_board_store.cycle_board_sort m.knowledge in
             let sort_s =
-              Wire_knowledge.board_sort_to_string knowledge.board_sort_by
+              Wire_board.board_sort_to_string knowledge.board_sort_by
             in
             let next =
               { m with knowledge }
@@ -597,7 +597,7 @@ let cycle_hearth_or_overrule ~now (m : Model.t) =
   else
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector _) ->
-        Update_nav.open_harness_overrule_for_context ~verdict:Wire_work.Harness_approve ~now
+        Update_nav.open_harness_overrule_for_context ~verdict:Wire_verification.Harness_approve ~now
           m
     | Some
         ( Nav.Tool_inspector _
@@ -609,7 +609,7 @@ let cycle_hearth_or_overrule ~now (m : Model.t) =
         | Nav.Knowledge
           when Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_board ->
-            let knowledge = Knowledge_store.cycle_board_hearth m.knowledge in
+            let knowledge = Knowledge_board_store.cycle_board_hearth m.knowledge in
             let label = Option.value knowledge.board_hearth ~default:"all" in
             let next =
               { m with knowledge }
@@ -623,7 +623,7 @@ let cycle_hearth_or_overrule ~now (m : Model.t) =
             match m.work.active_tab with
             | Nav.Work_harness | Nav.Work_pipeline | Nav.Work_tasks ->
                 Update_nav.open_harness_overrule_for_context
-                  ~verdict:Wire_work.Harness_approve ~now m
+                  ~verdict:Wire_verification.Harness_approve ~now m
             | Nav.Work_schedules
             | Nav.Work_inbox
             | Nav.Work_candle_scorecard ->
@@ -651,7 +651,7 @@ let cycle_time_window (m : Model.t) =
           when Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_memory ->
             let knowledge =
-              Knowledge_store.cycle_memory_diff_window m.knowledge
+              Knowledge_memory_store.cycle_memory_diff_window m.knowledge
             in
             let next = { m with knowledge } in
             (next, View_fetches.fetches_for_current_view next)
@@ -664,7 +664,7 @@ let cycle_time_window (m : Model.t) =
                && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                     Nav.Keeper_memory ->
             let knowledge =
-              Knowledge_store.cycle_memory_diff_window m.knowledge
+              Knowledge_memory_store.cycle_memory_diff_window m.knowledge
             in
             let next = { m with knowledge } in
             (next, View_fetches.fetches_for_current_view next)
@@ -731,7 +731,7 @@ let cycle_view_mode ~now (m : Model.t) =
   match active_artifact_target m with
   | Some _ ->
       let knowledge =
-        Knowledge_store.toggle_artifact_view_mode m.knowledge
+        Knowledge_documents_store.toggle_artifact_view_mode m.knowledge
       in
       let msg =
         match knowledge.artifact_view_mode with
@@ -811,15 +811,15 @@ let cycle_view_mode ~now (m : Model.t) =
                         m with
                         knowledge =
                           m.knowledge
-                          |> Knowledge_store.toggle_thread_view
-                          |> Knowledge_store.clear_armed_vote;
+                          |> Knowledge_board_store.toggle_thread_view
+                          |> Knowledge_board_store.clear_armed_vote;
                       }
                     , [] )
                 | Nav.Knowledge
                   when Nav.equal_knowledge_tab m.knowledge.active_tab
                          Nav.Knowledge_memory ->
                     let knowledge =
-                      Knowledge_store.cycle_memory_subview m.knowledge
+                      Knowledge_memory_store.cycle_memory_subview m.knowledge
                     in
                     let next = { m with knowledge } in
                     (next, View_fetches.fetches_for_current_view next)
@@ -828,7 +828,7 @@ let cycle_view_mode ~now (m : Model.t) =
                        && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                             Nav.Keeper_memory ->
                     let knowledge =
-                      Knowledge_store.cycle_keeper_memory_subview
+                      Knowledge_memory_store.cycle_keeper_memory_subview
                         m.knowledge
                     in
                     let nav = { m.nav with keeper_detail_scroll_offset = 0 } in
@@ -862,10 +862,10 @@ let cycle_view_mode ~now (m : Model.t) =
                        && (not (Model.is_zoomed_active m))
                        && Nav.equal_keepers_fleet_mode m.fleet.fleet_mode
                             Nav.Fleet_companies ->
-                    let fleet = Fleet_store.cycle_group_axis m.fleet in
+                    let fleet = Fleet_roster.cycle_group_axis m.fleet in
                     let axis_lbl =
                       Say.resolve m.lang
-                        (Fleet_store.group_axis_label fleet.group_axis)
+                        (Fleet_state.group_axis_label fleet.group_axis)
                     in
                     let next =
                       { m with fleet }
@@ -993,7 +993,7 @@ let step_revision ~now (m : Model.t) (dir : Keymap.cycle_dir) =
     && Nav.equal_knowledge_tab m.knowledge.active_tab
          Nav.Knowledge_artifacts
     && Option.is_some
-         (Knowledge_store.artifact_revision_step ~delta m.knowledge)
+         (Knowledge_documents_store.artifact_revision_step ~delta m.knowledge)
   then step_artifact_revision ~now ~delta m
   else if can_split_resize then
     let next =
@@ -1072,10 +1072,10 @@ let step_context_item ~now (m : Model.t) (dir : Keymap.cycle_dir) =
               when Nav.equal_knowledge_tab m.knowledge.active_tab
                      Nav.Knowledge_board
                    && Model.is_board_detail_active m -> (
-                match Knowledge_store.board_detail_post_id m.knowledge with
+                match Knowledge_board_store.board_detail_post_id m.knowledge with
                 | Some post_id ->
                     let knowledge =
-                      Knowledge_store.step_thread_comment ~post_id
+                      Knowledge_board_store.step_thread_comment ~post_id
                         ~delta m.knowledge
                     in
                     ({ m with knowledge }, [])
@@ -1152,7 +1152,7 @@ let toggle_memory_scope ~now (m : Model.t) =
                   | Some [] | None -> None))
         in
         let knowledge =
-          Knowledge_store.set_memory_diff_keeper next_keeper m.knowledge
+          Knowledge_memory_store.set_memory_diff_keeper next_keeper m.knowledge
         in
         let lbl =
           match next_keeper with
@@ -1182,17 +1182,17 @@ let toggle_memory_chart ~now (m : Model.t) =
         (Nav.equal_workspace m.nav.workspace Nav.Knowledge
          && Nav.equal_knowledge_tab m.knowledge.active_tab
               Nav.Knowledge_memory
-         && Knowledge_store.equal_memory_subview
-              m.knowledge.memory_subview Knowledge_store.Mem_diff_flow)
+         && Knowledge_state.equal_memory_subview
+              m.knowledge.memory_subview Knowledge_state.Mem_diff_flow)
         || (Nav.equal_workspace m.nav.workspace Nav.Keepers
             && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
             && (m.nav.pane_index >= 1 || Model.is_zoomed_active m))
   in
   if not in_memory_chart then (m, [])
   else if Nav.equal_workspace m.nav.workspace Nav.Knowledge && Option.is_none m.knowledge.memory_diff_keeper then
-    {m with knowledge = Knowledge_store.cycle_world_chart m.knowledge}, []
+    {m with knowledge = Knowledge_memory_store.cycle_world_chart m.knowledge}, []
   else
-    let knowledge = Knowledge_store.toggle_memory_flow_mode m.knowledge in
+    let knowledge = Knowledge_memory_store.toggle_memory_flow_mode m.knowledge in
     let lbl =
       Masc_tui_ui.Memory_flow.mode_label knowledge.memory_flow_mode
     in

@@ -14,10 +14,10 @@ let put_clipped grid ~clip ~x ~y ~style text =
       (Grapheme.truncate_to_width ~max_width text)
 
 let scrub_single s =
-  Chat_transcript.scrub_secrets_in_text s |> Text_util.sanitize_single_line
+  Chat_secrets.scrub_secrets_in_text s |> Text_util.sanitize_single_line
 
 let wrap_prefixed ~width ~prefix ~cont_prefix text =
-  let clean = Chat_transcript.scrub_secrets_in_text text in
+  let clean = Chat_secrets.scrub_secrets_in_text text in
   let max_w = Int.max 12 width in
   let lines = String.split_on_char '\n' clean in
   let rec split_chunk first acc chunk =

@@ -57,7 +57,7 @@ let check_styled_max_width ~label ~width (lines : Update_nav.styled_line list) =
 
 let test_prefixed_payload_strips_controls_and_bidi () =
   let wrap width prefix payload =
-    Chat_transcript.wrap_prefixed_lines ~width ~prefix payload
+    Chat_tool_output.wrap_prefixed_lines ~width ~prefix payload
   in
   Alcotest.(check (list string)) "retain prefix spacing and remove controls"
     [ "    key: value  with spaces" ]
@@ -144,7 +144,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
       ()
   in
   let base = { base with nav = { base.nav with sidebar_open = Some false } } in
-  let sample_verif : Wire_work.verification_request =
+  let sample_verif : Wire_verification.verification_request =
     {
       request_id = "ver-split-1";
       task_id = "task-1";
@@ -153,7 +153,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
       created_at_unix = Some 1700000000.0;
       completion_contract = [ "check" ];
       required_artifacts = [];
-      submitted_evidence = Wire_work.Submitted [];
+      submitted_evidence = Wire_verification.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }

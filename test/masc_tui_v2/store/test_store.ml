@@ -28,7 +28,7 @@ let key ?(ctrl = false) ?(alt = false) ?(shift = false) k :
 
 let char_key ?ctrl ?alt ?shift s = key ?ctrl ?alt ?shift (Keymap.Input.Char s)
 
-let awaiting_coverage : Wire_work.verification_coverage =
+let awaiting_coverage : Wire_verification.verification_coverage =
   { backlog_issue = None; awaiting_unresolved_total = Some 0;
     unreadable_total = Some 0; truncated = false }
 
@@ -93,7 +93,7 @@ let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
     auth_methods = Rbac.default_auth_methods;
   }
 
-let sample_ask ?(id = "ask-1") ?(keeper = "alpha") () : Wire_work.ask_row =
+let sample_ask ?(id = "ask-1") ?(keeper = "alpha") () : Wire_approvals.ask_row =
   {
     ask_id = id;
     keeper;
@@ -105,7 +105,7 @@ let sample_ask ?(id = "ask-1") ?(keeper = "alpha") () : Wire_work.ask_row =
           question_id = "q1";
           header = "Lane";
           prompt = "Which lane?";
-          mode = Wire_work.Ask_single;
+          mode = Wire_approvals.Ask_single;
           allow_free_text = false;
           free_text_hint = None;
           choices =
@@ -115,11 +115,11 @@ let sample_ask ?(id = "ask-1") ?(keeper = "alpha") () : Wire_work.ask_row =
             ];
         };
       ];
-    resolution = Wire_work.Ask_open;
+    resolution = Wire_approvals.Ask_open;
   }
 
 let sample_tool_approval ?(id = "ap-1") ?(keeper = "alpha") () :
-    Wire_work.held_tool_approval =
+    Wire_approvals.held_tool_approval =
   {
     approval_id = id;
     tool_call_id = "tc-1";
@@ -132,8 +132,8 @@ let sample_tool_approval ?(id = "ap-1") ?(keeper = "alpha") () :
     timeout_sec = Some 300.0;
   }
 
-let sample_goal ?(id = "g-1") ?(phase = Wire_work.Awaiting_confirmation) () :
-    Wire_work.goal =
+let sample_goal ?(id = "g-1") ?(phase = Wire_goals.Awaiting_confirmation) () :
+    Wire_goals.goal =
   {
     id;
     title = "Ship M2 Store";
@@ -143,7 +143,7 @@ let sample_goal ?(id = "g-1") ?(phase = Wire_work.Awaiting_confirmation) () :
     measure = "All Alcotests pass";
     procedure = "Run dune exec";
     criterion_revision = Some "rev-1";
-    criterion_verdict = Wire_work.Criterion_valid;
+    criterion_verdict = Wire_goals.Criterion_valid;
     last_review_note = None;
     last_review_at = None;
     created_at = None;
@@ -216,7 +216,7 @@ let test_epoch_stale_reply_rejection () =
          })
   in
   Alcotest.(check bool) "stale HTTP reply dropped" true
-    (Option.is_none (Fleet_store.find_keeper ~name:"stale-k" m2.fleet));
+    (Option.is_none (Fleet_state.find_keeper ~name:"stale-k" m2.fleet));
   Alcotest.(check int) "stale HTTP emits 0 cmds" 0 (List.length cmds2);
   (* Late SSE delivery carrying old epoch must be dropped *)
   let m3, cmds3 =
@@ -247,7 +247,7 @@ let test_epoch_stale_reply_rejection () =
          })
   in
   Alcotest.(check bool) "current epoch reply applied" true
-    (Option.is_some (Fleet_store.find_keeper ~name:"live-k" m4.fleet))
+    (Option.is_some (Fleet_state.find_keeper ~name:"live-k" m4.fleet))
 
 (* 2. 3-channel state separation & Attention urgency/fast-path *)
 let test_three_channel_separation () =
@@ -323,12 +323,12 @@ let test_three_channel_separation () =
   Alcotest.(check int) "stream gap counted in infra" 5 m5.infra.stream_gap_count;
   (* Channel 2 live health MUST remain Healthy! *)
   let alpha =
-    match Fleet_store.find_keeper ~name:"alpha" m5.fleet with
+    match Fleet_state.find_keeper ~name:"alpha" m5.fleet with
     | Some k -> k
     | None -> Alcotest.fail "alpha missing"
   in
   Alcotest.(check bool) "live keeper stays Healthy" true
-    (Health.equal_live_state (Fleet_store.keeper_live_state alpha) Health.Healthy);
+    (Health.equal_live_state (Fleet_live_state.keeper_live_state alpha) Health.Healthy);
   (* Bounded cap 200 on Channel 3 incidents *)
   let inc_capped =
     let rec push_n n st =
@@ -381,7 +381,7 @@ let test_three_channel_separation () =
       (function
         | Cmd.Http_post { req; _ } ->
             String.equal (Cmd.post_request_path req)
-              Wire_work.keeper_tool_approval_path
+              Wire_approvals.keeper_tool_approval_path
         | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_put _ | Cmd.Http_delete _
@@ -415,7 +415,7 @@ let test_three_channel_separation () =
       (function
         | Cmd.Http_post { req; _ } ->
             String.equal (Cmd.post_request_path req)
-              Wire_work.keeper_ask_answer_path
+              Wire_approvals.keeper_ask_answer_path
         | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_put _ | Cmd.Http_delete _
@@ -493,7 +493,7 @@ let test_three_channel_separation () =
               keeper = "alpha";
               approval_id = "ap-1";
               attention_id = "tool:ap-1";
-              decision = Wire_work.Tool_approve;
+              decision = Wire_approvals.Tool_approve;
               result;
             };
       }
@@ -525,7 +525,7 @@ let test_three_channel_separation () =
   let pending = review_refused 503 "tool_approval_review_pending" in
   Alcotest.(check bool) "unverified and unauthorized are distinct" false (String.equal denied pending);
   let m_unclaimed, cmds_unclaimed =
-    Update.step ~now:t2 m12 (tool_reply Wire_work.Tool_approval_no_waiting_call)
+    Update.step ~now:t2 m12 (tool_reply Wire_approvals.Tool_approval_no_waiting_call)
   in
   Alcotest.(check bool) "an approval no call took is no longer in flight" false
     (Attention.is_in_flight ~id:"tool:ap-1" m_unclaimed.attention);
@@ -541,14 +541,14 @@ let test_three_channel_separation () =
          | _ -> false)
        cmds_unclaimed);
   let m_settled, _ =
-    Update.step ~now:t2 m12 (tool_reply Wire_work.Tool_approval_settled)
+    Update.step ~now:t2 m12 (tool_reply Wire_approvals.Tool_approval_settled)
   in
   Alcotest.(check int) "a settled approval resolves the item" 1
     (Attention.count m_settled.attention);
   Alcotest.(check int) "a settled approval records the decision" 2
     (List.length m_settled.work.recent_decisions_24h);
   let m_remembered, _ =
-    Update.step ~now:t2 m12 (tool_reply Wire_work.Tool_approval_remembered)
+    Update.step ~now:t2 m12 (tool_reply Wire_approvals.Tool_approval_remembered)
   in
   Alcotest.(check int) "a remembered approval resolves the item" 1
     (Attention.count m_remembered.attention);
@@ -596,8 +596,8 @@ let test_exact_settlement_releases_last_attention_selection () =
     reply m (Msg.Reply_tool_approvals (Ok rows)) in
   let settle m =
     reply m (Msg.Reply_tool_approval { keeper = "alpha"; approval_id = "A";
-      attention_id = "tool:A"; decision = Wire_work.Tool_approve;
-      result = Ok Wire_work.Tool_approval_settled }) in
+      attention_id = "tool:A"; decision = Wire_approvals.Tool_approve;
+      result = Ok Wire_approvals.Tool_approval_settled }) in
   let approve m =
     let next, cmds = Update.execute_action ~now:t2 m Keymap.Fast_approve_top in
     let ids = List.filter_map (function
@@ -841,14 +841,14 @@ let test_new_epoch_detaches_chat_streams () =
   let drafts, _btw_request =
     Drafts.start_btw ~now:t0 ~keeper:"alpha" ~prompt:"side question" drafts
   in
-  let fleet = Fleet_store.start_chat_stream ~keeper:"alpha" ~request_id m0.fleet in
+  let fleet = Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id m0.fleet in
   let m1 = { m0 with drafts; fleet } in
   let m2, _ = Update.step ~now:t1 m1 (Msg.Tick { wall_unix = 2.0 }) in
   Alcotest.(check bool) "a step that keeps the epoch keeps the stream" true
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha" m2.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha" m2.fleet);
   let m3, _ = Update.step ~now:t2 m2 (Msg.Server_start_result (Ok ())) in
   Alcotest.(check bool) "the buffer stops streaming" false
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha" m3.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha" m3.fleet);
   Alcotest.(check bool) "the request waits for the history" true
     (match m3.drafts.Drafts.pending_txs with
     | [ { Drafts.state = Drafts.Confirming_delivery; _ } ] -> true
@@ -873,11 +873,11 @@ let test_settled_head_keeps_the_stream_open_until_the_run_end () =
       }
   in
   let apply chunk fleet =
-    Fleet_store.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"req-s" chunk fleet
+    Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"req-s" chunk fleet
   in
-  let buffer (fleet : Fleet_store.t) = Fleet_store.String_map.find "alpha" fleet.chat_streams in
+  let buffer (fleet : Fleet_state.t) = Fleet_state.String_map.find "alpha" fleet.chat_streams in
   let fresh =
-    Fleet_store.start_chat_stream ~keeper:"alpha" ~request_id:"req-s"
+    Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id:"req-s"
       (Model.initial ~auth_session:Rbac.admin_session ()).fleet
   in
   let after_head = apply (accepted Keeper_chat_operation.State_name.Succeeded) fresh in
@@ -939,7 +939,7 @@ let test_chat_stream_409_from_another_instance () =
           else sent
         in
         let fleet =
-          Fleet_store.start_chat_stream ~keeper:"alpha"
+          Fleet_chat_stream.start_chat_stream ~keeper:"alpha"
             ~request_id:tx.request_id m0.fleet
         in
         let m, _ =
@@ -961,7 +961,7 @@ let test_chat_stream_409_from_another_instance () =
   Alcotest.(check bool) "the 409 moves the epoch" false
     (Epoch.equal m0.epoch m1.epoch);
   Alcotest.(check bool) "the buffer stops streaming" false
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha" m1.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha" m1.fleet);
   Alcotest.(check bool) "the accepted request waits for the history" true
     (match m1.drafts.Drafts.pending_txs with
     | [ { Drafts.state = Drafts.Confirming_delivery; _ } ] -> true
@@ -1162,7 +1162,7 @@ let test_workspace_mismatch_recovery () =
       fleet =
         { initial.fleet with
           sandbox_profiles =
-            Fleet_store.String_map.singleton "alpha" Wire_fleet.Profile_docker };
+            Fleet_state.String_map.singleton "alpha" Wire_fleet.Profile_docker };
       infra =
         Infra_store.set_keeper_sandbox ~keeper:"alpha"
           (Observed.known ~observed_at:t0 prior) infra }
@@ -1264,7 +1264,7 @@ let test_workspace_mismatch_recovery () =
     true
     (Option.is_none (Infra_store.sandbox_snapshot m1.infra)
      && m1.infra.sandboxes = Observed.unreported
-     && Option.is_none (Fleet_store.sandbox_profile_of ~keeper:"alpha" m1.fleet)
+     && Option.is_none (Fleet_roster.sandbox_profile_of ~keeper:"alpha" m1.fleet)
      && Option.is_none
           (Infra_store.keeper_sandbox_read_for ~keeper:"alpha" m1.infra
            |> Infra_store.keeper_sandbox_detail));
@@ -1405,7 +1405,7 @@ let test_subscriptions_bounded_and_zero_polling () =
         {
           base with
           nav = { base.nav with workspace = Nav.Keepers };
-          fleet = Fleet_store.set_fleet_mode mode base.fleet;
+          fleet = Fleet_roster.set_fleet_mode mode base.fleet;
         }
       in
       check_plan "Keepers" m ~expected_view:0)
@@ -1876,7 +1876,7 @@ let test_cancelled_run_settles_without_an_error () =
     chunk m_queued ~request_id ~is_btw:false
       (Wire_fleet.Chunk_run_cancelled { operation_id = Some "op-q" })
   in
-  let buf = Fleet_store.String_map.find "alpha" m_cancelled.fleet.chat_streams in
+  let buf = Fleet_state.String_map.find "alpha" m_cancelled.fleet.chat_streams in
   Alcotest.(check bool) "the stream ended" true (buf.ended && not buf.active);
   Alcotest.(check (option string)) "a cancel is not an error" None buf.last_error;
   Alcotest.(check string) "no reply text" "" buf.text;
@@ -1974,7 +1974,7 @@ let test_verifier_regressions () =
     match cmds with
     | [ Cmd.Http_get { req; _ } ]
       when String.equal (Cmd.get_request_path req)
-             (Wire_work.keeper_asks_path ~include_resolved:false ()) ->
+             (Wire_approvals.keeper_asks_path ~include_resolved:false ()) ->
         ()
     | [ Cmd.Http_get _ ]
     | [
@@ -2223,7 +2223,7 @@ let test_verifier_regressions () =
 
   (* P1-5: Live server routes + Goal confirmation strip dives instead of fabricating *)
   Alcotest.(check string) "Get_artifacts path"
-    Masc_tui_protocol.Wire_knowledge.published_artifacts_path
+    Masc_tui_protocol.Wire_artifacts.published_artifacts_path
     (Cmd.get_request_path (Cmd.Get_artifacts { generation = 0 }));
   Alcotest.(check string) "Post_gate_resolution path"
     "/api/v1/dashboard/gate/resolve"
@@ -2246,7 +2246,7 @@ let test_verifier_regressions () =
             reason = None;
             expected_workspace =
               ({ base_path = "/repo"; masc_root = "/repo/.masc" }
-                : Wire_work.expected_workspace);
+                : Wire_common.expected_workspace);
           }));
   let m_goal, _ =
     Update.step ~now:t0 m0
@@ -2717,7 +2717,7 @@ let test_round2_store_regressions () =
   Alcotest.(check (option string)) "R2-P1-5 j moves selected keeper to beta"
     (Some "beta")
     (Option.map (fun (k : Wire_fleet.keeper_summary) -> k.name)
-       (Fleet_store.selected_keeper_summary m_k2.fleet));
+       (Fleet_roster.selected_keeper_summary m_k2.fleet));
   Alcotest.(check bool) "R2-P1-5 j on Keepers auto-fetches Get_chat_history(beta)"
     true (has_get (is_chat_for "beta") cmds_k2);
 
@@ -2741,9 +2741,9 @@ let test_round2_store_regressions () =
         String.equal k name
     | _ -> false
   in
-  let alpha_mem_diff : Wire_knowledge.memory_diff =
+  let alpha_mem_diff : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_keeper "alpha";
+      scope = Wire_memory_diff.Scope_keeper "alpha";
       range =
         {
           window = Some "24h";
@@ -2763,7 +2763,7 @@ let test_round2_store_regressions () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -2804,10 +2804,10 @@ let test_round2_store_regressions () =
   let m_kmem_alpha =
     {
       m_k with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_memory m_k.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory m_k.fleet;
       knowledge =
-        Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
-          ~window:Knowledge_store.Window_24h
+        Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
+          ~window:Knowledge_state.Window_24h
           (Observed.known ~observed_at:t1 alpha_mem_diff)
           m_k.knowledge;
     }
@@ -2828,12 +2828,12 @@ let test_round2_store_regressions () =
              Msg.Reply_memory_diff
                {
                  keeper = Some "beta";
-                 window = Knowledge_store.Window_24h;
+                 window = Knowledge_state.Window_24h;
                  result =
                    Ok
                      {
                        alpha_mem_diff with
-                       scope = Wire_knowledge.Scope_keeper "beta";
+                       scope = Wire_memory_diff.Scope_keeper "beta";
                      };
                };
          })
@@ -2849,7 +2849,7 @@ let test_round2_store_regressions () =
   let m_ksb_alpha =
     {
       m_k with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox m_k.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox m_k.fleet;
       infra =
         Infra_store.set_keeper_sandbox ~keeper:"alpha"
           (Observed.known ~observed_at:t1 alpha_sandbox)
@@ -3033,7 +3033,7 @@ let test_round2_store_regressions () =
   let m_kcfg_pulse =
     {
       m_fleet with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_config m_fleet.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_config m_fleet.fleet;
     }
   in
   let m_kcfg_alpha, cmds_kcfg_alpha =
@@ -3112,7 +3112,7 @@ let test_round2_store_regressions () =
     {
       m_wall with
       nav = { m_wall.nav with workspace = Nav.Keepers };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_config m_wall.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_config m_wall.fleet;
     }
   in
   let m_roster_synced, cmds_roster_synced =
@@ -3174,7 +3174,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check bool) "Pulse fetches the tool series (GraphQL)" true
     (has_path (Tool_usage.path Tool_usage.daily));
   Alcotest.(check bool) "Pulse fetches candle/ledger (GraphQL)" true
-    (has_path (Wire_work.candle_ledger_path ~limit:50 ()));
+    (has_path (Wire_candle.candle_ledger_path ~limit:50 ()));
   (* 3. Sandbox fallback, Candle read failure and runtime metrics denial. *)
   let k_masc =
     {
@@ -3860,7 +3860,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   | Error err -> Alcotest.fail ("Expected Target_keeper_create patch Ok: " ^ err));
 
   (* 2. P0-3 & P0-4: Work Goal/Task/Verification modals & wired Cmds *)
-  let ver1 : Wire_work.verification_request =
+  let ver1 : Wire_verification.verification_request =
     {
       request_id = "ver-100";
       task_id = "task-100";
@@ -3869,42 +3869,42 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       created_at_unix = None;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = Wire_work.Submitted [];
+      submitted_evidence = Wire_verification.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
   in
-  let task1 : Wire_work.task =
+  let task1 : Wire_tasks.task =
     {
       id = "task-100";
       title = "Task 100";
       description = Some "See https://example.com/pr/100";
       priority = 1;
       status =
-        Wire_work.AwaitingVerification
+        Wire_tasks.AwaitingVerification
           {
             assignee = "alpha";
             started_at = "2026-01-01T00:00:00Z";
             submitted_at = "2026-01-01T01:00:00Z";
             verification_id = "ver-100";
           };
-      goal_link = Wire_work.Linked "goal-100";
+      goal_link = Wire_tasks.Linked "goal-100";
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
     }
   in
-  let goal_confirm : Wire_work.goal =
+  let goal_confirm : Wire_goals.goal =
     {
       id = "goal-100";
       title = "Ship v2.5";
-      phase = Wire_work.Awaiting_confirmation;
+      phase = Wire_goals.Awaiting_confirmation;
       priority = 1;
       due_date = None;
       measure = "All checks pass";
       procedure = "Verify";
       criterion_revision = Some "rev-7";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
       created_at = None;
@@ -3912,7 +3912,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       linked_task_count = Observed.known ~observed_at:t0 1;
     }
   in
-  let goal_exec = { goal_confirm with id = "goal-101"; phase = Wire_work.Executing } in
+  let goal_exec = { goal_confirm with id = "goal-101"; phase = Wire_goals.Executing } in
   let ws_id : Wire_common.workspace_identity =
     {
       instance_id = Some "inst-9";
@@ -3964,7 +3964,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                  Cmd.Post_verification_verdict
                    {
                      verification_id = "ver-100";
-                     verdict = Wire_work.Verdict_approve;
+                     verdict = Wire_verification.Verdict_approve;
                      _;
                    };
                _;
@@ -4007,7 +4007,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                  Cmd.Post_verification_verdict
                    {
                      verification_id = "ver-100";
-                     verdict = Wire_work.Verdict_approve;
+                     verdict = Wire_verification.Verdict_approve;
                      _;
                    };
                _;
@@ -4030,7 +4030,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                  Cmd.Post_verification_verdict
                    {
                      verification_id = "ver-100";
-                     verdict = Wire_work.Verdict_reject _;
+                     verdict = Wire_verification.Verdict_reject _;
                      _;
                    };
                _;
@@ -4050,7 +4050,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     "Verification_inspector [h] warns instead of opening empty modal when no harness verdict"
     true
     (Option.is_none m_hov_no_hh.nav.overlay && Option.is_some m_hov_no_hh.toast);
-  let hh_snap_for_task : Wire_work.harness_health =
+  let hh_snap_for_task : Wire_verification.harness_health =
     {
       generated_at = 1795254000.0;
       scope_note = "last 7d";
@@ -4081,7 +4081,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
             task_title = "Task 100";
             agent_name = "alpha";
             gate = "completion";
-            decision = Wire_work.Harness_approve;
+            decision = Wire_verification.Harness_approve;
             reason = "";
             evaluator_runtime = "glm";
             fallback_reason = None;
@@ -4237,7 +4237,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                      keeper_name = "alpha";
                      message = "Check the queue";
                      first_due_in_sec = 600;
-                     repeat = Wire_work.Repeat_every { interval_sec = 3600 };
+                     repeat = Wire_schedules.Repeat_every { interval_sec = 3600 };
                    };
                _;
              } ->
@@ -4419,14 +4419,14 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              true
          | _ -> false)
        cmds_gconf0);
-  let proof_ok : Wire_work.goal_confirmation_proof =
+  let proof_ok : Wire_goals.goal_confirmation_proof =
     {
       goal_id = "goal-100";
       criterion_revision = "rev-7";
       request_id = Some "srv-req-42";
       verification_run_id = Some "srv-run-99";
       inspection_operator_id = "op-admin";
-      state = Wire_work.Proof_proven;
+      state = Wire_goals.Proof_proven;
     }
   in
   let m_gconf_prefilled, _ =
@@ -4515,7 +4515,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_goal_transition
-                   { goal_id = "goal-101"; action = Wire_work.Request_complete; _ };
+                   { goal_id = "goal-101"; action = Wire_goals.Request_complete; _ };
                _;
              } ->
              true
@@ -4537,7 +4537,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_goal_transition
-                   { goal_id = "goal-101"; action = Wire_work.Pause; _ };
+                   { goal_id = "goal-101"; action = Wire_goals.Pause; _ };
                _;
              } ->
              true
@@ -4550,9 +4550,9 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       m0 with
       nav = { m0.nav with workspace = Nav.Knowledge };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.set_memory_diff_keeper (Some "alpha");
+        |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha");
     }
   in
   let _, cmds_mact = step m_kmem (char_key "a") in
@@ -4563,13 +4563,13 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_memory_act
-                   { keeper = "alpha"; act = Wire_knowledge.Act_resume };
+                   { keeper = "alpha"; act = Wire_world_memory.Act_resume };
                _;
              } ->
              true
          | _ -> false)
        cmds_mact);
-  let wiki_page : Wire_knowledge.wiki_page_detail =
+  let wiki_page : Wire_wiki.wiki_page_detail =
     {
       page = "guide";
       slug = "guide";
@@ -4578,7 +4578,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         {
           title = "Guide";
           summary = "Summary";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -4594,7 +4594,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     }
   in
   let m_wiki =
-    let summary : Wire_knowledge.wiki_page_summary =
+    let summary : Wire_wiki.wiki_page_summary =
       {
         slug = wiki_page.slug;
         file = wiki_page.file;
@@ -4613,7 +4613,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         sha256 = wiki_page.sha256;
       }
     in
-    let idx : Wire_knowledge.wiki_index =
+    let idx : Wire_wiki.wiki_index =
       {
         pages_total = 1;
         pages = [ summary ];
@@ -4646,10 +4646,10 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       m0 with
       nav = { m0.nav with workspace = Nav.Knowledge; zoomed = true };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_wiki
-        |> Knowledge_store.apply_wiki_index ~observed_at:t0 idx
-        |> Knowledge_store.set_wiki_page ~slug:wiki_page.slug
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0 idx
+        |> Knowledge_documents_store.set_wiki_page ~slug:wiki_page.slug
              (Observed.known ~observed_at:t0 wiki_page);
     }
   in
@@ -4673,8 +4673,8 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
      && Option.is_none m_wedit_done.nav.overlay);
   (* The PUT answer names the revision written but no page, so the stored
      page is stale and the Wiki dive reads it again. *)
-  let saved : Wire_knowledge.wiki_put_result =
-    { action = Wire_knowledge.Wiki_page_updated; revision = 4; warnings = [] }
+  let saved : Wire_wiki.wiki_put_result =
+    { action = Wire_wiki.Wiki_page_updated; revision = 4; warnings = [] }
   in
   let m_wsaved, cmds_wsaved =
     Update.step ~now:t1 m_wedit_done
@@ -4686,7 +4686,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   in
   Alcotest.(check bool) "a saved wiki page is stale until it is read again" true
     (Observed.is_stale
-       (Knowledge_store.wiki_page_for ~slug:"guide" m_wsaved.knowledge));
+       (Knowledge_documents_store.wiki_page_for ~slug:"guide" m_wsaved.knowledge));
   Alcotest.(check bool) "the Wiki dive reads the saved page again" true
     (has_cmd
        (function
@@ -4782,13 +4782,13 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   Alcotest.(check bool) "reply after fetch error does not surprise-open modal"
     true (Option.is_none m_werr_later.inline_modal);
   (* Wiki tab (not dive) also auto-opens on first load when [e] is pressed. *)
-  let wiki_summary : Wire_knowledge.wiki_page_summary =
+  let wiki_summary : Wire_wiki.wiki_page_summary =
     {
       slug = "guide";
       file = "guide.md";
       title = "Guide";
       summary = "Operator guide";
-      source = Wire_knowledge.Source_observation;
+      source = Wire_wiki.Source_observation;
       author = "operator";
       created = "2026-11-24T00:00:00Z";
       updated = "2026-11-24T00:00:00Z";
@@ -4801,7 +4801,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       sha256 = "sha-w4";
     }
   in
-  let wiki_idx : Wire_knowledge.wiki_index =
+  let wiki_idx : Wire_wiki.wiki_index =
     {
       pages_total = 1;
       pages = [ wiki_summary ];
@@ -4835,9 +4835,9 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       m_wiki with
       nav = { m_wiki.nav with workspace = Nav.Knowledge; inspector = None };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_wiki
-        |> Knowledge_store.apply_wiki_index ~observed_at:t1 wiki_idx;
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t1 wiki_idx;
     }
   in
   let m_wtab_req, cmds_wtab_req = step m_wtab (char_key "e") in
@@ -5043,11 +5043,11 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
           zoomed = true;
         };
       fleet =
-        Fleet_store.empty
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha" chat_page
-        |> Fleet_store.apply_turns ~observed_at:t0
+        Fleet_state.empty
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha" chat_page
+        |> Fleet_turns.apply_turns ~observed_at:t0
              [
                {
                  keeper_name = "alpha";
@@ -5102,15 +5102,15 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   let m_kchat_stale_stream =
     let fleet =
       m_kchat.fleet
-      |> Fleet_store.start_chat_stream ~keeper:"alpha" ~request_id:"old-req"
-      |> Fleet_store.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"old-req"
+      |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id:"old-req"
+      |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"old-req"
            (Wire_fleet.Chunk_text_delta
               {
                 operation_id = Some "op-old";
                 delta = "Stale previous stream text";
                 owner = Wire_chat_journal.Server_text;
               })
-      |> Fleet_store.finish_chat_stream ~keeper:"alpha" ~request_id:"old-req"
+      |> Fleet_chat_stream.finish_chat_stream ~keeper:"alpha" ~request_id:"old-req"
            ~error:None
     in
     { m_kchat with fleet }
@@ -5124,7 +5124,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | _ -> false)
        cmds_copy_fresh);
   (* P2-7b: Media_viewer [y] copies raw body (or fetches & copies), [H] copies SHA256 *)
-  let art1 : Wire_knowledge.artifact_entry =
+  let art1 : Wire_artifacts.artifact_entry =
     {
       id = "artifact-0123456789abcdef0123456789abcdef";
       revision = 1;
@@ -5140,8 +5140,8 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       m0 with
       nav = { m0.nav with overlay = Some (Nav.System_gate Nav.Media_viewer) };
       knowledge =
-        Knowledge_store.empty
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art1 ];
+        Knowledge_state.empty
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art1 ];
     }
   in
   let _, cmds_mv_y = step m_mv (char_key "y") in
@@ -5160,7 +5160,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | Cmd.Copy_clipboard "deadbeef0123456789" -> true
          | _ -> false)
        cmds_mv_h);
-  let art1_detail : Wire_knowledge.published_artifact_detail =
+  let art1_detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art1;
       content = "<!doctype html><h1>Full Report</h1>";
@@ -5172,7 +5172,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     {
       m_mv with
       knowledge =
-        Knowledge_store.apply_artifact_detail ~observed_at:t0 art1_detail
+        Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 art1_detail
           m_mv.knowledge;
     }
   in
@@ -5251,10 +5251,10 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
     [ "alpha-1"; "alpha-2"; "beta-1"; "beta-2"; "mid-1"; "zeta-1" ]
   in
   let f0 =
-    Fleet_store.empty
-    |> Fleet_store.set_wall_unix wall_unix
-    |> Fleet_store.apply_keepers ~observed_at:t0 raw_ks
-    |> Fleet_store.apply_roster_extras
+    Fleet_state.empty
+    |> Fleet_roster.set_wall_unix wall_unix
+    |> Fleet_roster.apply_keepers ~observed_at:t0 raw_ks
+    |> Fleet_roster.apply_roster_extras
          {
            sandbox_profiles = [];
            candle_balances_milli = [];
@@ -5279,16 +5279,16 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
   Alcotest.(check (list string))
     "Fleet_companies filtered_keepers matches exact Wire_fleet.group_by_company order"
     expected_grouped
-    (names_of (Fleet_store.filtered_keepers f0));
+    (names_of (Fleet_roster.filtered_keepers f0));
   let flattened_groups =
-    Fleet_store.company_groups f0
+    Fleet_roster.company_groups f0
     |> List.concat_map (fun (g : Wire_fleet.company_group) -> g.keepers)
     |> names_of
   in
   Alcotest.(check (list string))
     "filtered_keepers equals flattened company_groups"
     flattened_groups
-    (names_of (Fleet_store.filtered_keepers f0));
+    (names_of (Fleet_roster.filtered_keepers f0));
   Alcotest.(check (option string))
     "initial selection is first visual keeper (alpha-1)" (Some "alpha-1")
     f0.selected_keeper;
@@ -5297,7 +5297,7 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
   let rec step_down f n acc =
     if n = 0 then List.rev acc
     else
-      let f' = Fleet_store.move_selection ~viewport_rows:20 ~delta:1 f in
+      let f' = Fleet_roster.move_selection ~viewport_rows:20 ~delta:1 f in
       step_down f' (n - 1) ((f'.selected_index, f'.selected_keeper) :: acc)
   in
   let down_trace = step_down f0 5 [ (f0.selected_index, f0.selected_keeper) ] in
@@ -5313,32 +5313,32 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
     ]
     down_trace;
   (* Poll re-ordering preserves selected_keeper and syncs selected_index so next Down advances *)
-  let f_mid = Fleet_store.select_keeper "mid-1" f0 in
+  let f_mid = Fleet_roster.select_keeper "mid-1" f0 in
   let f_reordered =
-    Fleet_store.apply_keepers ~observed_at:t1 (List.rev raw_ks) f_mid
+    Fleet_roster.apply_keepers ~observed_at:t1 (List.rev raw_ks) f_mid
   in
   Alcotest.(check (option string))
     "poll reorder preserves selected_keeper=mid-1" (Some "mid-1")
     f_reordered.selected_keeper;
   Alcotest.(check int) "poll reorder keeps selected_index=4" 4
     f_reordered.selected_index;
-  let f_after_down = Fleet_store.move_selection ~delta:1 f_reordered in
+  let f_after_down = Fleet_roster.move_selection ~delta:1 f_reordered in
   Alcotest.(check (option string))
     "Down after poll reorder advances forward to zeta-1" (Some "zeta-1")
     f_after_down.selected_keeper;
   (* UX-20: Collapsing org-beta anchors cursor on the collapsed org-beta header
      so users can immediately re-expand it with Space/Enter or step past it. *)
-  let f_on_beta = Fleet_store.select_keeper "beta-1" f0 in
-  let f_collapsed = Fleet_store.toggle_company_collapsed "org-beta" f_on_beta in
+  let f_on_beta = Fleet_roster.select_keeper "beta-1" f0 in
+  let f_collapsed = Fleet_roster.toggle_company_collapsed "org-beta" f_on_beta in
   Alcotest.(check (list string))
     "collapsed org-beta skipped from filtered_keepers"
     [ "alpha-1"; "alpha-2"; "mid-1"; "zeta-1" ]
-    (names_of (Fleet_store.filtered_keepers f_collapsed));
+    (names_of (Fleet_roster.filtered_keepers f_collapsed));
   Alcotest.(check (option string))
     "collapsing active group anchors selected_collapsed_company on org-beta"
     (Some "org-beta") f_collapsed.selected_collapsed_company;
   let f_reexpanded =
-    Fleet_store.toggle_company_collapsed "org-beta" f_collapsed
+    Fleet_roster.toggle_company_collapsed "org-beta" f_collapsed
   in
   Alcotest.(check (option string))
     "re-expanding org-beta clears selected_collapsed_company" None
@@ -5346,13 +5346,13 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
   Alcotest.(check (option string))
     "re-expanding org-beta selects first member (beta-1)" (Some "beta-1")
     f_reexpanded.selected_keeper;
-  let f_a2 = Fleet_store.select_keeper "alpha-2" f_collapsed in
-  let f_visit_collapsed = Fleet_store.move_selection ~delta:1 f_a2 in
+  let f_a2 = Fleet_roster.select_keeper "alpha-2" f_collapsed in
+  let f_visit_collapsed = Fleet_roster.move_selection ~delta:1 f_a2 in
   Alcotest.(check (option string))
     "Down from alpha-2 visits collapsed org-beta header" (Some "org-beta")
     f_visit_collapsed.selected_collapsed_company;
   let f_past_collapsed =
-    Fleet_store.move_selection ~delta:1 f_visit_collapsed
+    Fleet_roster.move_selection ~delta:1 f_visit_collapsed
   in
   Alcotest.(check (option string))
     "Down again from collapsed org-beta advances to mid-1" (Some "mid-1")
@@ -5369,17 +5369,17 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
       raw_ks
   in
   let f_beta_vanished =
-    Fleet_store.apply_keepers ~observed_at:t1 raw_without_beta f_collapsed
+    Fleet_roster.apply_keepers ~observed_at:t1 raw_without_beta f_collapsed
   in
   Alcotest.(check (option string))
     "roster refresh dropping the collapsed company clears selected_collapsed_company"
     None f_beta_vanished.selected_collapsed_company;
-  let f_roster_empty = Fleet_store.apply_keepers ~observed_at:t1 [] f_collapsed in
+  let f_roster_empty = Fleet_roster.apply_keepers ~observed_at:t1 [] f_collapsed in
   Alcotest.(check (option string))
     "empty roster refresh clears selected_collapsed_company" None
     f_roster_empty.selected_collapsed_company;
   let f_roster_kept =
-    Fleet_store.apply_keepers ~observed_at:t1 (List.rev raw_ks) f_collapsed
+    Fleet_roster.apply_keepers ~observed_at:t1 (List.rev raw_ks) f_collapsed
   in
   Alcotest.(check (option string))
     "roster refresh keeping the collapsed company keeps selected_collapsed_company"
@@ -5387,19 +5387,19 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
   (* Collapsing ALL companies still leaves collapsed headers navigable via companies_nav_rows *)
   let f_all_collapsed =
     f0
-    |> Fleet_store.toggle_company_collapsed "org-alpha"
-    |> Fleet_store.toggle_company_collapsed "org-beta"
-    |> Fleet_store.toggle_company_collapsed "org-mid"
-    |> Fleet_store.toggle_company_collapsed "org-zeta"
+    |> Fleet_roster.toggle_company_collapsed "org-alpha"
+    |> Fleet_roster.toggle_company_collapsed "org-beta"
+    |> Fleet_roster.toggle_company_collapsed "org-mid"
+    |> Fleet_roster.toggle_company_collapsed "org-zeta"
   in
   Alcotest.(check int)
     "all-collapsed companies_nav_rows contains all 4 collapsed company headers" 4
-    (List.length (Fleet_store.companies_nav_rows f_all_collapsed));
+    (List.length (Fleet_roster.companies_nav_rows f_all_collapsed));
   Alcotest.(check (option string))
     "all-collapsed keeps highlight on last collapsed company header"
     (Some "org-zeta") f_all_collapsed.selected_collapsed_company;
   (* set_fleet_mode re-syncs selected_index to selected_keeper in new sort order *)
-  let f_wall = Fleet_store.set_fleet_mode Nav.Fleet_pulse_wall f_mid in
+  let f_wall = Fleet_roster.set_fleet_mode Nav.Fleet_pulse_wall f_mid in
   Alcotest.(check (option string))
     "set_fleet_mode preserves selected_keeper=mid-1" (Some "mid-1")
     f_wall.selected_keeper;
@@ -5407,7 +5407,7 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
     "set_fleet_mode re-syncs selected_index=0 (highest 24h pulse)" 0
     f_wall.selected_index;
   (* set_filter hides selected keeper -> picks nearest visible cleanly *)
-  let f_filt = Fleet_store.set_filter "alpha" f_mid in
+  let f_filt = Fleet_roster.set_filter "alpha" f_mid in
   Alcotest.(check (option string))
     "set_filter hiding selected keeper picks nearest visible" (Some "alpha-1")
     f_filt.selected_keeper;
@@ -5437,7 +5437,7 @@ let test_nav_fix2_pulse_company_row_stepping () =
     {
       m1 with
       nav = { m1.nav with workspace = Nav.Pulse };
-      fleet = Fleet_store.select_keeper "alpha-3" m1.fleet;
+      fleet = Fleet_roster.select_keeper "alpha-3" m1.fleet;
     }
   in
   let m_d1, _ =
@@ -5619,15 +5619,15 @@ let test_company_cache_hit_uses_paired_tokens () =
     None (Runtime_store.cache_hit_pct_of_spend_rows [ one; two ])
 
 let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
-  let mk_post ?chain id title ts : Wire_knowledge.board_post =
+  let mk_post ?chain id title ts : Wire_board.board_post =
     {
       id;
       title;
       body = "body " ^ id;
       author = "alpha-1";
       hearth = Some "ops";
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = ts;
       updated_at_unix = None;
       score = 1;
@@ -5651,24 +5651,24 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
       mk_post ~chain:"root-c" "c-2" "Chain C child" 190.0;
     ]
   in
-  let feed : Wire_knowledge.board_feed =
+  let feed : Wire_board.board_feed =
     { posts; count = List.length posts; sort_by = "recent"; signal_only = true }
   in
-  let k0 = Knowledge_store.apply_board ~observed_at:t0 feed Knowledge_store.empty in
-  let post_ids ks = List.map (fun (p : Wire_knowledge.board_post) -> p.id) ks in
+  let k0 = Knowledge_board_store.apply_board ~observed_at:t0 feed Knowledge_state.empty in
+  let post_ids ks = List.map (fun (p : Wire_board.board_post) -> p.id) ks in
   Alcotest.(check (list string))
     "collapsed board_display_posts shows leads + singletons only"
     [ "a-1"; "b-1"; "c-1" ]
-    (post_ids (Knowledge_store.board_display_posts k0));
+    (post_ids (Knowledge_board_store.board_display_posts k0));
   let k1 = Knowledge_store.move_selection ~delta:1 k0 in
   Alcotest.(check (option string))
     "Down on collapsed board steps a-1 -> b-1" (Some "b-1")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
-       (Knowledge_store.selected_post k1));
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
+       (Knowledge_board_store.selected_post k1));
   let space_chain_root k =
-    match Knowledge_store.board_space_effect k with
-    | Knowledge_store.Board_space_toggle_chain root_id -> Some root_id
-    | Knowledge_store.Board_space_toggle_signal_only -> None
+    match Knowledge_board_store.board_space_effect k with
+    | Knowledge_board_store.Board_space_toggle_chain root_id -> Some root_id
+    | Knowledge_board_store.Board_space_toggle_signal_only -> None
   in
   Alcotest.(check (option string))
     "Space on a chained post folds its chain" (Some "root-a")
@@ -5677,43 +5677,43 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
     "Space on a singleton post flips the signal-only filter" None
     (space_chain_root k1);
   (* Expand root-a while b-1 is selected -> preserves b-1 and re-syncs index to 3 *)
-  let k_exp = Knowledge_store.toggle_succession_chain ~root_id:"root-a" k1 in
+  let k_exp = Knowledge_board_store.toggle_succession_chain ~root_id:"root-a" k1 in
   Alcotest.(check (list string))
     "expanded root-a exposes chain members inline"
     [ "a-1"; "a-2"; "a-3"; "b-1"; "c-1" ]
-    (post_ids (Knowledge_store.board_display_posts k_exp));
+    (post_ids (Knowledge_board_store.board_display_posts k_exp));
   Alcotest.(check (option string))
     "expanding chain preserves selected post b-1" (Some "b-1")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
-       (Knowledge_store.selected_post k_exp));
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
+       (Knowledge_board_store.selected_post k_exp));
   Alcotest.(check int) "selected_index synced to 3 after expand" 3
     k_exp.selected_index;
   (* Move up into a-2, then collapse root-a -> snaps cleanly to a-1 (index 0) *)
   let k_a2 = Knowledge_store.move_selection ~delta:(-2) k_exp in
   Alcotest.(check (option string))
     "Up twice lands on a-2" (Some "a-2")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
-       (Knowledge_store.selected_post k_a2));
-  let k_col = Knowledge_store.toggle_succession_chain ~root_id:"root-a" k_a2 in
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
+       (Knowledge_board_store.selected_post k_a2));
+  let k_col = Knowledge_board_store.toggle_succession_chain ~root_id:"root-a" k_a2 in
   Alcotest.(check (option string))
     "collapsing active chain snaps selection to lead a-1" (Some "a-1")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
-       (Knowledge_store.selected_post k_col));
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
+       (Knowledge_board_store.selected_post k_col));
   Alcotest.(check int) "selected_index synced to 0 after collapse" 0
     k_col.selected_index;
   let k_next = Knowledge_store.move_selection ~delta:1 k_col in
   Alcotest.(check (option string))
     "Down after collapse advances cleanly to b-1" (Some "b-1")
-    (Option.map (fun (p : Wire_knowledge.board_post) -> p.id)
-       (Knowledge_store.selected_post k_next));
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
+       (Knowledge_board_store.selected_post k_next));
   (* Wiki topic clustering (language-neutral string option topic key) *)
-  let mk_wiki slug tags : Wire_knowledge.wiki_page_summary =
+  let mk_wiki slug tags : Wire_wiki.wiki_page_summary =
     {
       slug;
       file = slug ^ ".md";
       title = "Title " ^ slug;
       summary = "Summary " ^ slug;
-      source = Wire_knowledge.Source_research;
+      source = Wire_wiki.Source_research;
       author = "alpha-1";
       created = "2026-11-01";
       updated = "2026-11-22";
@@ -5726,7 +5726,7 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
       sha256 = "sha-" ^ slug;
     }
   in
-  let empty_lint : Wire_knowledge.wiki_index_lint =
+  let empty_lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -5758,26 +5758,26 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
       mk_wiki "page-ops-2" [ "ops" ];
     ]
   in
-  let idx : Wire_knowledge.wiki_index =
+  let idx : Wire_wiki.wiki_index =
     {
       pages_total = 4;
       pages = wiki_pages;
       lint = empty_lint;
     }
   in
-  let clusters = Knowledge_store.cluster_wiki_pages wiki_pages in
+  let clusters = Knowledge_documents_store.cluster_wiki_pages wiki_pages in
   Alcotest.(check (list (option string)))
     "cluster_wiki_pages uses language-neutral string option keys (None for untagged)"
     [ None; Some "ops"; Some "arch" ]
     (List.map fst clusters);
   let kw0 =
-    Knowledge_store.empty
+    Knowledge_state.empty
     |> Knowledge_store.set_tab Nav.Knowledge_wiki
-    |> Knowledge_store.apply_wiki_index ~observed_at:t0 idx
+    |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0 idx
   in
   let disp_slugs =
-    Knowledge_store.wiki_display_pages kw0
-    |> List.map (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+    Knowledge_documents_store.wiki_display_pages kw0
+    |> List.map (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
   in
   Alcotest.(check (list string))
     "wiki_display_pages matches flattened cluster order"
@@ -5786,18 +5786,18 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   let kw1 = Knowledge_store.move_selection ~delta:3 kw0 in
   Alcotest.(check (option string))
     "selected_wiki_page after 3 Down steps is page-arch-1" (Some "page-arch-1")
-    (Option.map (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-       (Knowledge_store.selected_wiki_page kw1));
+    (Option.map (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
+       (Knowledge_documents_store.selected_wiki_page kw1));
   (* Re-applying wiki index with reordered pages preserves slug page-arch-1 *)
   let kw_re =
-    Knowledge_store.apply_wiki_index ~observed_at:t1
+    Knowledge_documents_store.apply_wiki_index ~observed_at:t1
       { idx with pages = List.rev wiki_pages }
       kw1
   in
   Alcotest.(check (option string))
     "apply_wiki_index preserves selected slug across refresh" (Some "page-arch-1")
-    (Option.map (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-       (Knowledge_store.selected_wiki_page kw_re))
+    (Option.map (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
+       (Knowledge_documents_store.selected_wiki_page kw_re))
 
 let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
   let msgs =
@@ -5825,14 +5825,14 @@ let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:30 () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
          { messages = msgs; has_more = false; next_cursor = None }
   in
   let m_chat =
     {
       m0 with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat fleet;
       nav =
         {
           m0.nav with
@@ -5893,11 +5893,11 @@ let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
     (bound - 1) m_home_dn.fleet.chat_scroll_offset
 
 let test_selected_task_uses_filtered_row_order () =
-  let row id title status goal_link : Wire_work.task =
+  let row id title status goal_link : Wire_tasks.task =
     { id; title; status; goal_link; description = None; priority = 1;
       created_at = None; updated_at = None;
       unanswered_rejection = None } in
-  let rows = Wire_work.[
+  let rows = Wire_tasks.[
     row "FIRST" "작업 011" Todo Unlinked;
     row "other" "Task" (InProgress {assignee = "worker"; started_at = ""}) (Linked "g");
     row "job-01" "작업 012" (AwaitingVerification
@@ -5954,14 +5954,14 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
     m_iu.attention.triage_index;
 
   (* 2. Work_store.filtered_tasks unified active/done/sched filters *)
-  let mk_task id status : Wire_work.task =
+  let mk_task id status : Wire_tasks.task =
     {
       id;
       title = "Task " ^ id;
       description = None;
       priority = 1;
       status;
-      goal_link = Wire_work.Unlinked;
+      goal_link = Wire_tasks.Unlinked;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -5969,19 +5969,19 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   in
   let tasks =
     [
-      mk_task "t-todo" Wire_work.Todo;
+      mk_task "t-todo" Wire_tasks.Todo;
       mk_task "t-prog"
-        (Wire_work.InProgress { assignee = "alpha-1"; started_at = "now" });
+        (Wire_tasks.InProgress { assignee = "alpha-1"; started_at = "now" });
       mk_task "t-done"
-        (Wire_work.Done
+        (Wire_tasks.Done
            { assignee = "alpha-1"; completed_at = "now"; notes = None });
     ]
   in
-  let mk_sched id : Wire_work.schedule_row =
+  let mk_sched id : Wire_schedules.schedule_row =
     {
       schedule_instance_id = "si-" ^ id;
       schedule_id = id;
-      status = Wire_work.Sched_scheduled;
+      status = Wire_schedules.Sched_scheduled;
       source = "keeper.toml";
       due_at_unix = 1_800_000_000.0;
       next_due_at_unix = None;
@@ -5993,7 +5993,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       payload_keeper_name = Some "alpha-1";
       payload_summary = None;
       last_wake_unix = None;
-      last_disposition = Wire_work.Wake_never;
+      last_disposition = Wire_schedules.Wake_never;
       observation = None;
     }
   in
@@ -6047,7 +6047,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   (* 3. Split-pane dead-zone clamping on Tab (Work_pipeline, Runtime_tools_connectors, Knowledge_memory) *)
   let goals5 = List.init 5 (fun i -> sample_goal ~id:(Printf.sprintf "g-%d" i) ()) in
   let verifs2 =
-    List.init 2 (fun i : Wire_work.verification_request ->
+    List.init 2 (fun i : Wire_verification.verification_request ->
         {
           request_id = Printf.sprintf "v-%d" i;
           task_id = Printf.sprintf "t-%d" i;
@@ -6056,7 +6056,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           created_at_unix = None;
           completion_contract = [];
           required_artifacts = [];
-          submitted_evidence = Wire_work.Submitted [];
+          submitted_evidence = Wire_verification.Submitted [];
           evidence_projection_error = None;
           review_observation = None;
         })
@@ -6179,7 +6179,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
 
   (* Knowledge_memory: 4 conflicts on pane 0, 1 diff entry on pane 1 *)
   let conflicts4 =
-    List.init 4 (fun i : Wire_knowledge.memory_conflict ->
+    List.init 4 (fun i : Wire_world_memory.memory_conflict ->
         {
           conflict_id = Printf.sprintf "cf-%d" i;
           description = "Conflict";
@@ -6187,9 +6187,9 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           competing_claims = [];
         })
   in
-  let world_mem : Wire_knowledge.world_memory =
+  let world_mem : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = None;
       claims_count = 0;
       facts_count = 0;
@@ -6199,16 +6199,16 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       active_conflicts = conflicts4;
       briefing =
         {
-          status = Wire_knowledge.Briefing_current;
+          status = Wire_world_memory.Briefing_current;
           text = None;
           source_ids_count = 0;
         };
-      librarian_writers = Wire_knowledge.Writers_none_in_process;
+      librarian_writers = Wire_world_memory.Writers_none_in_process;
     }
   in
-  let diff1 : Wire_knowledge.memory_diff =
+  let diff1 : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_world;
+      scope = Wire_memory_diff.Scope_world;
       range =
         {
           window = Some "24h";
@@ -6228,7 +6228,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -6254,7 +6254,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
                   text = "One diff entry";
                   first_seen_unix = 100.0;
                   last_seen_unix = None;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = None; heat = Wire_knowledge.Heat_hot };
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = None; heat = Wire_memory_diff.Heat_hot };
                 };
               ];
             updated = [];
@@ -6269,11 +6269,11 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       m0 with
       nav = { m0.nav with workspace = Nav.Knowledge; pane_index = 0 };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.apply_world_memory ~observed_at:t0 world_mem
-        |> Knowledge_store.set_memory_diff ~keeper:None
-             ~window:Knowledge_store.Window_24h
+        |> Knowledge_memory_store.apply_world_memory ~observed_at:t0 world_mem
+        |> Knowledge_memory_store.set_memory_diff ~keeper:None
+             ~window:Knowledge_state.Window_24h
              (Observed.known ~observed_at:t0 diff1);
     }
   in
@@ -6301,23 +6301,23 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
         let grp = Printf.sprintf "org-%02d" (i / 3) in
         grouped_keeper ~group:grp (Printf.sprintf "k-%02d" i))
   in
-  let f0 = Fleet_store.apply_keepers ~observed_at:t0 fleet_ks Fleet_store.empty in
+  let f0 = Fleet_roster.apply_keepers ~observed_at:t0 fleet_ks Fleet_state.empty in
   let f_deep =
     List.fold_left
-      (fun acc _ -> Fleet_store.move_selection ~viewport_rows:vr ~delta:1 acc)
+      (fun acc _ -> Fleet_roster.move_selection ~viewport_rows:vr ~delta:1 acc)
       f0 (List.init 8 Fun.id)
   in
   (* Index 8 in 4 groups of 3 = group 2 member 2 -> visual row = 2*(1+3) + 1 + 2 = 11 *)
   Alcotest.(check int) "Fleet grouped scroll_offset tracks visual row (11 - 5 + 1 = 7)"
     7 f_deep.scroll_offset;
-  let f_up1 = Fleet_store.move_selection ~viewport_rows:vr ~delta:(-1) f_deep in
+  let f_up1 = Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-1) f_deep in
   Alcotest.(check int) "Fleet grouped Up inside window keeps scroll_offset=7"
     7 f_up1.scroll_offset;
-  let f_up2 = Fleet_store.move_selection ~viewport_rows:vr ~delta:(-1) f_up1 in
+  let f_up2 = Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-1) f_up1 in
   Alcotest.(check int) "Fleet grouped second Up inside window keeps scroll_offset=7"
     7 f_up2.scroll_offset;
   let f_up_past =
-    Fleet_store.move_selection ~viewport_rows:vr ~delta:(-4) f_up2
+    Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-4) f_up2
   in
   Alcotest.(check bool) "Fleet grouped Up past top edge pulls scroll_offset down"
     true (f_up_past.scroll_offset < 7);
@@ -6338,15 +6338,15 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     w_up_edge.scroll_offset;
 
   (* 3. Knowledge_store *)
-  let mk_post i : Wire_knowledge.board_post =
+  let mk_post i : Wire_board.board_post =
     {
       id = Printf.sprintf "p-%02d" i;
       title = "Post";
       body = "Body";
       author = "alpha-1";
       hearth = None;
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = float_of_int (1000 - i);
       updated_at_unix = None;
       score = 0;
@@ -6361,8 +6361,8 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     }
   in
   let k0 =
-    Knowledge_store.empty
-    |> Knowledge_store.apply_board ~observed_at:t0
+    Knowledge_state.empty
+    |> Knowledge_board_store.apply_board ~observed_at:t0
          {
            posts = List.init 15 mk_post;
            count = 15;
@@ -6396,9 +6396,9 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     |> Infra_store.set_tab Nav.Infra_repos_changes
     |> Infra_store.apply_repositories ~observed_at:t0 repos15
   in
-  let inf_deep = Infra_store.move_selection ~fleet:Fleet_store.empty ~viewport_rows:vr ~delta:10 inf0 in
+  let inf_deep = Infra_store.move_selection ~fleet:Fleet_state.empty ~viewport_rows:vr ~delta:10 inf0 in
   Alcotest.(check int) "Infra scroll_offset = 6" 6 inf_deep.scroll_offset;
-  let inf_up1 = Infra_store.move_selection ~fleet:Fleet_store.empty ~viewport_rows:vr ~delta:(-1) inf_deep in
+  let inf_up1 = Infra_store.move_selection ~fleet:Fleet_state.empty ~viewport_rows:vr ~delta:(-1) inf_deep in
   Alcotest.(check int) "Infra Up inside window keeps scroll_offset = 6" 6
     inf_up1.scroll_offset;
 
@@ -6499,8 +6499,8 @@ let test_nav_left_right_subtab_cycling_and_guards () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha-1"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha-1"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       nav =
         {
           m0.nav with
@@ -6629,14 +6629,14 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 () in
   let base_fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
          { messages = md_msgs; has_more = false; next_cursor = None }
   in
   let make_chat_model fleet drafts =
     {
       m0 with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat fleet;
       drafts;
       nav =
         {
@@ -6655,7 +6655,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
   in
   let m_results =
     make_chat_model
-      (Fleet_store.set_tools_mode Slash.Tools_results base_fleet)
+      (Fleet_transcript_view.set_tools_mode Slash.Tools_results base_fleet)
       m0.drafts
   in
   let rows_results =
@@ -6667,7 +6667,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     (rows_compact + 13) rows_results;
   let m_full =
     make_chat_model
-      (Fleet_store.set_tools_mode Slash.Tools_full base_fleet)
+      (Fleet_transcript_view.set_tools_mode Slash.Tools_full base_fleet)
       m0.drafts
   in
   let rows_full =
@@ -6683,7 +6683,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     {|{"target":{"kind":"keeper","name":"@worker-alpha"},"prompt":"Verify diff","artifacts":["a","b"]}|}
   in
   (match
-     Chat_transcript.extract_delegate_summary ~tool_name:"masc_keeper_delegate"
+     Chat_tool_groups.extract_delegate_summary ~tool_name:"masc_keeper_delegate"
        ~raw_json:del_json
    with
   | Some d ->
@@ -6699,7 +6699,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     {|{"operations":[{"target":{"kind":"keeper","name":"worker-a"},"operation_id":"op-1"},{"target":{"kind":"keeper","name":"worker-b"},"operation_id":"op-2"}]}|}
   in
   (match
-     Chat_transcript.extract_delegate_summary
+     Chat_tool_groups.extract_delegate_summary
        ~tool_name:"masc_keeper_delegate_status_many" ~raw_json:status_many_json
    with
   | Some d ->
@@ -6713,7 +6713,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     {|{"target":"Bearer\tsecret_tok_999","operation_id":"sk-ant-api03-secret_op_111","prompt":"Bearer\njwt_leak_222 and api_key:\nplain_api_secret_333"}|}
   in
   (match
-     Chat_transcript.extract_delegate_summary ~tool_name:"masc_keeper_delegate"
+     Chat_tool_groups.extract_delegate_summary ~tool_name:"masc_keeper_delegate"
        ~raw_json:secret_del_json
    with
   | Some d ->
@@ -6747,7 +6747,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
   List.iter
     (fun (label, input, expected) ->
       Alcotest.(check string) label expected
-        (Chat_transcript.scrub_secrets_in_text input))
+        (Chat_secrets.scrub_secrets_in_text input))
     [
       ("scrub Bearer+tab", "Bearer\tsecret_tok_999", "Bearer [redacted]");
       ("scrub Bearer+LF", "Bearer\njwt_leak_222", "Bearer [redacted]");
@@ -6861,7 +6861,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     ]
   in
   let grouped_items =
-    Chat_transcript.history_tool_groups ~tools_mode:Slash.Tools_compact
+    Chat_tool_groups.history_tool_groups ~tools_mode:Slash.Tools_compact
       grouped_msgs
   in
   Alcotest.(check int)
@@ -6869,19 +6869,19 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     4 (List.length grouped_items);
   let fleet_grouped =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
          { messages = grouped_msgs; has_more = false; next_cursor = None }
   in
   let m_grp_compact = make_chat_model fleet_grouped m0.drafts in
   let m_grp_hidden_think =
     make_chat_model
-      { fleet_grouped with chat_thinking_mode = Fleet_store.Thinking_hidden }
+      { fleet_grouped with chat_thinking_mode = Fleet_state.Thinking_hidden }
       m0.drafts
   in
   let m_grp_full_think =
     make_chat_model
-      { fleet_grouped with chat_thinking_mode = Fleet_store.Thinking_full }
+      { fleet_grouped with chat_thinking_mode = Fleet_state.Thinking_full }
       m0.drafts
   in
   let rows_grp_folded =
@@ -6906,16 +6906,16 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
   (* (b) Persisted finished stream is deduped (adds 0 rows) so Home+Down has 0 dead presses *)
   let fleet_persisted =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
-    |> Fleet_store.start_chat_stream ~keeper:"alpha-1" ~request_id:"r-dup"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"r-dup"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha-1" ~request_id:"r-dup"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"r-dup"
          (Wire_fleet.Chunk_turn_done
             {
               operation_id = Some "op-dup";
               turn_ref = Some "t-dup";
               reply = Some "Final persisted assistant reply.";
             })
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
          { messages = md_msgs; has_more = false; next_cursor = None }
   in
   let m_persisted = make_chat_model fleet_persisted m0.drafts in
@@ -7116,15 +7116,15 @@ let test_p1_work_inbox_ask_approval_sync () =
   in
   let m_local_inbox = local m_inbox in
   Alcotest.(check bool) "local Admin can approve or deny the held tool call" true
-    (decision m_local_inbox "Y" = [ Wire_work.Tool_approve ]
-     && decision m_local_inbox "N" = [ Wire_work.Tool_deny ]);
+    (decision m_local_inbox "Y" = [ Wire_approvals.Tool_approve ]
+     && decision m_local_inbox "N" = [ Wire_approvals.Tool_deny ]);
   let m_local_keepers =
     { m_local_inbox with nav = { m_local_inbox.nav with workspace = Nav.Keepers } }
   in
   Alcotest.(check bool) "local Admin can act on the held tool in the approval strip"
     true
-    (decision m_local_keepers "Y" = [ Wire_work.Tool_approve ]
-     && decision m_local_keepers "N" = [ Wire_work.Tool_deny ]);
+    (decision m_local_keepers "Y" = [ Wire_approvals.Tool_approve ]
+     && decision m_local_keepers "N" = [ Wire_approvals.Tool_deny ]);
   let two_tools =
     Attention.rebuild ~asks:[] ~gate_pending:[] ~goals:[] Attention.empty
       ~tool_approvals:[ sample_tool_approval ~id:"ap-1" ~keeper:"alpha-1" ();
@@ -7183,7 +7183,7 @@ let test_p1_pulse_collapsed_company_dive_and_scroll () =
     {
       m1 with
       nav = { m1.nav with workspace = Nav.Pulse };
-      fleet = Fleet_store.toggle_company_collapsed "org-beta" m1.fleet;
+      fleet = Fleet_roster.toggle_company_collapsed "org-beta" m1.fleet;
     }
   in
   let m_on_beta, _ =
@@ -7197,7 +7197,7 @@ let test_p1_pulse_collapsed_company_dive_and_scroll () =
     (Some "beta-1")
     (Option.map
        (fun (k : Wire_fleet.keeper_summary) -> k.name)
-       (Fleet_store.selected_company_keeper m_on_beta.fleet));
+       (Fleet_roster.selected_company_keeper m_on_beta.fleet));
   let m_dived, _ =
     Update.step ~now:t0 m_on_beta (Msg.Key_event (key Keymap.Input.Enter))
   in
@@ -7226,17 +7226,17 @@ let test_p1_pulse_collapsed_company_dive_and_scroll () =
           ~group:(Printf.sprintf "org-%02d" i)
           (Printf.sprintf "k-%02d" i))
   in
-  let f10 = Fleet_store.apply_keepers ~observed_at:t0 ks10 Fleet_store.empty in
+  let f10 = Fleet_roster.apply_keepers ~observed_at:t0 ks10 Fleet_state.empty in
   let f10_deep =
     List.fold_left
       (fun acc _ ->
-        Fleet_store.move_company_selection ~viewport_rows:4 ~delta:1 acc)
+        Fleet_roster.move_company_selection ~viewport_rows:4 ~delta:1 acc)
       f10 (List.init 7 Fun.id)
   in
   Alcotest.(check int) "pulse_scroll_offset advances symmetrically (7 - 4 + 1 = 4)"
     4 f10_deep.pulse_scroll_offset;
   let f10_up1 =
-    Fleet_store.move_company_selection ~viewport_rows:4 ~delta:(-1) f10_deep
+    Fleet_roster.move_company_selection ~viewport_rows:4 ~delta:(-1) f10_deep
   in
   Alcotest.(check int)
     "Pulse Up inside window keeps pulse_scroll_offset = 4" 4
@@ -7251,22 +7251,22 @@ let test_p2_grouped_top_header_row0_restoration () =
           ~group:(Printf.sprintf "org-%02d" (i / 3))
           (Printf.sprintf "k-%02d" i))
   in
-  let f0 = Fleet_store.apply_keepers ~observed_at:t0 fleet_ks Fleet_store.empty in
+  let f0 = Fleet_roster.apply_keepers ~observed_at:t0 fleet_ks Fleet_state.empty in
   let f_deep =
     List.fold_left
-      (fun acc _ -> Fleet_store.move_selection ~viewport_rows:vr ~delta:1 acc)
+      (fun acc _ -> Fleet_roster.move_selection ~viewport_rows:vr ~delta:1 acc)
       f0 (List.init 8 Fun.id)
   in
   Alcotest.(check bool) "Fleet scrolled down past row 0" true
     (f_deep.scroll_offset > 1);
   let f_back_step =
     List.fold_left
-      (fun acc _ -> Fleet_store.move_selection ~viewport_rows:vr ~delta:(-1) acc)
+      (fun acc _ -> Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-1) acc)
       f_deep (List.init 8 Fun.id)
   in
   Alcotest.(check int) "Fleet stepping Up to index 0 restores scroll_offset=0 (header visible)"
     0 f_back_step.scroll_offset;
-  let f_home = Fleet_store.move_selection ~viewport_rows:vr ~delta:(-100000) f_deep in
+  let f_home = Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-100000) f_deep in
   Alcotest.(check int) "Fleet Home restores scroll_offset=0" 0
     f_home.scroll_offset;
 
@@ -7340,7 +7340,7 @@ let test_p2_grouped_top_header_row0_restoration () =
     rt_home.scroll_offset;
 
   (* 3. Knowledge_store Wiki clusters *)
-  let empty_lint : Wire_knowledge.wiki_index_lint =
+  let empty_lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -7365,13 +7365,13 @@ let test_p2_grouped_top_header_row0_restoration () =
     }
   in
   let wiki12 =
-    List.init 12 (fun i : Wire_knowledge.wiki_page_summary ->
+    List.init 12 (fun i : Wire_wiki.wiki_page_summary ->
         {
           slug = Printf.sprintf "page-%02d" i;
           file = Printf.sprintf "page-%02d.md" i;
           title = Printf.sprintf "Page %02d" i;
           summary = "s";
-          source = Wire_knowledge.Source_research;
+          source = Wire_wiki.Source_research;
           author = "alpha-1";
           created = "2026-11-01";
           updated = "2026-11-22";
@@ -7385,9 +7385,9 @@ let test_p2_grouped_top_header_row0_restoration () =
         })
   in
   let kw0 =
-    Knowledge_store.empty
+    Knowledge_state.empty
     |> Knowledge_store.set_tab Nav.Knowledge_wiki
-    |> Knowledge_store.apply_wiki_index ~observed_at:t0
+    |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0
          {
            pages_total = 12;
            pages = wiki12;
@@ -7416,15 +7416,15 @@ let test_p2_grouped_top_header_row0_restoration () =
     kw_home.scroll_offset;
 
   (* 4. Knowledge_store Board with expanded first succession chain *)
-  let mk_bpost ?chain_root ?depth i : Wire_knowledge.board_post =
+  let mk_bpost ?chain_root ?depth i : Wire_board.board_post =
     {
       id = Printf.sprintf "bp-%02d" i;
       title = Printf.sprintf "Post %02d" i;
       body = "Body";
       author = "alpha-1";
       hearth = None;
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = float_of_int (2000 - i);
       updated_at_unix = None;
       score = 0;
@@ -7446,15 +7446,15 @@ let test_p2_grouped_top_header_row0_restoration () =
     @ List.init 8 (fun i -> mk_bpost (i + 2))
   in
   let kb0 =
-    Knowledge_store.empty
-    |> Knowledge_store.apply_board ~observed_at:t0
+    Knowledge_state.empty
+    |> Knowledge_board_store.apply_board ~observed_at:t0
          {
            posts = board_posts;
            count = List.length board_posts;
            sort_by = "recent";
            signal_only = true;
          }
-    |> Knowledge_store.toggle_succession_chain ~root_id:"root-0"
+    |> Knowledge_board_store.toggle_succession_chain ~root_id:"root-0"
   in
   let kb_deep =
     List.fold_left
@@ -7483,24 +7483,24 @@ let test_p2_grouped_top_header_row0_restoration () =
 
 let test_p2_schedules_attention_scroll_and_filter_guard () =
   (* 1. Work_tasks_schedules: independent schedules_scroll_offset *)
-  let mk_task i : Wire_work.task =
+  let mk_task i : Wire_tasks.task =
     {
       id = Printf.sprintf "t-%02d" i;
       title = Printf.sprintf "Task %02d" i;
       description = None;
       priority = 1;
-      status = Wire_work.Todo;
-      goal_link = Wire_work.Unlinked;
+      status = Wire_tasks.Todo;
+      goal_link = Wire_tasks.Unlinked;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
     }
   in
-  let mk_sched i : Wire_work.schedule_row =
+  let mk_sched i : Wire_schedules.schedule_row =
     {
       schedule_instance_id = Printf.sprintf "si-%02d" i;
       schedule_id = Printf.sprintf "s-%02d" i;
-      status = Wire_work.Sched_scheduled;
+      status = Wire_schedules.Sched_scheduled;
       source = "keeper.toml";
       due_at_unix = 1_800_000_000.0;
       next_due_at_unix = None;
@@ -7512,7 +7512,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
       payload_keeper_name = Some "alpha-1";
       payload_summary = None;
       last_wake_unix = None;
-      last_disposition = Wire_work.Wake_never;
+      last_disposition = Wire_schedules.Wake_never;
       observation = None;
     }
   in
@@ -7584,7 +7584,7 @@ let test_keepers_views_request_active_schedules () =
   let is_active_schedules = function
     | Cmd.Http_get { req = Cmd.Get_schedules { cursor = None } as req; _ } ->
         let path = Cmd.get_request_path req in
-        String.equal path (Wire_work.schedules_path ())
+        String.equal path (Wire_schedules.schedules_path ())
         && String.starts_with ~prefix:"/graphql?query=" path
     | _ -> false
   in
@@ -7606,8 +7606,8 @@ let test_keepers_views_request_active_schedules () =
       knowledge with
       fleet =
         knowledge.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav =
         {
           knowledge.nav with
@@ -7644,8 +7644,8 @@ let test_tui_memory_os_internals_fetch_and_setup_cmds () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           m0.nav with
@@ -7807,8 +7807,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-leader" ]
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-leader"
+        |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-leader" ]
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-leader"
              {
                messages =
                  [
@@ -7818,7 +7818,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
                has_more = false;
                next_cursor = None;
              }
-        |> Fleet_store.move_chat_scroll ~max_scroll:10 ~delta:5;
+        |> Fleet_transcript_view.move_chat_scroll ~max_scroll:10 ~delta:5;
       drafts = Drafts.set_active_keeper "alpha-leader" m0.drafts;
       nav =
         {
@@ -7854,9 +7854,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   Alcotest.(check bool) "idle send uses honest Mode_direct (no 조향)" true
     (Drafts.equal_delivery_mode tx_a.mode Drafts.Mode_direct);
   Alcotest.(check bool) "phase is Phase_sending" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m2 ~keeper:"alpha-leader")
-       Chat_transcript.Phase_sending);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m2 ~keeper:"alpha-leader")
+       Chat_live_phase.Phase_sending);
 
   (* BUG-12: Chunk_accepted updates chat_control_token & transitions to Pending_processing *)
   let m3, _ =
@@ -7882,7 +7882,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   in
   Alcotest.(check (option string)) "Chunk_accepted updates chat_control_token"
     (Some "ctrl-tok-fresh")
-    (Fleet_store.chat_control_token_for ~keeper:"alpha-leader" m3.fleet);
+    (Fleet_turns.chat_control_token_for ~keeper:"alpha-leader" m3.fleet);
 
   (* Live streaming phases: Thinking -> Tool_running -> Streaming *)
   let m4, _ =
@@ -7901,9 +7901,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "phase -> Phase_thinking" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m4 ~keeper:"alpha-leader")
-       Chat_transcript.Phase_thinking);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m4 ~keeper:"alpha-leader")
+       Chat_live_phase.Phase_thinking);
   let m5, _ =
     Update.step ~now:t1 m4
       (Msg.Chat_stream_chunk
@@ -7926,9 +7926,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "phase -> Phase_tool_running" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m5 ~keeper:"alpha-leader")
-       (Chat_transcript.Phase_tool_running "masc_status"));
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m5 ~keeper:"alpha-leader")
+       (Chat_live_phase.Phase_tool_running "masc_status"));
   let m6, _ =
     Update.step ~now:t1 m5
       (Msg.Chat_stream_chunk
@@ -7969,9 +7969,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "phase -> Phase_streaming" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m7 ~keeper:"alpha-leader")
-       Chat_transcript.Phase_streaming);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m7 ~keeper:"alpha-leader")
+       Chat_live_phase.Phase_streaming);
 
   (* BUG-9 & BUG-4: Submitting Follow_up B while A is streaming does NOT wipe A's stream,
      pending_txs_for_keeper is chronological [A; B], and active_tx_for_keeper stays A *)
@@ -7988,7 +7988,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
     | Some tx -> String.equal tx.request_id tx_a.request_id
     | None -> false);
   let buf_after_followup =
-    Fleet_store.String_map.find "alpha-leader" m9.fleet.chat_streams
+    Fleet_state.String_map.find "alpha-leader" m9.fleet.chat_streams
   in
   Alcotest.(check string) "Follow_up submit does NOT wipe active stream A"
     tx_a.request_id buf_after_followup.request_id;
@@ -8015,7 +8015,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   in
   Alcotest.(check string) "Queued acceptance for B does NOT hijack active stream A"
     tx_a.request_id
-    (Fleet_store.String_map.find "alpha-leader" m10.fleet.chat_streams).request_id;
+    (Fleet_state.String_map.find "alpha-leader" m10.fleet.chat_streams).request_id;
 
   (* BUG-5: Chat_transcript.project_transcript orders History -> Active User A -> Stream A -> Queued B *)
   let sections = Chat_transcript.project_transcript ~model:m10 ~keeper:"alpha-leader" in
@@ -8053,11 +8053,11 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
         (Option.is_none (List.assoc_opt "interrupt_token" fields))
   | _ -> Alcotest.fail "expected Post_keeper_turn_interrupt with request_id");
   Alcotest.(check bool) "interrupt sets Phase_interrupting (not premature stream error)" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_int ~keeper:"alpha-leader")
-       Chat_transcript.Phase_interrupting);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_int ~keeper:"alpha-leader")
+       Chat_live_phase.Phase_interrupting);
   Alcotest.(check (option string)) "no premature last_error before server ack" None
-    (Fleet_store.String_map.find "alpha-leader" m_int.fleet.chat_streams).last_error;
+    (Fleet_state.String_map.find "alpha-leader" m_int.fleet.chat_streams).last_error;
 
   (* Unrelated replies with identical text cannot settle a stream. *)
   let m_done_a, _ =
@@ -8075,18 +8075,18 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   let buf_done_a =
-    Fleet_store.String_map.find "alpha-leader" m_done_a.fleet.chat_streams
+    Fleet_state.String_map.find "alpha-leader" m_done_a.fleet.chat_streams
   in
   let hist_old =
-    match Observed.to_option (Fleet_store.String_map.find "alpha-leader" m_done_a.fleet.chat_histories) with
+    match Observed.to_option (Fleet_state.String_map.find "alpha-leader" m_done_a.fleet.chat_histories) with
     | Some p -> p.messages
     | None -> []
   in
   Alcotest.(check bool) "repeated reply text keeps the open operation visible"
-    false (Chat_transcript.stream_reply_already_persisted hist_old buf_done_a);
+    false (Chat_live_phase.stream_reply_already_persisted hist_old buf_done_a);
 
   (* Two operations may produce the same reply. *)
-  let buf_turn2_ok : Fleet_store.chat_stream_buffer =
+  let buf_turn2_ok : Fleet_state.chat_stream_buffer =
     {
       buf_done_a with
       request_id = "op-ok-2";
@@ -8103,7 +8103,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   in
   Alcotest.(check bool)
     "back-to-back 'OK' with different operation_id does NOT prematurely vanish"
-    false (Chat_transcript.stream_reply_already_persisted hist_turn1_ok buf_turn2_ok);
+    false (Chat_live_phase.stream_reply_already_persisted hist_turn1_ok buf_turn2_ok);
   let hist_turn2_ok =
     hist_turn1_ok
     @ [
@@ -8113,7 +8113,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   in
   Alcotest.(check bool)
     "matching operation_id persists Turn 2's 'OK' cleanly"
-    true (Chat_transcript.stream_reply_already_persisted hist_turn2_ok buf_turn2_ok);
+    true (Chat_live_phase.stream_reply_already_persisted hist_turn2_ok buf_turn2_ok);
 
   (* BUG-8: Now B starts executing (RUN_STARTED) and takes over chat_streams;
      a late RUN_ERROR from older A MUST NOT clobber B's active stream! *)
@@ -8166,7 +8166,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   let buf_after_late_err =
-    Fleet_store.String_map.find "alpha-leader" m_late_err.fleet.chat_streams
+    Fleet_state.String_map.find "alpha-leader" m_late_err.fleet.chat_streams
   in
   Alcotest.(check string) "Late RUN_ERROR from older A does NOT clobber active stream B"
     tx_b.request_id buf_after_late_err.request_id;
@@ -8223,8 +8223,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
       nav = { m0.nav with workspace = Nav.Keepers; inspector = None };
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha-leader"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha-leader"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
     }
   in
   let _, emb_cmds =
@@ -8340,11 +8340,11 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "Accepted_queued sets has_active_chat_stream = false" false
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha-leader" m_q_acc.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha-leader" m_q_acc.fleet);
   Alcotest.(check bool) "Accepted_queued phase is Phase_queued 1" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_q_acc ~keeper:"alpha-leader")
-       (Chat_transcript.Phase_queued 1));
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_q_acc ~keeper:"alpha-leader")
+       (Chat_live_phase.Phase_queued 1));
   let m_q_esc, cmds_q_esc =
     Update.step ~now:t0 m_q_acc (Msg.Key_event (key Keymap.Input.Escape))
   in
@@ -8382,7 +8382,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "Accepted_succeeded sets has_active_chat_stream = false" false
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha-leader" m_acc_done.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha-leader" m_acc_done.fleet);
   Alcotest.(check bool) "Accepted_succeeded moves tx to Confirming_delivery (not Pending_processing)" true
     (match Drafts.active_tx_for_keeper ~keeper:"alpha-leader" m_acc_done.drafts with
     | Some { state = Drafts.Confirming_delivery; _ } -> true
@@ -8421,8 +8421,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
       nav = { m_c3.nav with workspace = Nav.Keepers; inspector = None };
       fleet =
         m_c3.fleet
-        |> Fleet_store.select_keeper "alpha-leader"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha-leader"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
     }
   in
   let m_emb_dismissed, _ =
@@ -8433,7 +8433,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   let m_emb_mem =
     {
       m_emb_fail with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_memory m_emb_fail.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory m_emb_fail.fleet;
     }
   in
   let m_emb_mem_x, _ =
@@ -8472,9 +8472,9 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   let has_path p paths = List.exists (String.equal p) paths in
   (* 1. Fix 3 -> 기억 dead set_memory_diff_keeper bug: selecting writer in pane 0 scopes + fetches all 5 endpoints *)
-  let wm : Wire_knowledge.world_memory =
+  let wm : Wire_world_memory.world_memory =
     {
-      ledger_state = Wire_knowledge.World_ledger_available;
+      ledger_state = Wire_world_memory.World_ledger_available;
       ledger_sha256 = Some "sha-wm";
       claims_count = 3;
       facts_count = 10;
@@ -8484,12 +8484,12 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       active_conflicts = [];
       briefing =
         {
-          status = Wire_knowledge.Briefing_current;
+          status = Wire_world_memory.Briefing_current;
           text = Some "world ok";
           source_ids_count = 1;
         };
       librarian_writers =
-        Wire_knowledge.Writers_running
+        Wire_world_memory.Writers_running
           {
             error_count = 0;
             warn_count = 0;
@@ -8497,13 +8497,13 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
               [
                 {
                   keeper = "alpha";
-                  state = Wire_knowledge.Writer_idle;
+                  state = Wire_world_memory.Writer_idle;
                   available_act_tokens = [];
                   snapshot_file = None;
                 };
                 {
                   keeper = "beta";
-                  state = Wire_knowledge.Writer_open;
+                  state = Wire_world_memory.Writer_open;
                   available_act_tokens = [ "resume" ];
                   snapshot_file = None;
                 };
@@ -8519,7 +8519,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       knowledge =
         base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.apply_world_memory ~observed_at:t0 wm;
+        |> Knowledge_memory_store.apply_world_memory ~observed_at:t0 wm;
     }
   in
   Alcotest.(check (option string)) "initial scope is World (None)" None
@@ -8556,29 +8556,29 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     m_enter_pane.knowledge.memory_diff_keeper;
 
   (* 2. Populate activity + facts + health; verify PR 2 selected_activity_event hook, modes, sort, and reading *)
-  let ev1 : Wire_knowledge.memory_activity_event =
+  let ev1 : Wire_keeper_memory.memory_activity_event =
     {
       identity = "ev-1";
       recorded_at_unix = 1795252001.0;
       revision = 4;
-      kind = Wire_knowledge.Activity_created;
+      kind = Wire_keeper_memory.Activity_created;
       before = [];
       after = [ { memory_id = "m-1"; claim = Some "First claim" } ];
       reason = None;
     }
   in
-  let ev2 : Wire_knowledge.memory_activity_event =
+  let ev2 : Wire_keeper_memory.memory_activity_event =
     {
       identity = "ev-2";
       recorded_at_unix = 1795252002.0;
       revision = 5;
-      kind = Wire_knowledge.Activity_revised;
+      kind = Wire_keeper_memory.Activity_revised;
       before = [ { memory_id = "m-1"; claim = Some "First claim" } ];
       after = [ { memory_id = "m-2"; claim = Some "Revised claim" } ];
       reason = Some "Updated after test";
     }
   in
-  let act_data : Wire_knowledge.keeper_memory_activity =
+  let act_data : Wire_keeper_memory.keeper_memory_activity =
     {
       keeper = "alpha";
       limit = 50;
@@ -8588,33 +8588,33 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       notes = [];
     }
   in
-  let f_recent_low : Wire_knowledge.keeper_ordinary_fact =
+  let f_recent_low : Wire_keeper_memory.keeper_ordinary_fact =
     {
       memory_id = "f-rec";
       claim = "Recent but unretrieved";
-      category = Wire_knowledge.Cat_fact;
-      origin = Wire_knowledge.Origin_authored;
-      basis = Wire_knowledge.Basis_observed;
+      category = Wire_keeper_memory.Cat_fact;
+      origin = Wire_keeper_memory.Origin_authored;
+      basis = Wire_keeper_memory.Basis_observed;
       first_seen_unix = 1795251000.0;
       last_seen_unix = 1795252000.0;
       merged_from = [];
-      events = { retrieval = Wire_knowledge.Never_retrieved; search_turns = []; retracted_count = 0; revised_from = [] };
+      events = { retrieval = Wire_keeper_memory.Never_retrieved; search_turns = []; retracted_count = 0; revised_from = [] };
     }
   in
-  let f_older_hot : Wire_knowledge.keeper_ordinary_fact =
+  let f_older_hot : Wire_keeper_memory.keeper_ordinary_fact =
     {
       memory_id = "f-hot";
       claim = "Older but retrieved 9x";
-      category = Wire_knowledge.Cat_lesson;
-      origin = Wire_knowledge.Origin_authored;
-      basis = Wire_knowledge.Basis_observed;
+      category = Wire_keeper_memory.Cat_lesson;
+      origin = Wire_keeper_memory.Origin_authored;
+      basis = Wire_keeper_memory.Basis_observed;
       first_seen_unix = 1795200000.0;
       last_seen_unix = 1795210000.0;
       merged_from = [];
       events =
         {
           retrieval =
-            Wire_knowledge.Retrieved
+            Wire_keeper_memory.Retrieved
               { count = 9; distinct_days = 4; last_at_unix = 1795251900.0 };
           search_turns = [];
           retracted_count = 0;
@@ -8622,11 +8622,11 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
         };
     }
   in
-  let facts_data : Wire_knowledge.keeper_memory_facts =
+  let facts_data : Wire_keeper_memory.keeper_memory_facts =
     {
       keeper = "alpha";
       ordinary =
-        Wire_knowledge.Memory_store_present
+        Wire_keeper_memory.Memory_store_present
           {
             revision = 5;
             snapshot_sha256 = "sha5";
@@ -8634,7 +8634,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
             facts = [ f_recent_low; f_older_hot ];
             support_invalidations = [];
           };
-      source_bound = Wire_knowledge.Memory_store_absent;
+      source_bound = Wire_keeper_memory.Memory_store_absent;
       events_unreadable_lines = 0;
       search_history = None;
       events_read_error = None;
@@ -8660,23 +8660,23 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                { keeper = "alpha"; result = Ok facts_data };
          })
   in
-  let capture n ids : Wire_keeper_context.prompt_index_entry =
+  let capture n ids : Wire_prompt_capture.prompt_index_entry =
     { pie_turn_ref = "trace#" ^ string_of_int n; pie_trace_id = "trace";
       pie_absolute_turn = n; pie_captured_at_unix = Float.of_int n;
       pie_total_block_bytes = 0; pie_assembled_bytes = 0; pie_has_assembled = false;
       pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
       pie_ordinary_memory_ids = ids; pie_blocks = [] } in
   let entries = List.init 11 (fun i -> capture (11 - i) (if i = 0 then Some ["f-hot"] else None)) in
-  let index : Wire_keeper_context.prompt_capture_index =
+  let index : Wire_prompt_capture.prompt_capture_index =
     {pci_keeper = "alpha"; pci_skipped_rows = 0; pci_entries = entries} in
-  let searched trace turn count : Wire_knowledge.memory_search_turn =
+  let searched trace turn count : Wire_keeper_memory.memory_search_turn =
     {search_turn_ref = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn;
      search_recorded_at = Float.of_int turn; search_count = count} in
   let fact = { f_older_hot with events = { f_older_hot.events with search_turns =
     [searched "other" 11 8; searched "trace" 6 2; searched "trace" 1 1] } } in
   let scoped = {facts_data with search_history = Some Search_available; ordinary =
     (match facts_data.ordinary with
-     | Wire_knowledge.Memory_store_present s -> Memory_store_present {s with facts = [f_recent_low; fact]}
+     | Wire_keeper_memory.Memory_store_present s -> Memory_store_present {s with facts = [f_recent_low; fact]}
      | _ -> Alcotest.fail "missing ordinary test store")} in
   let accepted model reply = fst (Update.step ~now:t0 model
     (Msg.Http_reply { epoch = model.epoch; reply })) in
@@ -8687,58 +8687,58 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
      then changes the list order while the detail retains its own identity. *)
   let early, _ = enter m_scene in
   let index_for_both = {index with pci_entries =
-    List.map (fun (e : Wire_keeper_context.prompt_index_entry) -> if e.pie_absolute_turn = 8
+    List.map (fun (e : Wire_prompt_capture.prompt_index_entry) -> if e.pie_absolute_turn = 8
       then {e with pie_ordinary_memory_ids = Some ["f-rec"]} else e) index.pci_entries} in
   let captures model keeper idx = Update.step ~now:t0 model
     (Msg.Http_reply {epoch = model.Model.epoch; reply = Msg.Reply_keeper_prompt_captures {keeper; result = Ok idx}}) in
   let wrong, wrong_cmds = captures early "beta" {index_for_both with pci_keeper = "beta"} in
   Alcotest.(check bool) "another keeper's captures never start a transcript" false
-    (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths wrong_cmds));
+    (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths wrong_cmds));
   let late_data, late_cmds = captures wrong "alpha" index_for_both in
   Alcotest.(check bool) "late captures request the opened fact's original turn" true
-    (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths late_cmds));
+    (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths late_cmds));
   let diagram, _ = Update.step ~now:t0 late_data (Msg.Key_event (char_key ".")) in
   Alcotest.(check bool) "relationship dive stays on the open fact after the list reorders" true
     (match diagram.knowledge.memory_diagram with
-     | Some {source = Knowledge_store.Diagram_source_category_graph (Some "f-rec"); _} -> true | _ -> false);
+     | Some {source = Knowledge_state.Diagram_source_category_graph (Some "f-rec"); _} -> true | _ -> false);
   let m_scene = accepted m_scene (Msg.Reply_keeper_prompt_captures {keeper = "alpha"; result = Ok index}) in
   let kept, _ = enter m_scene in
   Alcotest.(check bool) "Enter opens the same highlighted fact after a later capture promotes another fact" true
     (match kept.knowledge.memory_reading with
-     | Some (Knowledge_store.Reading_ordinary_fact {fact; _}) -> String.equal fact.memory_id "f-rec"
+     | Some (Knowledge_state.Reading_ordinary_fact {fact; _}) -> String.equal fact.memory_id "f-rec"
      | _ -> false);
   let remaining = {scoped with ordinary =
     (match scoped.ordinary with
-     | Wire_knowledge.Memory_store_present store -> Memory_store_present {store with facts = [fact]}
+     | Wire_keeper_memory.Memory_store_present store -> Memory_store_present {store with facts = [fact]}
      | _ -> Alcotest.fail "missing ordinary store")} in
   let removed = accepted m_scene (Msg.Reply_keeper_memory_facts {keeper = "alpha"; result = Ok remaining}) in
   let fallback, _ = enter removed in
   Alcotest.(check bool) "when the highlighted fact is removed Enter opens the nearest surviving row" true
     (match fallback.knowledge.memory_reading with
-     | Some (Knowledge_store.Reading_ordinary_fact {fact; _}) -> String.equal fact.memory_id "f-hot"
+     | Some (Knowledge_state.Reading_ordinary_fact {fact; _}) -> String.equal fact.memory_id "f-hot"
      | _ -> false);
   (* The promoted fact is now the preceding row. *)
   let m_scene, _ = Update.step ~now:t0 m_scene (Msg.Key_event (char_key "k")) in
   let opened, requests = Update.step ~now:t0 m_scene
     (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
   let turns model = match model.Model.knowledge.memory_reading with
-    | Some (Knowledge_store.Reading_ordinary_fact {turns; _}) ->
+    | Some (Knowledge_state.Reading_ordinary_fact {turns; _}) ->
         List.map (fun (turn : Memory_turns.t) -> turn.turn_ref, turn.included, turn.searches) turns
     | _ -> Alcotest.fail "expected ordinary fact reading" in
   Alcotest.(check (list (triple string bool int))) "same turn number in another trace never joins"
     ["trace#11", true, 0; "trace#6", false, 2] (turns opened);
   Alcotest.(check bool) "opens exact most recent turn"
-    true (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#11") (get_paths requests));
+    true (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#11") (get_paths requests));
   let later, requests = Update.step ~now:t0 opened (Msg.Key_event (char_key "t")) in
   Alcotest.(check bool) "cycling requests the search turn"
-    true (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths requests));
+    true (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths requests));
   let retained, repeats = captures later "alpha" index_for_both in
   Alcotest.(check bool) "a refreshed list preserves the selected full turn reference" true
-    (match Option.bind retained.knowledge.memory_reading Knowledge_store.reading_turn with
+    (match Option.bind retained.knowledge.memory_reading Knowledge_memory_reading.reading_turn with
      | Some ("alpha", turn) -> String.equal turn.turn_ref "trace#6" | _ -> false);
   Alcotest.(check bool) "preserving a selected turn avoids a duplicate transcript request" false
-    (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths repeats));
-  let reply ref_ : Wire_keeper_context.turn_transcript =
+    (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths repeats));
+  let reply ref_ : Wire_turn_records.turn_transcript =
     {keeper = "alpha"; turn_ref = ref_; found = true; user = [];
      assistant = [{role = "assistant"; ts_unix = 1.; content = "original answer"}]} in
   let receive model turn_ref =
@@ -8754,10 +8754,10 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let wide, _ = Update.step ~now:t0 wide
     (Msg.Key_event { Keymap.Input.key = Keymap.Input.Enter; mods = Keymap.Input.no_mods }) in
   Alcotest.(check int) "100-capture window includes historical search" 3 (List.length (turns wide));
-  let change seq id who text : Wire_knowledge.world_change_entry =
+  let change seq id who text : Wire_memory_diff.world_change_entry =
     {seq; batch_id = "batch"; fact_id = id; claim_id = Some id; author_keeper = Some who;
      recorded_at = "2026-12-04T10:00:00Z"; claim_text = Some text; summary = text; payload = `Null} in
-  let published : Wire_knowledge.memory_diff =
+  let published : Wire_memory_diff.memory_diff =
     { scope = Scope_world;
       range = {window = Some "24h"; from_rev = None; to_rev = None; end_total = None; from_unix = None; to_unix = None};
       retrieval_heat = None;
@@ -8766,17 +8766,17 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                          history = None; unparseable_timestamps = 0; revisions = [];
                          added = [change 2 "A" "alpha" "earlier"; change 4 "B" "gamma" "newer"];
                          retracted = [change 3 "A" "beta" "withdrawn"]; updated = []} } in
-  let world = Knowledge_store.set_memory_diff ~keeper:None ~window:Window_24h
-    (Observed.known ~observed_at:t0 published) Knowledge_store.empty in
-  let world_claims state = List.map (fun (s : Knowledge_store.world_story) ->
-    s.claim, s.changes, Knowledge_store.String_set.cardinal s.authors) (Knowledge_store.world_stories state) in
+  let world = Knowledge_memory_store.set_memory_diff ~keeper:None ~window:Window_24h
+    (Observed.known ~observed_at:t0 published) Knowledge_state.empty in
+  let world_claims state = List.map (fun (s : Knowledge_state.world_story) ->
+    s.claim, s.changes, Knowledge_state.String_set.cardinal s.authors) (Knowledge_memory_store.world_stories state) in
   Alcotest.(check (list (triple string int int))) "world timeline groups each memory across public change kinds"
     ["newer",1,1; "withdrawn",2,2] (world_claims world);
   Alcotest.(check (list (triple string int int))) "a new claim alone does not rank among revisions"
-    ["withdrawn",1,1] (world_claims (Knowledge_store.cycle_world_order world));
+    ["withdrawn",1,1] (world_claims (Knowledge_memory_store.cycle_world_order world));
   let support kind = `Assoc ["kind", `String kind] in
   let joined = {(change 6 "X" "alpha" "Supported claim") with payload = support "claim_joined"} in
-  let shrank : Wire_knowledge.world_updated_entry =
+  let shrank : Wire_memory_diff.world_updated_entry =
     {seq = 7; fact_id = "legacy-X"; claim_id = Some "X"; author_keeper = Some "beta"; summary = "Fewer supporters";
      recorded_at = "2026-12-04T12:00:00Z"; before_text = None; claim_text = Some "Supported claim";
      before = `Null; after = support "claim_shrank"} in
@@ -8784,31 +8784,31 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     | World_diff d -> {published with body = World_diff {d with
         added = joined :: (change 8 "new" "alpha" "Joined claim") :: d.added; updated = [shrank]}}
     | Keeper_diff _ -> Alcotest.fail "expected world history" in
-  let supported = Knowledge_store.set_memory_diff ~keeper:None ~window:Window_24h
-    (Observed.known ~observed_at:t0 support_diff) world |> Knowledge_store.cycle_world_order in
+  let supported = Knowledge_memory_store.set_memory_diff ~keeper:None ~window:Window_24h
+    (Observed.known ~observed_at:t0 support_diff) world |> Knowledge_memory_store.cycle_world_order in
   Alcotest.(check (list (triple string int int))) "support gain and loss rank the same claim from recorded evidence"
     ["Supported claim",2,2; "withdrawn",1,1] (world_claims supported);
-  let current id supporters : Wire_knowledge.world_claim = {claim_id = id; claim = "current " ^ id; stage = "canonical";
+  let current id supporters : Wire_world_memory.world_claim = {claim_id = id; claim = "current " ^ id; stage = "canonical";
     supporting_keepers = supporters; support_count = List.length supporters;
     category = "uncategorized"; scope = "unreported"} in
-  let participants = Knowledge_store.apply_world_memory ~observed_at:t0
+  let participants = Knowledge_memory_store.apply_world_memory ~observed_at:t0
     {wm with claims = [current "A" ["now"]; current "Z" ["five"; "four"; "three"; "two"; "one"]]} world
-    |> Knowledge_store.cycle_world_order |> Knowledge_store.cycle_world_order in
+    |> Knowledge_memory_store.cycle_world_order |> Knowledge_memory_store.cycle_world_order in
   Alcotest.(check (list string)) "current support ranks ahead of period writers and excludes retired claims"
-    ["current Z"; "current A"] (List.map (fun (story : Knowledge_store.world_story) -> story.claim)
-       (Knowledge_store.world_stories participants));
+    ["current Z"; "current A"] (List.map (fun (story : Knowledge_state.world_story) -> story.claim)
+       (Knowledge_memory_store.world_stories participants));
   (* The default opens a fact. The Evolution shortcut owns its own cursor. *)
   let m_loaded, _ = Update.step ~now:t0 m_loaded (Msg.Key_event (char_key "e")) in
 
   Alcotest.(check (option string)) "selected_activity_event initially ev-1"
     (Some "ev-1")
-    (Option.map (fun (e : Wire_knowledge.memory_activity_event) -> e.identity)
-       (Knowledge_store.selected_activity_event m_loaded.knowledge));
+    (Option.map (fun (e : Wire_keeper_memory.memory_activity_event) -> e.identity)
+       (Knowledge_memory_store.selected_activity_event m_loaded.knowledge));
   let m_ev2, _ = Update.step ~now:t0 m_loaded (Msg.Key_event (char_key "j")) in
   Alcotest.(check (option string)) "selected_activity_event moves to ev-2"
     (Some "ev-2")
-    (Option.map (fun (e : Wire_knowledge.memory_activity_event) -> e.identity)
-       (Knowledge_store.selected_activity_event m_ev2.knowledge));
+    (Option.map (fun (e : Wire_keeper_memory.memory_activity_event) -> e.identity)
+       (Knowledge_memory_store.selected_activity_event m_ev2.knowledge));
   (* Enter opens full reading without opening an inspector; Esc closes reading *)
   let m_read, _ =
     Update.step ~now:t0 m_ev2
@@ -8816,7 +8816,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   Alcotest.(check bool) "Enter opens Reading_activity" true
     (match m_read.knowledge.memory_reading with
-    | Some (Knowledge_store.Reading_activity { event; _ }) ->
+    | Some (Knowledge_state.Reading_activity { event; _ }) ->
         String.equal event.identity "ev-2"
     | _ -> false);
   Alcotest.(check bool) "inspector not opened" true (Option.is_none m_read.nav.inspector);
@@ -8829,7 +8829,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     String.concat "\n" (List.init 45 (fun i -> Printf.sprintf "Long reading paragraph line %02d" i))
   in
   let long_entry =
-    Knowledge_store.Reading_ordinary_fact
+    Knowledge_state.Reading_ordinary_fact
       {
         keeper = "alpha";
         revision = 5;
@@ -8838,7 +8838,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       }
   in
   let m_read_long =
-    { m_read with knowledge = Knowledge_store.open_memory_reading long_entry m_read.knowledge }
+    { m_read with knowledge = Knowledge_memory_store.open_memory_reading long_entry m_read.knowledge }
   in
   let m_read_scr, _ = Update.step ~now:t0 m_read_long (Msg.Key_event (char_key "j")) in
   Alcotest.(check int) "j scrolls memory_reading_scroll on overflowing entry" 1
@@ -8864,11 +8864,11 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   (* Mode switch (t, f, d, e) & Facts sort toggle (s) *)
   let m_facts, _ = Update.step ~now:t0 m_closed (Msg.Key_event (char_key "f")) in
   Alcotest.(check bool) "f switches to View_facts" true
-    (Knowledge_store.equal_memory_view_mode m_facts.knowledge.memory_view_mode
-       Knowledge_store.View_facts);
+    (Knowledge_state.equal_memory_view_mode m_facts.knowledge.memory_view_mode
+       Knowledge_state.View_facts);
   let first_id st =
-    match Knowledge_store.filtered_memory_fact_rows ~keeper:"alpha" st with
-    | Knowledge_store.Fact_ordinary { fact; _ } :: _ -> Some fact.memory_id
+    match Knowledge_memory_store.filtered_memory_fact_rows ~keeper:"alpha" st with
+    | Knowledge_state.Fact_ordinary { fact; _ } :: _ -> Some fact.memory_id
     | _ -> None
   in
   Alcotest.(check (option string)) "Recency sort puts f-rec first" (Some "f-rec")
@@ -8878,8 +8878,8 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     (Some "f-hot") (first_id m_facts_sorted.knowledge);
   let m_diff_mode, _ = Update.step ~now:t0 m_facts_sorted (Msg.Key_event (char_key "t")) in
   Alcotest.(check bool) "t cycles Facts -> Diff" true
-    (Knowledge_store.equal_memory_view_mode m_diff_mode.knowledge.memory_view_mode
-       Knowledge_store.View_diff);
+    (Knowledge_state.equal_memory_view_mode m_diff_mode.knowledge.memory_view_mode
+       Knowledge_state.View_diff);
 
   (* 3. Separate Observed.t isolation: failed health fetch NEVER overwrites facts/activity *)
   let m_health_err, _ =
@@ -8898,11 +8898,11 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     | _ -> false);
   Alcotest.(check bool) "facts stay Value" true
     (Observed.is_value
-       (Knowledge_store.keeper_memory_facts_for ~keeper:"alpha"
+       (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
           m_health_err.knowledge));
   Alcotest.(check bool) "activity stays Value" true
     (Observed.is_value
-       (Knowledge_store.keeper_memory_activity_for ~keeper:"alpha"
+       (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
           m_health_err.knowledge));
 
   (* 4. SSE invalidation: Keeper_memory_journal_appended & a memory_health notice refetch scoped keeper *)
@@ -8924,7 +8924,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   Alcotest.(check bool) "activity marked stale on journal append" true
     (Observed.is_stale
-       (Knowledge_store.keeper_memory_activity_for ~keeper:"alpha"
+       (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
           m_sse1.knowledge));
   let sse_paths = get_paths cmds_sse1 in
   Alcotest.(check bool) "journal append refetches activity" true
@@ -8940,8 +8940,8 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       m_loaded with
       fleet =
         m_loaded.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           m_loaded.nav with
@@ -8981,7 +8981,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let m_beta =
     {
       m_loaded with
-      knowledge = Knowledge_store.set_memory_diff_keeper (Some "beta") m_loaded.knowledge;
+      knowledge = Knowledge_memory_store.set_memory_diff_keeper (Some "beta") m_loaded.knowledge;
     }
   in
   let late_alpha_404 =
@@ -9002,14 +9002,14 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let m_after_late_404, _ = Update.step ~now:t0 m_beta late_alpha_404 in
   Alcotest.(check bool) "late alpha 404 lands on alpha slot only" true
     (match
-       Knowledge_store.keeper_memory_facts_for ~keeper:"alpha"
+       Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
          m_after_late_404.knowledge
      with
     | Observed.Absent -> true
     | _ -> false);
   Alcotest.(check bool) "late alpha 404 leaves beta slot Unreported" true
     (match
-       Knowledge_store.keeper_memory_facts_for ~keeper:"beta"
+       Knowledge_memory_store.keeper_memory_facts_for ~keeper:"beta"
          m_after_late_404.knowledge
      with
     | Observed.Unreported -> true
@@ -9029,16 +9029,16 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let m_after_late_err, _ = Update.step ~now:t0 m_after_late_404 late_alpha_err in
   Alcotest.(check bool) "late alpha decode error keeps alpha's previous value stale (not wiped)" true
     (Observed.is_value
-       (Knowledge_store.keeper_memory_activity_for ~keeper:"alpha"
+       (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
           m_after_late_err.knowledge)
      && Observed.is_stale
-          (Knowledge_store.keeper_memory_activity_for ~keeper:"alpha"
+          (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
              m_after_late_err.knowledge));
   Alcotest.(check bool) "late alpha decode error records incident even while viewing beta" true
     (Incidents.count m_after_late_err.incidents > Incidents.count m_after_late_404.incidents);
   Alcotest.(check bool) "late alpha decode error leaves beta activity Unreported" true
     (match
-       Knowledge_store.keeper_memory_activity_for ~keeper:"beta"
+       Knowledge_memory_store.keeper_memory_activity_for ~keeper:"beta"
          m_after_late_err.knowledge
      with
     | Observed.Unreported -> true
@@ -9057,7 +9057,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   Alcotest.(check bool) "beta facts marked Failed(retryable=false)" true
     (match
-       Knowledge_store.keeper_memory_facts_for ~keeper:"beta"
+       Knowledge_memory_store.keeper_memory_facts_for ~keeper:"beta"
          m_beta_failed.knowledge
      with
     | Observed.Failed { retryable = false; _ } -> true
@@ -9066,13 +9066,13 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     {
       m_beta_failed with
       knowledge =
-        Knowledge_store.set_memory_diff_keeper (Some "gamma")
+        Knowledge_memory_store.set_memory_diff_keeper (Some "gamma")
           m_beta_failed.knowledge;
     }
   in
   Alcotest.(check bool) "gamma slot stays Unreported despite beta non-retryable failure" true
     (match
-       Knowledge_store.keeper_memory_facts_for ~keeper:"gamma" m_gamma.knowledge
+       Knowledge_memory_store.keeper_memory_facts_for ~keeper:"gamma" m_gamma.knowledge
      with
     | Observed.Unreported -> true
     | _ -> false);
@@ -9083,25 +9083,25 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     {
       m_beta_failed with
       knowledge =
-        Knowledge_store.set_memory_diff_keeper (Some "alpha")
+        Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
           m_beta_failed.knowledge;
     }
   in
   Alcotest.(check bool) "switching alpha -> beta -> alpha preserves alpha's cached facts" true
     (Observed.is_value
-       (Knowledge_store.keeper_memory_facts_for ~keeper:"alpha"
+       (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
           m_back_alpha.knowledge)
      && not
           (Observed.is_stale
-             (Knowledge_store.keeper_memory_facts_for ~keeper:"alpha"
+             (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
                 m_back_alpha.knowledge)));
   let alpha_refetch_paths = get_paths (View_fetches.fetches_for_current_view m_back_alpha) in
   Alcotest.(check bool) "returning to cached alpha does not needlessly refetch facts" false
     (has_path "/api/v1/keepers/alpha/memory-facts" alpha_refetch_paths);
   (* World scope ignores stale keeper diff & returns None for selected_activity_event *)
-  let keeper_diff : Wire_knowledge.memory_diff =
+  let keeper_diff : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_keeper "alpha";
+      scope = Wire_memory_diff.Scope_keeper "alpha";
       range =
         {
           window = Some "24h";
@@ -9121,7 +9121,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -9147,7 +9147,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                   text = "Alpha diff entry";
                   first_seen_unix = 1795252000.0;
                   last_seen_unix = Some 1795252000.0;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_knowledge.Heat_hot };
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_memory_diff.Heat_hot };
                 };
               ];
             updated = [];
@@ -9161,17 +9161,17 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     {
       m_loaded with
       knowledge =
-        Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
-          ~window:Knowledge_store.Window_24h
+        Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
+          ~window:Knowledge_state.Window_24h
           (Observed.known ~observed_at:t0 keeper_diff)
           m_loaded.knowledge;
     }
   in
-  let k_world = Knowledge_store.set_memory_diff_keeper None m_with_kdiff.knowledge in
+  let k_world = Knowledge_memory_store.set_memory_diff_keeper None m_with_kdiff.knowledge in
   Alcotest.(check int) "World scope filtered_memory_diff_items ignores stale keeper diff" 0
-    (List.length (Knowledge_store.filtered_memory_diff_items k_world));
+    (List.length (Knowledge_memory_store.filtered_memory_diff_items k_world));
   Alcotest.(check bool) "World scope selected_activity_event is None" true
-    (Option.is_none (Knowledge_store.selected_activity_event k_world));
+    (Option.is_none (Knowledge_memory_store.selected_activity_event k_world));
 
   (* 7. P1 #2: memory_reading closes on workspace switch, Keepers c hotkey, set_filter;
         stale reading never hijacks Esc outside Memory view *)
@@ -9191,7 +9191,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     {
       m_dive_read with
       fleet =
-        Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox m_dive_read.fleet;
+        Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox m_dive_read.fleet;
     }
   in
   let m_esc_other, _ =
@@ -9218,30 +9218,30 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let fleet =
       base.fleet
-      |> Fleet_store.apply_keepers ~observed_at:t0
+      |> Fleet_roster.apply_keepers ~observed_at:t0
            [ sample_keeper "alpha"; sample_keeper "beta" ]
-      |> Fleet_store.select_keeper "alpha"
-      |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory
+      |> Fleet_roster.select_keeper "alpha"
+      |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory
     in
     {
       base with
       nav = { base.nav with workspace = Nav.Keepers; pane_index = 0; zoomed = true };
       fleet;
-      knowledge = Knowledge_store.set_memory_diff_keeper (Some "alpha") base.knowledge;
+      knowledge = Knowledge_memory_store.set_memory_diff_keeper (Some "alpha") base.knowledge;
     }
   in
   let m_kz_f, _ = Update.step ~now:t0 m_keepers_zoomed (Msg.Key_event (char_key "f")) in
   Alcotest.(check bool) "zoomed 4->Keepers->기억 f switches to View_facts" true
-    (Knowledge_store.equal_memory_view_mode m_kz_f.knowledge.memory_view_mode
-       Knowledge_store.View_facts);
+    (Knowledge_state.equal_memory_view_mode m_kz_f.knowledge.memory_view_mode
+       Knowledge_state.View_facts);
   (* Embedded 4->Keepers pane-0 keeper switch closes memory_reading & syncs memory_diff_keeper *)
   let m_emb_read =
     {
       m_keepers_zoomed with
       nav = { m_keepers_zoomed.nav with zoomed = false; pane_index = 0 };
       knowledge =
-        Knowledge_store.open_memory_reading
-          (Knowledge_store.Reading_activity { keeper = "alpha"; event = ev1; notes = [] })
+        Knowledge_memory_store.open_memory_reading
+          (Knowledge_state.Reading_activity { keeper = "alpha"; event = ev1; notes = [] })
           m_keepers_zoomed.knowledge;
     }
   in
@@ -9265,7 +9265,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
 
   (* 9. P2 #5: Pinned Window_revs in Knowledge > Memory opens Reading_diff_item on Enter
      even when originally in View_evolution (pin switches to View_diff and reads the Window_revs slot). *)
-  let dive_window = Knowledge_store.Window_revs { from_rev = 1; to_rev = 5 } in
+  let dive_window = Knowledge_state.Window_revs { from_rev = 1; to_rev = 5 } in
   let m_diff_pin =
     {
       m_loaded with
@@ -9279,9 +9279,9 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       knowledge =
         m_loaded.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.pin_memory_diff_revs ~keeper:(Some "alpha")
+        |> Knowledge_memory_store.pin_memory_diff_revs ~keeper:(Some "alpha")
              ~from_rev:1 ~to_rev:5
-        |> Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
+        |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
              ~window:dive_window
              (Observed.known ~observed_at:t0 keeper_diff);
     }
@@ -9292,15 +9292,15 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   Alcotest.(check bool) "Pinned Window_revs Enter opens Reading_diff_item" true
     (match m_dd_enter.knowledge.memory_reading with
-    | Some (Knowledge_store.Reading_diff_item { keeper = Some "alpha"; item = Knowledge_store.Keeper_added f }) ->
+    | Some (Knowledge_state.Reading_diff_item { keeper = Some "alpha"; item = Knowledge_state.Keeper_added f }) ->
         String.equal f.memory_id "md-1"
     | _ -> false);
 
   (* 9b. Pinned Window_revs Down moves the cursor over the pinned slot, keeps
      the pinned window and keeper, and Enter then opens the second item. *)
-  let keeper_diff_two : Wire_knowledge.memory_diff =
+  let keeper_diff_two : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_keeper "alpha";
+      scope = Wire_memory_diff.Scope_keeper "alpha";
       range =
         {
           window = Some "24h";
@@ -9320,7 +9320,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.Keeper_diff
+        Wire_memory_diff.Keeper_diff
           {
             counts =
               {
@@ -9346,7 +9346,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                   text = "Alpha diff entry";
                   first_seen_unix = 1795252000.0;
                   last_seen_unix = Some 1795252000.0;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_knowledge.Heat_hot };
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252000.0; heat = Wire_memory_diff.Heat_hot };
                 };
                 {
                   event_order = None;
@@ -9357,7 +9357,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                   text = "Alpha second diff entry";
                   first_seen_unix = 1795252100.0;
                   last_seen_unix = Some 1795252100.0;
-                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252100.0; heat = Wire_knowledge.Heat_hot };
+                  retrieval = Some { retrieval_count = 1; last_retrieved_at_unix = Some 1795252100.0; heat = Wire_memory_diff.Heat_hot };
                 };
               ];
             updated = [];
@@ -9371,7 +9371,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     {
       m_diff_pin with
       knowledge =
-        Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
+        Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
           ~window:dive_window
           (Observed.known ~observed_at:t0 keeper_diff_two)
           m_diff_pin.knowledge;
@@ -9384,7 +9384,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check int) "Pinned Window_revs Down moves the cursor over the pinned slot" 1
     m_dd_down.knowledge.selected_diff_index;
   Alcotest.(check bool) "Pinned Window_revs Down keeps the pinned window and keeper" true
-    (Knowledge_store.equal_memory_diff_window
+    (Knowledge_state.equal_memory_diff_window
        m_dd_down.knowledge.memory_diff_window
        m_diff_pin_two.knowledge.memory_diff_window
     && Option.equal String.equal m_dd_down.knowledge.memory_diff_keeper
@@ -9395,7 +9395,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   Alcotest.(check bool) "Pinned Window_revs Enter opens the item under the cursor" true
     (match m_dd_down_enter.knowledge.memory_reading with
-    | Some (Knowledge_store.Reading_diff_item { keeper = Some "alpha"; item = Knowledge_store.Keeper_added f }) ->
+    | Some (Knowledge_state.Reading_diff_item { keeper = Some "alpha"; item = Knowledge_state.Keeper_added f }) ->
         String.equal f.memory_id "md-2"
     | _ -> false);
 
@@ -9418,7 +9418,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   Alcotest.(check bool) "other-keeper memory_health notice keeps alpha facts fresh" false
     (Observed.is_stale
-       (Knowledge_store.keeper_memory_facts_for ~keeper:"alpha"
+       (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
           m_sse_other_health.knowledge));
   let m_sse_other_journal, _ =
     Update.step ~now:t0 m_loaded
@@ -9438,11 +9438,11 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   Alcotest.(check bool) "other-keeper journal append keeps alpha activity fresh" false
     (Observed.is_stale
-       (Knowledge_store.keeper_memory_activity_for ~keeper:"alpha"
+       (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
           m_sse_other_journal.knowledge));
   Alcotest.(check bool) "other-keeper journal append keeps alpha facts fresh" false
     (Observed.is_stale
-       (Knowledge_store.keeper_memory_facts_for ~keeper:"alpha"
+       (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
           m_sse_other_journal.knowledge))
 
 let test_agent_core_activity_skips_provider_lifecycle () =
@@ -9566,8 +9566,8 @@ let test_failure_is_asked_again_for_a_new_question () =
       failed with
       fleet =
         failed.fleet
-        |> Fleet_store.select_keeper "beta"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.select_keeper "beta"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav =
         {
           failed.nav with
@@ -9647,8 +9647,8 @@ let test_answers_land_on_their_own_target () =
       m1 with
       fleet =
         m1.fleet
-        |> Fleet_store.select_keeper "beta"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.select_keeper "beta"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav =
         {
           m1.nav with
@@ -9676,10 +9676,10 @@ let test_answers_land_on_their_own_target () =
   Alcotest.(check (option bool)) "beta's 404 leaves alpha's internals alone"
     (Some true)
     (retryable_failure
-       (Knowledge_store.memory_os_internals_for ~keeper:"alpha" m2.knowledge));
+       (Knowledge_memory_store.memory_os_internals_for ~keeper:"alpha" m2.knowledge));
   Alcotest.(check bool) "beta's 404 is Absent on beta" true
     (match
-       Knowledge_store.memory_os_internals_for ~keeper:"beta" m2.knowledge
+       Knowledge_memory_store.memory_os_internals_for ~keeper:"beta" m2.knowledge
      with
      | Observed.Absent -> true
      | Observed.Value _ | Observed.Loading _ | Observed.Unreported
@@ -9744,11 +9744,11 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
   let both_denied = check_fleet_denial named_denied 403 in
   Alcotest.(check bool) "both denied sources leave no detail" false
     (has_detail both_denied);
-  let roster = Fleet_store.apply_keepers ~observed_at:t0 [sample_keeper "alpha"] m.fleet in
+  let roster = Fleet_roster.apply_keepers ~observed_at:t0 [sample_keeper "alpha"] m.fleet in
   let fallback =
     reply { m with fleet =
               { roster with sandbox_profiles =
-                  Fleet_store.String_map.singleton "alpha" Wire_fleet.Profile_docker } }
+                  Fleet_state.String_map.singleton "alpha" Wire_fleet.Profile_docker } }
       (Msg.Reply_sandboxes (Error (http 404)))
   in
   Alcotest.(check (option string)) "a declared profile is selectable on older servers"
@@ -9761,9 +9761,9 @@ let test_sandbox_probe_reopens_named_absence () =
     { initial with
       fleet =
         initial.fleet
-        |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav = { initial.nav with workspace = Nav.Keepers; zoomed = true } }
   in
   let settle_missing now (m : Model.t) =
@@ -10070,9 +10070,9 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
       nav = { missing.nav with workspace = Nav.Keepers };
       fleet =
         missing.fleet
-        |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox }
+        |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox }
   in
   let _, asks = reply ~now:t1 keeper_view [ "beta"; "alpha" ] in
   Alcotest.(check (list string)) "visible Keeper also reopens its absent detail"
@@ -10318,13 +10318,13 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
    does. *)
 let test_wiki_artifact_embed_reads_the_artifact_list () =
   let artifact_id = "artifact-0123456789abcdef0123456789abcdef" in
-  let summary : Wire_knowledge.wiki_page_summary =
+  let summary : Wire_wiki.wiki_page_summary =
     {
       slug = "guide";
       file = "guide.md";
       title = "Guide";
       summary = "Summary";
-      source = Wire_knowledge.Source_observation;
+      source = Wire_wiki.Source_observation;
       author = "alpha";
       created = "2026-11-20";
       updated = "2026-11-22";
@@ -10337,7 +10337,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
       sha256 = "sha-w3";
     }
   in
-  let index : Wire_knowledge.wiki_index =
+  let index : Wire_wiki.wiki_index =
     {
       pages_total = 1;
       pages = [ summary ];
@@ -10366,15 +10366,15 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
         };
     }
   in
-  let artifact_embed ?(exists = Some true) label : Wire_knowledge.wiki_embed =
+  let artifact_embed ?(exists = Some true) label : Wire_wiki.wiki_embed =
     {
-      target = Wire_knowledge.Embed_artifact { id = artifact_id; exists };
+      target = Wire_wiki.Embed_artifact { id = artifact_id; exists };
       label;
-      syntax = Wire_knowledge.Embed_obsidian;
+      syntax = Wire_wiki.Embed_obsidian;
       raw = "![[artifact:" ^ artifact_id ^ "]]";
     }
   in
-  let detail embeds : Wire_knowledge.wiki_page_detail =
+  let detail embeds : Wire_wiki.wiki_page_detail =
     {
       page = "guide";
       slug = "guide";
@@ -10383,7 +10383,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
         {
           title = "Guide";
           summary = "Summary";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -10398,7 +10398,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
       lint_findings = [];
     }
   in
-  let entry : Wire_knowledge.artifact_entry =
+  let entry : Wire_artifacts.artifact_entry =
     {
       id = artifact_id;
       revision = 1;
@@ -10417,7 +10417,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
       knowledge =
         m0.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_wiki
-        |> Knowledge_store.apply_wiki_index ~observed_at:t0 index;
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0 index;
     }
   in
   let page_lands ?(slug = "guide") (m : Model.t) page =
@@ -10483,7 +10483,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
     (Some [ (entry.id, entry.title) ])
     (Observed.to_option member_listed.knowledge.artifacts
      |> Option.map
-          (List.map (fun (item : Wire_knowledge.artifact_entry) -> (item.id, item.title))));
+          (List.map (fun (item : Wire_artifacts.artifact_entry) -> (item.id, item.title))));
   let _, cmds_other = page_lands ~slug:"other" on_wiki_tab with_artifact in
   Alcotest.(check bool)
     "another page landing asks for neither the selected page nor the list" false
@@ -10507,14 +10507,14 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
     {
       on_wiki_tab with
       knowledge =
-        Knowledge_store.apply_artifacts ~observed_at:t0 [ entry ] on_wiki_tab.knowledge;
+        Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ entry ] on_wiki_tab.knowledge;
     }
   in
   let _, cmds_listed = page_lands listed with_artifact in
   Alcotest.(check bool) "a list held fresh is not asked for again" false
     (asks_for_artifacts cmds_listed);
-  let note (k : Knowledge_store.t) page =
-    match Knowledge_store.wiki_markdown_embeds ~lang:Say.Lang_en k page with
+  let note (k : Knowledge_state.t) page =
+    match Knowledge_documents_store.wiki_markdown_embeds ~lang:Say.Lang_en k page with
     | [ { Masc_tui_ui.Markdown.shown = Masc_tui_ui.Markdown.Embed_note note; _ } ] -> note
     | _ -> Alcotest.fail "expected one artifact note"
   in
@@ -10537,13 +10537,13 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
 (* On a first visit to the Wiki tab the fetch list is built before the index
    lands, so it names no page. The index reply asks for the page it selects. *)
 let test_wiki_index_reply_requests_selected_page () =
-  let summary : Wire_knowledge.wiki_page_summary =
+  let summary : Wire_wiki.wiki_page_summary =
     {
       slug = "guide";
       file = "guide.md";
       title = "Guide";
       summary = "Summary";
-      source = Wire_knowledge.Source_observation;
+      source = Wire_wiki.Source_observation;
       author = "alpha";
       created = "2026-11-20";
       updated = "2026-11-22";
@@ -10556,7 +10556,7 @@ let test_wiki_index_reply_requests_selected_page () =
       sha256 = "sha-w3";
     }
   in
-  let lint : Wire_knowledge.wiki_index_lint =
+  let lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -10580,14 +10580,14 @@ let test_wiki_index_reply_requests_selected_page () =
       duplicate_title_candidates = [];
     }
   in
-  let index : Wire_knowledge.wiki_index =
+  let index : Wire_wiki.wiki_index =
     {
       pages_total = 1;
       pages = [ summary ];
       lint;
     }
   in
-  let detail : Wire_knowledge.wiki_page_detail =
+  let detail : Wire_wiki.wiki_page_detail =
     {
       page = "guide";
       slug = "guide";
@@ -10596,7 +10596,7 @@ let test_wiki_index_reply_requests_selected_page () =
         {
           title = "Guide";
           summary = "Summary";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -10643,7 +10643,7 @@ let test_wiki_index_reply_requests_selected_page () =
   in
   Alcotest.(check bool) "the asked page reads as loading until it lands" true
     (Observed.is_loading
-       (Knowledge_store.wiki_page_for ~slug:"guide" asked.knowledge));
+       (Knowledge_documents_store.wiki_page_for ~slug:"guide" asked.knowledge));
   let answered, _ =
     Update.step ~now:t1 asked
       (Msg.Http_reply
@@ -10654,7 +10654,7 @@ let test_wiki_index_reply_requests_selected_page () =
   in
   Alcotest.(check bool) "the answer takes the loading slot's place" true
     (Observed.is_value
-       (Knowledge_store.wiki_page_for ~slug:"guide" answered.knowledge));
+       (Knowledge_documents_store.wiki_page_for ~slug:"guide" answered.knowledge));
   let refused, _ =
     Update.step ~now:t1 asked
       (Msg.Http_reply
@@ -10671,12 +10671,12 @@ let test_wiki_index_reply_requests_selected_page () =
   in
   Alcotest.(check bool) "a failed read leaves the loading slot failed" true
     (Observed.is_failed
-       (Knowledge_store.wiki_page_for ~slug:"guide" refused.knowledge));
+       (Knowledge_documents_store.wiki_page_for ~slug:"guide" refused.knowledge));
   let page_loaded =
     {
       on_wiki_tab with
       knowledge =
-        Knowledge_store.set_wiki_page ~slug:detail.slug
+        Knowledge_documents_store.set_wiki_page ~slug:detail.slug
           (Observed.known ~observed_at:t0 detail)
           on_wiki_tab.knowledge;
     }
@@ -10834,7 +10834,7 @@ let test_infra_changes_follow_the_selected_repository () =
            (fun (n : Masc_tui_ui.Diff.numbered) -> (n.old_line, n.new_line))
            (Infra_store.change_preview_rows fc)
      | None -> []);
-  let inf2 = Infra_store.move_selection ~fleet:Fleet_store.empty ~pane_index:0 ~delta:1 inf1 in
+  let inf2 = Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:1 inf1 in
   Alcotest.(check (option string)) "the cursor is on docs" (Some "docs")
     (Option.map
        (fun (r : Wire_infra.repository) -> r.id)
@@ -10922,7 +10922,7 @@ let test_infra_changes_follow_the_selected_repository () =
   Alcotest.(check (list string))
     "the panel keeps masc's answer while the docs read is out"
     [ "lib/a.ml"; "lib/b.ml" ]
-    (paths (Infra_store.move_selection ~fleet:Fleet_store.empty ~pane_index:0 ~delta:(-1) m_moved.infra));
+    (paths (Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:(-1) m_moved.infra));
   let _, cmds_doc = Update_nav.set_active_filter_query "doc" m_docs in
   Alcotest.(check (list string))
     "a filter edit that keeps the cursor asks for nothing" []
@@ -11046,7 +11046,7 @@ let test_roster_keeps_declared_keepers_apart () =
     [ ("imp", [ "runtime"; "sandbox" ]) ]
     (requirement_words m1);
   Alcotest.(check bool) "a roster that counts the declared Keeper accounts for every name" true
-    (Fleet_store.can_read_roster_member ~keeper:"imp" m1.fleet);
+    (Fleet_roster.can_read_roster_member ~keeper:"imp" m1.fleet);
   let m2, _ =
     Update.step ~now:t1 m1
       (Msg.Http_reply
@@ -11145,7 +11145,7 @@ let test_context_tab_reads_turn_records_and_costs () =
     (Option.map
        (fun (r : Wire_fleet.keeper_turn_records) ->
          List.map (fun (row : Wire_fleet.turn_record_row) -> row.absolute_turn) r.rows)
-       (Observed.to_option (Fleet_store.turn_records_for ~keeper:"alpha" m_ok.fleet)));
+       (Observed.to_option (Fleet_transcript_view.turn_records_for ~keeper:"alpha" m_ok.fleet)));
   Alcotest.(check bool) "a fresh slot is not read again" false
     (sent_get turn_records (View_fetches.fetches_for_current_view m_ok));
   (* Opened over alpha's chat, the drawer reads the turns alpha finishes:
@@ -11160,9 +11160,9 @@ let test_context_tab_reads_turn_records_and_costs () =
           zoomed = true;
         };
       fleet =
-        Fleet_store.mark_keepers_stale m_ok.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        Fleet_roster.mark_keepers_stale m_ok.fleet
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
     }
   in
   let _, roster_cmds =
@@ -11194,7 +11194,7 @@ let test_context_tab_reads_turn_records_and_costs () =
          })
   in
   Alcotest.(check bool) "a failed read lands on alpha's slot" true
-    (match Fleet_store.turn_records_for ~keeper:"alpha" m_err.fleet with
+    (match Fleet_transcript_view.turn_records_for ~keeper:"alpha" m_err.fleet with
     | Observed.Failed _ -> true
     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
         false)
@@ -11208,7 +11208,7 @@ let test_keepers_view_reads_keeper_costs () =
 
 let test_context_display_keeps_estimates_and_reasons_apart () =
   Alcotest.(check bool) "a measured ratio is a fill" true
-    (Fleet_store.context_display
+    (Fleet_live_state.context_display
        (Wire_fleet.Context_measured
           {
             ratio = Some 0.42;
@@ -11217,14 +11217,14 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
             absolute_turn = None;
             measured_at_unix = None;
           })
-    = Fleet_store.Context_fill { ratio = 0.42; estimated = false });
+    = Fleet_live_state.Context_fill { ratio = 0.42; estimated = false });
   Alcotest.(check bool) "the server's estimate is a fill marked as an estimate" true
-    (Fleet_store.context_display
+    (Fleet_live_state.context_display
        (Wire_fleet.Context_not_measured
           { reason = Wire_fleet.Context_input_estimate; estimated_ratio = Some 0.3 })
-    = Fleet_store.Context_fill { ratio = 0.3; estimated = true });
+    = Fleet_live_state.Context_fill { ratio = 0.3; estimated = true });
   Alcotest.(check bool) "tokens without a window stay tokens" true
-    (Fleet_store.context_display
+    (Fleet_live_state.context_display
        (Wire_fleet.Context_measured
           {
             ratio = None;
@@ -11233,12 +11233,12 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
             absolute_turn = None;
             measured_at_unix = None;
           })
-    = Fleet_store.Context_tokens_only 84_000);
+    = Fleet_live_state.Context_tokens_only 84_000);
   Alcotest.(check bool) "no measurement and no estimate keeps the reason" true
-    (Fleet_store.context_display
+    (Fleet_live_state.context_display
        (Wire_fleet.Context_not_measured
           { reason = Wire_fleet.Context_cumulative_usage; estimated_ratio = None })
-    = Fleet_store.Context_unavailable Wire_fleet.Context_cumulative_usage)
+    = Fleet_live_state.Context_unavailable Wire_fleet.Context_cumulative_usage)
 
 let keeper_wardrobe_fixture () =
   let keeper = "alpha" in
@@ -11248,8 +11248,8 @@ let keeper_wardrobe_fixture () =
   let base = Model.initial ~auth_session:Rbac.admin_session () in
   let model = { base with
     server_identity = { base.server_identity with workspace = Some ws };
-    fleet = base.fleet |> Fleet_store.select_keeper keeper
-                       |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+    fleet = base.fleet |> Fleet_roster.select_keeper keeper
+                       |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
     nav = { base.nav with workspace = Nav.Keepers; zoomed = true; sidebar_focused = false } } in
   let item = match Keeper_portrait_item.of_id "crown" with
     | Some value -> value | None -> Alcotest.fail "unknown fixture item" in
@@ -11426,7 +11426,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   in
   Alcotest.(check (list string)) "open this Keeper’s gift windows" [keeper] (gift_commands model);
   Alcotest.(check (list string)) "other tabs do not open gift windows" []
-    (gift_commands { model with fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_memory model.fleet });
+    (gift_commands { model with fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory model.fleet });
   Alcotest.(check string) "gallery address stays on the configured dashboard"
     "/dashboard#/keepers/sample%20keeper/portrait-candle?gift-windows=1"
     (Wire_wardrobe.gift_windows_dashboard_path ~keeper:"sample keeper");
@@ -11742,9 +11742,9 @@ let test_candle_ledger_failures_preserve_only_observed_data () =
     (match first_failure.work.candle_ledger with
      | Observed.Failed { retryable = false; _ } -> true
      | _ -> false);
-  let ledger : Wire_work.candle_ledger =
+  let ledger : Wire_candle.candle_ledger =
     {
-      ledger_state = Wire_work.Ledger_present;
+      ledger_state = Wire_candle.Ledger_present;
       total_events = 12;
       balance_error = None;
       policy_configuration = "default";
@@ -11809,7 +11809,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
     {
       m with
       fleet =
-        Fleet_store.apply_turns ~observed_at:t0
+        Fleet_turns.apply_turns ~observed_at:t0
           [ turn_row ?lane ~interrupt_token () ]
           m.fleet;
     }
@@ -11819,9 +11819,9 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
     {
       m0 with
       fleet =
-        Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper keeper ]
+        Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper keeper ]
           m0.fleet
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       drafts = Drafts.set_active_keeper keeper m0.drafts;
       nav =
         {
@@ -11906,8 +11906,8 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   Alcotest.(check (option string)) "busy Enter keeps A's live buffer"
     (Some a.request_id)
     (Option.map
-       (fun (s : Fleet_store.chat_stream_buffer) -> s.request_id)
-       (Fleet_store.String_map.find_opt keeper m3.fleet.chat_streams));
+       (fun (s : Fleet_state.chat_stream_buffer) -> s.request_id)
+       (Fleet_state.String_map.find_opt keeper m3.fleet.chat_streams));
   Alcotest.(check bool) "busy Enter raises no warning" false (warned m3);
   (* The steer chord cuts A, the request this TUI is streaming. *)
   let m4, cmds4 = press ~alt:true "third" m3 in
@@ -11983,7 +11983,7 @@ let test_feature_wave1_store_and_polish_nits () =
   let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
 
   (* === Feature 1: Artifacts auto-detail fetch, stale guard, [y]/[H]/[e]/[o] === *)
-  let art_a : Wire_knowledge.artifact_entry =
+  let art_a : Wire_artifacts.artifact_entry =
     {
       id = "art-alpha";
       revision = 2;
@@ -11994,7 +11994,7 @@ let test_feature_wave1_store_and_polish_nits () =
       body = { sha256 = "sha-alpha-111"; bytes = 128; mime = "text/html" };
     }
   in
-  let art_b : Wire_knowledge.artifact_entry =
+  let art_b : Wire_artifacts.artifact_entry =
     {
       art_a with
       id = "art-beta";
@@ -12006,9 +12006,9 @@ let test_feature_wave1_store_and_polish_nits () =
       m0 with
       nav = { m0.nav with workspace = Nav.Knowledge };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art_a; art_b ];
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art_a; art_b ];
     }
   in
   let m_art2, cmds_move =
@@ -12023,7 +12023,7 @@ let test_feature_wave1_store_and_polish_nits () =
          | _ -> false)
        cmds_move);
   (* A content digest can be shared by two publications. *)
-  let stale_detail : Wire_knowledge.published_artifact_detail =
+  let stale_detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art_a;
       content = "<h1>STALE ALPHA</h1>";
@@ -12227,7 +12227,7 @@ let test_feature_wave1_store_and_polish_nits () =
     {
       m0 with
       nav = { m0.nav with workspace = Nav.Knowledge };
-      knowledge = Knowledge_store.set_tab Nav.Knowledge_memory Knowledge_store.empty;
+      knowledge = Knowledge_store.set_tab Nav.Knowledge_memory Knowledge_state.empty;
     }
   in
   let next_mode m = fst (Update.step ~now:t1 m (Msg.Key_event (char_key "M"))) in
@@ -12463,8 +12463,8 @@ let test_feature_wave1_store_and_polish_nits () =
       m_eff_live with
       fleet =
         m_eff_live.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           m_eff_live.nav with
@@ -12483,8 +12483,8 @@ let test_feature_wave1_store_and_polish_nits () =
       m_eff_live with
       fleet =
         m_eff_live.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       nav =
         {
           m_eff_live.nav with
@@ -12573,7 +12573,7 @@ let test_feature_wave1_store_and_polish_nits () =
        cmds_tb_y);
 
   (* Item 6: Reply_artifact_detail Error on zoomed Knowledge > Artifacts marks detail failed *)
-  let sha_art : Wire_knowledge.artifact_entry =
+  let sha_art : Wire_artifacts.artifact_entry =
     {
       id = "artifact-aabbccdd11223344";
       revision = 1;
@@ -12589,10 +12589,10 @@ let test_feature_wave1_store_and_polish_nits () =
       m0 with
       nav = { m0.nav with workspace = Nav.Knowledge; zoomed = true };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 [ sha_art ]
-        |> Knowledge_store.select_artifact_by_id ~id_or_sha:"sha-target-999";
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ sha_art ]
+        |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:"sha-target-999";
     }
   in
   let m_sha_err, _ =
@@ -12682,7 +12682,7 @@ let test_pr54465_p2_fixes () =
   | _ -> Alcotest.fail "P2-1: expected ego-b browser_tabs slot to stay Absent");
 
   (* P2-2: Filtered-empty Knowledge > Artifacts emits 0 cmds on [y]/[o]/[e]/[H] *)
-  let art_a : Wire_knowledge.artifact_entry =
+  let art_a : Wire_artifacts.artifact_entry =
     {
       id = "art-existing";
       revision = 1;
@@ -12698,9 +12698,9 @@ let test_pr54465_p2_fixes () =
       m0 with
       nav = { m0.nav with workspace = Nav.Knowledge; zoomed = true };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art_a ]
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art_a ]
         |> Knowledge_store.set_filter "art-nonexistent";
     }
   in
@@ -12716,7 +12716,7 @@ let test_pr54465_p2_fixes () =
     [ "y"; "o"; "e"; "H" ];
 
   (* P2-3 & P3-1: Artifact detail failure is target-scoped and non-retryable skips refire *)
-  let art_b : Wire_knowledge.artifact_entry =
+  let art_b : Wire_artifacts.artifact_entry =
     {
       art_a with
       id = "art-other";
@@ -12725,16 +12725,16 @@ let test_pr54465_p2_fixes () =
     }
   in
   let k_fail =
-    Knowledge_store.empty
+    Knowledge_state.empty
     |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-    |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art_a; art_b ]
-    |> Knowledge_store.mark_artifact_detail_failed ~target:"art-existing" ~at:t1
+    |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art_a; art_b ]
+    |> Knowledge_documents_store.mark_artifact_detail_failed ~target:"art-existing" ~at:t1
          ~reason:"HTTP 404: not found" ~retryable:false
   in
   Alcotest.(check bool) "P2-3: failure surfaces for matching artifact" true
-    (Option.is_some (Knowledge_store.artifact_detail_failure_for_entry art_a k_fail));
+    (Option.is_some (Knowledge_documents_store.artifact_detail_failure_for_entry art_a k_fail));
   Alcotest.(check bool) "P2-3: failure does not bleed to other artifact" false
-    (Option.is_some (Knowledge_store.artifact_detail_failure_for_entry art_b k_fail));
+    (Option.is_some (Knowledge_documents_store.artifact_detail_failure_for_entry art_b k_fail));
   let m_fail = { m0 with nav = { m0.nav with workspace = Nav.Knowledge }; knowledge = k_fail } in
   let reqs_no_force = View_fetches.fetches_for_current_view ~force:false m_fail in
   Alcotest.(check bool) "P3-1: non-retryable artifact detail failure does not refire"
@@ -12781,7 +12781,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let t1 = Clock.Mono.of_ns 2_000_000_000L in
   let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
-  let art_a : Wire_knowledge.artifact_entry =
+  let art_a : Wire_artifacts.artifact_entry =
     {
       id = "art-alpha";
       revision = 1;
@@ -12792,7 +12792,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
       body = { sha256 = "sha-alpha"; bytes = 64; mime = "text/html" };
     }
   in
-  let art_b : Wire_knowledge.artifact_entry =
+  let art_b : Wire_artifacts.artifact_entry =
     {
       art_a with
       id = "art-beta";
@@ -12807,7 +12807,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
       m0 with
       nav = { m0.nav with workspace = Nav.Knowledge; zoomed = true };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
         |> Knowledge_store.set_filter "Beta";
     }
@@ -12862,7 +12862,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
       m_art_b with
       knowledge =
         m_art_b.knowledge
-        |> Knowledge_store.mark_artifact_detail_failed ~target:"art-beta" ~at:t0
+        |> Knowledge_documents_store.mark_artifact_detail_failed ~target:"art-beta" ~at:t0
              ~reason:"HTTP 404: not found" ~retryable:false;
     }
   in
@@ -13261,8 +13261,8 @@ let in_alpha_chat (m : Model.t) =
     m with
     fleet =
       m.fleet
-      |> Fleet_store.select_keeper "alpha"
-      |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+      |> Fleet_roster.select_keeper "alpha"
+      |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
     nav =
       {
         m.nav with
@@ -13332,7 +13332,7 @@ let test_first_reads_wait_on_the_get_that_went_out () =
   Alcotest.(check bool) "the chat tab sends the first history page" true
     (sent chat chat_cmds history_req);
   Alcotest.(check bool) "a history nobody has read waits on that page" true
-    (match Fleet_store.String_map.find_opt "alpha" chat.fleet.chat_histories with
+    (match Fleet_state.String_map.find_opt "alpha" chat.fleet.chat_histories with
      | Some history -> waits_on chat history_req history
      | None -> false)
 
@@ -13394,13 +13394,13 @@ let test_queue_pages_keep_a_notice_from_the_first_page () =
                { keeper = "alpha"; requested_at = t1; operations = []; running_batch = None; result } })
     |> fst
   in
-  let queue_read (m : Model.t) = (Fleet_store.chat_queue_for ~keeper:"alpha" m.fleet).read in
+  let queue_read (m : Model.t) = (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" m.fleet).read in
   let first = receive model None in
-  let queue = Fleet_store.chat_queue_for ~keeper:"alpha" first.fleet in
+  let queue = Fleet_chat_stream.chat_queue_for ~keeper:"alpha" first.fleet in
   let noticed =
     { first with
       fleet =
-        Fleet_store.set_chat_queue ~keeper:"alpha"
+        Fleet_chat_stream.set_chat_queue ~keeper:"alpha"
           { queue with read = Observed.invalidate queue.read } first.fleet }
   in
   let second = receive noticed None in
@@ -13436,7 +13436,7 @@ let test_a_queue_failure_after_a_notice_is_retried () =
                { keeper = "alpha"; requested_at = t1; operations = []; running_batch = None; result } })
     |> fst
   in
-  let queue_read (m : Model.t) = (Fleet_store.chat_queue_for ~keeper:"alpha" m.fleet).read in
+  let queue_read (m : Model.t) = (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" m.fleet).read in
   let failed_with ~retryable (m : Model.t) =
     match queue_read m with
     | Observed.Failed f -> Bool.equal f.retryable retryable
@@ -13455,11 +13455,11 @@ let test_a_queue_failure_after_a_notice_is_retried () =
   Alcotest.(check bool) "a failure with no notice is final" true
     (failed_with ~retryable:false unnoticed);
   Alcotest.(check bool) "a final failure is not read again" false (asks_again unnoticed);
-  let queue = Fleet_store.chat_queue_for ~keeper:"alpha" first.fleet in
+  let queue = Fleet_chat_stream.chat_queue_for ~keeper:"alpha" first.fleet in
   let noticed =
     { first with
       fleet =
-        Fleet_store.set_chat_queue ~keeper:"alpha"
+        Fleet_chat_stream.set_chat_queue ~keeper:"alpha"
           { queue with read = Observed.invalidate queue.read } first.fleet }
   in
   let after_notice = receive noticed gone in
@@ -13653,7 +13653,7 @@ let test_a_first_chat_history_failure_after_a_notice_is_retried () =
                    Error (Msg.Http_error { status = 404; body = "gone"; api_error = None }) } })
     |> fst
   in
-  let history (m : Model.t) = Fleet_store.String_map.find_opt "alpha" m.fleet.chat_histories in
+  let history (m : Model.t) = Fleet_state.String_map.find_opt "alpha" m.fleet.chat_histories in
   let failed_with ~retryable (m : Model.t) =
     match history m with
     | Some (Observed.Failed f) -> Bool.equal f.retryable retryable
@@ -13679,7 +13679,7 @@ let test_a_first_chat_history_failure_after_a_notice_is_retried () =
     (failed_with ~retryable:false unnoticed);
   Alcotest.(check bool) "a final failure is not read again" false (asks_again unnoticed);
   let noticed =
-    { reading with fleet = Fleet_store.mark_chat_history_stale ~keeper:"alpha" reading.fleet }
+    { reading with fleet = Fleet_transcript_view.mark_chat_history_stale ~keeper:"alpha" reading.fleet }
   in
   let after_notice = gone noticed in
   Alcotest.(check bool) "a failure after a notice is retryable" true
@@ -13696,7 +13696,7 @@ let test_first_chat_history_keeps_server_refusal () =
            reply = Msg.Reply_chat_history { keeper; result = Error err } })
     |> fst
   in
-  let history (m : Model.t) = Fleet_store.String_map.find_opt keeper m.fleet.chat_histories in
+  let history (m : Model.t) = Fleet_state.String_map.find_opt keeper m.fleet.chat_histories in
   let check_refusal ~status ~code ~cause ~retryable =
     let json = `Assoc [ "error", `String "declined"; "code", `String code ] in
     let api_error =
@@ -13718,7 +13718,7 @@ let test_first_chat_history_keeps_server_refusal () =
       { messages = []; has_more = false; next_cursor = None }
     in
     let retained =
-      { model with fleet = Fleet_store.apply_chat_history ~observed_at:t1 ~keeper page model.fleet }
+      { model with fleet = Fleet_chat_stream.apply_chat_history ~observed_at:t1 ~keeper page model.fleet }
     in
     Alcotest.(check bool) "refresh refusal leaves the retained page and freshness intact" true
       (history retained = history (receive retained err))
@@ -13751,7 +13751,7 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
                  running_batch = None; result } })
     |> fst
   in
-  let queue (m : Model.t) = Fleet_store.chat_queue_for ~keeper:"alpha" m.fleet in
+  let queue (m : Model.t) = Fleet_chat_stream.chat_queue_for ~keeper:"alpha" m.fleet in
   let rows m =
     List.map
       (fun (op : Wire_fleet.chat_operation) ->
@@ -13762,7 +13762,7 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
   let noticed =
     { older with
       fleet =
-        Fleet_store.set_chat_queue ~keeper:"alpha"
+        Fleet_chat_stream.set_chat_queue ~keeper:"alpha"
           { (queue older) with read = Observed.invalidate (queue older).read } older.fleet }
   in
   let newer = receive ~requested_at:t2 "newer-row" None noticed in
@@ -13786,7 +13786,7 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
 let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
   let base = Model.initial ~auth_session:Rbac.admin_session () in
   let fresh x = Observed.settle (Observed.answer ~observed_at:t0 x) Observed.unreported in
-  let gate : Wire_work.gate_snapshot =
+  let gate : Wire_gate.gate_snapshot =
     { generated_at = None; pending = []; pending_error = None; retry_meta = [];
       rules = []; rules_error = None; recent_resolved = []; recent_resolved_error = None;
       recent_resolved_partial = false; hitl = None }
@@ -13801,7 +13801,7 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
             tool_approvals = fresh [];
             gate_pending = fresh [];
             gate_snapshot = fresh gate;
-            planning = fresh ({ goals = []; tasks = [] } : Wire_work.planning_snapshot);
+            planning = fresh ({ goals = []; tasks = [] } : Wire_planning.planning_snapshot);
             planning_goals = fresh [] } }
   in
   let ack m =
@@ -13952,7 +13952,7 @@ let test_a_newer_verification_generation_takes_the_slot () =
   let second, (view, generation) = sent (backlog_notice ~now:t1 first) in
   let snapshot =
     match
-      Wire_work.decode_verification_snapshot
+      Wire_verification.decode_verification_snapshot
         (empty_verification_page ~awaiting_unresolved_total:0)
     with
     | Ok data -> data
@@ -13974,7 +13974,7 @@ let test_a_goals_failure_ends_the_planning_read () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let tasks =
     Observed.settle
-      (Observed.answer ~observed_at:t0 ({ goals = []; tasks = [] } : Wire_work.planning_snapshot))
+      (Observed.answer ~observed_at:t0 ({ goals = []; tasks = [] } : Wire_planning.planning_snapshot))
       Observed.unreported
   in
   let read = Cmd.read_of_get ~epoch:m0.epoch ~now:t1 Cmd.Get_planning in
@@ -14006,7 +14006,7 @@ let test_a_goals_failure_ends_the_planning_read () =
 let test_notices_turn_the_slots_they_reread_stale () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let fresh x = Observed.settle (Observed.answer ~observed_at:t0 x) Observed.unreported in
-  let gate : Wire_work.gate_snapshot =
+  let gate : Wire_gate.gate_snapshot =
     { generated_at = None; pending = []; pending_error = None; retry_meta = [];
       rules = []; rules_error = None; recent_resolved = []; recent_resolved_error = None;
       recent_resolved_partial = false; hitl = None }
@@ -14019,7 +14019,7 @@ let test_notices_turn_the_slots_they_reread_stale () =
           tool_approvals = fresh [];
           gate_pending = fresh [];
           gate_snapshot = fresh gate;
-          planning = fresh ({ goals = []; tasks = [] } : Wire_work.planning_snapshot);
+          planning = fresh ({ goals = []; tasks = [] } : Wire_planning.planning_snapshot);
           planning_goals = fresh [] } }
   in
   let notice event =
@@ -14067,11 +14067,11 @@ let test_notices_turn_the_slots_they_reread_stale () =
 let test_run_next_overtakes_the_queue_read_out () =
   let m0 = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let out = Cmd.read_of_get ~epoch:m0.epoch ~now:t0 (Cmd.Get_chat_queue { keeper = "alpha" }) in
-  let queue = Fleet_store.chat_queue_for ~keeper:"alpha" m0.fleet in
+  let queue = Fleet_chat_stream.chat_queue_for ~keeper:"alpha" m0.fleet in
   let reading =
     { m0 with
       fleet =
-        Fleet_store.set_chat_queue ~keeper:"alpha"
+        Fleet_chat_stream.set_chat_queue ~keeper:"alpha"
           { queue with read = Observed.reserve out queue.read } m0.fleet }
   in
   let moved, cmds =
@@ -14085,7 +14085,7 @@ let test_run_next_overtakes_the_queue_read_out () =
        (Cmd.Http_get { epoch = moved.epoch; req = Cmd.Get_chat_queue { keeper = "alpha" } })
        (Cmd.flatten cmds));
   Alcotest.(check bool) "the queue waits on the read sent after run-next" true
-    (match (Fleet_store.chat_queue_for ~keeper:"alpha" moved.fleet).read with
+    (match (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" moved.fleet).read with
      | Observed.Loading (read : Observed.read) -> Clock.Mono.equal read.since_ns t2
      | Observed.Value _ | Observed.Unreported | Observed.Absent
      | Observed.Failed _ ->
@@ -14105,7 +14105,7 @@ let test_run_next_overtakes_the_queue_read_out () =
                  result = Some (Ok ()) } })
   in
   Alcotest.(check int) "the overtaken read's answer leaves the queue as it was" 0
-    (List.length (Fleet_store.chat_queue_for ~keeper:"alpha" late.fleet).operations)
+    (List.length (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" late.fleet).operations)
 
 let test_reopen_keeper_queue_and_reconcile () =
   let model = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
@@ -14127,7 +14127,7 @@ let test_reopen_keeper_queue_and_reconcile () =
   Alcotest.(check bool)
     "a partial receipt keeps when its read began and waits for the next page"
     true
-    (match (Fleet_store.chat_queue_for ~keeper:"alpha" progress.fleet).read with
+    (match (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" progress.fleet).read with
      | Observed.Loading (read : Observed.read) ->
          let next_page =
            Cmd.read_of_get ~epoch:progress.epoch ~now:t2
@@ -14154,7 +14154,7 @@ let test_reopen_keeper_queue_and_reconcile () =
   Alcotest.(check int) "server-only row has no local claim" 0 (List.length local);
   let queue_after operations result =
     let model = receive loaded ~keeper:"alpha" ~requested_at:t2 operations (Some result) in
-    Fleet_store.chat_queue_for ~keeper:"alpha" model.fleet in
+    Fleet_chat_stream.chat_queue_for ~keeper:"alpha" model.fleet in
   let reset = queue_after [] (Ok ()) in
   Alcotest.(check bool) "an authoritative empty first page clears the previous inventory" true
     (Observed.to_option reset.read = Some () && reset.operations = []);
@@ -14172,14 +14172,14 @@ let test_reopen_keeper_queue_and_reconcile () =
   let denied = receive loaded ~keeper:"alpha" ~requested_at:t2 [op]
       (Some (Error (Msg.Http_error { status = 403; body = ""; api_error = None }))) in
   Alcotest.(check bool) "unreadable queue keeps an explicit failure" true
-    (match (Fleet_store.chat_queue_for ~keeper:"alpha" denied.fleet).read with
+    (match (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" denied.fleet).read with
      | Observed.Failed { retryable = false; _ } -> true | _ -> false);
   Alcotest.(check int) "denial withdraws the earlier page" 0
-    (List.length (Fleet_store.chat_queue_for ~keeper:"alpha" denied.fleet).operations);
+    (List.length (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" denied.fleet).operations);
   let partial = receive loaded ~keeper:"alpha" ~requested_at:t2 [op]
       (Some (Error (Msg.Transport Health.Timeout))) in
   Alcotest.(check int) "a later transport failure keeps the earlier page" 1
-    (List.length (Fleet_store.chat_queue_for ~keeper:"alpha" partial.fleet).operations);
+    (List.length (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" partial.fleet).operations);
   let typed = Drafts.set_current_text "same input" drafts in
   let pending, tx = Option.get (Drafts.enqueue_submission ~now:t0 ~keeper:"alpha"
       ~mode:Drafts.Mode_follow_up typed) in
@@ -14197,8 +14197,8 @@ let test_reopen_keeper_queue_and_reconcile () =
   let running = exact Running queued in
   Alcotest.(check bool) "the detached queue starts on the exact running read" true
     (tx_state running = Drafts.Pending_processing &&
-     Chat_transcript.equal_live_chat_phase (Chat_transcript.live_chat_phase ~model:running ~keeper:"alpha")
-       Chat_transcript.Phase_awaiting_turn);
+     Chat_live_phase.equal_live_chat_phase (Chat_live_phase.live_chat_phase ~model:running ~keeper:"alpha")
+       Chat_live_phase.Phase_awaiting_turn);
   Alcotest.(check bool) "running can also be the first observed status of a send" true
     (tx_state (exact Running detached) = Drafts.Pending_processing);
   Alcotest.(check bool) "a delayed queue read cannot rewind processing" true
@@ -14337,7 +14337,7 @@ let test_exact_operation_absence_recovery () =
   let final m = receive_queue m later [queued] interrupted_read in
   let partial = receive_queue missing later [queued] None in
   let coalesced = final missing in
-  let retained (m : Model.t) = (Fleet_store.chat_queue_for ~keeper m.fleet).operations in
+  let retained (m : Model.t) = (Fleet_chat_stream.chat_queue_for ~keeper m.fleet).operations in
   Alcotest.(check bool) "a received row recovers its exact draft even when only the failed terminal page is consumed" true
     ((row coalesced).state = Drafts.Queued && row coalesced = row (final partial) &&
      retained coalesced = [queued]);
@@ -14383,7 +14383,7 @@ let test_cut_reply_reads_the_operation_journal () =
   Alcotest.(check (list (pair string string)))
     "only the first failure row of the cut operation stands for it"
     [ ("f-cut", "op-cut") ]
-    (Fleet_store.cut_reply_rows ~keeper:"alpha" m1.fleet);
+    (Fleet_transcript_view.cut_reply_rows ~keeper:"alpha" m1.fleet);
   Alcotest.(check string) "the request names the operation and the page size"
     "/api/v1/keepers/alpha/chat/events?operation_id=op-cut&limit=2000"
     (Cmd.get_request_path
@@ -14417,8 +14417,8 @@ let test_cut_reply_reads_the_operation_journal () =
           }));
   Alcotest.(check (list (pair string string)))
     "nothing is drawn before the last page" []
-    (Fleet_store.String_map.bindings
-       (Fleet_store.cut_replies_by_row ~keeper:"alpha" m2.fleet));
+    (Fleet_state.String_map.bindings
+       (Fleet_transcript_view.cut_replies_by_row ~keeper:"alpha" m2.fleet));
   let m2_dup, cmds2_dup =
     journal_reply ~operation_id:"op-cut" ~from:Wire_chat_journal.From_start
       (Ok (journal_page ~next:cursor [ unowned "cut " ]))
@@ -14435,15 +14435,15 @@ let test_cut_reply_reads_the_operation_journal () =
   Alcotest.(check (list (pair string string)))
     "the reply is drawn once, under the first failure row"
     [ ("f-cut", "cut reply") ]
-    (Fleet_store.String_map.bindings
-       (Fleet_store.cut_replies_by_row ~keeper:"alpha" m3.fleet));
+    (Fleet_state.String_map.bindings
+       (Fleet_transcript_view.cut_replies_by_row ~keeper:"alpha" m3.fleet));
   Alcotest.(check (list (pair string string))) "the last page asks nothing more"
     [] (journal_gets cmds3);
   Alcotest.(check (list (pair string string)))
     "a rebuilt reply is not asked again" []
     (journal_gets (View_fetches.fetches_for_current_view m3));
   Alcotest.(check bool) "the answer lands on its own keeper's key" true
-    (match Fleet_store.cut_reply_for ~keeper:"beta" ~operation_id:"op-cut" m3.fleet with
+    (match Fleet_transcript_view.cut_reply_for ~keeper:"beta" ~operation_id:"op-cut" m3.fleet with
     | Observed.Unreported -> true
     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
         false);
@@ -14453,8 +14453,8 @@ let test_cut_reply_reads_the_operation_journal () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           m0.nav with
@@ -14520,7 +14520,7 @@ let test_cut_reply_journal_failures () =
     (Incidents.count broken.incidents);
   Alcotest.(check bool) "the failure lands on the operation's slot" true
     (match
-       Fleet_store.cut_reply_for ~keeper:"alpha" ~operation_id:"op-broken"
+       Fleet_transcript_view.cut_reply_for ~keeper:"alpha" ~operation_id:"op-broken"
          broken.fleet
      with
     | Observed.Failed { retryable = true; _ } -> true
@@ -14532,8 +14532,8 @@ let test_cut_reply_journal_failures () =
     [ ("op-broken", "start") ]
     (journal_gets (View_fetches.fetches_for_current_view broken));
   Alcotest.(check (list (pair string string))) "neither draws anything" []
-    (Fleet_store.String_map.bindings
-       (Fleet_store.cut_replies_by_row ~keeper:"alpha" broken.fleet))
+    (Fleet_state.String_map.bindings
+       (Fleet_transcript_view.cut_replies_by_row ~keeper:"alpha" broken.fleet))
 
 (* The first page of a long journal landed and a later page fails. The partial
    read draws nothing, so the failure replaces it. A stale partial read would
@@ -14552,7 +14552,7 @@ let test_cut_reply_failure_after_the_first_page () =
   in
   let slot_failure (m : Model.t) =
     match
-      Fleet_store.cut_reply_for ~keeper:"alpha" ~operation_id:"op-long" m.fleet
+      Fleet_transcript_view.cut_reply_for ~keeper:"alpha" ~operation_id:"op-long" m.fleet
     with
     | Observed.Failed { retryable; _ } -> Some retryable
     | Observed.Value _ | Observed.Loading _ | Observed.Absent
@@ -14577,9 +14577,9 @@ let test_cut_reply_failure_after_the_first_page () =
       [ ("op-long", "start") ] (journal_gets (View_fetches.fetches_for_current_view refused));
     let landed, _ = journal_reply ~operation_id:"op-long" ~from:Wire_chat_journal.From_start
         (Ok (journal_page [ unowned "replacement reply" ])) refused in
-    let shown = Fleet_store.cut_replies_by_row ~keeper:"alpha" landed.fleet in
+    let shown = Fleet_transcript_view.cut_replies_by_row ~keeper:"alpha" landed.fleet in
     Alcotest.(check (option string)) "the new journal replaces the stale prefix"
-      (Some "replacement reply") (Fleet_store.String_map.find_opt "f-long" shown))
+      (Some "replacement reply") (Fleet_state.String_map.find_opt "f-long" shown))
     Keeper_chat_operation_read.all_of_cursor_refusal;
   let unrelated, _ = journal_reply ~operation_id:"op-long" ~from:page2
       (operation_error "invalid_input") after_first in
@@ -14649,15 +14649,15 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
     Wire_fleet.Chunk_text_delta { operation_id = Some req; delta = text; owner }
   in
   let f0 =
-    Fleet_store.empty
-    |> Fleet_store.start_chat_stream ~keeper ~request_id:req
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    Fleet_state.empty
+    |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_run_started { operation_id = Some req })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_thinking_delta
             { operation_id = Some req; delta = "attempt 1 thought";
               owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_tool_start
             {
               operation_id = Some req;
@@ -14667,7 +14667,7 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
               tool_name = "read_file";
               args_preview = Some "a.ml";
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_tool_end
             {
               operation_id = Some req;
@@ -14677,16 +14677,16 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
               ok = Some true;
               output_preview = Some "ok";
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 1 0) "Attempt 1 partial ")
   in
   let f1 =
-    Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
       (Wire_fleet.Chunk_runtime_attempt_started
          { operation_id = Some req; runtime_id = Some "rt-2"; attempt_index = Some 2 })
       f0
   in
-  let buf1 = Fleet_store.String_map.find keeper f1.chat_streams in
+  let buf1 = Fleet_state.String_map.find keeper f1.chat_streams in
   Alcotest.(check string) "attempt boundary discards unfinished text" "" buf1.text;
   Alcotest.(check string) "attempt boundary discards unfinished thinking" ""
     buf1.thinking;
@@ -14695,31 +14695,31 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   (* Late delta from retired attempt 1 is dropped; attempt 2 text is accepted. *)
   let f2 =
     f1
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 1 0) "STALE_LATE_TEXT")
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 2 0) "Attempt 2 ")
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:Wire_chat_journal.Server_text "scope ")
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 2 2) "final.")
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 2 1) "PRECEDING_SCOPE_DROPPED")
   in
-  let buf2 = Fleet_store.String_map.find keeper f2.chat_streams in
+  let buf2 = Fleet_state.String_map.find keeper f2.chat_streams in
   Alcotest.(check string)
     "stale retired and out-of-scope deltas dropped while attempt 2 accepted"
     "Attempt 2 scope final." buf2.text;
   (* Post-RUN_FINISHED late delta is ignored and does not resurrect buffer. *)
   let f3 =
     f2
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_turn_done
             { operation_id = Some req; turn_ref = None; reply = None })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 3 0) "LATE_AFTER_DONE")
   in
-  let buf3 = Fleet_store.String_map.find keeper f3.chat_streams in
+  let buf3 = Fleet_state.String_map.find keeper f3.chat_streams in
   Alcotest.(check string) "late delta after RUN_FINISHED ignored"
     "Attempt 2 scope final." buf3.text;
   Alcotest.(check bool) "buffer stays inactive after late delta" false buf3.active;
@@ -14905,9 +14905,9 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_shell ~observed_at:t0 shell_stub
-    |> Fleet_store.apply_keepers ~observed_at:t0 ks
-    |> Fleet_store.apply_roster_extras
+    |> Fleet_roster.apply_shell ~observed_at:t0 shell_stub
+    |> Fleet_roster.apply_keepers ~observed_at:t0 ks
+    |> Fleet_roster.apply_roster_extras
          {
            sandbox_profiles = [];
            candle_balances_milli = [];
@@ -14939,31 +14939,31 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   in
   check_turns "absent turn field survives unavailable roster fallback"
     Observed.absent
-    (Fleet_store.apply_shell ~observed_at:t0
+    (Fleet_roster.apply_shell ~observed_at:t0
        (shell_with_turns Observed.absent) m0.fleet);
   check_turns "known roster count stays useful when shell fails"
     (Observed.known ~observed_at:Clock.Mono.zero 4)
     { fleet with shell = failed };
   let reported_zero = Observed.known ~observed_at:t0 0 in
   check_turns "reported zero takes precedence over roster count" reported_zero
-    (Fleet_store.apply_shell ~observed_at:t0
+    (Fleet_roster.apply_shell ~observed_at:t0
        (shell_with_turns reported_zero) fleet);
   (* Stale keeper has only the 48-slots-ago expired boundary slot and a future
      slot: 0 turns in 24h window and 48 zero slots. *)
   Alcotest.(check (option int)) "stale keeper excludes 48-slots-ago and future slots"
     (Some 0)
-    (Fleet_store.keeper_turns_24h ~now_unix ~keeper:"stale-keeper" fleet);
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"stale-keeper" fleet);
   Alcotest.(check bool) "stale keeper sparkline is 48 zeros" true
-    (let sp = Fleet_store.sparkline_24h ~now_unix ~keeper:"stale-keeper" fleet in
+    (let sp = Fleet_roster.sparkline_24h ~now_unix ~keeper:"stale-keeper" fleet in
      List.length sp = 48 && List.for_all (fun v -> Float.equal v 0.0) sp);
   (* Active keeper counts 47-slots-ago boundary (1) + recent slot (2 ok + 1 failed = 3) = 4;
      excludes 48-slots-ago (20), future (9), and rested. *)
   Alcotest.(check (option int))
     "active keeper includes 47-slots-ago & recent, excludes 48-slots-ago & future"
     (Some 4)
-    (Fleet_store.keeper_turns_24h ~now_unix ~keeper:"active-keeper" fleet);
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"active-keeper" fleet);
   let active_spark =
-    Fleet_store.sparkline_24h ~now_unix ~keeper:"active-keeper" fleet
+    Fleet_roster.sparkline_24h ~now_unix ~keeper:"active-keeper" fleet
   in
   Alcotest.(check int) "active sparkline length is 48" 48
     (List.length active_spark);
@@ -14976,34 +14976,34 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
     (List.filteri (fun i _ -> i >= 45) active_spark);
   (* Keeper without pulse returns None / []. *)
   Alcotest.(check (option int)) "no-pulse keeper returns None" None
-    (Fleet_store.keeper_turns_24h ~now_unix ~keeper:"no-pulse-keeper" fleet);
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"no-pulse-keeper" fleet);
   Alcotest.(check int) "no-pulse keeper sparkline is empty" 0
     (List.length
-       (Fleet_store.sparkline_24h ~now_unix ~keeper:"no-pulse-keeper" fleet));
+       (Fleet_roster.sparkline_24h ~now_unix ~keeper:"no-pulse-keeper" fleet));
   (* Fleet total_turns_24h and company_groups sum only in-window turns. *)
   Alcotest.(check (option int)) "fleet total_turns_24h sums in-window turns only"
-    (Some 4) (Fleet_store.total_turns_24h ~now_unix fleet);
+    (Some 4) (Fleet_roster.total_turns_24h ~now_unix fleet);
   let org_a =
     List.find
       (fun (g : Wire_fleet.company_group) -> String.equal g.company "org-a")
-      (Fleet_store.company_groups ~now_unix fleet)
+      (Fleet_roster.company_groups ~now_unix fleet)
   in
   Alcotest.(check int) "company turns_24h excludes >24h slots" 4 org_a.turns_24h;
   Alcotest.(check int) "company sparkline has 48 aligned slots" 48
     (List.length org_a.sparkline_24h);
   (* Fleet_pulse_wall sorts active-keeper ahead of stale-keeper even though stale
      keeper has more expired turns in its pulse buffer. *)
-  let f_wall = Fleet_store.set_fleet_mode Nav.Fleet_pulse_wall fleet in
+  let f_wall = Fleet_roster.set_fleet_mode Nav.Fleet_pulse_wall fleet in
   let ordered_names =
     List.map
       (fun (k : Wire_fleet.keeper_summary) -> k.name)
-      (Fleet_store.filtered_keepers f_wall)
+      (Fleet_roster.filtered_keepers f_wall)
   in
   Alcotest.(check (list string))
     "Fleet_pulse_wall ranks in-window active keeper first"
     [ "active-keeper"; "no-pulse-keeper"; "stale-keeper" ]
     ordered_names;
-  (* Advancing wall clock via Msg.Tick past 24h refreshes BOTH Fleet_store.total_turns_24h
+  (* Advancing wall clock via Msg.Tick past 24h refreshes BOTH Fleet_roster.total_turns_24h
      AND the cached scorecard (m.fleet.shell.scorecard_24h.turns_24h). *)
   let m1 =
     { m0 with fleet = f_wall } |> Model.sync_effective_scorecard ~now:t0
@@ -15020,13 +15020,13 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   let m2, _ = Update.step ~now:t1 m1 (Msg.Tick { wall_unix = future_unix }) in
   Alcotest.(check (option int))
     "Tick advancing >24h drops fleet total_turns_24h to 0" (Some 0)
-    (Fleet_store.total_turns_24h ~now_unix:m2.freshness.last_wall_unix m2.fleet);
+    (Fleet_roster.total_turns_24h ~now_unix:m2.freshness.last_wall_unix m2.fleet);
   Alcotest.(check (option int))
     "Tick advancing >24h refreshes cached scorecard turns_24h to 0" (Some 0)
     (scorecard_turns m2)
 
 let test_media_viewer_follows_artifact_dive_target () =
-  let art_list : Wire_knowledge.artifact_entry =
+  let art_list : Wire_artifacts.artifact_entry =
     {
       id = "artifact-list-001";
       revision = 1;
@@ -15037,7 +15037,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       body = { sha256 = "sha-list-001"; bytes = 64; mime = "text/markdown" };
     }
   in
-  let art_dive : Wire_knowledge.artifact_entry =
+  let art_dive : Wire_artifacts.artifact_entry =
     {
       id = "artifact-dive-002";
       revision = 2;
@@ -15049,10 +15049,10 @@ let test_media_viewer_follows_artifact_dive_target () =
     }
   in
   let knowledge =
-    Knowledge_store.empty
+    Knowledge_state.empty
     |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-    |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art_list; art_dive ]
-    |> Knowledge_store.select_artifact_by_id ~id_or_sha:art_dive.id
+    |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art_list; art_dive ]
+    |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:art_dive.id
   in
   let m0 =
     let base = Model.initial ~auth_session:Rbac.admin_session () in
@@ -15071,7 +15071,7 @@ let test_media_viewer_follows_artifact_dive_target () =
   Alcotest.(check (option string))
     "focused_artifact resolves selected Knowledge_artifacts entry"
     (Some art_dive.id)
-    (Option.map (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+    (Option.map (fun (a : Wire_artifacts.artifact_entry) -> a.id)
        (Model.focused_artifact m0));
   let step_char ch m =
     Update.step ~now:t1 m
@@ -15116,7 +15116,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       workspace_sha256 = None;
     }
   in
-  let dive_detail : Wire_knowledge.published_artifact_detail =
+  let dive_detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art_dive;
       content = "<h1>Dive</h1>";
@@ -15128,7 +15128,7 @@ let test_media_viewer_follows_artifact_dive_target () =
     {
       m0 with
       knowledge =
-        Knowledge_store.apply_artifact_detail ~observed_at:t0 dive_detail
+        Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 dive_detail
           m0.knowledge;
       server_identity = { m0.server_identity with workspace = Some ws_id };
     }
@@ -15180,9 +15180,9 @@ let test_media_viewer_follows_artifact_dive_target () =
       m_with_ws with
       knowledge =
         m_with_ws.knowledge
-        |> Knowledge_store.apply_artifacts ~observed_at:t1 [ same_body_entry; art_dive ]
-        |> Knowledge_store.select_artifact_by_id ~id_or_sha:art_dive.id
-        |> Knowledge_store.apply_artifact_detail ~observed_at:t1 other_publication;
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t1 [ same_body_entry; art_dive ]
+        |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:art_dive.id
+        |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t1 other_publication;
     }
   in
   let _, cmds_wrong_detail =
@@ -15206,7 +15206,7 @@ let test_media_viewer_follows_artifact_dive_target () =
     {
       m_with_ws with
       knowledge =
-        Knowledge_store.apply_artifact_detail ~observed_at:t1 withheld_detail
+        Knowledge_documents_store.apply_artifact_detail ~observed_at:t1 withheld_detail
           m_with_ws.knowledge;
     }
   in
@@ -15220,7 +15220,7 @@ let test_media_viewer_follows_artifact_dive_target () =
          | _ -> false)
        (Cmd.flatten cmds_withheld));
   (* Historical revision detail takes precedence over latest list metadata for [H] and [e]. *)
-  let art_hist : Wire_knowledge.artifact_entry =
+  let art_hist : Wire_artifacts.artifact_entry =
     {
       art_dive with
       revision = 1;
@@ -15228,14 +15228,14 @@ let test_media_viewer_follows_artifact_dive_target () =
       body = { art_dive.body with sha256 = "rev1-sha256-historical" };
     }
   in
-  let hist_detail : Wire_knowledge.published_artifact_detail =
+  let hist_detail : Wire_artifacts.published_artifact_detail =
     { dive_detail with artifact = art_hist; content = "<h1>Rev1</h1>" }
   in
   let m_hist =
     {
       m_with_ws with
       knowledge =
-        Knowledge_store.apply_artifact_detail ~observed_at:t1 hist_detail
+        Knowledge_documents_store.apply_artifact_detail ~observed_at:t1 hist_detail
           m_with_ws.knowledge;
     }
   in
@@ -15432,8 +15432,8 @@ let test_single_slot_dive_error_target_guards () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "beta"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace;
+        |> Fleet_roster.select_keeper "beta"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
       keeper_context =
         Keeper_context_store.set_trace_section ~keeper:"beta"
           Keeper_context_store.Trace_runtime base.keeper_context;
@@ -15469,7 +15469,7 @@ let test_single_slot_dive_error_target_guards () =
 
 let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
-  let mk_approval ~id ~keeper ~tool_name : Wire_work.held_tool_approval =
+  let mk_approval ~id ~keeper ~tool_name : Wire_approvals.held_tool_approval =
     {
       approval_id = id;
       tool_call_id = "tc-" ^ id;
@@ -15641,7 +15641,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
       {
         m0 with
         fleet =
-          Fleet_store.apply_roster ~observed_at:t0
+          Fleet_roster.apply_roster ~observed_at:t0
             (roster_of [ sample_keeper "alpha" ])
             m0.fleet;
         nav =
@@ -15698,8 +15698,8 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
       keeper_context =
         Keeper_context_store.set_trace_section ~keeper:"alpha"
           Keeper_context_store.Trace_tool_calls m0.keeper_context;
@@ -15738,7 +15738,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
     {
       m_keepers_p1 with
       nav = { m_keepers_p1.nav with pane_index = 0 };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_trace m_keepers_p1.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace m_keepers_p1.fleet;
     }
   in
   Alcotest.(check bool)
@@ -15796,7 +15796,7 @@ let test_ux_batch2_modals_settings_overlays () =
     {
       m_base with
       fleet =
-        Fleet_store.apply_keepers ~observed_at:t0 [ k_alpha; k_beta ]
+        Fleet_roster.apply_keepers ~observed_at:t0 [ k_alpha; k_beta ]
           m_base.fleet;
     }
   in
@@ -16034,7 +16034,7 @@ let test_ux_batch2_modals_settings_overlays () =
     {
       m_fleet with
       fleet =
-        Fleet_store.apply_keepers ~observed_at:t0 [ k_alpha; k_beta; k_gamma ]
+        Fleet_roster.apply_keepers ~observed_at:t0 [ k_alpha; k_beta; k_gamma ]
           m_fleet.fleet;
     }
   in
@@ -16244,7 +16244,7 @@ let test_ux_batch2_modals_settings_overlays () =
         };
     }
   in
-  let sample_wiki_detail : Wire_knowledge.wiki_page_detail =
+  let sample_wiki_detail : Wire_wiki.wiki_page_detail =
     {
       page = "한글페이지";
       slug = "한글페이지";
@@ -16253,7 +16253,7 @@ let test_ux_batch2_modals_settings_overlays () =
         {
           title = "한글 위키";
           summary = "요약";
-          source = Wire_knowledge.Source_research;
+          source = Wire_wiki.Source_research;
           author = "alpha";
           created = "2026-11-24";
           updated = "2026-11-24";
@@ -16282,7 +16282,7 @@ let test_ux_batch2_modals_settings_overlays () =
     (Option.is_none m_wiki_modal.nav.return_overlay);
 
   (* Harness overrule opener initializes modal_edit_cursor and clears return_overlay *)
-  let hh_valid_sample : Wire_work.harness_health =
+  let hh_valid_sample : Wire_verification.harness_health =
     {
       generated_at = 1000.0;
       scope_note = "test";
@@ -16313,7 +16313,7 @@ let test_ux_batch2_modals_settings_overlays () =
             task_title = "Sample";
             agent_name = "alpha";
             gate = "harness";
-            decision = Wire_work.Harness_reject;
+            decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "claude";
             fallback_reason = None;
@@ -16397,7 +16397,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   (* UX-20: Keepers collapsed company header re-expands via Space and Enter *)
   let k_a = { (sample_keeper "alpha-1") with company = "org-a"; group = Some "org-a" } in
   let k_b = { (sample_keeper "beta-1") with company = "org-b"; group = Some "org-b" } in
-  let fleet0 = Fleet_store.apply_keepers ~observed_at:t0 [ k_a; k_b ] m0.fleet in
+  let fleet0 = Fleet_roster.apply_keepers ~observed_at:t0 [ k_a; k_b ] m0.fleet in
   let m_k =
     {
       m0 with
@@ -16420,7 +16420,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
 
   (* UX-21: Work_inbox Ask choices use uppercase A..D; lowercase b toggles sidebar;
      sidebar focus blocks Fast_approve_top (Y) / Fast_deny_top (N). *)
-  let sample_ask : Wire_work.ask_row =
+  let sample_ask : Wire_approvals.ask_row =
     {
       ask_id = "ask-1";
       keeper = "alpha-1";
@@ -16432,7 +16432,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
             question_id = "q-1";
             header = "Confirm";
             prompt = "Proceed?";
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = false;
             free_text_hint = None;
             choices =
@@ -16442,10 +16442,10 @@ let test_ux_batch3_work_keepers_chat_mouse () =
               ];
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     }
   in
-  let sample_apr : Wire_work.held_tool_approval =
+  let sample_apr : Wire_approvals.held_tool_approval =
     {
       approval_id = "apr-1";
       tool_call_id = "tc-1";
@@ -16516,9 +16516,9 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     (List.length cmds_n);
 
   (* UX-22: Work_candle_scorecard has 2 focusable panes and pane 1 scrolls ledger_scroll_offset *)
-  let sample_candle : Wire_work.candle_ledger =
+  let sample_candle : Wire_candle.candle_ledger =
     {
-      ledger_state = Wire_work.Ledger_present;
+      ledger_state = Wire_candle.Ledger_present;
       total_events = 40;
       balance_error = None;
       policy_configuration = "default";
@@ -16548,12 +16548,12 @@ let test_ux_batch3_work_keepers_chat_mouse () =
           };
         ];
       recent_events =
-        List.init 40 (fun i : Wire_work.candle_event ->
+        List.init 40 (fun i : Wire_candle.candle_event ->
             {
               seq = i + 1;
               at_unix = 1700000000.0 +. float_of_int i;
               kind =
-                Wire_work.Candle_granted
+                Wire_candle.Candle_granted
                   {
                     keeper = "alpha-1";
                     amount_milli = 1000;
@@ -16583,14 +16583,14 @@ let test_ux_batch3_work_keepers_chat_mouse () =
 
   (* UX-23: Work_tasks & Work_schedules have 2 focusable panes and pane 1 scrolls detail_scroll_offset *)
   let long_desc = String.concat "\n" (List.init 60 (fun i -> Printf.sprintf "Task line %d" i)) in
-  let sample_task : Wire_work.task =
+  let sample_task : Wire_tasks.task =
     {
       id = "t-1";
       title = "Long Task";
       description = Some long_desc;
       priority = 2;
-      status = Wire_work.Todo;
-      goal_link = Wire_work.Unlinked;
+      status = Wire_tasks.Todo;
+      goal_link = Wire_tasks.Unlinked;
       created_at = Some "2026-11-24T00:00:00Z";
       updated_at = Some "2026-11-24T00:00:00Z";
       unanswered_rejection = None;
@@ -16613,11 +16613,11 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   let m_tasks_sc, _ = step m_tasks_p1 (key Keymap.Input.Down) in
   Alcotest.(check bool) "UX-23 Work_tasks pane 1 scrolls detail_scroll_offset" true
     (m_tasks_sc.work.detail_scroll_offset > 0);
-  let sample_sched : Wire_work.schedule_row =
+  let sample_sched : Wire_schedules.schedule_row =
     {
       schedule_instance_id = "si-1";
       schedule_id = "sc-1";
-      status = Wire_work.Sched_scheduled;
+      status = Wire_schedules.Sched_scheduled;
       source = "keeper";
       due_at_unix = 1700003600.0;
       next_due_at_unix = Some 1700007200.0;
@@ -16629,7 +16629,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       payload_keeper_name = Some "alpha-1";
       payload_summary = Some long_desc;
       last_wake_unix = None;
-      last_disposition = Wire_work.Wake_never;
+      last_disposition = Wire_schedules.Wake_never;
       observation = None;
     }
   in
@@ -16651,7 +16651,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     (m_scheds_sc.work.detail_scroll_offset > 0);
 
   (* UX-24: Work_pipeline pane 1 [a]/[x] guarded when Verifications list is hidden *)
-  let sample_verif : Wire_work.verification_request =
+  let sample_verif : Wire_verification.verification_request =
     {
       request_id = "v-1";
       task_id = "t-1";
@@ -16660,7 +16660,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       created_at_unix = Some 1700000000.0;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = Wire_work.Submitted [];
+      submitted_evidence = Wire_verification.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
@@ -16717,7 +16717,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   let m_k_empty =
     {
       m_k with
-      fleet = Fleet_store.set_filter "no-such-keeper-xyz" m_k.fleet;
+      fleet = Fleet_roster.set_filter "no-such-keeper-xyz" m_k.fleet;
     }
   in
   Alcotest.(check int) "UX-26 Keepers empty filtered roster has 1 focusable pane" 1
@@ -16766,8 +16766,8 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       m_k with
       fleet =
         m_k.fleet
-        |> Fleet_store.select_keeper "alpha-1"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_config;
+        |> Fleet_roster.select_keeper "alpha-1"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_config;
       nav =
         {
           m_k.nav with
@@ -16798,11 +16798,11 @@ let test_ux_batch3_work_keepers_chat_mouse () =
      Model.pane_rects hit-tests 3-pane layout on Left_press. *)
   let f_chat =
     fleet0
-    |> Fleet_store.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-1"
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-1"
   in
   let f_chat = { f_chat with chat_scroll_offset = 5 } in
   let f_chat2 =
-    Fleet_store.apply_chat_stream_chunk ~keeper:"alpha-1"
+    Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha-1"
       ~request_id:"req-1"
       (Wire_fleet.Chunk_text_delta
          {
@@ -16874,15 +16874,15 @@ let test_ux_batch4_knowledge_runtime_infra () =
       knowledge =
         m0.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.pin_memory_diff_revs ~keeper:None ~from_rev:1
+        |> Knowledge_memory_store.pin_memory_diff_revs ~keeper:None ~from_rev:1
              ~to_rev:5;
     }
   in
   let m_mpin_w, _ = step m_mpin (char_key "w") in
   Alcotest.(check bool) "UX-28 [w] unpins Window_revs back to Window_24h"
     true
-    (Knowledge_store.equal_memory_diff_window
-       m_mpin_w.knowledge.memory_diff_window Knowledge_store.Window_24h);
+    (Knowledge_state.equal_memory_diff_window
+       m_mpin_w.knowledge.memory_diff_window Knowledge_state.Window_24h);
   let m_kmem_health =
     {
       m0 with
@@ -16890,7 +16890,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       knowledge =
         m0.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.cycle_memory_subview;
+        |> Knowledge_memory_store.cycle_memory_subview;
     }
   in
   let m_kmem_e, _ = step m_kmem_health (char_key "e") in
@@ -16898,9 +16898,9 @@ let test_ux_batch4_knowledge_runtime_infra () =
   let m_kmem_ret, _ = step m_kmem_health (mk_key Keymap.Input.Enter) in
   Alcotest.(check bool) "UX-28 [e]/[f] on Health subview do not mutate memory_view_mode"
     true
-    (Knowledge_store.equal_memory_view_mode m_kmem_e.knowledge.memory_view_mode
+    (Knowledge_state.equal_memory_view_mode m_kmem_e.knowledge.memory_view_mode
        m_kmem_health.knowledge.memory_view_mode
-     && Knowledge_store.equal_memory_view_mode m_kmem_f.knowledge.memory_view_mode
+     && Knowledge_state.equal_memory_view_mode m_kmem_f.knowledge.memory_view_mode
           m_kmem_health.knowledge.memory_view_mode);
   Alcotest.(check bool) "UX-28 [Enter] on Health subview opens no inspector" true
     (Option.is_none m_kmem_ret.nav.inspector);
@@ -16921,14 +16921,14 @@ let test_ux_batch4_knowledge_runtime_infra () =
       knowledge =
         m0.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.pin_memory_diff_revs ~keeper:(Some "alpha")
+        |> Knowledge_memory_store.pin_memory_diff_revs ~keeper:(Some "alpha")
              ~from_rev:2 ~to_rev:7;
       incidents = inc_pin;
     }
   in
-  let pinned_2_7 (k : Knowledge_store.t) =
-    Knowledge_store.equal_memory_diff_window k.memory_diff_window
-      (Knowledge_store.Window_revs { from_rev = 2; to_rev = 7 })
+  let pinned_2_7 (k : Knowledge_state.t) =
+    Knowledge_state.equal_memory_diff_window k.memory_diff_window
+      (Knowledge_state.Window_revs { from_rev = 2; to_rev = 7 })
     && Option.equal String.equal k.memory_diff_keeper (Some "alpha")
   in
   let m_pin_jump, _ = step m_pin_inc (char_key "o") in
@@ -16936,7 +16936,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     "Sandbox jump from a pinned Memory diff opens Infra and leaves the range"
     true
     (Nav.equal_workspace m_pin_jump.nav.workspace Nav.Infra
-    && not (Knowledge_store.is_memory_diff_pinned m_pin_jump.knowledge));
+    && not (Knowledge_memory_store.is_memory_diff_pinned m_pin_jump.knowledge));
   let m_pin_back, _ = step m_pin_jump (mk_key Keymap.Input.Escape) in
   Alcotest.(check bool)
     "Esc after the sandbox jump restores the pinned revision range" true
@@ -16944,9 +16944,9 @@ let test_ux_batch4_knowledge_runtime_infra () =
     && Nav.equal_knowledge_tab m_pin_back.knowledge.active_tab
          Nav.Knowledge_memory
     && pinned_2_7 m_pin_back.knowledge
-    && Option.equal Knowledge_store.equal_memory_diff_window
+    && Option.equal Knowledge_state.equal_memory_diff_window
          m_pin_back.knowledge.prev_window_before_pin
-         (Some Knowledge_store.Window_24h));
+         (Some Knowledge_state.Window_24h));
   (* The palette sandbox entry uses the same jump; drive it directly. *)
   let m_pin_pal =
     { m_pin_inc with nav = { m_pin_inc.nav with overlay = None } }
@@ -16978,7 +16978,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
          | Cmd.Http_get { req = Cmd.Get_wiki_log _; _ } -> true
          | _ -> false)
        (Cmd.flatten wiki_cmds));
-  let multi_wiki : Wire_knowledge.wiki_page_detail =
+  let multi_wiki : Wire_wiki.wiki_page_detail =
     {
       page = "arch";
       slug = "arch";
@@ -16988,7 +16988,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
         {
           title = "Architecture";
           summary = "Overview";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -17002,7 +17002,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       lint_findings = [];
     }
   in
-  let empty_lint : Wire_knowledge.wiki_index_lint =
+  let empty_lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -17031,7 +17031,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       m_wiki with
       knowledge =
         m_wiki.knowledge
-        |> Knowledge_store.apply_wiki_index ~observed_at:t0
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0
              {
                pages_total = 1;
                pages =
@@ -17041,7 +17041,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
                      file = "arch.md";
                      title = "Architecture";
                      summary = "Overview";
-                     source = Wire_knowledge.Source_observation;
+                     source = Wire_wiki.Source_observation;
                      author = "alpha";
                      created = "2026-11-20";
                      updated = "2026-11-22";
@@ -17056,7 +17056,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
                  ];
                lint = empty_lint;
              }
-        |> Knowledge_store.set_wiki_page ~slug:"arch"
+        |> Knowledge_documents_store.set_wiki_page ~slug:"arch"
              (Observed.known ~observed_at:t0 multi_wiki);
     }
   in
@@ -17089,7 +17089,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     }
   in
   let k_reset =
-    Knowledge_store.set_memory_diff_window Knowledge_store.Window_7d k_dirty
+    Knowledge_memory_store.set_memory_diff_window Knowledge_state.Window_7d k_dirty
   in
   Alcotest.(check (pair int int)) "UX-30 set_memory_diff_window resets index & scroll"
     (0, 0) (k_reset.selected_diff_index, k_reset.diff_scroll_offset);
@@ -17177,7 +17177,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     m0.infra
     |> Infra_store.set_tab Nav.Infra_activity_logs
     |> Infra_store.apply_log_snapshot [ mk_log 3; mk_log 2; mk_log 1 ]
-    |> Infra_store.move_selection ~fleet:Fleet_store.empty ~pane_index:0 ~delta:1
+    |> Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:1
   in
   Alcotest.(check int) "UX-32 logs starts at index 1 (seq 2)" 1
     inf_logs.selected_index;
@@ -17310,7 +17310,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     2 rt_tabs_refreshed.browser_tab_selected_index;
 
   (* UX-34: Single-member succession chain is not expandable via Space; [g] jumps Home on Memory *)
-  let solo_chain_post : Wire_knowledge.board_post =
+  let solo_chain_post : Wire_board.board_post =
     {
       id = "p-solo";
       author = "alpha";
@@ -17335,7 +17335,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
   let k_solo =
     m0.knowledge
     |> Knowledge_store.set_tab Nav.Knowledge_board
-    |> Knowledge_store.apply_board ~observed_at:t0
+    |> Knowledge_board_store.apply_board ~observed_at:t0
          {
            posts = [ solo_chain_post ];
            count = 1;
@@ -17345,7 +17345,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
   in
   Alcotest.(check (option string))
     "UX-34 single-member chain returns None for selected_post_expandable_chain_root"
-    None (Knowledge_store.selected_post_expandable_chain_root k_solo);
+    None (Knowledge_board_store.selected_post_expandable_chain_root k_solo);
   let m_kmem_scroll =
     {
       m0 with
@@ -17368,12 +17368,12 @@ let test_ux_batch4_knowledge_runtime_infra () =
   let k_b = { (sample_keeper "beta-1") with company = "org-live"; group = Some "org-live" } in
   let fl_col =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ k_a; k_b ]
-    |> Fleet_store.toggle_company_collapsed "org-gone"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ k_a; k_b ]
+    |> Fleet_roster.toggle_company_collapsed "org-gone"
   in
   Alcotest.(check (option string)) "Collapsed org-gone anchored before live roster refresh"
     (Some "org-gone") fl_col.selected_collapsed_company;
-  let fl_refreshed = Fleet_store.apply_keepers ~observed_at:t0 [ k_b ] fl_col in
+  let fl_refreshed = Fleet_roster.apply_keepers ~observed_at:t0 [ k_b ] fl_col in
   Alcotest.(check (option string)) "Live roster refresh clears ghost selected_collapsed_company"
     None fl_refreshed.selected_collapsed_company
 
@@ -17432,7 +17432,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
         mods = { ctrl; alt = false; shift = false };
       }
   in
-  let sample_tool_approval : Wire_work.held_tool_approval =
+  let sample_tool_approval : Wire_approvals.held_tool_approval =
     {
       approval_id = "ta-lock-1";
       tool_call_id = "tc-1";
@@ -17445,7 +17445,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
       timeout_sec = Some 60.0;
     }
   in
-  let sample_ask : Wire_work.ask_row =
+  let sample_ask : Wire_approvals.ask_row =
     {
       ask_id = "ask-lock-1";
       keeper = "alpha";
@@ -17457,14 +17457,14 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
             question_id = "q1";
             header = "Confirm";
             prompt = "Proceed?";
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = true;
             free_text_hint = None;
             choices =
               [ { choice_id = "yes"; label = "Yes"; description = None } ];
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     }
   in
   let base_attention =
@@ -17493,26 +17493,26 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
     |> Keeper_context_store.start_github_login ~keeper:"alpha"
   in
   let locked_knowledge =
-    let diag : Knowledge_store.memory_diagram_state =
+    let diag : Knowledge_state.memory_diagram_state =
       {
         request_id = 1;
         keeper = "alpha";
         event_identity = "ev-1";
-        source = Knowledge_store.Diagram_source_event "ev-1";
+        source = Knowledge_state.Diagram_source_event "ev-1";
         revision = 1;
-        kind = Knowledge_store.Diagram_pele_card;
-        mode = Knowledge_store.Diagram_mode_auto;
+        kind = Knowledge_state.Diagram_pele_card;
+        mode = Knowledge_state.Diagram_mode_auto;
         render =
-          Knowledge_store.Diagram_rendering
+          Knowledge_state.Diagram_rendering
             { phase = Preparing_diagram; started_at = Clock.Mono.zero };
         scroll = 0;
         copy_source = "";
       }
     in
-    Knowledge_store.empty
-    |> Knowledge_store.open_memory_diagram diag
-    |> Knowledge_store.request_wiki_edit ~slug:"guide"
-    |> Knowledge_store.set_pending_artifact_revision (Some ("art-1", Some 2))
+    Knowledge_state.empty
+    |> Knowledge_memory_store.open_memory_diagram diag
+    |> Knowledge_documents_store.request_wiki_edit ~slug:"guide"
+    |> Knowledge_documents_store.set_pending_artifact_revision (Some ("art-1", Some 2))
   in
   let m_locked =
     let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
@@ -18058,7 +18058,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
     (List.length (Cmd.flatten cmds_cut2));
   Alcotest.(check bool) "repeated cursor marks slot Failed non-retryable" true
     (match
-       Fleet_store.cut_reply_for ~keeper:"alpha" ~operation_id:"op-loop"
+       Fleet_transcript_view.cut_reply_for ~keeper:"alpha" ~operation_id:"op-loop"
          m_cut2.fleet
      with
      | Observed.Failed { retryable = false; _ } -> true
@@ -18120,7 +18120,7 @@ let test_ux_sweep_12_fixes () =
   in
 
   (* === 1. Pulse Human Attention selection truthfulness (Y/N/J/Enter) === *)
-  let ta0 : Wire_work.held_tool_approval =
+  let ta0 : Wire_approvals.held_tool_approval =
     {
       approval_id = "ta-0";
       tool_call_id = "tc-0";
@@ -18133,7 +18133,7 @@ let test_ux_sweep_12_fixes () =
       timeout_sec = Some 60.0;
     }
   in
-  let ask1 : Wire_work.ask_row =
+  let ask1 : Wire_approvals.ask_row =
     {
       ask_id = "ask-1";
       keeper = "beta";
@@ -18150,26 +18150,26 @@ let test_ux_sweep_12_fixes () =
                 { choice_id = "c1"; label = "Option A"; description = None };
                 { choice_id = "c2"; label = "Option B"; description = None };
               ];
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = true;
             free_text_hint = None;
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     }
   in
-  let goal2 : Wire_work.goal =
+  let goal2 : Wire_goals.goal =
     {
       id = "goal-2";
       title = "Ship feature";
       measure = "Tests pass";
       procedure = "Run dune";
       priority = 1;
-      phase = Wire_work.Awaiting_confirmation;
+      phase = Wire_goals.Awaiting_confirmation;
       due_date = None;
       created_at = Some "2026-01-01T00:00:00Z";
       updated_at = Some "2026-01-02T00:00:00Z";
-      criterion_verdict = Wire_work.Criterion_valid;
+      criterion_verdict = Wire_goals.Criterion_valid;
       criterion_revision = Some "rev-1";
       last_review_note = None;
       last_review_at = None;
@@ -18296,12 +18296,12 @@ let test_ux_sweep_12_fixes () =
     }
   in
   let fleet_chat =
-    Fleet_store.empty
-    |> Fleet_store.apply_roster ~observed_at:t0
+    Fleet_state.empty
+    |> Fleet_roster.apply_roster ~observed_at:t0
          { keepers = [ keeper_alpha ]; unreadable = []; declared = [] }
-    |> Fleet_store.select_keeper "alpha"
-    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha"
+    |> Fleet_roster.select_keeper "alpha"
+    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha"
          { messages = chat_msgs; next_cursor = None; has_more = false }
   in
   let drafts_focused =
@@ -18437,21 +18437,21 @@ let test_ux_sweep_12_fixes () =
   let mk_goal id phase priority updated_at =
     { goal2 with id; title = "Goal " ^ id; phase; priority; updated_at = Some updated_at }
   in
-  let g_exec = mk_goal "g-exec" Wire_work.Executing 2 "2026-01-01T00:00:00Z" in
-  let g_ver = mk_goal "g-ver" Wire_work.Verifying 1 "2026-01-03T00:00:00Z" in
+  let g_exec = mk_goal "g-exec" Wire_goals.Executing 2 "2026-01-01T00:00:00Z" in
+  let g_ver = mk_goal "g-ver" Wire_goals.Verifying 1 "2026-01-03T00:00:00Z" in
   let g_paused =
-    mk_goal "g-paused" (Wire_work.Paused Wire_work.Resume_executing) 3
+    mk_goal "g-paused" (Wire_goals.Paused Wire_goals.Resume_executing) 3
       "2026-01-02T00:00:00Z"
   in
-  let g_done = mk_goal "g-done" Wire_work.Completed 4 "2026-01-04T00:00:00Z" in
+  let g_done = mk_goal "g-done" Wire_goals.Completed 4 "2026-01-04T00:00:00Z" in
   let mk_task id gid status desc =
     {
-      Wire_work.id;
+      Wire_tasks.id;
       title = "Task " ^ id;
       description = Some desc;
       status;
       priority = 1;
-      goal_link = Wire_work.Linked gid;
+      goal_link = Wire_tasks.Linked gid;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -18463,7 +18463,7 @@ let test_ux_sweep_12_fixes () =
   in
   let tk1 =
     mk_task "tk-1" "g-exec"
-      (Wire_work.AwaitingVerification
+      (Wire_tasks.AwaitingVerification
          {
            assignee = "alpha";
            started_at = "2026-01-01T00:00:00Z";
@@ -18474,7 +18474,7 @@ let test_ux_sweep_12_fixes () =
   in
   let tk2 =
     mk_task "tk-2" "g-exec"
-      (Wire_work.Done
+      (Wire_tasks.Done
          {
            assignee = "alpha";
            completed_at = "2026-01-01T02:00:00Z";
@@ -18484,14 +18484,14 @@ let test_ux_sweep_12_fixes () =
   in
   let mk_verif req_id task_id obs =
     {
-      Wire_work.request_id = req_id;
+      Wire_verification.request_id = req_id;
       task_id;
       task_title = "Task " ^ task_id;
       submitted_by = "alpha";
       created_at_unix = Some 1000.0;
       completion_contract = [ "check-1" ];
       required_artifacts = [ "art-1" ];
-      submitted_evidence = Wire_work.Submitted [ "ev-1" ];
+      submitted_evidence = Wire_verification.Submitted [ "ev-1" ];
       evidence_projection_error = None;
       review_observation = obs;
     }
@@ -18501,7 +18501,7 @@ let test_ux_sweep_12_fixes () =
     mk_verif "ver-2" "tk-2"
       (Some
          {
-           Wire_work.state = Wire_work.Review_approved;
+           Wire_verification.state = Wire_verification.Review_approved;
            actor = "verifier";
            detail = "looks good";
          })
@@ -18594,7 +18594,7 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check bool) "Item 8: Zoomed Goal [h] without harness verdict warns, no empty modal"
     true
     (Option.is_none m_gd_nohh_h.nav.overlay && Option.is_some m_gd_nohh_h.toast);
-  let hh_linked : Wire_work.harness_health =
+  let hh_linked : Wire_verification.harness_health =
     {
       generated_at = 1795254000.0;
       scope_note = "last 7d";
@@ -18625,7 +18625,7 @@ let test_ux_sweep_12_fixes () =
             task_title = "Task tk-1";
             agent_name = "alpha";
             gate = "completion";
-            decision = Wire_work.Harness_approve;
+            decision = Wire_verification.Harness_approve;
             reason = "";
             evaluator_runtime = "glm";
             fallback_reason = None;
@@ -18712,7 +18712,7 @@ let test_ux_sweep_12_fixes () =
                  Cmd.Post_goal_transition
                    {
                      goal_id = "g-paused";
-                     action = Wire_work.Drop;
+                     action = Wire_goals.Drop;
                      note = Some "obsolete";
                      _;
                    };
@@ -18818,7 +18818,7 @@ let test_ux_sweep_12_fixes () =
   (* 9e. Finding #6: Review_failed + AwaitingVerification allows human recovery *)
   let tk_fail =
     mk_task "tk-fail" "g-exec"
-      (Wire_work.AwaitingVerification
+      (Wire_tasks.AwaitingVerification
          {
            assignee = "alpha";
            started_at = "2026-01-01T00:00:00Z";
@@ -18831,7 +18831,7 @@ let test_ux_sweep_12_fixes () =
     mk_verif "ver-fail" "tk-fail"
       (Some
          {
-           Wire_work.state = Wire_work.Review_failed;
+           Wire_verification.state = Wire_verification.Review_failed;
            actor = "verifier";
            detail = "harness crashed";
          })
@@ -18864,7 +18864,7 @@ let test_ux_sweep_12_fixes () =
        cmds_vfail_a);
   let recovered_work =
     Work_store.apply_verifications ~observed_at:t0
-      ~coverage:{ Wire_work.backlog_issue = Some (Wire_work.Backlog_recovered "last durable backlog");
+      ~coverage:{ Wire_verification.backlog_issue = Some (Wire_verification.Backlog_recovered "last durable backlog");
                   awaiting_unresolved_total = Some 3; unreadable_total = Some 1;
                   truncated = false }
       [ v_fail ] m_vfail.work
@@ -18901,21 +18901,21 @@ let test_ux_sweep_12_fixes () =
   let hash_tk2 =
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   in
-  let mk_hv tid h : Wire_work.harness_verdict_row =
+  let mk_hv tid h : Wire_verification.harness_verdict_row =
     {
       timestamp = 1000.0;
       task_id = tid;
       task_title = "Title " ^ tid;
       agent_name = "alpha";
       gate = "harness";
-      decision = Wire_work.Harness_reject;
+      decision = Wire_verification.Harness_reject;
       reason = "";
       evaluator_runtime = "claude";
       fallback_reason = None;
       notes_hash = h;
     }
   in
-  let hh_two : Wire_work.harness_health =
+  let hh_two : Wire_verification.harness_health =
     {
       generated_at = 1000.0;
       scope_note = "test";
@@ -19027,13 +19027,13 @@ let test_ux_sweep_12_fixes () =
   (* === 11. Knowledge > Board pane 1 unified comment PgDn scroll & thread fetch === *)
   let mk_post id title body =
     {
-      Wire_knowledge.id;
+      Wire_board.id;
       title;
       body;
       author = "alpha";
       hearth = Some "general";
       visibility = None;
-      post_kind = Some Wire_knowledge.Human_post;
+      post_kind = Some Wire_board.Human_post;
       score = 5;
       comment_count = 20;
       author_karma = Observed.unreported;
@@ -19052,7 +19052,7 @@ let test_ux_sweep_12_fixes () =
   let many_comments =
     List.init 20 (fun i ->
         {
-          Wire_knowledge.id = Printf.sprintf "c-%d" i;
+          Wire_board.id = Printf.sprintf "c-%d" i;
           post_id = "post-1";
           parent_id = None;
           author = "beta";
@@ -19064,7 +19064,7 @@ let test_ux_sweep_12_fixes () =
   in
   let m_board =
     let k0 =
-      Knowledge_store.empty |> Knowledge_store.set_tab Nav.Knowledge_board
+      Knowledge_state.empty |> Knowledge_store.set_tab Nav.Knowledge_board
     in
     let knowledge =
       {
@@ -19072,7 +19072,7 @@ let test_ux_sweep_12_fixes () =
         board =
           Observed.known ~observed_at:t0
             {
-              Wire_knowledge.posts = [ post1; post2 ];
+              Wire_board.posts = [ post1; post2 ];
               count = 2;
               sort_by = "recent";
               signal_only = true;
@@ -19148,7 +19148,7 @@ let test_ux_sweep_12_fixes () =
     {
       base_with_ws with
       nav = { base_with_ws.nav with workspace = Nav.Knowledge; pane_index = 0 };
-      knowledge = Knowledge_store.empty |> Knowledge_store.set_tab Nav.Knowledge_board;
+      knowledge = Knowledge_state.empty |> Knowledge_store.set_tab Nav.Knowledge_board;
     }
   in
   let m_board_loaded, cmds_cold =
@@ -19160,7 +19160,7 @@ let test_ux_sweep_12_fixes () =
              Msg.Reply_board_feed
                (Ok
                   {
-                    Wire_knowledge.posts = [ post1; post2 ];
+                    Wire_board.posts = [ post1; post2 ];
                     count = 2;
                     sort_by = "recent";
                     signal_only = true;
@@ -19229,13 +19229,13 @@ let test_ux_sweep_12_fixes () =
   (* Finding #9: Zoomed Task pane 1 PgDn + description=None single-pane Verification *)
   let many_reqs = List.init 30 (fun i -> Printf.sprintf "required-artifact-%02d" i) in
   let v1_big = { v1 with required_artifacts = many_reqs } in
-  let tk_nodesc : Wire_work.task =
+  let tk_nodesc : Wire_tasks.task =
     {
       tk1 with
       id = "tk-nodesc";
       description = None;
       status =
-        Wire_work.AwaitingVerification
+        Wire_tasks.AwaitingVerification
           {
             assignee = "alpha";
             started_at = "2026-01-01T00:00:00Z";
@@ -19323,7 +19323,7 @@ let test_ux_sweep_12_fixes () =
      && m_td_80_ent.nav.zoomed);
 
   (* Round-2 #496 P2: Filtered Work > Inbox Gate_reject submit advances within filtered list *)
-  let g_beta1 : Wire_work.gate_pending =
+  let g_beta1 : Wire_gate.gate_pending =
     {
       id = "gate-b1";
       keeper = "beta";
@@ -19333,7 +19333,7 @@ let test_ux_sweep_12_fixes () =
       phase = "pending";
     }
   in
-  let g_beta2 : Wire_work.gate_pending =
+  let g_beta2 : Wire_gate.gate_pending =
     { g_beta1 with id = "gate-b2"; input_preview = Some "beta cmd 2" }
   in
   let m_inbox_filt =
@@ -19379,14 +19379,14 @@ let test_ux_sweep_12_fixes () =
   in
   let short_post_b = mk_post "post-b" "Post B" "Post B short body" in
   let m_thread_a =
-    let k0 = Knowledge_store.empty |> Knowledge_store.set_tab Nav.Knowledge_board in
+    let k0 = Knowledge_state.empty |> Knowledge_store.set_tab Nav.Knowledge_board in
     let knowledge =
       {
         k0 with
         board =
           Observed.known ~observed_at:t0
             {
-              Wire_knowledge.posts = [ long_post_a; short_post_b ];
+              Wire_board.posts = [ long_post_a; short_post_b ];
               count = 2;
               sort_by = "recent";
               signal_only = true;
@@ -19407,7 +19407,7 @@ let test_ux_sweep_12_fixes () =
   in
   let comments =
     List.map
-      (fun (comment : Wire_knowledge.board_comment) ->
+      (fun (comment : Wire_board.board_comment) ->
         { comment with post_id = "post-a"; body = expanded_comment })
       many_comments
   in
@@ -19415,7 +19415,7 @@ let test_ux_sweep_12_fixes () =
     {
       m_thread_a with
       knowledge =
-        Knowledge_store.apply_thread ~observed_at:t0 (long_post_a, comments)
+        Knowledge_board_store.apply_thread ~observed_at:t0 (long_post_a, comments)
           m_thread_a.knowledge;
     }
   in
@@ -19457,7 +19457,7 @@ let test_ux_sweep_12_fixes () =
       (Error (Msg.Http_error { status = 503; body = "temporary"; api_error = None }))
   in
   let failed, _ = step failed (mk_key Keymap.Input.Page_down) in
-  let added : Wire_knowledge.board_comment =
+  let added : Wire_board.board_comment =
     { (List.hd comments) with id = "c-earlier"; created_at_unix = 1050.0 }
   in
   let recovered = apply_thread_reply failed (Ok (long_post_a, added :: comments)) in
@@ -19502,8 +19502,8 @@ let test_ux_sweep_12_fixes () =
     "CR P2 #1: selected_thread_comment ~post_id:B returns None when active_thread holds A"
     true
     (Option.is_none
-       (Knowledge_store.selected_thread_comment ~post_id:"post-b"
-          { m_jump_b_stale.knowledge with thread_view = Knowledge_store.Thread_comments }));
+       (Knowledge_board_store.selected_thread_comment ~post_id:"post-b"
+          { m_jump_b_stale.knowledge with thread_view = Knowledge_state.Thread_comments }));
   let m_jump_b_pgdn, _ = step m_jump_b_stale (mk_key Keymap.Input.Page_down) in
   Alcotest.(check int)
     "CR P2 #1: zoomed Board post-b PgDn does not scroll stale Post A's body/comments"
@@ -19536,17 +19536,17 @@ let test_ux_sweep_12_fixes () =
      | _ -> false);
   (* mark_thread_loading preserves matching loaded Value and settled non-retryable 404 unless force=true *)
   let k_keep_loaded =
-    Knowledge_store.mark_thread_loading ~post_id:"post-a"
+    Knowledge_board_store.mark_thread_loading ~post_id:"post-a"
       ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0)
       m_thread_a.knowledge
   in
   let k_keep_404 =
-    Knowledge_store.mark_thread_loading ~post_id:"post-1"
+    Knowledge_board_store.mark_thread_loading ~post_id:"post-1"
       ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0)
       m_board_404.knowledge
   in
   let k_force_404 =
-    Knowledge_store.mark_thread_loading ~force:true ~post_id:"post-1"
+    Knowledge_board_store.mark_thread_loading ~force:true ~post_id:"post-1"
       ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0)
       m_board_404.knowledge
   in
@@ -19653,7 +19653,7 @@ let test_ux_sweep_12_fixes () =
     (Some "gate:gate-b2")
     (Option.map (fun (e : Attention.entry) -> e.id)
        (Model.fast_approval_strip_item m_f_restored));
-  let gate_snapshot pending : Wire_work.gate_snapshot =
+  let gate_snapshot pending : Wire_gate.gate_snapshot =
     { generated_at = None; pending; pending_error = None; retry_meta = [];
       rules = []; rules_error = None; recent_resolved = [];
       recent_resolved_error = None; recent_resolved_partial = false; hitl = None }
@@ -19699,11 +19699,11 @@ let test_ux_sweep_12_fixes () =
        (Attention.current_filtered_item ~query:"" m_gr_pulse.attention))
 
 let test_live_chat_activity_uses_open_content_and_tool_receipts () =
-  let open Chat_transcript in
+  let open Chat_live_phase in
   let keeper = "alpha-leader" and request_id = "activity-request" in
   let model = Model.initial ~auth_session:Rbac.admin_session ~cols:56 ~rows:20 () in
   let model =
-    { model with fleet = Fleet_store.start_chat_stream ~keeper ~request_id model.fleet }
+    { model with fleet = Fleet_chat_stream.start_chat_stream ~keeper ~request_id model.fleet }
   in
   let apply ?(request_id = request_id) m chunk =
     fst (Update.step ~now:t1 m
@@ -19810,7 +19810,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   check_phase "a same-scope prelude leaves the tool result pending"
     (Phase_tool_waiting "Read") (start args_ended 2);
   let next_response = start args_ended 3 in
-  let buffer (m : Model.t) = Fleet_store.String_map.find keeper m.fleet.chat_streams in
+  let buffer (m : Model.t) = Fleet_state.String_map.find keeper m.fleet.chat_streams in
   check_phase "a new prelude clears still-open reasoning from a lost stop"
     Phase_awaiting_turn (start thinking 2);
   let fresh_run = apply model (Wire_fleet.Chunk_run_started { operation_id = None }) in
@@ -19997,10 +19997,10 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         };
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper keeper
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper hist_page
-        |> Fleet_store.apply_turns ~observed_at:t0
+        |> Fleet_roster.select_keeper keeper
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper hist_page
+        |> Fleet_turns.apply_turns ~observed_at:t0
              [ turn_row_of active_turn_no_tail ];
       drafts =
         base.drafts |> Drafts.set_active_keeper keeper |> Drafts.set_focus true;
@@ -20008,15 +20008,15 @@ let test_active_turn_preview_visibility_and_queued_followup () =
   in
   (* 1. Autonomous running turn without queued messages projects Phase_turn_running
      and Section_active_turn, without hijacking Esc away from Keepers Focus Mode back. *)
-  let phase0 = Chat_transcript.live_chat_phase ~model:m0 ~keeper in
+  let phase0 = Chat_live_phase.live_chat_phase ~model:m0 ~keeper in
   Alcotest.(check bool) "running autonomous turn reports Phase_turn_running" true
-    (Chat_transcript.equal_live_chat_phase phase0
-       (Chat_transcript.Phase_turn_running
+    (Chat_live_phase.equal_live_chat_phase phase0
+       (Chat_live_phase.Phase_turn_running
           { turn = active_turn_no_tail; queued_count = 0 }));
   Alcotest.(check bool)
     "autonomous Phase_turn_running does not hijack Esc (is_phase_interruptible=false)"
     false
-    (Chat_transcript.is_phase_interruptible phase0);
+    (Chat_live_phase.is_phase_interruptible phase0);
   let m0_esc, cmds_m0_esc =
     Update.step ~now:t0
       { m0 with drafts = Drafts.set_focus false m0.drafts }
@@ -20057,7 +20057,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       m1 with
       drafts = Drafts.set_focus false m1.drafts;
       fleet =
-        Fleet_store.apply_turns ~observed_at:t0
+        Fleet_turns.apply_turns ~observed_at:t0
           [ turn_row_of { active_turn_no_tail with lane = Wire_fleet.Lane_maintenance } ]
           m1.fleet;
     }
@@ -20103,12 +20103,12 @@ let test_active_turn_preview_visibility_and_queued_followup () =
          | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
          | _ -> false)
        (Cmd.flatten cmds_acc));
-  let phase2 = Chat_transcript.live_chat_phase ~model:m2 ~keeper in
+  let phase2 = Chat_live_phase.live_chat_phase ~model:m2 ~keeper in
   Alcotest.(check bool)
     "queued follow-up behind active turn keeps Phase_turn_running with queued_count=1"
     true
-    (Chat_transcript.equal_live_chat_phase phase2
-       (Chat_transcript.Phase_turn_running
+    (Chat_live_phase.equal_live_chat_phase phase2
+       (Chat_live_phase.Phase_turn_running
           { turn = active_turn_no_tail; queued_count = 1 }));
   (* Esc while queued behind an autonomous turn still exits Focus Mode cleanly. *)
   let m2_esc, cmds_m2_esc =
@@ -20132,7 +20132,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     | None -> false);
   (* 2c. An inactive stale stream (active = false) does not suppress Section_active_turn. *)
   let m2_stale_stream =
-    let stale_buf : Fleet_store.chat_stream_buffer =
+    let stale_buf : Fleet_state.chat_stream_buffer =
       {
         request_id = "old-req-0";
         operation_id = Some "old-req-0";
@@ -20144,7 +20144,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         text = "Earlier unpersisted reply";
         text_ownership = Cut_reply.fresh_ownership;
         thinking = "";
-        model_activity = Fleet_store.empty_model_activity;
+        model_activity = Fleet_chat_stream.empty_model_activity;
         tools = [];
         active_runtime_id = None;
         attempt_index = None;
@@ -20157,7 +20157,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         tool_only_settled = false;
         last_error = None;
         from_observer = false;
-        seen_positions = Fleet_store.Position_set.empty;
+        seen_positions = Fleet_state.Position_set.empty;
         attachments = [];
       }
     in
@@ -20167,7 +20167,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         {
           m2.fleet with
           chat_streams =
-            Fleet_store.String_map.add keeper stale_buf m2.fleet.chat_streams;
+            Fleet_state.String_map.add keeper stale_buf m2.fleet.chat_streams;
         };
     }
   in
@@ -20203,9 +20203,9 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (Cmd.flatten cmds_int));
   Alcotest.(check bool) "Ctrl+X transitions observed turn into Phase_interrupting"
     true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_int ~keeper)
-       Chat_transcript.Phase_interrupting);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_int ~keeper)
+       Chat_live_phase.Phase_interrupting);
   Alcotest.(check bool) "Ctrl+X keeps queued follow-up tx intact in Queued" true
     (match Drafts.active_tx_for_keeper ~keeper m_int.drafts with
     | Some { state = Drafts.Queued; _ } -> true
@@ -20228,7 +20228,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     {
       m_unfocused with
       fleet =
-        Fleet_store.apply_turns ~observed_at:t1 [ turn_row_of maint_turn ]
+        Fleet_turns.apply_turns ~observed_at:t1 [ turn_row_of maint_turn ]
           m_unfocused.fleet;
     }
   in
@@ -20262,10 +20262,10 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     }
   in
   let fleet_after_roster =
-    Fleet_store.apply_keepers ~observed_at:t1 [ roster_row ] m0.fleet
+    Fleet_roster.apply_keepers ~observed_at:t1 [ roster_row ] m0.fleet
   in
   let refreshed_k =
-    match Fleet_store.find_keeper ~name:keeper fleet_after_roster with
+    match Fleet_state.find_keeper ~name:keeper fleet_after_roster with
     | Some k -> k
     | None -> Alcotest.fail "keeper missing after apply_keepers"
   in
@@ -20274,7 +20274,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     (Option.is_some refreshed_k.active_turn);
   Alcotest.(check bool) "healthy keeper with active_turn reports Health.Working"
     true
-    (match Fleet_store.keeper_live_state refreshed_k with
+    (match Fleet_live_state.keeper_live_state refreshed_k with
     | Health.Working _ -> true
     | Health.Healthy
     | Health.Needs_attention _
@@ -20282,7 +20282,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     | Health.Down _
     | Health.Idle ->
         false);
-  let hc = Fleet_store.fleet_health_counts [ refreshed_k ] in
+  let hc = Fleet_roster.fleet_health_counts [ refreshed_k ] in
   Alcotest.(check int) "fleet_health_counts counts healthy+active_turn as working"
     1 hc.working;
   (* 6. Keeper_turn_changed SSE during Keepers Focus Mode refreshes only for the viewed
@@ -20379,7 +20379,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
           | _ -> false));
   (* 8. Submitting while busy preserves a prior unpersisted stream buffer (tools/text)
      instead of wiping it with start_chat_stream. *)
-  let prior_tool_buf : Fleet_store.chat_stream_buffer =
+  let prior_tool_buf : Fleet_state.chat_stream_buffer =
     {
       request_id = "prior-req";
       operation_id = Some "prior-req";
@@ -20391,7 +20391,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       text = "Prior streamed answer";
       text_ownership = Cut_reply.fresh_ownership;
       thinking = "";
-      model_activity = Fleet_store.empty_model_activity;
+      model_activity = Fleet_chat_stream.empty_model_activity;
       tools =
         [
           {
@@ -20419,7 +20419,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       tool_only_settled = false;
       last_error = None;
       from_observer = false;
-      seen_positions = Fleet_store.Position_set.empty;
+      seen_positions = Fleet_state.Position_set.empty;
       attachments = [];
     }
   in
@@ -20430,7 +20430,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         {
           m0.fleet with
           chat_streams =
-            Fleet_store.String_map.add keeper prior_tool_buf m0.fleet.chat_streams;
+            Fleet_state.String_map.add keeper prior_tool_buf m0.fleet.chat_streams;
         };
       drafts = Drafts.insert_text "go on" m0.drafts;
     }
@@ -20438,7 +20438,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
   let m_busy_sent, _ =
     Update.execute_action ~now:t1 m0_with_prior Keymap.Submit_followup
   in
-  let kept_buf = Fleet_store.String_map.find keeper m_busy_sent.fleet.chat_streams in
+  let kept_buf = Fleet_state.String_map.find keeper m_busy_sent.fleet.chat_streams in
   Alcotest.(check string)
     "submitting while busy preserves prior stream buffer request_id"
     "prior-req" kept_buf.request_id;
@@ -20446,7 +20446,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     "submitting while busy preserves prior stream tool cards"
     1 (List.length kept_buf.tools);
   (* Completed tools leave the active stream waiting for the response. *)
-  let tool_done_active : Fleet_store.chat_stream_buffer =
+  let tool_done_active : Fleet_state.chat_stream_buffer =
     {
       prior_tool_buf with
       text = "";
@@ -20463,16 +20463,16 @@ let test_active_turn_preview_visibility_and_queued_followup () =
           m0.fleet with
           turns = Observed.known ~observed_at:t1 [];
           chat_streams =
-            Fleet_store.String_map.add keeper tool_done_active
+            Fleet_state.String_map.add keeper tool_done_active
               m0.fleet.chat_streams;
         };
     }
   in
   Alcotest.(check bool) "active stream with settled tools awaits the response"
     true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_stream_wait ~keeper)
-       Chat_transcript.Phase_awaiting_turn);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_stream_wait ~keeper)
+       Chat_live_phase.Phase_awaiting_turn);
   (* 10. Accepted_running emits Get_keeper_turns for live preview during wait. *)
   let _, cmds_acc_run =
     Update.step ~now:t1 m1
@@ -20584,7 +20584,7 @@ let test_host_disk_rereads_infra_sandboxes () =
   let on_alpha_sandbox =
     let m = on Nav.Keepers in
     { m with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox m.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox m.fleet;
       infra =
         Infra_store.set_keeper_sandbox ~keeper:"alpha"
           (Observed.known ~observed_at:t0 alpha_sandbox) m.infra }
@@ -20664,10 +20664,10 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
       (Msg.Http_reply { epoch = model.epoch; reply = turns_reply ~started_at:t2 (Ok rows) })
   in
   let reply model rows = fst (reply_step model rows) in
-  let active model name = Fleet_store.active_turn_for ~keeper:name model.Model.fleet in
+  let active model name = Fleet_state.active_turn_for ~keeper:name model.Model.fleet in
   let presenting model name =
     Option.bind (active model name)
-      (fun turn -> Chat_transcript.live_turn_elapsed ~model ~keeper:name turn)
+      (fun turn -> Chat_live_phase.live_turn_elapsed ~model ~keeper:name turn)
     |> Option.is_some
   in
   let check_preview label expected model name =
@@ -20702,7 +20702,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   Alcotest.(check bool) "the reread retains the previous turn without fresh-read authority" true
     (match rereading.fleet.turns with
      | Observed.Value { freshness = Observed.Stale; reading = Observed.Reading _; _ } ->
-         Option.is_none (Chat_transcript.fresh_turn_state ~model:rereading ~keeper)
+         Option.is_none (Chat_live_phase.fresh_turn_state ~model:rereading ~keeper)
          && Option.is_some (active rereading keeper)
      | Observed.Value { freshness = Observed.Fresh; _ }
      | Observed.Value { freshness = Observed.Stale;
@@ -20737,11 +20737,11 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
       Alcotest.(check int) "the invalidated answer dispatches exactly one follow-up" 1
         read_count;
       Alcotest.(check bool) "the older response cannot grant fresh authority" true
-        (Option.is_none (Chat_transcript.fresh_turn_state ~model:awaiting ~keeper));
+        (Option.is_none (Chat_live_phase.fresh_turn_state ~model:awaiting ~keeper));
       let recovered, extra = reply_step awaiting [ a; other ] in
       Alcotest.(check bool) "the follow-up restores visible Keeper authority" true
         (not (has_fleet_read extra)
-         && Option.is_some (Chat_transcript.fresh_turn_state ~model:recovered ~keeper)))
+         && Option.is_some (Chat_live_phase.fresh_turn_state ~model:recovered ~keeper)))
     [ "keeper_turn_changed"; "keeper_turn_preview_changed" ];
   let repeated, repeat_cmds = refresh rereading in
   Alcotest.(check bool) "repeated notices retain display and defer the next read" true
@@ -20757,7 +20757,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let first_answer, followup_cmds = reply_step repeated [ a; other ] in
   Alcotest.(check bool) "the older answer launches the deferred read" true
     (has_fleet_read followup_cmds && first_answer.fleet.turns_background_refresh
-     && Option.is_none (Chat_transcript.fresh_turn_state ~model:first_answer ~keeper));
+     && Option.is_none (Chat_live_phase.fresh_turn_state ~model:first_answer ~keeper));
   let beta_changed model =
     frame model (`Assoc [ "type", `String "keeper_turn_changed"; "name", `String "beta" ])
   in
@@ -20783,17 +20783,17 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let old_answer = reply ending [ a; other ] in
   Alcotest.(check bool) "an old answer revives neither the changed Keeper nor authority" true
     (presenting old_answer keeper && not (presenting old_answer "beta")
-     && Option.is_none (Chat_transcript.fresh_turn_state ~model:old_answer ~keeper));
+     && Option.is_none (Chat_live_phase.fresh_turn_state ~model:old_answer ~keeper));
   let fresh_answer, settled_cmds = reply_step old_answer [ a; other ] in
   Alcotest.(check bool) "the follow-up settles once and restores display and authority" true
     (not (has_fleet_read settled_cmds) && not (Observed.is_loading fresh_answer.fleet.turns)
      && presenting fresh_answer keeper && presenting fresh_answer "beta"
-     && Option.is_some (Chat_transcript.fresh_turn_state ~model:fresh_answer ~keeper));
+     && Option.is_some (Chat_live_phase.fresh_turn_state ~model:fresh_answer ~keeper));
   let during_followup, _ = beta_changed first_answer in
   let older_followup = reply during_followup [ a; other ] in
   Alcotest.(check bool) "notice during the queued read survives that read's old answer" true
     (presenting older_followup keeper && not (presenting older_followup "beta")
-     && Option.is_none (Chat_transcript.fresh_turn_state ~model:older_followup ~keeper));
+     && Option.is_none (Chat_live_phase.fresh_turn_state ~model:older_followup ~keeper));
   let hidden = { rereading with nav = { rereading.nav with workspace = Nav.Knowledge } } in
   let after_gap, hidden_gap_cmds = Update.step ~now:t2 hidden (Msg.Stream_gap 1) in
   Alcotest.(check bool) "a hidden stream gap clears continuity without requesting turns" true
@@ -20826,7 +20826,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
     (Observed.is_stale old_queued.fleet.turns
      && not (presenting old_queued keeper) && not (presenting old_queued "beta"));
   Alcotest.(check bool) "a successful answer restores fresh-read authority" true
-    (Option.is_some (Chat_transcript.fresh_turn_state
+    (Option.is_some (Chat_live_phase.fresh_turn_state
         ~model:(reply retrying [ a; other ]) ~keeper));
   Alcotest.(check (option string)) "the preview preserves the authoritative turn reference"
     (Some "trace#1") (Option.bind (active running keeper) (fun turn -> turn.turn_ref));
@@ -20862,11 +20862,11 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let before_resync, resync_cmds = reply_step gap [ a; other ] in
   Alcotest.(check bool) "the invalidated answer launches one fresh read" true
     (has_fleet_read resync_cmds && Observed.is_stale before_resync.fleet.turns
-     && Option.is_none (Chat_transcript.fresh_turn_state ~model:before_resync ~keeper));
+     && Option.is_none (Chat_live_phase.fresh_turn_state ~model:before_resync ~keeper));
   let resynced, resynced_cmds = reply_step before_resync [ a; other ] in
   Alcotest.(check bool) "the gap recovery restores fresh authority and settles" true
     (not (has_fleet_read resynced_cmds)
-     && Option.is_some (Chat_transcript.fresh_turn_state ~model:resynced ~keeper));
+     && Option.is_some (Chat_live_phase.fresh_turn_state ~model:resynced ~keeper));
   let hidden = { delayed with nav = { delayed.nav with workspace = Nav.Knowledge } } in
   let _, hidden_gap_cmds = Update.step ~now:t2 hidden (Msg.Stream_gap 1) in
   Alcotest.(check bool) "the background fleet waits until its view is opened"
@@ -20884,7 +20884,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let idle = reply stale_event [ { b with state = Turn_idle }; other ] in
   check_preview "terminal snapshot withdraws the preview" None idle keeper;
   Alcotest.(check (option string)) "control token still comes from the snapshot"
-    (Some "alpha-control") (Fleet_store.chat_control_token_for ~keeper idle.fleet);
+    (Some "alpha-control") (Fleet_turns.chat_control_token_for ~keeper idle.fleet);
   let after_restart = row ~keeper_name:keeper ~token:"restarted-owner" ~ref_id:"trace#4"
       ~revision:1 ~text:"after restart" in
   let check_restart label message =
@@ -20921,8 +20921,8 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
         base with
         fleet =
           base.fleet
-          |> Fleet_store.select_keeper keeper
-          |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+          |> Fleet_roster.select_keeper keeper
+          |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
         nav =
           {
             base.nav with
@@ -20977,7 +20977,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
     | None -> Alcotest.fail "expected an operation interrupt"
   in
   let stream model =
-    Fleet_store.String_map.find keeper model.Model.fleet.chat_streams
+    Fleet_state.String_map.find keeper model.Model.fleet.chat_streams
   in
   let request_id = (stream m_esc_int).request_id in
   Alcotest.(check bool) "Esc targets this chat operation" true
@@ -21125,9 +21125,9 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
   in
   Alcotest.(check bool) "the new local stream supplies the running phase"
     true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_second_running ~keeper)
-       Chat_transcript.Phase_awaiting_turn);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_second_running ~keeper)
+       Chat_live_phase.Phase_awaiting_turn);
   Alcotest.(check bool) "an earlier pending interruption cannot block the current target"
     true
     (List.exists
@@ -21152,7 +21152,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
     true (stream m_after_old_receipt).interrupting;
   Alcotest.(check (option string)) "the older result cannot replace the new control token"
     (Some "newer-control")
-    (Fleet_store.chat_control_token_for ~keeper m_after_old_receipt.fleet)
+    (Fleet_turns.chat_control_token_for ~keeper m_after_old_receipt.fleet)
 
 let test_timeout_detail_retryable_and_update_parity () =
   let cases =
@@ -21283,34 +21283,34 @@ let test_work_and_board_crud_requests_and_guards () =
   (* 1. Keymap SSOT: zero collisions across all scopes with Link_task_goal on 'g' in Screen_context *)
   Alcotest.(check int) "Keymap has zero collisions" 0
     (List.length (Keymap.collisions ()));
-  (* 2. Wire_work MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)
-  (match Wire_work.parse_goal_measure_input ~kind:"done_when" ~spec:"All CRUD wired" with
-  | Ok (Wire_work.Measure_done_when { condition = "All CRUD wired" }) -> ()
+  (* 2. MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)
+  (match Wire_goals.parse_goal_measure_input ~kind:"done_when" ~spec:"All CRUD wired" with
+  | Ok (Wire_goals.Measure_done_when { condition = "All CRUD wired" }) -> ()
   | _ -> Alcotest.fail "done_when measure parse failed");
-  (match Wire_work.parse_goal_measure_input ~kind:"count" ~spec:"14 files" with
-  | Ok (Wire_work.Measure_count { noun = "files"; total = 14 }) -> ()
+  (match Wire_goals.parse_goal_measure_input ~kind:"count" ~spec:"14 files" with
+  | Ok (Wire_goals.Measure_count { noun = "files"; total = 14 }) -> ()
   | _ -> Alcotest.fail "count measure parse failed");
-  (match Wire_work.parse_goal_measure_input ~kind:"quantity" ~spec:"<= 100 ms" with
-  | Ok (Wire_work.Measure_quantity { unit = "ms"; direction = Wire_work.At_most; target })
+  (match Wire_goals.parse_goal_measure_input ~kind:"quantity" ~spec:"<= 100 ms" with
+  | Ok (Wire_goals.Measure_quantity { unit = "ms"; direction = Wire_goals.At_most; target })
     when Float.equal target 100.0 -> ()
   | _ -> Alcotest.fail "quantity measure parse failed");
   Alcotest.(check bool) "invalid count measure refused" true
-    (Result.is_error (Wire_work.parse_goal_measure_input ~kind:"count" ~spec:"0 files"));
-  let ack raw = Wire_work.decode_mcp_tool_call_ack (Yojson.Safe.from_string raw) in
+    (Result.is_error (Wire_goals.parse_goal_measure_input ~kind:"count" ~spec:"0 files"));
+  let ack raw = Wire_goals.decode_mcp_tool_call_ack (Yojson.Safe.from_string raw) in
   Alcotest.(check bool) "ack accepts a successful call" true
-    (ack {|{"result":{"content":[],"isError":false}}|} = Ok Wire_work.Accepted);
+    (ack {|{"result":{"content":[],"isError":false}}|} = Ok Wire_goals.Accepted);
   Alcotest.(check bool) "tool refusal preserves its reason" true
     (ack {|{"result":{"isError":true,"content":[{"text":"goal closed"}]}}|}
-     = Ok (Wire_work.Refused "goal closed"));
+     = Ok (Wire_goals.Refused "goal closed"));
   Alcotest.(check bool) "RPC refusal preserves its reason" true
     (ack {|{"error":{"code":-32602,"message":"invalid params"}}|}
-     = Ok (Wire_work.Refused "invalid params"));
+     = Ok (Wire_goals.Refused "invalid params"));
   Alcotest.(check bool) "structured refusal preserves its reason" true
     (ack {|{"result":{"structuredContent":{"ok":false,"error":"goal closed"}}}|}
-     = Ok (Wire_work.Refused "goal closed"));
+     = Ok (Wire_goals.Refused "goal closed"));
   Alcotest.(check bool) "malformed response stays a decoding error" true
     (Result.is_error (ack {|{"result":42}|}));
-  let ws : Wire_work.expected_workspace =
+  let ws : Wire_common.expected_workspace =
     { base_path = "/repo"; masc_root = "/repo/.masc" }
   in
   let link_req =
@@ -21328,7 +21328,7 @@ let test_work_and_board_crud_requests_and_guards () =
       {
         id = None;
         title = "Ship TUI CRUD";
-        measure = Some (Wire_work.Measure_done_when { condition = "All routes tested" });
+        measure = Some (Wire_goals.Measure_done_when { condition = "All routes tested" });
         procedure = "Check board:post-1 and test suite";
         priority = Some 2;
         due_date = None;
@@ -21372,27 +21372,27 @@ let test_work_and_board_crud_requests_and_guards () =
       workspace_sha256 = Some "sha-ws";
     }
   in
-  let task_goalless : Wire_work.task =
+  let task_goalless : Wire_tasks.task =
     {
       id = "task-unlinked";
       title = "Unlinked work";
       description = None;
       priority = 2;
-      status = Wire_work.Todo;
-      goal_link = Wire_work.Unlinked;
+      status = Wire_tasks.Todo;
+      goal_link = Wire_tasks.Unlinked;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
     }
   in
-  let task_linked : Wire_work.task =
+  let task_linked : Wire_tasks.task =
     {
       id = "task-linked";
       title = "Linked work";
       description = None;
       priority = 2;
-      status = Wire_work.Claimed { assignee = "alpha"; claimed_at = "2026-11-24T00:00:00Z" };
-      goal_link = Wire_work.Linked "g-1";
+      status = Wire_tasks.Claimed { assignee = "alpha"; claimed_at = "2026-11-24T00:00:00Z" };
+      goal_link = Wire_tasks.Linked "g-1";
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -21407,7 +21407,7 @@ let test_work_and_board_crud_requests_and_guards () =
       work =
         Work_store.empty
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = [ sample_goal ~id:"g-1" ~phase:Wire_work.Executing () ]; tasks = [ task_goalless; task_linked ] };
+             { goals = [ sample_goal ~id:"g-1" ~phase:Wire_goals.Executing () ]; tasks = [ task_goalless; task_linked ] };
     }
   in
   let set_fields pairs (m : Model.t) =
@@ -21484,7 +21484,7 @@ let test_work_and_board_crud_requests_and_guards () =
                  Cmd.Post_task_transition
                    {
                      task_id = "task-unlinked";
-                     action = Wire_work.Task_start;
+                     action = Wire_tasks.Task_start;
                      _;
                    };
                _;
@@ -21590,7 +21590,7 @@ let test_work_and_board_crud_requests_and_guards () =
                    {
                      id = None;
                      title = "New Goal";
-                     measure = Some (Wire_work.Measure_count { noun = "PRs"; total = 3 });
+                     measure = Some (Wire_goals.Measure_count { noun = "PRs"; total = 3 });
                      procedure = "Verify Stack C PRs";
                      priority = Some 1;
                      _;
@@ -21651,7 +21651,7 @@ let test_work_and_board_crud_requests_and_guards () =
                  Cmd.Post_task_transition
                    {
                      task_id = "task-unlinked";
-                     action = Wire_work.Task_submit_for_verification;
+                     action = Wire_tasks.Task_submit_for_verification;
                      notes = Some "CI green and evidence attached";
                      _;
                    };
@@ -21661,15 +21661,15 @@ let test_work_and_board_crud_requests_and_guards () =
          | _ -> false)
        (Cmd.flatten tr_ok_cmds));
   (* 6. Board & Thread_dive: [R]/[a] Reply, [u] Upvote, [p] Pin toggle, [d] Delete + dive pop *)
-  let sample_post : Wire_knowledge.board_post =
+  let sample_post : Wire_board.board_post =
     {
       id = "post-42";
       title = "CRUD Audit";
       body = "Details";
       author = "alpha";
       hearth = Some "general";
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = 1_700_000_000.0;
       updated_at_unix = None;
       score = 3;
@@ -21699,7 +21699,7 @@ let test_work_and_board_crud_requests_and_guards () =
              Msg.Reply_board_feed
                (Ok
                   {
-                    Wire_knowledge.posts = [ sample_post ];
+                    Wire_board.posts = [ sample_post ];
                     count = 1;
                     sort_by = "recent";
                     signal_only = true;
@@ -21868,7 +21868,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       {
         declaration_id = "decl-browser";
         ask_id = "ask-addon-1";
-        answers = [ ("q1", Wire_work.Ask_chose [ "c1" ]) ];
+        answers = [ ("q1", Wire_approvals.Ask_chose [ "c1" ]) ];
       }
   in
   Alcotest.(check string) "addon ask-answer path" "/api/v1/lane-addons/ask-answer"
@@ -21918,7 +21918,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
            reply = roster_reply (Ok (roster_of [ k_paused; k_offline; k_live ]));
          })
   in
-  (* Fleet_store.sort_roster_keepers orders this roster as:
+  (* Fleet_roster.sort_roster_keepers orders this roster as:
      [0] gamma (healthy, rank 4), [1] alpha (paused, rank 5), [2] beta (offline, rank 6). *)
   (* Move to paused keeper alpha -> [a] emits Keeper_resume immediately *)
   let m_alpha, _ =
@@ -22002,8 +22002,8 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       m_gamma with
       fleet =
         m_gamma.fleet
-        |> Fleet_store.select_keeper "gamma"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "gamma"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       nav =
         {
           m_gamma.nav with
@@ -22112,7 +22112,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
             question_id = "q1";
             header = "Profile";
             prompt = "Choose browser profile";
-            mode = Wire_work.Ask_single;
+            mode = Wire_approvals.Ask_single;
             allow_free_text = false;
             free_text_hint = None;
             choices =
@@ -22122,7 +22122,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
               ];
           };
         ];
-      resolution = Wire_work.Ask_open;
+      resolution = Wire_approvals.Ask_open;
     }
   in
   let m_addons1, _ =
@@ -22263,7 +22263,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
                    {
                      declaration_id = "decl-browser";
                      ask_id = "ask-addon-1";
-                     answers = [ ("q1", Wire_work.Ask_chose [ "default" ]) ];
+                     answers = [ ("q1", Wire_approvals.Ask_chose [ "default" ]) ];
                    };
                _;
              } ->
@@ -22343,14 +22343,14 @@ let test_oauth_read_lifecycle () =
   in
   let start attempt_id m =
     fst (reply ~at:now m (Msg.Reply_oauth_login { keeper; result =
-      Ok (Wire_keeper_context.Oauth_login_exchange { provider; provider_label = "Linear";
+      Ok (Wire_keeper_oauth.Oauth_login_exchange { provider; provider_label = "Linear";
         authorize_url = "https://auth.example.org/approve"; attempt_id; expires_in = Some 5. }) }))
   in
   let answer ?(id = "one") ~at m result =
     reply ~at m (Msg.Reply_oauth_attempt_status { keeper; provider; attempt_id = id; result })
   in
   let status kind =
-    match Wire_keeper_context.decode_oauth_attempt_status (`Assoc [ "kind", `String kind ]) with
+    match Wire_keeper_oauth.decode_oauth_attempt_status (`Assoc [ "kind", `String kind ]) with
     | Ok st -> Ok st
     | Error reason -> Alcotest.fail reason
   in
@@ -22692,7 +22692,7 @@ let test_oauth_auto_open_input_and_event_reads () =
                  keeper = "keeper-a";
                  result =
                    Ok
-                     (Wire_keeper_context.Oauth_login_exchange
+                     (Wire_keeper_oauth.Oauth_login_exchange
                         {
                           provider = "github";
                           provider_label = "GitHub";
@@ -23010,8 +23010,8 @@ let test_layer1_input_esc_focus_traps () =
         base with
         fleet =
           base.fleet
-          |> Fleet_store.select_keeper keeper
-          |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+          |> Fleet_roster.select_keeper keeper
+          |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
         nav =
           {
             base.nav with
@@ -23191,7 +23191,7 @@ let test_layer1_input_esc_focus_traps () =
     false (Drafts.is_focused m_micro_after.drafts);
 
   (* #13a: Knowledge > Artifacts detail/zoomed [N] searches previous match instead of Fast_deny_top *)
-  let art : Wire_knowledge.artifact_entry =
+  let art : Wire_artifacts.artifact_entry =
     {
       id = "art-search-1";
       revision = 1;
@@ -23202,7 +23202,7 @@ let test_layer1_input_esc_focus_traps () =
       body = { sha256 = "sha-search-1"; bytes = 64; mime = "text/markdown" };
     }
   in
-  let detail : Wire_knowledge.published_artifact_detail =
+  let detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = art;
       content = "needle line 1\n\nfiller\n\nneedle line 2";
@@ -23213,11 +23213,11 @@ let test_layer1_input_esc_focus_traps () =
   let m_art_n =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let knowledge =
-      Knowledge_store.empty
+      Knowledge_state.empty
       |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-      |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art ]
-      |> Knowledge_store.apply_artifact_detail ~observed_at:t0 detail
-      |> Knowledge_store.set_artifact_search "needle"
+      |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art ]
+      |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 detail
+      |> Knowledge_documents_store.set_artifact_search "needle"
     in
     let work =
       base.work
@@ -23250,7 +23250,7 @@ let test_layer1_input_esc_focus_traps () =
                 Cmd.Post_tool_approval
                   {
                     approval_id = "ap-strip-1";
-                    decision = Wire_work.Tool_deny;
+                    decision = Wire_approvals.Tool_deny;
                     _;
                   };
               _;
@@ -23268,7 +23268,7 @@ let test_layer1_input_esc_focus_traps () =
   let m_art_empty_search =
     {
       m_art_n with
-      knowledge = Knowledge_store.set_artifact_search "" m_art_n.knowledge;
+      knowledge = Knowledge_documents_store.set_artifact_search "" m_art_n.knowledge;
     }
   in
   let _m_art_empty_n, cmds_art_empty_n =
@@ -23516,7 +23516,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
            [ sample_ask ~id:"ask-p" ~keeper:"alpha" () ]
     in
     let fleet =
-      Fleet_store.apply_roster ~observed_at:t0
+      Fleet_roster.apply_roster ~observed_at:t0
         (roster_of [ sample_keeper "alpha" ])
         base.fleet
     in
@@ -23642,7 +23642,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   let big_fields =
     List.init 40 (fun i -> (Printf.sprintf "k%02d" i, `String "val"))
   in
-  let tc_page : Wire_keeper_context.keeper_tool_calls_page =
+  let tc_page : Wire_keeper_tool_calls.keeper_tool_calls_page =
     {
       keeper = "alpha";
       count = 1;
@@ -23657,7 +23657,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
             tool_use_id = None;
             turn_kind = Some "direct";
             duration_ms = Some 10.0;
-            outcome = Wire_keeper_context.Succeeded;
+            outcome = Wire_keeper_tool_calls.Succeeded;
             failure_class = None;
             execution_mode = None;
             batch_index = None;
@@ -23676,9 +23676,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let fleet =
       base.fleet
-      |> Fleet_store.apply_roster ~observed_at:t0
+      |> Fleet_roster.apply_roster ~observed_at:t0
            (roster_of [ sample_keeper "alpha" ])
-      |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace
+      |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace
     in
     let keeper_context =
       Keeper_context_store.apply_tool_calls ~observed_at:t0 ~keeper:"alpha"
@@ -23751,7 +23751,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
 
   (* #14a: Zoomed Goal Measure/Procedure scrolls via J/K *)
   let long_goal =
-    let base_g = sample_goal ~id:"g-long" ~phase:Wire_work.Executing () in
+    let base_g = sample_goal ~id:"g-long" ~phase:Wire_goals.Executing () in
     let long_txt =
       String.concat "\n\n"
         (List.init 25 (fun i -> Printf.sprintf "Criterion paragraph %02d" i))
@@ -23907,7 +23907,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     false m_addon_esc.runtime.addon_catalog_mode;
 
   (* #16a & #16c: Media_viewer via [M] on Artifacts, Window_revs pin via [D] on Memory *)
-  let art : Wire_knowledge.artifact_entry =
+  let art : Wire_artifacts.artifact_entry =
     {
       id = "art-mv-1";
       revision = 1;
@@ -23924,9 +23924,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       base with
       nav = { base.nav with workspace = Nav.Knowledge };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art ];
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art ];
     }
   in
   let m_mv, _ = step_k m_art (char_key "M") in
@@ -23935,9 +23935,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     (Option.equal Nav.equal_overlay m_mv.nav.overlay
        (Some (Nav.System_gate Nav.Media_viewer)));
 
-  let mdiff : Wire_knowledge.memory_diff =
+  let mdiff : Wire_memory_diff.memory_diff =
     {
-      scope = Wire_knowledge.Scope_world;
+      scope = Wire_memory_diff.Scope_world;
       range =
         {
           window = Some "24h";
@@ -23957,7 +23957,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
           unreadable_event_lines = 0;
         };
       body =
-        Wire_knowledge.World_diff
+        Wire_memory_diff.World_diff
           {
             counts =
               {
@@ -23980,10 +23980,10 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   let m_mem =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let k0 =
-      Knowledge_store.empty
+      Knowledge_state.empty
       |> Knowledge_store.set_tab Nav.Knowledge_memory
-      |> Knowledge_store.set_memory_diff ~keeper:None
-           ~window:Knowledge_store.Window_24h
+      |> Knowledge_memory_store.set_memory_diff ~keeper:None
+           ~window:Knowledge_state.Window_24h
            (Observed.known ~observed_at:t0 mdiff)
     in
     { base with nav = { base.nav with workspace = Nav.Knowledge; pane_index = 1 }; knowledge = k0 }
@@ -23993,9 +23993,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     true
     (Option.is_none (Model.active_inspector m_mem_d)
     && m_mem_d.nav.zoomed
-    && Knowledge_store.equal_memory_diff_window
+    && Knowledge_state.equal_memory_diff_window
          m_mem_d.knowledge.memory_diff_window
-         (Knowledge_store.Window_revs { from_rev = 1; to_rev = 4 }));
+         (Knowledge_state.Window_revs { from_rev = 1; to_rev = 4 }));
 
   (* #17: All 6 keeper tabs map 1:1 in Nav.all_menu_items & Model.active_menu_target *)
   Alcotest.(check int) "#17: Nav.all_menu_items has 34 items" 34
@@ -24007,7 +24007,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
         {
           base with
           nav = { base.nav with workspace = Nav.Keepers };
-          fleet = Fleet_store.set_keeper_dive_tab kt base.fleet;
+          fleet = Fleet_roster.set_keeper_dive_tab kt base.fleet;
         }
       in
       Alcotest.(check bool) "#17: active_menu_target maps keeper tab 1:1" true
@@ -24067,7 +24067,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   in
   let tools_model keepers =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:26 () in
-    let fleet = Fleet_store.apply_roster ~observed_at:t0 (roster_of keepers) base.fleet in
+    let fleet = Fleet_roster.apply_roster ~observed_at:t0 (roster_of keepers) base.fleet in
     let runtime =
       {
         (base.runtime
@@ -24112,11 +24112,11 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     (Work_store.equal_verification_dive_tab m_vdive.work.verification_dive_tab
        Work_store.Verif_tab_evidence);
   let fake_reading =
-    Knowledge_store.Reading_diff_item
+    Knowledge_state.Reading_diff_item
       {
         keeper = Some "other-keeper";
         item =
-          Knowledge_store.World_added
+          Knowledge_state.World_added
             {
               seq = 1;
               batch_id = "b-1";
@@ -24134,7 +24134,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     {
       base with
       nav = { base.nav with workspace = Nav.Work };
-      knowledge = Knowledge_store.open_memory_reading fake_reading base.knowledge;
+      knowledge = Knowledge_memory_store.open_memory_reading fake_reading base.knowledge;
     }
   in
   Alcotest.(check bool)
@@ -24150,7 +24150,7 @@ let test_keeper_lifecycle_controls_and_guards () =
       workspace_sha256 = Some "sha-ws";
     }
   in
-  let exp_ws : Wire_work.expected_workspace =
+  let exp_ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
   let mk_k ~name ~paused ~keepalive_running ~health : Wire_fleet.keeper_summary =
@@ -24188,7 +24188,7 @@ let test_keeper_lifecycle_controls_and_guards () =
            })
     in
     let m_k, _ = Update.step ~now:t0 m_r (Msg.Key_event (char_key "4")) in
-    (* Fleet_store.sort_roster_keepers orders this roster as:
+    (* Fleet_roster.sort_roster_keepers orders this roster as:
        [0] gamma (healthy, rank 4), [1] alpha (paused, rank 5), [2] beta (offline, rank 6).
        Step Down once so m0 starts on paused keeper alpha. *)
     let m_alpha, _ =
@@ -24353,7 +24353,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         && Health.equal_incident_status inc.status Health.Retried
     | [] -> false);
   (* 1b. offline unpaused (beta) -> Keeper_boot *)
-  let m_beta = { m0 with fleet = Fleet_store.select_keeper "beta" m0.fleet } in
+  let m_beta = { m0 with fleet = Fleet_roster.select_keeper "beta" m0.fleet } in
   let _, cmds_beta =
     Update.step ~now:t0 m_beta (Msg.Key_event (char_key ~shift:true "W"))
   in
@@ -24370,7 +24370,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         true
     | _ -> false);
   (* 1c. online running (gamma) -> Keeper_wakeup *)
-  let m_gamma = { m0 with fleet = Fleet_store.select_keeper "gamma" m0.fleet } in
+  let m_gamma = { m0 with fleet = Fleet_roster.select_keeper "gamma" m0.fleet } in
   let _, cmds_gamma =
     Update.step ~now:t0 m_gamma (Msg.Key_event (char_key ~shift:true "W"))
   in
@@ -25019,7 +25019,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   in
   (* Filtered roster: filter='beta' selects beta; [W] boots beta *)
   let m_filt =
-    { m_multi with fleet = Fleet_store.set_filter "beta" m_multi.fleet }
+    { m_multi with fleet = Fleet_roster.set_filter "beta" m_multi.fleet }
   in
   let _, cmds_filt_w =
     Update.step ~now:t0 m_filt (Msg.Key_event (char_key ~shift:true "W"))
@@ -25035,11 +25035,11 @@ let test_keeper_lifecycle_controls_and_guards () =
   let m_attn_mode =
     {
       m_multi with
-      fleet = Fleet_store.set_fleet_mode Nav.Fleet_attention m_multi.fleet;
+      fleet = Fleet_roster.set_fleet_mode Nav.Fleet_attention m_multi.fleet;
     }
   in
   let expected_attn_name =
-    match Fleet_store.selected_keeper_summary m_attn_mode.fleet with
+    match Fleet_roster.selected_keeper_summary m_attn_mode.fleet with
     | Some k -> k.name
     | None -> Alcotest.fail "expected selected keeper in Fleet_attention"
   in
@@ -25051,7 +25051,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let m_coll_p0 =
     let fleet =
       m_multi.fleet
-      |> Fleet_store.toggle_company_collapsed "acme"
+      |> Fleet_roster.toggle_company_collapsed "acme"
       |> fun f -> { f with selected_collapsed_company = Some "acme" }
     in
     {
@@ -25104,7 +25104,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let expected_preview =
     Option.map
       (fun (k : Wire_fleet.keeper_summary) -> k.name)
-      (Fleet_store.selected_keeper_summary m_coll_p1.fleet)
+      (Fleet_roster.selected_keeper_summary m_coll_p1.fleet)
   in
   Alcotest.(check (option string))
     "Collapsed company on Pane 1 Preview targets selected_keeper_summary"
@@ -26081,10 +26081,10 @@ let test_slash_popup_navigation_stays_with_its_query () =
       workspace_sha256 = Some "abc"; instance_id = Some "inst-1" }
   in
   let fleet =
-    Fleet_store.apply_keepers ~observed_at:t0
+    Fleet_roster.apply_keepers ~observed_at:t0
       [ sample_keeper "alpha"; sample_keeper "alpha-dev"; sample_keeper "beta" ]
       base.fleet
-    |> Fleet_store.select_keeper "beta"
+    |> Fleet_roster.select_keeper "beta"
   in
   let draft text cursor : Model.t =
     { base with
@@ -26273,9 +26273,9 @@ let test_hidden_score_command () =
           pane_index = 0;
         };
       fleet =
-        Fleet_store.empty
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha" page;
+        Fleet_state.empty
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha" page;
     }
   in
   let run (m : Model.t) raw =
@@ -26365,22 +26365,22 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   let base = Model.initial ~auth_session:Rbac.admin_session () in
   let snapshot state =
     let row : Wire_fleet.keeper_turn_row = { keeper_name = keeper; chat_control_token = None; state } in
-    Fleet_store.apply_turns ~observed_at:t0 [row] base.fleet
+    Fleet_turns.apply_turns ~observed_at:t0 [row] base.fleet
   in
   let badge_matches m glyph tone =
-    match snd (Chat_transcript.live_chat_phase_badges ~model:m ~keeper) with
+    match snd (Chat_live_phase.live_chat_phase_badges ~model:m ~keeper) with
     | Some (observed_glyph, observed_tone, _) -> observed_glyph = glyph && observed_tone = tone
     | None -> false
   in
   let draining =
     snapshot Wire_fleet.Turn_idle
-    |> Fleet_store.start_chat_stream ~keeper ~request_id
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id (Wire_fleet.Chunk_run_started { operation_id = None })
+    |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id (Wire_fleet.Chunk_run_started { operation_id = None })
   in
   let m = { base with fleet = draining } in
   Alcotest.(check bool) "a draining chat is awaiting its response" true
-    (Chat_transcript.equal_live_chat_phase (Chat_transcript.live_chat_phase ~model:m ~keeper)
-       Chat_transcript.Phase_awaiting_turn);
+    (Chat_live_phase.equal_live_chat_phase (Chat_live_phase.live_chat_phase ~model:m ~keeper)
+       Chat_live_phase.Phase_awaiting_turn);
   Alcotest.(check bool) "confirmed idle does not signal active work from the draining stream" true
     (badge_matches m Glyph.Live_idle Theme.Status_active);
   let prefill = open_response (Wire_fleet.Channel_prefill { processed_tokens = 8; total_tokens = 16 }) 95.0 in
@@ -26390,21 +26390,21 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   in
   let with_stream turn =
     snapshot (Wire_fleet.Turn_active turn)
-    |> Fleet_store.apply_observer_chat_stream_chunk ~keeper ~operation_id:request_id ~position:None
+    |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper ~operation_id:request_id ~position:None
          (Wire_fleet.Chunk_run_started { operation_id = Some request_id })
   in
   let fleet = with_stream observed in
   let preparing_model = { base with fleet } in
   Alcotest.(check bool) "the active stream still owns its waiting phase" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:preparing_model ~keeper)
-       Chat_transcript.Phase_awaiting_turn);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:preparing_model ~keeper)
+       Chat_live_phase.Phase_awaiting_turn);
   Alcotest.(check bool) "live prefill supplies the status strip while the stream is waiting" true
-    (match snd (Chat_transcript.live_chat_phase_badges ~model:preparing_model ~keeper) with
+    (match snd (Chat_live_phase.live_chat_phase_badges ~model:preparing_model ~keeper) with
      | Some (_, tone, _) -> tone = Theme.Status_ai
      | None -> false);
   Alcotest.(check bool) "a stale prefill cannot replace the stream wait" true
-    (badge_matches { base with fleet = Fleet_store.mark_stale_all fleet } Glyph.Live_idle Theme.Status_active);
+    (badge_matches { base with fleet = Fleet_transcript_view.mark_stale_all fleet } Glyph.Live_idle Theme.Status_active);
   let other_lane = with_stream { observed with lane = Wire_fleet.Lane_proactive } in
   Alcotest.(check bool) "another lane cannot replace the chat stream wait" true
     (badge_matches { base with fleet = other_lane } Glyph.Live_idle Theme.Status_active);
@@ -26417,7 +26417,7 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
       let fleet = snapshot (Wire_fleet.Turn_active { turn with preview = Some preview }) in
       Alcotest.(check bool) "the current owner reports a fresh attempt requiring attention" true
         (badge_matches { base with fleet } Glyph.Action_required Theme.Status_attention);
-      let stale = { base with fleet = Fleet_store.mark_stale_all fleet } in
+      let stale = { base with fleet = Fleet_transcript_view.mark_stale_all fleet } in
       Alcotest.(check bool) "a retained attempt has historical provenance" true
         (badge_matches stale Glyph.Live_idle Theme.Status_historical))
     [{ preview with activity = Wire_fleet.Preview_failed }; { preview with preparation = Some rejected }]
@@ -26425,25 +26425,25 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
 let ko phrase = Say.resolve Say.Lang_ko phrase
 
 let kind_name = function
-  | Fleet_store.Open_tool_running -> "tool running"
-  | Fleet_store.Open_tool_called -> "tool called"
-  | Fleet_store.Open_prefill -> "prefill"
-  | Fleet_store.Open_reasoning -> "reasoning"
-  | Fleet_store.Open_answer -> "answer"
-  | Fleet_store.Open_nothing_yet -> "nothing yet"
-  | Fleet_store.Open_nothing -> "nothing"
+  | Fleet_live_state.Open_tool_running -> "tool running"
+  | Fleet_live_state.Open_tool_called -> "tool called"
+  | Fleet_live_state.Open_prefill -> "prefill"
+  | Fleet_live_state.Open_reasoning -> "reasoning"
+  | Fleet_live_state.Open_answer -> "answer"
+  | Fleet_live_state.Open_nothing_yet -> "nothing yet"
+  | Fleet_live_state.Open_nothing -> "nothing"
 
 let test_open_work_of_preview_names_what_is_open () =
   let prefill = Wire_fleet.Channel_prefill { processed_tokens = 16; total_tokens = 26 } in
   let prefill_work =
-    Fleet_store.open_work_of_preview
+    Fleet_live_state.open_work_of_preview
       (preview_reporting (Some [ open_response prefill 5.0 ]) None)
   in
   Alcotest.(check (option string)) "prefill is open work before output"
     (Some "prefill")
-    (Option.map (fun (work : Fleet_store.open_work) -> kind_name work.kind) prefill_work);
+    (Option.map (fun (work : Fleet_live_state.open_work) -> kind_name work.kind) prefill_work);
   (match
-     Fleet_store.open_work_of_preview
+     Fleet_live_state.open_work_of_preview
        (preview_reporting
           (Some [ open_response Wire_fleet.Channel_none 5.0; open_tool "Execute" Wire_fleet.Tool_executing 12.0 ])
           None)
@@ -26454,15 +26454,15 @@ let test_open_work_of_preview_names_what_is_open () =
         ("tool running", Some 12.0) (kind_name kind, since_unix)
   | None -> Alcotest.fail "the server reported open work");
   let legacy activity =
-    Fleet_store.open_work_of_preview
+    Fleet_live_state.open_work_of_preview
       (preview_reporting ~activity None (Some "Read"))
-    |> Option.map (fun (work : Fleet_store.open_work) -> ko work.phrase)
+    |> Option.map (fun (work : Fleet_live_state.open_work) -> ko work.phrase)
   in
   Alcotest.(check (option string)) "a server that does not report the open work" None
     (legacy Wire_fleet.Preview_tool_observed);
   let of_activity activity =
-    Fleet_store.open_work_of_preview (preview_reporting ~activity (Some []) None)
-    |> Option.map (fun (work : Fleet_store.open_work) -> ko work.phrase)
+    Fleet_live_state.open_work_of_preview (preview_reporting ~activity (Some []) None)
+    |> Option.map (fun (work : Fleet_live_state.open_work) -> ko work.phrase)
   in
   Alcotest.(check (option string)) "a failed attempt is not open work" None
     (of_activity Wire_fleet.Preview_failed);
@@ -26566,10 +26566,10 @@ let test_wire_reads_the_open_work () =
   let shape activities =
     List.map
       (function
-        | Chat_transcript.Progress_single _ -> "single"
-        | Chat_transcript.Progress_batch { size; members } ->
+        | Chat_tool_groups.Progress_single _ -> "single"
+        | Chat_tool_groups.Progress_batch { size; members } ->
             Printf.sprintf "batch %d of %d" (List.length members) size)
-      (Chat_transcript.progress_pieces activities)
+      (Chat_tool_groups.progress_pieces activities)
   in
   Alcotest.(check (list string)) "a batch gathers its calls" [ "single"; "batch 2 of 3"; "single" ]
     (shape [ thinking; a; lone; b ]);
@@ -26610,8 +26610,8 @@ let discord_reply_form content =
       nav = { start.nav with workspace = Nav.Keepers; zoomed = true };
       fleet =
         start.fleet
-        |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper keeper ]
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper
+        |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper keeper ]
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper
              { messages = [ row ]; has_more = false; next_cursor = None };
       server_identity =
         { start.server_identity with workspace =
@@ -27233,15 +27233,15 @@ let test_discord_reply_source_and_receipt () =
    act on that post, and a wiki jump made before the index lands must still
    select its page once the index arrives. *)
 let test_uncached_knowledge_jumps () =
-  let post id : Wire_knowledge.board_post =
+  let post id : Wire_board.board_post =
     {
       id;
       title = "Title " ^ id;
       body = "body " ^ id ^ " https://example.com/" ^ id;
       author = "alpha-1";
       hearth = Some "ops";
-      post_kind = Some Wire_knowledge.Human_post;
-      visibility = Some Wire_knowledge.Vis_public;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
       created_at_unix = 100.0;
       updated_at_unix = None;
       score = 1;
@@ -27269,7 +27269,7 @@ let test_uncached_knowledge_jumps () =
   let feed =
     Observed.known ~observed_at:t0
       {
-        Wire_knowledge.posts = [ listed ];
+        Wire_board.posts = [ listed ];
         count = 1;
         sort_by = "recent";
         signal_only = true;
@@ -27290,8 +27290,8 @@ let test_uncached_knowledge_jumps () =
   in
   let detail_id (m : Model.t) =
     Option.map
-      (fun (p : Wire_knowledge.board_post) -> p.id)
-      (Knowledge_store.board_detail_post m.knowledge)
+      (fun (p : Wire_board.board_post) -> p.id)
+      (Knowledge_board_store.board_detail_post m.knowledge)
   in
   let crud_id (m : Model.t) =
     let opened, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "c")) in
@@ -27308,7 +27308,7 @@ let test_uncached_knowledge_jumps () =
   Alcotest.(check (option string)) "the target thread reply is kept"
     (Some "post-far")
     (Option.map
-       (fun ((tp : Wire_knowledge.board_post), _) -> tp.id)
+       (fun ((tp : Wire_board.board_post), _) -> tp.id)
        (Observed.to_option shown.knowledge.active_thread));
   Alcotest.(check (option string)) "the detail shows the target" (Some "post-far")
     (detail_id shown);
@@ -27330,7 +27330,7 @@ let test_uncached_knowledge_jumps () =
   let two_feed =
     Observed.known ~observed_at:t0
       {
-        Wire_knowledge.posts = [ listed; post "post-next" ];
+        Wire_board.posts = [ listed; post "post-next" ];
         count = 2;
         sort_by = "recent";
         signal_only = true;
@@ -27355,7 +27355,7 @@ let test_uncached_knowledge_jumps () =
              Msg.Reply_board_feed
                (Ok
                   {
-                    Wire_knowledge.posts;
+                    Wire_board.posts;
                     count = List.length posts;
                     sort_by = "recent";
                     signal_only = true;
@@ -27367,7 +27367,7 @@ let test_uncached_knowledge_jumps () =
     (thread_gets fed_first_cmds);
   Alcotest.(check (option string)) "jump, feed: the target stays the detail"
     (Some "post-far")
-    (Knowledge_store.board_detail_post_id fed_first.knowledge);
+    (Knowledge_board_store.board_detail_post_id fed_first.knowledge);
   let fed_then_thread = thread_reply fed_first "post-far" (Ok (far, [])) in
   Alcotest.(check (option string)) "jump, feed, thread: the detail shows the target"
     (Some "post-far") (detail_id fed_then_thread);
@@ -27388,14 +27388,14 @@ let test_uncached_knowledge_jumps () =
   Alcotest.(check (option string)) "a vote in the detail arms on the target"
     (Some "post-far")
     (match armed.knowledge.armed_vote with
-     | Some (Knowledge_store.Vote_post id, _) -> Some id
-     | Some (Knowledge_store.Vote_comment _, _) | None -> None);
+     | Some (Knowledge_state.Vote_post id, _) -> Some id
+     | Some (Knowledge_state.Vote_comment _, _) | None -> None);
   let now_listed, now_listed_cmds = feed_reply shown [ listed; far ] in
   Alcotest.(check (option string)) "a feed that lists the target selects its row"
     (Some "post-far")
     (Option.map
-       (fun (p : Wire_knowledge.board_post) -> p.id)
-       (Knowledge_store.selected_post now_listed.knowledge));
+       (fun (p : Wire_board.board_post) -> p.id)
+       (Knowledge_board_store.selected_post now_listed.knowledge));
   Alcotest.(check (option string)) "and the detail keeps the target" (Some "post-far")
     (detail_id now_listed);
   Alcotest.(check (list string)) "and no thread is refetched" []
@@ -27413,9 +27413,9 @@ let test_uncached_knowledge_jumps () =
         (thread_gets pressed_cmds))
     [ ("Up", Keymap.Input.Up); ("Down", Keymap.Input.Down) ];
   (* The target's comments scroll in the detail pane. *)
-  let long_comment : Wire_knowledge.board_comment =
+  let long_comment : Wire_board.board_comment =
     {
-      Wire_knowledge.id = "c-far";
+      Wire_board.id = "c-far";
       post_id = "post-far";
       parent_id = None;
       author = "beta";
@@ -27433,7 +27433,7 @@ let test_uncached_knowledge_jumps () =
     Update.step ~now:t0 on_detail_pane (Msg.Key_event (char_key "v"))
   in
   Alcotest.(check bool) "the detail switched to the target's comments" true
-    (comments_view.knowledge.thread_view = Knowledge_store.Thread_comments);
+    (comments_view.knowledge.thread_view = Knowledge_state.Thread_comments);
   let scrolled, _ = press comments_view Keymap.Input.Down in
   Alcotest.(check bool) "Down scrolls the target's comment" true
     (scrolled.knowledge.thread_comment_scroll > 0);
@@ -27499,7 +27499,7 @@ let test_uncached_knowledge_jumps () =
   let feed_with_img =
     Observed.known ~observed_at:t0
       {
-        Wire_knowledge.posts = [ listed_with_img ];
+        Wire_board.posts = [ listed_with_img ];
         count = 1;
         sort_by = "recent";
         signal_only = true;
@@ -27592,13 +27592,13 @@ let test_uncached_knowledge_jumps () =
      | Observed.Loading _ | Observed.Value _ | Observed.Unreported | Observed.Failed _ ->
          false);
   (* Wiki: the jump lands before the index. *)
-  let summary slug : Wire_knowledge.wiki_page_summary =
+  let summary slug : Wire_wiki.wiki_page_summary =
     {
       slug;
       file = slug ^ ".md";
       title = "Title " ^ slug;
       summary = "Summary " ^ slug;
-      source = Wire_knowledge.Source_research;
+      source = Wire_wiki.Source_research;
       author = "alpha-1";
       created = "2026-11-01";
       updated = "2026-11-22";
@@ -27611,7 +27611,7 @@ let test_uncached_knowledge_jumps () =
       sha256 = "sha-" ^ slug;
     }
   in
-  let lint : Wire_knowledge.wiki_index_lint =
+  let lint : Wire_wiki.wiki_index_lint =
     {
       counts =
         {
@@ -27635,7 +27635,7 @@ let test_uncached_knowledge_jumps () =
       duplicate_title_candidates = [];
     }
   in
-  let index : Wire_knowledge.wiki_index =
+  let index : Wire_wiki.wiki_index =
     {
       pages_total = 3;
       pages = [ summary "alpha"; summary "beta"; summary "gamma" ];
@@ -27661,8 +27661,8 @@ let test_uncached_knowledge_jumps () =
   in
   Alcotest.(check (option string)) "the index selects the jumped page" (Some "gamma")
     (Option.map
-       (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-       (Knowledge_store.selected_wiki_page indexed.knowledge));
+       (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
+       (Knowledge_documents_store.selected_wiki_page indexed.knowledge));
   Alcotest.(check (list string)) "the index does not ask for the same page again"
     []
     (List.filter_map
@@ -27735,8 +27735,8 @@ let test_keeper_failing_since () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.apply_roster ~observed_at:t0 (roster_of keepers)
-        |> Fleet_store.apply_roster_extras extras;
+        |> Fleet_roster.apply_roster ~observed_at:t0 (roster_of keepers)
+        |> Fleet_roster.apply_roster_extras extras;
     }
   in
   let since_of name = Model.keeper_failing_since ~name m in
@@ -27806,8 +27806,8 @@ let test_keeper_turn_failure_streak () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.apply_roster ~observed_at:t0 (roster_of keepers)
-        |> Fleet_store.apply_roster_extras extras;
+        |> Fleet_roster.apply_roster ~observed_at:t0 (roster_of keepers)
+        |> Fleet_roster.apply_roster_extras extras;
     }
   in
   let streak_of name = Model.keeper_turn_failure_streak ~name m in
@@ -27838,7 +27838,7 @@ let test_wiki_body_link_follow_and_back () =
       (Msg.Resize { cols = 140; rows = 40 })
   in
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
-  let page slug body outgoing_links : Wire_knowledge.wiki_page_detail =
+  let page slug body outgoing_links : Wire_wiki.wiki_page_detail =
     {
       page = slug;
       slug;
@@ -27847,7 +27847,7 @@ let test_wiki_body_link_follow_and_back () =
         {
           title = slug;
           summary = "";
-          source = Wire_knowledge.Source_observation;
+          source = Wire_wiki.Source_observation;
           author = "alpha";
           created = "2026-11-20";
           updated = "2026-11-22";
@@ -27862,8 +27862,8 @@ let test_wiki_body_link_follow_and_back () =
       lint_findings = [];
     }
   in
-  let link text slug exists raw : Wire_knowledge.wiki_outgoing_link =
-    { text; target = Wire_knowledge.Link_page { slug; exists }; raw; line = 1 }
+  let link text slug exists raw : Wire_wiki.wiki_outgoing_link =
+    { text; target = Wire_wiki.Link_page { slug; exists }; raw; line = 1 }
   in
   (* The links sit below a screenful of text. *)
   let filler =
@@ -27879,16 +27879,16 @@ let test_wiki_body_link_follow_and_back () =
       ]
   in
   (* Page B embeds page A, which the index lists, and a page that is gone. *)
-  let embed slug exists label : Wire_knowledge.wiki_embed =
+  let embed slug exists label : Wire_wiki.wiki_embed =
     let raw =
       match label with
       | Some label -> Printf.sprintf "![[wiki:%s|%s]]" slug label
       | None -> Printf.sprintf "![[wiki:%s]]" slug
     in
     {
-      target = Wire_knowledge.Embed_wiki { slug; exists };
+      target = Wire_wiki.Embed_wiki { slug; exists };
       label;
-      syntax = Wire_knowledge.Embed_obsidian;
+      syntax = Wire_wiki.Embed_obsidian;
       raw;
     }
   in
@@ -27899,8 +27899,8 @@ let test_wiki_body_link_follow_and_back () =
       embeds = [ embed "page-a" true (Some "the start"); embed "page-gone" false None ];
     }
   in
-  let summary (d : Wire_knowledge.wiki_page_detail) :
-      Wire_knowledge.wiki_page_summary =
+  let summary (d : Wire_wiki.wiki_page_detail) :
+      Wire_wiki.wiki_page_summary =
     {
       slug = d.slug;
       file = d.file;
@@ -27919,7 +27919,7 @@ let test_wiki_body_link_follow_and_back () =
       sha256 = d.sha256;
     }
   in
-  let idx : Wire_knowledge.wiki_index =
+  let idx : Wire_wiki.wiki_index =
     {
       pages_total = 2;
       pages = [ summary page_a; summary page_b ];
@@ -27953,22 +27953,22 @@ let test_wiki_body_link_follow_and_back () =
       m0 with
       nav = { m0.nav with workspace = Nav.Knowledge; zoomed = true };
       knowledge =
-        Knowledge_store.empty
+        Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_wiki
-        |> Knowledge_store.apply_wiki_index ~observed_at:t0 idx
-        |> Knowledge_store.set_wiki_page ~slug:"page-a"
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0 idx
+        |> Knowledge_documents_store.set_wiki_page ~slug:"page-a"
              (Observed.known ~observed_at:t0 page_a)
-        |> Knowledge_store.set_wiki_page ~slug:"page-b"
+        |> Knowledge_documents_store.set_wiki_page ~slug:"page-b"
              (Observed.known ~observed_at:t0 page_b)
-        |> Knowledge_store.select_wiki_slug ~slug:"page-a";
+        |> Knowledge_documents_store.select_wiki_slug ~slug:"page-a";
     }
   in
   let shown (m : Model.t) =
     Option.map
-      (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-      (Knowledge_store.selected_wiki_page m.knowledge)
+      (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
+      (Knowledge_documents_store.selected_wiki_page m.knowledge)
   in
-  let link_of (m : Model.t) slug = Knowledge_store.selected_wiki_link ~slug m.knowledge in
+  let link_of (m : Model.t) slug = Knowledge_documents_store.selected_wiki_link ~slug m.knowledge in
   Alcotest.(check bool) "the zoomed page card is the wiki detail" true
     (Model.is_wiki_detail_active m_wiki);
   let m_plain_enter, _ = step m_wiki (key Keymap.Input.Enter) in
@@ -27990,7 +27990,7 @@ let test_wiki_body_link_follow_and_back () =
   Alcotest.(check (option string)) "the opened page has no link selected" None
     (link_of m3 "page-b");
   Alcotest.(check bool) "the opened page has a way back" true
-    (Option.is_some (Knowledge_store.wiki_link_back ~slug:"page-b" m3.knowledge));
+    (Option.is_some (Knowledge_documents_store.wiki_link_back ~slug:"page-b" m3.knowledge));
   let m_jumped, _ = Update_nav.jump_to_knowledge_wiki ~zoomed:true m3 "page-b" in
   Alcotest.(check bool) "a jump to the page forgets the way back" false
     (Update_nav.wiki_link_back_ready m_jumped);
@@ -28001,7 +28001,7 @@ let test_wiki_body_link_follow_and_back () =
   Alcotest.(check (option string)) "the list returns to the opened page" (Some "page-b")
     (shown { m3 with knowledge = moved_back });
   Alcotest.(check bool) "moving the list selection forgets the way back" true
-    (Option.is_none (Knowledge_store.wiki_link_back ~slug:"page-b" moved_back));
+    (Option.is_none (Knowledge_documents_store.wiki_link_back ~slug:"page-b" moved_back));
   let m4, _ = step m3 (key Keymap.Input.Escape) in
   Alcotest.(check (option string)) "Esc returns to the page the link was followed from"
     (Some "page-a") (shown m4);
@@ -28031,8 +28031,8 @@ let test_wiki_body_link_follow_and_back () =
       m1 with
       knowledge =
         m1.knowledge
-        |> Knowledge_store.apply_wiki_index ~observed_at:t0 stale_index
-        |> Knowledge_store.set_wiki_page ~slug:"page-b" Observed.unreported;
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0 stale_index
+        |> Knowledge_documents_store.set_wiki_page ~slug:"page-b" Observed.unreported;
     }
   in
   let followed, requests = step stale (key Keymap.Input.Enter) in
@@ -28051,7 +28051,7 @@ let test_wiki_body_link_follow_and_back () =
          | _ -> false)
        (Cmd.flatten requests));
   Alcotest.(check (option string)) "the detail target is B" (Some "page-b")
-    (Knowledge_store.selected_wiki_slug followed.knowledge);
+    (Knowledge_documents_store.selected_wiki_slug followed.knowledge);
   Alcotest.(check (option string)) "B has no summary yet" None (shown followed);
   let still_stale, index_requests =
     Update.step ~now:t0 followed
@@ -28059,7 +28059,7 @@ let test_wiki_body_link_follow_and_back () =
          { epoch = followed.epoch; reply = Msg.Reply_wiki_index (Ok stale_index) })
   in
   Alcotest.(check (option string)) "an index that still lacks B preserves the detail target"
-    (Some "page-b") (Knowledge_store.selected_wiki_slug still_stale.knowledge);
+    (Some "page-b") (Knowledge_documents_store.selected_wiki_slug still_stale.knowledge);
   Alcotest.(check (list string)) "the pending detail read is not reissued"
     [] (requested_wiki_pages index_requests);
   let loaded, _ =
@@ -28073,8 +28073,8 @@ let test_wiki_body_link_follow_and_back () =
   Alcotest.(check (option string)) "the selected detail can be read before the index lists B"
     (Some page_b.body_markdown)
     (Option.map
-       (fun (detail : Wire_knowledge.wiki_page_detail) -> detail.body_markdown)
-       (Observed.to_option (Knowledge_store.wiki_page_for ~slug:"page-b" loaded.knowledge)));
+       (fun (detail : Wire_wiki.wiki_page_detail) -> detail.body_markdown)
+       (Observed.to_option (Knowledge_documents_store.wiki_page_for ~slug:"page-b" loaded.knowledge)));
   let back, _ = step loaded (key Keymap.Input.Escape) in
   Alcotest.(check (option string)) "Esc follows the trail while B is still unlisted"
     (Some "page-a") (shown back);
@@ -29623,8 +29623,8 @@ let () =
                     { m0.server_identity with workspace = Some ws };
                   fleet =
                     m0.fleet
-                    |> Fleet_store.select_keeper "alpha"
-                    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace;
+                    |> Fleet_roster.select_keeper "alpha"
+                    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
                   nav =
                     {
                       m0.nav with
@@ -29693,7 +29693,7 @@ let () =
                               {
                                 keeper = "alpha";
                                 directive =
-                                  Wire_keeper_context.Directive_resume
+                                  Wire_keeper_control.Directive_resume
                                     { operator_operation_id };
                                 expected_workspace;
                               };
@@ -29785,7 +29785,7 @@ let () =
                 Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply })
               in
               let receive m reply = fst (receive_at ~now:t0 m reply) in
-              let note : Wire_keeper_context.keeper_operator_note =
+              let note : Wire_keeper_control.keeper_operator_note =
                 {
                   keeper = "alpha";
                   pending = true;
@@ -29857,7 +29857,7 @@ let () =
               in
               let shared ~keeper (m : Model.t) =
                 let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
-                Option.map (fun (n : Wire_keeper_context.keeper_operator_note) -> n.text)
+                Option.map (fun (n : Wire_keeper_control.keeper_operator_note) -> n.text)
                   (Observed.to_option ks.operator_note)
               in
               let rereads cmds =
@@ -29974,7 +29974,7 @@ let () =
               Alcotest.(check bool) "discarded draft GET still re-handshakes on mismatch" true
                 (not (Epoch.equal reset.epoch first.epoch) && has_get_health (Cmd.flatten cmds));
               let wrong_keeper =
-                Wire_keeper_context.decode_keeper_operator_note ~keeper:"alpha"
+                Wire_keeper_control.decode_keeper_operator_note ~keeper:"alpha"
                   (Yojson.Safe.from_string {|{"keeper":"beta","note":{"text":"foreign","created_at":1}}|})
                 |> Result.map_error (fun detail -> Msg.Decode_error detail)
               in
@@ -30042,11 +30042,11 @@ let () =
                 |> fst
               in
               let goals =
-                [ sample_goal (); sample_goal ~id:"executing" ~phase:Wire_work.Executing () ]
+                [ sample_goal (); sample_goal ~id:"executing" ~phase:Wire_goals.Executing () ]
               in
               let check_goals model =
                 Alcotest.(check (list string)) "current Goal identities" ["g-1"; "executing"]
-                  (List.map (fun (goal : Wire_work.goal) -> goal.id)
+                  (List.map (fun (goal : Wire_goals.goal) -> goal.id)
                      (Work_store.goals model.Model.work));
                 Alcotest.(check bool) "Goals remain fresh" false
                   (Observed.is_stale (Work_store.goals_read model.work));
@@ -30080,19 +30080,19 @@ let () =
           Alcotest.test_case "Planning refresh preserves the selected Goal"
             `Quick (fun () ->
               let goal id priority =
-                { (sample_goal ~id ~phase:Wire_work.Executing ()) with priority }
+                { (sample_goal ~id ~phase:Wire_goals.Executing ()) with priority }
               in
               let a, b = goal "a" 1, goal "b" 2 in
-              let task id goal_link status : Wire_work.task =
+              let task id goal_link status : Wire_tasks.task =
                 { id; title = id; description = None; priority = 1; status;
-                  goal_link = Wire_work.Linked goal_link;
+                  goal_link = Wire_tasks.Linked goal_link;
                   created_at = None; updated_at = None;
                   unanswered_rejection = None }
               in
               let done_status =
-                Wire_work.Done { assignee = "alpha"; completed_at = ""; notes = None }
+                Wire_tasks.Done { assignee = "alpha"; completed_at = ""; notes = None }
               in
-              let a_task = task "ta" a.id Wire_work.Todo in
+              let a_task = task "ta" a.id Wire_tasks.Todo in
               let b_task = task "tb" b.id done_status in
               let initial = Model.initial ~auth_session:Rbac.admin_session () in
               let initial =
@@ -30103,7 +30103,7 @@ let () =
                   { goals = [a; b]; tasks = [a_task; b_task] } initial
               in
               let selected work =
-                Option.map (fun (goal : Wire_work.goal) -> goal.id)
+                Option.map (fun (goal : Wire_goals.goal) -> goal.id)
                   (Work_store.selected_goal work)
               in
               Alcotest.(check (option string)) "selection follows observed completion"
@@ -30116,7 +30116,7 @@ let () =
               let changed =
                 Work_store.apply_planning ~observed_at:t0
                   { goals = [a; b]; tasks = [ { a_task with status = done_status };
-                                            { b_task with status = Wire_work.Todo } ] }
+                                            { b_task with status = Wire_tasks.Todo } ] }
                   stale
               in
               Alcotest.(check (option string)) "a new rank preserves the selected identity"
@@ -30152,7 +30152,7 @@ let () =
               let all, all_read = toggle first_pending in
               let awaiting, pending_now = toggle all in
               let snapshot =
-                match Wire_work.decode_verification_snapshot
+                match Wire_verification.decode_verification_snapshot
                         (empty_verification_page ~awaiting_unresolved_total:1) with
                 | Ok data -> data
                 | Error message -> Alcotest.fail message
@@ -30185,7 +30185,7 @@ let () =
                 true (Observed.is_stale result_after_invalidation.work.verifications);
               let failure =
                 { snapshot with coverage = { snapshot.coverage with
-                    backlog_issue = Some (Wire_work.Backlog_unreadable "current backlog unavailable");
+                    backlog_issue = Some (Wire_verification.Backlog_unreadable "current backlog unavailable");
                     unreadable_total = Some 11 } }
               in
               let failed = receive result_after_invalidation next_read (Ok failure) in
@@ -30216,7 +30216,7 @@ let () =
                   server_identity = { m0.server_identity with workspace = Some ws };
                 }
               in
-              let gate_snap : Wire_work.gate_snapshot =
+              let gate_snap : Wire_gate.gate_snapshot =
                 {
                   generated_at = Some "2026-11-24T09:00:00Z";
                   pending_error = None;
@@ -30296,7 +30296,7 @@ let () =
                              Cmd.Post_gate_mode
                                {
                                  external_lane = false;
-                                 mode = Wire_work.Gate_manual;
+                                 mode = Wire_gate.Gate_manual;
                                };
                            _;
                          } ->
@@ -30351,7 +30351,7 @@ let () =
                              Cmd.Post_keeper_tool_approval_mode
                                {
                                  keeper = "alpha";
-                                 mode = Wire_work.Approval_yolo;
+                                 mode = Wire_gate.Approval_yolo;
                                };
                            _;
                          } ->
@@ -31936,7 +31936,7 @@ let () =
               in
               Alcotest.(check string) "Right updates board_sort recent -> hot"
                 "hot"
-                (Wire_knowledge.board_sort_to_string
+                (Wire_board.board_sort_to_string
                    m_bs1.knowledge.board_sort_by);
               Alcotest.(check int) "tui.board_sort leaves dirty_count = 0" 0
                 (Config_store.dirty_count m_bs1.config);
@@ -32016,7 +32016,7 @@ let () =
                     Update.step ~now:t1 m (Msg.Key_event (char_key "S"))
                   in
                   collect_sorts (n - 1)
-                    (Wire_knowledge.board_sort_to_string
+                    (Wire_board.board_sort_to_string
                        m_next.knowledge.board_sort_by
                     :: acc)
                     m_next
@@ -32169,7 +32169,7 @@ let () =
                 0 m_diff_sec.config.selected_field_index;
               (* 5. Unified < / > (Step_context_item) steps Published Artifact revisions
                     on Knowledge > Artifacts split and zoomed detail (with { / } alias preserved) *)
-              let art_entry : Wire_knowledge.artifact_entry =
+              let art_entry : Wire_artifacts.artifact_entry =
                 {
                   id = "art-rev-1";
                   revision = 2;
@@ -32186,7 +32186,7 @@ let () =
                 }
               in
               let mk_rev revision title sha_ch bytes created_at_unix :
-                  Wire_knowledge.artifact_revision_summary =
+                  Wire_artifacts.artifact_revision_summary =
                 {
                   revision;
                   title;
@@ -32202,7 +32202,7 @@ let () =
                   goal_id = None;
                 }
               in
-              let art_detail : Wire_knowledge.published_artifact_detail =
+              let art_detail : Wire_artifacts.published_artifact_detail =
                 {
                   artifact = art_entry;
                   content = "# Rev 2";
@@ -32216,10 +32216,10 @@ let () =
                 }
               in
               let k_art =
-                Knowledge_store.empty
+                Knowledge_state.empty
                 |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-                |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art_entry ]
-                |> Knowledge_store.apply_artifact_detail ~observed_at:t0
+                |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art_entry ]
+                |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0
                      art_detail
               in
               let has_rev_get want_rev cmds =
@@ -32296,7 +32296,7 @@ let () =
                     {
                       m1.fleet with
                       interrupting_turn_tokens =
-                        Fleet_store.String_map.singleton "alpha" "itok-stale";
+                        Fleet_state.String_map.singleton "alpha" "itok-stale";
                     };
                   runtime =
                     {
@@ -32327,7 +32327,7 @@ let () =
               Alcotest.(check bool) "epoch incremented on new instance_id" true
                 (not (Epoch.equal m_busy.epoch m_next.epoch));
               Alcotest.(check bool) "interrupting_turn_tokens cleared" true
-                (Fleet_store.String_map.is_empty m_next.fleet.interrupting_turn_tokens);
+                (Fleet_state.String_map.is_empty m_next.fleet.interrupting_turn_tokens);
               Alcotest.(check bool) "mcp_call_form cleared" true
                 (Option.is_none m_next.runtime.mcp_call_form);
               Alcotest.(check bool) "loading mcp_call_result cleared to Absent" true
@@ -32694,9 +32694,9 @@ let () =
                 "Esc #3 closes Incidents overlay" true
                 (Option.is_none m_e3.nav.overlay);
               (* 2. Knowledge > Memory: [D] pins Window_revs + zooms; Esc unzooms then restores previous window *)
-              let mdiff : Wire_knowledge.memory_diff =
+              let mdiff : Wire_memory_diff.memory_diff =
                 {
-                  scope = Wire_knowledge.Scope_world;
+                  scope = Wire_memory_diff.Scope_world;
                   range =
                     {
                       window = Some "7d";
@@ -32716,7 +32716,7 @@ let () =
                       unreadable_event_lines = 0;
                     };
                   body =
-                    Wire_knowledge.World_diff
+                    Wire_memory_diff.World_diff
                       {
                         counts =
                           {
@@ -32737,12 +32737,12 @@ let () =
                 }
               in
               let k7d =
-                Knowledge_store.empty
+                Knowledge_state.empty
                 |> Knowledge_store.set_tab Nav.Knowledge_memory
-                |> Knowledge_store.set_memory_diff_window
-                     Knowledge_store.Window_7d
-                |> Knowledge_store.set_memory_diff ~keeper:None
-                     ~window:Knowledge_store.Window_7d
+                |> Knowledge_memory_store.set_memory_diff_window
+                     Knowledge_state.Window_7d
+                |> Knowledge_memory_store.set_memory_diff ~keeper:None
+                     ~window:Knowledge_state.Window_7d
                      (Observed.known ~observed_at:t0 mdiff)
               in
               let m_mem =
@@ -32758,9 +32758,9 @@ let () =
                 true
                 (Option.is_none (Model.active_inspector m_pin)
                 && m_pin.nav.zoomed
-                && Knowledge_store.equal_memory_diff_window
+                && Knowledge_state.equal_memory_diff_window
                      m_pin.knowledge.memory_diff_window
-                     (Knowledge_store.Window_revs { from_rev = 10; to_rev = 22 })
+                     (Knowledge_state.Window_revs { from_rev = 10; to_rev = 22 })
                 && List.exists
                      (function
                        | Cmd.Http_get
@@ -32769,7 +32769,7 @@ let () =
                                Cmd.Get_memory_diff
                                  {
                                    window =
-                                     Knowledge_store.Window_revs
+                                     Knowledge_state.Window_revs
                                        { from_rev = 10; to_rev = 22 };
                                    _;
                                  };
@@ -32783,13 +32783,13 @@ let () =
                 "First Esc unzooms pinned Memory while keeping Window_revs pinned"
                 true
                 ((not m_p_esc1.nav.zoomed)
-                && Knowledge_store.is_memory_diff_pinned m_p_esc1.knowledge);
+                && Knowledge_memory_store.is_memory_diff_pinned m_p_esc1.knowledge);
               let m_p_esc2, _ = step_k m_p_esc1 (key Keymap.Input.Escape) in
               Alcotest.(check bool)
                 "Second Esc unpins Window_revs back to prior Window_7d" true
-                (Knowledge_store.equal_memory_diff_window
+                (Knowledge_state.equal_memory_diff_window
                    m_p_esc2.knowledge.memory_diff_window
-                   Knowledge_store.Window_7d));
+                   Knowledge_state.Window_7d));
           Alcotest.test_case
             "TUI tool expand: Space+Ctrl+O parity, bounded /tool-result hydration & multi-page pagination"
             `Quick
@@ -32814,10 +32814,10 @@ let () =
                 {
                   base with
                   fleet =
-                    Fleet_store.apply_keepers ~observed_at:t0
+                    Fleet_roster.apply_keepers ~observed_at:t0
                       [ sample_keeper keeper; sample_keeper "beta-2" ]
                       base.fleet
-                    |> Fleet_store.select_keeper keeper;
+                    |> Fleet_roster.select_keeper keeper;
                   nav =
                     {
                       base.nav with
@@ -32830,7 +32830,7 @@ let () =
               (* 1. Space + Ctrl+O non-deadlock parity + mode toasts *)
               let m_sp, _ = Update.step ~now:t0 m0 (Msg.Key_event (char_key " ")) in
               Alcotest.(check bool) "Space expands chat_tools_mode to Tools_full" true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_sp)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_sp)
                    Slash.Tools_full);
               Alcotest.(check bool) "Space sets chat_turn_details_expanded=true" true
                 m_sp.fleet.chat_turn_details_expanded;
@@ -32842,7 +32842,7 @@ let () =
               Alcotest.(check bool)
                 "Ctrl+O after Space never deadlocks (cycles to Tools_compact)"
                 true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_co)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_co)
                    Slash.Tools_compact);
               Alcotest.(check bool)
                 "Ctrl+O to Tools_compact clears chat_turn_details_expanded"
@@ -32854,7 +32854,7 @@ let () =
               in
               Alcotest.(check bool)
                 "/tools compact after Space returns to Tools_compact" true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_slash_cmp)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_slash_cmp)
                    Slash.Tools_compact
                  && not m_slash_cmp.fleet.chat_turn_details_expanded);
               let m_res_mode, _ =
@@ -32862,14 +32862,14 @@ let () =
                   (Msg.Key_event (char_key ~ctrl:true "o"))
               in
               Alcotest.(check bool) "Ctrl+O compact -> results" true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_res_mode)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_res_mode)
                    Slash.Tools_results);
               let m_sp_collapse, _ =
                 Update.step ~now:t1 m_res_mode (Msg.Key_event (char_key " "))
               in
               Alcotest.(check bool) "Space from Tools_results collapses to Tools_compact"
                 true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_sp_collapse)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_sp_collapse)
                    Slash.Tools_compact);
               (* 2. Bounded on-demand /tool-result hydration (max 6 most recent) + in-flight & keeper guards *)
               let mk_tool_msg idx : Wire_fleet.chat_message =
@@ -32992,7 +32992,7 @@ let () =
                              execution_id = "ex-8";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "ex-8";
@@ -33029,7 +33029,7 @@ let () =
                 {
                   m_full_cont with
                   fleet =
-                    Fleet_store.start_chat_stream ~keeper ~request_id:"req-live-9"
+                    Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-live-9"
                       m_full_cont.fleet;
                 }
               in
@@ -33065,13 +33065,13 @@ let () =
                      | _ -> false)
                    (tool_result_gets cmds_ready));
               let live_buf =
-                Fleet_store.String_map.find keeper m_ready.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_ready.fleet.chat_streams
               in
               Alcotest.(check (option string))
                 "active_tool_call retains execution_id" (Some "ex-live-9")
                 (List.hd live_buf.tools).execution_id;
               (* 3. Multi-page pagination in Keeper_tool_calls via [Enter] + [Space] & 32-entry LRU *)
-              let call_entry : Wire_keeper_context.tool_call_entry =
+              let call_entry : Wire_keeper_tool_calls.tool_call_entry =
                 {
                   ts_unix = 1_700_000_050.0;
                   tool = "bash";
@@ -33079,7 +33079,7 @@ let () =
                   tool_use_id = Some "tu-big";
                   turn_kind = Some "direct";
                   duration_ms = Some 80.0;
-                  outcome = Wire_keeper_context.Succeeded;
+                  outcome = Wire_keeper_tool_calls.Succeeded;
                   failure_class = None;
                   execution_mode = None;
                   batch_index = None;
@@ -33109,7 +33109,7 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.set_keeper_dive_tab Nav.Keeper_trace m0.fleet;
+                    Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace m0.fleet;
                   keeper_context = kc;
                 }
               in
@@ -33137,7 +33137,7 @@ let () =
                              execution_id = "exec-big";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "exec-big";
@@ -33179,7 +33179,7 @@ let () =
                              execution_id = "exec-big";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "exec-big";
@@ -33210,7 +33210,7 @@ let () =
                              execution_id = "exec-big";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "exec-big";
@@ -33233,7 +33233,7 @@ let () =
               in
               (match Keeper_context_store.tool_result_for_selected_call ks_final with
               | Some
-                  (Wire_keeper_context.Tool_result_page
+                  (Wire_keeper_tool_calls.Tool_result_page
                      { offset = 0; next_offset = 40000; eof = true; content; _ }) ->
                   Alcotest.(check string) "multi-page content accumulated cleanly"
                     "PART0\nPART1\n" content
@@ -33245,7 +33245,7 @@ let () =
                      (fun acc eid ->
                        Keeper_context_store.apply_tool_result ~observed_at:t1
                          ~keeper ~execution_id:eid
-                         Wire_keeper_context.Tool_result_pending acc)
+                         Wire_keeper_tool_calls.Tool_result_pending acc)
                      Keeper_context_store.empty
               in
               let ks_lru = Keeper_context_store.get_keeper ~keeper kc_lru in
@@ -33285,7 +33285,7 @@ let () =
                      ~execution_id:"exec-orphan"
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-orphan"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-orphan";
@@ -33314,7 +33314,7 @@ let () =
                 Keeper_context_store.empty
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-zp"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-zp";
@@ -33331,7 +33331,7 @@ let () =
                         })
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-zp"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-zp";
@@ -33353,7 +33353,7 @@ let () =
                       ~execution_id:"exec-zp"
                       (Keeper_context_store.get_keeper ~keeper kc_zp0))
                with
-              | Some (Wire_keeper_context.Tool_result_page { content; eof; _ }) ->
+              | Some (Wire_keeper_tool_calls.Tool_result_page { content; eof; _ }) ->
                   Alcotest.(check string) "zero-progress keeps CHUNK0 without duplicating"
                     "CHUNK0" content;
                   Alcotest.(check bool) "zero-progress keeps eof=false" false eof
@@ -33364,7 +33364,7 @@ let () =
                 kc_zp0
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-zp"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-zp";
@@ -33387,7 +33387,7 @@ let () =
                       ~execution_id:"exec-zp" ks_mixed)
                with
               | Some
-                  (Wire_keeper_context.Tool_result_page
+                  (Wire_keeper_tool_calls.Tool_result_page
                      { content; eof; next_offset; encoding; _ }) ->
                   Alcotest.(check string)
                     "utf-8 -> base64 preserves utf-8 and appends binary marker"
@@ -33420,7 +33420,7 @@ let () =
                 Keeper_context_store.empty
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-b64"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-b64";
@@ -33442,7 +33442,7 @@ let () =
                    (Keeper_context_store.tool_result_for_execution
                       ~execution_id:"exec-b64" ks_b64)
                with
-              | Some (Wire_keeper_context.Tool_result_page { content; eof; _ }) ->
+              | Some (Wire_keeper_tool_calls.Tool_result_page { content; eof; _ }) ->
                   Alcotest.(check string) "offset=0 base64 displays marker"
                     "[binary/base64 · 32768B]" content;
                   Alcotest.(check bool)
@@ -33487,7 +33487,7 @@ let () =
                    ~execution_id:"exec-big" ks_503);
               (match Keeper_context_store.tool_result_for_selected_call ks_503 with
               | Some
-                  (Wire_keeper_context.Tool_result_page
+                  (Wire_keeper_tool_calls.Tool_result_page
                      { content = "PART0\n"; next_offset = 16384; eof = false; _ })
                 ->
                   ()
@@ -33543,7 +33543,7 @@ let () =
                              execution_id = "exec-big";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "exec-big";
@@ -33573,7 +33573,7 @@ let () =
               (match
                  Keeper_context_store.tool_result_for_selected_call ks_after_retry
                with
-              | Some (Wire_keeper_context.Tool_result_page { content; eof = true; _ }) ->
+              | Some (Wire_keeper_tool_calls.Tool_result_page { content; eof = true; _ }) ->
                   Alcotest.(check string) "recovered continuation appends cleanly"
                     "PART0\nPART1_RECOVERED\n" content
               | _ -> Alcotest.fail "expected recovered full Tool_result_page");
@@ -33655,7 +33655,7 @@ let () =
                    ~execution_id:"exec-big" ks_cont_404);
               (match Keeper_context_store.tool_result_for_selected_call ks_cont_404 with
               | Some
-                  (Wire_keeper_context.Tool_result_page
+                  (Wire_keeper_tool_calls.Tool_result_page
                      { content = "PART0\n"; next_offset = 16384; eof = false; _ })
                 ->
                   ()
@@ -33708,7 +33708,7 @@ let () =
                 (Keeper_context_store.is_tool_result_inflight
                    ~execution_id:"exec-big" ks_409);
               (match Keeper_context_store.tool_result_for_selected_call ks_409 with
-              | Some (Wire_keeper_context.Tool_result_page { content = "PART0\n"; _ }) ->
+              | Some (Wire_keeper_tool_calls.Tool_result_page { content = "PART0\n"; _ }) ->
                   ()
               | _ ->
                   Alcotest.fail
@@ -33762,7 +33762,7 @@ let () =
               in
               let ks_tall = Keeper_context_store.get_keeper ~keeper kc_tall in
               let total_detail_lines =
-                List.length (Chat_transcript.flattened_tool_call_lines ks_tall tall_call)
+                List.length (Chat_tool_output.flattened_tool_call_lines ks_tall tall_call)
               in
               let m_tall0 =
                 {
@@ -33838,7 +33838,7 @@ let () =
                 m_tc0.keeper_context
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-big"
-                     Wire_keeper_context.Tool_result_pending
+                     Wire_keeper_tool_calls.Tool_result_pending
                 |> Keeper_context_store.mark_tool_result_absent ~keeper
                      ~execution_id:"exec-big"
               in
@@ -33852,13 +33852,13 @@ let () =
                 Keeper_context_store.empty
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-pend"
-                     Wire_keeper_context.Tool_result_pending
+                     Wire_keeper_tool_calls.Tool_result_pending
                 |> Keeper_context_store.mark_tool_result_inflight ~keeper
                      ~execution_id:"exec-pend"
                 |> Keeper_context_store.get_keeper ~keeper
               in
               let secs_retry =
-                Chat_transcript.project_tool_details
+                Chat_tool_groups.project_tool_details
                   ~tools_mode:Slash.Tools_results ~args:None ~inline_result:None
                   ~execution_id:(Some "exec-pend") ~tool_running:false
                   ~keeper_state:ks_retry_inflight
@@ -33868,12 +33868,12 @@ let () =
                 true
                 (List.exists
                    (function
-                     | Chat_transcript.Tool_section_notice { text; _ } ->
+                     | Chat_tool_groups.Tool_section_notice { text; _ } ->
                          String.equal
                            (Say.resolve Say.Lang_en text)
                            "Loading result…"
-                     | Chat_transcript.Tool_section_label _
-                     | Chat_transcript.Tool_section_payload _ ->
+                     | Chat_tool_groups.Tool_section_label _
+                     | Chat_tool_groups.Tool_section_payload _ ->
                          false)
                    secs_retry));
           Alcotest.test_case
@@ -33886,10 +33886,10 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.apply_keepers ~observed_at:t0
+                    Fleet_roster.apply_keepers ~observed_at:t0
                       [ sample_keeper "alpha"; sample_keeper "beta" ]
                       m0.fleet
-                    |> Fleet_store.select_keeper "alpha";
+                    |> Fleet_roster.select_keeper "alpha";
                 }
               in
               (* 1. /model over a Keeper opens Models at that Keeper *)
@@ -33916,9 +33916,9 @@ let () =
                   nav = { m_n.nav with workspace = Nav.Keepers; zoomed = true };
                   fleet =
                     m_n.fleet
-                    |> Fleet_store.select_keeper "alpha"
-                    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-                    |> Fleet_store.apply_turns ~observed_at:t0
+                    |> Fleet_roster.select_keeper "alpha"
+                    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+                    |> Fleet_turns.apply_turns ~observed_at:t0
                          [
                            {
                              keeper_name = "alpha";
@@ -34001,7 +34001,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Keepers; pane_index = 1 };
                   fleet =
-                    Fleet_store.set_keeper_dive_tab Nav.Keeper_identity base.fleet;
+                    Fleet_roster.set_keeper_dive_tab Nav.Keeper_identity base.fleet;
                   keeper_context = kc_with_url;
                 }
               in
@@ -34020,7 +34020,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Keepers; pane_index = 1 };
                   fleet =
-                    Fleet_store.set_keeper_dive_tab Nav.Keeper_config base.fleet;
+                    Fleet_roster.set_keeper_dive_tab Nav.Keeper_config base.fleet;
                 }
               in
               let m_cfg_a, _ = step_k m_cfg_p1 (char_key "a") in
@@ -34128,10 +34128,10 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.apply_keepers ~observed_at:t0
+                    Fleet_roster.apply_keepers ~observed_at:t0
                       [ sample_keeper "alpha"; sample_keeper "beta" ]
                       m0.fleet
-                    |> Fleet_store.select_keeper "alpha";
+                    |> Fleet_roster.select_keeper "alpha";
                 }
               in
               (* 1. [t] and { / } switch Trace sections cleanly without overloading [v] *)
@@ -34139,7 +34139,7 @@ let () =
                 {
                   base with
                   nav = { base.nav with workspace = Nav.Keepers; pane_index = 1 };
-                  fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_trace base.fleet;
+                  fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace base.fleet;
                 }
               in
               let m_tr_v1, _ = step_k m_tr0 (char_key "v") in
@@ -34292,7 +34292,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Keepers; pane_index = 1 };
                   fleet =
-                    Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox
+                    Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox
                       base.fleet;
                 }
               in
@@ -34324,7 +34324,7 @@ let () =
             `Quick
             (fun () ->
               let step_k m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
-              let p1 : Wire_knowledge.board_post =
+              let p1 : Wire_board.board_post =
                 {
                   id = "w3-p1";
                   title = "W3 Post";
@@ -34340,13 +34340,13 @@ let () =
       attachments = [];
                   author_karma = Observed.absent;
                   is_signal = true;
-                  post_kind = Some Wire_knowledge.Human_post;
-                  visibility = Some Wire_knowledge.Vis_public;
+                  post_kind = Some Wire_board.Human_post;
+                  visibility = Some Wire_board.Vis_public;
                   succession_chain_root_id = None;
                   chain_depth = None;
                 }
               in
-              let c1 : Wire_knowledge.board_comment =
+              let c1 : Wire_board.board_comment =
                 {
                   id = "w3-c1";
                   post_id = "w3-p1";
@@ -34358,7 +34358,7 @@ let () =
                   attachments = [];
                 }
               in
-              let c2 : Wire_knowledge.board_comment =
+              let c2 : Wire_board.board_comment =
                 {
                   id = "w3-c2";
                   post_id = "w3-p1";
@@ -34370,7 +34370,7 @@ let () =
                   attachments = [];
                 }
               in
-              let art : Wire_knowledge.artifact_entry =
+              let art : Wire_artifacts.artifact_entry =
                 {
                   id = "w3-art-1";
                   revision = 1;
@@ -34393,7 +34393,7 @@ let () =
                          Printf.sprintf "needle hit line %d" i
                        else Printf.sprintf "filler line %d" i))
               in
-              let art_detail : Wire_knowledge.published_artifact_detail =
+              let art_detail : Wire_artifacts.published_artifact_detail =
                 {
                   artifact = art;
                   content = art_body;
@@ -34403,18 +34403,18 @@ let () =
               in
               let base0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
               let k0 =
-                Knowledge_store.empty
+                Knowledge_state.empty
                 |> Knowledge_store.set_tab Nav.Knowledge_board
-                |> Knowledge_store.apply_board ~observed_at:t0
+                |> Knowledge_board_store.apply_board ~observed_at:t0
                      {
-                       Wire_knowledge.posts = [ p1 ];
+                       Wire_board.posts = [ p1 ];
                        count = 1;
                        sort_by = "recent";
                        signal_only = true;
                      }
-                |> Knowledge_store.apply_thread ~observed_at:t0 (p1, [ c1; c2 ])
-                |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art ]
-                |> Knowledge_store.apply_artifact_detail ~observed_at:t0 art_detail
+                |> Knowledge_board_store.apply_thread ~observed_at:t0 (p1, [ c1; c2 ])
+                |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art ]
+                |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 art_detail
               in
               let m_board =
                 {
@@ -34432,13 +34432,13 @@ let () =
               let m_bc, _ = step_k m_bz (char_key "v") in
               Alcotest.(check bool) "[v] switches Board detail to Thread_comments"
                 true
-                (m_bc.knowledge.thread_view = Knowledge_store.Thread_comments);
+                (m_bc.knowledge.thread_view = Knowledge_state.Thread_comments);
               let m_bc_tab, _ = step_k m_bc (key Keymap.Input.Tab) in
               Alcotest.(check bool)
                 "Tab in Thread_comments moves to sidebar instead of toggling thread_view"
                 true
                 (m_bc_tab.nav.sidebar_focused
-                 && m_bc_tab.knowledge.thread_view = Knowledge_store.Thread_comments);
+                 && m_bc_tab.knowledge.thread_view = Knowledge_state.Thread_comments);
               (* 3. > steps to c2, [y] copies c2 body, 1st Esc returns to Thread_post, 2nd Esc unzooms *)
               let m_bc2, _ = step_k m_bc (char_key ">") in
               let _, cmds_y = step_k m_bc2 (char_key "y") in
@@ -34453,7 +34453,7 @@ let () =
               Alcotest.(check bool) "1st Esc exits Thread_comments while staying zoomed"
                 true
                 (m_esc1.nav.zoomed
-                 && m_esc1.knowledge.thread_view = Knowledge_store.Thread_post);
+                 && m_esc1.knowledge.thread_view = Knowledge_state.Thread_post);
               let m_esc2, _ = step_k m_esc1 (key Keymap.Input.Escape) in
               Alcotest.(check bool) "2nd Esc unzooms Board" false m_esc2.nav.zoomed;
               (* 4. Artifacts zoomed '/' + [n] updates detail_scroll_offset (never dive_scroll_offset),
@@ -34516,29 +34516,29 @@ let () =
             `Quick
             (fun () ->
               let step_k m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
-              let g1 = sample_goal ~id:"w3-g1" ~phase:Wire_work.Executing () in
-              let tk1 : Wire_work.task =
+              let g1 = sample_goal ~id:"w3-g1" ~phase:Wire_goals.Executing () in
+              let tk1 : Wire_tasks.task =
                 {
                   id = "w3-tk1";
                   title = "W3 Task 1";
                   description = Some "Task description line";
                   priority = 1;
                   status =
-                    Wire_work.InProgress
+                    Wire_tasks.InProgress
                       { assignee = "alpha"; started_at = "2026-11-25T10:00:00Z" };
-                  goal_link = Wire_work.Linked "w3-g1";
+                  goal_link = Wire_tasks.Linked "w3-g1";
                   created_at = Some "2026-11-25T09:00:00Z";
                   updated_at = Some "2026-11-25T10:00:00Z";
                   unanswered_rejection = None;
                 }
               in
-              let g2 : Wire_work.goal =
+              let g2 : Wire_goals.goal =
                 { g1 with id = "w3-g2"; title = "Wave 3 Second Goal" }
               in
-              let tk2 : Wire_work.task =
-                { tk1 with id = "w3-t2"; title = "Wave 3 Task 2"; goal_link = Wire_work.Linked "w3-g2" }
+              let tk2 : Wire_tasks.task =
+                { tk1 with id = "w3-t2"; title = "Wave 3 Task 2"; goal_link = Wire_tasks.Linked "w3-g2" }
               in
-              let v1 : Wire_work.verification_request =
+              let v1 : Wire_verification.verification_request =
                 {
                   request_id = "w3-v1";
                   task_id = "w3-t1";
@@ -34547,7 +34547,7 @@ let () =
                   created_at_unix = Some 1700000000.0;
                   completion_contract = [];
                   required_artifacts = [];
-                  submitted_evidence = Wire_work.Submitted [];
+                  submitted_evidence = Wire_verification.Submitted [];
                   evidence_projection_error = None;
                   review_observation = None;
                 }
@@ -34621,7 +34621,7 @@ let () =
                 true
                 (Nav.equal_work_tab m_g2_tk.work.active_tab Nav.Work_tasks
                  && Option.equal String.equal
-                      (Option.map (fun (t : Wire_work.task) -> t.id)
+                      (Option.map (fun (t : Wire_tasks.task) -> t.id)
                          (Work_store.selected_task m_g2_tk.work))
                       (Some "w3-t2"));
               let m_g2_back1, _ = step_k m_g2_tk (key Keymap.Input.Escape) in
@@ -34632,7 +34632,7 @@ let () =
                 (Nav.equal_work_tab m_g2_back2.work.active_tab Nav.Work_pipeline
                  && m_g2_back2.nav.zoomed
                  && Option.equal String.equal
-                      (Option.map (fun (g : Wire_work.goal) -> g.id)
+                      (Option.map (fun (g : Wire_goals.goal) -> g.id)
                          (Work_store.selected_goal m_g2_back2.work))
                       (Some "w3-g2"));
               (* #54821 review: an unlisted goal or task ID never zooms whatever
@@ -35017,7 +35017,7 @@ let () =
                     {
                       (Knowledge_store.set_tab Nav.Knowledge_memory base.knowledge)
                       with
-                      memory_subview = Knowledge_store.Mem_diff_flow;
+                      memory_subview = Knowledge_state.Mem_diff_flow;
                     };
                 }
               in
@@ -35031,11 +35031,11 @@ let () =
                  && m_kmem_e.nav.keeper_detail_scroll_offset = 17
                  && m_kmem_f.nav.keeper_detail_scroll_offset = 17
                  && m_kmem_t.knowledge.memory_view_mode
-                    = Knowledge_store.View_diff
+                    = Knowledge_state.View_diff
                  && m_kmem_e.knowledge.memory_view_mode
-                    = Knowledge_store.View_evolution
+                    = Knowledge_state.View_evolution
                  && m_kmem_f.knowledge.memory_view_mode
-                    = Knowledge_store.View_facts));
+                    = Knowledge_state.View_facts));
           Alcotest.test_case
             "Infra_sandboxes [e] opens keeper Sandbox settings and [S] opens runtime SSH pools settings"
             `Quick
@@ -35328,15 +35328,15 @@ let () =
               let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
               let fleet =
                 m0.fleet
-                |> Fleet_store.apply_keepers ~observed_at:t0
+                |> Fleet_roster.apply_keepers ~observed_at:t0
                      [ sample_keeper "alpha" ]
-                |> Fleet_store.select_keeper "alpha"
+                |> Fleet_roster.select_keeper "alpha"
               in
               let zoomed_h_for tab =
                 let m =
                   {
                     m0 with
-                    fleet = Fleet_store.set_keeper_dive_tab tab fleet;
+                    fleet = Fleet_roster.set_keeper_dive_tab tab fleet;
                     nav = { m0.nav with workspace = Nav.Keepers; zoomed = true };
                   }
                 in
@@ -35601,14 +35601,14 @@ let () =
                      })
               in
               let tools =
-                match Fleet_store.String_map.find_opt "alpha" m_s4.fleet.chat_streams with
+                match Fleet_state.String_map.find_opt "alpha" m_s4.fleet.chat_streams with
                 | Some buf -> buf.tools
                 | None -> Alcotest.fail "missing alpha chat stream"
               in
               let find_label name =
                 match
                   List.find_opt
-                    (fun (tc : Fleet_store.active_tool_call) ->
+                    (fun (tc : Fleet_state.active_tool_call) ->
                       String.equal tc.tool_name name)
                     tools
                 with
@@ -35633,14 +35633,14 @@ let () =
                      })
               in
               let tools_after =
-                match Fleet_store.String_map.find_opt "alpha" m_s5.fleet.chat_streams with
+                match Fleet_state.String_map.find_opt "alpha" m_s5.fleet.chat_streams with
                 | Some buf -> buf.tools
                 | None -> Alcotest.fail "missing alpha chat stream after unmatched settle"
               in
               let find_label_after name =
                 match
                   List.find_opt
-                    (fun (tc : Fleet_store.active_tool_call) ->
+                    (fun (tc : Fleet_state.active_tool_call) ->
                       String.equal tc.tool_name name)
                     tools_after
                 with
@@ -35716,11 +35716,11 @@ let () =
                 in
                 let fleet =
                   m.fleet
-                  |> Fleet_store.apply_keepers ~observed_at:t0
+                  |> Fleet_roster.apply_keepers ~observed_at:t0
                        [ sample_keeper keeper ]
-                  |> Fleet_store.select_keeper keeper
-                  |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-                  |> Fleet_store.update_chat_control_token ~keeper ~token:"ctrl-1"
+                  |> Fleet_roster.select_keeper keeper
+                  |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+                  |> Fleet_turns.update_chat_control_token ~keeper ~token:"ctrl-1"
                 in
                 {
                   m with
@@ -35759,7 +35759,7 @@ let () =
                         { operation_id = Some "op-ghost"; turn_ref = None; reply = None }))
               in
               Alcotest.(check bool) "lone observer RUN_FINISHED spawns no ghost buffer"
-                true (Fleet_store.String_map.is_empty m_ghost1.fleet.chat_streams);
+                true (Fleet_state.String_map.is_empty m_ghost1.fleet.chat_streams);
               Alcotest.(check int) "lone observer RUN_FINISHED emits no cmds" 0
                 (List.length (Cmd.flatten cmds_ghost1));
               let m_ghost2, _ =
@@ -35774,7 +35774,7 @@ let () =
                         }))
               in
               Alcotest.(check bool) "lone observer reply_details spawns no ghost buffer"
-                true (Fleet_store.String_map.is_empty m_ghost2.fleet.chat_streams);
+                true (Fleet_state.String_map.is_empty m_ghost2.fleet.chat_streams);
               (* 2. Observer frames stream live text/thinking/tools without direct POST. *)
               let m1, _ =
                 step_observer m0 ~operation_id:"op-obs-1" ~seq:(Some 1)
@@ -35831,7 +35831,7 @@ let () =
                           owner = Wire_chat_journal.Server_text;
                         }))
               in
-              let obs_buf = Fleet_store.String_map.find keeper m5.fleet.chat_streams in
+              let obs_buf = Fleet_state.String_map.find keeper m5.fleet.chat_streams in
               Alcotest.(check bool) "observer buffer marked from_observer" true
                 obs_buf.from_observer;
               Alcotest.(check bool) "observer buffer active while streaming" true
@@ -35861,7 +35861,7 @@ let () =
                      (Wire_fleet.Chunk_turn_done
                         { operation_id = Some "op-obs-1"; turn_ref = None; reply = None }))
               in
-              let obs_done = Fleet_store.String_map.find keeper m6.fleet.chat_streams in
+              let obs_done = Fleet_state.String_map.find keeper m6.fleet.chat_streams in
               Alcotest.(check bool) "observer RUN_FINISHED sets active = false" false
                 obs_done.active;
               Alcotest.(check bool) "observer RUN_FINISHED sets ended = true" true
@@ -35895,13 +35895,13 @@ let () =
               in
               Alcotest.(check bool)
                 "stream_reply_already_persisted recognizes persisted observer op" true
-                (Chat_transcript.stream_reply_already_persisted [ persisted_row ]
+                (Chat_live_phase.stream_reply_already_persisted [ persisted_row ]
                    obs_done);
               let m_persisted =
                 {
                   m6 with
                   fleet =
-                    Fleet_store.apply_chat_history ~observed_at:t0 ~keeper
+                    Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper
                       { messages = [ persisted_row ]; has_more = false; next_cursor = None }
                       m6.fleet;
                 }
@@ -35921,7 +35921,7 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.start_chat_stream ~keeper ~request_id:"op-dir-1"
+                    Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"op-dir-1"
                       m0.fleet;
                 }
               in
@@ -35959,7 +35959,7 @@ let () =
                      (Wire_fleet.Chunk_turn_done
                         { operation_id = Some "op-dir-1"; turn_ref = None; reply = None }))
               in
-              let dir_buf = Fleet_store.String_map.find keeper m_dir3.fleet.chat_streams in
+              let dir_buf = Fleet_state.String_map.find keeper m_dir3.fleet.chat_streams in
               Alcotest.(check string)
                 "simultaneous observer frame does not double-append active direct stream"
                 "Direct" dir_buf.text;
@@ -35993,12 +35993,12 @@ let () =
                 {
                   m_race1 with
                   fleet =
-                    Fleet_store.apply_chat_history ~observed_at:t0 ~keeper
+                    Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper
                       { messages = [ race_row ]; has_more = false; next_cursor = None }
                       m_race1.fleet;
                 }
               in
-              let race_buf = Fleet_store.String_map.find keeper m_race2.fleet.chat_streams in
+              let race_buf = Fleet_state.String_map.find keeper m_race2.fleet.chat_streams in
               Alcotest.(check bool)
                 "persisted history racing ahead retires active observer buffer" false
                 race_buf.active;
@@ -36028,11 +36028,11 @@ let () =
                 in
                 let fleet =
                   m.fleet
-                  |> Fleet_store.apply_keepers ~observed_at:t0
+                  |> Fleet_roster.apply_keepers ~observed_at:t0
                        [ sample_keeper keeper ]
-                  |> Fleet_store.select_keeper keeper
-                  |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-                  |> Fleet_store.update_chat_control_token ~keeper ~token:"ctrl-1"
+                  |> Fleet_roster.select_keeper keeper
+                  |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+                  |> Fleet_turns.update_chat_control_token ~keeper ~token:"ctrl-1"
                 in
                 {
                   m with
@@ -36108,15 +36108,15 @@ let () =
                        owner = Wire_chat_journal.Server_text;
                      })
               in
-              let buf_d1 = Fleet_store.String_map.find keeper m_d1.fleet.chat_streams in
+              let buf_d1 = Fleet_state.String_map.find keeper m_d1.fleet.chat_streams in
               Alcotest.(check bool) "direct seq=1 recorded in seen_positions" true
-                (Fleet_store.Position_set.mem (Chat_frame_position.first ~seq:1) buf_d1.seen_positions);
+                (Fleet_state.Position_set.mem (Chat_frame_position.first ~seq:1) buf_d1.seen_positions);
               Alcotest.(check bool) "direct stream terminal_seen=false before terminal"
                 false buf_d1.terminal_seen;
               (* One event can produce several frames: a second frame of a
                  seen event is new, the same position again is not. *)
               let text_of fleet =
-                (Fleet_store.String_map.find keeper fleet.Fleet_store.chat_streams).text
+                (Fleet_state.String_map.find keeper fleet.Fleet_state.chat_streams).text
               in
               let second_frame = { Chat_frame_position.seq = 1; index = 1 } in
               let more =
@@ -36128,14 +36128,14 @@ let () =
                   }
               in
               let with_second =
-                Fleet_store.apply_chat_stream_chunk ~position:second_frame ~keeper
+                Fleet_chat_stream.apply_chat_stream_chunk ~position:second_frame ~keeper
                   ~request_id:req_id more m_d1.fleet
               in
               Alcotest.(check string) "another frame of a seen event applies" "Hello"
                 (text_of with_second);
               Alcotest.(check string) "the same position again is a duplicate" "Hello"
                 (text_of
-                   (Fleet_store.apply_chat_stream_chunk ~position:second_frame ~keeper
+                   (Fleet_chat_stream.apply_chat_stream_chunk ~position:second_frame ~keeper
                       ~request_id:req_id more with_second));
               let m_eof, _ =
                 Update.step ~now:t0 m_d1
@@ -36148,7 +36148,7 @@ let () =
                        result = Error (Msg.Transport Health.Stream_eof);
                      })
               in
-              let buf_eof = Fleet_store.String_map.find keeper m_eof.fleet.chat_streams in
+              let buf_eof = Fleet_state.String_map.find keeper m_eof.fleet.chat_streams in
               Alcotest.(check bool) "transport EOF sets active=false" false buf_eof.active;
               Alcotest.(check bool) "transport EOF sets ended=true" true buf_eof.ended;
               Alcotest.(check bool) "transport EOF keeps terminal_seen=false" false
@@ -36166,7 +36166,7 @@ let () =
                      })
               in
               let buf_obs_dup =
-                Fleet_store.String_map.find keeper m_obs_dup.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_obs_dup.fleet.chat_streams
               in
               Alcotest.(check string) "observer dup seq=1 after EOF does not double-append"
                 "Hel" buf_obs_dup.text;
@@ -36182,7 +36182,7 @@ let () =
                        owner = Wire_chat_journal.Server_text;
                      })
               in
-              let buf_obs2 = Fleet_store.String_map.find keeper m_obs2.fleet.chat_streams in
+              let buf_obs2 = Fleet_state.String_map.find keeper m_obs2.fleet.chat_streams in
               Alcotest.(check bool) "handoff flips from_observer=true" true
                 buf_obs2.from_observer;
               Alcotest.(check bool) "handoff restores active=true" true buf_obs2.active;
@@ -36197,12 +36197,12 @@ let () =
               Alcotest.(check bool)
                 "handed-off observer buffer is not a local interrupt target" true
                 (Option.is_none
-                   (Chat_transcript.explicit_interrupt_target ~model:m_obs2
+                   (Chat_live_phase.explicit_interrupt_target ~model:m_obs2
                       ~keeper None));
               Alcotest.(check bool)
                 "handed-off observer buffer is not an Esc interrupt target" true
                 (Option.is_none
-                   (Chat_transcript.escape_interrupt_target ~model:m_obs2 ~keeper));
+                   (Chat_live_phase.escape_interrupt_target ~model:m_obs2 ~keeper));
               Alcotest.(check bool)
                 "handed-off observer buffer is not steerable as own direct stream" true
                 (match Update_nav.resolve_steer ~keeper m_obs2 with
@@ -36244,7 +36244,7 @@ let () =
                   (Wire_fleet.Chunk_turn_done
                      { operation_id = Some op_eof; turn_ref = None; reply = None })
               in
-              let buf_obs4 = Fleet_store.String_map.find keeper m_obs4.fleet.chat_streams in
+              let buf_obs4 = Fleet_state.String_map.find keeper m_obs4.fleet.chat_streams in
               Alcotest.(check int) "observer tool_start applied after handoff" 1
                 (List.length buf_obs4.tools);
               Alcotest.(check bool) "observer turn_done sets active=false" false
@@ -36273,7 +36273,7 @@ let () =
                      })
               in
               let buf_obs_late =
-                Fleet_store.String_map.find keeper m_obs_late.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_obs_late.fleet.chat_streams
               in
               Alcotest.(check string) "late observer delta after terminal_seen ignored"
                 "Hello" buf_obs_late.text;
@@ -36282,8 +36282,8 @@ let () =
               (* Direct finish_chat_stream with error clears last_error on observer takeover. *)
               let fleet_err_takeover =
                 m0.fleet
-                |> Fleet_store.start_chat_stream ~keeper ~request_id:"req-err-eof"
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-err-eof"
+                |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-err-eof"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-err-eof"
                      (Wire_fleet.Chunk_accepted
                         {
                           operation_id = "op-err-eof";
@@ -36292,9 +36292,9 @@ let () =
                           interactive_outcome = None;
                           control_token = None;
                         })
-                |> Fleet_store.finish_chat_stream ~keeper ~request_id:"req-err-eof"
+                |> Fleet_chat_stream.finish_chat_stream ~keeper ~request_id:"req-err-eof"
                      ~error:(Some "socket reset")
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-err-eof" ~position:(Some (Chat_frame_position.first ~seq:10))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -36304,7 +36304,7 @@ let () =
                         })
               in
               let buf_err_takeover =
-                Fleet_store.String_map.find keeper fleet_err_takeover.chat_streams
+                Fleet_state.String_map.find keeper fleet_err_takeover.chat_streams
               in
               Alcotest.(check (option string))
                 "observer takeover clears transport last_error" None
@@ -36315,8 +36315,8 @@ let () =
                  -> observer takeover cleanly resumes without duplicate seq. *)
               let fleet_detached =
                 m0.fleet
-                |> Fleet_store.start_chat_stream ~keeper ~request_id:"req-det-1"
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
+                |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-det-1"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
                      (Wire_fleet.Chunk_accepted
                         {
                           operation_id = "op-det-1";
@@ -36325,7 +36325,7 @@ let () =
                           interactive_outcome = None;
                           control_token = None;
                         })
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
                      ~position:(Chat_frame_position.first ~seq:1)
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -36333,10 +36333,10 @@ let () =
                           delta = "Before ";
                           owner = Wire_chat_journal.Server_text;
                         })
-                |> Fleet_store.detach_chat_streams
+                |> Fleet_chat_stream.detach_chat_streams
               in
               let buf_det0 =
-                Fleet_store.String_map.find keeper fleet_detached.chat_streams
+                Fleet_state.String_map.find keeper fleet_detached.chat_streams
               in
               Alcotest.(check bool) "detach_chat_streams sets active=false" false
                 buf_det0.active;
@@ -36346,7 +36346,7 @@ let () =
                 buf_det0.terminal_seen;
               let fleet_det_resumed =
                 fleet_detached
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-det-1" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -36354,7 +36354,7 @@ let () =
                           delta = "Before ";
                           owner = Wire_chat_journal.Server_text;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-det-1" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -36364,7 +36364,7 @@ let () =
                         })
               in
               let buf_det1 =
-                Fleet_store.String_map.find keeper fleet_det_resumed.chat_streams
+                Fleet_state.String_map.find keeper fleet_det_resumed.chat_streams
               in
               Alcotest.(check bool) "observer takes over detached direct stream" true
                 buf_det1.from_observer;
@@ -36379,7 +36379,7 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.start_chat_stream ~keeper ~request_id:"req-term-1"
+                    Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-term-1"
                       m0.fleet;
                 }
               in
@@ -36413,7 +36413,7 @@ let () =
                      })
               in
               let buf_term3 =
-                Fleet_store.String_map.find keeper m_term3.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_term3.fleet.chat_streams
               in
               Alcotest.(check bool) "direct turn_done sets terminal_seen=true" true
                 buf_term3.terminal_seen;
@@ -36427,7 +36427,7 @@ let () =
                      })
               in
               let buf_term_obs =
-                Fleet_store.String_map.find keeper m_term_obs.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_term_obs.fleet.chat_streams
               in
               Alcotest.(check string)
                 "observer delta after direct Chunk_turn_done is ignored"
@@ -36444,8 +36444,8 @@ let () =
               (* Direct Chunk_error also sets terminal_seen=true and blocks observer replay. *)
               let fleet_err_term =
                 m0.fleet
-                |> Fleet_store.start_chat_stream ~keeper ~request_id:"req-err-term"
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
+                |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-err-term"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
                      (Wire_fleet.Chunk_accepted
                         {
                           operation_id = "op-err-term";
@@ -36454,14 +36454,14 @@ let () =
                           interactive_outcome = None;
                           control_token = None;
                         })
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
                      (Wire_fleet.Chunk_error
                         {
                           operation_id = Some "op-err-term";
                           code = Some "failed";
                           message = "boom";
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-err-term" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -36471,7 +36471,7 @@ let () =
                         })
               in
               let buf_err_term =
-                Fleet_store.String_map.find keeper fleet_err_term.chat_streams
+                Fleet_state.String_map.find keeper fleet_err_term.chat_streams
               in
               Alcotest.(check bool) "direct Chunk_error sets terminal_seen=true" true
                 buf_err_term.terminal_seen;
@@ -36488,7 +36488,7 @@ let () =
                      })
               in
               let buf_new_op =
-                Fleet_store.String_map.find keeper m_new_op.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_new_op.fleet.chat_streams
               in
               Alcotest.(check bool) "observer takes over for different op when direct inactive"
                 true buf_new_op.from_observer;
@@ -36516,13 +36516,13 @@ let () =
               in
               let fleet_eof_hist =
                 m_eof.fleet
-                |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper
+                |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper
                      {
                        messages = [ persisted_eof_row ];
                        has_more = false;
                        next_cursor = None;
                      }
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:op_eof ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -36532,7 +36532,7 @@ let () =
                         })
               in
               let buf_eof_hist =
-                Fleet_store.String_map.find keeper fleet_eof_hist.chat_streams
+                Fleet_state.String_map.find keeper fleet_eof_hist.chat_streams
               in
               Alcotest.(check bool)
                 "persisted history terminal sets terminal_seen=true on EOF buffer" true
@@ -36544,36 +36544,36 @@ let () =
                  KEEPER_RUNTIME_ATTEMPT_STARTED for all siblings and retires
                  cleanly against primary's persisted Terminal_result row. *)
               let fleet_batch =
-                Fleet_store.empty
+                Fleet_state.empty
                 (* seq 0: RUN_STARTED for all 3 members *)
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-batch-1" })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-batch-2" })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-batch-3" })
                 (* seq 1: KEEPER_CHAT_BATCH_BOUND for all 3 members *)
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_batch_bound
                         {
                           operation_id = "op-batch-1";
                           execution_id = "op-batch-1";
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_batch_bound
                         {
                           operation_id = "op-batch-2";
                           execution_id = "op-batch-1";
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_batch_bound
                         {
@@ -36581,7 +36581,7 @@ let () =
                           execution_id = "op-batch-1";
                         })
                 (* seq 2: KEEPER_RUNTIME_ATTEMPT_STARTED for all 3 members *)
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_runtime_attempt_started
                         {
@@ -36589,7 +36589,7 @@ let () =
                           runtime_id = Some "rt-1";
                           attempt_index = Some 1;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_runtime_attempt_started
                         {
@@ -36597,7 +36597,7 @@ let () =
                           runtime_id = Some "rt-1";
                           attempt_index = Some 1;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_runtime_attempt_started
                         {
@@ -36605,7 +36605,7 @@ let () =
                           runtime_id = Some "rt-1";
                           attempt_index = Some 1;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:3))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -36613,7 +36613,7 @@ let () =
                           delta = "Batch reply";
                           owner = Wire_chat_journal.Server_text;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:4))
                      (Wire_fleet.Chunk_turn_done
                         {
@@ -36623,7 +36623,7 @@ let () =
                         })
               in
               let buf_batch =
-                Fleet_store.String_map.find keeper fleet_batch.chat_streams
+                Fleet_state.String_map.find keeper fleet_batch.chat_streams
               in
               Alcotest.(check (option string))
                 "3-member batch preserves primary execution_id across attempt start"
@@ -36643,18 +36643,18 @@ let () =
               Alcotest.(check bool)
                 "3-member batch stream retires when primary Terminal_result is in history"
                 true
-                (Chat_transcript.stream_reply_already_persisted
+                (Chat_live_phase.stream_reply_already_persisted
                    [ primary_persisted ] buf_batch);
               (* (g) Terminal_effect_settled (wire label "external_effect_completed")
                  connector turn ignores discarded diagnostic prose and retires cleanly
                  once its tool row is in history. *)
               let fleet_tool_only =
-                Fleet_store.empty
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                Fleet_state.empty
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-ext-effect" })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_tool_start
                         {
@@ -36665,7 +36665,7 @@ let () =
                           tool_name = "masc_surface_post";
                           args_preview = None;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_reply_details
                         {
@@ -36674,11 +36674,11 @@ let () =
                           turn_outcome = Some "external_effect_completed";
                           turn_ref = None;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:3))
                      (Wire_fleet.Chunk_external_effect_completed
                         { operation_id = Some "op-ext-effect" })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:4))
                      (Wire_fleet.Chunk_turn_done
                         {
@@ -36688,7 +36688,7 @@ let () =
                         })
               in
               let buf_tool_only =
-                Fleet_store.String_map.find keeper fleet_tool_only.chat_streams
+                Fleet_state.String_map.find keeper fleet_tool_only.chat_streams
               in
               Alcotest.(check string)
                 "terminal_effect_settled does not copy discarded diagnostic prose"
@@ -36710,17 +36710,17 @@ let () =
               Alcotest.(check bool)
                 "tool-only stream retires once its persisted tool row lands in history"
                 true
-                (Chat_transcript.stream_reply_already_persisted
+                (Chat_live_phase.stream_reply_already_persisted
                    [ persisted_tool_row ] buf_tool_only);
-              (* (e) seen_positions stays bounded at Fleet_store.max_seen_positions by pruning oldest. *)
+              (* (e) seen_positions stays bounded at Fleet_chat_stream.max_seen_positions by pruning oldest. *)
               let overflow = 10 in
-              let total_seqs = Fleet_store.max_seen_positions + overflow in
+              let total_seqs = Fleet_chat_stream.max_seen_positions + overflow in
               let fleet_bounded =
                 let rec loop i fl =
                   if i > total_seqs then fl
                   else
                     let fl' =
-                      Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                      Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                         ~operation_id:"op-bounded" ~position:(Some (Chat_frame_position.first ~seq:i))
                         (Wire_fleet.Chunk_text_delta
                            {
@@ -36735,15 +36735,15 @@ let () =
                 loop 1 m0.fleet
               in
               let buf_bounded =
-                Fleet_store.String_map.find keeper fleet_bounded.chat_streams
+                Fleet_state.String_map.find keeper fleet_bounded.chat_streams
               in
               Alcotest.(check int) "seen_positions cardinal capped at max_seen_positions"
-                Fleet_store.max_seen_positions
-                (Fleet_store.Position_set.cardinal buf_bounded.seen_positions);
+                Fleet_chat_stream.max_seen_positions
+                (Fleet_state.Position_set.cardinal buf_bounded.seen_positions);
               Alcotest.(check bool) "oldest seq pruned when exceeding max_seen_positions"
-                false (Fleet_store.Position_set.mem (Chat_frame_position.first ~seq:1) buf_bounded.seen_positions);
+                false (Fleet_state.Position_set.mem (Chat_frame_position.first ~seq:1) buf_bounded.seen_positions);
               Alcotest.(check bool) "newest seq retained when exceeding max_seen_positions"
-                true (Fleet_store.Position_set.mem (Chat_frame_position.first ~seq:total_seqs) buf_bounded.seen_positions));
+                true (Fleet_state.Position_set.mem (Chat_frame_position.first ~seq:total_seqs) buf_bounded.seen_positions));
           Alcotest.test_case
             "R4 hygiene: error reason ANSI scrub and btw_max_scroll scrubbed height"
             `Quick (fun () ->
@@ -36885,11 +36885,11 @@ let () =
                      })
               in
               let par_tools =
-                (Fleet_store.String_map.find keeper m3.fleet.chat_streams).tools
+                (Fleet_state.String_map.find keeper m3.fleet.chat_streams).tools
               in
               let label_of id =
                 (List.find
-                   (fun (c : Fleet_store.active_tool_call) ->
+                   (fun (c : Fleet_state.active_tool_call) ->
                      String.equal c.tool_use_id id)
                    par_tools)
                   .progress_label
@@ -36957,12 +36957,12 @@ let () =
                      })
               in
               let resumed_tools =
-                (Fleet_store.String_map.find keeper m_resumed.fleet.chat_streams)
+                (Fleet_state.String_map.find keeper m_resumed.fleet.chat_streams)
                   .tools
               in
               let state_of id =
                 (List.find
-                   (fun (c : Fleet_store.active_tool_call) ->
+                   (fun (c : Fleet_state.active_tool_call) ->
                      String.equal c.tool_use_id id)
                    resumed_tools)
                   .tool_state
@@ -36970,11 +36970,11 @@ let () =
               Alcotest.(check bool)
                 "quarantined tool stays Tool_unfinished after observer handoff"
                 true
-                (state_of "scope-1-block-0" = Fleet_store.Tool_unfinished);
+                (state_of "scope-1-block-0" = Fleet_state.Tool_unfinished);
               Alcotest.(check bool)
                 "transport-suspended tool reopens and settles on observer handoff"
                 true
-                (state_of "scope-1-block-1" = Fleet_store.Tool_settled);
+                (state_of "scope-1-block-1" = Fleet_state.Tool_settled);
               (* 4. Tool_approval_mode_changed dispatches Get_tool_approval_modes *)
               let m_modes, cmds_modes =
                 Update.step ~now:t1 m0
@@ -37132,14 +37132,14 @@ let () =
             "Knowledge_store multi-doc tabs: closed-sum identity, FIFO cap, dedup, cycling, neighbor fallback, layout rect"
             `Quick
             (fun () ->
-              let mk_wiki slug title : Wire_knowledge.wiki_page_summary =
+              let mk_wiki slug title : Wire_wiki.wiki_page_summary =
                 { slug; file = slug ^ ".md"; title; summary = "Summary " ^ slug;
-                  source = Wire_knowledge.Source_direct_experience; author = "alpha";
+                  source = Wire_wiki.Source_direct_experience; author = "alpha";
                   created = "2026-12-01"; updated = "2026-12-01"; revision = 1;
                   tags = [ "docs" ]; backlink_count = 0; outgoing_link_count = 0;
                   sources_count = 1; hearsay_count = 0; sha256 = "sha-" ^ slug }
               in
-              let empty_lint : Wire_knowledge.wiki_index_lint =
+              let empty_lint : Wire_wiki.wiki_index_lint =
                 { counts =
                     { broken_link = 0; unsupported_link = 0; broken_media_embed = 0;
                       broken_wiki_embed = 0; broken_artifact_embed = 0;
@@ -37154,11 +37154,11 @@ let () =
                     let n = i + 1 in
                     mk_wiki (Printf.sprintf "w%d" n) (Printf.sprintf "Wiki Page %d" n))
               in
-              let wiki_idx : Wire_knowledge.wiki_index =
+              let wiki_idx : Wire_wiki.wiki_index =
                 { pages_total = 7;
                   pages = wiki_pages; lint = empty_lint }
               in
-              let mk_art id title revision : Wire_knowledge.artifact_entry =
+              let mk_art id title revision : Wire_artifacts.artifact_entry =
                 { id; revision; title; summary = "Art " ^ id; author = "alpha";
                   created_at_unix = 1700000000.0;
                   body = { sha256 = "sha-" ^ id; bytes = 128; mime = "text/markdown" } }
@@ -37167,7 +37167,7 @@ let () =
                 [ mk_art "a1" "Artifact One" 1; mk_art "a2" "Artifact Two" 2;
                   mk_art "a3" "Artifact Three" 3 ]
               in
-              let open Knowledge_store in
+              let open Knowledge_state in let open Knowledge_documents_store in let open Knowledge_store in
               let check_tabs msg expected actual =
                 Alcotest.(check (list string)) msg expected (List.map doc_tab_id actual)
               in
@@ -37175,7 +37175,7 @@ let () =
                 Alcotest.(check (option string)) msg expected (Option.map doc_tab_id actual)
               in
               let sel_slug k =
-                Option.map (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
+                Option.map (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
                   (selected_wiki_page k)
               in
               (* 1. Initial load opens w1; blank ids ignored; dedup preserves order *)
@@ -37323,7 +37323,7 @@ let () =
                 (Rect.is_empty f_short.tab_strip);
               (* 10. set_tab round-trip keeps selected_doc == active on Wiki & Artifacts *)
               let sel_art_id k =
-                Option.map (fun (a : Wire_knowledge.artifact_entry) -> a.id)
+                Option.map (fun (a : Wire_artifacts.artifact_entry) -> a.id)
                   (selected_artifact k)
               in
               let k_rt_w =
@@ -37374,7 +37374,7 @@ let () =
               let wiki_without_w2 =
                 { wiki_idx with
                   pages_total = 6;
-                  pages = List.filter (fun (p : Wire_knowledge.wiki_page_summary) -> not (String.equal p.slug "w2")) wiki_pages }
+                  pages = List.filter (fun (p : Wire_wiki.wiki_page_summary) -> not (String.equal p.slug "w2")) wiki_pages }
               in
               let k_pruned = apply_wiki_index ~observed_at:t1 wiki_without_w2 k_rt_w in
               check_tabs "apply_wiki_index prunes vanished w2" [ "w1"; "w3" ]
@@ -37502,12 +37502,12 @@ let () =
                   ("world memory", Cmd.Get_world_memory);
                   ( "world memory diff",
                     Cmd.Get_memory_diff
-                      { keeper = None; window = Knowledge_store.Window_24h } );
+                      { keeper = None; window = Knowledge_state.Window_24h } );
                 ]
               in
               let keeper_diff =
                 Cmd.Get_memory_diff
-                  { keeper = Some "k1"; window = Knowledge_store.Window_24h }
+                  { keeper = Some "k1"; window = Knowledge_state.Window_24h }
               in
               let memory_reads = world_reads @ [ ("keeper memory diff", keeper_diff) ] in
               let artifact_check =
@@ -37672,22 +37672,22 @@ let () =
           Alcotest.test_case
             "Knowledge_store wiki_search ranking and stale-reply guard" `Quick
             (fun () ->
-              let mk_hit ~slug ~title ~score : Wire_knowledge.wiki_search_result
+              let mk_hit ~slug ~title ~score : Wire_wiki.wiki_search_result
                   =
                 {
                   slug;
                   title;
                   summary = title ^ " summary";
-                  source = Wire_knowledge.Source_research;
+                  source = Wire_wiki.Source_research;
                   updated = "2026-12-07T00:00:00Z";
                   revision = 1;
                   tags = [];
                   score;
-                  match_tier = Wire_knowledge.Tier_whole_query;
+                  match_tier = Wire_wiki.Tier_whole_query;
                   snippets = [];
                 }
               in
-              let resp_match : Wire_knowledge.wiki_search_response =
+              let resp_match : Wire_wiki.wiki_search_response =
                 {
                   query = "  OCaml ";
                   limit = 30;
@@ -37698,7 +37698,7 @@ let () =
                     ];
                 }
               in
-              let resp_stale : Wire_knowledge.wiki_search_response =
+              let resp_stale : Wire_wiki.wiki_search_response =
                 {
                   query = "rust";
                   limit = 30;
@@ -37708,17 +37708,17 @@ let () =
               in
               let slugs ks =
                 List.map
-                  (fun (p : Wire_knowledge.wiki_page_summary) -> p.slug)
-                  (Knowledge_store.wiki_pages_filtered ks)
+                  (fun (p : Wire_wiki.wiki_page_summary) -> p.slug)
+                  (Knowledge_documents_store.wiki_pages_filtered ks)
               in
               let ks =
-                Knowledge_store.empty
+                Knowledge_state.empty
                 |> Knowledge_store.set_filter "ocaml"
-                |> Knowledge_store.apply_wiki_search ~observed_at:t0 resp_match
+                |> Knowledge_documents_store.apply_wiki_search ~observed_at:t0 resp_match
               in
               Alcotest.(check bool)
                 "wiki_search_matching_query trims and ignores case" true
-                (Option.is_some (Knowledge_store.wiki_search_matching_query ks));
+                (Option.is_some (Knowledge_documents_store.wiki_search_matching_query ks));
               Alcotest.(check (list string))
                 "wiki_pages_filtered preserves server-ranked order"
                 [ "beta"; "alpha" ] (slugs ks);
@@ -37735,8 +37735,8 @@ let () =
               Alcotest.(check (option string))
                 "matching wiki_search response is stored" (Some "  OCaml ")
                 (Option.map
-                   (fun (r : Wire_knowledge.wiki_search_response) -> r.query)
-                   (Knowledge_store.wiki_search_matching_query m2.knowledge));
+                   (fun (r : Wire_wiki.wiki_search_response) -> r.query)
+                   (Knowledge_documents_store.wiki_search_matching_query m2.knowledge));
               Alcotest.(check (list string))
                 "stored wiki_search yields ranked slugs" [ "beta"; "alpha" ]
                 (slugs m2.knowledge);
@@ -37765,7 +37765,7 @@ let () =
               Alcotest.(check bool)
                 "empty filter_query has no matching wiki_search" false
                 (Option.is_some
-                   (Knowledge_store.wiki_search_matching_query
+                   (Knowledge_documents_store.wiki_search_matching_query
                       m_empty2.knowledge)));
           Alcotest.test_case
             "Runtime Prompts & Params focus sort, fallback, search, and Alt+M toggle"

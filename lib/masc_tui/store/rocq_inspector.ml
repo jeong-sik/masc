@@ -1,5 +1,5 @@
 open Masc_tui_core
-module R = Masc_tui_protocol.Wire_work.Rocq
+module R = Masc_tui_protocol.Wire_verification.Rocq
 
 let explain = function
   | R.NO_REGISTRY ->

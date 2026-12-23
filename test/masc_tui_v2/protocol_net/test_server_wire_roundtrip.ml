@@ -8,11 +8,19 @@
 
 open Masc_tui_core
 module Wire_config = Masc_tui_protocol.Wire_config
-module Wire_knowledge = Masc_tui_protocol.Wire_knowledge
+module Wire_board = Masc_tui_protocol.Wire_board
+module Wire_wiki = Masc_tui_protocol.Wire_wiki
+module Wire_artifacts = Masc_tui_protocol.Wire_artifacts
+module Wire_world_memory = Masc_tui_protocol.Wire_world_memory
 module Wire_infra = Masc_tui_protocol.Wire_infra
 module Wire_fleet = Masc_tui_protocol.Wire_fleet
 module Wire_runtime = Masc_tui_protocol.Wire_runtime
-module Wire_work = Masc_tui_protocol.Wire_work
+module Wire_common = Masc_tui_protocol.Wire_common
+module Wire_schedules = Masc_tui_protocol.Wire_schedules
+module Wire_verification = Masc_tui_protocol.Wire_verification
+module Wire_gate = Masc_tui_protocol.Wire_gate
+module Wire_tasks = Masc_tui_protocol.Wire_tasks
+module Wire_goals = Masc_tui_protocol.Wire_goals
 module Config_store = Masc_tui_store.Config_store
 module Stream_route = Server_routes_http_keeper_stream
 module Owner_registry = Masc.Keeper_owner_registry
@@ -50,7 +58,7 @@ let with_workspace f =
     (fun () ->
       let config = Workspace.default_config base in
       ignore (Workspace.init config ~agent_name:None : string);
-      let expected_workspace : Wire_work.expected_workspace =
+      let expected_workspace : Wire_common.expected_workspace =
         {
           base_path = Unix.realpath config.Workspace.base_path;
           masc_root = Unix.realpath (Workspace.masc_dir config);
@@ -152,16 +160,16 @@ let test_schedule_wake_roundtrip () =
         ("runnerHold", `Null);
       ]
   in
-  match Wire_work.decode_schedules_snapshot (graphql_schedule_page [ row ]) with
+  match Wire_schedules.decode_schedules_snapshot (graphql_schedule_page [ row ]) with
   | Error e -> Alcotest.fail ("schedules decode failed: " ^ e)
-  | Ok ([ (r : Wire_work.schedule_row) ], _) -> (
+  | Ok ([ (r : Wire_schedules.schedule_row) ], _) -> (
       Alcotest.(check (option (float 0.001)))
         "wake time is finished_at" (Some 1795173605.0) r.last_wake_unix;
       match r.last_disposition with
-      | Wire_work.Wake_failed reason ->
+      | Wire_schedules.Wake_failed reason ->
           Alcotest.(check (option string))
             "failure reason comes from error" (Some "provider timeout") reason
-      | Wire_work.Wake_succeeded | Wire_work.Wake_running | Wire_work.Wake_never
+      | Wire_schedules.Wake_succeeded | Wire_schedules.Wake_running | Wire_schedules.Wake_never
         ->
           Alcotest.fail "a failed wake decodes as Wake_failed")
   | Ok (_, _) -> Alcotest.fail "expected exactly one schedule row"
@@ -237,8 +245,8 @@ let succeeded_schedule_row
     ]
 
 let decode_schedule_row_json row =
-  match Wire_work.decode_schedules_snapshot (graphql_schedule_page [ row ]) with
-  | Ok ([ (r : Wire_work.schedule_row) ], _) -> Ok r
+  match Wire_schedules.decode_schedules_snapshot (graphql_schedule_page [ row ]) with
+  | Ok ([ (r : Wire_schedules.schedule_row) ], _) -> Ok r
   | Ok (_, _) -> Alcotest.fail "expected exactly one schedule row"
   | Error e -> Error e
 
@@ -358,33 +366,33 @@ let test_schedule_null_queue_evidence_is_none () =
    [all] / [wake_statuses] / [schedule_statuses]. *)
 module Turn_disposition = Masc.Keeper_reaction_ledger.Turn_disposition
 
-let expected_outcome : Turn_disposition.t -> Wire_work.schedule_turn_result =
+let expected_outcome : Turn_disposition.t -> Wire_schedules.schedule_turn_result =
   function
-  | Turn_disposition.Completed -> Wire_work.Turn_completed
-  | Turn_disposition.Checkpointed -> Wire_work.Turn_checkpointed
-  | Turn_disposition.Input_required -> Wire_work.Turn_input_required
-  | Turn_disposition.Cancelled -> Wire_work.Turn_cancelled
-  | Turn_disposition.Skipped -> Wire_work.Turn_skipped
-  | Turn_disposition.Failed -> Wire_work.Turn_failed
-  | Turn_disposition.Rested -> Wire_work.Turn_rested
+  | Turn_disposition.Completed -> Wire_schedules.Turn_completed
+  | Turn_disposition.Checkpointed -> Wire_schedules.Turn_checkpointed
+  | Turn_disposition.Input_required -> Wire_schedules.Turn_input_required
+  | Turn_disposition.Cancelled -> Wire_schedules.Turn_cancelled
+  | Turn_disposition.Skipped -> Wire_schedules.Turn_skipped
+  | Turn_disposition.Failed -> Wire_schedules.Turn_failed
+  | Turn_disposition.Rested -> Wire_schedules.Turn_rested
 
 let expected_dispatch ~error :
-    Schedule_contract_values.wake_status -> Wire_work.wake_disposition =
+    Schedule_contract_values.wake_status -> Wire_schedules.wake_disposition =
   function
-  | Schedule_contract_values.Wake_succeeded -> Wire_work.Wake_succeeded
-  | Schedule_contract_values.Wake_running -> Wire_work.Wake_running
-  | Schedule_contract_values.Wake_failed -> Wire_work.Wake_failed error
+  | Schedule_contract_values.Wake_succeeded -> Wire_schedules.Wake_succeeded
+  | Schedule_contract_values.Wake_running -> Wire_schedules.Wake_running
+  | Schedule_contract_values.Wake_failed -> Wire_schedules.Wake_failed error
 
 let expected_schedule_status :
-    Schedule_contract_values.schedule_status -> Wire_work.schedule_status =
+    Schedule_contract_values.schedule_status -> Wire_schedules.schedule_status =
   function
-  | Schedule_contract_values.Scheduled -> Wire_work.Sched_scheduled
-  | Schedule_contract_values.Due -> Wire_work.Sched_due
-  | Schedule_contract_values.Running -> Wire_work.Sched_running
-  | Schedule_contract_values.Succeeded -> Wire_work.Sched_succeeded
-  | Schedule_contract_values.Failed -> Wire_work.Sched_failed
-  | Schedule_contract_values.Cancelled -> Wire_work.Sched_cancelled
-  | Schedule_contract_values.Expired -> Wire_work.Sched_expired
+  | Schedule_contract_values.Scheduled -> Wire_schedules.Sched_scheduled
+  | Schedule_contract_values.Due -> Wire_schedules.Sched_due
+  | Schedule_contract_values.Running -> Wire_schedules.Sched_running
+  | Schedule_contract_values.Succeeded -> Wire_schedules.Sched_succeeded
+  | Schedule_contract_values.Failed -> Wire_schedules.Sched_failed
+  | Schedule_contract_values.Cancelled -> Wire_schedules.Sched_cancelled
+  | Schedule_contract_values.Expired -> Wire_schedules.Sched_expired
 
 (* Reaction evidence of a finished turn. [disposition] is the raw value of
    [turnFinishedDisposition]; [None] sets it to [null]. *)
@@ -496,7 +504,7 @@ let test_schedule_due_count_uses_the_status_word () =
   let body =
     graphql_schedule_page ~due_count:expected_due [ succeeded_schedule_row () ]
   in
-  match Wire_work.decode_schedule_page body with
+  match Wire_schedules.decode_schedule_page body with
   | Error e -> Alcotest.fail ("schedule page decode failed: " ^ e)
   | Ok page ->
       Alcotest.(check (option int)) "due matches counts.due"
@@ -571,7 +579,7 @@ let dispatch_accepted_label = "Dispatch accepted"
 (* A succeeded dispatch whose reaction record cannot be read is not shown as
    a successful dispatch when the queue holds nothing about the wake. *)
 let test_schedule_reaction_problem_is_not_a_dispatch_label () =
-  let problems : (Wire_work.schedule_reaction_stage * string) list =
+  let problems : (Wire_schedules.schedule_reaction_stage * string) list =
     [
       (Reaction_quarantined, "Reaction record unreadable");
       (Reaction_read_error, "Reaction record read failed");
@@ -643,7 +651,7 @@ let test_schedule_queue_result_shows_before_an_untraced_reaction () =
 (* A reaction that only reached the stimulus, or has no row, leaves the
    decision to the queue value. *)
 let test_schedule_queue_value_labels_the_run () =
-  let expected : Wire_work.schedule_queue_status -> string * Theme.status_token =
+  let expected : Wire_schedules.schedule_queue_status -> string * Theme.status_token =
     function
     | Queue_matched_pending -> ("Waiting in Keeper queue", Theme.Status_attention)
     | Queue_retained_terminal_wake | Queue_withdrawn_at_cancel
@@ -1324,7 +1332,7 @@ let test_gate_queue_state_roundtrip () =
       ]
   in
   let decode json =
-    match Wire_work.decode_gate_snapshot json with
+    match Wire_gate.decode_gate_snapshot json with
     | Ok snapshot -> snapshot
     | Error error -> Alcotest.fail ("gate snapshot decode failed: " ^ error)
   in
@@ -1559,7 +1567,7 @@ let test_board_comment_votes_roundtrip () =
            | `Bad_request ->
                Alcotest.failf "expected HTTP 200 OK, got 400: %s" response.body);
           let thread = Yojson.Safe.from_string response.body in
-          match Wire_knowledge.decode_board_thread ~observed_at thread with
+          match Wire_board.decode_board_thread ~observed_at thread with
           | Error e -> Alcotest.fail ("board thread decode failed: " ^ e)
           | Ok (_, [ c ]) ->
               Alcotest.(check int) "comment score is votes_up - votes_down" 2
@@ -1633,7 +1641,7 @@ let test_published_artifact_roundtrip () =
             ] );
       ]
   in
-  match Wire_knowledge.decode_artifacts_list response with
+  match Wire_artifacts.decode_artifacts_list response with
   | Error e -> Alcotest.fail ("published artifacts decode failed: " ^ e)
   | Ok [ a ] ->
       Alcotest.(check string) "id" id a.id;
@@ -1657,20 +1665,20 @@ let rec mkdir_p path =
   end
 
 let unsupported_shape_name = function
-  | Wire_knowledge.Unsupported_anchor -> "anchor"
-  | Wire_knowledge.Unsupported_scheme -> "scheme"
-  | Wire_knowledge.Unsupported_path -> "path"
-  | Wire_knowledge.Unsupported_not_markdown -> "not_markdown"
-  | Wire_knowledge.Unsupported_wikilink -> "wikilink"
+  | Wire_wiki.Unsupported_anchor -> "anchor"
+  | Wire_wiki.Unsupported_scheme -> "scheme"
+  | Wire_wiki.Unsupported_path -> "path"
+  | Wire_wiki.Unsupported_not_markdown -> "not_markdown"
+  | Wire_wiki.Unsupported_wikilink -> "wikilink"
 
 let pp_link_target ppf = function
-  | Wire_knowledge.Link_page { slug; exists } ->
+  | Wire_wiki.Link_page { slug; exists } ->
       Format.fprintf ppf "page %s (exists=%b)" slug exists
-  | Wire_knowledge.Link_own_file file -> Format.fprintf ppf "own_file %s" file
-  | Wire_knowledge.Link_external url -> Format.fprintf ppf "external %s" url
-  | Wire_knowledge.Link_invalid_name raw ->
+  | Wire_wiki.Link_own_file file -> Format.fprintf ppf "own_file %s" file
+  | Wire_wiki.Link_external url -> Format.fprintf ppf "external %s" url
+  | Wire_wiki.Link_invalid_name raw ->
       Format.fprintf ppf "invalid_name %s" raw
-  | Wire_knowledge.Link_unsupported shape ->
+  | Wire_wiki.Link_unsupported shape ->
       Format.fprintf ppf "unsupported %s" (unsupported_shape_name shape)
 
 let link_target = Alcotest.testable pp_link_target ( = )
@@ -1705,7 +1713,7 @@ let verification_evidence_read ~config ~task_id ~verification_id =
            ])
       ~query:Masc_tui_protocol.Verification_evidence_graphql_query.query ()
   in
-  Wire_work.decode_verification_evidence (Yojson.Safe.from_string response.body)
+  Wire_verification.decode_verification_evidence (Yojson.Safe.from_string response.body)
 
 (* Query.verificationEvidence: a submitted request's note, inline artifact and
    unreadable artifact each arrive as their own item, read as the operator the
@@ -1752,10 +1760,10 @@ let test_verification_evidence_roundtrip () =
            Alcotest.(check string) "the operator reads it" "test-operator"
              bundle.authority_actor;
            match bundle.items with
-           | [ Wire_work.Verif_ev_note "tests are green"
-             ; Wire_work.Verif_ev_artifact
+           | [ Wire_verification.Verif_ev_note "tests are green"
+             ; Wire_verification.Verif_ev_artifact
                  { reference = "report.md"; content = "# OK"; bytes = 4 }
-             ; Wire_work.Verif_ev_unreadable
+             ; Wire_verification.Verif_ev_unreadable
                  { reference = Some "gone.log"; code = "missing"; detail = None }
              ] -> ()
            | other ->
@@ -1787,7 +1795,7 @@ let wiki_page_read ~config ~slug =
       ~query:Masc_tui_protocol.Wiki_page_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
-  Wire_knowledge.decode_wiki_page_detail (Yojson.Safe.from_string response.body)
+  Wire_wiki.decode_wiki_page_detail (Yojson.Safe.from_string response.body)
 
 (* The world memory as the TUI reads it: its own generated query, run by the
    server's GraphQL handler, decoded by the TUI. *)
@@ -1798,7 +1806,7 @@ let world_memory_read ?reads_keeper ~config () =
       ~query:Masc_tui_protocol.World_memory_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
-  Wire_knowledge.decode_world_memory (Yojson.Safe.from_string response.body)
+  Wire_world_memory.decode_world_memory (Yojson.Safe.from_string response.body)
 
 (* Query.worldMemory: no database is the missing state with nothing in it, and
    two shared facts joined by a contradicts edge arrive as two claims, the
@@ -1815,12 +1823,12 @@ let test_world_memory_roundtrip () =
        | Error e -> Alcotest.fail ("world memory decode failed: " ^ e)
        | Ok wm ->
            Alcotest.(check bool) "no database is the missing state" true
-             (wm.ledger_state = Wire_knowledge.World_ledger_missing);
+             (wm.ledger_state = Wire_world_memory.World_ledger_missing);
            Alcotest.(check int) "no claims" 0 (List.length wm.claims);
            Alcotest.(check bool) "no digest is a missing briefing" true
-             (wm.briefing.status = Wire_knowledge.Briefing_missing);
+             (wm.briefing.status = Wire_world_memory.Briefing_missing);
            Alcotest.(check bool) "this process runs no writer table" true
-             (wm.librarian_writers = Wire_knowledge.Writers_none_in_process));
+             (wm.librarian_writers = Wire_world_memory.Writers_none_in_process));
       (match world_memory_read ~config () with
        | Ok _ -> Alcotest.fail "a read with no Keeper judge must be refused"
        | Error _ -> ());
@@ -1862,21 +1870,21 @@ let test_world_memory_roundtrip () =
       | Error e -> Alcotest.fail ("world memory decode failed: " ^ e)
       | Ok wm -> (
           Alcotest.(check bool) "the database is available" true
-            (wm.ledger_state = Wire_knowledge.World_ledger_available);
+            (wm.ledger_state = Wire_world_memory.World_ledger_available);
           Alcotest.(check int) "two claims" 2 (List.length wm.claims);
           Alcotest.(check (list string)) "claims keep their supporters"
             [ "alpha"; "beta" ]
             (List.sort String.compare
                (List.concat_map
-                  (fun (c : Wire_knowledge.world_claim) -> c.supporting_keepers)
+                  (fun (c : Wire_world_memory.world_claim) -> c.supporting_keepers)
                   wm.claims));
           (match wm.edges with
            | [ { from_fact_id; to_fact_id; kind; reason = "two ports" } ] ->
                Alcotest.(check (pair string string)) "the edge joins the facts"
                  (first, second) (from_fact_id, to_fact_id);
                Alcotest.(check bool) "the edge contradicts" true
-                 (Wire_knowledge.equal_world_edge_kind kind
-                    Wire_knowledge.World_edge_contradicts)
+                 (Wire_world_memory.equal_world_edge_kind kind
+                    Wire_world_memory.World_edge_contradicts)
            | _ -> Alcotest.fail "expected one edge");
           match wm.active_conflicts with
           | [ { member_count = 2; competing_claims; _ } ] ->
@@ -1884,7 +1892,7 @@ let test_world_memory_roundtrip () =
                 [ "alpha"; "beta" ]
                 (List.sort String.compare
                    (List.map
-                      (fun (c : Wire_knowledge.competing_claim) -> c.keeper_id)
+                      (fun (c : Wire_world_memory.competing_claim) -> c.keeper_id)
                       competing_claims))
           | _ -> Alcotest.fail "expected one conflict"))
 
@@ -1941,40 +1949,40 @@ let test_wiki_page_links_roundtrip () =
       | Ok page ->
           let decoded =
             List.map
-              (fun (link : Wire_knowledge.wiki_outgoing_link) ->
+              (fun (link : Wire_wiki.wiki_outgoing_link) ->
                 (link.text, link.target))
               page.outgoing_links
             |> List.sort compare
           in
           let expected =
             [
-              ("Self", Wire_knowledge.Link_page { slug; exists = true });
+              ("Self", Wire_wiki.Link_page { slug; exists = true });
               ( "Missing",
-                Wire_knowledge.Link_page
+                Wire_wiki.Link_page
                   { slug = "missing-page"; exists = false } );
-              ("Index", Wire_knowledge.Link_own_file "index.md");
-              ("Docs", Wire_knowledge.Link_external "https://example.com/docs");
-              ("Bad", Wire_knowledge.Link_invalid_name "Bad_Name.md");
+              ("Index", Wire_wiki.Link_own_file "index.md");
+              ("Docs", Wire_wiki.Link_external "https://example.com/docs");
+              ("Bad", Wire_wiki.Link_invalid_name "Bad_Name.md");
               ( "Anchor",
-                Wire_knowledge.Link_unsupported Wire_knowledge.Unsupported_anchor
+                Wire_wiki.Link_unsupported Wire_wiki.Unsupported_anchor
               );
               ( "Mail",
-                Wire_knowledge.Link_unsupported Wire_knowledge.Unsupported_scheme
+                Wire_wiki.Link_unsupported Wire_wiki.Unsupported_scheme
               );
               ( "Nested",
-                Wire_knowledge.Link_unsupported Wire_knowledge.Unsupported_path );
+                Wire_wiki.Link_unsupported Wire_wiki.Unsupported_path );
               ( "Plain",
-                Wire_knowledge.Link_unsupported
-                  Wire_knowledge.Unsupported_not_markdown );
+                Wire_wiki.Link_unsupported
+                  Wire_wiki.Unsupported_not_markdown );
               ( "Empty",
-                Wire_knowledge.Link_unsupported
-                  Wire_knowledge.Unsupported_not_markdown );
+                Wire_wiki.Link_unsupported
+                  Wire_wiki.Unsupported_not_markdown );
               ( "Angle",
-                Wire_knowledge.Link_unsupported
-                  Wire_knowledge.Unsupported_not_markdown );
+                Wire_wiki.Link_unsupported
+                  Wire_wiki.Unsupported_not_markdown );
               ( "old-style",
-                Wire_knowledge.Link_unsupported
-                  Wire_knowledge.Unsupported_wikilink );
+                Wire_wiki.Link_unsupported
+                  Wire_wiki.Unsupported_wikilink );
             ]
             |> List.sort compare
           in
@@ -2058,15 +2066,15 @@ let test_wiki_page_embeds_roundtrip () =
       match wiki_page_read ~config ~slug with
       | Error e -> Alcotest.fail ("wiki page decode failed: " ^ e)
       | Ok page ->
-          let shape (embed : Wire_knowledge.wiki_embed) =
+          let shape (embed : Wire_wiki.wiki_embed) =
             let syntax =
               match embed.syntax with
-              | Wire_knowledge.Embed_obsidian -> "obsidian"
-              | Wire_knowledge.Embed_markdown_media -> "markdown"
+              | Wire_wiki.Embed_obsidian -> "obsidian"
+              | Wire_wiki.Embed_markdown_media -> "markdown"
             in
             let target =
               match embed.target with
-              | Wire_knowledge.Embed_media { sha256; media } ->
+              | Wire_wiki.Embed_media { sha256; media } ->
                   let resolution =
                     match media with
                     | Media_ready { path } -> path
@@ -2074,11 +2082,11 @@ let test_wiki_page_embeds_roundtrip () =
                     | Media_unavailable -> "unavailable"
                   in
                   Printf.sprintf "media %s %s" sha256 resolution
-              | Wire_knowledge.Embed_wiki { slug; exists } ->
+              | Wire_wiki.Embed_wiki { slug; exists } ->
                   Printf.sprintf "wiki %s %b" slug exists
-              | Wire_knowledge.Embed_artifact { id; _ } -> "artifact " ^ id
-              | Wire_knowledge.Embed_invalid -> "invalid"
-              | Wire_knowledge.Embed_unsupported -> "unsupported"
+              | Wire_wiki.Embed_artifact { id; _ } -> "artifact " ^ id
+              | Wire_wiki.Embed_invalid -> "invalid"
+              | Wire_wiki.Embed_unsupported -> "unsupported"
             in
             (embed.raw, (syntax, target, embed.label))
           in
@@ -2116,8 +2124,8 @@ let test_wiki_page_embeds_roundtrip () =
 let test_goal_transition_workspace_roundtrip () =
   with_workspace (fun config expected_workspace ->
       let body =
-        Wire_work.encode_goal_transition ~goal_id:"goal-1"
-          ~action:Wire_work.Pause ~note:None ~expected_workspace
+        Wire_goals.encode_goal_transition ~goal_id:"goal-1"
+          ~action:Wire_goals.Pause ~note:None ~expected_workspace
       in
       Alcotest.(check bool)
         "the body names the workspace" true
@@ -2149,7 +2157,7 @@ let test_task_cancel_roundtrip () =
       | Ok _ -> Alcotest.fail "a cancel without expected_workspace committed");
       match
         commit
-          (Wire_work.encode_task_cancel ~task_id:"task-001"
+          (Wire_tasks.encode_task_cancel ~task_id:"task-001"
              ~reason:(Some "wrong scope") ~expected_workspace)
       with
       | Ok outcome ->
@@ -2159,7 +2167,7 @@ let test_task_cancel_roundtrip () =
 
 (* The server writes a Task row's unanswered rejection with
    [Dashboard_execution.task_list_rows], [Server_execution_task_view.Tasks]
-   preserves that key for Work views, and [Wire_work.decode_task] reads the full
+   preserves that key for Work views, and [Wire_tasks.decode_task] reads the full
    task row back. (TUI planning reads now use GraphQL [Query.tasks], covered by
    [test_tui_graphql_tasks].) *)
 let test_task_row_unanswered_rejection_roundtrip () =
@@ -2227,22 +2235,22 @@ let test_task_row_unanswered_rejection_roundtrip () =
         (pick raw = pick projected))
     rows projected_rows;
   let read_back row =
-    match Wire_work.decode_task row with
+    match Wire_tasks.decode_task row with
     | Error message -> Alcotest.fail message
     | Ok task ->
         let rejection =
-          match task.Wire_work.unanswered_rejection with
+          match task.Wire_tasks.unanswered_rejection with
           | None -> "none"
-          | Some { Wire_work.committed_at = at; delivery = Wire_work.Delivered }
+          | Some { Wire_tasks.committed_at = at; delivery = Wire_tasks.Delivered }
             ->
               "delivered at " ^ at
           | Some
-              { Wire_work.committed_at = at
-              ; delivery = Wire_work.Awaiting_delivery
+              { Wire_tasks.committed_at = at
+              ; delivery = Wire_tasks.Awaiting_delivery
               } ->
               "awaiting delivery at " ^ at
         in
-        (task.Wire_work.id, rejection)
+        (task.Wire_tasks.id, rejection)
   in
   Alcotest.(check (list (pair string string)))
     "each row's rejection is read back as the server wrote it"
@@ -2281,7 +2289,7 @@ let test_schedule_create_roundtrip () =
   List.iter
     (fun (label, repeat, expected_recurrence) ->
       let body =
-        Wire_work.encode_schedule_create
+        Wire_schedules.encode_schedule_create
           {
             keeper_name = "alpha";
             message = "Check the queue";
@@ -2314,9 +2322,9 @@ let test_schedule_create_roundtrip () =
                     (dispatched_at +. 600.0) due_at
               | Error _ -> Alcotest.fail (label ^ ": no single due input"))))
     [
-      ("once", Wire_work.Repeat_once, {|{"kind":"one_shot"}|});
+      ("once", Wire_schedules.Repeat_once, {|{"kind":"one_shot"}|});
       ( "every 30m",
-        Wire_work.Repeat_every { interval_sec = 1800 },
+        Wire_schedules.Repeat_every { interval_sec = 1800 },
         {|{"kind":"interval","interval_sec":1800}|} );
     ]
 
@@ -2326,13 +2334,13 @@ let test_schedule_create_roundtrip () =
 let test_wiki_put_roundtrip () =
   with_workspace (fun config _ ->
       let put ~expected_revision ~expected_sha256 body =
-        let request : Wire_knowledge.wiki_put_request =
+        let request : Wire_wiki.wiki_put_request =
           {
             expected_revision;
             expected_sha256;
             title = "Guide";
             summary = "How the operator runs the room";
-            source = Wire_knowledge.Source_observation;
+            source = Wire_wiki.Source_observation;
             tags = [ "ops" ];
             body;
             note = "TUI inline edit";
@@ -2343,7 +2351,7 @@ let test_wiki_put_roundtrip () =
             ~slug:"guide"
             ~body_str:
               (Yojson.Safe.to_string
-                 (Wire_knowledge.encode_wiki_put_request request))
+                 (Wire_wiki.encode_wiki_put_request request))
             ()
         with
         | Error (status, json) ->
@@ -2351,7 +2359,7 @@ let test_wiki_put_roundtrip () =
               (Httpun.Status.to_code status)
               (Yojson.Safe.to_string json)
         | Ok json -> (
-            match Wire_knowledge.decode_wiki_put_result json with
+            match Wire_wiki.decode_wiki_put_result json with
             | Ok saved -> saved
             | Error e -> Alcotest.fail ("PUT answer: " ^ e))
       in
@@ -2364,8 +2372,8 @@ let test_wiki_put_roundtrip () =
         put ~expected_revision:None ~expected_sha256:None "# Guide\n\nFirst."
       in
       (match created.action with
-      | Wire_knowledge.Wiki_page_created -> ()
-      | Wire_knowledge.Wiki_page_updated ->
+      | Wire_wiki.Wiki_page_created -> ()
+      | Wire_wiki.Wiki_page_updated ->
           Alcotest.fail "a new page decoded as an update");
       let page = read_back () in
       Alcotest.(check int)
@@ -2376,8 +2384,8 @@ let test_wiki_put_roundtrip () =
           ~expected_sha256:(Some page.sha256) "# Guide\n\nSecond."
       in
       (match updated.action with
-      | Wire_knowledge.Wiki_page_updated -> ()
-      | Wire_knowledge.Wiki_page_created ->
+      | Wire_wiki.Wiki_page_updated -> ()
+      | Wire_wiki.Wiki_page_created ->
           Alcotest.fail "an update decoded as a new page");
       Alcotest.(check int)
         "the update writes the page's next revision"
@@ -3297,11 +3305,12 @@ let test_cut_reply_journal_roundtrip () =
 
 (* POST /api/v1/keepers/chat/stream live AG-UI SSE projection:
    Server_keeper_chat_agui_projection.project -> Ag_ui.event_to_json ->
-   Wire_fleet.decode_chat_stream_chunk -> Fleet_store.apply_chat_stream_chunk.
+   Wire_fleet.decode_chat_stream_chunk -> Fleet_chat_stream.apply_chat_stream_chunk.
    Live streaming text must equal [admitted_reply] across runtime attempt
    retries, superseded response generations/scopes, and post-terminal frames. *)
 module Agui_projection = Server_keeper_chat_agui_projection
-module Fleet_store = Masc_tui_store.Fleet_store
+module Fleet_state = Masc_tui_store.Fleet_state
+module Fleet_chat_stream = Masc_tui_store.Fleet_chat_stream
 
 let tui_live_stream_reply events =
   let _, fleet =
@@ -3317,7 +3326,7 @@ let tui_live_stream_reply events =
               let json = Ag_ui.event_to_json agui_ev in
               match Wire_fleet.decode_chat_stream_chunk json with
               | Ok chunk ->
-                  Fleet_store.apply_chat_stream_chunk ~keeper:"alpha"
+                  Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha"
                     ~request_id:cut_operation_id chunk fleet
               | Error detail ->
                   Alcotest.failf
@@ -3327,12 +3336,12 @@ let tui_live_stream_reply events =
         in
         (proj, fleet))
       ( Agui_projection.initial
-      , Fleet_store.start_chat_stream ~keeper:"alpha"
-          ~request_id:cut_operation_id Fleet_store.empty )
+      , Fleet_chat_stream.start_chat_stream ~keeper:"alpha"
+          ~request_id:cut_operation_id Fleet_state.empty )
       (* The bus numbers a stream's events from 0. *)
       (List.mapi (fun seq event -> seq, event) events)
   in
-  match Fleet_store.String_map.find_opt "alpha" fleet.chat_streams with
+  match Fleet_state.String_map.find_opt "alpha" fleet.chat_streams with
   | Some buf when not (String.equal buf.text "") -> Some buf.text
   | Some _ | None -> None
 
@@ -3899,7 +3908,7 @@ let verification_requests_read ~config ~view =
       ~query:Masc_tui_protocol.Verification_requests_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
-  Wire_work.decode_verification_snapshot (Yojson.Safe.from_string response.body)
+  Wire_verification.decode_verification_snapshot (Yojson.Safe.from_string response.body)
 
 (* Query.verificationRequests: a submitted request arrives with its contract,
    its artifacts and its evidence line, and with no review run recorded it is
@@ -3958,10 +3967,10 @@ let test_verification_requests_roundtrip () =
                  [ "report.md" ] request.required_artifacts;
                Alcotest.(check bool) "evidence line" true
                  (request.submitted_evidence
-                  = Wire_work.Submitted [ "build.log" ]);
+                  = Wire_verification.Submitted [ "build.log" ]);
                Alcotest.(check bool) "no review run is a pending request" true
-                 (Wire_work.verification_outcome request
-                  = Wire_work.Verification_pending)
+                 (Wire_verification.verification_outcome request
+                  = Wire_verification.Verification_pending)
            | other ->
                Alcotest.failf "expected one request, got %d"
                  (List.length other)));

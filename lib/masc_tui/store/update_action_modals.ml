@@ -112,7 +112,7 @@ let open_memory_act_modal (m : Model.t) ~(keeper_default : string) =
    again. The page it opens on becomes the edit's base, so the save names the
    revision the form's text came from. *)
 let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
-  match Knowledge_store.wiki_page_for ~slug m.knowledge with
+  match Knowledge_documents_store.wiki_page_for ~slug m.knowledge with
   | Observed.Value { data = d; freshness = Observed.Fresh; _ } ->
       (Model.open_wiki_edit_modal_for_detail d m, [])
   | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
@@ -120,7 +120,7 @@ let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
       let m =
         {
           m with
-          knowledge = Knowledge_store.request_wiki_edit ~slug m.knowledge;
+          knowledge = Knowledge_documents_store.request_wiki_edit ~slug m.knowledge;
         }
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
@@ -137,28 +137,28 @@ let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
             { epoch = m.epoch; req = Cmd.Get_wiki_page { page = slug } };
         ] )
 
-let default_task_transition_action (tk : Wire_work.task) =
+let default_task_transition_action (tk : Wire_tasks.task) =
   match tk.status with
-  | Wire_work.Todo -> "claim"
-  | Wire_work.Claimed _ -> "start"
-  | Wire_work.InProgress _ -> "submit_for_verification"
-  | Wire_work.AwaitingVerification _ | Wire_work.Done _ | Wire_work.Cancelled _
+  | Wire_tasks.Todo -> "claim"
+  | Wire_tasks.Claimed _ -> "start"
+  | Wire_tasks.InProgress _ -> "submit_for_verification"
+  | Wire_tasks.AwaitingVerification _ | Wire_tasks.Done _ | Wire_tasks.Cancelled _
     ->
       "release"
 
-let open_task_transition_modal ~now (m : Model.t) (tk : Wire_work.task) =
+let open_task_transition_modal ~now (m : Model.t) (tk : Wire_tasks.task) =
   match tk.status with
-  | Wire_work.Done _ | Wire_work.Cancelled _ ->
+  | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make
              ~ko:"완료·취소된 작업은 상태를 전환할 수 없습니다"
              ~en:"Finished or cancelled tasks cannot be transitioned")
           m
       , [] )
-  | Wire_work.Todo
-  | Wire_work.Claimed _
-  | Wire_work.InProgress _
-  | Wire_work.AwaitingVerification _ ->
+  | Wire_tasks.Todo
+  | Wire_tasks.Claimed _
+  | Wire_tasks.InProgress _
+  | Wire_tasks.AwaitingVerification _ ->
       let kind = Nav.Task_transition_form { task_id = tk.id } in
       let modal0 = Model.inline_modal_for kind in
       let def_act = default_task_transition_action tk in
@@ -188,19 +188,19 @@ let open_task_transition_modal ~now (m : Model.t) (tk : Wire_work.task) =
       ( { m with nav; drafts; config; inline_modal = Some modal; ask_modal }
       , [] )
 
-let open_task_link_goal_modal ~now (m : Model.t) (tk : Wire_work.task) =
+let open_task_link_goal_modal ~now (m : Model.t) (tk : Wire_tasks.task) =
   match tk.status with
-  | Wire_work.Done _ | Wire_work.Cancelled _ ->
+  | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make ~ko:"완료·취소된 작업은 목표에 연결할 수 없습니다"
              ~en:"Finished or cancelled tasks cannot be linked to a goal")
           m
       , [] )
-  | Wire_work.Todo
-  | Wire_work.Claimed _
-  | Wire_work.InProgress _
-  | Wire_work.AwaitingVerification _ -> (
-      match Wire_work.check_goal_link_assignable tk with
+  | Wire_tasks.Todo
+  | Wire_tasks.Claimed _
+  | Wire_tasks.InProgress _
+  | Wire_tasks.AwaitingVerification _ -> (
+      match Wire_tasks.check_goal_link_assignable tk with
       | Error detail ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
@@ -211,8 +211,8 @@ let open_task_link_goal_modal ~now (m : Model.t) (tk : Wire_work.task) =
       | Ok () ->
           Update_nav.open_inline_modal m (Nav.Task_link_goal { task_id = tk.id }))
 
-let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_work.goal option) () =
-  let id_opt = Option.map (fun (g : Wire_work.goal) -> g.id) goal in
+let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_goals.goal option) () =
+  let id_opt = Option.map (fun (g : Wire_goals.goal) -> g.id) goal in
   let kind = Nav.Goal_upsert_form id_opt in
   let modal0 = Model.inline_modal_for kind in
   let modal =
@@ -256,9 +256,9 @@ let open_board_comment_for_selected (m : Model.t) =
   | Some p ->
       if
         Model.is_board_detail_active m
-        && m.knowledge.thread_view = Knowledge_store.Thread_comments
+        && m.knowledge.thread_view = Knowledge_state.Thread_comments
       then
-        match Knowledge_store.selected_thread_comment ~post_id:p.id m.knowledge with
+        match Knowledge_board_store.selected_thread_comment ~post_id:p.id m.knowledge with
         | Some tc ->
             Update_nav.open_inline_modal m
               (Nav.Board_comment

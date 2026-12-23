@@ -7,20 +7,20 @@ let rejection_diff_row_count ~lang v =
 let evidence_checklist_row_count v =
   List.length (Work_store.verification_evidence_rows v)
 
-let json_of_goal_store (g : Wire_work.goal) : Yojson.Safe.t =
+let json_of_goal_store (g : Wire_goals.goal) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let crit =
     match g.criterion_verdict with
-    | Wire_work.Criterion_pending -> `String "pending"
-    | Wire_work.Criterion_valid -> `String "valid"
-    | Wire_work.Criterion_invalid r -> `Assoc [ ("invalid", `String r) ]
-    | Wire_work.Criterion_unavailable r -> `Assoc [ ("unavailable", `String r) ]
+    | Wire_goals.Criterion_pending -> `String "pending"
+    | Wire_goals.Criterion_valid -> `String "valid"
+    | Wire_goals.Criterion_invalid r -> `Assoc [ ("invalid", `String r) ]
+    | Wire_goals.Criterion_unavailable r -> `Assoc [ ("unavailable", `String r) ]
   in
   `Assoc
     [
       ("id", `String g.id);
       ("title", `String g.title);
-      ("phase", `String (Wire_work.goal_phase_to_string g.phase));
+      ("phase", `String (Wire_goals.goal_phase_to_string g.phase));
       ("priority", `Int g.priority);
       ("due_date", opt_s g.due_date);
       ("measure", `String g.measure);
@@ -30,26 +30,26 @@ let json_of_goal_store (g : Wire_work.goal) : Yojson.Safe.t =
       ("last_review_note", opt_s g.last_review_note);
     ]
 
-let json_of_task_store (tk : Wire_work.task) : Yojson.Safe.t =
+let json_of_task_store (tk : Wire_tasks.task) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let st_json =
     match tk.status with
-    | Wire_work.Todo -> `Assoc [ ("state", `String "Todo") ]
-    | Wire_work.Claimed { assignee; claimed_at } ->
+    | Wire_tasks.Todo -> `Assoc [ ("state", `String "Todo") ]
+    | Wire_tasks.Claimed { assignee; claimed_at } ->
         `Assoc
           [
             ("state", `String "Claimed");
             ("assignee", `String assignee);
             ("claimed_at", `String claimed_at);
           ]
-    | Wire_work.InProgress { assignee; started_at } ->
+    | Wire_tasks.InProgress { assignee; started_at } ->
         `Assoc
           [
             ("state", `String "InProgress");
             ("assignee", `String assignee);
             ("started_at", `String started_at);
           ]
-    | Wire_work.AwaitingVerification
+    | Wire_tasks.AwaitingVerification
         { assignee; started_at; submitted_at; verification_id } ->
         `Assoc
           [
@@ -59,7 +59,7 @@ let json_of_task_store (tk : Wire_work.task) : Yojson.Safe.t =
             ("submitted_at", `String submitted_at);
             ("verification_id", `String verification_id);
           ]
-    | Wire_work.Done { assignee; completed_at; notes } ->
+    | Wire_tasks.Done { assignee; completed_at; notes } ->
         `Assoc
           [
             ("state", `String "Done");
@@ -67,7 +67,7 @@ let json_of_task_store (tk : Wire_work.task) : Yojson.Safe.t =
             ("completed_at", `String completed_at);
             ("notes", opt_s notes);
           ]
-    | Wire_work.Cancelled { cancelled_by; cancelled_at; reason } ->
+    | Wire_tasks.Cancelled { cancelled_by; cancelled_at; reason } ->
         `Assoc
           [
             ("state", `String "Cancelled");
@@ -78,8 +78,8 @@ let json_of_task_store (tk : Wire_work.task) : Yojson.Safe.t =
   in
   let gl_json =
     match tk.goal_link with
-    | Wire_work.Unlinked -> `Null
-    | Wire_work.Linked gid -> `String gid
+    | Wire_tasks.Unlinked -> `Null
+    | Wire_tasks.Linked gid -> `String gid
   in
   `Assoc
     [
@@ -91,7 +91,7 @@ let json_of_task_store (tk : Wire_work.task) : Yojson.Safe.t =
       ("description", opt_s tk.description);
     ]
 
-let json_of_verification_store (v : Wire_work.verification_request) :
+let json_of_verification_store (v : Wire_verification.verification_request) :
     Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let obs_json =
@@ -116,7 +116,7 @@ let json_of_verification_store (v : Wire_work.verification_request) :
       ( "required_artifacts"
       , `List (List.map (fun s -> `String s) v.required_artifacts) );
       ( "submitted_evidence"
-      , Wire_work.submitted_evidence_json v.submitted_evidence );
+      , Wire_verification.submitted_evidence_json v.submitted_evidence );
       ("evidence_projection_error", opt_s v.evidence_projection_error);
       ("review_observation", obs_json);
     ]

@@ -18,26 +18,26 @@ let unix_of hour =
   | Ok unix -> unix
   | Error message -> Alcotest.fail message
 
-let task ?created_at id status : Wire_work.task =
+let task ?created_at id status : Wire_tasks.task =
   {
     id;
     title = "Task " ^ id;
     description = None;
     priority = 1;
     status;
-    goal_link = Wire_work.Unlinked;
+    goal_link = Wire_tasks.Unlinked;
     created_at;
     updated_at = None;
     unanswered_rejection = None;
   }
 
-let claimed hour = Wire_work.Claimed { assignee = "sample-keeper"; claimed_at = hour }
+let claimed hour = Wire_tasks.Claimed { assignee = "sample-keeper"; claimed_at = hour }
 
 let in_progress hour =
-  Wire_work.InProgress { assignee = "sample-keeper"; started_at = hour }
+  Wire_tasks.InProgress { assignee = "sample-keeper"; started_at = hour }
 
 let awaiting ~started ~submitted =
-  Wire_work.AwaitingVerification
+  Wire_tasks.AwaitingVerification
     {
       assignee = "sample-keeper";
       started_at = started;
@@ -46,16 +46,16 @@ let awaiting ~started ~submitted =
     }
 
 let done_at hour =
-  Wire_work.Done { assignee = "sample-keeper"; completed_at = hour; notes = None }
+  Wire_tasks.Done { assignee = "sample-keeper"; completed_at = hour; notes = None }
 
 let cancelled_at hour =
-  Wire_work.Cancelled
+  Wire_tasks.Cancelled
     { cancelled_by = "sample-operator"; cancelled_at = hour; reason = None }
 
 let work_of tasks =
   Work_store.apply_planning ~observed_at:t0 { goals = []; tasks } Work_store.empty
 
-let ids tasks = List.map (fun (tk : Wire_work.task) -> tk.id) tasks
+let ids tasks = List.map (fun (tk : Wire_tasks.task) -> tk.id) tasks
 
 let under status work = Work_store.set_task_status_filter status work
 
@@ -93,18 +93,18 @@ let test_each_status_names_its_own_instant () =
 
 let test_todo_reads_as_its_creation () =
   Alcotest.check since "todo with a creation time" (Some (unix_of 7))
-    (Work_store.task_state_since_unix (task ~created_at:(at 7) "a" Wire_work.Todo));
+    (Work_store.task_state_since_unix (task ~created_at:(at 7) "a" Wire_tasks.Todo));
   Alcotest.check since "todo with no creation time has no instant" None
-    (Work_store.task_state_since_unix (task "b" Wire_work.Todo))
+    (Work_store.task_state_since_unix (task "b" Wire_tasks.Todo))
 
 (* --- a Task whose rejection nobody has answered --- *)
 
-let rejected ?(delivery = Wire_work.Delivered) ~started ~rejected_at id
-    : Wire_work.task =
+let rejected ?(delivery = Wire_tasks.Delivered) ~started ~rejected_at id
+    : Wire_tasks.task =
   {
     (task id (in_progress started)) with
     unanswered_rejection =
-      Some { Wire_work.committed_at = rejected_at; delivery };
+      Some { Wire_tasks.committed_at = rejected_at; delivery };
   }
 
 (* A rejected Task is InProgress with the instant it was first started. The
@@ -119,7 +119,7 @@ let test_a_rejected_task_counts_from_the_rejection () =
   Alcotest.check since "still to be delivered: the same instant"
     (Some (unix_of 6))
     (Work_store.task_state_since_unix
-       (rejected ~delivery:Wire_work.Awaiting_delivery ~started:(at 1)
+       (rejected ~delivery:Wire_tasks.Awaiting_delivery ~started:(at 1)
           ~rejected_at:(at 6) "b"));
   Alcotest.check since
     "a rejection time that is no instant gives none, not the first start" None
@@ -178,10 +178,10 @@ let backlog =
     task "untimed" (in_progress "not a time");
     task "c" (awaiting ~started:(at 2) ~submitted:(at 9));
     task "tie" (claimed (at 3));
-    task ~created_at:(at 7) "todo-late" Wire_work.Todo;
+    task ~created_at:(at 7) "todo-late" Wire_tasks.Todo;
     task "done-late" (done_at (at 8));
     task "untimed-2" (claimed "");
-    task ~created_at:(at 0) "todo-early" Wire_work.Todo;
+    task ~created_at:(at 0) "todo-early" Wire_tasks.Todo;
     task "done-early" (done_at (at 4));
   ]
 
@@ -263,8 +263,8 @@ let test_the_cursor_row_is_the_task_an_action_is_sent_for () =
               let seen = Work_store.selected_task { work with selected_index = index } in
               Alcotest.(check (option string))
                 (Printf.sprintf "index %d" index)
-                (Option.map (fun (tk : Wire_work.task) -> tk.id) expected)
-                (Option.map (fun (tk : Wire_work.task) -> tk.id) seen))
+                (Option.map (fun (tk : Wire_tasks.task) -> tk.id) expected)
+                (Option.map (fun (tk : Wire_tasks.task) -> tk.id) seen))
             [ -1; 0; 1; 2; 3; 4; 5; 6; 7; 8; 9; 10 ])
         [ ""; "tie"; "task"; "unmatched" ])
     Work_store.all_task_status_filters
@@ -278,14 +278,14 @@ let test_selecting_a_task_by_id_lands_on_its_row () =
       | Ok selected ->
           Alcotest.(check (option string)) id (Some id)
             (Option.map
-               (fun (tk : Wire_work.task) -> tk.id)
+               (fun (tk : Wire_tasks.task) -> tk.id)
                (Work_store.selected_task selected)))
     in_flight_longest_first
 
 (* --- the cursor across a Tasks reply --- *)
 
 let selected_id work =
-  Option.map (fun (tk : Wire_work.task) -> tk.id) (Work_store.selected_task work)
+  Option.map (fun (tk : Wire_tasks.task) -> tk.id) (Work_store.selected_task work)
 
 let on_tasks_tab work = Work_store.set_tab Nav.Work_tasks work
 
@@ -336,7 +336,7 @@ let test_the_cursor_follows_its_task_when_a_reply_reorders_rows () =
 (* Under a chip in backlog order a row added or removed above the cursor
    shifts the rest. *)
 let test_the_cursor_follows_its_task_when_rows_are_added_or_removed () =
-  let todo id = task ~created_at:(at 1) id Wire_work.Todo in
+  let todo id = task ~created_at:(at 1) id Wire_tasks.Todo in
   check_cursor "a row is added above the cursor" ~chip:Work_store.Status_all
     ~before:[ todo "p"; todo "q" ]
     ~after:[ todo "new"; todo "p"; todo "q" ]

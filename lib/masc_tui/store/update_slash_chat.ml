@@ -164,7 +164,7 @@ let play ~now (m : Model.t) (arg_opt : string option) =
     with
     | None -> []
     | Some keeper ->
-        List.rev (Chat_transcript.collect_chat_playable_media ~model:m ~keeper)
+        List.rev (Chat_media.collect_chat_playable_media ~model:m ~keeper)
   in
   match arg_opt with
   | None -> (
@@ -265,7 +265,7 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
     with
     | None -> []
     | Some keeper ->
-        List.rev (Chat_transcript.collect_chat_documents ~model:m ~keeper)
+        List.rev (Chat_media.collect_chat_documents ~model:m ~keeper)
   in
   let label_of (doc : Wire_fleet.retained_image) =
     match doc.filename with
@@ -280,7 +280,7 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
   let switch_to (doc : Wire_fleet.retained_image) =
     let label = label_of doc in
     let fleet =
-      Fleet_store.set_document_page ~url:doc.media_path ~page m.fleet
+      Fleet_transcript_view.set_document_page ~url:doc.media_path ~page m.fleet
     in
     ( Model.with_toast ~now ~level:Model.Toast_info
         (Say.make
@@ -348,7 +348,7 @@ let clear ~now (m : Model.t) =
     && cur_draft.attachments = []
   in
   let drafts = Drafts.clear_current_draft_all m.drafts in
-  let fleet = Fleet_store.reset_chat_scroll m.fleet in
+  let fleet = Fleet_transcript_view.reset_chat_scroll m.fleet in
   let base = { m with drafts; fleet } in
   let (cleared, cmds), msg =
     if

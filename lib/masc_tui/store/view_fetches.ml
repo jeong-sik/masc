@@ -20,7 +20,7 @@ let personal_memory_refused ~keeper reason (m : Model.t) =
   , [] )
 
 let read_memory_transcript (m : Model.t) =
-  match Option.bind m.knowledge.memory_reading Knowledge_store.reading_turn with
+  match Option.bind m.knowledge.memory_reading Knowledge_memory_reading.reading_turn with
   | None -> m, []
   | Some (keeper, turn) ->
       let req = Cmd.Get_keeper_turn_transcript { keeper; turn_ref = turn.turn_ref } in
@@ -28,29 +28,29 @@ let read_memory_transcript (m : Model.t) =
         m, [Cmd.Http_get { epoch = m.epoch; req }]
       else
         let reason = Say.resolve m.lang (Say.make ~ko:"원문 읽기 권한이 없습니다." ~en:"Transcript access denied.") in
-        let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref:turn.turn_ref
-          (Knowledge_store.Turn_failed reason) m.knowledge in
+        let knowledge = Knowledge_memory_reading.settle_reading_turn ~keeper ~turn_ref:turn.turn_ref
+          (Knowledge_state.Turn_failed reason) m.knowledge in
         {m with knowledge}, []
 
 let refresh_memory_reading ~keeper ~(previous : Model.t) (m : Model.t) =
   let captures model = Observed.to_option (Model.memory_prompt_captures ~keeper model) in
-  let knowledge = Knowledge_store.retain_memory_fact_selection ~keeper
+  let knowledge = Knowledge_memory_store.retain_memory_fact_selection ~keeper
       ~previous:previous.knowledge ~previous_captures:(captures previous) ~captures:(captures m) m.knowledge in
   let m = { m with knowledge } in
   match m.knowledge.memory_reading with
-  | Some (Knowledge_store.Reading_ordinary_fact row)
+  | Some (Knowledge_state.Reading_ordinary_fact row)
     when String.equal keeper row.keeper && Model.has_active_memory_reading m ->
-    (match Knowledge_store.memory_facts_for_keeper ~keeper m.knowledge with
+    (match Knowledge_memory_store.memory_facts_for_keeper ~keeper m.knowledge with
      | None -> m, []
      | Some facts ->
       let current = match facts.ordinary with
-        | Wire_knowledge.Memory_store_present store ->
-            List.find_map (fun (fact : Wire_knowledge.keeper_ordinary_fact) ->
+        | Wire_keeper_memory.Memory_store_present store ->
+            List.find_map (fun (fact : Wire_keeper_memory.keeper_ordinary_fact) ->
               if String.equal row.fact.memory_id fact.memory_id then Some (store.revision, fact) else None)
               store.facts
         | Memory_store_absent | Memory_store_read_error _ -> None in
       (match current with
-       | None -> {m with knowledge = Knowledge_store.close_memory_reading m.knowledge}, []
+       | None -> {m with knowledge = Knowledge_memory_store.close_memory_reading m.knowledge}, []
        | Some (revision, fact) ->
            let captures = Observed.to_option (Model.memory_prompt_captures ~keeper m) in
            let turns = Memory_turns.of_fact
@@ -58,21 +58,21 @@ let refresh_memory_reading ~keeper ~(previous : Model.t) (m : Model.t) =
            let previous = List.nth_opt row.turns row.turn_index in
            let preserved = Option.bind previous (fun selected ->
              List.find_index (fun (turn : Memory_turns.t) -> String.equal turn.turn_ref selected.turn_ref) turns) in
-           let entry = Knowledge_store.Reading_ordinary_fact {row with fact; revision; turns;
+           let entry = Knowledge_state.Reading_ordinary_fact {row with fact; revision; turns;
              turn_index = Option.value ~default:0 preserved;
              transcript = if Option.is_some preserved then row.transcript else Turn_loading} in
            let next = {m with knowledge = {m.knowledge with memory_reading = Some entry}} in
            if Option.is_some preserved || turns = [] then next, [] else read_memory_transcript next))
-  | Some (Knowledge_store.Reading_ordinary_fact _ | Knowledge_store.Reading_activity _
-          | Knowledge_store.Reading_source_fact _ | Knowledge_store.Reading_source_invalidation _
-          | Knowledge_store.Reading_diff_item _)
+  | Some (Knowledge_state.Reading_ordinary_fact _ | Knowledge_state.Reading_activity _
+          | Knowledge_state.Reading_source_fact _ | Knowledge_state.Reading_source_invalidation _
+          | Knowledge_state.Reading_diff_item _)
   | None -> m, []
 
 let open_personal_memory ~keeper (m : Model.t) =
   (* The view takes the tab's body, and a diagram left open would be drawn
      over it. *)
   let m =
-    { m with knowledge = Knowledge_store.close_memory_diagram m.knowledge }
+    { m with knowledge = Knowledge_memory_store.close_memory_diagram m.knowledge }
   in
   match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> personal_memory_refused ~keeper reason m
@@ -241,7 +241,7 @@ let sandbox_detail_fetch ?keeper (m : Model.t) =
                     Nav.Keeper_work_sandbox ->
             Option.map
               (fun (k : Wire_fleet.keeper_summary) -> k.name)
-              (Fleet_store.selected_keeper_summary m.fleet)
+              (Fleet_roster.selected_keeper_summary m.fleet)
         | Nav.Infra when Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes ->
             Model.selected_sandbox_keeper m
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra ->
@@ -335,11 +335,11 @@ let fetches_for_context_drawer ~force (m : Model.t) =
   | None -> []
   | Some keeper ->
       let records_needed =
-        needs_fetch ~force (Fleet_store.turn_records_for ~keeper m.fleet)
+        needs_fetch ~force (Fleet_transcript_view.turn_records_for ~keeper m.fleet)
       in
       let internals_needed =
         needs_fetch ~force
-          (Knowledge_store.memory_os_internals_for ~keeper m.knowledge)
+          (Knowledge_memory_store.memory_os_internals_for ~keeper m.knowledge)
       in
       []
       |> add_keeper_costs ~force m
@@ -550,7 +550,7 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
 
 let chat_status_requests ~queue_view ~keeper (m : Model.t) =
   let has_stream request_id =
-    match Fleet_store.String_map.find_opt keeper m.fleet.chat_streams with
+    match Fleet_state.String_map.find_opt keeper m.fleet.chat_streams with
     | Some stream ->
         (not stream.from_observer)
         && stream.active
@@ -610,7 +610,7 @@ let fetches_for_overlay ~force (m : Model.t) =
       (match Model.target_keeper m with
        | None -> []
        | Some keeper ->
-           let read = (Fleet_store.chat_queue_for ~keeper m.fleet).read in
+           let read = (Fleet_chat_stream.chat_queue_for ~keeper m.fleet).read in
            let reads =
              if needs_fetch ~force read && (force || not (Observed.is_loading read))
              then Cmd.Get_chat_queue { keeper } :: chat_status_requests ~queue_view:true ~keeper m
@@ -648,20 +648,20 @@ let fetches_for_overlay ~force (m : Model.t) =
 let cut_reply_reqs ~force ~keeper (m : Model.t) =
   List.filter_map
     (fun (_row_id, operation_id) ->
-      let slot = Fleet_store.cut_reply_for ~keeper ~operation_id m.fleet in
+      let slot = Fleet_transcript_view.cut_reply_for ~keeper ~operation_id m.fleet in
       if needs_fetch ~force slot then
         Option.map
           (fun from ->
             Cmd.Get_chat_operation_events { keeper; operation_id; from })
           (Cut_reply.pending_page slot)
       else None)
-    (Fleet_store.cut_reply_rows ~keeper m.fleet)
+    (Fleet_transcript_view.cut_reply_rows ~keeper m.fleet)
 
 let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
   match tab with
   | Nav.Keeper_chat ->
       let hist_needed =
-        match Fleet_store.String_map.find_opt name m.fleet.chat_histories with
+        match Fleet_state.String_map.find_opt name m.fleet.chat_histories with
         | None -> true
         | Some obs -> needs_fetch ~force obs
       in
@@ -720,29 +720,29 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
   | Nav.Keeper_memory ->
       let diff_needed =
         needs_fetch ~force
-          (Knowledge_store.memory_diff_for ~keeper:(Some name)
+          (Knowledge_memory_store.memory_diff_for ~keeper:(Some name)
              ~window:m.knowledge.memory_diff_window m.knowledge)
       in
       let internals_needed =
         needs_fetch ~force
-          (Knowledge_store.memory_os_internals_for ~keeper:name m.knowledge)
+          (Knowledge_memory_store.memory_os_internals_for ~keeper:name m.knowledge)
       in
       let facts_needed =
         (force
          || not
-              (Knowledge_store.String_set.mem name
+              (Knowledge_state.String_set.mem name
                  m.knowledge.keeper_memory_facts_auth_denied))
         && needs_fetch ~force
-             (Knowledge_store.keeper_memory_facts_for ~keeper:name m.knowledge)
+             (Knowledge_memory_store.keeper_memory_facts_for ~keeper:name m.knowledge)
       in
       let activity_needed =
         needs_fetch ~force
-          (Knowledge_store.keeper_memory_activity_for ~keeper:name m.knowledge)
+          (Knowledge_memory_store.keeper_memory_activity_for ~keeper:name m.knowledge)
       in
       let journal_needed =
         (force
          || not
-              (Knowledge_store.String_set.mem name
+              (Knowledge_state.String_set.mem name
                  m.knowledge.keeper_memory_journal_auth_denied))
         &&
         match m.knowledge.keeper_memory_journal with
@@ -785,13 +785,13 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
            (Cmd.Get_keeper_memory_health { keeper = None })
       |> add_if
            (keeper_health_needed
-            && Knowledge_store.equal_keeper_memory_subview
-                 m.knowledge.keeper_memory_subview Knowledge_store.Kmem_health)
+            && Knowledge_state.equal_keeper_memory_subview
+                 m.knowledge.keeper_memory_subview Knowledge_state.Kmem_health)
            (Cmd.Get_keeper_memory_health { keeper = Some name })
       |> add_if
            (journal_needed
-            && Knowledge_store.equal_keeper_memory_subview
-                 m.knowledge.keeper_memory_subview Knowledge_store.Kmem_journal)
+            && Knowledge_state.equal_keeper_memory_subview
+                 m.knowledge.keeper_memory_subview Knowledge_state.Kmem_journal)
            (Cmd.Get_keeper_memory_journal { keeper = name; limit = Some 50 })
   | Nav.Keeper_work_sandbox ->
       let sandbox_needed =
@@ -888,7 +888,7 @@ let fetches_for_inspector ~force (m : Model.t) =
             else
               match
                 List.find_opt
-                  (fun (v : Wire_work.verification_request) ->
+                  (fun (v : Wire_verification.verification_request) ->
                     String.equal v.request_id req_id)
                   (Work_store.verifications_list m.work)
               with
@@ -955,14 +955,14 @@ let selected_wiki_page_reqs ~force (m : Model.t) =
     ->
       []
   | None, Nav.Knowledge_wiki -> (
-      match Knowledge_store.selected_wiki_slug m.knowledge with
+      match Knowledge_documents_store.selected_wiki_slug m.knowledge with
       | None -> []
       | Some slug ->
-          let page = Knowledge_store.wiki_page_for ~slug m.knowledge in
+          let page = Knowledge_documents_store.wiki_page_for ~slug m.knowledge in
           let artifact_list_req =
             match Observed.to_option page with
             | Some detail
-              when Knowledge_store.wiki_page_names_artifacts_by_title detail
+              when Knowledge_documents_store.wiki_page_names_artifacts_by_title detail
                    && needs_fetch ~force m.knowledge.artifacts ->
                 [
                   Cmd.Get_artifacts
@@ -1033,7 +1033,7 @@ let tools_roster_reads ~(before : Model.t) (m : Model.t) =
       | Tools_keeper_skills | Tools_quality_gate as view ->
         match Model.tools_surface_keeper m with
         | None -> []
-        | Some name when not (Fleet_store.roster_refresh_required before.fleet)
+        | Some name when not (Fleet_roster.roster_refresh_required before.fleet)
                          && Option.equal String.equal (Some name) (Model.tools_surface_keeper before) -> []
         | Some name ->
           if Runtime_store.equal_tools_subview view Tools_keeper_skills then
@@ -1080,7 +1080,7 @@ let fetches_for_workspace ~force (m : Model.t) =
            (Cmd.Get_board_feed
               {
                 sort_by =
-                  Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by;
+                  Wire_board.board_sort_to_string m.knowledge.board_sort_by;
                 hearth = m.knowledge.board_hearth;
                 signal_only = m.knowledge.board_signal_only;
                 limit = Some 30;
@@ -1184,7 +1184,7 @@ let fetches_for_workspace ~force (m : Model.t) =
       match m.knowledge.active_tab with
       | Nav.Knowledge_board ->
           let selected_thread_req =
-            match Knowledge_store.board_detail_post_id m.knowledge with
+            match Knowledge_board_store.board_detail_post_id m.knowledge with
             | None -> []
             | Some post_id ->
                 let thread_matches =
@@ -1215,7 +1215,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Cmd.Get_board_feed
                   {
                     sort_by =
-                  Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by;
+                  Wire_board.board_sort_to_string m.knowledge.board_sort_by;
                     hearth = m.knowledge.board_hearth;
                     signal_only = m.knowledge.board_signal_only;
                     limit = Some 50;
@@ -1233,7 +1233,7 @@ let fetches_for_workspace ~force (m : Model.t) =
             (needs_fetch ~force m.knowledge.wiki_search
             || (Option.is_some (Observed.to_option m.knowledge.wiki_search)
                 && Option.is_none
-                     (Knowledge_store.wiki_search_matching_query m.knowledge)))
+                     (Knowledge_documents_store.wiki_search_matching_query m.knowledge)))
           in
           ([]
           |> add_if
@@ -1248,7 +1248,7 @@ let fetches_for_workspace ~force (m : Model.t) =
           @ selected_wiki_page_reqs ~force m
       | Nav.Knowledge_artifacts ->
           let selected_artifact_req =
-            match Knowledge_store.selected_artifact m.knowledge with
+            match Knowledge_documents_store.selected_artifact m.knowledge with
             | None -> []
             | Some a ->
                 let detail_matches =
@@ -1256,10 +1256,10 @@ let fetches_for_workspace ~force (m : Model.t) =
                   | Observed.Value { freshness = Observed.Fresh; _ } ->
                       not force
                       && Option.is_some
-                        (Knowledge_store.artifact_detail_for_entry a m.knowledge)
+                        (Knowledge_documents_store.artifact_detail_for_entry a m.knowledge)
                   | Observed.Failed { retryable = false; _ } when not force ->
                       Option.is_some
-                        (Knowledge_store.artifact_detail_failure_for_entry a m.knowledge)
+                        (Knowledge_documents_store.artifact_detail_failure_for_entry a m.knowledge)
                   | Observed.Loading _
                   | Observed.Value { freshness = Observed.Stale; _ }
                   | Observed.Absent
@@ -1289,20 +1289,20 @@ let fetches_for_workspace ~force (m : Model.t) =
             | Some keeper ->
                 let internals_needed =
                   needs_fetch ~force
-                    (Knowledge_store.memory_os_internals_for ~keeper m.knowledge)
+                    (Knowledge_memory_store.memory_os_internals_for ~keeper m.knowledge)
                 in
                 let facts_needed =
                   (force
                    || not
-                        (Knowledge_store.String_set.mem keeper
+                        (Knowledge_state.String_set.mem keeper
                            m.knowledge.keeper_memory_facts_auth_denied))
                   && needs_fetch ~force
-                       (Knowledge_store.keeper_memory_facts_for ~keeper
+                       (Knowledge_memory_store.keeper_memory_facts_for ~keeper
                           m.knowledge)
                 in
                 let activity_needed =
                   needs_fetch ~force
-                    (Knowledge_store.keeper_memory_activity_for ~keeper
+                    (Knowledge_memory_store.keeper_memory_activity_for ~keeper
                        m.knowledge)
                 in
                 memory_capture_requests ~force ~keeper m
@@ -1314,7 +1314,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                      (Cmd.Get_keeper_memory_activity { keeper; limit = 50 })
           in
           let diff_needed =
-            needs_fetch ~force (Knowledge_store.current_memory_diff m.knowledge)
+            needs_fetch ~force (Knowledge_memory_store.current_memory_diff m.knowledge)
           in
           ([]
           |> add_if
@@ -1324,14 +1324,14 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.knowledge.keeper_memory_health)
                (Cmd.Get_keeper_memory_health { keeper = None })
           |> add_if
-               (Knowledge_store.equal_memory_subview m.knowledge.memory_subview
-                  Knowledge_store.Mem_health_ledger
+               (Knowledge_state.equal_memory_subview m.knowledge.memory_subview
+                  Knowledge_state.Mem_health_ledger
                 && (force || not m.knowledge.workspace_memory_ledger_auth_denied)
                 && needs_fetch ~force m.knowledge.workspace_memory_ledger)
                Cmd.Get_workspace_memory_ledger
           |> add_if
-               (Knowledge_store.equal_memory_subview m.knowledge.memory_subview
-                  Knowledge_store.Mem_context
+               (Knowledge_state.equal_memory_subview m.knowledge.memory_subview
+                  Knowledge_state.Mem_context
                 && (force || not m.knowledge.workspace_memory_context_auth_denied)
                 && needs_fetch ~force m.knowledge.workspace_memory_context)
                Cmd.Get_workspace_memory_context
@@ -1990,7 +1990,7 @@ let hydrate_chat_tool_results ?(allow_next_page = false) ?keeper (m : Model.t) =
     | Some k -> if chat_tab_shown ~keeper:k m then Some k else None
     | None -> active_chat_keeper m
   in
-  match (target_opt, Chat_transcript.tools_mode m) with
+  match (target_opt, Chat_tool_groups.tools_mode m) with
   | None, _ | Some _, Masc_tui_keymap.Slash.Tools_compact -> (m, [])
   | Some keeper, (Masc_tui_keymap.Slash.Tools_results | Masc_tui_keymap.Slash.Tools_full)
     when not
@@ -2036,7 +2036,7 @@ let hydrate_chat_tool_results ?(allow_next_page = false) ?keeper (m : Model.t) =
                   msgs
             | Chat_transcript.Section_stream sp ->
                 List.iter
-                  (fun (tc : Fleet_store.active_tool_call) ->
+                  (fun (tc : Fleet_state.active_tool_call) ->
                     push_eid tc.execution_id)
                   sp.buf.tools
             | Chat_transcript.Section_active_turn _

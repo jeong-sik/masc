@@ -302,7 +302,7 @@ let test_telemetry_on_runtime_still_rereads_efficiency () =
   Alcotest.(check bool)
     "telemetry on Runtime re-reads efficiency" true (reads_efficiency cmds)
 
-let empty_schedule_page : Wire_work.schedule_page =
+let empty_schedule_page : Wire_schedules.schedule_page =
   { rows = []; next_cursor = None; total = Some 0; active = Some 0;
     due = Some 0; delivered = Some 0; dispatch_failed = Some 0 }
 
@@ -439,7 +439,7 @@ let receive (m : Model.t) reply =
 
 let runtime_of name (m : Model.t) =
   Option.map (fun (k : Wire_fleet.keeper_summary) -> k.runtime_id)
-    (Fleet_store.find_keeper ~name m.fleet)
+    (Fleet_state.find_keeper ~name m.fleet)
 
 let roster_requests cmds = Cmd.flatten cmds |> List.filter_map (function
   | Cmd.Http_get { req = (Cmd.Get_keepers_roster | Cmd.Get_keeper_row _) as req; _ } ->
@@ -515,7 +515,7 @@ let test_applied_keeper_row_receipts () =
     Alcotest.(check bool) "receipt time advances even for ignored replies" true
       (Clock.Mono.compare after.freshness.last_mono before.freshness.last_mono > 0);
     Alcotest.(check bool) label expected
-      (Fleet_store.applied_keeper_row ~keeper ~started_at ~before:before.fleet after.fleet);
+      (Fleet_roster.applied_keeper_row ~keeper ~started_at ~before:before.fleet after.fleet);
     after
   in
   let same = answer (t 1) (row "old") in
@@ -525,7 +525,7 @@ let test_applied_keeper_row_receipts () =
       (roster_body ~name:"beta" ~total:1 [keeper_record "beta" "new"]) in
   let other, _ = Update.step ~now:(t 4) accepted (Msg.Http_reply { epoch = accepted.epoch; reply = beta }) in
   Alcotest.(check bool) "another row cannot settle this Keeper's existing read" false
-    (Fleet_store.applied_keeper_row ~keeper ~started_at:(t 1) ~before:accepted.fleet other.fleet);
+    (Fleet_roster.applied_keeper_row ~keeper ~started_at:(t 1) ~before:accepted.fleet other.fleet);
   let held = deliver ~epoch:old_epoch 4 same false "a stale epoch cannot reuse its receipt" accepted in
   let held = deliver 5 (answer ~owner:"other" (t 1) (row "foreign")) false
       "a different Observer cannot reuse the receipt" held in
@@ -535,7 +535,7 @@ let test_applied_keeper_row_receipts () =
   let waiting = deliver 9 (answer (t 8) []) false
       "membership recovery has no applied row" held in
   Alcotest.(check bool) "confirmed removal awaits the complete roster" true
-    (Fleet_store.roster_refresh_required waiting.fleet);
+    (Fleet_roster.roster_refresh_required waiting.fleet);
   let next_owner = "new-owner" in
   let event = Msg.Sse_observer_handshake {
     handshake = { instance_id = next_owner; replay = Fresh }; identity = None; needs_cold_resync = false } in
@@ -556,7 +556,7 @@ let ready_candle n =
     ; "circulatingMilli", `String (Int.to_string n)
     ]
 
-let balance name (m : Model.t) = Fleet_store.String_map.find_opt name m.fleet.candle_balances_milli
+let balance name (m : Model.t) = Fleet_state.String_map.find_opt name m.fleet.candle_balances_milli
 
 let test_named_row_updates_extras_and_supply () =
   let rich name =
@@ -577,10 +577,10 @@ let test_named_row_updates_extras_and_supply () =
   Alcotest.(check (list string)) "the successful row needs no second GET" [] (roster_requests cmds);
   let m, _ = receive m (roster_response t1 (initial 17)) in
   Alcotest.(check bool) "only the updated row loses its missing pulse" true
-    (Option.is_none (Fleet_store.turn_pulse m.fleet "alpha") && Option.is_some (Fleet_store.turn_pulse m.fleet "beta"));
+    (Option.is_none (Fleet_turns.turn_pulse m.fleet "alpha") && Option.is_some (Fleet_turns.turn_pulse m.fleet "beta"));
   Alcotest.(check bool) "only the updated row loses its missing diagnostic" true
-    (Option.is_none (Fleet_store.diagnostics_for ~keeper:"alpha" m.fleet)
-     && Option.is_some (Fleet_store.diagnostics_for ~keeper:"beta" m.fleet));
+    (Option.is_none (Fleet_roster.diagnostics_for ~keeper:"alpha" m.fleet)
+     && Option.is_some (Fleet_roster.diagnostics_for ~keeper:"beta" m.fleet));
   Alcotest.(check (option int)) "missing named balance clears" None (balance "alpha" m);
   Alcotest.(check (option int)) "other supplied balance remains" (Some 9) (balance "beta" m);
   Alcotest.(check (option string)) "newer named Gate supplies the workspace summary" (Some "12")
@@ -606,7 +606,7 @@ let test_gate_candle_projection_changes () =
     Alcotest.(check bool) "the newest global Candle observation remains" true
       (m.fleet.candle_summary_fallback = expected);
     Alcotest.(check bool) "older row and full cannot restore administrator balances" true
-      (Fleet_store.String_map.is_empty m.fleet.candle_balances_milli);
+      (Fleet_state.String_map.is_empty m.fleet.candle_balances_milli);
     let repaired, cmds = receive m (roster_response (t 4)
       (roster_body ?candle ~total:2 [keeper_record "alpha" "new"; keeper_record "beta" "new"])) in
     Alcotest.(check (list string)) "new full settles recovery" [] (roster_requests cmds);
@@ -700,10 +700,10 @@ let test_turns_stay_with_roster_owner () =
     turns_response ~owner started_at token
   in
   let active (m : Model.t) =
-    Fleet_store.active_turn_for ~keeper:"alpha" m.fleet
+    Fleet_state.active_turn_for ~keeper:"alpha" m.fleet
     |> Option.map (fun (turn : Wire_fleet.active_turn) -> turn.interrupt_token)
   in
-  let control (m : Model.t) = Fleet_store.chat_control_token_for ~keeper:"alpha" m.fleet in
+  let control (m : Model.t) = Fleet_turns.chat_control_token_for ~keeper:"alpha" m.fleet in
   let before, _ = receive (on_workspace Nav.Pulse)
     (roster_response t0 (roster_body ~total:1 [keeper_record "alpha" "old"])) in
   let before, _ = receive before (turns t0 "roster-owner" "old-turn") in
@@ -755,7 +755,7 @@ let test_turns_arrive_before_the_first_observer () =
     (roster_body ~owner:current ~total:1 [keeper_record "alpha" "current"])) in
   let turn_reads cmds = Cmd.flatten cmds |> List.filter (function
     | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true | _ -> false) |> List.length in
-  let token (m : Model.t) = Fleet_store.chat_control_token_for ~keeper:"alpha" m.fleet in
+  let token (m : Model.t) = Fleet_turns.chat_control_token_for ~keeper:"alpha" m.fleet in
   let probing = on_workspace Nav.Keepers in
   let probing =
     { probing with auth_session = Rbac.Probing_identity { auth_methods = Rbac.default_auth_methods } }
@@ -778,7 +778,7 @@ let test_turns_arrive_before_the_first_observer () =
     let next, cmds = first ~now:t1 early in
     Alcotest.(check (option string)) "first authority retires the old control" None (token next);
     Alcotest.(check bool) "old active turn is gone" true
-      (Option.is_none (Fleet_store.active_turn_for ~keeper:"alpha" next.fleet));
+      (Option.is_none (Fleet_state.active_turn_for ~keeper:"alpha" next.fleet));
     Alcotest.(check int) "one fresh turns request" 1 (turn_reads cmds);
     let late, _ = from_http ~now:t2 next (turns_response ~owner:"previous" t0 "late-token") in
     Alcotest.(check bool) "old reply leaves the current request pending" true (Observed.is_loading late.fleet.turns);
@@ -809,7 +809,7 @@ let test_full_roster_owns_the_displayed_page () =
     let first, _ = receive m first in
     let final, cmds = receive first second in
     Alcotest.(check (option string)) "off-page member is never spliced into the roster" None (runtime_of "alpha" final);
-    Alcotest.(check int) "the page contains exactly the returned rows" 1 (List.length (Fleet_store.keepers_list final.fleet));
+    Alcotest.(check int) "the page contains exactly the returned rows" 1 (List.length (Fleet_state.keepers_list final.fleet));
     Alcotest.(check (option int)) "total belongs to the census" (Some 5) final.fleet.roster_total;
     Alcotest.(check bool) "a newer row missing in an older page requires a fresh census" refresh
       (roster_requests cmds <> []);
@@ -852,7 +852,7 @@ let test_work_entry_shares_the_current_planning_read () =
   check "first key after an idle deadline rereads" 1 (snd (work_key ~now:read.deadline_ns goals));
   check "the previous epoch cannot fill the view" 1
     (View_fetches.fetches_for_current_view { tasks with epoch = Epoch.next tasks.epoch });
-  let snapshot : Wire_work.planning_snapshot = { goals = []; tasks = [] } in
+  let snapshot : Wire_planning.planning_snapshot = { goals = []; tasks = [] } in
   let refreshing =
     Observed.known ~observed_at:t0 snapshot |> Observed.invalidate |> Observed.reserve read
   in
@@ -906,7 +906,7 @@ let with_runtime_tab tab (m : Model.t) =
 let with_infra_tab tab (m : Model.t) =
   { m with infra = { m.infra with active_tab = tab } }
 
-let empty_harness_health : Wire_work.harness_health =
+let empty_harness_health : Wire_verification.harness_health =
   {
     generated_at = 0.0;
     scope_note = "";
@@ -1249,7 +1249,7 @@ let test_keeper_costs_notice_leaves_a_hidden_slot_for_the_plan () =
   Alcotest.(check bool) "the Pulse plan reads the stale costs" true
     (get_count is_keeper_costs (View_fetches.fetches_for_current_view pulse) > 0)
 
-let keeper_metrics_snapshot keeper : Wire_keeper_context.keeper_metrics_snapshot =
+let keeper_metrics_snapshot keeper : Wire_keeper_metrics.keeper_metrics_snapshot =
   {
     keeper;
     sample_points = 0;
@@ -1274,8 +1274,8 @@ let on_keeper_trace ?(section = Keeper_context_store.Trace_metrics_logs) () =
   in
   let m, _ = receive m roster in
   let fleet =
-    m.fleet |> Fleet_store.select_keeper "alpha"
-    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace
+    m.fleet |> Fleet_roster.select_keeper "alpha"
+    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace
   in
   let keeper_context =
     Keeper_context_store.set_trace_section ~keeper:"alpha" section
@@ -1406,9 +1406,9 @@ let rocq_inspector auth_session =
     work = Work_store.set_verification_dive_tab Work_store.Verif_tab_rocq m.work }
 ;;
 
-let receipt : Wire_work.verification_rocq =
+let receipt : Wire_verification.verification_rocq =
   { updated_at = "2026-12-10T09:00:00Z";
-    rocq = Wire_work.Rocq.Unavailable NO_REGISTRY }
+    rocq = Wire_verification.Rocq.Unavailable NO_REGISTRY }
 ;;
 
 let rocq_reads cmds =
@@ -1466,7 +1466,7 @@ let verified_receipt =
   let suite =
     Rocq_registry.of_fields ~name:"demo" ~namespace:"Demo" ~proof:"proofs/demo/Demo.v"
       ~extraction:"lib/demo/demo_laws" ~listed:2 |> Result.get_ok in
-  { receipt with rocq = Wire_work.Rocq.Verified {
+  { receipt with rocq = Wire_verification.Rocq.Verified {
       verified_at = receipt.updated_at; prover = "The Rocq Prover, version 9.3.1"; ocaml = "5.3.0";
       inputs_sha256 = String.make 64 'a'; results = [suite, 3] } }
 ;;
@@ -1561,7 +1561,7 @@ let test_catalog_keeper_race () =
   let beta_only n = roster_response (t n) (roster_body ~total:1 [keeper_record "beta" "b"]) in
   let stale, _ = receive recent (beta_only 1) in
   Alcotest.(check bool) "a newer named row is absent from the full roster" true
-    (Fleet_store.roster_refresh_required stale.fleet);
+    (Fleet_roster.roster_refresh_required stale.fleet);
   let _, after = receive stale (beta_only 3) in
   Alcotest.(check int) "recover the Keeper read after the required roster read" 1
     (get_count (function Cmd.Get_tools_catalog {keeper = Some "beta"} -> true | _ -> false) after);

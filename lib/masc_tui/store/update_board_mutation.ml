@@ -85,13 +85,13 @@ let viewing_post ~post_id (m : Model.t) =
   Option.is_none (Model.active_inspector m)
   && Nav.equal_workspace m.nav.workspace Nav.Knowledge
   && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board
-  && Option.equal String.equal (Knowledge_store.board_detail_post_id m.knowledge) (Some post_id)
+  && Option.equal String.equal (Knowledge_board_store.board_detail_post_id m.knowledge) (Some post_id)
 
 let refresh_feed (m : Model.t) =
   Cmd.Http_get
     { epoch = m.epoch;
       req = Cmd.Get_board_feed
-        { sort_by = Wire_knowledge.board_sort_to_string m.knowledge.board_sort_by;
+        { sort_by = Wire_board.board_sort_to_string m.knowledge.board_sort_by;
           hearth = m.knowledge.board_hearth; signal_only = m.knowledge.board_signal_only;
           limit = Some 50; offset = None } }
 
@@ -128,7 +128,7 @@ let delete_post ~now ~post_id ~modal_submission_id result (m : Model.t) =
       let nav, knowledge =
         if viewing_post ~post_id m then
           { m.nav with zoomed = false; pre_zoom_pane_index = None; pane_index = 0 },
-          (m.knowledge |> Knowledge_store.reset_thread_view |> Knowledge_store.clear_armed_vote)
+          (m.knowledge |> Knowledge_board_store.reset_thread_view |> Knowledge_board_store.clear_armed_vote)
         else m.nav, m.knowledge
       in
       let knowledge =

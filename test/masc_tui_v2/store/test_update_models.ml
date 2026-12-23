@@ -149,7 +149,7 @@ let test_from_a_keeper () =
     {
       m with
       nav = { m.nav with workspace = Nav.Keepers; pane_index = 1 };
-      fleet = Fleet_store.select_keeper "triage" m.fleet;
+      fleet = Fleet_roster.select_keeper "triage" m.fleet;
     }
   in
   let m, cmds =

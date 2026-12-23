@@ -420,7 +420,7 @@ let test_human_confirmation_requires_bound_verdict () =
   | Ok _ -> fail "human confirmation without proof decoded silently"
   | Error msg ->
     check bool "the missing bound verdict is rejected" true
-      (String_util.contains_substring msg "goal_verification.verdict")
+      (String_util.contains_substring msg "missing=[verdict, operator_id, confirmed_at]")
 ;;
 
 (* Observability: the read surfaces join the ledger *)

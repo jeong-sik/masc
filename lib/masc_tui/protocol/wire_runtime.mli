@@ -963,8 +963,8 @@ type lane_addon_ask_row = {
   ask_id : string;
   asked_at : float;
   context : string option;
-  questions : Wire_work.ask_question list;
-  resolution : Wire_work.ask_resolution;
+  questions : Wire_approvals.ask_question list;
+  resolution : Wire_approvals.ask_resolution;
 }
 
 val decode_lane_addon_asks :
@@ -986,7 +986,7 @@ val encode_lane_addon_ask_answer :
   declaration_id:string ->
   ask_id:string ->
   ?session_id:string ->
-  answers:(string * Wire_work.ask_response) list ->
+  answers:(string * Wire_approvals.ask_response) list ->
   unit ->
   Yojson.Safe.t
 

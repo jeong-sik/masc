@@ -22,7 +22,7 @@ let register_with ~clock ~registration_post ~oauth ~registration_url ~client_nam
     match registration_post with
     | Some post -> post
     | None ->
-      Registration.http_post
+      Keeper_oauth_post.over_http
         ~user_agent:(oauth_user_agent ())
         ~clock
         ~timeout_sec:(rest_timeout_sec ())
@@ -1285,7 +1285,7 @@ let finish ?iss ?token_post ~clock ~(config : Workspace.config) ~state ~code ~no
     match token_post with
     | Some post -> post
     | None ->
-      Keeper_oauth_flow.http_post
+      Keeper_oauth_post.over_http
         ~user_agent:(oauth_user_agent ())
         ~clock
         ~timeout_sec:(rest_timeout_sec ())

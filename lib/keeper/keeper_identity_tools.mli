@@ -140,7 +140,7 @@ type transports = {
   endpoint_post : Keeper_github_login_lane.endpoint -> Mcp_client.post;
       (** Sends from a Remote_ssh Keeper's endpoint, with the GitHub login gh
           holds there; the token never reaches this host. *)
-  token_post : Keeper_oauth_flow.post;
+  token_post : Keeper_oauth_post.t;
   discover : mcp_url:string -> (Keeper_oauth_discovery.t, Keeper_oauth_discovery.error) result;
 }
 
@@ -636,7 +636,7 @@ type credential = private {
 }
 val renew_if_needed :
   attachment:Keeper_oauth_pending.attachment ->
-  token_post:Keeper_oauth_flow.post ->
+  token_post:Keeper_oauth_post.t ->
   discover:
     (mcp_url:string ->
      (Keeper_oauth_discovery.t, Keeper_oauth_discovery.error) result) ->

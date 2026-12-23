@@ -140,27 +140,8 @@ val verify_callback_iss :
     blank value) must match [discovered.issuer]; an absent [iss] is rejected
     only when [discovered.iss_parameter_supported && not allow_missing_iss]. *)
 
-(** How the exchange reaches the provider. Injected so the token-endpoint
-    contract can be exercised against recorded answers rather than a live
-    provider: a test that needs network is a test that does not run. *)
-type post =
-  url:string -> headers:(string * string) list -> body:string ->
-  (int * string, string) result
-
-val http_post :
-  ?user_agent:string ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  timeout_sec:float ->
-  unit ->
-  post
-(** The production transport: one request to the token endpoint, bounded by
-    [timeout_sec] on [clock]. When [user_agent] is supplied and non-blank, it
-    sets [User-Agent] unless the caller already supplied one; otherwise
-    {!Masc_http_client}'s default [User-Agent] applies. The only way to reach a
-    provider outside a test; it cannot be built without a clock. *)
-
 val complete :
-  post:post ->
+  post:Keeper_oauth_post.t ->
   ?client_secret:string ->
       (** Sent via [client_secret_post] or HTTP Basic ([client_secret_basic])
           according to [auth_method] and discovered metadata. Absent rather
@@ -184,7 +165,7 @@ val complete :
     are checked against the pending exchange before anything is sent. *)
 
 val refresh :
-  post:post ->
+  post:Keeper_oauth_post.t ->
   ?client_secret:string ->
   ?auth_method:Keeper_oauth_provider.token_endpoint_auth_method ->
   discovered:Keeper_oauth_discovery.t ->
@@ -212,7 +193,7 @@ type revoke_error =
 val revoke_error_to_string : revoke_error -> string
 
 val revoke :
-  post:post ->
+  post:Keeper_oauth_post.t ->
   ?client_secret:string ->
   ?auth_method:Keeper_oauth_provider.token_endpoint_auth_method ->
   url:string ->

@@ -152,9 +152,9 @@ type finished = {
 }
 
 val finish :
-  post:Keeper_oauth_flow.post ->
+  post:Keeper_oauth_post.t ->
       (** The token endpoint, clock-bound in production
-          ({!Keeper_oauth_flow.http_post}). *)
+          ({!Keeper_oauth_post.over_http}). *)
   ?iss:string ->
       (** Optional RFC 9207 [iss] parameter echoed by the provider callback. *)
   pending:Keeper_oauth_pending.t ->

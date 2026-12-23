@@ -14,7 +14,7 @@ import { canServe, useOf, type Caller, type ModelOffer } from './model-types'
 import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
-import { alsoChanged, isUnfinished, withAdded, withDraft, withKnownTools, withModel, type StepDraft } from './step-draft'
+import { alsoChanged, isUnfinished, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft } from './step-draft'
 import { AlsoChanged, StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
 import { leftBehindWords, modelWords, say } from './words'
@@ -98,16 +98,17 @@ export function StepEditor(props: StepEditorProps) {
   const unfinished = ready.flatMap((entry, index) => (isUnfinished(entry) ? [index] : []))
   const form = useInSight<HTMLFormElement>(draft ? `${draft.service} ${draft.model}` : '')
 
-  const pick = saving.field((service: string, model: string) => {
+  const pick = saving.field((ref: ModelRef) => {
+    const { service, model } = ref
     if (many) {
-      setDrafts(withAdded(stored, drafts, { service, model }))
+      setDrafts(withAdded(stored, drafts, ref))
       return setAt(drafts.length)
     }
     if (draft?.service === service && draft.model === model) return
     // Back at the model it came from, a step is what it was. Back at the service, it has its accounts and values again.
     const [was] = props.first
     const before = [draft, was].find((entry) => entry?.service === service) ?? draft ?? null
-    setDrafts([was?.service === service && was.model === model ? was : withModel(stored, before, service, model)])
+    setDrafts([was?.service === service && was.model === model ? was : withModel(stored, before, ref)])
   })
   const drop = saving.field((index: number) => {
     setDrafts(drafts.filter((_, i) => i !== index))

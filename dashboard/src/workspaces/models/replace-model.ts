@@ -96,7 +96,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
   const uses: readonly StepUse[] = used ? places.map((place) => useOf(place.in)) : ['order']
   const draft = chosen && withKnownTools(stored, chosen, uses)
   const offer = draft ? offerOf(stored, draft.service, draft.model) : undefined
-  const thinks = draft && howItThinks(stored, draft.service, draft.model)
+  const thinks = draft && howItThinks(stored, draft)
   const takesNone = thinks?.efforts?.length === 0
   // One without efforts can still have a switch, and no effort is how that is off. All the steps are written alike, so
   // it is kept only where every one of them can keep what it has.
@@ -157,8 +157,8 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
               <${ModelPicker}
                 takes=${(entry: ModelOffer) => uses.every((use) => canServe(entry, use))}
                 isPicked=${(service: string, model: string) => draft?.service === service && draft.model === model}
-                onPick=${saving.field((service: string, model: string) => {
-                  setChosen(withModel(stored, null, service, model))
+                onPick=${saving.field((ref: ModelRef) => {
+                  setChosen(withModel(stored, null, ref))
                   setEffort(KEEP)
                 })}
               />

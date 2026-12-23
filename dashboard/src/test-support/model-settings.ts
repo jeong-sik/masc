@@ -46,6 +46,7 @@ export function makeAccount(name: string, place: number | null, over: Partial<Mo
     accountFactNotedAt: null,
     usage: [],
     maxConcurrent: null,
+    listsModels: false,
     ...over,
   }
 }

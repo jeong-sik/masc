@@ -40,7 +40,7 @@ const sounds = ({ notes, events }: Performance) => notes.map(({ id, port, channe
 
 /** The page with one opened song, the songs it played and the pitches of each. */
 async function studio(song: { id: string }, firstTrack: string, reply?: (request: { op: string }) => unknown, drafts = new Map<string, unknown>()) {
-  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = [], players: { tickPosition: number }[] = []
+  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = [], players: { tickPosition: number; countInVolume?: number; metronomeVolume?: number }[] = []
   let moved: (event: { currentTick: number }) => void = () => {}, announce = () => {}
   const host = document.createElement('main')
   document.body.append(host)
@@ -133,6 +133,36 @@ it('plays, mutes and edits an opened song without asking the host again', async 
   roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([61]))
   expect(new Set(command.mock.calls.map(([request]) => request.op))).toEqual(new Set(['list', 'open']))
+})
+
+it('plays slower, repeats, clicks and counts in as chosen before, while it is prepared and while it plays', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, players } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  const choose = (speed: string) => {
+    field('speed').value = speed
+    field('speed').dispatchEvent(new Event('change'))
+  }
+  field('countIn').click()
+  field('play').click()
+  const [player] = players
+  choose('.7')
+  field('loop').click()
+  field('seek').value = '960'
+  field('seek').dispatchEvent(new Event('input'))
+  // alphaTab cannot go to a place in a player without a song.
+  expect(player).toMatchObject({ tickPosition: 0 })
+  expect(player).not.toHaveProperty('playbackSpeed')
+  expect(player).not.toHaveProperty('playbackRange')
+  await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
+  expect(player).toMatchObject({ playbackSpeed: 0.7, metronomeVolume: 0, playbackRange: { startTick: 0, endTick: 1920 }, isLooping: true, tickPosition: 960 })
+  expect(player!.countInVolume).toBeGreaterThan(0)
+  choose('.5')
+  field('countIn').click()
+  field('metronome').click()
+  expect(player).toMatchObject({ playbackSpeed: 0.5, countInVolume: 0 })
+  expect(player!.metronomeVolume).toBeGreaterThan(0)
+  expect(players).toHaveLength(1)
 })
 
 it('turns the page of a playing song only after a drag, which would carry the notes along', async () => {

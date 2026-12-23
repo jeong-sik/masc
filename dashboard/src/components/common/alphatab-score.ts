@@ -401,6 +401,7 @@ function readVlq(data: Uint8Array, start: number, end: number): { value: number;
 }
 
 const GENERAL_MIDI_VOLUME = 100
+const MIDI_TEMPO_BPM = 120
 const FULL_EXPRESSION = 127
 const PITCH_BEND_CENTER = 8192
 const PERCUSSION_CHANNEL = 9
@@ -474,8 +475,9 @@ export function parseSmfBytes(
   let pos = 8 + headerLen
   let endTick = 0
   let parsedTrackCount = 0
-  let firstTempoBpm = 120
+  let firstTempoBpm = MIDI_TEMPO_BPM
   let sawTempo = false
+  const namedAtStart = { tempo: false, meter: false }
   let firstTitle: string | null = null
 
   interface CapturedNote {
@@ -531,6 +533,7 @@ export function parseSmfBytes(
             const bpm = 60_000_000 / usPerQuarter
             const event = new alphaTab.midi.TempoChangeEvent(absTick, usPerQuarter)
             queue(absTick, () => midiFile.addEvent(event))
+            if (absTick === 0) namedAtStart.tempo = true
             if (!sawTempo) {
               firstTempoBpm = bpm
               sawTempo = true
@@ -540,6 +543,7 @@ export function parseSmfBytes(
           const num = bytes[metaStart]!
           const event = new alphaTab.midi.TimeSignatureEvent(trackIdx, absTick, num, bytes[metaStart + 1]!, bytes[metaStart + 2]!, bytes[metaStart + 3]!)
           queue(absTick, () => midiFile.addEvent(event))
+          if (absTick === 0) namedAtStart.meter = true
         } else if (metaType === 0x21 && metaEnd - metaStart === 1) {
           port = bytes[metaStart]!
         } else if (metaType === 0x03 && !firstTitle && metaEnd > metaStart) {
@@ -647,12 +651,13 @@ export function parseSmfBytes(
   if (parsedTrackCount === 0) {
     throw new Error('MIDI 트랙(MTrk)을 찾지 못했습니다.')
   }
+  // A file goes at MIDI's tempo and in 4/4 until it names others. AlphaSynth's playhead is wrong
+  // before the first tempo, and its metronome is silent before the first meter.
+  if (!namedAtStart.tempo) queue(0, () => handler.addTempo(0, MIDI_TEMPO_BPM))
+  if (!namedAtStart.meter) queue(0, () => handler.addTimeSignature(0, 4, 4))
   queued.sort((a, b) => a.tick - b.tick)
   for (const { add } of queued) add()
   handler.finishTrack(0, endTick)
-  if (!sawTempo) {
-    handler.addTempo(0, firstTempoBpm)
-  }
 
   let notationAlphaTex: string | null = null
   if (previewNotes.length > 0) {

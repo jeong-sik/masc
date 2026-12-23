@@ -20,7 +20,7 @@
 .music-studio label {display:inline-flex;align-items:center;gap:5px;color:var(--fg-3);font-size:12px}
 .music-studio button.ms-primary {background:var(--button-primary-bg);border-color:var(--button-primary-bg);color:var(--button-primary-fg);font-weight:650}
 .music-studio button.ms-primary:hover:not(:disabled){background:var(--button-primary-bg-hover)}
-.ms-appbar,.ms-transport,.ms-editor-bar,.ms-inspector,.ms-group,.ms-loop,.ms-controls,.ms-tools,.ms-view-tabs {display:flex;align-items:center}
+.ms-appbar,.ms-transport,.ms-editor-bar,.ms-inspector,.ms-group,.ms-practice,.ms-loop,.ms-controls,.ms-tools,.ms-view-tabs {display:flex;align-items:center}
 .ms-appbar {gap:7px;min-height:47px;padding:6px 12px;background:var(--bg-1);border-radius:4px 4px 0 0;border-bottom:1px solid var(--line-1)}
 .ms-appbar h2 {font-size:15px;font-weight:650;white-space:nowrap}
 .ms-appbar h3 {font-size:14px;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -74,9 +74,11 @@
 .ms-tempo,.ms-loop input,.ms-note-name {font-family:var(--font-mono,monospace);font-variant-numeric:tabular-nums}
 .ms-tempo {font-size:12px;color:var(--fg-3);white-space:nowrap}
 .ms-transport [data-el=seek] {margin:0;flex:1;min-width:4rem;max-width:25rem;padding:0;accent-color:var(--brass-1);background:transparent}
-.ms-loop {gap:6px;margin-left:auto;white-space:nowrap;color:var(--fg-3);font-size:11px}
+.ms-practice,.ms-loop {gap:6px;white-space:nowrap;color:var(--fg-3);font-size:11px}
+.ms-practice {margin-left:auto}
+.ms-practice select {margin-left:6px;min-height:25px}
 .ms-loop input {width:4em;min-height:25px}
-.ms-loop [aria-pressed=true] {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
+.ms-practice [aria-pressed=true],.ms-loop [aria-pressed=true] {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
 .ms-arrangement {display:grid;grid-template-columns:var(--track-width) minmax(0,1fr);background:var(--bg-1);border-bottom:1px solid var(--line-2);flex:none}
 .ms-arr-title,.ms-arr-ruler {height:32px;background:var(--bg-2);position:relative}
 .ms-arr-title {display:flex;align-items:center;gap:7px;border-right:1px solid var(--line-2);padding:0 8px 0 11px}
@@ -175,7 +177,7 @@
   .music-studio {--track-width:145px}
   .ms-appbar,.ms-transport {flex-wrap:wrap}
   .ms-transport {gap:5px}
-  .ms-loop {margin-left:0}
+  .ms-practice {margin-left:0}
   .ms-tools {gap:5px}
   .ms-editor-bar h3 {max-width:10rem}
   .ms-library>div,.ms-files>div {right:0}
@@ -188,7 +190,7 @@
   .ms-appbar h2 {font-size:13px}
   .ms-appbar h3 {max-width:8rem}
   .ms-start {grid-template-columns:1fr;align-content:start}
-  .ms-transport [data-el=seek] {min-width:3rem}
+  .ms-transport [data-el=seek] {min-width:8rem}
   .ms-editor-bar {gap:4px}
   .ms-tools {width:100%;margin:0;justify-content:space-between}
   .ms-track-number {display:none}

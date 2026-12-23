@@ -91,6 +91,16 @@ describe('parseSmfBytes playback', () => {
     expect(events.at(-1)?.tick).toBe(152)
   })
 
+  it('goes at the tempo and meter of MIDI until the file names others', () => {
+    const tempo = [0x81, 0x40, 0xff, 0x51, 3, 0x0f, 0x42, 0x40], meter = [0x00, 0xff, 0x58, 4, 3, 2, 24, 8]
+    const starts = (setup: readonly number[]) => parseSmfBytes(alphaTab, smf(0, 69, setup)).midiFile.events.flatMap(event =>
+      event instanceof alphaTab.midi.TempoChangeEvent ? [[event.tick, event.beatsPerMinute]]
+        : event instanceof alphaTab.midi.TimeSignatureEvent ? [[event.tick, `${event.numerator}/${2 ** event.denominatorIndex}`]] : [])
+    expect(starts([])).toEqual([[0, 120], [0, '4/4']])
+    expect(starts([...tempo, ...meter])).toEqual([[0, 120], [0, '4/4'], [192, 60], [192, '3/4']])
+    expect(starts([...meter, 0x00, ...tempo.slice(2)])).toEqual([[0, '3/4'], [0, 60]])
+  })
+
   it('is audible when the file names no instrument', () => {
     expectAudible(render(smf(0, 69)))
   })

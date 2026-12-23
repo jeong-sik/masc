@@ -380,6 +380,13 @@ beat and enter notes in the piano roll. `:bass Bass` and `:drums Drums` create
 those parts in the TUI. The Dashboard supports pointer and keyboard entry,
 and sounds through the browser's SoundFont output.
 
+To practise in the Dashboard, **빠르기** plays the song at 50 to 100 percent of
+its tempo and at its written pitch, **메트로놈** adds a click on every beat, and
+**한 마디 세기** counts one bar before the song starts, at the tempo and meter of
+the place it starts from and in time with its beats. The three can be changed
+while it plays, which is heard about half a second later, and are not saved
+with the project.
+
 In the Dashboard, the bar above the piano roll sets the selected track's
 instrument, volume and pan, for the tracks of an opened file as well as for
 added parts. **원본** keeps the instrument the file names. Volume 100 and pan

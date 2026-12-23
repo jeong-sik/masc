@@ -219,22 +219,12 @@ Home과 End는 처음과 끝으로 이동한다. Enter 또는 Space를 누를 �
 
 ## 7. Cross-surface Copy & Language Glossary (`Say.t` ↔ `dashboard/src/lib/copy.ts`)
 
-TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동일한 닫힌 언어 집합(`ko | en`)과 용어 대역을 공유한다. 파서는 알 수 없는 언어 코드에 `None`/`null`을 반환한다(`strict_parse_no_default`).
+TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같은 언어 집합(`ko | en`)을 쓴다. 낱말은 화면마다 따로 적으며, 아래 표는 대시보드 쪽이다. 파서는 알 수 없는 언어 코드에 `None`/`null`을 반환한다(`strict_parse_no_default`).
 
-### 7.1 Workspaces & Settings Categories
+### 7.1 Settings Categories
 
 | Key | Korean (`ko`) | English (`en`) |
 |-----|---------------|----------------|
-| `pulse` | 펄스 | Pulse |
-| `work` | 작업 | Work |
-| `knowledge` | 지식 | Knowledge |
-| `keepers` | 키퍼 | Keepers |
-| `runtime` | 런타임 | Runtime |
-| `infra` | 인프라 | Infra |
-| `settings` | 설정 | Settings |
-| `account` | 계정 | Account |
-| `lanes` | Lanes | Lanes |
-| `observability` | 관측 | Observability |
 | `settings.general` | 일반 · UI | General & UI |
 | `settings.providers` | 프로바이더 · 모델 | Providers & Models |
 | `settings.routing` | 라우팅 · 페일오버 | Routing & Failover |
@@ -245,7 +235,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 
 #### 7.1.1 Dashboard Navigation Hierarchy (`L0` → Grouped `L1` → `L2` `<SegmentedControl>`)
 
-대시보드 탐색은 3단계 위계(L0 트렁크 → 그룹 L1 탭 → L2 `<SegmentedControl>`)로 묶이며, 화면 언어(`ko` | `en`) 변경 시 `currentUiLang()` 신호로 즉시 반영된다. 도메인 고유명사(`Keeper`, `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Pulse`, `Inbox`, `Slack`)는 영문 표기를 유지한다(§7.4). §7.1은 TUI `Say.t`와 공유하는 `WORKSPACE_COPY` 용어집(`work`=`작업`, `keepers`=`키퍼`, `knowledge`=`지식`)이며, 아래 표는 대시보드 탐색 크롬(`NAV_TRUNK_COPY`·`NAV_SUBTAB_COPY`)의 표기를 정의한다. 모바일 하단 탭(`NAV_TRUNK_SHORT_COPY`)은 좁은 폭에서 `키퍼`·`지식` 축약형을 사용한다.
+대시보드 탐색은 3단계 위계(L0 트렁크 → 그룹 L1 탭 → L2 `<SegmentedControl>`)로 묶이며, 화면 언어(`ko` | `en`) 변경 시 `currentUiLang()` 신호로 즉시 반영된다. 도메인 고유명사(`Keeper`, `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Pulse`, `Inbox`, `Slack`)는 영문 표기를 유지한다(§7.4). 아래 표는 대시보드 탐색 크롬(`NAV_TRUNK_COPY`·`NAV_SUBTAB_COPY`)의 표기를 정의한다. 모바일 하단 탭(`NAV_TRUNK_SHORT_COPY`)은 좁은 폭에서 `키퍼`·`지식` 축약형을 사용한다.
 
 **L0 트렁크 / 푸터**
 
@@ -279,7 +269,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 
 기존 `/runtime/config` 진입 경로는 `/observability/config`(`admin` 전용 L2 세그먼트 `설정 원문`)로 매핑된다.
 
-### 7.2 Common Actions, States & Diff Vocabulary
+### 7.2 Common Actions & States
 
 | Key | Korean (`ko`) | English (`en`) |
 |-----|---------------|----------------|
@@ -297,10 +287,6 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `removed` | 제거 예정 | Removed |
 | `recoverable` | 복구 가능 | Recoverable |
 | `fatal` | 치명적 | Fatal |
-| `diff.added` | 추가됨 | Added |
-| `diff.removed` | 제거됨 | Removed |
-| `diff.changed` | 변경됨 | Changed |
-| `diff.unchanged` | 동일 | Unchanged |
 | `paused` | 일시정지 | Paused |
 | `turn_activity.preparing` | 준비 중 | Preparing |
 | `turn_activity.waiting` | 응답 대기 중 | Awaiting response |
@@ -316,26 +302,9 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 
 `turn_activity.*`(`TURN_ACTIVITY_COPY`)와 `task_status.*`(`TASK_STATUS_COPY`)는 한국어로 쓴 줄 안에 들어간다. 그래서 화면 언어와 상관없이 `.ko` 를 읽는다. 한 줄 안에 두 언어가 섞이지 않게 하려는 것이다.
 
-### 7.3 Prompt Block IDs (16 closed `Prompt_block_id` labels)
+### 7.3 Prompt Block 이름
 
-| Block ID | Korean (`ko`) | English (`en`) |
-|----------|---------------|----------------|
-| `keeper_instructions` | 키퍼 지침 | Keeper Instructions |
-| `dynamic_context` | 동적 컨텍스트 | Dynamic Context |
-| `active_goals` | 활성 목표 | Active Goals |
-| `direct_input_source` | 직접 입력 출처 | Direct Input Source |
-| `completion_authority` | 완료 판정 권한 | Completion Authority |
-| `goals_awaiting_proof` | 증명 대기 목표 | Goals Awaiting Proof |
-| `constitution_amendments` | 헌법 개정 사항 | Constitution Amendments |
-| `temporal_summary` | 시간 경과 요약 | Temporal Summary |
-| `memory_os_recall` | 메모리 OS 회상 | Memory OS Recall |
-| `librarian_working_context` | 사서 작업 컨텍스트 | Librarian Working Context |
-| `recalled_memory` | 회상된 기억 | Recalled Memory |
-| `recalled_memory_status` | 기억 회상 상태 | Recalled Memory Status |
-| `operator_note` | 운영자 메모 | Operator Note |
-| `skill_compositions` | 스킬 조합 | Skill Compositions |
-| `arrived_stimuli` | 도착한 자극 | Arrived Stimuli |
-| `meter` | 계기판 | Meter |
+프롬프트 블록의 이름은 프롬프트 탭의 `BLOCK_NAMES`(`src/workspaces/keepers/keeper-prompt-tab.ts`)를 따른다.
 
 ### 7.4 Lanes 화면 낱말
 
@@ -369,5 +338,5 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 - Overview: `dashboard/design-system/README.md`
 - Token SSOT: `dashboard/design-system/tokens/source.ts`
 - Codegen driver: `dashboard/design-system/tokens/build.ts`
-- Dashboard Copy SSOT: `dashboard/src/lib/copy.ts`
+- Dashboard copy: `dashboard/src/lib/copy.ts`
 - TUI Copy / Theme SSOT: `lib/masc_tui/core/say.mli`, `lib/masc_tui/core/theme.mli`

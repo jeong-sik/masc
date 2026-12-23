@@ -2157,6 +2157,7 @@ repeat_break_music = false
 
 방송 시계는 Rocq 로 증명한 판단으로 옮겨 가는 중입니다(RFC #60381).
 먼저 두 판단을 견주려면 `--decide <masc-radio-decide 경로>` 를 붙여 게시하세요.
+맥에서 쓸 파일은 GitHub Actions 에서 [빌드해 받을 수 있습니다](README.md#installation--patchbay-wiring).
 설치기가 [사본을 패키지에 넣습니다](#음원-검색-계획선정-판정기). 송출은 바뀌지 않습니다.
 워커는 채널 틱에서 끝날 구간을 끝낸 뒤, 새 구간을 시작하기 전에 채널 상태를 읽어 둡니다.
 틱이 끝나면 그 상태를 `masc-radio-decide` 에 묻고, 시계의 선택이나 모델의 선택이 바뀔 때마다

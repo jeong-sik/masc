@@ -2247,6 +2247,24 @@ set -- \
 python3 scripts/install-radio.py "$@"
 ```
 
+`--decide` and `--recording` take programs built from the commit you publish.
+GitHub Actions builds both for a Mac with Apple silicon:
+
+```bash
+commit=$(git rev-parse origin/main)
+gh workflow run lane-addon-images.yml --ref main -f mode=macos_workers -f source_sha="$commit"
+```
+
+When the run ends, download it and pass the two unpacked files:
+
+```bash
+gh run download "$run_id" --name "lane-addon-programs-macos-$commit"
+tar -xzf lane-addon-programs-macos.tar.gz
+set -- "$@" \
+  --decide "$PWD/lane-addon-programs/masc-radio-decide" \
+  --recording "$PWD/lane-addon-programs/masc-radio-recording"
+```
+
 For an update, preview with the same options. Review the station, paths,
 package digest and `changed` result. Set the shell variable `publish_id`
 to the reviewed ID and apply it between DJ turns.

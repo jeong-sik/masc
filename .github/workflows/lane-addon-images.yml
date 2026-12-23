@@ -7,7 +7,7 @@ on:
         type: string
         required: false
       mode:
-        description: Build images, local macOS workers, or verify the actual machine host lifecycle
+        description: Build images, local macOS programs, or verify the actual machine host lifecycle
         type: choice
         options: [images, macos_workers, host_lifecycle]
         default: images
@@ -212,35 +212,40 @@ jobs:
       - uses: ./.github/actions/pin-ocaml-deps
       - name: Install worker build dependencies
         run: opam install ./masc.opam --deps-only --locked --yes
-      - name: Build local worker executables and record dependencies
+      - name: Build local executables and record dependencies
         run: |
-          opam exec -- dune build bin/masc_msx_addon_worker.exe bin/masc_dos_addon_worker.exe
+          opam exec -- dune build bin/masc_msx_addon_worker.exe bin/masc_dos_addon_worker.exe \
+            bin/masc_radio_decide.exe bin/masc_radio_recording.exe
           python3 - <<'PY_PACKAGE'
           import hashlib, json, os, platform, shutil, subprocess, tarfile
           from pathlib import Path
-          root = Path('worker-proof'); root.mkdir()
+          root = Path('program-proof'); root.mkdir()
           commit = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
           receipt = {'source_commit':commit, 'workflow_commit':os.environ['GITHUB_SHA'],
                      'architecture':platform.machine(), 'system':platform.system(),
-                     'workflow_run_id':os.environ['GITHUB_RUN_ID'], 'workers':[]}
-          for machine in ('msx','dos'):
-              binary = root / ('masc-'+machine+'-addon-worker')
-              shutil.copy2('_build/default/bin/masc_'+machine+'_addon_worker.exe', binary)
+                     'workflow_run_id':os.environ['GITHUB_RUN_ID'], 'programs':[]}
+          # A radio program takes no option. Without a question it names its keys and ends.
+          for name, arguments in (('masc-msx-addon-worker', ['--help']),
+                                  ('masc-dos-addon-worker', ['--help']),
+                                  ('masc-radio-decide', []),
+                                  ('masc-radio-recording', [])):
+              binary = root / name
+              shutil.copy2('_build/default/bin/'+name.replace('-','_')+'.exe', binary)
               binary.chmod(0o755)
-              subprocess.run([str(binary.resolve()),'--help'],check=True)
+              subprocess.run([str(binary.resolve()), *arguments],stdin=subprocess.DEVNULL,check=True)
               dependencies = subprocess.check_output(['otool','-L',str(binary)],text=True)
-              (root / (machine+'-dependencies.txt')).write_text(dependencies)
-              receipt['workers'].append({'name':binary.name,
+              (root / (name+'-dependencies.txt')).write_text(dependencies)
+              receipt['programs'].append({'name':name,
                   'sha256':hashlib.sha256(binary.read_bytes()).hexdigest()})
           (root/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
-          (root/'README.txt').write_text('Local macOS development workers. External dylib paths are listed in *-dependencies.txt; this is not a relocatable release. Run with --base-path pointing to a separate workspace. Game media is not included.\n')
-          with tarfile.open('machine-workers-macos.tar.gz','w:gz') as archive:
-              archive.add(root,arcname='machine-workers')
+          (root/'README.txt').write_text('Local macOS development programs. External dylib paths are listed in *-dependencies.txt; this is not a relocatable release. Run a machine worker with --base-path pointing to a separate workspace. Game media is not included. Give scripts/install-radio.py of the same commit the masc-radio-* paths.\n')
+          with tarfile.open('lane-addon-programs-macos.tar.gz','w:gz') as archive:
+              archive.add(root,arcname='lane-addon-programs')
           PY_PACKAGE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: machine-workers-macos-${{ inputs.source_sha || github.sha }}
-          path: machine-workers-macos.tar.gz
+          name: lane-addon-programs-macos-${{ inputs.source_sha || github.sha }}
+          path: lane-addon-programs-macos.tar.gz
           if-no-files-found: error
 
   host-lifecycle:

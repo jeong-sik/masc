@@ -137,9 +137,19 @@ let kept_logins ~base_path config logins =
       homes
 ;;
 
+(* The accounts of the clients that run on this variable already. *)
+let running_on clients variable =
+  List.filter_map
+    (fun ({ source; account; _ } : found) ->
+       match source with
+       | Own_login (Some read) when String.equal read variable -> account
+       | Own_login (Some _ | None) | Kept_login _ | Environment _ | Local_server _ -> None)
+    clients
+;;
+
 (* A variable two services read says nothing of which one its key is for: the
    first of the list has it. *)
-let keys config services =
+let keys ~clients config services =
   let first_of_its_variable variable (service : Services.t) =
     List.find_map
       (fun (other : Services.t) ->
@@ -158,7 +168,12 @@ let keys config services =
           | Ok (_ : Llm_provider.Secret.t) ->
             account_of config service (Key_variable variable)
             |> Option.map (fun ((_ : Runtime_schema.provider), account) ->
-              { service; source = Environment variable; account; login = None; same_login_as = [] }))
+              { service
+              ; source = Environment variable
+              ; account
+              ; login = None
+              ; same_login_as = running_on clients variable
+              }))
        | Key _ | Login | Open -> None)
     services
 ;;
@@ -256,9 +271,8 @@ let load ~base_path (config : Runtime_schema.config) =
   let here, listed =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let logins = Accounts.logins config.providers in
-      ( List.filter_map (own_login config logins) services
-        @ kept_logins ~base_path config logins
-        @ keys config services
+      let clients = List.filter_map (own_login config logins) services in
+      ( clients @ kept_logins ~base_path config logins @ keys ~clients config services
       , List.map (connectable config snapshot) services ))
   in
   { found = here @ List.filter_map (local_server config) services

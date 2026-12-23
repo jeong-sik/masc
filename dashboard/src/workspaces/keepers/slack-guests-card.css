@@ -1,0 +1,42 @@
+/* The Slack guests card: who is answered, first and largest. */
+.sg-status {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-2);
+}
+
+.sg-status p { margin: 0; }
+
+.sg-now {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-20);
+  line-height: 1.35;
+}
+
+.sg-now::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-circle);
+  background: var(--color-status-ok);
+}
+
+.sg-status[data-tone="warn"] .sg-now::before { background: var(--color-status-warn); }
+
+.sg-team { color: var(--color-fg-muted); }
+
+/* The flex gaps of the card space its text, and its notes read as sentences, not as identifiers. */
+.sg-card :is(p, h4, ol) { margin: 0; }
+
+.sg-card .kp-roster-sub {
+  font-family: inherit;
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+}
+
+.sg-card .ap-advanced { margin-top: 0; }
+
+.sg-card .ap-advanced[open] > * + * { margin-top: var(--sp-2); }

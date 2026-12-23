@@ -458,14 +458,14 @@
       "case": "missing admission interrupt_token",
       "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":{\"kind\":\"interactive\",\"control_token\":\"control-1\",\"operation_id\":null}}",
       "outcome": {
-        "error": "admission_intent requires exactly kind, control_token, interrupt_token, operation_id"
+        "error": "admission_intent fields mismatch (missing=[interrupt_token])"
       }
     },
     {
       "case": "missing admission operation_id",
       "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":{\"kind\":\"interactive\",\"control_token\":\"control-1\",\"interrupt_token\":null}}",
       "outcome": {
-        "error": "admission_intent requires exactly kind, control_token, interrupt_token, operation_id"
+        "error": "admission_intent fields mismatch (missing=[operation_id])"
       }
     },
     {
@@ -485,7 +485,7 @@
     {
       "case": "null admission",
       "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":null}",
-      "outcome": { "error": "admission_intent must be an object" }
+      "outcome": { "error": "admission_intent must be an object (received null)" }
     },
     {
       "case": "null resume position",
@@ -504,13 +504,15 @@
     {
       "case": "duplicate top-level field",
       "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"name\":\"other\",\"message\":\"Send a chart\"}",
-      "outcome": { "error": "request body must contain unique fields" }
+      "outcome": {
+        "error": "request body fields mismatch (repeated=[name]); accepted fields: request_id, name, message, user_blocks, turn_instructions, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
+      }
     },
     {
       "case": "unknown top-level field",
       "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"unexpected\":true}",
       "outcome": {
-        "error": "request body field unexpected is undeclared; accepted fields: request_id, name, message, user_blocks, turn_instructions, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
+        "error": "request body fields mismatch (unknown=[unexpected]); accepted fields: request_id, name, message, user_blocks, turn_instructions, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
       }
     },
     {
@@ -523,7 +525,9 @@
     {
       "case": "missing request_id",
       "body": "{\"name\":\"wire-fixture\",\"message\":\"Send a chart\"}",
-      "outcome": { "error": "request_id is required" }
+      "outcome": {
+        "error": "request body fields mismatch (missing=[request_id]); accepted fields: request_id, name, message, user_blocks, turn_instructions, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
+      }
     },
     {
       "case": "null optional message",

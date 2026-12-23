@@ -421,8 +421,6 @@ let provider_kind_of_string = Provider_kind.of_string
 let all_provider_kinds = Provider_kind.all
 let pp_provider_kind = Provider_kind.pp
 let show_provider_kind = Provider_kind.show
-let provider_kind_to_yojson = Provider_kind.to_yojson
-let provider_kind_of_yojson = Provider_kind.of_yojson
 
 let capability_provider_label (config : t) =
   Option.value config.provider_id ~default:(Provider_kind.to_string config.kind)

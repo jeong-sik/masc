@@ -54,7 +54,7 @@ OAS의 Tools / Thinking / Reasoning / Multi-turn 처리는 **코어는 견고하
 - **S2.3 (effort vocabulary + provider acceptance subset).** `Reasoning_effort.t`는 OAS가 직렬화할 수 있는 closed vocabulary이며, 모든 provider/model이 그 모든 값을 수락한다는 뜻이 아니다. provider/model capability record가 수락 subset과 omission/`none` 허용 여부를 선언하고, request builder는 그 subset을 검증해 fail-closed하거나 typed policy로 omit해야 한다. `none`/`max`/`xhigh` 등은 공식 근거와 catalog capability update가 있을 때만 vocabulary에 추가한다.
 
 ### S3 — Reasoning replay (multi-turn)
-- **S3.1 (replay는 typed, 출처 하나).** "이 provider는 reasoning을 replay하는가?"는 `should_replay_reasoning`를 통한 `replay_policy`만이 답한다. serializer가 `~include_reasoning_content:true`를 하드코딩하거나 `config.kind=Glm`/`is_glm_request`로 분기 금지. **Test/Gate**.
+- **S3.1 (replay는 typed, 출처 하나).** "이 provider는 reasoning을 replay하는가?"는 `replay_policy`만이 답하고, `Reasoning_history_projection`이 그 값을 읽는다. serializer가 `~include_reasoning_content:true`를 하드코딩하거나 `config.kind=Glm`/`is_glm_request`로 분기 금지. **Test/Gate**.
 - **S3.2 (mandatory-replay provider는 그것을 선언).** Kimi/MiniMax/GLM-preserve/Gemini-tool-signature는 capability record에서 `Preserve_always` 또는 `Drop_without_tool_preserve_with_tool`로 resolve돼야 한다. hard 400 규칙 포함(Anthropic unmodified-blocks, Gemini missing `thoughtSignature`, GLM clear_thinking ordering).
 - **S3.3 (history 불변식, repair-on-read 아님).** tool-call/tool-result 인접성은 **append 시점에 강제**(parse-don't-validate)하여 orphan을 표현 불가능하게 만든다. request-shaping filter가 block을 drop해야 한다면 drop된 id를 caller에게 반환한다 — silent filter 금지, drop *counter*를 "fix"로 삼는 것 금지.
 

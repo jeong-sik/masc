@@ -1729,13 +1729,14 @@ let test_every_codec_answers_its_own_contract () =
            ()
        in
        let dialect = Reasoning_dialect.for_provider_config config in
+       (* The history's assistant message carries no tool call. *)
        let expected =
-         if
-           Reasoning_dialect.should_replay_reasoning
-             dialect
-             ~assistant_had_tool_call:false
-         then 1
-         else 0
+         match dialect.replay_policy with
+         | Reasoning_dialect.All_assistant_messages -> 1
+         | Reasoning_dialect.No_replay
+         | Reasoning_dialect.Provider_opaque_state
+         | Reasoning_dialect.Tool_call_assistant_messages_all_history
+         | Reasoning_dialect.Tool_call_assistant_messages_latest_user_turn -> 0
        in
        let messages = history_with_reasoning (source_for_config config) in
        Alcotest.(check int)

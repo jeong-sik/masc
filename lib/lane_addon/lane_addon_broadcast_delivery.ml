@@ -180,15 +180,12 @@ let complete r = match r.workspace with
   | Committed _ -> List.for_all (function _,Accepted -> true | _,Pending _ -> false) r.recipients
 let pending_dir t = Filename.concat t.root "pending"
 let marker t filename = Filename.concat (pending_dir t) (Filename.basename filename)
-let sync_directory directory =
-  let fd=Unix.openfile directory [Unix.O_RDONLY;Unix.O_CLOEXEC] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
 let ensure_pending t filename =
   Fs_compat.save_file_atomic_strict (marker t filename) ""
   |> Result.map_error (fun detail -> Io_error detail)
 let remove_marker t filename = protect (fun () ->
   (try Unix.unlink (marker t filename) with Unix.Unix_error (Unix.ENOENT,_,_) -> ());
-  sync_directory (pending_dir t); Ok ())
+  Directory_fsync.run (pending_dir t); Ok ())
 let settle_marker t filename receipt =
   if not (complete receipt.record) then receipt else
   match remove_marker t filename with
@@ -230,7 +227,7 @@ let transact t ~mode ~caller ~operation_id decide =
              | Ok () -> Option.map (fun json -> Yojson.Safe.to_string json ^ "\n") event,Ok record) in
   let outcome=match mode with
     | Admit_operation ->
-        Fs_compat.mkdir_p (pending_dir t); sync_directory t.root;
+        Fs_compat.mkdir_p (pending_dir t); Directory_fsync.run t.root;
         transaction t filename decide_rows
         |> map_transaction_outcome ~value:Fun.id
           ~error:(fun e -> Io_error (Fs_compat.durable_append_error_to_string e))

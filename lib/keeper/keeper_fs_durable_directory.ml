@@ -367,13 +367,6 @@ let release ?after_claims_removed ~completion owned =
   removal
 ;;
 
-let fsync_directory path =
-  let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-  Fun.protect
-    ~finally:(fun () -> Unix.close fd)
-    (fun () -> Unix.fsync fd)
-;;
-
 let prepare_owned ~follow ~before_prepare ~before_directory_fsync owned =
   before_prepare ();
   (* Directory observation, creation, and fsync may all block on a slow
@@ -396,7 +389,7 @@ let prepare_owned ~follow ~before_prepare ~before_directory_fsync owned =
           else (
             let parent = Filename.dirname key.path in
             before_directory_fsync parent;
-            fsync_directory parent;
+            Directory_fsync.run parent;
             match
               cache_token_for_key ~marker:preparation.cache_marker key
             with

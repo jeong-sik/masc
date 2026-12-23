@@ -215,8 +215,8 @@ let publish_document ~directory ~path ~contents =
          with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
         (* Even the losing publisher syncs the complete winner. A sync failure
            leaves any published document in place; there is no rollback. *)
-        Keeper_fs_durable_directory.fsync_directory directory;
-        Keeper_fs_durable_directory.fsync_directory staging_directory)
+        Directory_fsync.run directory;
+        Directory_fsync.run staging_directory)
   in
   match Fs_compat.execution_context () with
   | Non_eio -> publish ()

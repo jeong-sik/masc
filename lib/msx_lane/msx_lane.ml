@@ -1176,15 +1176,11 @@ let ram_diff () =
       Ok (go 0 [] 0))
 ;;
 
-let sync_checkpoint_directory path =
-  let fd = Unix.openfile path [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
-
 let rec mkdir_checkpoint_directory dir =
   if not (Sys.file_exists dir) then begin
     mkdir_checkpoint_directory (Filename.dirname dir);
     Unix.mkdir dir 0o755;
-    sync_checkpoint_directory (Filename.dirname dir)
+    Directory_fsync.run (Filename.dirname dir)
   end
 
 (* The write is the canonical strict staged replacement (Fs_compat): a temp

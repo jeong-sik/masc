@@ -737,7 +737,7 @@ let with_missing_source_root_created ~base_path ~refresh snapshot source_id =
         if not (String.equal parent path) then create_missing parent;
         (try Unix.mkdir path 0o755 with
          | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-        Keeper_fs_durable_directory.fsync_directory parent)
+        Directory_fsync.run parent)
     in
     (match
        Eio_guard.run_in_systhread ~label:"skill-editor-create-source-root" (fun () ->
@@ -768,7 +768,7 @@ let create ~expected_kind ~descriptors ~base_path ~source_id ~package_id ~source
     then Error (Source_not_ready (Source_root_moved { before = source_root; after = latest_root }))
     else
       let* () =
-        (* fsync_directory is a blocking primitive whose contract is
+        (* [Directory_fsync.run] is a blocking primitive whose contract is
            "call only from a system-thread boundary"; inline it here and
            the HTTP handler's fiber stalls the whole event loop for the
            fsync. Same envelope as keeper_fs: run the mkdir+fsync pair in
@@ -777,7 +777,7 @@ let create ~expected_kind ~descriptors ~base_path ~source_id ~package_id ~source
         try
           Eio_guard.run_in_systhread ~label:"skill-editor-create-package-dir" (fun () ->
             Unix.mkdir package_dir 0o755;
-            Keeper_fs_durable_directory.fsync_directory source_root);
+            Directory_fsync.run source_root);
           Eio_guard.check_if_ready ();
           Ok ()
         with
@@ -889,7 +889,7 @@ let ensure_private_recovery_root source_root =
     | Ok Fs_compat.Owned_directory_missing ->
       (try Unix.mkdir recovery_root 0o700 with
        | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-      Keeper_fs_durable_directory.fsync_directory source_root
+      Directory_fsync.run source_root
     | Ok (Owned_directory _) -> ()
     | Error rejection ->
       raise (Invalid_argument (Fs_compat.owned_directory_chain_rejection_to_string rejection)))
@@ -932,7 +932,7 @@ let create_quarantine source_root =
            })
     | `Created ->
       (match run_quarantine_io (fun () ->
-         Keeper_fs_durable_directory.fsync_directory recovery_root)
+         Directory_fsync.run recovery_root)
     with
     | Ok () ->
       Ok
@@ -956,7 +956,7 @@ let create_quarantine source_root =
 let cleanup_empty_quarantine quarantine =
   match run_quarantine_io (fun () ->
     Unix.rmdir quarantine.directory;
-    Keeper_fs_durable_directory.fsync_directory quarantine.recovery_root)
+    Directory_fsync.run quarantine.recovery_root)
   with
   | Ok () -> ()
   | Error detail ->
@@ -992,9 +992,9 @@ let quarantine_candidate ~before_quarantine ~after_move (target : target) =
             Unix.rename target.path quarantine.path;
             moved := true;
             after_move ();
-            Keeper_fs_durable_directory.fsync_directory
+            Directory_fsync.run
               (Filename.dirname target.path);
-            Keeper_fs_durable_directory.fsync_directory quarantine.directory);
+            Directory_fsync.run quarantine.directory);
           Eio_guard.check_if_ready ());
         `Moved
       with
@@ -1034,7 +1034,7 @@ let restore_quarantined_candidate (target : target) (quarantine : quarantine) =
     match run_quarantine_io (fun () ->
       Unix.link quarantine.path target.path;
       linked := true;
-      Keeper_fs_durable_directory.fsync_directory (Filename.dirname target.path))
+      Directory_fsync.run (Filename.dirname target.path))
     with
     | Error detail ->
       Restore_recovery_required
@@ -1100,7 +1100,7 @@ let remove_empty_package_directory (target : target) =
   | () ->
     (match
        run_quarantine_io (fun () ->
-         Keeper_fs_durable_directory.fsync_directory target.source_root)
+         Directory_fsync.run target.source_root)
      with
      | Ok () -> Package_directory_removed
      | Error detail ->

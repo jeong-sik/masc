@@ -43,12 +43,6 @@ end
 
 let of_string s = s
 
-let of_env ?(getenv = Cli_common_env.default_getenv) var =
-  match Cli_common_env.get ~getenv var with
-  | Some s -> Some (of_string s)
-  | None -> None
-;;
-
 let empty = ""
 let is_empty s = String.trim s = ""
 let header_value s = s
@@ -95,16 +89,4 @@ let%test "secret identity is stable and opaque" =
 
 let%test "secret of string round-trips through header_value" =
   header_value (of_string "k") = "k"
-;;
-
-let%test "secret of_env honors injected env boundary" =
-  let getenv name = if String.equal name "AGENT_CORE_TEST_SECRET" then Some "  k  " else None in
-  match of_env ~getenv "AGENT_CORE_TEST_SECRET" with
-  | Some secret -> header_value secret = "k"
-  | None -> false
-;;
-
-let%test "secret of_env treats empty env value as absent" =
-  let getenv name = if String.equal name "AGENT_CORE_TEST_SECRET" then Some "   " else None in
-  of_env ~getenv "AGENT_CORE_TEST_SECRET" = None
 ;;

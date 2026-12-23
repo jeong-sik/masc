@@ -24,10 +24,3 @@ val wire_id_for_openai : string -> string
     IDs. *)
 val wire_id_for_anthropic : string -> string
 
-(** Pure bidirectional correlation table built from known canonical tool-call
-    identities, enabling round-trip lookup between canonical and wire IDs. *)
-type correlation
-
-val build_correlation : (string -> string) -> string list -> correlation
-val to_wire : correlation -> string -> string
-val to_canonical : correlation -> string -> string

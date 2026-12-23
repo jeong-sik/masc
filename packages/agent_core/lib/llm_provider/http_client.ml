@@ -3370,38 +3370,13 @@ let inject_stream_param body_str =
    provider sends a final SSE chunk carrying [usage] with an empty
    [choices] array. Without this flag, OpenAI-compatible streaming turns
    report zero token usage. Anthropic/Ollama/Gemini carry usage natively
-   and must NOT receive this field. Mirrors [inject_stream_param]'s
-   JSON-manipulation style: drop any caller-supplied [stream_options]
-   before re-adding so the flag cannot be double-injected. *)
-let inject_stream_options_include_usage body_str =
-  inject_into_object_body body_str (fun fields ->
-    ("stream_options", `Assoc [ "include_usage", `Bool true ])
-    :: List.filter (fun (k, _) -> k <> "stream_options") fields)
-;;
-
+   and must NOT receive this field. Any caller-supplied [stream] and
+   [stream_options] are dropped first so neither key appears twice. *)
 let inject_stream_and_options body_str =
   inject_into_object_body body_str (fun fields ->
     ("stream_options", `Assoc [ "include_usage", `Bool true ])
     :: ("stream", `Bool true)
     :: List.filter (fun (k, _) -> k <> "stream" && k <> "stream_options") fields)
-;;
-
-let%test "inject_stream_and_options matches chained param >> options" =
-  (* Parity proof: the combined single-pass injector must be byte-identical to
-     [inject_stream_param body |> inject_stream_options_include_usage] across
-     Assoc variants, pre-existing stream/stream_options, non-json, array, empty. *)
-  List.for_all
-    (fun body ->
-       inject_stream_and_options body
-       = Result.bind (inject_stream_param body) inject_stream_options_include_usage)
-    [ {|{"model":"glm-4"}|}
-    ; {|{"model":"gpt-4","stream":false}|}
-    ; {|{"messages":[],"stream_options":{"include_usage":false}}|}
-    ; {|{"a":1,"stream":true,"stream_options":{"x":1}}|}
-    ; "not json"
-    ; {|[1,2,3]|}
-    ; ""
-    ]
 ;;
 
 [@@@coverage off]

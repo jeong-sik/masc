@@ -107,7 +107,7 @@ Lemma one_step : forall most p now,
   (forall before first last after, snd (follow most p now) = before ++ Frames first last :: after ->
      exists log listed, now = Readable log last listed /\ fold_left hears before (told p) = Some log).
 Proof.
-  intros most [known list trouble last fresh] now. set (p := Page known list trouble last fresh).
+  intros most [known list trouble newest fresh] now. set (p := Page known list trouble newest fresh).
   destruct now as [log frames listed | why]; cbn [follow fst snd told].
   - assert (Tail : exists t, tail most p (had p log frames) frames = t /\
         (t = [] \/ exists first, t = [Frames first frames])).
@@ -156,9 +156,9 @@ Proof.
         { assert (Prefix : firstn (length said) (said ++ more) = said).
           { rewrite firstn_app, firstn_all, Nat.sub_diag. cbn [firstn]. apply app_nil_r. }
           rewrite E in Prefix. rewrite firstn_app in Prefix.
-          rewrite (firstn_all2 (length said)) in Prefix by lia.
+          rewrite (firstn_all2 before) in Prefix by lia.
           destruct (length said - length before) as [| n] eqn:D; [lia |]. cbn [firstn] in Prefix.
-          rewrite <- Prefix at 2. rewrite skipn_app, (skipn_all2 (S (length before))) by lia.
+          rewrite <- Prefix at 2. rewrite skipn_app, (skipn_all2 before) by lia.
           replace (S (length before) - length before) with 1 by lia. cbn [skipn app]. symmetry. exact Prefix. }
         destruct (Sent _ _ _ _ Said) as [log [listed [N K]]]. exists log, listed.
         split; [left; exact N | exact K].
@@ -197,13 +197,13 @@ Theorem the_newest_frame_always_comes : forall most p log frames listed,
   (frames <= shown p \/ (exists first, In (Frames first frames) (snd (follow most p (Readable log frames listed)))) \/
    In (Table log frames listed) (snd (follow most p (Readable log frames listed)))).
 Proof.
-  intros most [known list trouble last fresh] log frames listed. set (p := Page known list trouble last fresh).
+  intros most [known list trouble newest fresh] log frames listed. set (p := Page known list trouble newest fresh).
   cbn [follow fst snd shown]. split; [reflexivity |].
   destruct (Nat.le_gt_cases frames (shown p)) as [G | L]; [left; exact G | right].
   destruct (is_named p log) eqn:N.
   - right. apply in_or_app. left. unfold head. rewrite N. left. reflexivity.
-  - left. eexists. apply in_or_app. right. apply Nat.ltb_lt in L. change (shown p) with last in L.
-    assert (H : had p log frames = last).
+  - left. eexists. apply in_or_app. right. apply Nat.ltb_lt in L. change (shown p) with newest in L.
+    assert (H : had p log frames = newest).
     { unfold had, p. cbn [told shown]. rewrite L. unfold is_named, p in N. cbn [told problem] in N.
       destruct known as [old |]; [| discriminate N].
       destruct (same_name old log); [reflexivity | discriminate N]. }
@@ -217,7 +217,7 @@ Theorem a_problem_is_said_once_and_taken_back : forall most p why,
   snd (follow most q (Unreadable why)) = [] /\
   (forall log frames listed, exists more, snd (follow most q (Readable log frames listed)) = Table log frames listed :: more).
 Proof.
-  intros most [known list trouble last fresh] why. cbn [follow fst snd]. split; [| split].
+  intros most [known list trouble newest fresh] why. cbn [follow fst snd]. split; [| split].
   - intros N. unfold is_shown. cbn [problem] in *. destruct trouble as [old |]; [| reflexivity].
     destruct (same_reason old why) eqn:S; [| reflexivity]. apply same_reason_is_equal in S. subst old.
     exfalso. apply N. reflexivity.

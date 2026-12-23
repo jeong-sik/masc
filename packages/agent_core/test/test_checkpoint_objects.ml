@@ -605,6 +605,43 @@ let test_a_document_that_is_not_a_head () =
   | Ok _ | Error _ -> Alcotest.fail "this build's version without a head must be Head_invalid"
 ;;
 
+(* [ToolResult.json] is not written, so a value there that JSON cannot carry
+   does not refuse the save. *)
+let test_unwritten_tool_result_json_does_not_refuse_a_save () =
+  let duplicate = `Assoc [ "same", `Int 1; "same", `Int 2 ] in
+  List.iter
+    (fun (label, json) ->
+       let cp =
+         checkpoint
+           [ { Types.origin = Llm_provider.Types.Conversation
+             ; role = Types.Tool
+             ; content =
+                 [ Types.ToolResult
+                     { tool_use_id = "call-1"
+                     ; content = "result"
+                     ; outcome = Llm_provider.Types.Tool_succeeded
+                     ; json = Some json
+                     ; content_blocks = None
+                     }
+                 ]
+             ; name = None
+             ; tool_call_id = None
+             ; metadata = []
+             }
+           ]
+       in
+       let store = store () in
+       let plan = plan_ok (O.create_memo ()) O.Turn_closes cp in
+       write store plan;
+       match (load_ok store plan).messages with
+       | [ { Types.content = [ ToolResult { content = "result"; json = None; _ } ]; _ } ] -> ()
+       | _ -> Alcotest.failf "%s: the saved result is not its content with json = None" label)
+    [ "duplicate key", `Assoc [ "nested", duplicate ]
+    ; "NaN", `Assoc [ "nested", `List [ `Float Float.nan ] ]
+    ; "-infinity", `Assoc [ "nested", `List [ `Float Float.neg_infinity ] ]
+    ]
+;;
+
 (* A checkpoint whose header fields are not the defaults and whose messages
    hold several kinds of content: the plan, its head and the value give one
    content digest, and the loaded value encodes to the same objects, so a
@@ -2720,6 +2757,8 @@ let () =
             test_an_absent_object_is_written_again
         ; Alcotest.test_case "a rich checkpoint keeps its digest and bytes" `Quick
             test_a_rich_checkpoint_keeps_its_digest_and_bytes
+        ; Alcotest.test_case "an unwritten ToolResult.json does not refuse a save" `Quick
+            test_unwritten_tool_result_json_does_not_refuse_a_save
         ; Alcotest.test_case "a memo gives the plan a fresh memo gives" `Quick
             test_a_memo_gives_the_plan_a_fresh_memo_gives
         ; Alcotest.test_case "find_last asks from the last message to the first" `Quick

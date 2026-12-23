@@ -186,18 +186,22 @@ type standing =
   | Unknown
 ```
 
-- 신원이 주인공과 같으면 처지가 없다.
+- 신원이 주인공과 같거나, 이 Keeper 에게 일을 시킬 수 있는 사람(관리자)이면 처지가 없다.
+  - 「지금 누가 말했나」와 「이 글은 누구 것인가」는 다른 질문이다. 예약과 자율 깨어남에는 말한 사람이 없어서 주인공이 `Nobody` 다. 그래도 관리자가 쓴 글은 관리자의 글이다.
+  - 관리자는 승인에 답할 자격을 볼 때와 같은 판정으로 정한다(`Keeper_access.check` 의 `Private_mutate`, `Outside_text_writer.manages_keeper`). 판정할 때마다 권한 기록에서 읽는다. 권한을 잃으면 그때부터 그 글에 처지가 생긴다.
+  - 관리자의 글을 묻지 않아도 새로 열리는 길이 없다. 관리자는 지금도 그 Keeper 에게 바로 시킬 수 있다.
+  - 권한 기록을 읽지 못하면 관리자가 없는 것으로 본다. 묻는 쪽으로 틀린다.
   - `Masc_person p` 와 `Person p` 는 같다. `Slack_account` 는 살아 있고 쓸 수 있는 연결이 가리키는 사람이 `p` 면 같다.
   - `Operator_console` 과 `Operator` 는 같다.
-  - 주인공이 `Person` 이면 `Operator_console` 은 `Linked_person` 이다. 콘솔은 계정 없이 도는 설치에서만 쓰여서, 한 설치 안에서는 이 짝이 생기지 않는다. 계정을 켠 뒤에 옛 줄의 콘솔 글을 읽으면 생긴다. 그 글은 확인된 운영자가 썼지만, 지금 주인공과 같은 사람이라는 사실은 없다.
-  - `Nobody` 와 같은 신원은 없다. 모든 신원이 처지를 가진다.
+  - `Operator_console` 은 늘 관리자다. 콘솔은 계정 없이 도는 설치에서만 쓰고, 그 설치의 관리자는 운영자 하나다. 계정을 켠 뒤에 읽는 옛 줄도 확인된 운영자가 쓴 글이다.
+  - `Nobody` 와 같은 신원은 없다. 관리자가 아닌 모든 신원이 처지를 가진다.
 - Slack 계정
   - 살아 있는 연결이 계정을 가리킨다(`Authz_slack_link.owner`, `lib/auth/authz_slack_link.mli:85`). 그 사람이 쓸 수 있으면 `Linked_person`, 연결 해제나 철회가 걸렸거나 꺼져 있으면 `Stranger`.
   - 연결이 없고 손님 허락이 받아들이면 `Guest`(`Authz_slack_guest.admits`, `lib/auth/authz_slack_guest.mli:88`).
   - 그 밖은 `Stranger`. `team = None` 이면 연결과 허락을 찾을 수 없으니 `Unknown`.
   - zone 을 읽지 못했거나, 접근 환경이 없거나, 설치가 계정 없이 돌면 `Unknown`.
-- 판정은 `Outside_text_writer` 가 한다. 결과의 `writer` 칸 값은 `principal` 이나 처지의 snake case 이름이다.
-- 처지는 「누가 썼나」다. 「이 Keeper 에게 시킬 수 있나」가 아니다. 그래서 `Slack_sender_access.decide` 의 결과를 쓰지 않는다. `decide` 는 다른 사람의 개인 Keeper 앞에서 연결된 동료를 `Guest_refused` 로 낸다.
+- 판정은 `Outside_text_writer` 가 한다. 결과의 `writer` 칸 값은 `principal`, `manager`, 또는 처지의 snake case 이름이다.
+- 관리자가 아닌 사람의 처지는 「누가 썼나」만 본다. 턴을 열 수 있는지(`Slack_sender_access.decide`)는 보지 않는다. `decide` 는 다른 사람의 개인 Keeper 앞에서 연결된 동료를 `Guest_refused` 로 낸다.
 - Discord 계정: masc 에 Discord 연결이 없다. 늘 `Stranger`.
 - 그 밖: `Masc_person` 은 `Linked_person`, `Operator_console` 은 `Linked_person`, `Bot` 은 `Bot`, `Web_domain` 은 `Web`, `Addon_output` 은 `Addon_outside`, `Workspace` 는 `Workspace_file`, `Unknown` 은 `Unknown`.
 
@@ -502,6 +506,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 전체: 들어오는 길마다 신원 집합이 정해진다. 기록 칸이 없는 줄은 `{Unknown}` 을 낸다.
   - 실어 나름: 기록 W 를 실은 줄을 받은 세션의 기록은 W 를 포함한다. 실린 주인공은 받은 턴의 주인공이 된다. 기록을 읽지 못한 세션이 쓴 줄은 `{Unknown}` 을 싣는다.
   - 상대값: 처지는 주인공에 따라 바뀐다. 기록에는 처지가 없다.
+  - 관리자의 글: 누가 턴을 열었든 처지가 없다. 처지가 없는 글은 주인공의 글과 관리자의 글뿐이다. 기록에 관리자의 글이 더 있어도 판정은 같다. 스스로 묻게 하지 않고, 다른 사람의 글을 가리지도 않는다(L19).
   - 확인 안 된 화자: 계정 없는 설치의 Slack 화자, Discord 화자, user id 없는 화자, 에이전트 세션의 주인공은 `Nobody` 다. `Nobody` 와 같은 신원은 없다.
   - 승인: 주인공이 다르거나 지금 기록이 승인 때 기록에 들어가지 않으면 쓰지 않는다.
   - 답하는 사람: 답한 사람의 신원이 주인공과 같으면 받는다. 운영자이고, 기록을 읽었고, 같은 계정이나 같은 사람이 세션에 쓴 글이 없으면 받는다. 그 밖은 받지 않는다. 그래서 주인공의 답은 늘 받고, 세션에 글을 쓴 사람의 다른 신원으로 온 답도 거절한다.
@@ -514,6 +519,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 요약 뒤 세션 기록을 남은 메시지에서 다시 접는다 → 밀려난 글의 신원이 사라지고 위임이 묻지 않고 나간다.
   - 위임이 기록이나 주인공을 싣지 않는다 → B 가 묻지 않고 밖으로 나가는 일을 한다.
   - 기록에 처지를 적는다 → 다른 사람이 연 턴에서 남의 글이 주인공의 글로 보인다.
+  - 글의 주인을 지금 말한 사람과만 견준다 → 예약 턴에는 말한 사람이 없어서 관리자의 글이 동료의 글로 세어지고, 그 Keeper 의 일이 멈춘다.
   - 기록 칸이 없는 줄을 빈 집합으로 읽는다.
   - 기록을 쓰지 못했는데 호출을 돌린다 → 결과의 글쓴이가 기록에 없이 세션에 들어간다.
   - TOML 로 읽히지 않은 패치 파일을 없는 패치로 본다.

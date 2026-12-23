@@ -33,15 +33,17 @@ Module Guest.
 
     (** The account lookup here may have changed since admission. Even a
         newly established link cannot make the guest own a recorded writer
-        on resumption. *)
+        on resumption. Only a person who may order the Keeper goes without a
+        standing, and that is read from the records, not from this turn. *)
     Theorem resumed_writer_visible
-      (p_eqb : P -> P -> bool) (fact : S -> S -> T.account_fact P)
+      (p_eqb : P -> P -> bool) (manages : P -> bool) (fact : S -> S -> T.account_fact P)
       (writer : T.identity P S) :
-      T.standing_of p_eqb fact (T.principal_of (T.Resumed (T.principal_of sp))) writer
-        <> None.
+      T.standing_of p_eqb manages fact
+        (T.principal_of (T.Resumed (T.principal_of sp))) writer = None
+      <-> T.operator_identity manages fact writer = true.
     Proof.
       destruct (@T.carried_principal_is_kept P (T.principal_of sp)) as [_ [_ resume]].
-      rewrite resume, opening. apply T.nobody_sees_every_writer.
+      rewrite resume, opening. apply T.nobody_sees_every_writer_but_the_managers.
     Qed.
 
     (** A reusable approval must have been made for Nobody and cover every
@@ -63,23 +65,33 @@ Module Guest.
       Context {K : Type}.
       Variable p_eqb : P -> P -> bool.
       Variable k_eqb : K -> K -> bool.
+      Variable manages : P -> bool.
       Variable fact : S -> S -> T.account_fact P.
       Let resumed := T.principal_of (T.Resumed (T.principal_of sp)).
 
-      (** If the rules cannot be read, no recorded writer is omitted on
-          this turn. An explicitly empty record remains different from an
-          unavailable one. An answer in this chat is not outward. *)
+      (** If the rules cannot be read, no recorded writer but a manager is
+          omitted on this turn. An explicitly empty record remains different
+          from an unavailable one. An answer in this chat is not outward. *)
       Theorem unread_decision (k : K) (record : T.record_state P S) e :
-        T.decide p_eqb k_eqb k T.Rules_unread record fact resumed e =
+        T.decide p_eqb k_eqb manages k T.Rules_unread record fact resumed e =
           if T.outward e then
-            match record with T.Recorded nil => T.Run | _ => T.Ask end
+            match record with
+            | T.Recorded ids =>
+                if forallb (T.operator_identity manages fact) ids then T.Run else T.Ask
+            | T.Unrecorded => T.Ask
+            end
           else T.Run.
       Proof.
         unfold T.decide. destruct (T.outward e); [|reflexivity].
-        destruct record as [[|head rest]|]; try reflexivity.
-        cbn [T.standings].
-        destruct (T.standing_of p_eqb fact resumed head) eqn:H; [reflexivity|].
-        exfalso. exact (resumed_writer_visible p_eqb fact head H).
+        destruct record as [ids|]; [|reflexivity].
+        induction ids as [|head rest IH]; [reflexivity|].
+        cbn [T.standings forallb].
+        destruct (T.standing_of p_eqb manages fact resumed head) eqn:H.
+        - destruct (T.operator_identity manages fact head) eqn:M; [|reflexivity].
+          apply (resumed_writer_visible p_eqb manages fact head) in M.
+          fold resumed in M. congruence.
+        - apply (resumed_writer_visible p_eqb manages fact head) in H.
+          rewrite H. exact IH.
       Qed.
 
       (** The grant can change between opening and the effect. This
@@ -92,16 +104,17 @@ Module Guest.
         In row rules -> T.rule_keeper row = k ->
         In T.Guest (T.rule_writers row) ->
         In e (T.rule_ask row) -> T.outward e = true ->
-        T.decide p_eqb k_eqb k (T.Rules_read rules) (T.Recorded ids)
+        T.decide p_eqb k_eqb manages k (T.Rules_read rules) (T.Recorded ids)
           fact resumed e = T.Ask.
       Proof.
         intros recorded guest member owner writer effect outward.
-        apply (@T.rule_is_enforced P S K p_eqb k_eqb keq
+        apply (@T.rule_is_enforced P S K p_eqb k_eqb keq manages
                  k rules ids fact resumed e row T.Guest member owner writer);
           [|exact effect|exact outward].
         apply T.standings_In.
         exists (T.Slack_account (Some team) user). split; [exact recorded|].
-        unfold resumed. rewrite opening. cbn [T.principal_of T.standing_of T.same_as].
+        unfold resumed. rewrite opening. cbn [T.principal_of].
+        unfold T.standing_of, T.own_words, T.same_as, T.operator_identity.
         rewrite guest. reflexivity.
       Qed.
 
@@ -130,9 +143,9 @@ Module Guest.
           rewrite peq. split; congruence. }
         destruct recorded as [recorded|recorded].
         - apply (@T.a_recorded_writer_cannot_answer P S p_eqb peq s_eqb seq);
-            [exact recorded | apply resumed_writer_visible].
+            [exact recorded | unfold resumed; rewrite opening; apply T.nobody_owns_no_text].
         - apply (@T.a_teamless_writer_cannot_answer P S p_eqb s_eqb seq);
-            [exact recorded | apply resumed_writer_visible].
+            [exact recorded | unfold resumed; rewrite opening; apply T.nobody_owns_no_text].
       Qed.
     End Effects.
   End Turn.

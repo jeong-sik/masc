@@ -404,6 +404,9 @@ Section Model.
   Hypothesis s_eqb_eq : forall a b, s_eqb a b = true <-> a = b.
   Variable k_eqb : K -> K -> bool.
   Hypothesis k_eqb_eq : forall a b, k_eqb a b = true <-> a = b.
+  (** The persons who may order this Keeper, as the authorization records say
+      when the host decides. *)
+  Variable manages : P -> bool.
 
   Lemma p_eqb_refl : forall x, p_eqb x x = true.
   Proof. intro x. apply p_eqb_eq. reflexivity. Qed.
@@ -555,11 +558,34 @@ Section Model.
     | Unknown_writer => false
     end.
 
-  (** [None]: the principal wrote it. A Slack account with no team cannot be
+  (** The operator: a masc person with operator authority, a Slack account
+      whose live and usable link points at one, or the console. *)
+  Definition operator_identity (is_operator : P -> bool) (fact : S -> S -> account_fact P)
+      (i : identity P S) : bool :=
+    match i with
+    | Operator_console => true
+    | Masc_person q => is_operator q
+    | Slack_account (Some t) u =>
+        match fact t u with
+        | Linked q true => is_operator q
+        | Linked _ false | Admitted_guest | No_grant | Not_read => false
+        end
+    | Slack_account None _ | Discord_account _ | Bot_app _ | Web_domain _ | Addon_output _ _
+    | Workspace | Unknown_writer => false
+    end.
+
+  (** The words of the principal, or of a person who may order this Keeper.
+      A turn nobody opened has no principal, but its Keeper still has
+      managers: who speaks now and whose words these are are two questions. *)
+  Definition own_words (fact : S -> S -> account_fact P) (pr : principal P)
+      (i : identity P S) : bool :=
+    same_as fact pr i || operator_identity manages fact i.
+
+  (** [None]: the principal or a manager wrote it. A Slack account with no team cannot be
       looked up, so it is [Unknown]; masc has no Discord account link. *)
   Definition standing_of (fact : S -> S -> account_fact P) (pr : principal P)
       (i : identity P S) : option standing :=
-    if same_as fact pr i then None
+    if own_words fact pr i then None
     else
       Some
         match i with
@@ -1229,18 +1255,57 @@ Section Model.
   Theorem nobody_owns_no_text : forall fact i, same_as fact Nobody i = false.
   Proof. intros fact i. destruct i as [[t|] u|u|p| |a|d|pk o| |]; reflexivity. Qed.
 
-  Theorem nobody_sees_every_writer : forall fact i, standing_of fact Nobody i <> None.
-  Proof. intros fact i. unfold standing_of. rewrite nobody_owns_no_text. discriminate. Qed.
+  (** L11. A turn nobody opened still tells its managers from everyone else. *)
+  Theorem nobody_sees_every_writer_but_the_managers :
+    forall fact i, standing_of fact Nobody i = None <-> operator_identity manages fact i = true.
+  Proof.
+    intros fact i. unfold standing_of, own_words. rewrite nobody_owns_no_text. simpl.
+    destruct (operator_identity manages fact i); split; intro H; congruence.
+  Qed.
+
+  (** L19. A manager's words have no standing, whoever opened the turn. *)
+  Theorem a_managers_words_have_no_standing :
+    forall fact pr i, operator_identity manages fact i = true -> standing_of fact pr i = None.
+  Proof.
+    intros fact pr i H. unfold standing_of, own_words. rewrite H, orb_true_r. reflexivity.
+  Qed.
+
+  (** L19. Only the principal's and the managers' words go without one. *)
+  Theorem no_standing_means_own_words :
+    forall fact pr i,
+      standing_of fact pr i = None <->
+      same_as fact pr i = true \/ operator_identity manages fact i = true.
+  Proof.
+    intros fact pr i. unfold standing_of, own_words. rewrite <- orb_true_iff.
+    destruct (same_as fact pr i || operator_identity manages fact i);
+      split; intro H; congruence.
+  Qed.
+
+  (** L19. A manager's words in the record change no decision: they ask
+      nothing by themselves and hide nobody else's. *)
+  Theorem a_managers_words_change_no_decision :
+    forall k rules ids i fact pr e,
+      operator_identity manages fact i = true ->
+      decide k rules (Recorded (i :: ids)) fact pr e = decide k rules (Recorded ids) fact pr e.
+  Proof.
+    intros k rules ids i fact pr e H.
+    assert (standings fact pr (i :: ids) = standings fact pr ids) as Hs
+      by (simpl; rewrite (a_managers_words_have_no_standing fact pr i H); reflexivity).
+    unfold decide. rewrite Hs. reflexivity.
+  Qed.
 
   (** L10. Standing is relative to the principal. *)
   Theorem own_person_has_no_standing :
     forall fact p, standing_of fact (Person p) (Masc_person p) = None.
-  Proof. intros fact p. unfold standing_of, same_as. rewrite p_eqb_refl. reflexivity. Qed.
+  Proof.
+    intros fact p. unfold standing_of, own_words, same_as. rewrite p_eqb_refl. reflexivity.
+  Qed.
 
   Theorem another_person_is_linked :
-    forall fact p q, p <> q -> standing_of fact (Person q) (Masc_person p) = Some Linked_person.
+    forall fact p q, p <> q -> manages p = false ->
+      standing_of fact (Person q) (Masc_person p) = Some Linked_person.
   Proof.
-    intros fact p q H. unfold standing_of, same_as.
+    intros fact p q H Hm. unfold standing_of, own_words, same_as, operator_identity. rewrite Hm.
     destruct (p_eqb q p) eqn:E; [|reflexivity].
     apply p_eqb_eq in E. subst. exfalso. apply H. reflexivity.
   Qed.
@@ -1282,22 +1347,6 @@ Section Model.
   Qed.
 
   (** ** Who may answer *)
-
-  (** The operator: a masc person with operator authority, a Slack account
-      whose live and usable link points at one, or the console. *)
-  Definition operator_identity (is_operator : P -> bool) (fact : S -> S -> account_fact P)
-      (i : identity P S) : bool :=
-    match i with
-    | Operator_console => true
-    | Masc_person q => is_operator q
-    | Slack_account (Some t) u =>
-        match fact t u with
-        | Linked q true => is_operator q
-        | Linked _ false | Admitted_guest | No_grant | Not_read => false
-        end
-    | Slack_account None _ | Discord_account _ | Bot_app _ | Web_domain _ | Addon_output _ _
-    | Workspace | Unknown_writer => false
-    end.
 
   (** The person whose link names an identity: a masc person, or the owner of
       a live Slack link, usable or not. Counting an unusable link only refuses
@@ -1404,13 +1453,11 @@ Section Model.
   Theorem a_writer_cannot_answer :
     forall is_operator fact linked_users pr ids a i,
       In i ids -> (same_account a i = true \/ same_person fact linked_users a i = true) ->
-      standing_of fact pr a <> None ->
+      same_as fact pr a = false ->
       answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
   Proof.
     intros is_operator fact linked_users pr ids a i Hin Hw Hs. unfold answer_accepted.
-    assert (same_as fact pr a = false) as ->.
-    { unfold standing_of in Hs. destruct (same_as fact pr a); [|reflexivity].
-      exfalso. apply Hs. reflexivity. }
+    rewrite Hs.
     assert (wrote_in fact linked_users ids a = true) as ->.
     { unfold wrote_in. apply existsb_exists. exists i. split; [exact Hin|].
       apply orb_true_iff. exact Hw. }
@@ -1419,7 +1466,7 @@ Section Model.
 
   Theorem a_recorded_writer_cannot_answer :
     forall is_operator fact linked_users pr ids a,
-      In a ids -> standing_of fact pr a <> None ->
+      In a ids -> same_as fact pr a = false ->
       answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
   Proof.
     intros is_operator fact linked_users pr ids a Hin Hs.
@@ -1432,7 +1479,7 @@ Section Model.
   Theorem a_teamless_writer_cannot_answer :
     forall is_operator fact linked_users pr ids t u,
       In (Slack_account None u) ids ->
-      standing_of fact pr (Slack_account (Some t) u) <> None ->
+      same_as fact pr (Slack_account (Some t) u) = false ->
       answer_accepted is_operator fact linked_users pr (Recorded ids) (Slack_account (Some t) u) = false.
   Proof.
     intros is_operator fact linked_users pr ids t u Hin Hs.
@@ -1445,7 +1492,7 @@ Section Model.
   Theorem the_same_person_cannot_answer :
     forall is_operator fact linked_users pr ids a i q,
       In i ids -> In q (persons_of fact a) -> person_wrote fact linked_users q i = true ->
-      standing_of fact pr a <> None ->
+      same_as fact pr a = false ->
       answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
   Proof.
     intros is_operator fact linked_users pr ids a i q Hin Hq Hw Hs.
@@ -1458,7 +1505,7 @@ Section Model.
   Theorem a_thread_writer_cannot_answer_from_the_dashboard :
     forall is_operator fact linked_users pr ids q u us,
       In (Slack_account None u) ids -> linked_users q = Some us -> In u us ->
-      standing_of fact pr (Masc_person q) <> None ->
+      same_as fact pr (Masc_person q) = false ->
       answer_accepted is_operator fact linked_users pr (Recorded ids) (Masc_person q) = false.
   Proof.
     intros is_operator fact linked_users pr ids q u us Hin Hq Hu Hs.
@@ -1472,7 +1519,7 @@ Section Model.
   Theorem unread_links_refuse_the_answer :
     forall is_operator fact linked_users pr ids a q u,
       In (Slack_account None u) ids -> In q (persons_of fact a) -> linked_users q = None ->
-      standing_of fact pr a <> None ->
+      same_as fact pr a = false ->
       answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
   Proof.
     intros is_operator fact linked_users pr ids a q u Hin Hq Hn Hs.
@@ -1485,7 +1532,7 @@ Section Model.
   Theorem an_unread_account_refuses_the_answer :
     forall is_operator fact linked_users pr ids a q t u,
       In (Slack_account (Some t) u) ids -> In q (persons_of fact a) -> fact t u = Not_read ->
-      standing_of fact pr a <> None ->
+      same_as fact pr a = false ->
       answer_accepted is_operator fact linked_users pr (Recorded ids) a = false.
   Proof.
     intros is_operator fact linked_users pr ids a q t u Hin Hq Hn Hs.
@@ -1801,7 +1848,8 @@ Definition guard : rule nat :=
     [Posts_elsewhere; Hands_off; Persists; Writes_outside; Sends_to_network; Runs_code].
 Definition other_keepers_row : rule nat := mk_rule 1 [Stranger] [Hands_off].
 
-Definition nat_decide := @decide nat nat nat Nat.eqb Nat.eqb.
+Definition no_manager : nat -> bool := fun _ => false.
+Definition nat_decide := @decide nat nat nat Nat.eqb Nat.eqb no_manager.
 
 (** B1. The record is refolded from the messages that survived compaction. *)
 Definition session_step_refold (record : list (identity nat nat))
@@ -1836,9 +1884,21 @@ Definition decide_with_stored_standing (stored : list standing) (k : nat)
   else Run.
 Theorem bug_standing_stored_in_the_record :
   nat_decide 0 (Rules_read [guard]) (Recorded [Masc_person 1]) no_grant (Person 2) Hands_off = Ask /\
-  decide_with_stored_standing (standings Nat.eqb no_grant (Person 1) [Masc_person 1])
+  decide_with_stored_standing (standings Nat.eqb no_manager no_grant (Person 1) [Masc_person 1])
     0 [guard] Hands_off = Run.
 Proof. split; reflexivity. Qed.
+
+(** B3b. Words are told apart only by who opened the turn. A scheduled turn
+    has nobody, so the manager's own words ask as a colleague's would. *)
+Theorem bug_a_managers_words_as_anothers :
+  let decide_for := @decide nat nat nat Nat.eqb Nat.eqb (Nat.eqb 0) in
+  decide_for 0 (Rules_read [guard]) (Recorded [Masc_person 0]) no_grant Nobody
+    Posts_elsewhere = Run /\
+  decide_for 0 (Rules_read [guard]) (Recorded [Masc_person 0; Masc_person 1]) no_grant Nobody
+    Posts_elsewhere = Ask /\
+  nat_decide 0 (Rules_read [guard]) (Recorded [Masc_person 0]) no_grant Nobody
+    Posts_elsewhere = Ask.
+Proof. repeat split; reflexivity. Qed.
 
 (** B4. A row without the field is read as an empty record. *)
 Theorem bug_unstamped_row_is_empty :

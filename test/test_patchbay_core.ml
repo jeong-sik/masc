@@ -5139,7 +5139,7 @@ let test_approval_is_independent_of_a_bad_route () =
     let file = T.patch_file_path ~config_root ~id:"p" in
     let write text = Out_channel.with_open_bin file (fun ch -> output_string ch text) in
     let decide_for keeper writer kind =
-      decide Int.equal String.equal keeper (rules ()) (Recorded [writer])
+      decide Int.equal String.equal (fun (_ : int) -> false) keeper (rules ()) (Recorded [writer])
         (fun _ _ -> Admitted_guest) Nobody kind
     in
     let guest = Slack_account (Some "T1", "U1") in

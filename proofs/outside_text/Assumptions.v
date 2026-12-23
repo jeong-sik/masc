@@ -26,7 +26,10 @@ Print Assumptions command_output_is_the_workspace_only_offline.
 Print Assumptions unverified_speakers_have_no_principal.
 Print Assumptions carried_principal_is_kept.
 Print Assumptions nobody_owns_no_text.
-Print Assumptions nobody_sees_every_writer.
+Print Assumptions nobody_sees_every_writer_but_the_managers.
+Print Assumptions a_managers_words_have_no_standing.
+Print Assumptions no_standing_means_own_words.
+Print Assumptions a_managers_words_change_no_decision.
 Print Assumptions own_person_has_no_standing.
 Print Assumptions another_person_is_linked.
 Print Assumptions target_matches_exactly.
@@ -58,6 +61,7 @@ Print Assumptions an_ask_without_chat_goes_to_the_gate.
 Print Assumptions bug_refold_after_compaction.
 Print Assumptions bug_delegation_carries_nothing.
 Print Assumptions bug_standing_stored_in_the_record.
+Print Assumptions bug_a_managers_words_as_anothers.
 Print Assumptions bug_unstamped_row_is_empty.
 Print Assumptions bug_unsaved_record_as_empty.
 Print Assumptions bug_unreadable_patch_as_none.

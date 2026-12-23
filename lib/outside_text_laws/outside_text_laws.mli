@@ -164,13 +164,21 @@ val same_as :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
   -> ('a1, 'a2) identity -> bool
 
+val operator_identity :
+  ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity ->
+  bool
+
+val own_words :
+  ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact)
+  -> 'a1 principal -> ('a1, 'a2) identity -> bool
+
 val standing_of :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
-  -> ('a1, 'a2) identity -> standing option
+  ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact)
+  -> 'a1 principal -> ('a1, 'a2) identity -> standing option
 
 val standings :
-  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
-  -> ('a1, 'a2) identity list -> standing list
+  ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact)
+  -> 'a1 principal -> ('a1, 'a2) identity list -> standing list
 
 val rules_for : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 rule list -> 'a1 rule list
 
@@ -179,17 +187,17 @@ val rule_matches : standing list -> effect_kind -> 'a1 rule -> bool
 val rule_asks : effect_kind -> 'a1 rule -> bool
 
 val decide :
-  ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a3 -> 'a3 rules_state ->
-  ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1
-  principal -> effect_kind -> verdict
+  ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> ('a1 -> bool) -> 'a3 -> 'a3
+  rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1 account_fact)
+  -> 'a1 principal -> effect_kind -> verdict
 
 val unread_account :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
   -> ('a1, 'a2) identity -> bool
 
 val needs_person :
-  ('a1 -> 'a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2
-  -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool
+  ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2)
+  record_state -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool
 
 val unread_account_asks :
   ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a3 -> 'a3 rules_state ->
@@ -197,9 +205,9 @@ val unread_account_asks :
   principal -> effect_kind -> bool
 
 val answered_by :
-  ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> bool -> 'a3 -> 'a3
-  rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1 account_fact)
-  -> 'a1 principal -> effect_kind -> answerer
+  ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> ('a1 -> bool) -> bool ->
+  'a3 -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
+  account_fact) -> 'a1 principal -> effect_kind -> answerer
 
 val session_step :
   ('a1, 'a2) identity list -> ('a1, 'a2) session_event -> ('a1, 'a2) identity
@@ -224,10 +232,6 @@ val principal_of : 'a1 speaker -> 'a1 principal
 val grant_applies :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) grant -> ('a1,
   'a2) record_state -> 'a1 principal -> bool
-
-val operator_identity :
-  ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity ->
-  bool
 
 val persons_of :
   ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity -> 'a1 list

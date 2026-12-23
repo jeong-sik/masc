@@ -544,12 +544,42 @@ let same_as p_eqb fact pr = function
 | Workspace -> false
 | Unknown_writer -> false
 
-(** val standing_of :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
-    -> ('a1, 'a2) identity -> standing option **)
+(** val operator_identity :
+    ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity
+    -> bool **)
 
-let standing_of p_eqb fact pr i =
-  if same_as p_eqb fact pr i
+let operator_identity is_operator fact = function
+| Slack_account (team, u) ->
+  (match team with
+   | Some t ->
+     (match fact t u with
+      | Linked (q, usable) -> if usable then is_operator q else false
+      | Admitted_guest -> false
+      | No_grant -> false
+      | Not_read -> false)
+   | None -> false)
+| Discord_account _ -> false
+| Masc_person q -> is_operator q
+| Operator_console -> true
+| Bot_app _ -> false
+| Web_domain _ -> false
+| Addon_output (_, _) -> false
+| Workspace -> false
+| Unknown_writer -> false
+
+(** val own_words :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact)
+    -> 'a1 principal -> ('a1, 'a2) identity -> bool **)
+
+let own_words p_eqb manages fact pr i =
+  (||) (same_as p_eqb fact pr i) (operator_identity manages fact i)
+
+(** val standing_of :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact)
+    -> 'a1 principal -> ('a1, 'a2) identity -> standing option **)
+
+let standing_of p_eqb manages fact pr i =
+  if own_words p_eqb manages fact pr i
   then None
   else Some
          (match i with
@@ -573,14 +603,14 @@ let standing_of p_eqb fact pr i =
           | Unknown_writer -> Unknown)
 
 (** val standings :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
-    -> ('a1, 'a2) identity list -> standing list **)
+    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact)
+    -> 'a1 principal -> ('a1, 'a2) identity list -> standing list **)
 
-let standings p_eqb =
+let standings p_eqb manages =
   let rec standings0 fact pr = function
   | [] -> []
   | i :: rest ->
-    (match standing_of p_eqb fact pr i with
+    (match standing_of p_eqb manages fact pr i with
      | Some s -> s :: (standings0 fact pr rest)
      | None -> standings0 fact pr rest)
   in standings0
@@ -602,17 +632,18 @@ let rule_asks e r =
   mem_effect r.rule_ask e
 
 (** val decide :
-    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a3 -> 'a3 rules_state ->
-    ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1
-    principal -> effect_kind -> verdict **)
+    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> ('a1 -> bool) -> 'a3 ->
+    'a3 rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
+    account_fact) -> 'a1 principal -> effect_kind -> verdict **)
 
-let decide p_eqb k_eqb k rules record fact pr e =
+let decide p_eqb k_eqb manages k rules record fact pr e =
   if outward e
   then (match rules with
         | Rules_read rs ->
           (match record with
            | Recorded ids ->
-             if existsb (rule_matches (standings p_eqb fact pr ids) e)
+             if existsb
+                  (rule_matches (standings p_eqb manages fact pr ids) e)
                   (rules_for k_eqb k rs)
              then Ask
              else Run
@@ -621,7 +652,7 @@ let decide p_eqb k_eqb k rules record fact pr e =
         | Rules_unread ->
           (match record with
            | Recorded ids ->
-             (match standings p_eqb fact pr ids with
+             (match standings p_eqb manages fact pr ids with
               | [] -> Run
               | _ :: _ -> Ask)
            | Unrecorded -> Ask))
@@ -653,15 +684,15 @@ let unread_account p_eqb fact pr i =
      | Unknown_writer -> false)
 
 (** val needs_person :
-    ('a1 -> 'a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2) record_state ->
-    ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool **)
+    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2)
+    record_state -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool **)
 
-let needs_person p_eqb rules record fact pr =
+let needs_person p_eqb manages rules record fact pr =
   match rules with
   | Rules_read _ ->
     (match record with
      | Recorded ids ->
-       (||) (mem_standing (standings p_eqb fact pr ids) Guest)
+       (||) (mem_standing (standings p_eqb manages fact pr ids) Guest)
          (existsb (unread_account p_eqb fact pr) ids)
      | Unrecorded -> true)
   | Rules_unread ->
@@ -689,17 +720,17 @@ let unread_account_asks p_eqb k_eqb k rules record fact pr e =
         | Unrecorded -> false))
 
 (** val answered_by :
-    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> bool -> 'a3 -> 'a3
-    rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
+    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> ('a1 -> bool) -> bool ->
+    'a3 -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
     account_fact) -> 'a1 principal -> effect_kind -> answerer **)
 
-let answered_by p_eqb k_eqb judge_on k rules record fact pr e =
+let answered_by p_eqb k_eqb manages judge_on k rules record fact pr e =
   if unread_account_asks p_eqb k_eqb k rules record fact pr e
   then Asks_person
-  else (match decide p_eqb k_eqb k rules record fact pr e with
+  else (match decide p_eqb k_eqb manages k rules record fact pr e with
         | Run -> No_question
         | Ask ->
-          if needs_person p_eqb rules record fact pr
+          if needs_person p_eqb manages rules record fact pr
           then Asks_person
           else if judge_on then Asks_judge else Asks_person)
 
@@ -788,29 +819,6 @@ let grant_applies p_eqb s_eqb g now pr =
     (&&) (principal_eqb p_eqb g.granted_principal pr)
       (forallb (mem_identity p_eqb s_eqb g.granted_record) ids)
   | Unrecorded -> false
-
-(** val operator_identity :
-    ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity
-    -> bool **)
-
-let operator_identity is_operator fact = function
-| Slack_account (team, u) ->
-  (match team with
-   | Some t ->
-     (match fact t u with
-      | Linked (q, usable) -> if usable then is_operator q else false
-      | Admitted_guest -> false
-      | No_grant -> false
-      | Not_read -> false)
-   | None -> false)
-| Discord_account _ -> false
-| Masc_person q -> is_operator q
-| Operator_console -> true
-| Bot_app _ -> false
-| Web_domain _ -> false
-| Addon_output (_, _) -> false
-| Workspace -> false
-| Unknown_writer -> false
 
 (** val persons_of :
     ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity -> 'a1 list **)

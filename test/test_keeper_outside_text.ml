@@ -129,6 +129,30 @@ let test_conversation_older_than_its_record () =
   | Run -> fail "a row that names unknown must ask"
 ;;
 
+(* A scheduled turn has no principal. The words of a person who may order the
+   Keeper ask nothing there; a colleague's do, until the records say the
+   colleague may order it too. *)
+let test_managers_words_in_a_turn_nobody_opened () =
+  with_session ~writers:{|"linked_person", "stranger", "bot"|}
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let asks () =
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask _ -> true
+    | Run -> false
+    | Reject detail -> fail detail
+  in
+  ok (Record.enter place [L.Masc_person installation.admin_user_id]);
+  check bool "the manager's own words" false (asks ());
+  ok (Record.enter place [L.Masc_person installation.worker_user_id]);
+  check bool "a colleague's words beside them" true (asks ());
+  (match F.grant_worker_admin installation with
+   | Ok (_ : Authz_zone.committed) -> ()
+   | Error why -> fail (Authz_zone.error_detail why));
+  check bool "the colleague now manages the Keeper" false (asks ());
+  ok (Record.enter place [L.Bot_app "B1"]);
+  check bool "an app's words" true (asks ())
+;;
+
 let set_mode (installation : F.t) mode =
   let config = Workspace.default_config installation.base_path in
   ignore (ok (Keeper_gate_mode.set config ~actor:"test" mode))
@@ -847,6 +871,8 @@ let test_no_chat () =
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "a manager's words in a turn nobody opened" `Quick
+                    test_managers_words_in_a_turn_nobody_opened
                 ; test_case "the Gate mode chooses who answers" `Quick test_mode_chooses_who_answers
                 ; test_case "an account that could not be read asks" `Quick test_unread_account_asks
                 ; test_case "a conversation older than its record follows the row" `Quick

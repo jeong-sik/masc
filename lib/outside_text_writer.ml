@@ -92,18 +92,32 @@ let account_fact facts ~team ~user : person Laws.account_fact =
     account_fact_for trusted ~keeper ~team ~user
 ;;
 
+let manages state ~keeper person =
+  Keeper_access.check ~state ~caller:(Keeper_access.Slack_linked_person person)
+    ~scope:Keeper_access_scope.Private_mutate ~keeper
+;;
+
+(* The person who may order the Keeper is read from the records, not from who
+   opened the turn. Records that could not be read name no manager, so the
+   words keep their standing. *)
+let manages_keeper facts person =
+  match facts with
+  | Snapshot { trusted; keeper = Some engine; installed = (_ : bool Lazy.t) } ->
+    manages (state_of trusted) ~keeper:(Authz_types.Engine_name.to_string engine) person
+  | Snapshot { keeper = None; _ } | Unread | Uncertain _ -> false
+;;
+
 type writer =
   | Principal
+  | Manager
   | Standing of Laws.standing
 
 let writer facts principal identity =
-  match
-    Laws.standing_of Authz_types.User_id.equal
-      (fun team user -> account_fact facts ~team ~user)
-      principal identity
-  with
-  | None -> Principal
+  let same_person = Authz_types.User_id.equal in
+  let fact team user = account_fact facts ~team ~user in
+  match Laws.standing_of same_person (manages_keeper facts) fact principal identity with
   | Some standing -> Standing standing
+  | None -> if Laws.same_as same_person fact principal identity then Principal else Manager
 ;;
 
 let observation_current facts ~keeper route =
@@ -131,11 +145,6 @@ type slack_review_authority =
   | Not_slack_owner
   | Slack_app_verifying
   | Authority_unavailable
-
-let manages state ~keeper person =
-  Keeper_access.check ~state ~caller:(Keeper_access.Slack_linked_person person)
-    ~scope:Keeper_access_scope.Private_mutate ~keeper
-;;
 
 let registered_owner facts ~keeper =
   match facts with
@@ -220,6 +229,7 @@ let review_status facts ~keeper ~authority ~principal ~record reviewer =
 
 let writer_label = function
   | Principal -> "principal"
+  | Manager -> "manager"
   | Standing standing -> Outside_text_vocabulary.standing standing
 ;;
 

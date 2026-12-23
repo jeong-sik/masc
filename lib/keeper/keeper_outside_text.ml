@@ -159,8 +159,8 @@ let rules turn =
 
 let answerer_of turn ~rules ~writers ~facts kind =
   let fact team user = Writer.account_fact facts ~team ~user in
-  Law.answered_by Person.equal String.equal (judge_on turn) turn.meta.name rules writers
-    fact turn.principal kind
+  Law.answered_by Person.equal String.equal (Writer.manages_keeper facts) (judge_on turn)
+    turn.meta.name rules writers fact turn.principal kind
 ;;
 
 type decision = Run | Reject of string | Ask of review
@@ -222,7 +222,7 @@ let answerer review = review.answerer
 let because review =
   let describe identity =
     match Writer.writer review.facts review.turn.principal identity with
-    | Writer.Principal -> None
+    | Writer.Principal | Writer.Manager -> None
     | Standing standing ->
       Some (Word.standing standing ^ " " ^ Yojson.Safe.to_string (Writer.identity_to_json identity))
   in

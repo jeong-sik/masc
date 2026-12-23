@@ -44,12 +44,21 @@ val account_fact :
     - No link and no grant, and ids no link or grant can hold: [No_grant].
     - No snapshot: [Not_read]. *)
 
+val manages_keeper : facts -> person -> bool
+(** Whether the person may order the Keeper the facts were read for, by the
+    judgment that also decides who may answer its approvals
+    ({!Keeper_access.check}). [false] when the records could not be read. *)
+
 type writer =
   | Principal
+  | Manager
   | Standing of Outside_text_laws.standing
 
 val writer : facts -> principal -> identity -> writer
-(** [Principal] when the identity is the principal; its standing otherwise. *)
+(** [Principal] when the identity is the principal, [Manager] when it is
+    another person who may order this Keeper, its standing otherwise. A turn
+    the host opened has no principal, and its Keeper's owner is a [Manager]
+    there. *)
 
 val observation_current :
   facts -> keeper:string -> Keeper_continuation_channel.t -> bool
@@ -90,7 +99,7 @@ val review_status :
     transport, never from a name inside a tool argument. *)
 
 val writer_label : writer -> string
-(** [principal], or the standing in snake case: [linked_person], [guest],
+(** [principal], [manager], or the standing in snake case: [linked_person], [guest],
     [stranger], [bot], [web], [addon_outside], [workspace_file], [unknown].
     The [writer] field of a read result carries it (§3.9). *)
 

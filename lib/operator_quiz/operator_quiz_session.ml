@@ -1,15 +1,18 @@
 module Event = Operator_quiz_event
 module Grant = Addon_records.Grant
+module Course = Quiz_course_laws
 module Laws = Quiz_grade_laws
 module Parts = Operator_quiz_parts
 open Parts
 
-type state =
+type ('answer, 'failure, 'name) state_of = ('answer, 'failure, 'name) Course.state =
   | Writing
   | Asked
-  | Answered of Event.Answer_received.t
-  | Failed of Failure.t
-  | Superseded of string
+  | Answered of 'answer
+  | Failed of 'failure
+  | Superseded of 'name
+
+type state = (Event.Answer_received.t, Failure.t, string) state_of
 
 type t = {
   session_id : string;
@@ -132,10 +135,8 @@ let session folding session_id label =
 
 let writing folding session_id label =
   let* session = session folding session_id label in
-  match session.state with
-  | Writing -> Ok session
-  | Asked | Answered _ | Failed _ | Superseded _ ->
-    refusef "%s for session %s, which is %s" label session_id (state_name session.state)
+  if Course.still_writing session.state then Ok session
+  else refusef "%s for session %s, which is %s" label session_id (state_name session.state)
 
 let put folding session = { folding with sessions = Names.add session.session_id session folding.sessions }
 
@@ -156,9 +157,7 @@ let posed_it (session : t) question_id ask_id label =
 let open_session folding (event : Event.Session_opened.t) =
   if Names.mem event.session_id folding.sessions then refusef "session %s was opened twice" event.session_id
   else
-    let supersede session = match session.state with
-      | Writing -> { session with state = Superseded event.session_id }
-      | Asked | Answered _ | Failed _ | Superseded _ -> session in
+    let supersede session = { session with state = Course.when_another_opens event.session_id session.state } in
     let sessions = Names.map supersede folding.sessions in
     let folding = { folding with sessions; order = event.session_id :: folding.order } in
     Ok (put folding (opened event))
@@ -175,40 +174,33 @@ let record_context folding (event : Event.Author_context_recorded.t) =
 
 let pose folding (event : Event.Posed.t) =
   let* session = session folding event.session_id "posed" in
-  let* state = match session.state with
-    | Writing | Asked -> Ok Asked
-    | Answered _ | Failed _ | Superseded _ ->
-      refusef "posed for session %s, which is %s" event.session_id (state_name session.state) in
-  let* by_ask = match Names.find_opt event.ask_id folding.by_ask with
-    | None -> Ok (Names.add event.ask_id event.session_id folding.by_ask)
-    | Some owner when String.equal owner event.session_id -> Ok folding.by_ask
-    | Some _ -> refusef "ask %s belongs to another session" event.ask_id in
-  let* () =
-    if List.exists (fun (posed : Event.Posed.t) -> not (String.equal posed.ask_id event.ask_id)) session.posed then
-      refusef "session %s posed under two asks" event.session_id
-    else Ok () in
-  let* () =
-    if List.exists (fun (posed : Event.Posed.t) -> String.equal posed.question_id event.question_id) session.posed then
-      refusef "question %s was posed twice in session %s" event.question_id event.session_id
-    else Ok () in
-  Ok (put { folding with by_ask } { session with state; posed = event :: session.posed })
+  let owned = Option.map (String.equal event.session_id) (Names.find_opt event.ask_id folding.by_ask) in
+  let one_ask = List.for_all (fun (posed : Event.Posed.t) -> String.equal posed.ask_id event.ask_id) session.posed in
+  let before = List.exists (fun (posed : Event.Posed.t) -> String.equal posed.question_id event.question_id)
+      session.posed in
+  match Course.may_pose session.state owned one_ask before with
+  | Course.Too_late -> refusef "posed for session %s, which is %s" event.session_id (state_name session.state)
+  | Course.Anothers_ask -> refusef "ask %s belongs to another session" event.ask_id
+  | Course.Under_two_asks -> refusef "session %s posed under two asks" event.session_id
+  | Course.Posed_before -> refusef "question %s was posed twice in session %s" event.question_id event.session_id
+  | Course.Pose_it state ->
+    let by_ask = Names.add event.ask_id event.session_id folding.by_ask in
+    Ok (put { folding with by_ask } { session with state; posed = event :: session.posed })
 
 let fail folding (event : Event.Session_failed.t) =
   (* An asked session fails when the host refuses its ask by rule. *)
   let* session = session folding event.session_id "session_failed" in
-  match session.state with
-  | Writing | Asked -> Ok (put folding { session with state = Failed event.reason })
-  | Answered _ | Failed _ | Superseded _ ->
-    refusef "session_failed for session %s, which is %s" event.session_id (state_name session.state)
+  match Course.when_failed event.reason session.state with
+  | Some state -> Ok (put folding { session with state })
+  | None -> refusef "session_failed for session %s, which is %s" event.session_id (state_name session.state)
 
 let receive folding (event : Event.Answer_received.t) =
   let* session = match of_ask folding event.ask_id with
     | Some session -> Ok session
     | None -> refusef "answer_received for ask %s, which no session posed" event.ask_id in
-  let* () = match session.state with
-    | Asked -> Ok ()
-    | Writing | Answered _ | Failed _ | Superseded _ ->
-      refusef "answer_received for session %s, which is %s" session.session_id (state_name session.state) in
+  let* state = match Course.when_answered event session.state with
+    | Some state -> Ok state
+    | None -> refusef "answer_received for session %s, which is %s" session.session_id (state_name session.state) in
   (* A question asked with a rubric has no choices to choose. *)
   let rubric question_id = List.exists (fun (posed : Event.Posed.t) ->
       String.equal posed.question_id question_id
@@ -218,7 +210,7 @@ let receive folding (event : Event.Answer_received.t) =
     | Response.Wrote _ | Response.Skipped -> false in
   if List.exists chooses_on_rubric event.answers then
     refusef "answer_received chooses on a question of ask %s that has no choices" event.ask_id
-  else Ok (put folding { session with state = Answered event })
+  else Ok (put folding { session with state })
 
 let dispute folding (event : Event.Disputed.t) =
   let* session = answered_by_ask folding event.ask_id "disputed" in

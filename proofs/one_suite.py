@@ -104,7 +104,7 @@ def compile_all() -> bool:
         for first, last in sentences(text, body, closed + 4):
             if first <= at < last:
                 say("at: " + " ".join(text[first:last].split())[:300])
-                shown = f'Check "#### {name}"%string. Show. Admitted.'
+                shown = f'idtac "#### {name}". Show. Admitted.'
                 text = text[:first] + shown + text[closed + 4 :]
                 break
         else:

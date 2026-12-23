@@ -453,10 +453,11 @@ Lemma smaller_is_the_newer_part :
     (exists older, records = older ++ less) /\ length less < length records /\ less <> [].
 Proof.
   intros record records less H. destruct records as [|a [|b rest]]; try discriminate H.
-  unfold smaller in H. injection H as H.
+  assert (D : drop_half (a :: b :: rest) (a :: b :: rest) = less)
+    by exact (f_equal (fun found => match found with Some it => it | None => [] end) H).
   destruct (half_is_dropped record (length (a :: b :: rest)) (a :: b :: rest) (a :: b :: rest) (le_n _) (le_n _))
     as (older & E & B1 & B2).
-  rewrite H in E.
+  rewrite D in E.
   assert (N : length (a :: b :: rest) = length older + length less) by (rewrite E at 1; apply length_app).
   cbn [length] in N, B1, B2 |- *. split; [exists older; exact E|]. split; [lia|].
   intros Z. rewrite Z in N. cbn [length] in N. lia.

@@ -81,16 +81,24 @@ let delivery_json = function
   | Body_unavailable -> `Assoc [ "state", `String "body_unavailable" ]
 
 let grading_state ?grade_delivery session question_id =
-  match Session.standing_of session question_id, List.rev (Session.grading_of session question_id) with
-  | Laws.Waits_for _, Event.Grade_requested requested :: _ ->
+  let waiting (requested : Event.Grade_requested.t) =
     let detail = match Option.bind grade_delivery (fun assess -> assess requested) with
       | None -> []
       | Some issue -> [ "delivery", delivery_json issue ] in
-    `Assoc (("state", `String "waiting") :: ("request_id", `String requested.request_id) :: detail)
-  | Laws.Failed_for _, Event.Grade_failed { request_id; kind; detail; _ } :: _ ->
-    `Assoc [ "state", `String "failed"; "request_id", `String request_id;
-             "kind", `String (Grade_failure.to_string kind); "detail", text_or_null detail ]
-  | (Laws.Waits_for _ | Laws.Failed_for _ | Laws.Nothing_asked | Laws.Settled | Laws.Only_objected), _ -> `Null
+    `Assoc (("state", `String "waiting") :: ("request_id", `String requested.request_id) :: detail) in
+  let failed (failure : Event.Grade_failed.t) =
+    `Assoc [ "state", `String "failed"; "request_id", `String failure.request_id;
+             "kind", `String (Grade_failure.to_string failure.kind); "detail", text_or_null failure.detail ] in
+  (* The line that a standing names is the one with its request id. *)
+  let shown = match Session.standing_of session question_id with
+    | Laws.Waits_for _ -> Option.map waiting (Session.outstanding_grade session question_id)
+    | Laws.Failed_for request_id ->
+      List.find_map (function
+        | Event.Grade_failed failure when String.equal failure.request_id request_id -> Some (failed failure)
+        | Event.Grade_failed _ | Event.Grade_requested _ | Event.Judged _ | Event.Disputed _ -> None)
+        (Session.grading_of session question_id)
+    | Laws.Nothing_asked | Laws.Settled | Laws.Only_objected -> None in
+  Option.value shown ~default:`Null
 
 let judgments_json (judgments : Event.Judged.t list) =
   `List (List.map (fun (judged : Event.Judged.t) ->

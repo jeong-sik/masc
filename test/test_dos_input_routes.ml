@@ -368,9 +368,8 @@ let with_loaded_machine ~prefix ~role f =
       let post ~headers target body = dispatch ~state ~target ~headers ~body () in
       let holder_left () =
         match Masc.Play_participation.with_lock ~base_path (fun lock ->
-          Machine_pad_laws.gone
-            (Masc.Keeper_machine_controller_authority.eyes ~lock
-               ~config:(Masc.Mcp_server.workspace_config state)) "minsu") with
+          Masc.Keeper_machine_controller_authority.holder_left ~lock
+            ~config:(Masc.Mcp_server.workspace_config state) "minsu") with
         | Ok departure -> departure
         | Error error -> fail error
       in

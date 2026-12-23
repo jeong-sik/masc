@@ -13,3 +13,9 @@ val eyes :
     of a seat, and the names a pass may reach ({!Play_seat.hand_to_under_lock}).
     A fact that cannot be read is its own answer and is logged. It is never
     read as an absence. *)
+
+val holder_left :
+  lock:Play_participation.lock -> config:Workspace.config ->
+  string -> Machine_controller_contract.holder_departure option
+(** {!Machine_pad_laws.gone} on these facts: why this holder can play no more.
+    [None] keeps the holder, also when its status cannot be read. *)

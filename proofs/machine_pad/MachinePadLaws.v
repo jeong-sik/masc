@@ -129,27 +129,25 @@ Inductive refusal :=
 (** The play page has already checked the account of its caller. *)
 Inductive standing := Checked_seat | Named_only.
 
-(** The seat that the caller moves the machine from. Someone who has no play page
-    never leaves it. *)
-Definition caller_seat (e : eyes) (s : standing) (who : string) : seat :=
-  match s with
-  | Checked_seat => seat_of e who
-  | Named_only =>
-      match account_of e who with
-      | Browser_account => seat_of e who
-      | Accounts_unreadable why => Seat_unreadable why
-      | No_accounts => Connected
-      | No_such_account => Connected
-      | Other_account => Connected
-      | Expired_account => Connected
-      end
-  end.
-
-Definition caller_refusal (e : eyes) (s : standing) (who : string) : option refusal :=
-  match caller_seat e s who with
+Definition seat_refusal (e : eyes) (who : string) : option refusal :=
+  match seat_of e who with
   | Connected => None
   | Departed => Some Caller_left
   | Seat_unreadable why => Some (Not_known why)
+  end.
+
+Definition caller_refusal (e : eyes) (s : standing) (who : string) : option refusal :=
+  match s with
+  | Checked_seat => seat_refusal e who
+  | Named_only =>
+      match account_of e who with
+      | Browser_account => seat_refusal e who
+      | Accounts_unreadable why => Some (Not_known why)
+      | No_accounts => None
+      | No_such_account => None
+      | Other_account => None
+      | Expired_account => None
+      end
   end.
 
 Definition recipient_refusal (e : eyes) (a : ask) : option refusal :=
@@ -287,61 +285,6 @@ Definition after_call (before : pad) (who : string) (a : ask) (how : ending) : p
       end
   end.
 
-(** ---- What a player's screen shows ---- *)
-
-(** Whose turn it is, as the player who looks sees it. *)
-Inductive whose :=
-  | Nobodys  (** The first to move takes the pad. *)
-  | Yours
-  | Left_behind  (** The holder has gone. The first to move takes the pad up. *)
-  | Anothers.
-
-(** The screen offers a key only while [can_move] says so. [turn_now] is empty
-    while no game is loaded. *)
-Record screen := {
-  here : bool;  (** False once the player left the play page. *)
-  turn_now : option whose;
-  can_move : bool }.
-
-Inductive screen_answer :=
-  | Shown (s : screen)
-  | Not_shown (why : string).
-
-Definition turn_for (e : eyes) (now : pad) (who : string) : whose :=
-  match now with
-  | None => Nobodys
-  | Some holder =>
-      if String.eqb holder who then Yours
-      else
-        match gone e holder with
-        | Some _ => Left_behind
-        | None => Anothers
-        end
-  end.
-
-Definition open_to_you (t : whose) : bool :=
-  match t with
-  | Nobodys => true
-  | Yours => true
-  | Left_behind => true
-  | Anothers => false
-  end.
-
-(** [game] is the pad of the loaded game, if one is loaded. *)
-Definition screen_for (e : eyes) (s : standing) (who : string) (game : option pad) : screen_answer :=
-  let turn := match game with
-              | Some now => Some (turn_for e now who)
-              | None => None
-              end in
-  match caller_seat e s who with
-  | Connected =>
-      Shown {| here := true;
-               turn_now := turn;
-               can_move := match turn with Some t => open_to_you t | None => false end |}
-  | Departed => Shown {| here := false; turn_now := turn; can_move := false |}
-  | Seat_unreadable why => Not_shown why
-  end.
-
 (** ---- What holds ---- *)
 
 (** One call from its start to its end. The host saw the pad when it was
@@ -378,25 +321,6 @@ Definition play (now : pad) (t : turn) : pad :=
       | Go => match caller t with Some who => lane now who t | None => now end
       | Free_first holder =>
           match caller t with Some who => lane (free now holder) who t | None => now end
-      end
-  end.
-
-(** Whether the machine runs this call. *)
-Definition lets (now : pad) (who : string) : bool :=
-  match held_by_another now who with
-  | Some _ => false
-  | None => true
-  end.
-
-Definition runs (now : pad) (t : turn) : bool :=
-  match check (sees t) (stands t) (caller t) (asks t) (fun _ => Seen (seen t)) with
-  | Refuse _ => false
-  | Send word =>
-      match recheck (caller t) (asks t) (Some word) (fun _ => Seen now) with
-      | Stop _ => false
-      | Go => match caller t with Some who => lets now who | None => false end
-      | Free_first holder =>
-          match caller t with Some who => lets (free now holder) who | None => false end
       end
   end.
 
@@ -668,10 +592,10 @@ Proof.
   intros now t who Hwho Hs H.
   destruct (played now t) as [E|(w & Hw & _ & Hc & _)]; [exact E|].
   rewrite Hwho in Hw. injection Hw as Hw. subst w.
-  exfalso. unfold caller_refusal, caller_seat in Hc.
-  destruct H as [H|H]; rewrite H in Hc.
-  - rewrite Hs in Hc. discriminate Hc.
-  - destruct (stands t); rewrite Hs in Hc; discriminate Hc.
+  exfalso. unfold caller_refusal, seat_refusal in Hc. rewrite Hs in Hc.
+  destruct H as [H|H].
+  - rewrite H in Hc. discriminate Hc.
+  - rewrite H in Hc. destruct (stands t); discriminate Hc.
 Qed.
 
 (** A call that the host let in while the pad was somebody else's, or nobody's,
@@ -690,103 +614,4 @@ Proof.
   intros now t H.
   destruct (played now t) as [E|(w & Hw & _)]; [exact E|].
   rewrite H in Hw. discriminate Hw.
-Qed.
-
-(** A call that the machine does not run leaves the pad where it is. *)
-Lemma at_rest : forall now t, runs now t = false -> play now t = now.
-Proof.
-  intros now t H. unfold runs in H. unfold play.
-  destruct (check (sees t) (stands t) (caller t) (asks t) (fun _ => Seen (seen t)))
-    as [why|word]; [reflexivity|].
-  destruct (recheck (caller t) (asks t) (Some word) (fun _ => Seen now)) as [why| |holder] eqn:Hr;
-    [reflexivity| |].
-  - destruct (caller t) as [who|]; [|reflexivity].
-    unfold lets in H. unfold lane.
-    destruct (held_by_another now who); [reflexivity | discriminate H].
-  - (* The freed pad is nobody's, so the lane takes the call. *)
-    exfalso. destruct (caller t) as [who|] eqn:Hc; [|discriminate Hr].
-    assert (Hf : free now holder = None).
-    { unfold recheck in Hr.
-      destruct (same now (observed_holder word)); [|discriminate Hr].
-      destruct (release word); [|destruct (asks t);
-        try destruct (same _ (handoff_target word)); discriminate Hr].
-      destruct (held_by_another now who) as [h|] eqn:Hh;
-        [|destruct (asks t); try destruct (same _ (handoff_target word)); discriminate Hr].
-      assert (E : h = holder).
-      { destruct (asks t); try destruct (same _ (handoff_target word));
-          try discriminate Hr; injection Hr as Hr; exact Hr. }
-      subst h. unfold held_by_another in Hh. destruct now as [x|]; [|discriminate Hh].
-      destruct (String.eqb x who); [discriminate Hh|]. injection Hh as Hh. subst x.
-      unfold free, holds. rewrite String.eqb_refl. reflexivity. }
-    rewrite Hf in H. discriminate H.
-Qed.
-
-(** The screen offers a key exactly when the machine would run it, as long as
-    nothing changes in between. *)
-Theorem a_key_is_offered_exactly_when_it_would_work :
-  forall t who s,
-    caller t = Some who -> asks t = Play ->
-    screen_for (sees t) (stands t) who (Some (seen t)) = Shown s ->
-    can_move s = runs (seen t) t.
-Proof.
-  intros t who s Hwho Ha Hs.
-  unfold runs, check, recheck, caller_refusal. rewrite Hwho, Ha.
-  unfold screen_for in Hs.
-  destruct (caller_seat (sees t) (stands t) who) as [| |why].
-  - injection Hs as Hs. subst s. cbn [can_move recipient_refusal target].
-    cbn [observed_holder release handoff_target].
-    rewrite same_refl. unfold turn_for, open_to_you, lets, free, holds, held_by_another.
-    destruct (seen t) as [holder|]; [|reflexivity].
-    destruct (String.eqb holder who) eqn:E; [reflexivity|].
-    destruct (gone (sees t) holder) as [d|]; [|reflexivity].
-    rewrite String.eqb_refl. reflexivity.
-  - injection Hs as Hs. subst s. reflexivity.
-  - discriminate Hs.
-Qed.
-
-(** When the host cannot tell where a player sits, it shows no turn, and it would
-    refuse that player's key. *)
-Theorem what_is_not_shown_would_be_refused :
-  forall t who why,
-    caller t = Some who ->
-    screen_for (sees t) (stands t) who (Some (seen t)) = Not_shown why ->
-    runs (seen t) t = false.
-Proof.
-  intros t who why Hwho Hs.
-  unfold runs, check, caller_refusal. rewrite Hwho.
-  unfold screen_for in Hs.
-  destruct (caller_seat (sees t) (stands t) who) as [| |w];
-    [discriminate Hs | discriminate Hs | reflexivity].
-Qed.
-
-(** "Your turn" is shown to the holder and to nobody else. *)
-Theorem your_turn_is_shown_to_the_holder_only :
-  forall e st who game s,
-    screen_for e st who game = Shown s ->
-    (turn_now s = Some Yours <-> game = Some (Some who)).
-Proof.
-  intros e st who game s Hs. unfold screen_for in Hs.
-  assert (T : turn_now s = match game with
-                           | Some now => Some (turn_for e now who)
-                           | None => None
-                           end).
-  { destruct (caller_seat e st who); [| |discriminate Hs];
-      injection Hs as Hs; subst s; reflexivity. }
-  rewrite T. clear T Hs. split; intros H.
-  - destruct game as [now|]; [|discriminate H]. unfold turn_for in H.
-    destruct now as [holder|]; [|discriminate H].
-    destruct (String.eqb holder who) eqn:E.
-    + apply String.eqb_eq in E. subst holder. reflexivity.
-    + destruct (gone e holder); discriminate H.
-  - subst game. unfold turn_for. rewrite String.eqb_refl. reflexivity.
-Qed.
-
-(** Without a game there is no turn to show and no key to offer. *)
-Theorem no_game_offers_no_key :
-  forall e st who s,
-    screen_for e st who None = Shown s -> turn_now s = None /\ can_move s = false.
-Proof.
-  intros e st who s Hs. unfold screen_for in Hs.
-  destruct (caller_seat e st who); [| |discriminate Hs];
-    injection Hs as Hs; subst s; split; reflexivity.
 Qed.

@@ -84,14 +84,7 @@ const notPng = () => ({ ok: true, status: 200,
 const screenNamed = name => ({ format: 'png', width: 1, height: 1, png: { uri: 'lane-png:' + name, sha256: name } });
 
 const activity = [{ at: 1, who: 'operator', action: 'pass minsu' }];
-// The seat as the server answers it: `departed` says that the holder has gone.
-function seatOf({ departed = false, ...facts } = {}) {
-  const answer = { name: 'minsu', connected:true, machine: true, controller: 'minsu', saves_name: 'game', ...facts };
-  const turn = answer.machine === false ? null : answer.controller === null ? 'nobody'
-    : answer.controller === answer.name ? 'you' : departed ? 'departed' : 'another';
-  return { ...answer, turn, can_move: answer.connected === true && turn !== null && turn !== 'another' };
-}
-const seat = seatOf();
+const seat = { name: 'minsu', connected:true, machine: true, controller: 'minsu', controller_recoverable: false, saves_name: 'game' };
 const roster = { participants: ['minsu', 'operator'] };
 const PARTICIPANTS_PATH = '/api/v1/play/participants';
 const frame = { state: 'changed', change_count: 3, incarnation: 'machine-1',
@@ -274,7 +267,7 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamTy
 test('a spectator can speak with several Keepers without moving another controller', async () => {
   const messages = [roomMessage(1, 'ready'), roomMessage(2, 'watching', 'keeper-b')];
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ controller:'operator' })) : gameReply(request), {
+    ? response({ ...seat, controller:'operator' }) : gameReply(request), {
     roomReply: ({ body }) => {
       if (body.action === 'say') messages.push(roomMessage(3, body.text, 'minsu'));
       return response({ ...emptyRoom, messages, members:[
@@ -503,7 +496,7 @@ test('default DOS frames keep updating and can switch machines while seat reads 
 test('the first observed handoff refreshes controller authority before the idle interval', async () => {
   let finishFrame, seats = 0;
   const page = fixture(request => {
-    if (request.url === '/api/v1/play/seat') return response(++seats === 1 ? seat : seatOf({ controller:'operator' }));
+    if (request.url === '/api/v1/play/seat') return response(++seats === 1 ? seat : { ...seat, controller:'operator' });
     if (request.url.includes('dos_capture')) return new Promise(resolve => { finishFrame = () => resolve(response(frame)); });
     return gameReply(request);
   });
@@ -889,7 +882,7 @@ test('a failed seat request after an input retries while the activity feed is un
     if (method === 'POST') { afterInput = true; failSeat = true; return response({ ok: true }); }
     if (url === '/api/v1/play/seat') {
       if (failSeat) { failSeat = false; throw new Error('connection closed'); }
-      return response(afterInput ? seatOf({ controller: 'operator' }) : seat);
+      return response(afterInput ? { ...seat, controller: 'operator' } : seat);
     }
     if (url === '/api/v1/play/pad') return response(layout);
     return response(url.includes('since=') ? { ...frame, state: 'unchanged' } : frame);
@@ -909,7 +902,7 @@ test('eject clears the last picture and the game pad', async () => {
   let ejected = false;
   const page = fixture(({ url }) => {
     if (url === '/api/v1/play/seat') return response(ejected
-      ? seatOf({ machine: false, controller: null, saves_name: null }) : seat);
+      ? { ...seat, machine: false, controller: null, saves_name: null } : seat);
     if (url === '/api/v1/play/pad') return response(layout);
     return response(ejected
       ? { state: 'no_machine', activity: [{ at: 2, who: 'operator', action: 'eject' }] }
@@ -956,7 +949,7 @@ test('no_machine hides the old pad while seat is unavailable and a loaded game r
 test('a malformed frame does not prevent new activity from refreshing the controller', async () => {
   let corrupt = false;
   const page = fixture(({ url }) => {
-    if (url === '/api/v1/play/seat') return response(corrupt ? seatOf({ controller: 'operator' }) : seat);
+    if (url === '/api/v1/play/seat') return response(corrupt ? { ...seat, controller: 'operator' } : seat);
     if (url === '/api/v1/play/pad') return response(layout);
     return response(corrupt ? { ...frame, change_count: 4,
       activity: [{ at: 2, who: 'minsu', action: 'pass operator' }] } : frame);
@@ -1035,10 +1028,10 @@ test('an older seat response cannot overwrite a newer poll result', async () => 
   const poll = page.snapshotChanged();
   await page.settle();
   assert.equal(pending.length, 2);
-  currentSeat = seatOf({ controller: 'operator' });
+  currentSeat = { ...seat, controller: 'operator' };
   pending[1](response(currentSeat));
   await poll;
-  pending[0](response(seatOf({ machine: false, controller: null, saves_name: null })));
+  pending[0](response({ ...seat, machine: false, controller: null, saves_name: null }));
   await page.settle();
   assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
   assert.equal(page.get('pass').disabled, true, 'another player holds the controller');
@@ -1113,8 +1106,8 @@ test('an unreadable controller disables moves and recovers without new machine a
   let unreadable = false;
   const page = fixture(({ url, method }) => {
     if (url === '/api/v1/play/seat') return response(unreadable
-      ? seatOf({ controller: null, saves_name: null, controller_error: 'DOS save unreadable' })
-      : seatOf({ controller: 'operator' }));
+      ? { ...seat, controller: null, saves_name: null, controller_error: 'DOS save unreadable' }
+      : { ...seat, controller: 'operator' });
     if (url === '/api/v1/play/pad') return response(layout);
     if (method === 'POST') return response({ ok: true });
     return response(url.includes('since=') ? { ...frame, state: 'unchanged' } : frame);
@@ -1144,9 +1137,8 @@ test('an unreadable controller disables moves and recovers without new machine a
 
 for (const [name, fail] of [
   ['HTTP failure', () => response({}, 502)],
-  ['malformed seat', () => response(seatOf({ machine: 'true' }))],
-  ['seat that does not say whose turn it is', () => response({ ...seat, turn: undefined })],
-  ['seat that does not say whether this guest may move', () => response({ ...seat, can_move: undefined })],
+  ['malformed seat', () => response({ ...seat, machine: 'true' })],
+  ['missing controller departure authority', () => response({ ...seat, controller_recoverable: undefined })],
   ['invalid JSON', () => ({ status: 200, json: async () => { throw new SyntaxError('invalid JSON'); } })],
   ['transport failure', () => { throw new Error('connection closed'); }],
 ]) {
@@ -1213,7 +1205,7 @@ test('a revoked invitation clears the tab credential and a new link replaces it'
 
 test('another controller permits observation but no keyboard, pad or handoff mutation', async () => {
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ controller: 'operator' })) : normalReply(request));
+    ? response({ ...seat, controller: 'operator' }) : normalReply(request));
   await page.settle();
   page.padButton.handlers.click();
   page.get('pass').handlers.click();
@@ -1257,31 +1249,10 @@ test('a pending text submission is sent once while a changed draft is retained',
   assert.equal(page.requests.filter(request => request.method === 'POST').length, 1);
 });
 
-for (const [turn, controller, can_move, says] of [
-  ['nobody', null, true, /비어 있어요/],
-  ['you', 'minsu', true, /내 차례/],
-  ['departed', 'operator', true, /떠났어요/],
-  ['another', 'operator', false, /operator 님 차례/],
-  // The page takes the server's word and compares no names.
-  ['another', 'minsu', false, /minsu 님 차례/],
-  ['you', 'operator', true, /내 차례/],
-]) {
-  test(`the page offers a key when the server says so: ${turn}, held by ${controller}`, async () => {
-    const page = fixture(request => request.url === '/api/v1/play/seat'
-      ? response({ ...seat, controller, turn, can_move }) : normalReply(request));
-    await page.settle();
-    assert.match(page.get('turn').textContent, says);
-    assert.equal(page.padButton.disabled, !can_move);
-    page.padButton.handlers.click();
-    await page.settle();
-    assert.equal(page.requests.filter(request => request.method === 'POST').length, can_move ? 1 : 0);
-  });
-}
-
 test('a departed holder becomes recoverable without any machine activity', async () => {
   let departed = false;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ controller: 'operator', departed }))
+    ? response({ ...seat, controller: 'operator', controller_recoverable: departed })
     : normalReply(request));
   await page.settle();
   assert.equal(page.padButton.disabled, true);
@@ -1316,7 +1287,7 @@ test('disconnect releases its own controller before forgetting the credential', 
 test('a spectator disconnects without releasing another participant', async () => {
   const storage = new Map();
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ controller: 'operator' })) : normalReply(request), { storage });
+    ? response({ ...seat, controller: 'operator' }) : normalReply(request), { storage });
   await page.settle();
   await page.get('leave').handlers.click();
   assert.deepEqual(page.requests.filter(request => request.method === 'POST').map(request => request.body), [{ connected:false }]);
@@ -1336,7 +1307,7 @@ for (const [name, release] of [
     assert.match(page.get('status').textContent, /초대 연결을 유지/);
     assert.equal(page.get('leave').disabled, false, 'disconnect can be retried');
     const recovered = fixture(request => request.url === '/api/v1/play/seat'
-      ? response(seatOf({ controller: null })) : normalReply(request), { storage, hash: '' });
+      ? response({ ...seat, controller: null }) : normalReply(request), { storage, hash: '' });
     await recovered.settle();
     assert.ok(recovered.requests.every(request => request.authorization === 'Bearer fixture-token'));
     await recovered.get('leave').handlers.click();
@@ -1367,7 +1338,7 @@ test('disconnect drains an admitted move that acquires control and suppresses qu
   const storage = new Map();
   let holder = null, finishMove, finishRelease;
   const page = fixture(request => {
-    if (request.url === '/api/v1/play/seat') return response(seatOf({ controller: holder }));
+    if (request.url === '/api/v1/play/seat') return response({ ...seat, controller: holder });
     if (request.method === 'POST' && request.url === '/api/v1/dos/type') {
       return new Promise(resolve => { finishMove = () => { holder = 'minsu'; resolve(response({ ok: true })); }; });
     }
@@ -1515,7 +1486,7 @@ test('healthy idle has no HTTP read timer and machine events do not scan seat au
 test('new machine activity and target selection refresh seats within the idle scan interval', async () => {
   let currentActivity = activity;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ controller:'operator' }))
+    ? response({ ...seat, controller:'operator' })
     : request.url.includes('/lane-addons/live') ? response({ ...frame, activity:currentActivity }) : normalReply(request));
   await page.settle();
   const seats = () => page.requests.filter(request => request.url === '/api/v1/play/seat').length;
@@ -1534,7 +1505,7 @@ test('a lost move response cannot forget a credential before the server acquires
   const storage = new Map();
   let holder = null;
   const reply = request => {
-    if (request.url === '/api/v1/play/seat') return response(seatOf({ controller: holder }));
+    if (request.url === '/api/v1/play/seat') return response({ ...seat, controller: holder });
     if (request.method === 'POST') {
       assert.equal(JSON.parse(storage.get('masc.play.pending')).token, 'fixture-token', 'persist before dispatch');
       throw new Error('response lost while the server is still waiting for the lane');
@@ -1663,7 +1634,7 @@ for (const action of ['disconnect', 'input', 'auth failure']) {
     const storage = new Map();
     let authFails = false;
     const reply = request => authFails ? response({}, 401)
-      : request.url === '/api/v1/play/seat' ? response(seatOf({ controller: null })) : normalReply(request);
+      : request.url === '/api/v1/play/seat' ? response({ ...seat, controller: null }) : normalReply(request);
     const cached = fixture(reply, { storage });
     await cached.settle();
     const newer = fixture(request => request.method === 'POST'
@@ -1687,7 +1658,7 @@ for (const action of ['disconnect', 'input', 'auth failure']) {
 test('an old document cannot forget a replacement identity', async () => {
   const storage = new Map();
   const cached = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ controller: null })) : normalReply(request), { storage });
+    ? response({ ...seat, controller: null }) : normalReply(request), { storage });
   await cached.settle();
   storage.set('masc.play.invite', 'replacement-token');
   await cached.get('leave').handlers.click();
@@ -1722,7 +1693,7 @@ test('late auth failure after disconnect cannot clear a later invitation', async
       return new Promise(resolve => { completeSeat = resolve; });
     }
     return request.url === '/api/v1/play/seat'
-      ? response(seatOf({ controller: null })) : normalReply(request);
+      ? response({ ...seat, controller: null }) : normalReply(request);
   }, { storage });
   await page.settle();
   deferred = true;
@@ -1749,7 +1720,7 @@ test('credential removal failure keeps disconnect retryable and game input disab
   const storage = new Map();
   let connected = true;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ connected })) : normalReply(request), { storage,
+    ? response({ ...seat, connected }) : normalReply(request), { storage,
     sessionReply: ({ body }) => { connected = body.connected; return response({ ok:true, connected }); } });
   await page.settle();
   storage.delete = key => { if (key === 'masc.play.invite') throw new Error('storage revoked'); return Map.prototype.delete.call(storage, key); };
@@ -1770,7 +1741,7 @@ test('credential removal failure keeps disconnect retryable and game input disab
 test('opening a departed invitation reconnects explicitly without a game move', async () => {
   let connected = false;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ connected, controller:null })) : normalReply(request), {
+    ? response({ ...seat, connected, controller:null }) : normalReply(request), {
     sessionReply: ({ body }) => { connected = body.connected; return response({ ok:true, connected }); }
   });
   await page.settle();
@@ -1783,7 +1754,7 @@ test('reloading after departure cleanup fails does not rejoin without an invitat
   const storage = new Map();
   let connected = true;
   const reply = request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ connected, controller:null })) : normalReply(request);
+    ? response({ ...seat, connected, controller:null }) : normalReply(request);
   const sessionReply = ({ body }) => { connected = body.connected; return response({ ok:true, connected }); };
   const page = fixture(reply, { storage, sessionReply });
   await page.settle();
@@ -1804,7 +1775,7 @@ test('reloading after departure cleanup fails does not rejoin without an invitat
 test('explicit reconnect retries transient refusals while the machine stays idle', async () => {
   let connected = false, attempts = 0;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ connected, controller:null })) : normalReply(request), {
+    ? response({ ...seat, connected, controller:null }) : normalReply(request), {
     sessionReply: ({ body }) => {
       if (++attempts < 3) return response({ ok:false, error:'participation unavailable' }, 503);
       connected = body.connected;
@@ -1848,7 +1819,7 @@ test('an old initial seat response cannot reconnect after a newer document disco
   await current.settle();
   await current.get('leave').handlers.click();
   assert.equal(storage.size, 0);
-  completeSeat(response(seatOf({ connected:false, controller:null })));
+  completeSeat(response({ ...seat, connected:false, controller:null }));
   await old.settle();
   assert.equal(old.requests.some(request => request.method === 'POST'), false);
   assert.equal(storage.size, 0);
@@ -1858,7 +1829,7 @@ test('a pending old operation cannot reactivate a departed invitation on reload'
   const storage = new Map([['masc.play.invite', 'fixture-token'],
     ['masc.play.pending', JSON.stringify({ token:'fixture-token', operation:'old' })]]);
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ connected:false })) : normalReply(request), { storage, hash:'' });
+    ? response({ ...seat, connected:false }) : normalReply(request), { storage, hash:'' });
   await page.settle();
   assert.equal(page.requests.some(request => request.method === 'POST'), false);
   assert.equal(page.padButton.disabled, true);
@@ -1866,7 +1837,7 @@ test('a pending old operation cannot reactivate a departed invitation on reload'
 
 test('missing participation authority is not treated as a connected session', async () => {
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ connected:undefined })) : normalReply(request));
+    ? response({ ...seat, connected:undefined }) : normalReply(request));
   await page.settle();
   assert.equal(page.padButton.disabled, true);
   assert.match(page.get('status').textContent, /자리 정보를 읽지 못/);
@@ -1917,7 +1888,7 @@ for (const count of [undefined, -1, 4, 0.5]) {
 test('a reopened departed invitation reconnects after a transient initial seat failure', async () => {
   let reads = 0, connected = false;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? ++reads === 1 ? response({}, 503) : response(seatOf({ connected, controller:null })) : normalReply(request), {
+    ? ++reads === 1 ? response({}, 503) : response({ ...seat, connected, controller:null }) : normalReply(request), {
     sessionReply: ({ body }) => { connected = body.connected; return response({ ok:true, connected }); }
   });
   await page.settle();
@@ -1947,7 +1918,7 @@ for (const failingKey of ['masc.play.room.draft', 'masc.play.room.clients', 'mas
     const storage = new Map();
     let connected = true;
     const page = fixture(request => request.url === '/api/v1/play/seat'
-      ? response(seatOf({ connected })) : normalReply(request), { storage,
+      ? response({ ...seat, connected }) : normalReply(request), { storage,
       sessionReply: ({ body }) => { connected = body.connected; return response({ ok:true, connected }); } });
     await page.settle();
     page.get('chat-text').value = 'a retained private draft';
@@ -2135,7 +2106,7 @@ for (const failingKey of ['masc.play.room.draft', 'masc.play.room.clients', 'mas
     const storage = new Map();
     let connected = true;
     const reply = request => request.url === '/api/v1/play/seat'
-      ? response(seatOf({ connected })) : gameReply(request);
+      ? response({ ...seat, connected }) : gameReply(request);
     const sessionReply = ({ body }) => { connected = body.connected; return response({ok:true, connected}); };
     const page = fixture(reply, { storage, sessionReply });
     await page.settle();
@@ -2317,7 +2288,7 @@ test('disconnect does not wait for an initial seat read that never answers', asy
   const storage = new Map();
   let finishSeat;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? new Promise(resolve => { finishSeat = () => resolve(response(seatOf({ connected:false }))); })
+    ? new Promise(resolve => { finishSeat = () => resolve(response({ ...seat, connected:false })); })
     : normalReply(request), { storage });
   await page.settle();
   let completed = false;
@@ -2335,7 +2306,7 @@ test('disconnect drains an already admitted reconnect before departing', async (
   const storage = new Map();
   let finishReconnect;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ connected:false })) : normalReply(request), { storage,
+    ? response({ ...seat, connected:false }) : normalReply(request), { storage,
     sessionReply: ({ body }) => body.connected
       ? new Promise(resolve => { finishReconnect = () => resolve(response({ ok:true, connected:true })); })
       : response({ ok:true, connected:false }) });
@@ -2356,7 +2327,7 @@ test('disconnect drains an already admitted reconnect before departing', async (
 test('first observed activity reconnects a departed invitation after a transient initial seat failure', async () => {
   let reads = 0, connected = false;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? ++reads === 1 ? response({}, 503) : response(seatOf({ connected, controller:null })) : normalReply(request), {
+    ? ++reads === 1 ? response({}, 503) : response({ ...seat, connected, controller:null }) : normalReply(request), {
     sessionReply: ({ body }) => { connected = body.connected; return response({ ok:true, connected }); }
   });
   await page.settle();
@@ -2405,7 +2376,7 @@ for (const [name, receipt, remaining] of [
 test('new activity updates controller ownership immediately inside the recovery interval', async () => {
   let controller = 'operator', version = 1;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ controller })) : request.url.includes('/live?')
+    ? response({ ...seat, controller }) : request.url.includes('/live?')
       ? response({ ...frame, activity:[{ at:version, who:controller, action:'handoff' }] }) : normalReply(request));
   await page.settle();
   const reads = () => page.requests.filter(request => request.url === '/api/v1/play/seat').length;
@@ -2439,7 +2410,7 @@ test('a failed read reconnects its observation and resynchronizes without a new 
 test('an in-flight explicit reconnect is not duplicated by seat invalidations', async () => {
   let finish, attempts = 0;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ connected:false })) : gameReply(request), {
+    ? response({ ...seat, connected:false }) : gameReply(request), {
     sessionReply: () => { attempts++; return new Promise(resolve => { finish = () => resolve(response({ok:false}, 409)); }); }
   });
   await page.settle(); await page.seatsChanged(); await page.seatsChanged();
@@ -2454,7 +2425,7 @@ for (const explicit of [true, false]) {
     const page = fixture(request => {
       if (request.url === '/api/v1/play/seat') return ++reads === 1
         ? new Promise(resolve => { finish = resolve; })
-        : response(seatOf({ connected, machine:false, controller:null, saves_name:null }));
+        : response({ ...seat, connected, machine:false, controller:null, saves_name:null });
       if (request.url.includes('/lane-addons/live')) return response({ state:'no_machine', activity:[] });
       return gameReply(request);
     }, { storage, hash:explicit ? '#fixture-token' : '', sessionReply: ({ body }) => {
@@ -2464,7 +2435,7 @@ for (const explicit of [true, false]) {
     await page.settle();
     await page.machineChanged(300);
     await page.machineChanged(300);
-    finish(response(seatOf({ connected:false, machine:false, controller:null, saves_name:null })));
+    finish(response({ ...seat, connected:false, machine:false, controller:null, saves_name:null }));
     await page.settle();
     const reconnects = page.requests.filter(request => request.url === '/api/v1/play/session');
     assert.equal(reconnects.length, explicit ? 1 : 0);
@@ -2484,7 +2455,7 @@ test('a delayed pre-unload seat cannot restore old game controls', async () => {
   let finish, seatReads = 0;
   const page = fixture(request => request.url === '/api/v1/play/seat'
     ? (++seatReads === 1 ? new Promise(resolve => { finish = resolve; })
-      : response(seatOf({ machine:false, saves_name:null })))
+      : response({ ...seat, machine:false, saves_name:null }))
     : request.url.includes('/lane-addons/live') ? response({ state:'no_machine', activity:[] }) : gameReply(request));
   await page.settle();
   finish(response(seat));
@@ -2502,9 +2473,9 @@ test('activity during a slow seat read preserves it and coalesces one follow-up'
     if (request.url === '/api/v1/play/seat') {
       if (++reads === 2) {
         slowSignal = signal;
-        return new Promise(resolve => { finish = () => resolve(response(seatOf({ controller:'operator' }))); });
+        return new Promise(resolve => { finish = () => resolve(response({ ...seat, controller:'operator' })); });
       }
-      return response(seatOf({ controller:version === 1 ? 'operator' : 'minsu' }));
+      return response({ ...seat, controller:version === 1 ? 'operator' : 'minsu' });
     }
     if (request.url.includes('/live?')) return response({ ...frame, activity:[{at:version, who:'operator', action:'move'}] });
     return gameReply(request);
@@ -2550,7 +2521,7 @@ for (const watched of ['dos', 'msx']) for (const initiallyConnected of [true, fa
     const storage = new Map([['masc.play.invite', 'fixture-token']]);
     let connected = initiallyConnected;
     const page = fixture(request => request.url === '/api/v1/play/seat'
-      ? response(seatOf({ connected, controller:null }))
+      ? response({ ...seat, connected, controller:null })
       : request.url.includes('/live?') ? response({ ...frame, activity:[] }) : gameReply(request), {storage, hash:''});
     await page.settle();
     if (watched === 'msx') {
@@ -2620,7 +2591,7 @@ test('seat authority keeps its own cadence while the live frame request never an
   assert.equal(page.padButton.disabled, false);
   const before = seatReads();
   // Another tab disconnected this invitation; no frame response will say so.
-  current = seatOf({ connected: false });
+  current = { ...seat, connected: false };
   await page.seatsChanged();
   assert.equal(seatReads(), before + 1, 'authority is read without a live response');
   assert.equal(page.padButton.disabled, true, 'controls follow the new authority');
@@ -2714,7 +2685,7 @@ test('a stalled periodic seat read cannot stop live frames or admit stale contro
     if (url === '/api/v1/play/seat') {
       seatReads += 1;
       return seatReads === 3 ? heldSeat
-        : response(seatReads > 3 ? seatOf({ controller: 'operator' }) : seat);
+        : response(seatReads > 3 ? { ...seat, controller: 'operator' } : seat);
     }
     if (url === '/api/v1/play/pad') return response(layout);
     if (method === 'POST') return response({ ok: true });
@@ -2756,9 +2727,9 @@ for (const replacement of ['no_machine then new program', 'new incarnation with 
     const page = fixture(request => {
       const { url } = request;
       if (url === PARTICIPANTS_PATH) return response(roster);
-      if (url === '/api/v1/play/seat') return response(seatOf({
+      if (url === '/api/v1/play/seat') return response({ ...seat,
         machine: phase !== 'empty', saves_name: phase === 'empty' ? null
-          : phase === 'B' ? newProgram : seat.saves_name }));
+          : phase === 'B' ? newProgram : seat.saves_name });
       if (url === '/api/v1/play/pad') {
         if (++padReads === 1) { oldRequest = request; return oldPad; }
         return response(newLayout);
@@ -2800,9 +2771,9 @@ for (const replacement of ['eject then replacement', 'direct incarnation replace
       if (url === '/api/v1/play/seat') {
         seatReads += 1;
         if (seatReads === 3) return oldSeat;
-        return response(seatOf({ machine: phase !== 'empty',
+        return response({ ...seat, machine: phase !== 'empty',
           saves_name: phase === 'empty' ? null : phase === 'B' ? 'program-B' : seat.saves_name,
-          controller: phase === 'B' ? 'operator' : seat.controller }));
+          controller: phase === 'B' ? 'operator' : seat.controller });
       }
       if (url === '/api/v1/play/pad') return response({ ...layout,
         saves_name: phase === 'B' ? 'program-B' : seat.saves_name });
@@ -2896,7 +2867,7 @@ test('new activity while seat authority is pending rejects the old snapshot and 
   page.padButton.handlers.click();
   await page.settle();
   assert.equal(page.requests.some(r => r.method === 'POST'), false);
-  releaseFresh(response(seatOf({ controller: 'operator' })));
+  releaseFresh(response({ ...seat, controller: 'operator' }));
   await page.settle();
   assert.equal(page.get('turn').textContent, 'operator 님 차례예요');
 });
@@ -2908,7 +2879,7 @@ test('the first no-machine observation retires a held bootstrap seat snapshot', 
   const page = fixture(({ url }) => {
     if (url === PARTICIPANTS_PATH) return response(roster);
     if (url === '/api/v1/play/seat') return ++reads === 1 ? boot
-      : response(seatOf({ machine: false, controller: null, saves_name: null }));
+      : response({ ...seat, machine: false, controller: null, saves_name: null });
     if (url === '/api/v1/play/pad') return response(layout);
     return response({ state: 'no_machine', activity: [] });
   });
@@ -3028,7 +2999,7 @@ test('dirty authority fences a pending seat body before its stale auth refusal c
     if (url === PARTICIPANTS_PATH) return response(roster);
     if (url === '/api/v1/play/seat') return ++seatReads === 3
       ? { status: 401, json: () => body }
-      : response(seatOf({ controller: seatReads >= 4 ? 'operator' : seat.controller }));
+      : response({ ...seat, controller: seatReads >= 4 ? 'operator' : seat.controller });
     if (url === '/api/v1/play/pad') return response(layout);
     return response({ ...frame, activity: currentActivity });
   }, { storage });
@@ -3160,7 +3131,7 @@ test('first no-machine observation retires pending bootstrap authority', async (
   const page = fixture(request => {
     if (request.url === '/api/v1/play/seat') {
       if (++reads === 1) { bootRequest = request; return new Promise(resolve => { releaseBoot = resolve; }); }
-      return response(seatOf({ machine:false, saves_name:null }));
+      return response({ ...seat, machine:false, saves_name:null });
     }
     if (request.url === '/api/v1/play/pad') return response(layout);
     return response({ state:'no_machine', activity:[] });
@@ -3211,7 +3182,7 @@ test('a seat that reports a new program retires the stalled pad read before live
   const pads = [];
   const newLayout = { saves_name: 'program-B', buttons: [{ ...layout.buttons[0], label: 'new-layout' }] };
   const page = fixture(request => {
-    if (request.url === '/api/v1/play/seat') return response(seatOf({ saves_name: program }));
+    if (request.url === '/api/v1/play/seat') return response({ ...seat, saves_name: program });
     if (request.url === PARTICIPANTS_PATH) return response(roster);
     if (request.url === '/api/v1/play/pad') {
       pads.push(request);
@@ -3396,7 +3367,7 @@ test('external reconnect recovers room authority while the live-frame request is
   const page = fixture(request => {
     if (request.url === '/api/v1/play/seat') {
       seats += 1;
-      return response(seatOf({ connected }));
+      return response({ ...seat, connected });
     }
     if (request.url.includes('_capture')) return new Promise(() => {});
     return gameReply(request);
@@ -3488,7 +3459,7 @@ for (const ending of ['disconnect', 'seat rejection']) {
       if (request.url === '/api/v1/play/seat') {
         if (stalledFrame !== null && ending === 'seat rejection') return response({}, 401);
         if (stalledFrame !== null && stalledSeat === null) { stalledSeat = signal; return stall(signal); }
-        return response(seatOf({ controller: null }));
+        return response({ ...seat, controller: null });
       }
       return normalReply(request);
     });
@@ -3550,7 +3521,7 @@ test('healthy slow layout completes across machine events without starvation', a
 test('quiet observation retries a settled transient reconnect refusal through a fresh snapshot', async () => {
   let connected = false, writes = 0;
   const page = fixture(request => request.url === '/api/v1/play/seat'
-    ? response(seatOf({ connected })) : gameReply(request), { sessionReply: () => {
+    ? response({ ...seat, connected }) : gameReply(request), { sessionReply: () => {
       if (++writes === 1) return response({ code:'participation_unavailable', error:'storage unavailable' }, 503);
       connected = true;
       return response({ ok:true, connected:true });
@@ -3612,9 +3583,9 @@ test('a Keeper holder change during a seat read retains exactly one authority fo
       reads++;
       if (hold) {
         hold = false;
-        return new Promise(resolve => { finish = () => resolve(response(seatOf({ controller:'operator' }))); });
+        return new Promise(resolve => { finish = () => resolve(response({ ...seat, controller:'operator' })); });
       }
-      return response(seatOf({ controller:'operator', departed:recoverable }));
+      return response({ ...seat, controller:'operator', controller_recoverable:recoverable });
     }
     return gameReply(request);
   });

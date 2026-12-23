@@ -15,7 +15,3 @@ Print Assumptions a_misspelt_pass_frees_no_pad.
 Print Assumptions a_player_who_left_moves_nothing.
 Print Assumptions a_late_word_moves_nothing.
 Print Assumptions nobody_plays_without_a_name.
-Print Assumptions a_key_is_offered_exactly_when_it_would_work.
-Print Assumptions what_is_not_shown_would_be_refused.
-Print Assumptions your_turn_is_shown_to_the_holder_only.
-Print Assumptions no_game_offers_no_key.

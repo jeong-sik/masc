@@ -232,9 +232,11 @@ let test_the_memory_is_read_from_the_committed_snapshot () =
    the facts after it out. *)
 let test_the_memory_block_is_bounded () =
   load_shipped_prompts ();
-  let total = 60 in
+  let bound = Keeper_memory_digest.max_rendered_bytes () in
+  let claim_bytes = 300 in
+  let total = 2 * bound / claim_bytes in
   let longer_than_the_block =
-    { (memory_fact (String.make Keeper_memory_digest.default_max_rendered_bytes 'y')) with
+    { (memory_fact (String.make bound 'y')) with
       last_seen = 200.0
     }
   in
@@ -243,7 +245,7 @@ let test_the_memory_block_is_bounded () =
     longer_than_the_block
     :: seen_last
     :: List.init (total - 2) (fun index ->
-      memory_fact (Printf.sprintf "fact %03d %s" index (String.make 300 'x')))
+      memory_fact (Printf.sprintf "fact %03d %s" index (String.make claim_bytes 'x')))
   in
   let memory = Memory.render ~facts in
   let shown =
@@ -253,7 +255,7 @@ let test_the_memory_block_is_bounded () =
   check (option string) "the one seen last comes first" (Some "- fact seen last")
     (List.nth_opt (fact_lines memory) 0);
   check bool "the block stays inside the bound" true
-    (String.length memory.text <= Keeper_memory_digest.default_max_rendered_bytes);
+    (String.length memory.text <= bound);
   (* The wording config/prompts ships, so a line a missing section leaves
      is not taken for it. *)
   let shipped key values =

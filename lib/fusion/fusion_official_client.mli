@@ -142,6 +142,10 @@ type media_output =
   ; data_bytes : string
   }
 
+type model_refusal = Runtime_codex_app_server.model_refusal =
+  | Selection_unavailable
+  | Turn_rerouted
+
 type response =
   { text : string
   ; model : string
@@ -208,6 +212,7 @@ val panel_failure : runtime_id:string -> failure -> Fusion_types.panel_failure
 val run_with_images
   :  ?on_usage:(Fusion_types.usage -> unit)
   -> ?host_tools:host_tool_grant
+  -> ?model_guard:(model_refusal -> unit)
   -> caller:caller
   -> images:image_input list
   -> base_dir:string
@@ -218,7 +223,16 @@ val run_with_images
   -> prompt:string
   -> unit
   -> (response, failure) result
-(** Stateless official-client turn using the same admission, quota accounting,
+(** [model_guard] requires the configured Codex thread model or ACP selection
+    before submitting the prompt. Its callback observes a missing choice,
+    a conflicting Codex thread model or a change of ACP model during the
+    turn. A Codex reroute after dispatch reports [Turn_rerouted]. The
+    caller must end the request without sending it to another slot.
+    Such replies cannot be used. Guarded Claude image reviews run
+    without a resumable client transcript.
+    Omission keeps the usual client selection policy for either caller.
+
+    Stateless official-client turn using the same admission, quota accounting,
     deadlines and output-schema channels as [run_panelist]. Candidate and quota
     observations belong to the supplied runtime object, including across
     catalog reloads. Codex and Claude publish the typed protocol result

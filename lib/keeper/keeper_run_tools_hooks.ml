@@ -872,6 +872,10 @@ let assemble_hooks
                     ~existing_extra_system_context:
                       current_params.extra_system_context
                     ~blocks:(List.rev !recorded_blocks)
+                  |> Keeper_context_assembly.with_memory_block
+                       (Option.bind !ordinary_recall_evidence
+                          (fun (rendered : Keeper_memory_os_recall.rendered_recall) ->
+                             rendered.memory_block))
                 in
                 (* The writers of the System's world articles and of every
                    block this request sends go on the

@@ -101,7 +101,7 @@ let test_digest_membership_and_text_share_the_same_render () =
     let module Digest = Masc.Keeper_memory_digest in
     let origin : Memory.origin = { kind = Authored; trace_id = "digest-membership" } in
     let first = Memory.observed ~claim:"remember this" ~category:Fact ~now:0. ~origin in
-    let large = Memory.observed ~claim:(String.make Digest.default_max_rendered_bytes 'x')
+    let large = Memory.observed ~claim:(String.make (Digest.max_rendered_bytes ()) 'x')
         ~category:Preference ~now:0. ~origin in
     let keepers_dir = Masc.Workspace.keepers_runtime_dir config in
     let project () = Digest.load_or_compile ~keepers_dir ~keeper_id:keeper ~revision:1 ~facts:[first; large] in

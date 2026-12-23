@@ -65,24 +65,16 @@ let behind (next : keeper_position) after =
     later = List.find_opt (fun other -> not (is_here other)) after;
   }
 
-let may_go_unanswered settings (keeper : keeper) =
-  let step_of (at : keeper_position) =
-    Models_edit.step_at settings (In_order at.order) at.step
-  in
-  let is_ready (at : keeper_position) =
-    let answers (call : call) =
-      String.equal call.runtime_id at.runtime_id
-      &&
-      match Models_standing.tone ~enabled:call.enabled call.standing with
-      | Ready -> true
-      | Resting | Needs_person | Off -> false
-    in
-    Option.fold ~none:false
-      ~some:(fun (step : step) -> List.exists answers step.calls)
-      (step_of at)
-  in
-  match keeper.next with
-  | None -> false
-  | Some next ->
-      Models_standing.is_unsure (step_of next) ~runtime_id:next.runtime_id
-      && not (List.exists is_ready keeper.next_after)
+let is_ready settings ({ order; step; runtime_id; _ } : keeper_position) =
+  not
+    (Models_standing.is_unsure
+       (Models_edit.step_at settings (In_order order) step)
+       ~runtime_id)
+
+type outlook = Answers | Outside | Retried | Stuck
+
+let outlook settings (keeper : keeper) =
+  let calls = Option.to_list keeper.next @ keeper.next_after in
+  if List.exists (is_ready settings) calls then Answers
+  else if keeper.outside_orders then Outside
+  else match calls with [] -> Stuck | _ :: _ -> Retried

@@ -36,6 +36,16 @@ type behind = {
 val behind : keeper_position -> keeper_position list -> behind
 (** Of the next call and those the server lists after it. *)
 
-val may_go_unanswered : Wire_models.t -> keeper -> bool
-(** Of the next turn of a Keeper: every call it has left goes to an account that
-    did not answer last time. *)
+val is_ready : Wire_models.t -> keeper_position -> bool
+(** Whether the last call on that account answered, or it was not called yet. *)
+
+type outlook =
+  | Answers  (** One of its calls goes to an account that is ready. *)
+  | Outside
+      (** None does, and it also calls a model that no order has. The server does
+          not say whether that one is ready. *)
+  | Retried  (** Every call it makes goes to an account that did not answer last time. *)
+  | Stuck  (** It calls nobody. *)
+
+val outlook : Wire_models.t -> keeper -> outlook
+(** What comes of the next turn of a Keeper on an order. *)

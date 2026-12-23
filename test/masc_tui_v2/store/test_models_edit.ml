@@ -128,6 +128,17 @@ let test_no_value_goes_to_another_service () =
     (quick { at.was with model = "claude-haiku-5-5" })
     (changed_to "claude-haiku-5-5")
 
+(* "main" calls sol with a medium effort next to opus. *)
+let test_steps_that_come_to_be_the_same_are_counted () =
+  let gone effort =
+    Models_replacing.made_one Fixture.settings
+      ~owners:[ In_order "main"; In_order "reviewers" ]
+      ~service:"claude-code" ~model:"claude-opus-5-6"
+      { service = "codex"; model = "gpt-6.2-sol"; effort; thinking = Keep; drops_request = false }
+  in
+  Alcotest.(check int) "one with the same effort" 1 (gone (Put Effort_medium));
+  Alcotest.(check int) "none with its own" 0 (gone Keep)
+
 let test_a_model_replaced_everywhere_drops_values_when_asked () =
   let settings = Fixture.settings in
   let sonnet : Models_choice.purpose =
@@ -641,12 +652,20 @@ let test_an_order_that_answers_for_another () =
        (fun (p : position) -> p.account)
        (Models_rows.answers_in passed_on spare));
   let planner = List.find (fun (k : keeper) -> String.equal k.name "planner") in
-  Alcotest.(check (list bool)) "its last call failed and nobody is left after it"
-    [ false; true ]
-    (List.map
-       (fun (settings : Wire_models.t) ->
-         Models_walk.may_go_unanswered settings (planner settings.keepers))
-       [ settings; passed_on ])
+  let comes_to outlook settings (keeper : keeper) =
+    Models_walk.outlook settings keeper = outlook
+  in
+  let last = planner passed_on.keepers in
+  Alcotest.(check bool) "somebody is ready" true
+    (comes_to Answers settings (planner settings.keepers));
+  Alcotest.(check bool) "its last call failed and nobody is left after it" true
+    (comes_to Retried passed_on last);
+  Alcotest.(check bool) "after that one it leaves the orders" true
+    (comes_to Outside passed_on { last with outside_orders = true });
+  Alcotest.(check bool) "it starts outside them" true
+    (comes_to Outside passed_on { last with next = None; outside_orders = true });
+  Alcotest.(check bool) "it calls nobody" true
+    (comes_to Stuck passed_on { last with next = None })
 
 let () =
   Alcotest.run "models edit"
@@ -662,6 +681,8 @@ let () =
             test_only_models_that_can_do_it_are_offered;
           Alcotest.test_case "to another service" `Quick
             test_no_value_goes_to_another_service;
+          Alcotest.test_case "steps made one" `Quick
+            test_steps_that_come_to_be_the_same_are_counted;
           Alcotest.test_case "values sent along" `Quick
             test_a_model_replaced_everywhere_drops_values_when_asked;
           Alcotest.test_case "moved by somebody else" `Quick

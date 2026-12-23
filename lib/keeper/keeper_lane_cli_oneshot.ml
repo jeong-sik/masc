@@ -305,13 +305,25 @@ type runner =
   -> prompt:string
   -> (string, Fusion_official_client.failure) result
 
-let default_runner ~base_dir : runner =
+let run_official ~base_dir ~images ~guard : runner =
   fun ~runtime ~system_prompt ~output_schema ~prompt ->
   let output_schema = output_schema_for_runtime runtime output_schema in
-  Fusion_official_client.run_with_images ~caller:Fusion_official_client.Operator ~images:[]
-    ~base_dir ~runtime ~system_prompt ?output_schema ~prompt ()
-  |> Result.map (fun (response : Fusion_official_client.response) -> response.text)
+  let model_guard = Option.map (fun (_, refuse) cause -> refuse runtime.id cause) guard in
+  let open Result.Syntax in
+  let* response =
+    Fusion_official_client.run_with_images ?model_guard ~caller:Fusion_official_client.Operator ~images
+      ~base_dir ~runtime ~system_prompt ?output_schema ~prompt ()
+  in
+  match guard with
+  | Some (model, refuse) when not (String.equal response.model model) ->
+    refuse runtime.id Fusion_official_client.Selection_unavailable;
+    Error (Fusion_official_client.Setup_failure "the official client reported a different model")
+  | None | Some _ -> Ok response.text
 ;;
+
+let default_runner ~base_dir ~images = run_official ~base_dir ~images ~guard:None
+let guarded_runner ~base_dir ~images ~model ~on_refusal =
+  run_official ~base_dir ~images ~guard:(Some (model, on_refusal))
 
 let prompt_with_schema ~requirement ~prompt =
   prompt ^ "\n\n" ^ Exact_output.schema_instruction_text requirement
@@ -349,7 +361,7 @@ let run_once ?runner ?observe ~base_dir ~runtime_id ~selected ~system_prompt ~re
        let runner =
          match runner with
          | Some runner -> runner
-         | None -> default_runner ~base_dir
+         | None -> default_runner ~base_dir ~images:[]
        in
        (* The instruction stays even though the transport now carries the schema
           too: the Claude CLI enforces by validating its own

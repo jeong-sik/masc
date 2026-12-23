@@ -11,8 +11,18 @@ type digest =
   ; rendered : string
   }
 
+type inline =
+  { inline_head : string
+  ; inline_rows : (string * string) list
+  ; inline_foot : string
+  }
+
+let inline_text { inline_head; inline_rows; inline_foot } =
+  inline_head ^ String.concat "" (List.map snd inline_rows) ^ inline_foot
+;;
+
 let suffix = ".memory-digest.json"
-let default_max_rendered_bytes = 8_192
+let max_rendered_bytes = Env_config.KeeperMemoryOs.digest_max_bytes
 
 let path_for_keepers_dir ~keepers_dir ~keeper_id =
   Filename.concat keepers_dir (keeper_id ^ suffix)
@@ -202,9 +212,11 @@ let render_bounded_lines ~fragments ~header ~max_bytes facts =
          ~header_bytes:(String.length header)
          ~row_bytes:(fun (_, text) -> String.length text)
   in
-  let lines = List.map snd shown in
-  let lines = if omitted = 0 then lines else lines @ [ overflow_line omitted ] in
-  header ^ "\n" ^ String.concat "\n" lines, List.map fst shown
+  ( { inline_head = header
+    ; inline_rows = List.map (fun ((id, _), text) -> id, "\n" ^ text) shown
+    ; inline_foot = (if omitted = 0 then "" else "\n" ^ overflow_line omitted)
+    }
+  , List.map fst shown )
 ;;
 
 (* An epoch without facts has no rows to leave out, so the sentence under the
@@ -257,9 +269,14 @@ let compile_canonical ~fragments ~max_bytes ~keeper_id ~revision ~digest_sha256 
       fragments.header
       (header_values ~revision ~fact_count ~derived_count ~short_hash)
   in
-  let rendered, emitted =
+  let inline, emitted =
     match sorted with
-    | [] -> render_empty_state ~fragments ~header ~max_bytes ~keeper_id, []
+    | [] ->
+      ( { inline_head = render_empty_state ~fragments ~header ~max_bytes ~keeper_id
+        ; inline_rows = []
+        ; inline_foot = ""
+        }
+      , [] )
     | facts -> render_bounded_lines ~fragments ~header ~max_bytes facts
   in
   ( { keeper_id
@@ -268,8 +285,9 @@ let compile_canonical ~fragments ~max_bytes ~keeper_id ~revision ~digest_sha256 
     ; fact_count
     ; derived_count
     ; inline_memory_ids = List.map fst emitted
-    ; rendered
+    ; rendered = inline_text inline
     }
+  , inline
   , emitted )
 ;;
 
@@ -281,11 +299,14 @@ let compile_bounded_with_emitted_facts ~max_bytes ~keeper_id ~revision ~facts =
 ;;
 
 let compile_bounded ~max_bytes ~keeper_id ~revision ~facts =
-  fst (compile_bounded_with_emitted_facts ~max_bytes ~keeper_id ~revision ~facts)
+  let digest, _, _ =
+    compile_bounded_with_emitted_facts ~max_bytes ~keeper_id ~revision ~facts
+  in
+  digest
 ;;
 
 let compile ~keeper_id ~revision ~facts =
-  compile_bounded ~max_bytes:default_max_rendered_bytes ~keeper_id ~revision ~facts
+  compile_bounded ~max_bytes:(max_rendered_bytes ()) ~keeper_id ~revision ~facts
 ;;
 
 let to_json (d : digest) =
@@ -362,10 +383,10 @@ let save_cached_sync path (d : digest) =
 let load_or_compile_with_emitted_facts_if_current ~should_cache
       ~keepers_dir ~keeper_id ~revision ~facts =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let max_bytes = max_rendered_bytes () in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let digest, emitted =
-      compile_bounded_with_emitted_facts
-        ~max_bytes:default_max_rendered_bytes ~keeper_id ~revision ~facts
+    let digest, inline, emitted =
+      compile_bounded_with_emitted_facts ~max_bytes ~keeper_id ~revision ~facts
     in
     (* The epoch hash identifies the source snapshot and the wording of the
        digest's own lines. Inclusion depends on
@@ -378,16 +399,19 @@ let load_or_compile_with_emitted_facts_if_current ~should_cache
       | Some (cached, true) when cached = digest -> ()
       | Some _ | None ->
         if should_cache () then save_cached_sync path digest);
-    digest, emitted)
+    digest, inline, emitted)
 ;;
 
 let load_or_compile_with_emitted_facts ~keepers_dir ~keeper_id ~revision ~facts =
-  load_or_compile_with_emitted_facts_if_current
-    ~should_cache:(fun () -> true)
-    ~keepers_dir
-    ~keeper_id
-    ~revision
-    ~facts
+  let digest, _, emitted =
+    load_or_compile_with_emitted_facts_if_current
+      ~should_cache:(fun () -> true)
+      ~keepers_dir
+      ~keeper_id
+      ~revision
+      ~facts
+  in
+  digest, emitted
 ;;
 
 let load_or_compile ~keepers_dir ~keeper_id ~revision ~facts =

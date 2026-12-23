@@ -1,0 +1,86 @@
+/** Accounts that are here already: one signs in again, or gets another key. A new login would only add an account beside it. */
+
+import { resolveCopy } from '../../../lib/copy'
+import { html } from '../../../lib/html'
+import type { ModelAccount, ModelService, ModelSettings } from '../model-types'
+import { useModels } from '../models-view'
+import { askedOf } from '../standing-words'
+import { accountName, say } from '../words'
+import type { ConnectFlow } from './connect-flow'
+import { OutcomeLines, Press, TerminalLogin } from './connect-parts'
+import { accountRow } from './connect-session'
+import type { ConnectableService } from './connections-read'
+import { KeyForm } from './key-forms'
+import { LoginForm } from './login-form'
+import { RowResult } from './row-result'
+import { IDLE } from './row-state'
+import { wayBackIn } from './way-back-in'
+
+/** What a person has to do for the account. */
+export function waitingWords(settings: ModelSettings, account: string, asked: 'login' | 'key'): string {
+  const { ko, en } = accountName(settings, account)
+  return asked === 'login'
+    ? say(`${ko} 계정은 로그인이 풀렸습니다.`, `The ${en} is no longer signed in.`)
+    : say(`${ko} 계정에는 맞는 키가 없습니다.`, `The ${en} has no key that works.`)
+}
+
+/** Lets one account in again, and says whether it answers then. */
+export function AccountAgain({ flow, service, account, connectable }: {
+  readonly flow: ConnectFlow
+  readonly service: ModelService
+  readonly account: ModelAccount
+  /** Its service as it can be connected. `undefined` for a server of one's own. */
+  readonly connectable: ConnectableService | undefined
+}) {
+  const { stored } = useModels()
+  const { name } = account
+  const row = accountRow(name)
+  const state = flow.rows.value.get(row) ?? IDLE
+  const { phase, outcome } = state
+  if (state.account) {
+    return html`<${RowResult} flow=${flow} row=${row} state=${state} account=${state.account} label=${resolveCopy(accountName(stored, name))} connectable=${connectable} />`
+  }
+  const back = wayBackIn(service, account)
+  switch (back.kind) {
+    case 'login':
+      return html`<${LoginForm}
+        login=${phase.kind === 'signing_in' ? phase.login : null} outcome=${outcome} press=${say('다시 로그인', 'Sign in again')}
+        onStart=${() => { void flow.signInAgain(row, name) }} onSay=${(line: string) => { void flow.say(row, line) }} onStop=${() => flow.stopSignIn(row)}
+      />`
+    case 'terminal':
+      return html`
+        <${TerminalLogin} command=${back.command} />
+        <div className="mdl-form-acts"><${Press} look="primary" onPress=${() => { void flow.ask(row, name) }}>${say('로그인했습니다', 'I have signed in')}<//></div>
+        <${OutcomeLines} outcome=${outcome} />
+      `
+    case 'key':
+      return html`<${KeyForm}
+        outcome=${outcome} isWaiting=${phase.kind === 'busy'} page=${connectable?.page ?? null}
+        press=${say('키 바꾸기', 'Replace the key')} waits=${say('바꾸는 중', 'Replacing')} onKey=${(key: string) => { void flow.replaceKey(row, name, key) }}
+      />`
+  }
+}
+
+/** The accounts of these services that wait for a person, and those that were let in again just now. */
+export function WaitingAccounts({ flow, services, connectable }: {
+  readonly flow: ConnectFlow
+  readonly services: readonly ModelService[]
+  readonly connectable: ConnectableService | undefined
+}) {
+  const { stored } = useModels()
+  const rows = flow.rows.value
+  const waiting = services.flatMap((service) => service.accounts.flatMap((account) => {
+    const asked = askedOf(service.kind, account)
+    return asked !== null || rows.has(accountRow(account.name)) ? [{ service, account, asked }] : []
+  }))
+  if (waiting.length === 0) return null
+  return html`
+    <ul className="mdl-waiting">${waiting.map(({ service, account, asked }) => html`
+      <li key=${account.name}>
+        ${asked !== null && !rows.get(accountRow(account.name))?.account && html`<p>${waitingWords(stored, account.name, asked)}</p>`}
+        <${AccountAgain} flow=${flow} service=${service} account=${account} connectable=${connectable} />
+      </li>
+    `)}</ul>
+    <h4>${say('계정 하나 더 연결', 'Connect another account')}</h4>
+  `
+}

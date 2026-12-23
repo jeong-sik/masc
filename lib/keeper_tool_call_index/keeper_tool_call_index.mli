@@ -137,26 +137,28 @@ type span =
 
 val fold_spans :
   store:Dated_jsonl.t ->
-  spans:span list ->
+  start:(ledger_from:float option -> span list * 'a) ->
   wants:(keeper_name:string -> tool:string -> bool) ->
-  init:'a ->
   f:('a -> keeper_name:string -> Yojson.Safe.t -> 'a) ->
   ('a, string) result
-(** Fold the rows of several Keepers in one read of the ledger: for each of
-    [spans] in turn, its Keeper's rows with [ts] in [[from, until)], oldest
-    first, chosen as {!rows_between} chooses them and with the same refusals of
-    a window. Every read first checks each file the ledger holds, so one read
-    for all of them costs one such check. There is no row limit: the windows
-    are the caller's bound. Each body is dropped before the next row is read,
-    so a caller that keeps a few facts of each row holds only those.
+(** Fold the rows of several Keepers in one read of the ledger. [start] gives
+    the windows and what the fold starts from. It is told {!window.ledger_from}
+    of the same read, so windows that depend on it need no read of their own.
+    For each window in turn, its Keeper's rows with [ts] in [[from, until)],
+    oldest first, chosen as {!rows_between} chooses them and with the same
+    refusals of a window. Every read first checks each file the ledger holds,
+    so one read for all of them costs one such check. There is no row limit:
+    the windows are the caller's bound. Each body is dropped before the next
+    row is read, so a caller that keeps a few facts of each row holds only
+    those.
 
     A row whose tool [wants] refuses does not reach [f], and is parsed no
     further than the tool's name when that stands near the start of the row. A
     row that names no tool reaches [f].
 
-    [wants] and [f] run in the blocking worker and may be run again, [f] from
-    [init], when the ledger moves under the read: keep the accumulator
-    immutable and use no Eio or other effects. A step that can refuse a row
+    [start], [wants] and [f] run in the blocking worker while the other readers
+    wait, and are run again from [start] when the ledger moves under the read:
+    keep the accumulator immutable and use no Eio or other effects. A step that can refuse a row
     carries the refusal in its accumulator; it says nothing about the
     index. *)
 

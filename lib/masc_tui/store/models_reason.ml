@@ -30,7 +30,7 @@ let stuck ~clock (keeper : keeper) ~passed =
 
 (* Who is called when the next call fails: the same model on another account,
    then another model. *)
-let fallback settings ~own (next : keeper_position) after =
+let fallback settings ~own (keeper : keeper) (next : keeper_position) =
   let named ({ order; step; _ } : keeper_position) =
     let told (it : step) =
       let model = Models_words.model it.spec and number = step + 1 in
@@ -51,8 +51,20 @@ let fallback settings ~own (next : keeper_position) after =
     in
     Option.map told (Models_edit.step_at settings (In_order order) step)
   in
-  let { same_model; later } : Models_walk.behind = Models_walk.behind next after in
+  let { same_model; later } : Models_walk.behind =
+    Models_walk.behind next keeper.next_after
+  in
+  let goes_to_a_ready_one =
+    Option.fold ~none:false ~some:(Models_walk.is_ready settings) later
+  in
   match same_model, Option.bind later named with
+  (* The server does not say when the turn leaves the orders, only that no call
+     that is ready comes after that. *)
+  | _, _ when keeper.outside_orders && not goes_to_a_ready_one ->
+      [
+        calm ~ko:"안 되면 순서 밖의 모델도 부릅니다."
+          ~en:"If that fails, a model outside the orders is called too.";
+      ]
   | false, None -> []
   | true, None ->
       [
@@ -76,8 +88,8 @@ let fallback settings ~own (next : keeper_position) after =
           ~en:(Printf.sprintf "If that fails, next is %s." later.en);
       ]
 
-let answer settings ~own ({ order; step; account; runtime_id } as next : keeper_position)
-    after =
+let answer settings ~own keeper
+    ({ order; step; account; runtime_id } as next : keeper_position) =
   let here = Models_edit.step_at settings (In_order order) step in
   let model =
     match here with
@@ -108,15 +120,26 @@ let answer settings ~own ({ order; step; account; runtime_id } as next : keeper_
           (Printf.sprintf "The next turn is answered by %s, on the %s account “%s”." model.en
              service account)
   in
-  called :: fallback settings ~own next after
+  called :: fallback settings ~own keeper next
 
 let may_not_answer settings keeper =
-  if Models_walk.may_go_unanswered settings keeper then
-    [
-      urgent ~ko:"지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다."
-        ~en:"Only accounts that did not answer last time are left, so there may be no answer.";
-    ]
-  else []
+  match Models_walk.outlook settings keeper with
+  | Answers | Stuck -> []
+  | Retried ->
+      [
+        urgent ~ko:"지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다."
+          ~en:
+            "Only accounts that did not answer last time are left, so there may be no answer.";
+      ]
+  | Outside ->
+      [
+        urgent
+          ~ko:
+            "순서에는 지난번에 답하지 못한 계정만 남았습니다. 순서 밖의 모델도 부르는데, 답할지는 이 화면이 모릅니다."
+          ~en:
+            "Only accounts that did not answer last time are left in the orders. A model \
+             outside them is called too, and this screen does not know whether it answers.";
+      ]
 
 let passed_over ~clock settings ~own (keeper : keeper) =
   let named (skip : skip) =
@@ -220,8 +243,11 @@ let halted : Models_rows.halt -> Models_sentence.t = function
         ~en:"It does not answer: the server refuses these settings."
 
 let from_outside =
-  urgent ~ko:"이 순서에서는 지금 아무도 답하지 못해서 순서 밖의 모델이 답합니다."
-    ~en:"Nobody in this order can answer now, so a model outside the orders does."
+  urgent
+    ~ko:"다음 턴은 순서 밖의 모델을 먼저 부릅니다. 그 모델이 답할지는 이 화면이 모릅니다."
+    ~en:
+      "The next turn calls a model outside the orders first. This screen does not know \
+       whether that one answers."
 
 let keeper ~clock settings (keeper : keeper) =
   let now =
@@ -239,7 +265,7 @@ let keeper ~clock settings (keeper : keeper) =
                 [
                   from_spare ~own keeper;
                   may_not_answer settings keeper;
-                  answer settings ~own next keeper.next_after;
+                  answer settings ~own keeper next;
                 ]
         in
         next @ passed

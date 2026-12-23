@@ -45,15 +45,21 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
           else [ close ]
       | Read_file, _ -> or_not "r" ~ko:"다시 읽기" ~en:"Read again"
       | (Change _ | Take_back), (Refused _ | Obstacle _) -> [ close ]
-      | (Change _ | Take_back), (Overtaken | File_changed) -> or_not "s" ~ko:"저장" ~en:"Save"
-      | (Change _ | Take_back), (Not_saved _ | Unknown { since = As_before | Moved_on; _ })
-        ->
+      | Change _, (Overtaken | File_changed) -> or_not "s" ~ko:"저장" ~en:"Save"
+      | Take_back, (Overtaken | File_changed) -> or_not "s" ~ko:"되돌리기" ~en:"Take it back"
+      | Change _, (Not_saved _ | Unknown { since = As_before | Moved_on; _ }) ->
           or_not "s" ~ko:"다시 저장" ~en:"Save again"
+      | Take_back, (Not_saved _ | Unknown { since = As_before | Moved_on; _ }) ->
+          or_not "s" ~ko:"다시 되돌리기" ~en:"Take it back again"
       (* The window it was sent from is where it is sent again. *)
       | Connect _, _ -> [ close ])
-  | Quiet when Option.is_some (Wire_models.unread settings) ->
-      [ on "r" ~ko:"다시 읽기" ~en:"Read again" (Models_store.ask Read_file) ]
-  | Quiet | Sending _ | Rereading _ | Settling _ -> []
+  | Quiet -> (
+      let read ~ko ~en = [ on "r" ~ko ~en (Models_store.ask Read_file) ] in
+      match settings.file with
+      | Unread { is_running = true; _ } -> read ~ko:"다시 읽기" ~en:"Read again"
+      | Unread { is_running = false; _ } -> read ~ko:"지금 읽기" ~en:"Read it now"
+      | Running | Rejected _ -> [])
+  | Sending _ | Rereading _ | Settling _ -> []
 
 let connect =
   on "a" ~ko:"계정 연결" ~en:"Connect an account" Models_connect_keys.look

@@ -1,10 +1,11 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { html } from '../../lib/html'
-import { makeCall, makeKeeper, makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
+import { makeCall, makeKeeper, makeOrder, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
+import { Chain } from './chain'
 import { KeeperReason } from './keeper-reason'
 import type { ModelKeeper } from './model-types'
-import { ModelsContext, type ModelsView } from './models-view'
+import { ModelsContext } from './models-view'
 
 afterEach(cleanup)
 
@@ -28,8 +29,7 @@ function passedOver(next: ModelKeeper['next']): readonly string[] {
     ],
     keepers: [keeper],
   })
-  const view: ModelsView = { stored: settings, now: 0, isBehind: false, onNavigate: () => {} }
-  const { container } = render(html`<${ModelsContext.Provider} value=${view}><${KeeperReason} name="planner" /><//>`)
+  const { container } = render(html`<${ModelsContext.Provider} value=${makeView(settings)}><${KeeperReason} name="planner" /><//>`)
   return [...container.querySelectorAll('.mdl-why-skip b')].map((name) => name.textContent ?? '')
 }
 
@@ -37,12 +37,21 @@ it('names every step before the next call, with the ones the server lists nowher
   expect(passedOver({ order: 'main', step: 3, account: 'a' })).toEqual(['resting', 'unfit', 'turned off'])
 })
 
+it('says what puts a step right that the server goes past for its settings, on its card too', () => {
+  const settings = makeSettings({
+    orders: [makeOrder('main', [makeStep('codex', 'unfit', { refusal }), makeStep('codex', 'called', { calls: [on] })])],
+    keepers: [makeKeeper('planner', 'main', { next: { order: 'main', step: 1, account: 'a' } })],
+  })
+  const shown = (part: unknown) => render(html`<${ModelsContext.Provider} value=${makeView(settings)}>${part}<//>`).container.textContent
+  expect(shown(html`<${KeeperReason} name="planner" />`)).toContain(refusal)
+  expect(shown(html`<${Chain} chain=${{ kind: 'order', name: 'main' }} answersNow=${null} isAwaited=${true} />`)).toContain(`1번: ${refusal}`)
+})
+
 it('does not say that nobody answers a Keeper that calls something outside the orders', () => {
   const settings = makeSettings({
     orders: [makeOrder('main', [makeStep('codex', 'resting', { calls: [on] })])], keepers: [makeKeeper('planner', 'main', { outsideOrders: true })],
   })
-  const view: ModelsView = { stored: settings, now: 0, isBehind: false, onNavigate: () => {} }
-  const { container } = render(html`<${ModelsContext.Provider} value=${view}><${KeeperReason} name="planner" /><//>`)
+  const { container } = render(html`<${ModelsContext.Provider} value=${makeView(settings)}><${KeeperReason} name="planner" /><//>`)
   expect(container.textContent).toContain('순서 밖의 모델을 먼저 부릅니다')
   expect(container.querySelector('[data-tone="bad"]')).toBeNull()
 })

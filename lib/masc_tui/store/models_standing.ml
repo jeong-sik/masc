@@ -112,7 +112,9 @@ let judged ~clock credential ({ state; cause; until } : Standing.t) =
 let unknown = Say.make ~ko:"상태를 모릅니다" ~en:"State unknown"
 
 (* The server judges no account that nothing calls, and calls no step it
-   refuses. An account that some other step does call is only unknown for now. *)
+   refuses. An account that some other step does call is only unknown for now, and
+   so is each of them while the server runs no settings: something that is no
+   order may call it. *)
 let account ~clock settings (account : account) =
   let is_called (_, _, (step : step)) =
     Option.is_none step.refusal
@@ -122,7 +124,10 @@ let account ~clock settings (account : account) =
   else
     match account.standing with
     | Some standing -> judged ~clock (credential_of settings account.name) standing
-    | None when List.exists is_called (Models_edit.every_step settings) -> unknown
+    | None
+      when Option.is_some (Models_rows.halt settings)
+           || List.exists is_called (Models_edit.every_step settings) ->
+        unknown
     | None -> Say.make ~ko:"부르는 곳이 없습니다" ~en:"Nothing calls it"
 
 let refused ~clock (account : account) =

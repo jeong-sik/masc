@@ -34,15 +34,15 @@ let keepers view (finder : Models_panel.keepers_of Models_panel.finder) =
     in
     let model =
       match keeper.next with
+      | None when Option.is_none keeper.order && not keeper.outside_orders ->
+          T.text Bad (say view ~ko:"아직 모델이 없습니다" ~en:"No model yet")
       | None when Option.is_some (Models_rows.halt view.settings) ->
           T.text Bad (say view ~ko:"답하지 않습니다" ~en:"Does not answer")
       | None when keeper.outside_orders && Option.is_some keeper.order ->
           T.text Resting
-            (say view ~ko:"순서 밖의 모델이 답합니다" ~en:"A model outside the orders answers")
+            (say view ~ko:"순서 밖의 모델을 부릅니다" ~en:"Calls a model outside the orders")
       | None when keeper.outside_orders ->
           T.text Resting (say view ~ko:"누가 답하는지 모릅니다" ~en:"Who answers is not known")
-      | None when Option.is_none keeper.order ->
-          T.text Bad (say view ~ko:"아직 모델이 없습니다" ~en:"No model yet")
       | None -> T.text Bad (say view ~ko:"답할 수 없습니다" ~en:"Cannot answer")
       | Some { order; step; _ } ->
           let step =

@@ -3,7 +3,7 @@ rfc: "keeper-memory-lifecycle-keeps-only-paths-that-do-work"
 title: "Keeper Memory Lifecycle Keeps Only Paths That Do Work"
 status: Draft
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-23
 author: vincent
 related: ["a-memory-found-after-it-left-is-recorded-as-found", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "shared-ledger-keeps-support-through-molt-and-revise"]
 ---
@@ -36,7 +36,7 @@ stateDiagram-v2
 
 | 상태 | 저장 위치 | Keeper 가 보는 길 |
 |---|---|---|
-| Current | `<keeper>.memory-current.json` | 턴마다 붙는 digest(8 KiB), `keeper_memory_search` 의 `source=current` |
+| Current | `<keeper>.memory-current.json` | 턴마다 붙는 digest(`[memory_os] digest_max_bytes`), `keeper_memory_search` 의 `source=current` |
 | Absorbed | commit log, `compact_log` 뒤에는 `<keeper>.memory-archive.jsonl` | `source=absorbed`·`all` |
 | Dropped, Molted | 같은 곳 | `source=dropped`·`all` (`lib/keeper/keeper_memory_left.mli:37`) |
 
@@ -135,15 +135,38 @@ type, `transition`, `invalid_transition`, 문자열 변환과 그 시험을 지�
 
 ### 5.2 턴마다 붙는 digest 목록
 
-digest 는 8 KiB 안에 파생 기억 → 범주 → `memory_id` 순서로 기억을 채운다(`lib/keeper/keeper_memory_digest.mli:33`).
-관련성은 보지 않는다.
-큰 Keeper 는 500개 넘는 기억 중 9~14개가 들어간다.
+이 RFC 를 쓸 때 digest 는 8 KiB 안에 파생 기억 → 범주 → `memory_id` 순서로 기억을 채웠다.
+관련성은 보지 않았다.
+큰 Keeper 는 500개 넘는 기억 중 9~14개가 들어갔다.
 쓸모는 아직 재지 못했다.
 
 - **A. 그대로 둔다.**
 - **B. 개수와 검색 안내 줄만 남긴다.** 턴마다 약 8 KiB 를 덜 싣는다.
 
 **결정(2026-12-07): A.** 정답 세트(§6)로 쓸모를 잴 수 있을 때까지 바꾸지 않는다.
+
+**결정(2026-12-23): 32 KiB 로 키운다.** 쓸모를 쟀다.
+
+12-14 부터 12-22 까지 네 Keeper 가 스스로 기억을 찾은 것 가운데, 답이 저장소에 있던 110건이다.
+찾기 직전에 이 크기의 digest 가 있었다면 답이 이미 들어 있었을 수를 셌다. 가장 최근에 본 사실부터 채운다.
+
+| digest 크기 | 답이 들어 있던 수 |
+|---|---|
+| 8 KiB | 17 |
+| 16 KiB | 26 |
+| 24 KiB | 34 |
+| 32 KiB | 44 |
+| 48 KiB | 54 |
+| 64 KiB | 68 |
+| 128 KiB | 89 |
+
+- 줄마다 붙는 범주와 id 까지 센 크기다. 찾을 때는 있었고 그 뒤에 지워진 사실도 자리를 차지한 것으로 셌다.
+- digest 에 없어서 찾은 것이라 8 KiB 의 수는 낮게 나온다. 크기끼리 견주는 데만 쓴다.
+- 답이 어느 사실인지는 모델이 골랐고 사람이 확인하지 않았다. 110건 가운데 53건이 한 Keeper 의 것이다.
+- 이어 쓰는 세션은 바뀐 줄만 받으므로(RFC a-request-part-sits-where-its-change-rate-fits §3.6), 턴마다 싣는 기억은 8 KiB 에서 약 4.1k token, 32 KiB 에서 13.0k, 64 KiB 에서 22.9k 다. 12-23 의 턴 2,125개를 되감아 2.8 바이트를 1 token 으로 셌다. 요청 하나의 중앙값은 약 179k token 이다.
+- 8 KiB 에서 32 KiB 로 가면 27건을 8.9k token 에 더 담고, 거기서 64 KiB 로 가면 24건을 9.9k 에 더 담는다. 뚜렷하게 꺾이는 자리는 없다. 요청이 길어지는 것이 답에 해로운지 재지 않았으므로 먼저 32 KiB 로 키운다.
+- 크기는 `[memory_os] digest_max_bytes` 다. 순서는 #61873 부터 최근에 본 것이 먼저다.
+- Keeper 의 답이 나아졌는지는 재지 않았다.
 
 ## 6. 이 RFC 밖: 꺼내기 품질
 

@@ -2,7 +2,7 @@
 
     Compiles a Keeper's current Memory OS snapshot into a deterministic,
     cache-stable Tier-1 digest block keyed by [(keeper_id, revision, sha256)].
-    The same snapshot, projection format and line fragments produce
+    The same snapshot, byte bound, projection format and line fragments produce
     byte-identical text. Each rendered ordinary fact carries its exact
     [memory_id] for lookup or revision.
 
@@ -31,12 +31,23 @@ type digest =
   ; rendered : string
   }
 
+type inline =
+  { inline_head : string
+  ; inline_rows : (string * string) list
+    (** One entry for each of [inline_memory_ids], in the same order: the id and
+        the row's exact text, its leading newline included. *)
+  ; inline_foot : string
+  }
+(** How [rendered] divides: [inline_head], the rows and [inline_foot], byte for
+    byte. *)
+
 val suffix : string
-val default_max_rendered_bytes : int
-(** Deterministic structural byte ceiling for inline Tier-1 digest rendering
-    (8 KiB). Facts beyond this budget are summarized with a deterministic
-    overflow pointer to [keeper_memory_search] so Tier-1 prompt injection stays
-    bounded and stable within an epoch. *)
+
+val max_rendered_bytes : unit -> int
+(** The most bytes a digest takes, [memory_os.digest_max_bytes]. Facts past it
+    are counted in one line that points to [keeper_memory_search]. The value is
+    an input of [digest_sha256], so a digest made under another value is
+    another digest. *)
 
 val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 
@@ -59,7 +70,7 @@ val rows_that_fit
     rows left out. A row that does not fit is passed over for the next one. *)
 
 (** Deterministic compilation of a Memory OS snapshot into a frozen-epoch
-    digest bounded by {!default_max_rendered_bytes}, in the order of
+    digest bounded by {!max_rendered_bytes}, in the order of
     {!in_digest_order}. A fact too long for the room that is left is passed
     over for the next one, so what a bound leaves out is what was seen longest
     ago and the claims that do not fit.
@@ -104,7 +115,8 @@ val load_or_compile_with_emitted_facts
   -> facts:Keeper_memory_os_types.fact list
   -> digest * (string * Keeper_memory_os_types.fact) list
 
-(** Like {!load_or_compile_with_emitted_facts}, but skips reading or updating
+(** Like {!load_or_compile_with_emitted_facts}, with the division of the digest's
+    text, but skips reading or updating
     the disk cache file when [should_cache ()] returns [false] (used to avoid
     writing a stale cache after a writer table replacement). *)
 val load_or_compile_with_emitted_facts_if_current
@@ -113,7 +125,7 @@ val load_or_compile_with_emitted_facts_if_current
   -> keeper_id:string
   -> revision:int
   -> facts:Keeper_memory_os_types.fact list
-  -> digest * (string * Keeper_memory_os_types.fact) list
+  -> digest * inline * (string * Keeper_memory_os_types.fact) list
 
 (** Read-only metadata inspection of [<keepers_dir>/<keeper_id>.memory-digest.json]
     off-domain via {!Domain_pool_ref.submit_io_or_inline}. Never writes or

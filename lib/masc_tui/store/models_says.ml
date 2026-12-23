@@ -143,7 +143,7 @@ let setting settings = function
             ~en:(Printf.sprintf "“%s” is now the default order, for %s." order who.en))
   | Set_spare { order = Some order } ->
       Say.make
-        ~ko:(Printf.sprintf "어느 순서든 답할 모델이 없으면 「%s」 순서로 답합니다." order)
+        ~ko:(Printf.sprintf "한 순서의 모델이 모두 안 되면 「%s」 순서로 넘어갑니다." order)
         ~en:(Printf.sprintf "When every step of an order fails, “%s” answers." order)
   | Set_spare { order = None } ->
       Say.make ~ko:"예비 순서를 없앴습니다." ~en:"There is no spare order any more."

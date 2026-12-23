@@ -508,6 +508,69 @@ max_output_tokens = 8192
 - `runtime.toml` 은 설치 선언보다 먼저 읽힌다. 그래서 선언에 없는 이름의 표도 로드된다. 선언된 출력에 표가 없으면 그 lane 은 `Exact_lane_unconfigured` 로 답한다.
 - 계정을 제거하면 이 표의 slot 도 함께 빠지고, 켜진 lane 을 비우는 제거는 거절된다. 칸이 `accounts` 에 적은 계정은 그 칸을 먼저 고쳐야 제거된다. prompt preset 은 이 표의 `steps`, `enabled`, `max_output_tokens` 를 저장하고 되돌린다.
 
+### 플러그인의 역할별 모델 배정
+
+한 역할에서 여러 모델의 전원 합의를 지원하려면 모델마다 독립적인 Exact 출력을 선언한다.
+설치에서는 각 역할의 첫 출력부터 순서대로 허용한다. 예를 들어 `check`, `check_peer`,
+`check_third` 중 앞의 두 개만 허용하면 단독 또는 두 모델의 합의를 고를 수 있다.
+세 번째만 추가해도 두 번째를 건너뛰지 않는다. 한 출력의 여러 슬롯은 대체 순서이며 한 표로 센다.
+
+플러그인의 비공개 `lane_operator` 입력 스키마에서 `properties.tool.enum`에
+`review_panel_v1`을 포함한다. 대시보드는 관리자용 `/api/v1/lane-addons/operator`에서
+설치의 `instance_id`와 `expected_incarnation`을 지정하고 `describe`로 지원 여부를 확인한다.
+`invoke`의 `arguments`에 다음 요청 중 하나를 보낸다.
+
+```json
+{"tool":"review_panel_v1","arguments":{"operation":"read"}}
+```
+
+```json
+{
+  "tool": "review_panel_v1",
+  "arguments": {
+    "operation": "save",
+    "expected_revision": "r1",
+    "plan": {
+      "check": [
+        {"output": "check", "model": "model-a", "slots": ["one.a", "two.a"]},
+        {"output": "check_peer", "model": "model-b", "slots": ["three.b"]}
+      ]
+    }
+  }
+}
+```
+
+조회와 저장이 성공하면 워커는 `status`가 `confirmed`인 응답의 `result`에 아래 형식을 돌려준다.
+이 예시는 저장 전 단독 배정이다. 저장 후에는 새 `revision`과 저장한 전체 `plan`을 읽어서 답한다.
+
+```json
+{
+  "protocol": "masc.lane.review-panel.v1",
+  "agreement": "all",
+  "revision": "r1",
+  "roles": [{
+    "id": "check", "title": "설계 검수", "task": "설계와 근거를 검토합니다.",
+    "images": false, "seats": ["check", "check_peer", "check_third"]
+  }],
+  "outputs": {"draft_ready": "초안 검토"},
+  "plan": {}
+}
+```
+
+- `roles[].id`는 첫 출력과 같고 모든 역할 사이에서 출력 이름을 공유하지 않는다.
+  `images`는 이 역할에 그림 입력이 필요한지 표시한다. `outputs`는 Patchbay에 보내는 신호의 표시 이름이다.
+- `plan`에는 팀과 단독 고정 역할을 넣는다. `single_model_guard: true`를 지원하는 워커에서
+  단독 모델을 고정할 때는 한 명만 넣고 그 항목에 `pinned: true`를 지정한다.
+  현재 경로를 따르는 단독 배정으로 되돌릴 때는 그 역할을 뺀 전체 명단을 저장한다.
+  각 표의 `model`은 실제 API 모델 ID이고 `slots`는 그 모델의 서로 겹치지 않는 대체 경로다.
+  계정과 추론 강도를 바꿔 같은 모델의 표를 늘릴 수 없다.
+- 워커는 저장 전에 `expected_revision`과 현재 버전을 비교하고 잘못된 명단이나 중복을 거절한다.
+  기존 의뢰의 명단은 보존한다. 모든 검수자에게 같은 자료를 보내고 개별 답을 확인한 후
+  전원 동의했을 때만 다음 단계로 넘기는 일은 워커가 맡는다.
+- 대시보드는 현재 설치와 실행 중인 설정을 재확인하고 변경된 모델 경로를 먼저 저장한다.
+  서버의 활성 경로를 대조한 뒤에 워커에 명단을 저장한다. 경로 저장과 명단 저장은 별개다.
+  권한이 줄어든 팀은 자동 축소하지 않는다. [모델 배정과 복구 방법](web-lane-addons.md#누가-검수하고-누가-다음-작업을-맡는지-정하기)을 참고한다.
+
 ### host 에게 요청하기
 
 유효한 exact output이나 운영자 질문, 웹 검색, 공유 폴더를 사용하는 패키지 worker는 비공개 도구 둘을 한 번씩 광고해야 한다.
@@ -547,6 +610,23 @@ host가 호출하지 않는다.
                           {"role": "assistant", "text": "이전 모델 응답"}]}
 ```
 
+- 특정 모델과 경로를 고정하려면 요청 최상위에
+  `"route_guard": {"model": "model-a", "slots": ["one.a", "two.a"]}`를 추가한다.
+  호스트는 실행 직전 확보한 슬롯 목록과 순서, 각 슬롯이 사용할 API 모델 ID를 대조한다.
+  슬롯은 비어 있거나 중복될 수 없다. 가드는 기존 경로만 제한한다. 생략하면 현재 경로를 따른다.
+  HTTP 연결에서 이 검사는 전송할 모델 ID와 연결에 적용된다. 제공자가 내부에서 어느
+  모델로 실행했는지까지 확인할 수는 없다.
+  ACP 연결에서는 세션을 열 때부터 첫 질문을 보낼 때까지 모델 변경 알림도 확인한다.
+  모델 ID에 강도가 포함돼 있으면 해당 강도를 더 낮게 골라 검수하지 않는다.
+  팀 요청에 `"unconfigured": "refuse"`를 함께 쓰면 경로 불일치 시 다른 모델을 호출하지 않고
+  거절 결과를 돌려준다. 일시적인 할당량 대기나 레지스트리 조회 장애에는 대기할 수 있다.
+  고정한 경로의 모든 CLI 슬롯에서 지정한 모델을 선택할 수 없거나 응답이 다른 모델을
+  보고하면 `input_refused`의 사유로 `guarded_model_unavailable`을 돌려준다. 다른 슬롯이
+  사용 중이거나 일시 오류를 겪고 있으면 해당 슬롯에 다시 시도할 수 있다.
+  Codex가 입력을 받은 뒤 같은 스레드의 해당 턴에서 `model/rerouted`를 알리면
+  `input_refused`와 `guarded_turn_rerouted`를 기록하고 검수를 멈춘다. 다른 연결로
+  재전송하지 않는다. 같은 요청 번호로 다시 읽어도 판정을 내리지 않는다.
+  이 시점에는 그림과 본문이 전달되어 비용이 발생했을 수 있다.
 - 각 메시지는 `role`(`user` 또는 `assistant`)과 문자열 `text`를 갖는다. System
   지시는 선택적인 `system` 필드로 보낸다. 도구 발화·모르는 역할과 중복 키는 거절한다.
 - `user` 메시지에만 비어 있지 않은 `images` 배열을 더할 수 있다. 각 항목에는
@@ -555,10 +635,12 @@ host가 호출하지 않는다.
   외부 URL은 받지 않는다. 이미지는 원래 요청에 보관되고 해당 출력에 설정한
   모델 제공자에게 전송될 수 있다. 목록 응답 전체에 `max_reply_bytes`가 적용된다.
 - 호스트는 발화 역할과 순서, 한 발화 안의 이미지 배열 순서를 보존한다. 글과
-  그림의 전송 형식은 제공자마다 다르다. 그림 검수에는 이미지 입력을 지원하는
-  HTTP 슬롯을 지정한다. 그림을
-  받을 수 없는 HTTP 슬롯은 실행 기록의 `excluded`에 남는다. CLI one-shot은
-  사용자의 글만 순서대로 합칠 수 있어 그림이나 assistant 이력이 있으면 건너뛴다.
+  그림의 전송 형식은 제공자마다 다르다. 한 번의 `user` 발화에 질문과 그림을
+  함께 담으면 이미지 입력을 지원하는 HTTP와 공식 CLI 연결을 사용할 수 있다.
+  검수 패널의 해당 역할은 `images: true`와 `single_user_message: true`를 함께 선언한다.
+  그림이 여러 발화에 걸치거나 assistant 이력이 있으면 호스트가 CLI를 건너뛴다.
+  이때 그림을 받을 수 있는 HTTP 연결이 필요하다. 글 전용 HTTP 연결은 실행 기록의
+  `excluded`에 남고 CLI가 그림을 뺀 질문으로 대신 답하는 일은 없다.
   보낼 수 있는 슬롯이 없으면 설정 거절로 남고 설정 변경 후 같은 요청을 다시 낼 수 있다.
 - 독자 시험에서는 정답이나 제작 기록을 빼고 같은 화면의 조작 전후 그림과 질문을
   한 요청에 담는다. 다른 화면 폭이나 수정본은 새 요청으로 보낸다. 역할, 그림 내용,

@@ -431,9 +431,17 @@ val resume_prompt :
     never holds two versions of one row. A line that does not render sends every
     section whole.
 
+    The [Memory_os_recall] block is compared fact by fact when
+    [composed_context] kept its division
+    ({!Keeper_context_assembly.with_memory_block}). A session that holds none of
+    its facts gets it whole. Otherwise it goes out with the rows the session
+    does not hold as they now read, and one line in it names by id the listed
+    facts the session does hold.
+
     [held_context] is [held] updated with every carried context this turn
     composed, whether sent or already held. Composed World State sections
-    replace every section the session held before, and they and the whole
+    replace every section the session held before, as a memory block replaces
+    every fact, and they and the whole
     [Dynamic_context] block or the whole carrier replace each other, so the
     set names only the latest copy of each. A claim that does not resume an
     acknowledged settlement reads [[]]

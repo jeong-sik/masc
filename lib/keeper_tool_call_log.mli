@@ -550,13 +550,13 @@ val read_between :
     with no rows and no [ledger_from]. *)
 
 val fold_spans :
-  spans:Keeper_tool_call_index.span list ->
+  start:(ledger_from:float option -> Keeper_tool_call_index.span list * 'a) ->
   wants:(keeper_name:string -> tool:string -> bool) ->
-  init:'a ->
   f:('a -> keeper_name:string -> Yojson.Safe.t -> 'a) ->
   ('a, index_error) result
-(** Fold the rows of [spans] by {!Keeper_tool_call_index.fold_spans}, whose
-    rules for [wants] and [f] hold here. An unconfigured store folds nothing. *)
+(** Fold rows by {!Keeper_tool_call_index.fold_spans}, whose rules for [start],
+    [wants] and [f] hold here. An unconfigured store has no [ledger_from] and
+    folds nothing. *)
 
 val file_change_tally :
   ?keeper_name:string ->

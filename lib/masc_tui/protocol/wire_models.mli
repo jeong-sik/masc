@@ -188,8 +188,8 @@ type keeper = {
           chosen for it yet and nobody answers it. *)
   follows_default : bool;
   outside_orders : bool;
-      (** It is given something that is not an order. The server then says nothing
-          of who answers it. *)
+      (** Its next turn also calls something that is not an order, first or after
+          {!next}. The server says neither who that is nor whether it answers. *)
   next : keeper_position option;
   next_after : keeper_position list;
       (** Who is called when [next] does not answer, then when that one does not,

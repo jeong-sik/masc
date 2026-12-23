@@ -38,10 +38,8 @@ let everybody (settings : Wire_models.t) =
   (* Before the first order nobody has a model, and the list says that there is
      none. *)
   let without_model = if settings.orders = [] then 0 else apart No_model in
-  let stuck =
-    counted (fun (k : keeper) -> Option.is_none k.next && not k.outside_orders)
-  in
-  let unsure = counted (Models_walk.may_go_unanswered settings) in
+  let comes_to which = counted (fun k -> Models_walk.outlook settings k = which) in
+  let stuck = comes_to Stuck and unsure = comes_to Retried and beyond = comes_to Outside in
   let passed_on =
     List.length
       (List.filter
@@ -93,7 +91,7 @@ let everybody (settings : Wire_models.t) =
       ]
   in
   let all =
-    if count = 0 || stuck > 0 || unsure > 0 || not runs then []
+    if count = 0 || stuck > 0 || unsure > 0 || beyond > 0 || not runs then []
     else
       [
         calm
@@ -141,6 +139,22 @@ let everybody (settings : Wire_models.t) =
                "Only accounts that did not answer last time are left for %d of %d %s%s, so \
                 there may be no answer."
                unsure count keepers tail);
+      ]
+  in
+  let not_told =
+    if beyond = 0 || not runs then []
+    else
+      [
+        urgent
+          ~ko:
+            (Printf.sprintf
+               "%sKeeper %d명 가운데 %d명은 순서 밖의 모델까지 불러야 하는데, 그 모델이 답할지는 이 화면이 모릅니다."
+               lead count beyond)
+          ~en:
+            (Printf.sprintf
+               "For %d of %d %s%s it is up to a model outside the orders, and this screen \
+                does not know whether that one answers."
+               beyond count keepers tail);
       ]
   in
   let later =
@@ -191,7 +205,8 @@ let everybody (settings : Wire_models.t) =
   in
   List.concat
     [
-      halted settings; unknown; all; cannot; no_model; may_not; later; login; key; to_change;
+      halted settings; unknown; all; cannot; no_model; may_not; not_told; later; login; key;
+      to_change;
     ]
 
 let stuck ~clock settings (order : order) =

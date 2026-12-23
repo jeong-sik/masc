@@ -52,7 +52,7 @@ let step (settings : Wire_models.t) ~elsewhere owner step =
       match count, step with
       | 0, _ when Option.equal String.equal settings.spare_order (Some name) ->
           Some
-            (Say.make ~ko:"다른 순서에 답할 모델이 없을 때 부릅니다."
+            (Say.make ~ko:"한 순서의 모델이 모두 안 되면 그 순서의 Keeper가 여기로 넘어옵니다."
                ~en:"Called when every step of another order fails.")
       | 0, _ ->
           Some
@@ -144,7 +144,7 @@ let followers settings owners =
   in
   jobs_change (List.concat_map of_owner owners)
 
-let replaced settings ~service ~model line =
+let replaced settings choice ~service ~model line =
   let { steps; owners; walkers } = places settings ~service ~model in
   let names = Say.concat ~sep:", " (List.map Models_words.owner owners) in
   let where =
@@ -157,6 +157,24 @@ let replaced settings ~service ~model line =
         Say.make
           ~ko:(Printf.sprintf "%d곳을 한 번에 바꿉니다: %s." count names.ko)
           ~en:(Printf.sprintf "Changes %d places at once: %s." count names.en)
+  in
+  let merged =
+    let with_ = Models_decision.replacement_of settings choice line in
+    match Models_replacing.made_one settings ~owners ~service ~model with_ with
+    | 0 -> []
+    | 1 ->
+        [
+          Say.make ~ko:"똑같아지는 칸 하나가 합쳐집니다."
+            ~en:"One step comes to be the same as another, so the two are made one.";
+        ]
+    | count ->
+        [
+          Say.make
+            ~ko:(Printf.sprintf "똑같아지는 칸 %d개가 합쳐집니다." count)
+            ~en:
+              (Printf.sprintf
+                 "%d steps come to be the same as others, so they are made one." count);
+        ]
   in
   let is_order = function In_order _ -> true | In_job _ | In_seat _ -> false in
   let who = keepers walkers in
@@ -178,8 +196,18 @@ let replaced settings ~service ~model line =
       ]
   in
   let seats =
-    fusion
-      (List.filter (fun (o : order) -> List.mem (In_order o.name) owners) settings.orders)
+    let seats_of (o : order) =
+      if List.mem (In_order o.name) owners then o.fusion_seats else []
+    in
+    match List.concat_map seats_of settings.orders with
+    | [] -> []
+    | _ :: _ as seats ->
+        let seats = String.concat ", " seats in
+        [
+          Say.make
+            ~ko:(Printf.sprintf "이 순서를 쓰는 Fusion의 %s 자리도 같이 바뀝니다." seats)
+            ~en:(Printf.sprintf "It changes for Fusion too: %s." seats);
+        ]
   in
   let line_service = Models_items.service_of line in
   let accounts =
@@ -190,7 +218,7 @@ let replaced settings ~service ~model line =
         ~ko:(line_service.label ^ " 계정 순서를 따릅니다.")
         ~en:(Printf.sprintf "The %s accounts answer in their order." line_service.label)
   in
-  (where :: reach) @ seats @ followers settings owners @ [ accounts ]
+  (where :: merged) @ reach @ seats @ followers settings owners @ [ accounts ]
 
 let left_behind settings choice line =
   let values =
@@ -200,8 +228,8 @@ let left_behind settings choice line =
         let values = Models_words.values values in
         [
           Say.make
-            ~ko:(Printf.sprintf "함께 보내는 값은 새 서비스로 가져가지 않습니다: %s." values)
-            ~en:(Printf.sprintf "What is sent along does not go to the new service: %s." values);
+            ~ko:(Printf.sprintf "함께 보내던 값(%s)은 새 서비스로 가져가지 않습니다." values)
+            ~en:(Printf.sprintf "The values sent along (%s) do not go to another service." values);
         ]
   in
   match Models_choice.accounts_left settings choice line with
@@ -212,34 +240,35 @@ let left_behind settings choice line =
       @ [
           Say.make
             ~ko:
-              (Printf.sprintf "따로 고른 계정은 새 서비스로 가져가지 않습니다: %s."
+              (Printf.sprintf "칸에 따로 적은 계정(%s)은 새 서비스로 가져가지 않습니다."
                  (Models_words.joined accounts))
             ~en:
-              (Printf.sprintf "The accounts chosen there do not go to the new service: %s."
+              (Printf.sprintf "The accounts that steps name (%s) do not go to another service."
                  (String.concat ", " accounts));
         ]
 
 (* What is written down of a model is one for all that call it. *)
 let shared_facts settings (choice : Models_choice.t) line =
   let service = (Models_items.service_of line).name and model = Models_items.model_of line in
-  let is_here (at : Models_edit.at) =
+  let is_here owner =
     match choice.purpose with
-    | Change here -> at.owner = here.owner && Models_edit.place settings here = Some at.step
-    | Add _ | First_of _ | Everywhere _ | Describe _ -> false
+    | Change { owner = here; _ } | Add here -> owner = here
+    | First_of _ | Everywhere _ | Describe _ -> false
   in
   let elsewhere =
-    Models_edit.steps_calling settings ~service ~model
-    |> List.filter (fun at -> not (is_here at))
-    |> List.map (fun (at : Models_edit.at) -> Models_words.step_of at.owner at.step)
+    (places settings ~service ~model).owners
+    |> List.filter (fun owner -> not (is_here owner))
+    |> List.map Models_words.owner
   in
   if elsewhere = [] || not (Models_decision.says_facts settings choice line) then []
   else
-    let places = Models_words.places elsewhere in
+    let names = Models_words.places elsewhere in
     [
       Say.make
-        ~ko:(Printf.sprintf "이 모델의 정보가 다른 곳에서도 함께 바뀝니다: %s." places.ko)
-        ~en:
-          (Printf.sprintf "What is known of this model changes elsewhere too: %s." places.en);
+        ~ko:
+          (Printf.sprintf "이 모델을 부르는 다른 %d곳도 같이 바뀝니다: %s."
+             (List.length elsewhere) names.ko)
+        ~en:(Printf.sprintf "This changes the model for %s too." names.en);
     ]
 
 (* What the steps say of how hard to reason has no meaning for a model that lets
@@ -344,7 +373,7 @@ let choice settings (choice : Models_choice.t) line =
             ~ko:(Printf.sprintf "「%s」 순서의 1번이 됩니다. %s" name next.ko)
             ~en:(Printf.sprintf "Becomes number 1 of “%s”. %s" name next.en);
         ]
-    | Everywhere { service; model } -> replaced settings ~service ~model line
+    | Everywhere { service; model } -> replaced settings choice ~service ~model line
     | Describe _ -> []
   in
   List.concat

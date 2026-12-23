@@ -241,6 +241,16 @@ let personal_id_prefix = "sha256-personal:"
    is the digest's, not a chosen width. *)
 let memory_id_digits = 64
 
+(* Two facts of one store share their first 12 digits once in about 2^48 pairs. *)
+let short_memory_id_digits = 12
+
+let short_memory_id value =
+  let shown = String.length memory_id_prefix + short_memory_id_digits in
+  if String.starts_with ~prefix:memory_id_prefix value && String.length value > shown
+  then String.sub value 0 shown
+  else value
+;;
+
 let is_lowercase_hex = function
   | '0' .. '9' | 'a' .. 'f' -> true
   | _ -> false

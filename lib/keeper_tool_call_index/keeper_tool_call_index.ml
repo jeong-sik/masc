@@ -1629,17 +1629,21 @@ type span =
 (* SQLite reads a negative LIMIT as no limit. *)
 let no_row_limit = -1
 
-let fold_spans ~store ~spans ~wants ~init ~f =
+let fold_spans ~store ~start ~wants ~f =
   let refused { from; until; keeper_name = _ } =
     if not (Float.is_finite from && Float.is_finite until) then
       Some "fold_spans: the window bounds must be finite"
     else if until < from then Some "fold_spans: the window ends before it starts"
     else None
   in
-  match List.find_map refused spans with
-  | Some refusal -> Error refusal
-  | None ->
-    with_index ~store ~read:(fun ~files index ->
+  let* folded = with_index ~store ~read:(fun ~files index ->
+    let* ledger_from = select_oldest_ts index in
+    let spans, init = start ~ledger_from in
+    match List.find_map refused spans with
+    (* A window that cannot be read says nothing about the index, and an
+       [Error] of this read would delete it. *)
+    | Some refusal -> Ok (Error refusal)
+    | None ->
       List.fold_left
         (fun folded { keeper_name; from; until } ->
           let* folded = folded in
@@ -1656,7 +1660,9 @@ let fold_spans ~store ~spans ~wants ~init ~f =
                 None)
           in
           Ok !accumulated)
-        (Ok init) spans)
+        (Ok init) spans
+      |> Result.map Result.ok) in
+  folded
 ;;
 
 let by_execution_ids ~store ~keeper_name ~execution_ids =

@@ -52,6 +52,18 @@
 .cf-controls button { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--fg-2); font-size: var(--fs-13); }
 .cf-controls .ct-scope-switch button { border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
 .cf-controls .ct-scope-switch button[aria-pressed="true"] { background: var(--bg-3); color: var(--fg-1); }
+.cf-view .cf-waiting {
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-2);
+  color: var(--info-fg);
+  font-size: var(--fs-13);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.cf-view .cf-waiting:hover { background: var(--bg-3); }
 .cf-news { color: var(--info-fg); font-size: var(--fs-12); font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .cf-faces { display: flex; gap: var(--sp-1); overflow-x: auto; padding: var(--sp-3); border-bottom: 1px solid var(--line-1); }
@@ -176,8 +188,10 @@
 .cf-kind > .cf-more { margin-inline-start: var(--sp-4); }
 .cf-unnamed { margin: 0; padding: var(--sp-3) var(--sp-4); color: var(--fg-3); font-size: var(--fs-13); }
 
-.cf-older { display: grid; justify-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-4); color: var(--fg-3); font-size: var(--fs-13); text-align: center; }
+.cf-older { position: relative; display: grid; justify-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-4); color: var(--fg-3); font-size: var(--fs-13); text-align: center; }
 .cf-older p { margin: 0; }
+/* Reaches up over the last posts, so the page before is read before the reader is through them. */
+.cf-near-end { position: absolute; inset: auto auto 0 0; width: 1px; height: 150vh; pointer-events: none; }
 .cf-empty { margin: 0; padding: var(--sp-6) var(--sp-4); color: var(--fg-3); text-align: center; }
 .cf-notice { margin: 0; padding: var(--sp-2) var(--sp-4); color: var(--fg-2); background: var(--bg-2); font-size: var(--fs-12); }
 .cf-notice p { margin: 0; overflow-wrap: anywhere; }

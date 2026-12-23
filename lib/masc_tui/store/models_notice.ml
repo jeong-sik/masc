@@ -69,8 +69,8 @@ let refused settings ~is_plain ~says refusals =
 let no_answer ~could_not_read action since =
   let was_done =
     match action with
-    | Change _ | Connect _ | Take_back ->
-        Say.make ~ko:"저장됐는지" ~en:"whether it was saved"
+    | Change _ | Connect _ -> Say.make ~ko:"저장됐는지" ~en:"whether this was saved"
+    | Take_back -> Say.make ~ko:"되돌렸는지" ~en:"whether this was taken back"
     | Read_file -> Say.make ~ko:"파일을 읽었는지" ~en:"whether the file was read"
   in
   match since, action with
@@ -78,14 +78,18 @@ let no_answer ~could_not_read action since =
       Say.make
         ~ko:(was_done.ko ^ " 아직 모릅니다. 서버와 다시 이어지면 확인합니다.")
         ~en:
-          (Printf.sprintf "It is not known yet %s. It is checked as soon as the server can be \
-                           reached."
+          (Printf.sprintf "It is not known yet %s. It will be checked once the server answers \
+                           again."
              was_done.en)
   | Not_read, _ ->
       Say.make ~ko:(was_done.ko ^ " 확인하는 중입니다.")
         ~en:(Printf.sprintf "Looking %s." was_done.en)
-  | As_before, (Change _ | Connect _ | Take_back) ->
-      Say.make ~ko:"저장되지 않았습니다." ~en:"It was not saved."
+  | As_before, Change _ ->
+      Say.make ~ko:"저장되지 않았습니다. 다시 저장하세요." ~en:"It was not saved. Save it again."
+  | As_before, Connect _ -> Say.make ~ko:"저장되지 않았습니다." ~en:"It was not saved."
+  | As_before, Take_back ->
+      Say.make ~ko:"되돌리지 못했습니다. 다시 되돌리세요."
+        ~en:"Could not take it back. Take it back again."
   | As_before, Read_file ->
       Say.make ~ko:"파일은 아직 읽지 않았습니다." ~en:"The file is not read yet."
   | Moved_on, _ ->
@@ -96,17 +100,24 @@ let stopped (store : Models_store.t) settings action = function
   | Refused { refusals; on = _ } ->
       let says =
         match action with
-        | Change _ | Take_back -> not_yet
+        | Change _ -> not_yet
         | Connect _ -> could_not_connect
-        | Read_file -> not_done action
+        | Take_back | Read_file -> not_done action
       in
       refused settings ~is_plain:nothing_is_plain ~says refusals
   | Overtaken -> [ overtaken action ]
-  | File_changed ->
-      [
-        urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 저장하지 않았습니다."
-          ~en:"Not saved: the settings file was changed outside MASC.";
-      ]
+  | File_changed -> (
+      match action with
+      | Take_back ->
+          [
+            urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 되돌리지 않았습니다."
+              ~en:"Not taken back: the settings file was changed outside MASC.";
+          ]
+      | Change _ | Connect _ | Read_file ->
+          [
+            urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 저장하지 않았습니다."
+              ~en:"Not saved: the settings file was changed outside MASC.";
+          ])
   | Obstacle obstacle ->
       [ { urgent = true; says = Models_refusal.obstacle settings obstacle } ]
   | Not_saved reason ->
@@ -205,8 +216,11 @@ let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
               ]
           | Unread { is_running = false; _ } ->
               [
-                urgent ~ko:"서버가 파일을 읽은 뒤에 고칠 수 있습니다."
-                  ~en:"You can change things once the server has read the file.";
+                urgent
+                  ~ko:"서버가 아직 설정 파일을 읽지 않았습니다. 읽은 뒤에 고칠 수 있습니다."
+                  ~en:
+                    "The server has not read the settings file yet. Read it in before you \
+                     change anything.";
               ]
           | Running | Rejected _ ->
               stale ~clock store @ List.concat_map saved (Option.to_list store.save.said)))

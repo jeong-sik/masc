@@ -741,6 +741,8 @@ val context_submission_method_label : context_submission_method -> string
 val decode_image_generation_item_for_tests : Yojson.Safe.t -> media_output option
 (** Pure decoder for a Codex [imageGeneration] item (exposed for unit tests). *)
 
+type model_refusal = Selection_unavailable | Turn_rerouted
+
 val run_turn :
   ?on_protocol_result:((turn_result, error) result -> unit) ->
   (* Called at most once, when the protocol returns a typed result,
@@ -789,6 +791,10 @@ val run_turn :
      lower advertised tier, or the lowest known tier. Unknown upstream strings
      remain discovery metadata; they never acquire an invented rank. An unset
      request leaves Codex's default in charge and sends no model/list request. *)
+  ?on_model_refusal:(model_refusal -> unit) ->
+  (* Pin the configured API model. [Selection_unavailable] precedes turn
+     input. [Turn_rerouted] follows dispatch and disallows a vote or a
+     second attempt. Omit this option for ordinary client selection. *)
   ?on_thread_ready:(thread_id:string -> (unit, string) result) ->
   ?on_turn_starting:(thread_id:string -> (unit, string) result) ->
   ?on_turn_started:(thread_id:string -> turn_id:string -> (unit, string) result) ->

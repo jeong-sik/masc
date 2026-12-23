@@ -1,7 +1,9 @@
 /**
  * Why one Keeper is answered by the model it is answered by.
  *
- * Every line comes from what the server states of the Keeper's next turn.
+ * Every line comes from what the server states of the Keeper's next turn. It
+ * is read off the saved settings, so an edit that is on its way does not
+ * change the reason before the server has.
  */
 
 import { html } from '../../lib/html'
@@ -79,6 +81,7 @@ function Passed({ keeper, passed }: { readonly keeper: ModelKeeper; readonly pas
           ? say(`이 모델의 다른 계정은 ${skippedWords(keeper, why).ko}.`, `Other accounts of this model are ${skippedWords(keeper, why).en}.`)
           : html`${which} <b>${nameOf(step)}</b> ${passedWords(keeper, why)}`}
       </span>
+      ${why === 'misfit' && html`<p className="mdl-refusal">${step.refusal}</p>`}
       ${typeof why !== 'string' && html`
         <ul>
           ${why.map((skip) => html`

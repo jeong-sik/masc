@@ -906,6 +906,15 @@ let all =
       ~category:Memory
       "Most unread turns one Librarian question carries; the rest are asked right after"
   ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.digest_max_bytes ())))
+      ~env_name:Env_config_keeper.KeeperMemoryOs.digest_max_bytes_env_key
+      ~toml_key:Env_config_keeper.KeeperMemoryOs.digest_max_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper_memory_digest" ]
+      ~category:Memory
+      "Most bytes of a Keeper's own facts its turn is given; the rest are found by memory search"
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWikiContents.enabled ())))
       ~env_name:Env_config_keeper.KeeperWikiContents.enabled_env_key
       ~toml_key:Env_config_keeper.KeeperWikiContents.enabled_toml_key

@@ -10641,6 +10641,29 @@ let prompt_capture_index_typ =
             p.ip_entries)
       ]
 
+(* A role edit writes the entire raw document. Do not apply a pending change
+   to another account or model. The loaded revision covers the common case
+   without parsing TOML again. A comment-only edit may still match. *)
+let matches_loaded_config (observed : Runtime.config_observation) =
+  let revision = Runtime.catalogue_revision () in
+  let active = Runtime.dashboard_runtime_resolved_snapshot () in
+  match active.rs_config_path, active.rs_source with
+  | Some path, Some (loaded_revision, loaded) ->
+      String.equal path observed.path
+      && (loaded_revision = observed.source_revision
+          || (match Runtime_toml.parse_string observed.source_text with
+              | Error _ -> false
+              | Ok declared ->
+                (* Reload may reuse backpressure across a move to a new
+                   binding table. An editor must still target the same table. *)
+                Runtime_schema.equal_config loaded declared
+                && List.equal
+                     (fun (a : Runtime_schema.binding) (b : Runtime_schema.binding) ->
+                        Option.equal String.equal a.table_key b.table_key)
+                     loaded.bindings declared.bindings))
+      && Runtime.catalogue_revision () = revision
+  | None, _ | Some _, None -> false
+
 (* The runtime.toml the server reads now: where it is, the revision a save must
    name, and its text. [Runtime.load_config_observation] reads all three from one
    read, so the revision belongs to exactly that text. *)
@@ -10660,6 +10683,12 @@ let runtime_config_raw_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (o : Runtime.config_observation) -> o.source_text)
+      ; Schema.io_field "matchesLoadedConfig"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ observed ->
+            Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__
+              (fun () -> Ok (matches_loaded_config observed)))
       ]
 
 (* The window of one Keeper's newest metrics rows. The TUI trace screen reads
@@ -11150,6 +11179,10 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.model_table_id)
+      ; Schema.field "bindingTableKey"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.binding_table_key)
       ; Schema.field "declaredReasoningEffort"
           ~typ:Schema.string
           ~args:Arg.[]
@@ -11163,6 +11196,10 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null exact_slot_kind_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.exact_slot_kind)
+      ; Schema.field "exactBodyDeadlineMissing"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.exact_body_deadline_missing)
       ; Schema.field "isLocal"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]

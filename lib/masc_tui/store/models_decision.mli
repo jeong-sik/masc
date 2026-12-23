@@ -26,6 +26,10 @@ val why_nothing : Wire_models.t -> Models_choice.t -> Say.t
 val says_facts : Wire_models.t -> Models_choice.t -> Models_items.line -> bool
 (** Whether something about the model itself is saved along with the choice. *)
 
+val replacement_of :
+  Wire_models.t -> Models_choice.t -> Models_items.line -> Wire_models_write.replacement
+(** What the line and the manner chosen with it put in the place of a model. *)
+
 type decision =
   | Save of Models_edit.t
   | Ask_first of Models_choice.t

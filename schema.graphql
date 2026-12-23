@@ -7286,6 +7286,7 @@ type RuntimeConfigRaw {
   path: String!
   sourceRevision: String!
   sourceText: String!
+  matchesLoadedConfig: Boolean!
 }
 
 type RuntimeConsoleSinkMetrics {
@@ -7630,9 +7631,11 @@ type RuntimeResolvedRuntime {
   providerId: String!
   model: String!
   modelTableId: String!
+  bindingTableKey: String
   declaredReasoningEffort: String
   transport: RuntimeTransport!
   exactSlotKind: ExactSlotKind!
+  exactBodyDeadlineMissing: Boolean!
   isLocal: Boolean!
   credentialState: RuntimeCredentialState!
   supportsImageInput: Boolean!

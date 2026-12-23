@@ -27,4 +27,5 @@ val read :
 (** Reads a file, so the caller runs it off the serving fiber. A row that does
     not decode, or a journal cut or replaced under the read, is an [Error] with
     the reason, which can hold a path of this server. A turn that is still
-    running answers what it wrote so far. *)
+    running answers what it wrote so far. The answer is kept in memory while the
+    file stays the same, so a caller that shows it redacts it each time. *)

@@ -61,11 +61,18 @@ type system_prompt =
   ; text : string
   ; partition : receipt
   }
+type memory_block =
+  { memory_head : string
+  ; memory_rows : (string * string) list
+  ; memory_tail : string
+  }
+
 type t =
   { extra_system_context : string option
   ; blocks : (Prompt_block_id.t * string) list
   ; receipt : receipt option
   ; dynamic_context_partition : Keeper_context_layers.rendered option
+  ; memory_block : memory_block option
   ; system_prompt : system_prompt option
   ; proof_state : proof_state option
   ; admitted_source : admitted_source option
@@ -73,6 +80,29 @@ type t =
 
 let with_proof_state proof_state assembly = { assembly with proof_state }
 let with_admitted_source admitted_source assembly = { assembly with admitted_source }
+
+let memory_block_text { memory_head; memory_rows; memory_tail } =
+  memory_head ^ String.concat "" (List.map snd memory_rows) ^ memory_tail
+;;
+
+let with_memory_block memory_block assembly =
+  let divides (block : memory_block) text =
+    let ids = List.map fst block.memory_rows in
+    List.compare_lengths (List.sort_uniq String.compare ids) ids = 0
+    && String.equal text (memory_block_text block)
+  in
+  let issued =
+    List.filter
+      (fun (id, _) -> Prompt_block_id.equal id Prompt_block_id.Memory_os_recall)
+      assembly.blocks
+  in
+  let memory_block =
+    match memory_block, issued with
+    | Some block, [ (_, text) ] when divides block text -> Some block
+    | Some _, ([] | [ _ ] | _ :: _ :: _) | None, _ -> None
+  in
+  { assembly with memory_block }
+;;
 
 let sha256 text = Agent_core_sha256.(digest_string text |> to_hex)
 
@@ -134,6 +164,7 @@ let assemble ~dynamic_context_partition ~existing_extra_system_context ~blocks =
     ; blocks
     ; receipt = None
     ; dynamic_context_partition
+    ; memory_block = None
     ; system_prompt = None
     ; proof_state = None
     ; admitted_source = None
@@ -145,6 +176,7 @@ let assemble ~dynamic_context_partition ~existing_extra_system_context ~blocks =
     ; receipt =
         Some { bytes = String.length text; sha256 = sha256 text; spans = List.rev !spans }
     ; dynamic_context_partition
+    ; memory_block = None
     ; system_prompt = None
     ; proof_state = None
     ; admitted_source = None
@@ -171,11 +203,12 @@ let split_block block assembly =
         ~blocks:(List.filter (fun block -> not (wanted block)) assembly.blocks)
     in
     Some
-      ( { rest with
-          system_prompt = assembly.system_prompt
-        ; proof_state = assembly.proof_state
-        ; admitted_source = assembly.admitted_source
-        }
+      ( with_memory_block assembly.memory_block
+          { rest with
+            system_prompt = assembly.system_prompt
+          ; proof_state = assembly.proof_state
+          ; admitted_source = assembly.admitted_source
+          }
       , text )
   | ([] | _ :: _ :: _), _, _ | [ _ ], None, _ | [ _ ], Some _, None -> None
 ;;
@@ -222,9 +255,10 @@ let without_connector_personal_memory assembly =
         else id, text) assembly.blocks in
       let capture = assemble ~dynamic_context_partition:(Some public)
         ~existing_extra_system_context:(existing_prefix assembly) ~blocks in
-      { capture with system_prompt = assembly.system_prompt
-      ; proof_state = assembly.proof_state
-      ; admitted_source = assembly.admitted_source }
+      with_memory_block assembly.memory_block
+        { capture with system_prompt = assembly.system_prompt
+        ; proof_state = assembly.proof_state
+        ; admitted_source = assembly.admitted_source }
   | Some _ -> assembly
 ;;
 

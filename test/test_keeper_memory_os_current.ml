@@ -625,19 +625,17 @@ let test_digest_keeps_fact_rows_when_its_line_fragments_are_missing () =
    must not do the same from the front. *)
 let test_digest_gives_the_fact_seen_last_when_others_would_crowd_it_out () =
   let premise = fact ~claim:"premise" () in
+  let bound = Masc.Keeper_memory_digest.max_rendered_bytes () in
+  let claim_bytes = 300 in
   let old_conclusions =
-    List.init 40 (fun index ->
+    List.init (1 + (bound / claim_bytes)) (fun index ->
       derived_fact
-        ~claim:(Printf.sprintf "old conclusion %d %s" index (String.make 300 'x'))
+        ~claim:(Printf.sprintf "old conclusion %d %s" index (String.make claim_bytes 'x'))
         [ { rule_id = "rule"; premise_ids = [ Types.memory_id premise ] } ])
   in
   let seen_after = { (fact ~claim:"seen after them" ()) with last_seen = 200.0 } in
   let longer_than_the_block =
-    { (fact
-         ~claim:(String.make Masc.Keeper_memory_digest.default_max_rendered_bytes 'y')
-         ())
-      with last_seen = 300.0
-    }
+    { (fact ~claim:(String.make bound 'y') ()) with last_seen = 300.0 }
   in
   let digest =
     Masc.Keeper_memory_digest.compile
@@ -662,7 +660,7 @@ let test_digest_shows_every_fact_when_they_fit_exactly () =
     Masc.Keeper_memory_digest.compile_bounded ~max_bytes ~keeper_id:"keeper" ~revision:1
       ~facts:[ older; newer ]
   in
-  let unbounded = compile Masc.Keeper_memory_digest.default_max_rendered_bytes in
+  let unbounded = compile (Masc.Keeper_memory_digest.max_rendered_bytes ()) in
   let exact = compile (String.length unbounded.rendered) in
   check (list string) "both facts, the newer first" (fact_ids [ newer; older ])
     exact.inline_memory_ids
@@ -703,7 +701,7 @@ let check_empty_epoch_line_is_kept_only_within_the_bound () =
   let compile max_bytes =
     Masc.Keeper_memory_digest.compile_bounded ~max_bytes ~keeper_id:"keeper" ~revision:1 ~facts:[]
   in
-  let unbounded = compile Masc.Keeper_memory_digest.default_max_rendered_bytes in
+  let unbounded = compile (Masc.Keeper_memory_digest.max_rendered_bytes ()) in
   let both_lines = String.length unbounded.rendered in
   check bool "an empty epoch has a line under its header" true
     (String.contains unbounded.rendered '\n');

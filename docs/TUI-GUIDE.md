@@ -593,7 +593,7 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
    | Before | Now |
    |---|---|
-   | Runtime → Quotas & Credits | **Accounts** on this screen |
+   | Runtime → Quotas & Credits | **Shared model accounts** on this screen |
    | Runtime → Failover Lanes | **Orders** and **Internal jobs** on this screen, and **Internal job runs** for the runs |
    | `/lane` | The keys above, for an order and for an internal job |
    | Settings → Providers & Models, Routing & Failover | This screen. For anything it does not show `runtime.toml`: press `,` and then `Ctrl+E` |

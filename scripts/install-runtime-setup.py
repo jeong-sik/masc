@@ -961,7 +961,7 @@ class ModelStep:
         row = self.accounts[account]
         way = self.pasted_key(self.services[row['service']])
         self.connect([{'service': row['service'], 'label': row['label'], 'with': way}],
-                     [{'change': 'disconnect_account', 'account': account, 'with_steps': False}])
+                     [{'change': 'disconnect_account', 'account': account, 'with_steps': []}])
 
     def pick_service(self, title, last):
         """What one service of the list needs, given. None for the `last` row."""
@@ -1037,7 +1037,7 @@ class ModelStep:
             changes.append({'change': 'set_default', 'order': name})
         chosen = {choice.account for choice in choices}
         left_out = [account for account in self.first_accounts() if account not in chosen]
-        changes += [{'change': 'disconnect_account', 'account': account, 'with_steps': True} for account in left_out]
+        changes += [{'change': 'disconnect_account', 'account': account, 'with_steps': []} for account in left_out]
         accounts = [{'service': choice.service, 'with': choice.way} for choice in choices if choice.way is not None]
         if not accounts and steps == before:
             # Everything stays as it came, and that does not show that somebody chose it. Who answers does.

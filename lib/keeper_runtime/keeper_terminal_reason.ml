@@ -228,7 +228,6 @@ type failure_class =
   | Authorization_refused
   | Provider_runtime_failure of provider_retry
   | Transcript_corruption
-  | Official_client_recovery_required
   | Official_client_session_refused of Keeper_official_client_session_refusal.t
   | Provider_attempt_effect_fenced
   | Tool_correction_lost
@@ -344,8 +343,6 @@ let failure_class_of_masc_internal_error error =
   | Keeper_internal_error.Wire_provider_attempt_effect_fenced ->
     Provider_attempt_effect_fenced
   | Keeper_internal_error.Wire_tool_correction_lost -> Tool_correction_lost
-  | Keeper_internal_error.Wire_official_client_recovery_required ->
-    Official_client_recovery_required
   | Keeper_internal_error.Wire_host_stopped_turn -> Internal_error
   | Keeper_internal_error.Wire_runtime_connection_closed ->
     Provider_runtime_failure Persistent

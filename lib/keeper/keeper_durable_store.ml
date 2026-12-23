@@ -436,8 +436,7 @@ let official_client_session_store =
   { store = "official-client session state"
   ; on_refusal =
       "every turn of that keeper fails before the provider call, because the \
-       Claude Code, Codex and Antigravity runtimes cannot plan a claim, and \
-       the operator's Restart_fresh reads the same file first"
+       Claude Code, Codex and Antigravity runtimes cannot plan a claim"
   ; scan =
       (fun ~base_path ->
          Keeper_official_client_session_store.stored_bindings ~base_path
@@ -968,10 +967,10 @@ let keeper_reaction_ledger_store =
   ; on_refusal =
       "a once-only wake of that keeper that the ledger does not already show \
        delivered is not queued, and its producer gets Stimulus_storage_error: \
-       connector attention and owned job completions read the whole ledger, \
-       ask answers and composition completions read it from the UTC day of \
-       the answer or submission on. An unreadable schedule receipt blocks \
-       confirmation of that occurrence. The rows stay on disk as they are"
+       connector attention reads the whole ledger, ask answers and \
+       composition completions read it from the UTC day of the answer or \
+       submission on. An unreadable schedule receipt blocks confirmation of \
+       that occurrence. The rows stay on disk as they are"
   ; scan =
       (fun ~base_path ->
          let module Ledger = Keeper_reaction_ledger in
@@ -992,8 +991,7 @@ let keeper_reaction_ledger_store =
                 if Names.mem keeper_name queue_owners
                 then audit_schedule_histories ~base_path ~keeper_name report
                 else Ok report in
-              (* [0.] reads every day partition, as connector attention and
-                 owned job completions do. *)
+              (* [0.] reads every day partition, as connector attention does. *)
               let* snapshot =
                 Ledger.strict_source_delivery_snapshot_result
                   ~base_path

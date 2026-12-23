@@ -188,10 +188,11 @@ export type PendingMove =
 
 /** What the reader is asked before `move`, about the patch whose edits it
  *  would replace. */
-export function pendingMoveQuestion(move: PendingMove, patchName: string): string {
+export function pendingMoveQuestion(move: PendingMove, patch: Pick<PatchbayPatch, 'id' | 'name'>): string {
+  const patchName = patch.name || patch.id
   switch (move.kind) {
     case 'revert':
-      return `${patchName} 의 변경을 버리고 저장된 패치로 되돌리시겠습니까?`
+      return `서버에서 목록을 다시 읽고 ‘${patch.id}’의 초안을 버릴까요? 서버에 없는 내용은 먼저 복사해 두세요.`
     case 'open':
       return `${patchName} 에 저장하지 않은 변경이 있습니다. 다른 패치를 열기 전에 어떻게 하시겠습니까?`
     case 'new':

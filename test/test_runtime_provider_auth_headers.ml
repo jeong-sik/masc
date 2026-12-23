@@ -3715,6 +3715,39 @@ auth = "none"
     ; "openai/gpt-5.6-sol", "5m"
     ]
 
+(* A step that says nothing asks for the lifetime of its provider's catalog
+   row, an hour at Kimi Code. A step that says one is asked for that. *)
+let test_a_silent_step_asks_for_the_cache_lifetime_of_its_provider () =
+  let asks_an_hour label expected ~provider_id ~protocol ~model_id policy =
+    let cfg, binding = parallel_policy_runtime ~provider_id ~protocol ~model_id ~policy in
+    check (result bool string)
+      (Printf.sprintf "%s at %s: %s" model_id provider_id label)
+      expected
+      (provider_config_for_binding cfg binding
+       |> Result.map (fun (config : Llm_provider.Provider_config.t) -> config.cache_extended_ttl))
+  in
+  let listed =
+    match Llm_provider.Catalog_snapshot.(models (current ())) with
+    | Some catalog -> Llm_provider.Model_catalog.model_entries catalog
+    | None -> fail "the packaged catalog has no models"
+  in
+  List.iter (fun (provider_id, protocol) ->
+    let models =
+      List.filter_map (fun (entry : Llm_provider.Model_catalog.model_entry) ->
+        if Option.equal String.equal entry.provider_name (Some provider_id)
+        then Some (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
+        else None) listed in
+    check bool (provider_id ^ " lists models") true (models <> []);
+    List.iter (fun model_id ->
+      asks_an_hour "a silent step" (Ok true) ~provider_id ~protocol ~model_id "";
+      asks_an_hour "five minutes" (Ok false) ~provider_id ~protocol ~model_id
+        "cache-retention = \"5m\"") models)
+    [ "kimi_coding", "openai-compatible-http"; "kimi_coding_anthropic", "messages-http" ];
+  asks_an_hour "a model whose cache wire nobody knows" (Ok false) ~provider_id:"kimi_coding"
+    ~protocol:"openai-compatible-http" ~model_id:"kimi-not-listed" "";
+  asks_an_hour "a provider that gives none" (Ok false) ~provider_id:"claude"
+    ~protocol:"messages-http" ~model_id:"claude-fable-5" ""
+
 let test_provider_routing_filter_requires_a_provider_contract () =
   let parse_invalid ~label ~policy ~expected_key =
     let expected_path = "runtime.orders.main.steps.1." ^ expected_key in
@@ -4606,50 +4639,6 @@ steps = [{ service = "openai", model = "gpt-5.5" }]
          String.equal e.path "providers.gemini.explicit-context-cache-ttl-s") errors)
 ;;
 
-let test_ollama_host_env_var_ssot () =
-  check string "the Ollama tools read OLLAMA_HOST" "OLLAMA_HOST"
-    Tool_local_runtime_ollama.host_env_var;
-  let getenv bindings key = List.assoc_opt key bindings in
-  let read value =
-    Tool_local_runtime_ollama.resolve_server_url
-      ~getenv:(getenv [ "OLLAMA_HOST", value ]) ()
-  in
-  let resolve value =
-    match read value with
-    | Ok (Some url) -> url
-    | Ok None -> failf "OLLAMA_HOST %S read as unset" value
-    | Error message -> failf "OLLAMA_HOST %S refused: %s" value message
-  in
-  check string "bare host:port normalized to http://"
-    "http://127.0.0.1:11434" (resolve "127.0.0.1:11434");
-  check string "wildcard 0.0.0.0:11434 normalized to loopback IPv4"
-    "http://127.0.0.1:11434" (resolve "0.0.0.0:11434");
-  check string "wildcard 0.0.0.0 without port uses Ollama's port"
-    "http://127.0.0.1:11434" (resolve "0.0.0.0");
-  check string "IPv6 wildcard [::]:11434 normalized to loopback IPv4"
-    "http://127.0.0.1:11434" (resolve "[::]:11434");
-  check string "localhost normalized to loopback IPv4"
-    "http://127.0.0.1:11434" (resolve "HTTP://localhost:11434/");
-  check string "port-only :11434 expands to loopback IPv4"
-    "http://127.0.0.1:11434" (resolve ":11434");
-  check string "https scheme preserved and trailing slash stripped"
-    "https://ollama.local:11434" (resolve "https://ollama.local:11434/");
-  (* No address of its own: an unset variable leaves the choice to
-     runtime.toml, and a set but malformed one is refused, never replaced. *)
-  check bool "unset OLLAMA_HOST reads as no address" true
-    (Tool_local_runtime_ollama.resolve_server_url ~getenv:(getenv []) () = Ok None);
-  check bool "legacy OLLAMA_SERVER_URL is not consulted" true
-    (Tool_local_runtime_ollama.resolve_server_url
-       ~getenv:(getenv [ "OLLAMA_SERVER_URL", "http://legacy.invalid:11434" ]) ()
-     = Ok None);
-  check bool "blank OLLAMA_HOST reads as unset" true (read "   " = Ok None);
-  List.iter
-    (fun bad ->
-       check bool (Printf.sprintf "malformed OLLAMA_HOST %S is refused" bad) true
-         (Result.is_error (read bad)))
-    [ "///"; "http://"; "https://"; "http:///"; ":0"; ":abc"; "ftp://127.0.0.1:11434" ]
-;;
-
 let () =
   run "runtime_provider_auth_headers"
     [ ( "selected dashboard probe"
@@ -4697,14 +4686,14 @@ let () =
             `Quick test_parallel_policy_requires_provider_contract
         ; test_case "cache retention requires a provider contract"
             `Quick test_cache_retention_requires_a_provider_contract
+        ; test_case "a silent step asks for the cache lifetime of its provider"
+            `Quick test_a_silent_step_asks_for_the_cache_lifetime_of_its_provider
         ; test_case "OpenAI Responses cache retention, store, and truncation"
             `Quick test_openai_responses_cache_retention_store_and_truncation
         ; test_case "explicit and catalog Responses paths bind shared dispatch"
             `Quick test_responses_shared_dispatch_materialization
         ; test_case "Gemini explicit-context-cache-ttl-s wiring and Gemini 4 guard"
             `Quick test_gemini_explicit_context_cache_ttl_wiring
-        ; test_case "Ollama host env var SSOT and bare host:port normalization"
-            `Quick test_ollama_host_env_var_ssot
         ; test_case "provider routing filter requires a provider contract"
             `Quick test_provider_routing_filter_requires_a_provider_contract
         ; test_case "a declared provider reads bare rows only when it serves them"

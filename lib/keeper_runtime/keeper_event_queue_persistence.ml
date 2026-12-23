@@ -73,7 +73,6 @@ type accepted_transfer = State.accepted_transfer =
   }
 
 type source_terminal_receipt = State.source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
 
@@ -321,11 +320,10 @@ let remember_snapshot ~stat path state =
    [after_commit] has returned, so a publication that raised is published by
    the next replay.
 
-   The maintenance tick delivers answered Asks, finished compositions and
-   owned job results through [enqueue_stimulus_once_result], and its Ask pass
-   replays every answered Ask whose Keeper is not running, on every tick. A
-   replay that finds its source queued changes nothing, but the strict path
-   could not tell bytes this process confirmed from bytes that followed a
+   The maintenance tick delivers answered Asks and finished compositions
+   through [enqueue_stimulus_once_result], and its Ask pass replays every
+   answered Ask whose Keeper is not running, on every tick. A replay that
+   finds its source queued changes nothing, but the strict path could not tell bytes this process confirmed from bytes that followed a
    failed parent fsync. So it rewrote the snapshot with both fsyncs and
    published the pending queue to the SSE clients and the Librarian once per
    source per tick: 94 sources of twelve stopped Keepers on 2026-10-16, 940
@@ -2021,9 +2019,9 @@ let plan_first_projection ~owner ~history ~current ~next ~result (transfer : acc
     Keeper_verdict_receipt.plan_incoming ~owner ~directory:(keeper_runtime_dir_of_owner owner)
       ~retained_verdict:history.retained_verdict ~current ~next ~inserted transfer
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-  | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
+  | Tool_result_ready _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-  | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ -> Ok (fun () -> Ok ())
+  | Composition_completed _ | Check_run_finished _ | Fork_completed _ -> Ok (fun () -> Ok ())
 ;;
 
 let check_fresh_transfer_result ~history ~base_path ~keeper_name ~transfer =

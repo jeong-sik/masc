@@ -35,11 +35,12 @@ type config_commit_error =
 (** What a config commit did to the exact-output registry. *)
 type exact_output_registry_application =
   | Exact_output_registry_replaced
-      (** A registry rebuilt from the committed text was published with the
+      (** A registry built from the committed text was published with the
           write. *)
-  | Exact_output_registry_unpublished
-      (** No registry was published, and a commit does not publish the first
-          one: exact lanes stay unavailable until a restart publishes one. *)
+  | Exact_output_registry_unpublished of { reason : string option }
+      (** None is published. [reason] is why the server cannot build one from
+          the committed text, now or at its next boot. [None] leaves nothing to
+          say: the text has no internal job, or this process runs none. *)
   | Exact_output_registry_kept of
       { reason : Runtime_exact_output_registry.publication_error }
       (** The committed text does not rebuild the registry and neither did
@@ -522,8 +523,7 @@ val init_default_strict : config_path:string -> (unit, string) result
 (** Fail-closed startup entry point: {!init_default} plus the capability check
     on the materialized runtime list. Rejects ([Error]) a binding whose model
     the AGENT_CORE catalog does not carry and whose runtime block declares no
-    capabilities of its own. Used by strict validation callers such as fusion
-    run. *)
+    capabilities of its own. *)
 
 val init_default_strict_report :
   config_path:string -> (unit, strict_init_error) result
@@ -1047,9 +1047,13 @@ val save_config_text :
     are synchronously converged even when parent-directory fsync fails; that
     durability-uncertain case returns an [Ok] receipt carrying
     [Durability_unconfirmed], because the replacement is already visible. A
-    fully durable replacement returns an [Ok] receipt carrying [Durable]. Before exact-output registry bootstrap,
-    the same write-stage rules apply to the runtime cache while the registry
-    remains unpublished.
+    fully durable replacement returns an [Ok] receipt carrying [Durable]. While
+    no registry is published, the same write-stage rules apply to the runtime
+    cache, and a server then builds its first registry from the committed text
+    ({!install_first_registry}).
+
+    The first text that loads ends the wait of a server whose boot had none it
+    could use ({!enter_setup_required}).
 
     Refused when the text leaves a Fusion preset seat, enabled or not, naming
     a route a run cannot resolve in the text, unless that seat (same preset,
@@ -1153,6 +1157,26 @@ val set_api_concurrency_if_revision :
     runtime's admission endpoint. The configuration revision is checked at
     commit before replacing the file and publishing the scheduler allowance. *)
 
+(** How a server makes the exact-output registry while none is published, as
+    after a boot with a file it could build none from. Each says in [Error] why
+    there can be none. *)
+type first_registry =
+  { left_out :
+      runtimes:t list
+      -> turned_off_ids:string list
+      -> lanes:Runtime_schema.exact_output_lane_decl list
+      -> (string list, string) result
+    (** The slots a registry built from these would go without, in words. It
+        publishes nothing: {!preview_config_text} asks it. *)
+  ; publish : unit -> (unit, string) result
+    (** Build one from the loaded text and publish it. A commit runs it under
+        the config write lock, once its text is loaded. *)
+  }
+
+val install_first_registry : first_registry -> unit
+(** A process that installs none runs no internal job, and its commits leave the
+    registry unpublished. *)
+
 val install_config_commit_observer : (runtime_config_path:string -> unit) -> unit
 (** Install the process-wide observer every {!commit_config_text_locked}
     call reports to after its attempt, however it ends (RFC-0480 §3.4). The
@@ -1229,8 +1253,9 @@ val validate_config_text :
 val preview_config_text :
   ?runtime_config_path:string -> string -> (string list, string) result
 (** Run the same save precondition as {!validate_config_text}. On success,
-    report exact-output slot omissions or an unapplied registry plan as
-    operator-facing warnings. The preview never writes or publishes. *)
+    say in words which exact-output slots the save would leave out, or why the
+    internal jobs would not follow the text. The preview never writes or
+    publishes. *)
 
 val set_runtime_id_for_keeper :
   ?runtime_config_path:string ->
@@ -1375,8 +1400,6 @@ val rename_runtime_lane :
     What the rename does not reach:
     - A Fusion run already in progress resolves each seat when it reaches it,
       so a rename during the run can fail that run's judge.
-    - Routes passed as Fusion tool arguments are not in runtime.toml and are
-      not rewritten.
     - A rewritten seat line loses its trailing comment, as any value
       {!Fusion_config_writer} rewrites does. *)
 

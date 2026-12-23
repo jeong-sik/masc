@@ -205,7 +205,6 @@ let existing_approval_lifecycle_at_slot
                 ( Operation _
                 | Operation_checkpoint _
                 | Operation_native _
-                | Fusion_run _
                 | Workspace_message _
                 | Connector_message _
                 | Approval_lifecycle _

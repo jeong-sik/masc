@@ -146,10 +146,9 @@ val ensure_masc_dir : where:string -> store -> (unit, board_error) result
     The stable-lock precondition rereads all prior bytes on each append. *)
 val append_post : store -> post -> posts_write_outcome
 
-(** Maintain the origin secondary indexes ([posts_by_turn_ref] /
-    [posts_by_run_id]) from a post's [origin].  Used by the load path to
-    rebuild the indexes that {!find_post_by_turn_ref} / {!find_post_by_run_id}
-    read.  A [None] origin is a no-op. *)
+(** Maintain the origin secondary index ([posts_by_turn_ref]) from a post's
+    [origin].  Used by the load path to rebuild the index that
+    {!find_post_by_turn_ref} reads.  A [None] origin is a no-op. *)
 val index_post_origin : store -> post -> unit
 val unindex_post_origin : store -> post -> unit
 
@@ -320,28 +319,6 @@ val create_post
   -> unit
   -> (post, Post_publication_failure.t) Result.t
 
-type create_post_once_result =
-  | Post_created of post_creation
-  | Post_already_present of post
-
-val create_post_once_by_fusion_run_id
-  :  store
-  -> lookup:Recipient_lookup.t
-  -> fusion_run_id:string
-  -> author:string
-  -> content:string
-  -> post_kind:post_kind
-  -> ?meta_json:Yojson.Safe.t
-  -> visibility:visibility
-  -> ttl_hours:int
-  -> origin:post_origin
-  -> unit
-  -> (create_post_once_result, Post_publication_failure.t) Result.t
-(** Exact typed-origin create. Requires [origin.fusion_producer] to match
-    [author] at creation; replays match the immutable [origin] and return the
-    existing normalized post even after mutable [post.author] is transferred via
-    [update_post]. Conflicting payloads return [Already_exists]. *)
-
 val create_post_with_audience
   :  store
   -> lookup:Recipient_lookup.t
@@ -383,11 +360,6 @@ val read_comment_and_post :
     O(1) index lookup ([posts_by_turn_ref]); [None] on miss.  No meta_json scan
     and no time-window heuristic. *)
 val find_post_by_turn_ref : store -> turn_ref:string -> post option
-
-(** Look up a post by its fusion run correlation id
-    ([origin.fusion_run_id]).  Exact O(1) index lookup ([posts_by_run_id]);
-    [None] on miss.  [run_id] is distinct from [turn_ref]. *)
-val find_post_by_run_id : store -> run_id:string -> post option
 
 val observe_post_and_comments
   : store

@@ -83,14 +83,9 @@ let producer_authorizes descriptor ~input =
   | Descriptor.Tool_receipt_wait
   | Descriptor.Tool_keeper_fork_dispatch
   | Descriptor.Tool_keeper_check_dispatch
-  | Descriptor.Tool_keeper_job_dispatch
   | Descriptor.Tool_masc_keeper_dispatch
-  | Descriptor.Tool_masc_fusion_dispatch
-  | Descriptor.Tool_masc_fusion_status
-  | Descriptor.Tool_masc_fusion_decision
   | Descriptor.Tool_masc_file_dispatch
   | Descriptor.Tool_masc_wiki_dispatch
-  | Descriptor.Tool_masc_local_runtime_dispatch
   | Descriptor.Tool_analyze_image
   | Descriptor.Tool_read_image
   | Descriptor.Tool_generate_image

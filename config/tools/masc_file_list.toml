@@ -3,8 +3,6 @@ domain = "files"
 description = """
 List the files currently stored in the provider Files API.
 
-Each row carries \
-file_id, name, size, and upload time — enough to find a previously \
-uploaded image to reuse in a vision request."""
+Each row carries file_id, name, size, and upload time."""
 
 defer_loading = true

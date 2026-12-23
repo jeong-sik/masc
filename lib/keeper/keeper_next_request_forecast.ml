@@ -680,7 +680,8 @@ let seed_before_base ~first_message (read : Keeper_carried_front.seed_read) =
         | Keeper_carried_front.Dropped_seed
             { front =
                 Model_input_front.Stored.(
-                  At_atom _ | From_first_atom _ | After_history _ | Empty_history | Floor)
+                  At_atom _ | From_first_atom _ | After_history _ | Empty_history | Floor
+                  | Handoff_list)
             ; _
             }
         | Keeper_carried_front.Dropped_refused_start _ -> None)

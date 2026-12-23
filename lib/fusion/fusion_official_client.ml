@@ -298,11 +298,11 @@ type caller =
   | Operator
 
 (* A host client starts on an account of the host. A Fusion seat does not
-   carry who started it, and the owner of a Keeper may start a fusion run on
-   that Keeper, so it names no request: only a single-user process shares the
-   host with it (plan D3b). A one-shot answer of an exact-output lane is a
-   call of the operator for whichever Keeper it serves, a person's too, the
-   request its HTTP, Claude Code and Codex slots make. *)
+   carry the operator whose patch opened it, so it names no request: only a
+   single-user process shares the host with it (plan D3b). A one-shot answer
+   of an exact-output lane is a call of the operator for whichever Keeper it
+   serves, a person's too, the request its HTTP, Claude Code and Codex slots
+   make. *)
 let host_account ~caller client =
   match caller with
   | Unnamed -> Runtime_account_access.authorize_host_without_request client

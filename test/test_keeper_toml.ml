@@ -924,12 +924,12 @@ let test_tool_deny_parses_absent_empty_and_exact_values () =
   check (list string) "explicit empty denies nothing" [] empty.KTP.tool_deny;
   let exact =
     parse
-      "[keeper.tools]\ndeny = [\"keeper_job_start\", \"masc_keeper_delegate\", \"keeper_job_start\"]\n"
+      "[keeper.tools]\ndeny = [\"keeper_fork\", \"masc_keeper_delegate\", \"keeper_fork\"]\n"
   in
   check
     (list string)
     "values are deduplicated in order"
-    [ "keeper_job_start"; "masc_keeper_delegate" ]
+    [ "keeper_fork"; "masc_keeper_delegate" ]
     exact.KTP.tool_deny
 ;;
 
@@ -1231,7 +1231,7 @@ name = "probe"
 max_context_override	= 200000
 
 [keeper.tools]
-deny = ["keeper_job_start"]
+deny = ["keeper_fork"]
 |};
   (match
      TL.edit_keeper_toml_fields_strict_staged
@@ -1263,7 +1263,7 @@ deny = ["keeper_job_start"]
     check (option int) "context override removed" None
       (TL.toml_int_opt doc "keeper.max_context_override");
     check (list string) "unrelated table survives"
-      [ "keeper_job_start" ]
+      [ "keeper_fork" ]
       (TL.toml_string_list doc "keeper.tools.deny")
 
 let test_keeper_toml_writer_rejects_table_assignment_shapes () =

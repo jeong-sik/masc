@@ -265,22 +265,6 @@ val create_post_with_unresolved :
     caller timeout and fatal exceptions; the installed signal/SSE hooks retain
     their existing exception isolation. *)
 
-val create_post_once_by_fusion_run_id :
-  fusion_run_id:string ->
-  author:string ->
-  content:string ->
-  post_kind:Board.post_kind ->
-  ?meta_json:Yojson.Safe.t ->
-  visibility:Board.visibility ->
-  ttl_hours:int ->
-  origin:Board.post_origin ->
-  unit ->
-  (Board.create_post_once_result, Board.Post_publication_failure.t) Result.t
-(** Emit post-created hooks only for the first committed creation. Exact replays
-    return the existing typed-origin post without a duplicate Board signal;
-    conflicting replays carry [Already_exists] in the publication failure.
-    Uncaught notification failures retain the committed first-creation receipt. *)
-
 (** Owner-gated in-place edit of an existing post's title/body.  Returns
     [Unauthorized] when [editor] does not own the post, [Post_not_found] for a
     missing id, and [Validation_error] for empty/oversized content or invalid
@@ -331,10 +315,6 @@ val get_comment : reader:Board_access.reader -> comment_id:string -> (Board.comm
     whose post is gone and a comment on a post hidden from the reader all
     answer [Comment_not_found]. While the comments or the posts were not all
     read, every id answers [Io_error]. *)
-
-val find_post_by_run_id : reader:Board_access.reader -> run_id:string -> Board.post option
-(** Exact O(1) lookup through the Board typed-origin [fusion_run_id] index.
-    Returns [None] on a miss; does not scan post text or [meta_json]. *)
 
 val list_posts : reader:Board_access.reader ->
   ?visibility_filter:Board.visibility option ->
@@ -575,18 +555,6 @@ val list_hearths
     [list_posts]: it runs under the Board lock and must neither call the Board
     nor raise. *)
 
-type author_profile_totals =
-  { post_count : int
-  ; post_score : int
-  ; comment_count : int
-  ; comment_score : int
-  }
-
-val author_profile_totals : reader:Board_access.reader -> author:string -> author_profile_totals
-(** Aggregate current stored posts and comments for the exact normalized
-    author in one snapshot. Only include posts visible to the reader and
-    comments whose parent post is visible. *)
-
 val stats : reader:Board_access.reader -> unit -> Yojson.Safe.t
 (** Board snapshot ([post_count] / [comment_count] / per-author /
     per-hearth aggregates) projected to JSON. *)
@@ -596,30 +564,6 @@ val stats : reader:Board_access.reader -> unit -> Yojson.Safe.t
 val flush : unit -> unit
 (** Rewrite now the files that hold a row that has to go. A new post, comment
     or vote is in its file already. *)
-
-(** {1 AI curation} *)
-
-val submit_curation_snapshot :
-  submitted_by:string ->
-  ?summary:string ->
-  ordering:string list ->
-  highlights:string list ->
-  ?tag_suggestions:Board_curation.curation_tag_suggestion list ->
-  ?answer_matches:Board_curation.curation_answer_match list ->
-  rationale:string ->
-  ?provenance:Yojson.Safe.t ->
-  unit ->
-  Board_curation.curation_snapshot
-(** Create a fresh {!Board_curation.curation_snapshot} and make it the
-    current latest snapshot.  Returns the snapshot (including its
-    generated ID and timestamp) so callers can log or forward it. *)
-
-type curation_read_error = Curation_operator_required
-
-val latest_curation_snapshot : reader:Board_access.reader ->
-  unit -> (Board_curation.curation_snapshot option, curation_read_error) result
-(** An operator can read the latest snapshot, with [Ok None] indicating that
-    this process has no snapshot. Refuse other readers without inspecting it. *)
 
 (** {1 SubBoard operations} *)
 
@@ -667,8 +611,6 @@ val get_comment_parent_for_evidence_unchecked :
   comment_id:string -> (Board.post, Board.board_error) Result.t
 (** Internal projection lookup. Resolves the actual comment parent and applies
     the primary posts-source gate before returning it. *)
-
-val find_post_by_run_id_unchecked : run_id:string -> Board.post option
 
 val list_posts_unchecked :
   ?visibility_filter:Board.visibility option ->

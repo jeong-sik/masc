@@ -160,7 +160,6 @@ let test_capability_is_still_accepted_on_the_wire () =
 let delegate_tool_names =
   [ "masc_keeper_delegate"
   ; "masc_keeper_delegate_cancel"
-  ; "masc_keeper_delegate_list"
   ; "masc_keeper_delegate_status"
   ]
 

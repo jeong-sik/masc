@@ -26,9 +26,6 @@ let worker_cancel_source_to_string = function
 ;;
 
 let same_entry_record = Keeper_msg_async_record.same_entry_record
-let canonical_terminal_error_to_string = Keeper_msg_async_record.canonical_terminal_error_to_string
-let durable_terminal_entry = Keeper_msg_async_record.durable_terminal_entry
-let persistence_target_to_string = Keeper_msg_async_record.persistence_target_to_string
 let status_to_string = Keeper_msg_async_record.status_to_string
 let access_rejection_to_json = Keeper_msg_async_record.access_rejection_to_json
 let submit_error_to_json = Keeper_msg_async_record.submit_error_to_json

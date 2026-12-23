@@ -298,8 +298,8 @@ such an input needs separate inspection before restarting its writer.
 
 The ledger records which once-only wakes were delivered. While a refused
 ledger row is on disk, a wake the ledger does not show delivered is not
-queued. Connector attention and owned job completions read the whole
-ledger. Ask answers and composition completions read it from the UTC day
+queued. Connector attention reads the whole ledger. Ask answers and
+composition completions read it from the UTC day
 of the answer or submission on. Choosing fresh state for a Keeper's ledger
 loses that record. The next ask answer pass can queue every answered ask
 the Keeper's ask store holds.
@@ -393,7 +393,7 @@ Deleting the binding forgets that instance:
 
 ### Run registries
 
-The exact-lane, fusion, verification and Goal verification run registries drop
+The exact-lane, verification and Goal verification run registries drop
 unreadable rows only through compaction, and replay refuses to compact while
 one is on disk. The group check run record (`.masc/keeper-check-runs.jsonl`)
 is never compacted, and while it holds an unreadable row the server removes no

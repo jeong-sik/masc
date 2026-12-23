@@ -601,7 +601,7 @@ status: reference
 **Server Push (서버가 밀어 보내는 사건)**
 : 서버가 클라이언트로 밀어 보내는 사건으로, Keeper가 한 일이 아니라 서버가 보고하는
   상태 변화. `keeper_composite_changed`, `internal_agent_runs_changed`,
-  `fusion_run_status`, heartbeat, waiting-queue 변화가 그 예다. 터미널 클라이언트는 이런
+  heartbeat, waiting-queue 변화가 그 예다. 터미널 클라이언트는 이런
   사건을 활동 행으로 그리지 않고, 그 사건이 가리키는 화면 값을 고치거나 다시 읽는다.
   Keeper가 한 일(`action`)과 반대편이다.
   → [Sse_event](../../lib/sse_event/sse_event.mli)
@@ -898,11 +898,12 @@ status: reference
   - `Settled`: **판정이나 판정 실패의 전달이 원장에 기록된 끝 상태**. `Settled`를
     떠나는 전이는 없다. 판정 기록이나 소비된 실패 없이는 이 상태에 올 수 없다.
   - `Blocked`: masc가 자기 기록을 남기지 못해 멈춘 상태. 후보 상태는 그대로다.
-    `Blocked`를 떠나는 전이는 없고, 운영자가 다시 넣는 명령도 없다.
+    그 Keeper가 다시 시작할 때(서버 재시작 포함) `Ready`로만 떠난다. 운영자가 다시 넣는
+    명령은 없다.
     `Failed`와 `Blocked` 루트는 후보를 붙잡으므로 `ensure_roots`가 그 후보에 새 루트를
     만들지 않는다.
   - `Running`에서 `Ready`로 돌아가는 길은 둘이다. 재시작 복구는 진행 정도와 상관없이
-    끊긴 실행을 모두 돌려보낸다. 레인이 거친 모든 슬롯이 쓸 수 없는 상태 때문에 거절하면 워커가
+    끊긴 실행을 모두, `Blocked` 루트와 함께 돌려보낸다. 레인이 거친 모든 슬롯이 쓸 수 없는 상태 때문에 거절하면 워커가
     `defer`로 돌려보낸다. 판정은 읽기만 하는 모델 호출이라 다시 보내도 토큰만 더 쓴다.
   - 워커는 `Ready` 루트 가운데 모델 호출이 필요 없는 루트(이미 판정·소비·실패했거나
     원장에 없는 후보)를 먼저 처리한다. 그다음 가장 오래된 `Pending` 후보의 루트를 잡는다.
@@ -926,6 +927,8 @@ status: reference
     상태 그대로다. 원인은 `Candidate_membership_conflict`·`Durable_partition_invariant`·
     `Exact_flow_replayed`·`Exact_flow_bookkeeping_failed`·`Exact_completion_failed`·
     `Unexpected_worker_failure`·`Exact_execution_quarantined`(호출 단계 미기록)의 닫힌 값이다.
+    그 Keeper가 다시 시작하면 파티션이 `Ready`로 돌아간다. 후보가 `Pending`이면 한 번 더
+    판정하고, 후보가 원장에 없거나 맞지 않으면 판정 없이 다시 `Blocked`가 된다.
   - 어느 갈래도 운영자가 다시 넣는 명령은 없다.
   → [Keeper_board_attention_worker](../../lib/keeper/keeper_board_attention_worker.mli)
 
@@ -974,11 +977,10 @@ status: reference
 
 **Keeper Fleet Blocker (Keeper fleet 차단 사유)**
 : Keeper fleet가 설정된 만큼 돌지 못하는 첫 번째 까닭. fleet scan이 `blocker`로 보고한다.
-  `Keeper_fleet_blocker.t`가 닫힌 일곱 이름을 소유한다 — `Keeper_bootstrap_disabled`(Keeper
+  `Keeper_fleet_blocker.t`가 닫힌 여섯 이름을 소유한다 — `Keeper_bootstrap_disabled`(Keeper
   boot가 꺼져 아무 Keeper도 turn을 못 잡음), `No_executable_keeper_fibers`(turn을 돌릴
   Keeper fiber가 없음), `Turn_configuration_error`(Keeper의 turn 설정이 무효라 재시도해도
-  안 바뀜), `Official_client_recovery_required`(공식 클라이언트 Keeper 세션이 명시적 복구를
-  기다림), `Reaction_capacity_below_target`(fleet가 설정된 수보다 적은 Keeper가 반응함),
+  안 바뀜), `Reaction_capacity_below_target`(fleet가 설정된 수보다 적은 Keeper가 반응함),
   `Active_task_owner_without_executable_fiber`(활성 task를 쥔 Keeper에 그 task를 돌릴 fiber가
   없음), `Durable_paused_autoboot_enabled`(스스로 boot하도록 둔 Keeper가 durable pause에
   걸림). scan은 이 타입의 순서대로 검사해 처음 성립하는 하나만 이름 붙인다 — 여럿이 동시에
@@ -1393,23 +1395,20 @@ status: reference
   → [Runtime_candidate_standing.order](../../lib/runtime/runtime_candidate_standing.mli)
 
 **Official-client Session Recovery**
-: 공식 클라이언트 세션에 기록된 `Input_rejected` 때문에 같은 runtime의 새 실행
-  요청을 거절하는 상태. `bootstrap_floor_exceeded`는 줄일 수 있는 이력을 제거한
-  입력도 용량을 넘은 경우이고, `effect_fenced`는 앞선 응답이나 도구 실행이 관측되어
-  입력을 줄여 재실행할 수 없는 경우다. 현재 거절은 provider 호출 전에 일어나며, 앞선
-  시도가 남긴 효과와는 별개다. 상태 표시는 원인·runtime ID·recovery ID를
-  기존 session에서 전달하며, 복구 승인이나 fence 해제를 수행하지 않는다.
-  Fleet는 일시정지되지 않은 `Failing` Keeper의 이 원인을 `recovering`과 구분해
-  `official_client_recovery_required_keeper_count/names`로 표시한다. 이는 운영자
-  조치가 필요한 fleet health 저하 사유이며, 다른 차단 사유가 없으면 `degraded`로
-  표시한다. 실행 fiber의 생존·실행 가능 여부를 바꾸거나 세션 복구를 승인하지 않는다.
-  경계: `vendor_session_full_no_activity`·`vendor_session_full_after_activity`는 이
-  상태가 아니다. Gate 이어가기가 원래 세션을 resume 했는데 세션이 가득 찼다고 거절된
-  기록이고, 뒤쪽은 거절 전에 응답이나 도구 실행이 관측된 경우다. 그 Gate는 다른
-  세션에서 이어갈 수 없어서 operation이 `Gate_session_full` 원인으로 실패하고, 다음
-  일반 턴은 이 기록을 넘기고 새 세션을 연다. `Retry_previous`는 같은 세션에 다시
-  보내게 되므로 쓸 수 없다. Codex는 도구 실행 뒤 넘친 경우에만 이 기록을 쓴다.
-  도구 실행 전이면 같은 thread에서 줄여 다시 보내는 재시도가 아직 가능하다.
+: 공식 클라이언트 세션의 턴이 끝맺지 못했다는 기록(`Recovery_required`). 세션이 무엇을
+  쥐고 있는지 보증할 수 없거나 같은 요청이 또 실패하므로, 다음 실행은 그 세션을 이어받지
+  않고 새 세션을 연다. 사람이 할 일은 없다. 기록에는 실패 종류, recovery ID, 그 전에
+  정산된 턴이 남는다.
+  입력이 크기로 거절된 두 경우는 다음 실행이 시작 입력을 줄이는 근거가 된다.
+  `input_rejected_bootstrap_floor_exceeded`는 줄일 수 있는 이력을 모두 뺀 입력도 용량을
+  넘은 경우이고, `input_rejected_effect_fenced`는 응답이나 도구 실행이 먼저 관측되어
+  그 턴 안에서 줄여 다시 보낼 수 없던 경우다.
+  `vendor_session_full_no_activity`·`vendor_session_full_after_activity`는 Gate 이어가기가
+  원래 세션을 resume 했는데 세션이 가득 찼다고 거절된 기록이고, 뒤쪽은 거절 전에
+  응답이나 도구 실행이 관측된 경우다. 그 Gate는 다른 세션에서 이어갈 수 없어서
+  operation이 `Gate_session_full` 원인으로 실패하고, 다음 일반 턴은 이 기록을 넘기고
+  새 세션을 연다. Codex는 도구 실행 뒤 넘친 경우에만 이 기록을 쓴다. 도구 실행
+  전이면 같은 thread에서 줄여 다시 보내는 재시도가 아직 가능하다.
   Gate 이어가기가 다른 이유로 실패해도 다시 걸 수 없다. 실패한 실행은
   checkpoint를 남기지 않고, 세션도 `Settled`가 아니다. 그래서 operation은 그
   실패 원인 그대로 실패한다.
@@ -1424,8 +1423,7 @@ status: reference
   않은 `Failing` Keeper의 이 원인을 `turn_configuration_error_keeper_count/names`로
   표시하고, 다른 차단 사유가 없으면 `degraded`로 표시하며 `operator_action_required`를
   참으로 만든다. autoboot 대상만 세는 `configuration_blocked_*`와 달리 이 값은 autoboot
-  집합 밖의 수동 Keeper도 포함한다. `recovering`·`official_client_recovery_required`와
-  함께 `Failing` 수를 정확히 분할한다.
+  집합 밖의 수동 Keeper도 포함한다. `recovering`과 함께 `Failing` 수를 정확히 분할한다.
   → [Keeper_registry.failure_reason](../../lib/keeper/keeper_registry_types_failure.mli),
   [blocker](../../lib/keeper/keeper_status_bridge_blocker.ml)
 
@@ -1716,9 +1714,7 @@ status: reference
   화자가 보낸 메시지는 `Keeper_msg_async`가 background fiber로 turn을 열고,
   `Keeper_chat_store`가 Keeper마다 append-only JSONL
   (`.masc/keeper_chat/<sanitized-name>.jsonl`)로 남긴다. Keeper는 다음 turn에서
-  `recent_direct_conversation` observation으로 이 대화를 읽는다. Fusion 심의
-  결론도 요청 Keeper의 *메인* chat lane에 authored 메시지로 남아 이 경로로
-  수령된다(`Fusion_sink`).
+  `recent_direct_conversation` observation으로 이 대화를 읽는다.
   경계: 위의 **Lane**(고정 실행 경로)과 다른 층이다 — Lane은 모델이 도는
   exact-output 작업의 경로이고, chat lane은 Keeper에게 대화가 들어오고 결과가
   배달되는 표면이다. **Official Client Lane**(공식 클라이언트 실행 경로)과도
@@ -2415,9 +2411,11 @@ status: reference
     (`Runtime_exact_output_registry`). target은 이 파일의 HTTP 바인딩에서 만들고, 슬롯의
     전체 기한은 그 provider의 `exact-body-timeout-s`다.
     registry는 부팅 때 만들고, 서버를 거친 설정 저장마다 같은 커밋에서 다시 만든다
-    (#38850). 저장 응답의 `application.exact_output_registry`는 셋 가운데 하나다 —
-    `applied`(`Exact_output_registry_replaced`), `unpublished`(돌고 있는 registry가 없고 저장은 첫 registry를
-    만들지 않는다. 재시작이 필요하다), `kept`(저장한 글도, 그 글이 대신한 파일도 registry를
+    (#38850). 부팅 때 만들지 못한 registry도 저장이 만든다. 저장 응답의
+    `application.exact_output_registry`는 셋 가운데 하나다 —
+    `applied`(`Exact_output_registry_replaced`), `unpublished`(돌고 있는 registry가 없고 저장한 글로도
+    만들지 못한다. 까닭은 `reason`에 있고, 다시 시작해도 같다. 내부 작업이 하나도 없는 글이면
+    `reason`은 `null`이다), `kept`(저장한 글도, 그 글이 대신한 파일도 registry를
     만들지 못한다. 옛 registry가 계속 쓰이지만 파일과 맞지 않고, 다음 부팅은 registry를
     만들지 않는다. startup report에 `exact_output_registry_stale`로 남는다). 저장한 글이
     registry를 만들지 못하면 쓰기 전에 거절하되, 디스크의 파일도 못 만드는 경우는 통과시킨다
@@ -2675,7 +2673,7 @@ status: reference
 : Goal의 선언된 지표(`metric`)를 누가 언제 얼마로 봤는지 남긴 기록 한 건. 값, 증거,
   기록한 사람, 시각, 그 값을 잰 기준의 `criterion_revision`을 함께 적는다.
   Keeper가 `masc_goal_measure`로 남긴다. 증거는 **Evidence Reference**
-  형식(`artifact:`·`note:`·`board:`·`fusion:`)만 받고, 다른 글자는
+  형식(`artifact:`·`note:`·`board:`·`task:`)만 받고, 다른 글자는
   `Invalid_request`로 거절한다.
   - 완료가 아니다: 관측은 Goal phase를 바꾸지 않고 목표 달성을 증명하지도 않는다.
     완료는 **Goal**의 verifier 증명과 사람 확인으로만 정해진다. 그래서 `Completed`·
@@ -2819,35 +2817,33 @@ status: reference
   → [Schedule_domain](../../lib/schedule/schedule_domain.mli) · [Schedule_store](../../lib/schedule/schedule_store.mli) · [Schedule_runner](../../lib/schedule/schedule_runner.mli)
 
 **Fusion**
-: 여러 독립 판단을 비동기로 수집하고 하나의 결론으로 합성하는 실행. 패널 구성원
+: 여러 독립 판단을 모아 하나의 결론으로 합성하는 실행. 패널 구성원
   (panelist)들이 각자 답하고, 심판(judge)이 하나의 종합을 낸다. 실행 단위는 preset이며,
   검증을 통과한 `Validated_preset`만 게이트와 orchestrator로 흐른다. 패널 정체성은
   `panelist_id` — 라벨이 있으면 `label (model)`, 없으면 `model`이고, 같은 model이라도
-  라벨이 다르면 다른 패널이다. JOJ(judge-of-judges)는 1차 심판 여럿과 meta 심판을 둔다.
-  여기서 Fusion은 MASC의 native 패널·심판 실행을 뜻한다. 계산은 Board 없이 진행하며,
-  Board는 결과 증거를 게시하는 best-effort 투영이다. 일반적인 Board 게시 오류에도
-  chat/wake 전달은 진행한다. 단, 기존 게시물과 실행 정체성이 충돌하면 투영을 거절한다.
-  계산 완료와 결과 투영은 별개이며, Lane Add-on의 조립형 계산과도 실행 경로가 다르다.
+  라벨이 다르면 다른 패널이다. JOJ(judge-of-judges)는 preset 의 1차 심판(`judges`)들을
+  마지막 심판(`judge`)에 이은 Patchbay 자리 배선이다.
+  여기서 Fusion은 MASC의 native 패널·심판 실행을 뜻한다. Patchbay의 `fusion:<preset>`
+  모듈 입력 잭에 꽂은 케이블이 실행을 시작한다. 결과는 증거 파일로 남고, 결론은
+  `out.settled`·`out.degraded` 잭에 꽂은 케이블로 나간다. Lane Add-on의 조립형 계산과는
+  실행 경로가 다르다.
   → [Fusion_policy](../../lib/fusion_core/fusion_policy.mli),
   [Fusion_orchestrator](../../lib/fusion/fusion_orchestrator.mli),
-  [Fusion_sink](../../lib/fusion/fusion_sink.mli)
+  [Patchbay_fusion_host](../../lib/patchbay_fusion_host.mli)
 
 **Fusion Seat (자리)**
 : Fusion 실행에서 답을 내는 한 자리. panel 한 명과 judge 하나가 각각 한 자리다
   (`Panel_seat`·`Judge_seat`). 자리마다 경로 이름 하나를 받고, 그 이름을 후보 목록으로
-  풀어 적힌 순서로 시도한다. 실행마다 명단(Fusion Roster)을 바꿀 수 있다.
+  풀어 적힌 순서로 시도한다.
   → [Fusion_types.seat](../../lib/fusion_core/fusion_types.ml)
 
 **Fusion Judge Role (심판 역할)**
-: Fusion 심판 자리(`Judge_seat`)의 정체성 중 위상 종류. `Fusion_types.judge_role`의 닫힌
-  합타입이고, 정체성(panelist_id·stage 번호)을 뺀 종류 라벨이 board meta_json의 `role`
-  필드와 TUI 디코드가 공유하는 어휘다(`judge_role_kind_label`): `single`(simple 위상 단일
-  심판)·`refine`(refine/conditional 2차)·`first`(JOJ 1차, panelist_id 보존)·`meta`(JOJ
-  reconcile)·`stage_meta`(staged JOJ stage reducer, `stage-N`)·`final_meta`(staged JOJ 최종
-  reducer). 한쪽만 아는 종류는 그쪽에서 실패하지 다른 것으로 그려지지 않는다.
-  TUI의 seat 표기는 `judge/<role>/<identity>`이고, panel 자리는 `panel/<id>`다.
+: Fusion 심판 자리(`Judge_seat`)의 역할. `Fusion_types.judge_role`의 닫힌 합타입이고,
+  정체성(panelist_id)을 뺀 종류 라벨은 저장된 자리 배선이 `role` 필드에 쓰는
+  어휘다(`judge_role_kind_label`): `single`(preset 의 `judge` 자리)·`first`(preset 의
+  `judges` 자리, panelist_id 보존). 모르는 종류를 읽으면 오류다.
   경계: 이 "role"은 프롬프트 `<role>` 블록(Keeper Prompt)도, Message의 role도, Board
-  Interest 판정의 `keeper_role`도 아니다 — Fusion 심판의 위상 종류다.
+  Interest 판정의 `keeper_role`도 아니다.
   → [Fusion_types.judge_role](../../lib/fusion_core/fusion_types.mli)
 
 **Fusion Judge Conclusion (심판 종합)**
@@ -2862,8 +2858,7 @@ status: reference
   `resolved_answer`를 거절하고, `insufficient`는 답을 지어내지 않고 빈
   `resolved_answer`를 반환할 수 있다 — 여기서 "비어 있지 않음"은 유니코드 공백을
   넘는 내용을 뜻한다. 제시된 배열 항목 하나가 잘못되면 종합 전체를 `Error`로
-  거절한다. 이 종합은 Board meta_json과 요청 Keeper의 메인 chat lane으로 전달된다
-  (Fusion Delivery Obligation).
+  거절한다. 이 종합은 실행의 증거 파일(`Fusion_evidence_store`)에 남는다.
   → [Fusion_judge_parse](../../lib/fusion_core/fusion_judge_parse.mli)
 
 **Fusion Route (경로 이름)**
@@ -2877,34 +2872,6 @@ status: reference
   용어집 `Exact-output route`(Librarian 같은 단독 모델 작업의 목적별 실행 경로)와 다른
   층이다 — 이쪽은 Fusion 자리의 runtime 후보 순서를 지목한다.
   → [Fusion_seat](../../lib/fusion/fusion_seat.mli)
-
-**Fusion Roster (명단)**
-: 한 Fusion 실행만 preset 의 자리 대신 쓰는 경로 이름 목록. `judge_route` 는 심판 자리
-  하나를, `panel_routes` 는 패널 명단을 바꾼다. `None` 인 칸은 preset 값을 그대로 쓴다.
-  명단을 preset 에 얹는 규칙과 검사는 `Fusion_policy.with_roster` 한 곳에 있고, 검사를
-  통과하지 못하면 `Roster_invalid` 로 거절한다. 바꾸지 않으면 `preset_roster`(두 칸 모두
-  `None`)다. 명단에 적힌 이름은 `route_name` 으로 앞뒤 공백을 떼어 읽는다.
-  → [Fusion_types.roster](../../lib/fusion_core/fusion_types.mli)
-
-**Fusion Delivery Obligation (전달 의무)**
-: Fusion 실행 하나가 접수됐다는 사실을 재시작 뒤에도 되살리려고 남기는 durable 기록.
-  요청 수명주기와 종결의 유일한 진실은 여전히 `Keeper_msg_async`이고, 이 기록은 그
-  일반 기록이 알 수 없는 것만 담는다 — 접수한 Fusion 요청과 종결을 되비출 원래
-  continuation 채널. 워커가 시작되기 전에 `prepare` 로 접수를 남기고(같은 요청 id·같은
-  payload 재생은 `Already_present`, 같은 id·다른 payload 는 `Identity_conflict`), 종결
-  되비추기가 성공한 뒤에만 `remove_delivered` 로 그 기록을 지운다. `inventory` 는 깨진
-  기록을 고치거나 버리지 않고 살릴 수 있는 이웃 옆에 보고한다. 되비추는 쪽은
-  `Fusion_delivery_projector`다.
-  → [Fusion_delivery_obligation](../../lib/fusion/fusion_delivery_obligation.mli)
-
-**Fusion Run Failure Code (Fusion 실행 실패 코드)**
-: 서버가 실패한 실행 기록의 `failure_code`에 남기는 원인입니다. 심판 종합이 실패하면
-  `Fusion_core.Fusion_types.judge_failure_tag`가 반환하는 값(예를 들어 `timeout` 또는
-  `panels_unavailable`)을 기록합니다. 전달이 실패하면 `Fusion_sink.delivery_failure_code`가
-  `delivery_failure`에서 변환한 값(예를 들어 `persistence_failed` 또는 `evidence_unreadable`)을
-  기록합니다.
-  → [Fusion_core.Fusion_types.judge_failure_tag](../../lib/fusion_core/fusion_types.mli),
-  [Fusion_sink.delivery_failure_code](../../lib/fusion/fusion_sink.mli)
 
 **Gate**
 : 외부 효과를 설정된 방식(`Keeper_gate_mode.t`: `Always_allow`·`Auto_judge`·`Manual`,
@@ -2990,10 +2957,10 @@ status: reference
   `Delegate_replied`(되돌릴 가시적 답을 나름)·`Delegate_no_reply`(되돌릴 텍스트 없이
   turn이 끝남; 도구로 다른 곳에 썼는지 아무 말도 안 했는지는 가르지 않는다)·`Delegate_failed`
   (실패 상세). 자극 id는 `keeper-delegate:<operation_id>`이고, 한 위임은 한 번만 답하므로
-  operation id 하나로 완전한 키다. 답은 먼저 커밋되고 그 뒤에 알린다 — 커밋은 HITL·Fusion과
+  operation id 하나로 완전한 키다. 답은 먼저 커밋되고 그 뒤에 알린다 — 커밋은 HITL 결정과
   같은 fail-closed durable 경로를 쓰고, 뒤따르는 live wake는 힌트일 뿐이라 `Running`
   Keeper에게만 닿고 실패는 로그로 남긴다(자극은 이미 큐에 있어 다음 admitted turn에 읽힌다).
-  `Fusion_completed`·`Hitl_resolved`와 같은 부류다. 반환 텍스트가 미리보기 상한(480 바이트)을
+  `Hitl_resolved`와 같은 부류다. 반환 텍스트가 미리보기 상한(480 바이트)을
   초과하면 말단을 침묵 절단하지 않고 `masc_keeper_delegate_status` 조회를 명시적으로 안내한다(#41766).
   → [Keeper_delegate_completion_wake](../../lib/keeper/keeper_delegate_completion_wake.mli) ·
   [Keeper_event_queue](../../lib/keeper_runtime/keeper_event_queue.mli) ·
@@ -3003,9 +2970,9 @@ status: reference
 : Keeper 프롬프트의 대기 사건 행(`pending_board_event`)에서 긴 본문이 프롬프트 공간을
   과도하게 차지하거나 반대로 말단 데이터가 침묵 유실되는 것을 방지하는 정합성 계약(#41766).
   다른 Keeper에게 맡긴 위임 완료 답변(`delegate_completion`)이나 비동기 컴포지션 실패·취소 상세
-  (`composition_completion`), Fusion 심판 결과(`fusion_completion`) 등은 공통으로 480 바이트의
+  (`composition_completion`), Task 판정(`task_outcome`) 등은 공통으로 480 바이트의
   공백 제거(`String.trim`) 기준 미리보기 상한(`delegate_reply_preview_max_len`,
-  `fusion_result_preview_max_len`)을 적용한다. 본문이 잘릴 때의 동작과 원문 조회 안내는 사건 종류별로
+  `event_row_preview_max_len`)을 적용한다. 본문이 잘릴 때의 동작과 원문 조회 안내는 사건 종류별로
   명확히 분리된다:
   1. 위임 완료 답변(`Delegate_replied`, `Delegate_failed`): 480 바이트 초과 시 줄임표(`...`)로 끝을
      자르되 결코 침묵 절단(`silent cut`)하지 않고, `masc_keeper_delegate_status` 조회 경로와
@@ -3013,10 +2980,6 @@ status: reference
      경로는 operation 기록이 보존되어 있을 때 유효하며, 보존 기간 만료 등으로 기록 부재 시 원문 복원은 불가).
   2. 비동기 컴포지션 완료(`Composition_completed`): 성공 시에는 중복 적재를 막기 위해 본문을 비우고,
      실패나 취소 상세가 480 바이트를 초과하면 `request_id`와 함께 침묵 절단을 방지한다.
-  3. Fusion 심판 완료(`Fusion_completed`): 결과 메시지를 480 바이트 상한으로 자르되, 싱크가 증거
-     게시글을 작성하여 `board_post_id`가 존재하는 경우에 한해 `masc_fusion_status` 조회 경로와
-     `run_id`를 덧붙인다. `board_post_id`가 빈 문자열(`""`)인 종단 실패나 취소의 경우, 영속 증거가
-     없으므로 헛된 조회를 막기 위해 조회 안내를 덧붙이지 않는다.
   → [Keeper_world_observation](../../lib/keeper/keeper_world_observation.ml) ·
   [Prompt_names](../../lib/prompt_registry/prompt_names.mli) ·
   [Keeper prompt](../../config/prompts/keeper.md)
@@ -3174,14 +3137,13 @@ status: reference
 
 **Evidence Reference (증거 참조)**
 : 관찰·검증·제출·상태 전환에 다는 근거. `evidence_refs` 같은 필드로 나른다.
-  검증 저장소가 읽는 형식은 `artifact:`, `note:`, `board:`, `fusion:`, `task:` 다섯이다.
+  검증 저장소가 읽는 형식은 `artifact:`, `note:`, `board:`, `task:` 넷이다.
   `note:<text>`는 허용된 서술형 근거다. Task 전이에 붙이는 `handoff_context.evidence_refs`는
-  이 다섯과 그룹 검사 실행 `check:` 만 받고, 다른 형식이 하나라도 있으면 전이를 거절한다.
+  이 넷과 그룹 검사 실행 `check:` 만 받고, 다른 형식이 하나라도 있으면 전이를 거절한다.
   제출은 끝난 실행의 `check:` 만 받는다.
   Task 인계 요약과 완료 메모도
-  이 형식으로 바뀌어 붙는다. `note:` 근거는 파일이나 Board 글, Fusion 실행이 실제로
-  있다는 증명이 아니다. 다른 곳의 `evidence_refs`는 각자 규칙을 따른다. 예를 들어
-  운영자 판정(`Operator_judgment`)은 앞뒤 공백을 자르고 빈 줄만 버릴 뿐 형식은 보지 않는다.
+  이 형식으로 바뀌어 붙는다. `note:` 근거는 파일이나 Board 글이 실제로
+  있다는 증명이 아니다. 다른 곳의 `evidence_refs`는 각자 규칙을 따른다.
   → [Workspace_verification_store](../../lib/workspace/workspace_verification_store.ml),
   [Workspace_task_verification](../../lib/workspace/workspace_task_verification.ml),
   [Tool_task_completion_review](../../lib/task/tool_task_completion_review.mli)
@@ -3303,17 +3265,6 @@ status: reference
 : Keeper가 `keeper_skill`(또는 Claude Code 호환 `Skill` 레시피)로 본문과 참조 파일을 읽고 적용할 방법을 판단하는 Skill. `Skill` 도구는 마크다운 본문을 인라인으로 반환하며 `Read`와 동시 실행 안전(`Concurrent`)으로 분류된다(#43389).
   본문을 읽었다는 사실은 그 절차를 실행했거나 성공했다는 증거가 아니다.
   선택적으로 제공되는 JEV 적용 가능성 의견도 권한·실행·성공의 증거가 아니다.
-
-**Isolated Job (격리 Job)**
-: `keeper_job_start`가 argv를 Docker 안에서 따로 돌리는 작업. 작업은 전용 작업 공간을 쓰고
-  네트워크·자격증명·Keeper 신원·호스트 작업 공간 마운트가 없다. 복사되는 것은 체크섬을
-  확인한 입력 artifact뿐이다. 시작하면 내구성 있는 `job_id`를 돌려주며, 이 핸들은 Keeper 턴과
-  서버 재시작을 넘어 남는다. 이후 도구는 그 정확한 `job_id`를 받는다 —
-  `keeper_job_status`(백엔드 상태를 대조하며 종결 증거를 저장할 수 있다)·`keeper_job_cancel`·
-  `keeper_job_result`(저장된 결과만 읽고 백엔드를 건드리지 않는다. 확정 전에는 `Deferred`).
-  시작이 확정되지 않았다고 같은 명령을 새로 시작하지 않는다 — 원래 핸들을 조회한다.
-  → [Keeper_owned_job_store](../../lib/keeper/keeper_owned_job_store.mli) ·
-  [도구 정의](../../lib/tool_schemas/tool_schemas_owned_job.mli)
 
 **Group Check (그룹 검사)**
 : 그룹 파일의 `[check.<이름>]` 이 정한 검사. 구성원 Keeper 가 `keeper_check_start` 에

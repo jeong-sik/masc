@@ -69,7 +69,8 @@
   background: var(--ct-active);
   border-color: transparent;
 }
-.ct-title :is(.ct-scope-switch,.ct-actions) button:not(.ct-add), .ct-controls :is(.ct-by-work, .ct-summary) { border-color: transparent; }
+.ct-title :is(.ct-scope-switch,.ct-actions) button:not(.ct-add), .ct-controls .ct-summary { border-color: transparent; }
+.ct-view .ct-summary { min-height: 30px; font-size: var(--fs-13); padding: 4px 10px; }
 .ct-controls .ct-title .ct-summary[aria-pressed="true"] { background: var(--accent-12); }
 .ct-controls .ct-title button[aria-pressed="true"] { background: var(--ct-fill); color: var(--ct-ink); }
 .ct-controls .ct-title .ct-waiting[aria-pressed="true"] { background: var(--warn-soft); color: var(--warn-fg); }
@@ -313,7 +314,7 @@
   border-color: color-mix(in srgb,var(--info-fg) 26%,transparent);
 }
 .ct-services small, .ct-choices small { color: var(--fg-3); font-weight: 500; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-/* One service mark across the work list, filter menus, headers and rows.
+/* One service mark across the filter menus, headers and rows.
    The trailing check in a selected menu item keeps its own control color. */
 .ct-view [data-provider] > :where(.identity-mark, svg:first-child) { color: var(--info-fg); }
 .ct-view [data-provider="masc-ask"] > svg:first-child { color: light-dark(#7553bd, #c9acff); }
@@ -601,7 +602,4 @@
   .ct-view[data-focused="true"] .ct-title button { min-height: 34px; gap: 3px; padding: 5px 7px; }
   .ct-view[data-focused="true"] :is(.ct-scope-switch, .ct-waiting) svg { display: none; }
   .ct-view[data-focused="true"] .ct-actions { margin-inline-start: auto; }
-}
-@container connector-feed (max-width: 23rem) {
-  .ct-view[data-focused="true"] .ct-title button.ct-by-work { font-size: 0; gap: 0; }
 }

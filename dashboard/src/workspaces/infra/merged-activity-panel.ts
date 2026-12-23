@@ -7,11 +7,11 @@ import { useEffect, useState, type SyntheticEvent } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { StructuredPayloadView } from '../../components/primitives'
 import { sessionEpoch } from '../../core'
+import { accessLost } from '../../core/transport'
 import { html } from '../../lib/html'
 import { expectWireRecord } from '../../lib/wire-decode'
 import { formatUnixTs } from './types'
 import {
-  accessLost,
   useActivityOpening,
   useActivityPage,
   type ActivityConnection,

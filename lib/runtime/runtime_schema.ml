@@ -567,26 +567,15 @@ let stated_thinking (model : model_spec) =
 (** {1 Layer 3: Binding — provider × model} *)
 
 type cache_retention =
+  Llm_provider.Capability_vocab.cache_retention =
   | Five_minutes
   | One_hour
   | In_memory
   | Twenty_four_hours
 [@@deriving show, eq, enumerate]
 
-let cache_retention_to_string = function
-  | Five_minutes -> "5m"
-  | One_hour -> "1h"
-  | In_memory -> "in_memory"
-  | Twenty_four_hours -> "24h"
-;;
-
-let cache_retention_of_string = function
-  | "5m" -> Some Five_minutes
-  | "1h" -> Some One_hour
-  | "in_memory" -> Some In_memory
-  | "24h" -> Some Twenty_four_hours
-  | _ -> None
-;;
+let cache_retention_to_string = Llm_provider.Capability_vocab.cache_retention_to_string
+let cache_retention_of_string = Llm_provider.Capability_vocab.cache_retention_of_string
 
 type binding =
   { provider_id : string

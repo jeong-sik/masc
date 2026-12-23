@@ -2351,16 +2351,12 @@ let test_private_state_cannot_become_shared () =
 let test_storage_with_keeper_sources () =
   with_installation (fun _ config _ _ root ->
     let directory = Filename.concat root ".masc/config/lane-addons" in
-    List.iter (fun (run_id, keeper) ->
-      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id ~keeper
-        ~preset:"default" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:1.)
-      ["storage-a", "editor"; "storage-b", "listener"];
     let access = Lane_addon_sources.Keeper "editor" in
     let bytes = {|id="private-transfer"
 run_id="editor-world"
 manifest_path="../../package.toml"
 [binding]
-sources=[{kind="fusion_run",source_id="a",run_id="storage-a"}]
+sources=[]
 |} in
     let save mode extra = Runtime.save_declaration ~access ~config
       (`Assoc (["mode",`String mode; "file_name",`String "private.toml"; "source_text",`String bytes] @ extra))
@@ -2375,14 +2371,45 @@ sources=[{kind="fusion_run",source_id="a",run_id="storage-a"}]
       | Error {Lane_addon_declaration.current=None;_} -> true
       | Ok _ | Error {current=Some _;_} -> false in
     check bool "a matching old source revision cannot authorize a different manifest" true (denied (read ()));
-    check bool "old repair authority supplies no declaration text" true
+    check bool "a save at that revision supplies no declaration text" true
       (denied (save "save" ["expected_source_revision",member "source_revision" before]));
+    (* Each of these is private to the Keeper whose identity its webhook
+       carries. Both are off, so neither needs a signing key. *)
+    write (Filename.concat root ".masc/inbox.toml") {|id="inbox"
+revision="1"
+title="Inbox"
+image="fixture/image"
+command=["fixture"]
+contributions=["observe"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=4096
+[world.outputs.received]
+all_lanes=true
+|};
+    List.iter (fun keeper ->
+      write (Filename.concat directory (keeper ^ ".toml")) (Printf.sprintf {|id=%S
+enabled=false
+run_id="editor-world"
+manifest_path="../../inbox.toml"
+[binding]
+sources=[]
+[[webhooks]]
+id="receive"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="keeper",keeper=%S}
+output_id="received"
+secret_name="signing"
+|} keeper keeper)) ["editor"; "listener"];
     write (Filename.concat directory "private.toml") {|id="private-transfer"
 operator_authority=true
 run_id="editor-world"
 manifest_path="../../package.toml"
 [binding]
-sources=[{kind="fusion_run",source_id="a",run_id="storage-a"},{kind="fusion_run",source_id="b",run_id="storage-b"}]
+sources=[{kind="lane_output",source_id="a",installation_id="editor",selection="latest_completed"},{kind="lane_output",source_id="b",installation_id="listener",selection="latest_completed"}]
 |};
     let report = Runtime.reconcile_configuration ~config ~directory |> unwrap in
     check bool "combining Keeper inputs does not hide their owners" true

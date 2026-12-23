@@ -1,7 +1,6 @@
 
 (** Tool_operator — MCP tools for operator observation and intervention
-    (snapshot / digest / action / confirm / judgment / surface
-    audit).
+    (snapshot / digest / action / confirm / task recovery).
 
     Single dispatch entry: {!dispatch}.  Two schema lists exposed
     so the Agent Core adapter can advertise the operator-remote subset
@@ -54,10 +53,7 @@ val dispatch :
     - [masc_operator_task_recovery_resolve] — exact Task owner/version
       recovery CAS (claimed/in-progress -> todo, or awaiting_verification
       repair-required review original reconciliation).
-    - [masc_operator_confirm] — confirm a pending action.
-    - [masc_operator_judgment_write] — record a judgment (hidden
-      from default catalog).
-    - [masc_operator_judgment_latest] — read latest judgment. *)
+    - [masc_operator_confirm] — confirm a pending action. *)
 
 (** {1 Catalog surfaces}
 

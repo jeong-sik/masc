@@ -154,6 +154,10 @@ val openings_from : first_message:int -> Agent_core.Types.message list -> openin
 val openings_atom_count : openings -> int
 (** The history's atom count, as {!annotate} gives it. *)
 
+val opening_message : openings -> int -> Agent_core.Types.message option
+(** The message that opens atom [atom]; [None] when the list has no such
+    atom. *)
+
 val opening_digest : openings -> int -> string option
 (** {!atom_opening_digest} of the history [openings] was built from. *)
 

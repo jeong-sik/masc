@@ -97,7 +97,6 @@
   (re_export masc_eio_context)
   ; Pool unit tests need access to Pool module.
   (re_export masc.http_client)
-  (re_export masc.discovery_cache)
   (re_export masc.embedded_config)
   (re_export masc.json_field)
   (re_export masc.keeper_cost_coverage)
@@ -195,7 +194,6 @@
   (re_export masc.auth)
   (re_export masc.fd_accountant)
   (re_export masc.tool_schemas)
-  (re_export masc.tool_schemas_specs)
   (re_export masc.tool_catalog_surfaces)
   (re_export masc.config_dir_resolver)
   ;; Runtime_name leaf extracted to lib/runtime_id/.

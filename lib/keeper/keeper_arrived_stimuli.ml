@@ -43,9 +43,8 @@ let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
       | Keeper_event_queue.Low )
     , ( Keeper_event_queue.Tool_result_ready _
       | Keeper_event_queue.Delegate_completed _
-      | Keeper_event_queue.Fusion_completed _
       | Keeper_event_queue.Composition_completed _
-      | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
+      | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
       | Keeper_event_queue.Schedule_due _
       | Keeper_event_queue.Bootstrap ) ) -> FollowUp
   | ( Keeper_event_queue.Immediate
@@ -117,7 +116,6 @@ let receipt_id_of_payload : Keeper_event_queue.stimulus_payload -> string option
   | Keeper_event_queue.Board_routing_pending _
   | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Bootstrap
-  | Keeper_event_queue.Fusion_completed _
   | Keeper_event_queue.Schedule_due _
   | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Hitl_resolved _
@@ -127,7 +125,7 @@ let receipt_id_of_payload : Keeper_event_queue.stimulus_payload -> string option
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
+  | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Patchbay_event _ -> None
 ;;
@@ -206,7 +204,7 @@ let urgency_text = function
 ;;
 
 (* The other completion rows name what finished and how it ended
-   (keeper_delegate_completed, keeper_composition_completed, fusion_completed).
+   (keeper_delegate_completed, keeper_composition_completed).
    A retained result's row holds only the SHA-256 of its receipt, so the line
    asks [receipt] for the receipt's own coordinates. *)
 let max_receipt_field_bytes = 96

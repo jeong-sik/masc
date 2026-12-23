@@ -133,7 +133,7 @@ class WorkspaceSampling(unittest.TestCase):
             session_headers = {"Cookie": "__Host-masc_session=" + cookie, "Origin": origin}
             with urlopen(Request(origin + "/auth/session", headers=session_headers), timeout=5) as answer:
                 csrf = json.load(answer)["csrf_token"]
-            stale = {"scenario_source": scenario.read_text(), "runtime_ids": ["deepseek.smoke"],
+            stale = {"scenario_source": scenario.read_text(), "runtime_ids": ["deepseek.deepseek-v4-flash"],
                      "source_path": str(config / "runtime.toml"), "source_revision": "0" * 64}
             request = Request(origin + "/api/v1/runtime/token-sample", data=json.dumps(stale).encode(),
                               headers={**session_headers, "x-masc-csrf-token": csrf, "Content-Type": "application/json"})
@@ -161,7 +161,7 @@ class WorkspaceSampling(unittest.TestCase):
                     if snapshot.get("active") == 1 and snapshot.get("queue_length") == 1:
                         return True
                 return False
-            sample = ["runtime-token-sample", *common, "--scenario", str(scenario), "--runtime", "deepseek.smoke"]
+            sample = ["runtime-token-sample", *common, "--scenario", str(scenario), "--runtime", "deepseek.deepseek-v4-flash"]
             request_id = "019b0000-0000-7000-8000-000000000001"
             def cli(args, exit_code):
                 result = subprocess.run([str(BINARY), *args], cwd=base, env=env, capture_output=True,

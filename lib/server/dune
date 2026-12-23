@@ -13,7 +13,6 @@
   keeper_stream_media_state
   server_dashboard_schedule_evidence
   server_dashboard_runtime_declaration_projection
-  server_dashboard_fusion_run_projection
   server_dashboard_runtime_request
   server_dashboard_http_schedule_actions
   server_dashboard_http_keeper_event_queue_operator_execute
@@ -102,10 +101,6 @@
   masc.native_file_change
   masc.rocq_registry
   masc.dashboard_rocq
-  ;; GET /api/v1/dashboard/fusion-runs/:run_id names
-  ;; Fusion_run_registry directly; dune does not re-export it through the masc
-  ;; dep, so masc_server lists masc.fusion_core explicitly.
-  masc.fusion_core
   masc.run_registry_core
 ;; GET /api/v1/tool-metrics/series reads the series from the store directly;
   ;; dune does not re-export it through the masc dep.
@@ -178,7 +173,6 @@
   masc.telemetry_coverage_gap
   masc.telemetry_unified_source
   masc.telemetry_unified
-  masc.discovery_cache
   masc.keeper_contract
   masc.keeper_log_history
   masc.keeper_efficiency

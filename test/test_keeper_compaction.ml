@@ -2235,11 +2235,13 @@ let test_acp_producers_compact_the_list_the_next_session_starts_from () =
   in
   let start_length keeper_id =
     List.length
-      (Keeper_acp_runtime.For_testing.hydrate_start_messages
+      (Keeper_acp_start_list.load
          ~keepers_dir
          ~keeper_id
          ~prefer_handoff:true
-         history)
+         ~initial:history
+         history
+       |> Keeper_acp_start_list.messages)
   in
   let latest_intent keeper_id =
     match ok_compaction (C.latest_anchor ~keepers_dir ~keeper_id) with

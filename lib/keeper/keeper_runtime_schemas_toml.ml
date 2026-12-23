@@ -21,9 +21,6 @@
 
 let schema_of_name = Tool_definition_embedded.schema
 
-let fusion = schema_of_name "masc_fusion"
-let fusion_decision = schema_of_name "masc_fusion_decision"
-let fusion_status = schema_of_name "masc_fusion_status"
 let peer_artifact = schema_of_name "keeper_artifact_transfer"
 let artifact_read = schema_of_name "keeper_artifact_read"
 let artifact_draft = schema_of_name "keeper_artifact_draft"
@@ -37,9 +34,7 @@ let keeper_analyze_image = schema_of_name "keeper_analyze_image"
 let keeper_image_read = schema_of_name "keeper_image_read"
 let keeper_generate_image = schema_of_name "keeper_generate_image"
 let keeper_music_render = schema_of_name "keeper_music_render"
-(* Provider Files tools. *)
-let file_upload = schema_of_name "masc_file_upload"
-let file_delete = schema_of_name "masc_file_delete"
+(* Provider Files tool. *)
 let file_list = schema_of_name "masc_file_list"
 
 (* The order a model reads these in; [Config.raw_all_tool_schemas] splices
@@ -54,11 +49,6 @@ let schemas =
   ; identity_resource
   ; skill_publish
   ; skill_update
-  ; fusion
-  ; fusion_decision
-  ; fusion_status
-  ; file_upload
-  ; file_delete
   ; file_list
   ; keeper_analyze_image
   ; keeper_image_read

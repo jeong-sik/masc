@@ -7077,13 +7077,22 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                       ( Line_plain
                       , Say.make
                           ~ko:
-                            "서버가 아직 복원하는 중일 수 있습니다. [r] 로 다시 \
-                             읽으면 아래 saved_settings 가 지금 설정이 이 \
-                             프리셋과 같은지 말합니다"
+                            ("서버가 아직 복원하는 중일 수 있습니다. [r] 로 다시 \
+                              읽으세요. 아래 saved_settings 가 matches 면 \
+                              복원됐습니다. differs 여도 복원됐을 수 있습니다. \
+                              목록의 _autosave 가 「state before restoring "
+                            ^ pm.name
+                            ^ "」이고 방금 만들어졌으면 복원은 이미 시작됐습니다. \
+                               그때 또 복원하면 복원 전 상태가 없어집니다")
                           ~en:
-                            "The server may still be at work. Press [r] to read \
-                             again: saved_settings below says whether the \
-                             settings are those of this preset" );
+                            ("The server may still be at work. Press [r] to read \
+                              again. It is restored when saved_settings below \
+                              says matches, and may be when it says differs. If \
+                              _autosave in the list was made just now and is the \
+                              state before restoring "
+                            ^ pm.name
+                            ^ ", the restore has begun, and another one would \
+                               leave nothing of the state from before") );
                     ]
                 | Runtime_store.Restore_unread reason ->
                     [

@@ -11,7 +11,8 @@ open Masc
 
 (* Answers [initialize], [session/new] and [session/prompt], and anything
    else with an empty result. It starts by writing the arguments after its
-   own three to [<first argument>.argv]. At [session/new] it writes its
+   own three to [<first argument>.argv], and adds each prompt it gets to
+   [<first argument>.prompts], one a line. At [session/new] it writes its
    working folder to its first argument. With "lock" as its second, it then
    makes a [locked] folder there that no removal can empty: a file in a
    folder whose mode is 0o500. *)
@@ -112,6 +113,8 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": req_id, "result": {
             "sessionId": session, "configOptions": []}})
     elif method == "session/prompt":
+        with open(cwd_marker + ".prompts", "a") as prompts:
+            prompts.write(json.dumps(msg["params"]["prompt"]) + "\n")
         if scenario in ("capacity", "body", "body-after-text", "client-limit"):
             first = not os.path.exists(cwd_marker + ".events")
             text = json.dumps(msg["params"]["prompt"])
@@ -210,6 +213,7 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
       ?input_source ?on_guidance_prepared ?hooks ?on_memory_capacity_refusal ?fork_history
       ?(on_transmitted_model_input=ignore)
       ?(tools = []) ?on_official_client_tool_boundary
+      ?(initial_messages = []) ?librarian_front ?on_carried_front ?on_model_input_window_observation
       ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ?posture host_switch =
   let config : Runtime_execution.acp_client =
     { driver
@@ -261,7 +265,10 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
         ~system_prompt:"System prompt."
         ~tools
         ?on_official_client_tool_boundary
-        ~initial_messages:[]
+        ~initial_messages
+        ?librarian_front
+        ?on_carried_front
+        ?on_model_input_window_observation
         ~model_input_projection:None
         ~on_transmitted_model_input
         ~hooks
@@ -676,6 +683,115 @@ let test_capacity host_switch ~sessionless request () =
       check (list string) "what the host actually received" wire sent))
 ;;
 
+(* The host refuses the first prompt for its size, so the stored turns are
+   compacted and a fresh session starts from the handoff list. That list keeps
+   the last three turns, and Memory read the first ten: turns 11 and 12 go out
+   whole. The history's own numbers reach neither record of the start. *)
+let test_a_fresh_start_sends_every_turn_memory_has_not_read () =
+  let module Store = Keeper_canonical_turn_store in
+  let module Front = Model_input_front.Stored in
+  let module Window = Runtime_model_input_tail_window in
+  let keeper_name = "handoff-start" in
+  let turns = List.init 12 succ in
+  let turn_id turn = Printf.sprintf "%s#%d" keeper_name turn in
+  let question = Printf.sprintf "question-%d." and answer = Printf.sprintf "answer-%d." in
+  let history_turn turn =
+    let open Agent_core.Types in
+    let id = Printf.sprintf "call-%d" turn in
+    [ make_message
+        ~metadata:[ Store.canonical_turn_id_metadata_key, `String (turn_id turn) ]
+        ~role:User
+        [ Text (question turn) ]
+    ; make_message ~role:Assistant [ ToolUse { id; name = "read_file"; input = `Assoc [] } ]
+    ; make_message
+        ~tool_call_id:id
+        ~role:Tool
+        [ ToolResult
+            { tool_use_id = id
+            ; content = String.make 12_000 'r'
+            ; outcome = Tool_succeeded
+            ; json = None
+            ; content_blocks = None
+            }
+        ]
+    ; make_message ~role:Assistant [ Text (answer turn) ]
+    ]
+  in
+  let history = List.concat_map history_turn turns in
+  let atoms_read = 10 * 3 and messages_read = 10 * 4 in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+    List.iter
+      (fun turn ->
+         match
+           Store.commit_turn
+             ~keepers_dir
+             ~keeper_id:keeper_name
+             ~turn_id:(Ids.Turn_id.of_string (turn_id turn))
+             ~runtime_kind:Store.Acp_cli
+             ~runtime_id:"host-folders.agy"
+             ~user_input:(question turn)
+             ~input_speaker:None
+             ~tool_calls_json:(`List [])
+             ~assistant_output:(answer turn)
+             ~usage_json:(`Assoc [])
+             ~created_at:(float_of_int turn)
+             ()
+         with
+         | Ok (_ : Store.canonical_turn) -> ()
+         | Error error -> fail (Store.store_error_to_string error))
+      turns;
+    let windows = ref [] and starts = ref [] in
+    Eio_main.run (fun env ->
+      ignore
+        (run_turn
+           ~env
+           ~base_path
+           ~keeper_name
+           ~script
+           ~cwd_marker
+           ~lock:false
+           ~posture:Runtime_native_tools.Native_none
+           ~scenario:"capacity"
+           ~initial_messages:history
+           ~librarian_front:
+             (Keeper_turn_driver_try_provider.Covered
+                { end_atom = atoms_read; working_state = None })
+           ~on_carried_front:(fun _ ~transmitted_bytes:_ ~sends_from ->
+             starts := sends_from :: !starts)
+           ~on_model_input_window_observation:(fun window -> windows := window :: !windows)
+           Turn_switch
+         : Runtime_acp_client.close_outcome));
+    let prompts = In_channel.with_open_bin (cwd_marker ^ ".prompts") In_channel.input_lines in
+    let sends prompt turn =
+      ( turn
+      , String_util.contains_substring prompt (question turn)
+      , String_util.contains_substring prompt (answer turn) )
+    in
+    (match prompts with
+     | [ refused; fresh ] ->
+       let kept = [ 10; 11; 12 ] in
+       let unread_only = [ 10, false, false; 11, true, true; 12, true, true ] in
+       check (list (triple int bool bool)) "the refused start sent the history's unread turns"
+         unread_only (List.map (sends refused) kept);
+       check (list (triple int bool bool)) "and so does the start from the handoff list"
+         unread_only (List.map (sends fresh) kept)
+     | prompts -> failf "expected a refused prompt and a fresh one, got %d" (List.length prompts));
+    (match !starts with
+     | Keeper_request_start.From_handoff_list
+       :: Keeper_request_start.From_message { message; rows_before = _ }
+       :: _ ->
+       check int "the refused start is a place in the history" messages_read message
+     | _ -> fail "the fresh start was recorded as a place in the history");
+    match !windows with
+    | { Window.model_input_front = Front.Handoff_list; transmitted_atoms }
+      :: { Window.model_input_front = Front.At_atom { message; digest = _ }; transmitted_atoms = _ }
+      :: _ ->
+      check int "the fresh start carried both turns" 4 transmitted_atoms;
+      check int "the refused window opens on the history's message" messages_read message
+    | _ -> fail "the fresh window was recorded as a place in the history")
+;;
+
 (* A session may need to shrink its input after the host was admitted.
    The runtime can acquire a personal owner between the two starts. *)
 let test_host_recheck host_switch ~before_first () =
@@ -848,6 +964,10 @@ let () =
      @ [ "declared folders"
          , [ test_case "declared folders stay out of private folders" `Quick
                test_declared_folders_stay_out_of_private_folders
+           ] ]
+     @ [ "handoff list"
+         , [ test_case "a fresh start sends every turn Memory has not read" `Quick
+               test_a_fresh_start_sends_every_turn_memory_has_not_read
            ] ]
      @ [ "writer", [test_case "cancel during input admission" `Quick test_cancelled_admission]
        ; "stop", [ test_case "a late 429 cannot replace the host stop" `Quick

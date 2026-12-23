@@ -21,7 +21,7 @@ let kind_name (read : E.read) = match read.kind with Record -> "record" | Live -
 
 let test_each_tool_of_the_surface_has_a_kind () =
   check bool "the readers of the captured record are record reads" true
-    (E.kind_of_tool "masc_board_post_get" = E.Record && E.kind_of_tool "masc_fusion_status" = E.Record
+    (E.kind_of_tool "masc_board_post_get" = E.Record
      && E.kind_of_tool "keeper_tasks_list" = E.Record && E.kind_of_tool "keeper_artifact_read" = E.Record);
   check bool "the lookups at review time are live reads" true
     (E.kind_of_tool "tool_read_file" = E.Live && E.kind_of_tool "tool_search_files" = E.Live

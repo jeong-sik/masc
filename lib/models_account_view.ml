@@ -30,6 +30,7 @@ type account =
   ; enabled : bool
   ; billing : billing
   ; login : string option
+  ; login_command : string option
   ; same_login_as : string list
   ; standing : Runtime_standing.standing option
   ; account_fact_noted_at : float option
@@ -68,6 +69,13 @@ let billing_of known (provider : Runtime_schema.provider) login =
           | Error
               (Email.Source_unavailable | Source_unrecognized | Not_reported | Invalid_email) )
       | None ) ) -> Subscription
+;;
+
+(* Signing in changes nothing for an account that spends a key. *)
+let login_command billing provider =
+  match billing with
+  | Subscription -> Runtime_setup_login_client.terminal_sign_in provider
+  | Api_key | Local -> None
 ;;
 
 let amount_of (window : Usage.window) =
@@ -198,16 +206,18 @@ let load ~now (config : Runtime_schema.config) =
   in
   let account_of known places (provider : Runtime_schema.provider) =
     let login = List.assoc_opt provider.id logins in
+    let billing = billing_of known provider login in
     let read = read_of provider.id in
     { name = provider.id
     ; label = provider.display_name
     ; place = place_of places provider.id
     ; enabled = provider.enabled
-    ; billing = billing_of known provider login
+    ; billing
     ; login =
         (match login with
          | Some (Ok { Email.email; _ }) -> Some (Email.to_string email)
          | Some (Error _) | None -> None)
+    ; login_command = login_command billing provider
     ; same_login_as = same_login_as provider.id
     ; standing =
         Option.bind read (fun (account : Runtime_accounts_view.account) -> account.standing)

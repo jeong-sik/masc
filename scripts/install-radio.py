@@ -10,6 +10,7 @@ signing keys, and writes the Lane Add-on declaration and Patchbay patch TOMLs.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from contextlib import contextmanager
 import errno
 import fcntl
@@ -36,9 +37,11 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import clock_model
 from models import (MAX_CONFIG_BYTES, StationConfig, binding_id, directory, load_spotify_toml, plain,
                     read_private_file, slug, workspace_root)
 from patchbay_signal import signing_key
+import recording_decider
 from voice import DialogueModel
 
 
@@ -100,6 +103,12 @@ def _validate_port(value: int | None, name: str) -> int | None:
 
 DEFAULT_KEEP_RELEASES = 3
 HASH_DIR_RE = re.compile(r"[0-9a-f]{64}")
+PROGRAM_GREETING_SECONDS = 10
+# The programs that judge for the station. Each first names its keys, and the package knows which it needs.
+PROGRAMS: dict[str, Callable[[str], bool]] = {
+    "masc-radio-decide": clock_model.same_names,
+    "masc-radio-recording": recording_decider.same_names,
+}
 
 
 def _validate_keep_releases(value: int) -> int:
@@ -1238,6 +1247,20 @@ def _stable_executable_path(raw_path: str, label: str, *, allow_which: bool = Fa
     return str(_normalize_homebrew_cellar(preserved))
 
 
+def _carry_program(name: str, source: str, package: Path):
+    """Put a copy into the package and ask it for its keys. The worker would refuse one that names others."""
+    copy = package / name
+    shutil.copyfile(source, copy)
+    os.chmod(copy, 0o700)
+    try:
+        greeting = subprocess.run([copy], cwd=package, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  timeout=PROGRAM_GREETING_SECONDS).stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"{name} does not name its keys ({type(exc).__name__}): {source}") from exc
+    if not PROGRAMS[name](greeting.decode("utf-8", "replace")):
+        raise ValueError(f"{name} names other keys than this package. Pass the one built from this commit: {source}")
+
+
 def install_radio(args) -> dict:
     installation = slug(args.installation, "installation")
     keep_releases = _validate_keep_releases(getattr(args, "keep_releases", DEFAULT_KEEP_RELEASES))
@@ -1270,10 +1293,14 @@ def install_radio(args) -> dict:
         if args.ffmpeg
         else None
     )
-    decide = getattr(args, "decide", None)
-    decide_bin = _stable_executable_path(decide, "masc-radio-decide", allow_which=True) if decide else None
-    recording = getattr(args, "recording", None)
-    recording_bin = _stable_executable_path(recording, "masc-radio-recording", allow_which=True) if recording else None
+    programs = {}
+    for name, path in (("masc-radio-decide", getattr(args, "decide", None)),
+                       ("masc-radio-recording", getattr(args, "recording", None))):
+        if path:
+            try:
+                programs[name] = _stable_executable_path(path, name, allow_which=True)
+            except ValueError as exc:
+                raise ValueError(f"{exc}. Pass the one built from the commit you publish.") from exc
 
     key_file = _validate_regular_no_symlink(args.elevenlabs_key_file, "elevenlabs-key-file", secret=True) if args.elevenlabs_key_file else None
     voice_python = _stable_executable_path(args.voice_python, "voice-python") if args.voice_python else None
@@ -1343,8 +1370,8 @@ def install_radio(args) -> dict:
         local_port=local_port,
         origin=origin,
         ffmpeg=ffmpeg_bin,
-        decide=decide_bin,
-        recording=recording_bin,
+        decide="./masc-radio-decide" if "masc-radio-decide" in programs else None,
+        recording="./masc-radio-recording" if "masc-radio-recording" in programs else None,
         elevenlabs_key_file=key_file,
         dialogue_model=getattr(args, "dialogue_model", None),
         dialogue_chime=bool(getattr(args, "dialogue_chime", False)),
@@ -1384,6 +1411,9 @@ def install_radio(args) -> dict:
             dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             shutil.copyfile(src, dst)
             os.chmod(dst, 0o600)
+        # A package runs its own copies. Another build elsewhere cannot leave it with a program it refuses.
+        for name, source in programs.items():
+            _carry_program(name, source, staging)
 
         manifest_dst = staging / "lane.toml"
         manifest_dst.write_text(manifest_text, encoding="utf-8")
@@ -1501,9 +1531,11 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Return the clock from a stopped separate station service to MASC")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     parser.add_argument("--decide", type=str,
-                        help="Path to masc-radio-decide. The worker records what it would choose beside its own choice")
+                        help="Path to masc-radio-decide, built from this commit. The package carries a copy. "
+                             "The worker records what it would choose beside its own choice")
     parser.add_argument("--recording", type=str,
-                        help="Path to masc-radio-recording. The worker delegates recording search planning and selection to it")
+                        help="Path to masc-radio-recording, built from this commit. The package carries a copy. "
+                             "It says which recordings are the same song")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
     parser.add_argument("--prepare-panel", action="store_true",
                         help="Invite only a directly wired guest to prepare a recorded answer during music")

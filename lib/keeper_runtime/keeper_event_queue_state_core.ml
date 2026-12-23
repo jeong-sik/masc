@@ -17,7 +17,6 @@ type accepted_transfer =
   }
 
 type source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
 
@@ -47,7 +46,6 @@ type projected_disposition_kind =
       ; to_keeper : string
       ; target_trace_id : Keeper_id.Trace_id.t
       }
-  | Projected_fusion_terminal
   | Projected_hitl_terminal
   | Projected_turn_completed
 
@@ -55,7 +53,6 @@ type projected_source_kind =
   | Source_board_signal
   | Source_board_attention
   | Source_bootstrap
-  | Source_fusion_completed
   | Source_schedule_due
   | Source_connector_attention
   | Source_hitl_resolved
@@ -67,7 +64,6 @@ type projected_source_kind =
   | Source_delegate_completed
   | Source_composition_completed
   | Source_fork_completed
-  | Source_owned_job_completed
   | Source_check_run_finished
   | Source_tool_result_ready
   | Source_patchbay_event
@@ -164,7 +160,6 @@ let non_immediate_urgency_of_transition = function
 
 let non_immediate_urgency_of_witness (witness : projected_disposition_witness) =
   match witness.kind with
-  | Projected_fusion_terminal
   | Projected_hitl_terminal
   | Projected_turn_completed ->
     non_immediate_urgency witness.urgency
@@ -320,7 +315,6 @@ let projected_source_kind = function
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ -> Source_board_signal
   | Keeper_event_queue.Board_attention _ -> Source_board_attention
   | Keeper_event_queue.Bootstrap -> Source_bootstrap
-  | Keeper_event_queue.Fusion_completed _ -> Source_fusion_completed
   | Keeper_event_queue.Schedule_due _ -> Source_schedule_due
   | Keeper_event_queue.Connector_attention _ -> Source_connector_attention
   | Keeper_event_queue.Hitl_resolved _ -> Source_hitl_resolved
@@ -334,7 +328,6 @@ let projected_source_kind = function
   | Keeper_event_queue.Composition_completed _ -> Source_composition_completed
   | Keeper_event_queue.Tool_result_ready _ -> Source_tool_result_ready
   | Keeper_event_queue.Fork_completed _ -> Source_fork_completed
-  | Keeper_event_queue.Owned_job_completed _ -> Source_owned_job_completed
   | Keeper_event_queue.Check_run_finished _ -> Source_check_run_finished
   | Keeper_event_queue.Patchbay_event _ -> Source_patchbay_event
 ;;
@@ -401,7 +394,6 @@ let witness_of_receipt receipt =
       (Projected_transfer { from_keeper; to_keeper; target_trace_id })
   | Ack_source_terminal { operator_operation_id; source_incarnation; source_receipt; _ } ->
     let terminal, kind = match source_receipt with
-      | Fusion_terminal _ -> Ref.Fusion, Projected_fusion_terminal
       | Hitl_terminal _ -> Ref.Hitl, Projected_hitl_terminal
       | Turn_completed -> Ref.Turn, Projected_turn_completed
     in
@@ -586,9 +578,9 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
        under that id at the target is this event, not a new one. *)
     | Patchbay_event _ -> true
     | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-    | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
+    | Tool_result_ready _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-    | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ -> false
+    | Composition_completed _ | Check_run_finished _ | Fork_completed _ -> false
   in
   let matches (entry : pending_selection) =
     String.equal entry.source.post_id transfer.source.post_id
@@ -988,8 +980,6 @@ let validate_accepted_cancellation (cancellation : accepted_cancellation) =
 
 let source_terminal_receipt_of_stimulus source =
   match source.Keeper_event_queue.payload with
-  | Keeper_event_queue.Fusion_completed completion ->
-    Ok (Fusion_terminal completion)
   | Keeper_event_queue.Hitl_resolved resolution -> Ok (Hitl_terminal resolution)
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
@@ -1011,7 +1001,7 @@ let source_terminal_receipt_of_stimulus source =
   (* Same reason: an async composition's result belongs to the Keeper that
      submitted it. *)
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   (* A patchbay event carries a sentence and, for the end of a deliberation
      or of a check, the words it ended with, and no terminal payload an
@@ -1032,7 +1022,7 @@ let validate_accepted_source_terminal
   else (
     match source_terminal.source_receipt with
     | Turn_completed -> Ok ()
-    | (Fusion_terminal _ | Hitl_terminal _) as expected ->
+    | Hitl_terminal _ as expected ->
       let* receipt = source_terminal_receipt_of_stimulus source_terminal.source in
       if receipt = expected
       then Ok ()

@@ -260,33 +260,33 @@ let test_host_stop_and_closed_connection_carry_their_fields () =
    becomes [Input_rejected] so the session admission fence holds, everything
    else keeps its previous class. *)
 let test_context_overflow_maps_to_input_rejected_recovery () =
-  let recovery = Map.recovery_failure_of_client_error in
+  let recovery = Map.session_failure_of_client_error in
   Alcotest.(check bool)
     "pre-tool overflow is floor-exceeded"
     (recovery
        (Codex.Context_window_exceeded
           { message = "full"; tool_effect_attempted = false; response_emitted = false })
      = Masc.Keeper_official_client_session_store.(
-         Input_rejected Bootstrap_floor_exceeded))
+         Recovery (Input_rejected Bootstrap_floor_exceeded)))
     true;
   Alcotest.(check bool)
     "post-tool overflow is effect-fenced"
     (recovery
        (Codex.Context_window_exceeded
           { message = "full"; tool_effect_attempted = true; response_emitted = false })
-     = Masc.Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+     = Masc.Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true;
   Alcotest.(check bool)
     "turn failures stay generic provider rejections"
     (recovery
        (Codex.Turn_failed { detail = "stream disconnected"; codex_error_info = None
                           ; tool_effect_attempted = false; response_emitted = false })
-     = Masc.Keeper_official_client_session_store.Provider_rejected)
+     = Masc.Keeper_official_client_session_store.(Recovery Provider_rejected))
     true
   ; Alcotest.(check bool)
       "runtime shutdown records transport interruption"
       (recovery Codex.Runtime_shutting_down
-       = Masc.Keeper_official_client_session_store.Transport_interrupted)
+       = Masc.Keeper_official_client_session_store.(Recovery Transport_interrupted))
       true
 ;;
 
@@ -294,29 +294,29 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
    the same at every capacity and no fresh start may carry the continuation,
    so the Gate ends whether or not a tool effect came first. *)
 let test_gate_resume_overflow_is_session_full () =
-  let recovery = Map.recovery_failure_of_attempt in
+  let recovery = Map.session_failure_of_attempt in
   let overflow tool_effect_attempted =
     Codex.Context_window_exceeded { message = "full"; tool_effect_attempted; response_emitted = false } in
   let resume = Codex.Resume { thread_id = "thread-1" } in
   Alcotest.(check bool)
     "Gate resume after a tool effect is session-full"
     (recovery ~thread_mode:resume ~gate_continuation:true (overflow true)
-     = Masc.Keeper_official_client_session_store.(Vendor_session_full Activity_observed))
+     = Masc.Keeper_official_client_session_store.(Recovery (Vendor_session_full Activity_observed)))
     true;
   Alcotest.(check bool)
     "Gate resume without activity is session-full too"
     (recovery ~thread_mode:resume ~gate_continuation:true (overflow false)
-     = Masc.Keeper_official_client_session_store.(Vendor_session_full No_activity_observed))
+     = Masc.Keeper_official_client_session_store.(Recovery (Vendor_session_full No_activity_observed)))
     true;
   Alcotest.(check bool)
     "an ordinary resume without activity keeps the fresh-start shrink retry"
     (recovery ~thread_mode:resume ~gate_continuation:false (overflow false)
-     = Masc.Keeper_official_client_session_store.(Input_rejected Bootstrap_floor_exceeded))
+     = Masc.Keeper_official_client_session_store.(Recovery (Input_rejected Bootstrap_floor_exceeded)))
     true;
   Alcotest.(check bool)
     "an ordinary resume after a tool effect stays effect-fenced"
     (recovery ~thread_mode:resume ~gate_continuation:false (overflow true)
-     = Masc.Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+     = Masc.Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true
 ;;
 

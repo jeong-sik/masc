@@ -340,30 +340,6 @@
   masc_tui_screens_domain
   masc_tui_app))
 
-;; Standalone fusion harness: on-demand panel+judge deliberation vs
-;; single-model baseline, side by side. Makes live LLM calls (NOT a test —
-;; CI determinism rules forbid network calls in test/). Calls Fusion_panel.run
-;; + Fusion_judge.run directly (bypasses the orchestrator's gate/budget/sink).
-(executable
- (name fusion_run)
- (modules fusion_run)
- (public_name masc-fusion-run)
- (package masc)
- (libraries
-  masc
-  masc.crypto_rng
-  masc.fusion_core
-  masc.runtime
-  masc.config
-  masc.config_dir_resolver
-  masc.masc_process
-  unix
-  yojson
-  eio
-  eio_main
-  time_compat
-  masc_eio_context))
-
 (executable
  (name masc_msx_addon_worker)
  (modules masc_msx_addon_worker)

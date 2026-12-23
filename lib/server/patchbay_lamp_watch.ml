@@ -30,7 +30,7 @@ let can_move_a_lamp : Input.t -> bool = function
   | Board_attention _ | Execution_invalidated | Agent_core _
   | Telemetry_sample | Transport_state | Telemetry_gap _ | Keeper_tool_call _
   | Keeper_approval_audit _ | Workspace_agent_signal _
-  | Workspace_messages _ | Operator_judgment _ ->
+  | Workspace_messages _ ->
       false
 
 (* A registry entry's flags carry the canonical base path the entry was

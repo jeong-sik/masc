@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { exportMidiSource, importMidiSource, midiSourceFromTracks, midiSourcePattern } from '../midi-source.mjs'
+import { editMidiSourceNotes, exportMidiSource, importMidiSource, midiSourceFromTracks, midiSourcePattern, orderMidiSourceExpression } from '../midi-source.mjs'
 import { studioCommand } from '../studio-command.mjs'
-import { rhythmTicks, tieTarget } from '../studio-web/piano-roll.mjs'
+import { rhythmTicks } from '../studio-web/piano-roll.mjs'
+import { editOverlaps, stepOccupancy, tieTarget } from '../studio-web/note-edits.mjs'
 
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'masc-studio-rhythm-'))
@@ -38,7 +39,8 @@ test('a dotted entry, a rest, triplets and a tied Studio part survive save, reop
     })),
   ]
   const first = notes[2]
-  const next = tieTarget(notes, first, 8)
+  const played = { id: 'lead', channel: 8, notes }
+  const next = tieTarget({ tracks: [], parts: [played] }, played, first)
   assert.equal(next, notes[3])
   const tied = notes.filter(note => note !== next).map(note => note === first
     ? { ...first, duration: first.duration + next.duration } : note)
@@ -71,7 +73,7 @@ for (const release of [[0x82, 60, 83], [0x92, 60, 0]]) {
     const first = track.notes.find(n => n.tick === 0)
     const otherPort = track.notes.find(n => n.velocity === 86)
     const second = track.notes.find(n => n.velocity === 101)
-    assert.equal(tieTarget(track.notes, first, track.channel), second)
+    assert.equal(tieTarget(song, track, first), second)
     const saveTie = nextId => run({ op: 'save', id: song.id, revision: song.revision,
       edits: [{ kind: 'tie', id: first.id, nextId }] })
     await assert.rejects(saveTie(otherPort.id))
@@ -104,6 +106,74 @@ test('a refused tie cannot swap a sibling track’s MIDI release or partially sa
   assert.deepEqual(await exported(run, song.id), raw)
 })
 
+test('a note put right before another of its key ends before that one is struck', async t => {
+  const run = await workspace(t)
+  const strikes = [message(960, 0x91, 40, 90), message(1920, 0x81, 40, 64), message(1920, 0x91, 43, 90), message(2880, 0x81, 43, 64), meta(2880, 0x2f)]
+  const song = await run({ op: 'import', name: 'bass.mid', data: bytesOf([strikes]).toString('base64') })
+  const edits = [{ kind: 'insert', id: 'new:before', track: 0, channel: 1, tick: 0, duration: 960, pitch: 40, velocity: 80 }]
+  await run({ op: 'save', id: song.id, revision: song.revision, parts: [], edits })
+  // Most synthesizers end every note of a key at its release.
+  const events = readPerformance(await exported(run, song.id)).events.filter(event => event.kind === 'channel' && event.bytes[1] === 40)
+  assert.deepEqual(events.map(({ tick, bytes }) => [tick, bytes[0] & 0xf0]), [[0, 0x90], [960, 0x80], [960, 0x90], [1920, 0x80]])
+})
+
+test('a doubled line keeps every note through an edit, though its file strikes a key before releasing it', async t => {
+  const run = await workspace(t)
+  const twice = (tick, ...bytes) => [message(tick, ...bytes), message(tick, ...bytes)]
+  const raw = bytesOf([[...twice(0, 0x90, 60, 90), ...twice(960, 0x90, 60, 90), ...twice(960, 0x80, 60, 0), ...twice(1920, 0x80, 60, 0), meta(1920, 0x2f)]])
+  const song = await run({ op: 'import', name: 'doubled.mid', data: raw.toString('base64') })
+  for (const { id } of song.tracks[0].notes) {
+    const changed = await run({ ...song, op: 'open', edits: [{ kind: 'change', id, velocity: 50 }] })
+    assert.deepEqual(changed.tracks[0].notes.map(n => [n.tick, n.duration, n.velocity]),
+      song.tracks[0].notes.map(n => [n.tick, n.duration, n.id === id ? 50 : 90]))
+  }
+})
+
+test('a note that ends where another starts fits beside an ordered expression at that tick', () => {
+  const pedal = [0xb0, 64, 127]
+  let source = importMidiSource(new Uint8Array(bytesOf([[message(960, 0x90, 60, 90), message(960, ...pedal), message(1920, 0x80, 60, 0),
+    message(1920, 0x90, 67, 70), message(2880, 0x80, 67, 0), meta(2880, 0x2f)]])))
+  const [strike, expression] = midiSourcePattern(source).events
+  source = orderMidiSourceExpression(source, { id: expression.id, before: strike.id })
+  source = editMidiSourceNotes(source, [{ kind: 'insert', id: 'new:before', track: 0, channel: 0, start: 0, duration: 960, pitch: 60, velocity: 80 }])
+  const together = midiSourcePattern(source).events.filter(event => event.tick === 960).map(({ bytes }) => bytes)
+  assert.deepEqual(together, [pedal, [0x80, 60, 0], [0x90, 60, 90]])
+  const other = midiSourcePattern(source).notes.find(note => note.pitch === 67)
+  assert.equal(midiSourcePattern(editMidiSourceNotes(source, [{ id: other.id, velocity: 99 }])).notes.find(note => note.id === other.id).velocity, 99)
+})
+
+test('a note goes wherever the page takes it, though others of its key ran together before', () => {
+  const step = 120, key = { channel: 0, pitch: 60, velocity: 90 }, places = Array.from({ length: 9 * 6 }, (_, place) => [place % 9 * step, (1 + Math.floor(place / 9)) * step])
+  const song = (...notes) => {
+    const strikes = notes.map(([start]) => message(start * step, 0x90, 60, 90)), releases = notes.map(([, end]) => message(end * step, 0x80, 60, 0))
+    const last = message(20 * step, 0x90, 72, 90)
+    const events = [...strikes, ...releases].sort((a, b) => a.tick - b.tick)
+    const source = importMidiSource(new Uint8Array(bytesOf([[...events, last, message(21 * step, 0x80, 72, 0), meta(21 * step, 0x2f)]])))
+    return { source, tracks: [{ channel: 0, notes: midiSourcePattern(source).notes.map(note => ({ ...note, tick: note.start })) }], parts: [] }
+  }
+  const spans = notes => notes.map(({ start, duration, id }) => [id, start, duration]).sort()
+  let taken = 0
+  for (const notes of [[[2, 6], [4, 8]], [[2, 6], [2, 6]], [[2, 6], [2, 8]], [[2, 6], [4, 6]]]) {
+    const { source, ...rest } = song(...notes), [track] = rest.tracks
+    for (const note of track.notes) for (const [start, duration] of places) {
+      if (editOverlaps(rest, track, [[note, { ...note, tick: start, duration }]])) continue
+      taken += 1
+      const edited = midiSourcePattern(editMidiSourceNotes(source, [{ id: note.id, start, duration }]))
+      assert.deepEqual(spans(edited.notes), spans(track.notes.map(n => n === note ? { ...n, start, duration } : n)))
+    }
+  }
+  assert.ok(taken > 0)
+  // The second of two notes written one over the other.
+  const { tracks: [twice], parts } = song([2, 6], [2, 6]), upper = twice.notes[1]
+  assert.equal(editOverlaps({ tracks: [twice], parts }, twice, [[upper, { ...upper, tick: step }]]), undefined)
+  // A note of no length ends where it starts, and so must not be touched.
+  const { source, ...rest } = song([4, 4]), [track] = rest.tracks
+  for (const [start, duration] of places) {
+    if (stepOccupancy(rest, track, { ...key, port: 0, tick: start, duration }).kind !== 'free') continue
+    editMidiSourceNotes(source, [{ kind: 'insert', id: 'new:beside', track: 0, start, duration, ...key }])
+  }
+})
+
 test('a named source insertion can join two imported notes in one save, while a duplicate ID cannot', async t => {
   const run = await workspace(t)
   const raw = bytesOf([[
@@ -126,6 +196,26 @@ test('a named source insertion can join two imported notes in one save, while a 
   const performance = readPerformance(await exported(run, song.id))
   assert.deepEqual(performance.events.filter(e => e.kind === 'channel').map(e => [e.tick, ...e.bytes]),
     [[0, 0x90, 60, 88], [720, 0x80, 60, 99]])
+})
+
+test('ties follow the notes as the edits before them left them', async t => {
+  const run = await workspace(t)
+  const raw = bytesOf([[
+    message(0, 0x90, 60, 88), message(100, 0x90, 60, 70), message(480, 0x80, 60, 0), message(480, 0x90, 60, 82),
+    message(700, 0x80, 60, 0), message(960, 0x80, 60, 0),
+    message(1000, 0x90, 64, 88), message(1100, 0x80, 64, 0), message(1100, 0x90, 64, 88), message(1200, 0x80, 64, 0),
+    meta(1200, 0x2f),
+  ]])
+  const song = await run({ op: 'import', name: 'ties.mid', data: raw.toString('base64') })
+  const at = (pitch, tick) => song.tracks[0].notes.find(note => note.pitch === pitch && note.tick === tick).id
+  const tie = (pitch, tick, next) => ({ kind: 'tie', id: at(pitch, tick), nextId: at(pitch, next) })
+  const open = edits => run({ op: 'open', id: song.id, revision: song.revision, edits })
+  // The note at tick 100 covers both notes of the first tie until it moves away.
+  const away = { kind: 'change', id: at(60, 100), pitch: 62 }
+  await assert.rejects(open([tie(60, 0, 480), away]), /overlapping/)
+  const { tracks } = await open([away, tie(60, 0, 480), tie(64, 1000, 1100)])
+  assert.deepEqual(tracks[0].notes.map(note => [note.tick, note.duration, note.pitch]).sort((a, b) => a[0] - b[0]),
+    [[0, 960, 60], [100, 600, 62], [1000, 200, 64]])
 })
 
 test('an added part can use the same key as an independent source port', async t => {

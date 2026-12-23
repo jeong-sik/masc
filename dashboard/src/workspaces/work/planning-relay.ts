@@ -668,7 +668,7 @@ export interface RelayGoalTaskShape {
   readonly priority: number
   readonly lifecycle: {
     readonly __typename: string
-    readonly assignee?: string | null | undefined
+    readonly assigneeName?: string | null | undefined
   }
 }
 
@@ -689,8 +689,8 @@ export function mapRelayWorkGoalToItem(
     title: t.title,
     status: mapRelayTaskLifecycleTypename(t.lifecycle.__typename),
     assignee:
-      t.lifecycle.assignee && t.lifecycle.assignee.trim().length > 0
-        ? t.lifecycle.assignee.trim()
+      t.lifecycle.assigneeName && t.lifecycle.assigneeName.trim().length > 0
+        ? t.lifecycle.assigneeName.trim()
         : null,
     priority: t.priority,
   }))
@@ -755,7 +755,6 @@ const goalsTabProofVerdictFragment = graphql`
       __typename
       ... on EvidenceArtifact { reference }
       ... on EvidenceBoardPost { reference }
-      ... on EvidenceFusionRun { reference }
       ... on EvidenceNote { reference }
       ... on EvidenceTask { reference }
       ... on EvidenceUnresolvable { reference }

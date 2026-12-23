@@ -45,6 +45,8 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Lane_addon (Ask { declaration_id; ask_id }) ->
         declaration_id ^ " | " ^ ask_id
     | Keeper name -> Keeper_id.Keeper_name.to_string name
+    | Keeper_turn { keeper_name; turn_ref } ->
+        keeper_name ^ " | " ^ Ids.Turn_ref.to_string turn_ref
   in
   Printf.sprintf "%s %S" (type_name (type_of_ref node_ref)) field
 
@@ -81,6 +83,11 @@ let written_ids : (Graphql_node_ref.node_ref * string) list =
     ; ( Lane_addon (Ask { declaration_id = "radio"; ask_id = "req-1" })
       , "LaneAddonAsk:radio/req-1" )
     ; (Keeper (keeper_name "alpha"), "Keeper:alpha")
+    ; ( Keeper_turn
+          { keeper_name = "alpha"
+          ; turn_ref = Ids.Turn_ref.make ~trace_id:"trace-1-00000" ~absolute_turn:7
+          }
+      , "KeeperTurn:alpha/trace-1-00000%237" )
     ]
 
 let test_samples_cover_every_node_type () =

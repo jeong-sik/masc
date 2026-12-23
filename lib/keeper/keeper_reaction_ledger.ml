@@ -24,7 +24,6 @@ let stimulus_kind_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _ ->
     Board_signal
   | Keeper_event_queue.Bootstrap -> Bootstrap
-  | Keeper_event_queue.Fusion_completed _ -> Fusion_completed
   | Keeper_event_queue.Schedule_due _ -> Schedule_due
   | Keeper_event_queue.Connector_attention _ -> Connector_attention
   | Keeper_event_queue.Hitl_resolved _ -> Hitl_resolved
@@ -38,7 +37,6 @@ let stimulus_kind_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Composition_completed _ -> Composition_completed
   | Keeper_event_queue.Tool_result_ready _ -> Tool_result_ready
   | Keeper_event_queue.Fork_completed _ -> Fork_completed
-  | Keeper_event_queue.Owned_job_completed _ -> Owned_job_completed
   | Keeper_event_queue.Check_run_finished _ -> Check_run_finished
   | Keeper_event_queue.Patchbay_event _ -> Patchbay_event
 ;;
@@ -55,7 +53,6 @@ let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
   | ( ( Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
       | Keeper_event_queue.Board_attention _
       | Keeper_event_queue.Bootstrap
-      | Keeper_event_queue.Fusion_completed _
       | Keeper_event_queue.Schedule_due _
       | Keeper_event_queue.Connector_attention _
       | Keeper_event_queue.Hitl_resolved _
@@ -64,13 +61,12 @@ let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
       | Keeper_event_queue.Task_cancelled _
       | Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Delegate_completed _
-      | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+      | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
       | Keeper_event_queue.Fork_completed _
       | Keeper_event_queue.Task_outcome _
       | Keeper_event_queue.Patchbay_event _ )
     , (( Board_signal
        | Bootstrap
-       | Fusion_completed
        | Schedule_due
        | Connector_attention
        | Hitl_resolved
@@ -81,7 +77,7 @@ let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
        | Workspace_message
        | Delegate_completed
        | Composition_completed
-       | Fork_completed | Owned_job_completed | Check_run_finished | Tool_result_ready
+       | Fork_completed | Check_run_finished | Tool_result_ready
        | Patchbay_event ) as kind) ) ->
     digest_id
       "stimulus"
@@ -229,7 +225,6 @@ let save_schedule_occurrence_receipt ~state ~base_path ~keeper_name
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Bootstrap
-  | Keeper_event_queue.Fusion_completed _
   | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Hitl_resolved _
   | Keeper_event_queue.Ask_answered _
@@ -239,7 +234,7 @@ let save_schedule_occurrence_receipt ~state ~base_path ~keeper_name
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Patchbay_event _ -> Ok ()
 ;;
@@ -298,14 +293,6 @@ let stimulus_payload_preview (payload : Keeper_event_queue.stimulus_payload) =
       bs.author
       title
   | Keeper_event_queue.Bootstrap -> "bootstrap"
-  | Keeper_event_queue.Fusion_completed fc ->
-    let terminal =
-      match fc.terminal with
-      | Keeper_event_queue.Fusion_succeeded _ -> "succeeded"
-      | Keeper_event_queue.Fusion_failed _ -> "failed"
-      | Keeper_event_queue.Fusion_cancelled -> "cancelled"
-    in
-    Printf.sprintf "fusion_completed run_id=%s terminal=%s" fc.run_id terminal
   | Keeper_event_queue.Schedule_due sw ->
     Printf.sprintf "schedule_due schedule_id=%s due_at=%.3f" sw.schedule_id sw.due_at
   | Keeper_event_queue.Connector_attention ca ->
@@ -360,9 +347,6 @@ let stimulus_payload_preview (payload : Keeper_event_queue.stimulus_payload) =
     "tool_result_ready receipt_id=" ^ ready.tr_receipt_id
   | Keeper_event_queue.Fork_completed completion ->
     "fork_completed fork_id=" ^ completion.fk_id ^ " receipt=" ^ completion.fk_receipt
-  | Keeper_event_queue.Owned_job_completed completion ->
-    "owned_job_completed job_id=" ^ Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id
-    ^ " source=" ^ Yojson.Safe.to_string (Keeper_owned_job_identity.source_to_json completion.oj_source)
   | Keeper_event_queue.Check_run_finished finish ->
     "check_run_finished run_id=" ^ finish.cr_run_id
   | Keeper_event_queue.Patchbay_event event -> preview_text event.pe_sentence
@@ -379,7 +363,6 @@ let stimulus_json ~keeper_name (stimulus : Keeper_event_queue.stimulus) =
     | Keeper_event_queue.Board_signal bs
     | Keeper_event_queue.Board_attention { signal = bs; _ } -> bs.updated_at
     | Keeper_event_queue.Bootstrap
-    | Keeper_event_queue.Fusion_completed _
     | Keeper_event_queue.Schedule_due _
     | Keeper_event_queue.Connector_attention _
     | Keeper_event_queue.Hitl_resolved _
@@ -390,7 +373,7 @@ let stimulus_json ~keeper_name (stimulus : Keeper_event_queue.stimulus) =
     | Keeper_event_queue.Workspace_message _ -> None
     | Keeper_event_queue.Delegate_completed _ -> None
     | Keeper_event_queue.Composition_completed _
-    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
     | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Patchbay_event _ -> None
   in
@@ -1683,14 +1666,14 @@ let board_stimulus_token metadata stimulus_kind =
     in
     let post_id = nested_string_field "stimulus" "post_id" metadata.raw in
     Option.map (fun timestamp -> timestamp, post_id) updated_at
-  | Bootstrap | Fusion_completed | Schedule_due
+  | Bootstrap | Schedule_due
   | Connector_attention | Hitl_resolved | Ask_answered
   | Completion_authority_rejected
   | Task_outcome
   | Task_cancelled
   | Workspace_message
   | Delegate_completed
-  | Composition_completed | Fork_completed | Owned_job_completed | Check_run_finished
+  | Composition_completed | Fork_completed | Check_run_finished
   | Tool_result_ready | Patchbay_event -> None
 ;;
 
@@ -1786,10 +1769,10 @@ let summarize_rows ~keeper_name ~pending_queue rows =
          (match nested_string_field "stimulus" "post_id" metadata.raw with
           | Some post_id -> String.equal post_id metadata.stimulus_id
           | None -> false)
-       | Board_signal | Bootstrap | Fusion_completed | Connector_attention
+       | Board_signal | Bootstrap | Connector_attention
        | Hitl_resolved | Ask_answered | Completion_authority_rejected
        | Task_outcome | Task_cancelled | Workspace_message | Delegate_completed
-       | Composition_completed | Tool_result_ready | Fork_completed | Owned_job_completed
+       | Composition_completed | Tool_result_ready | Fork_completed
        | Check_run_finished
        | Patchbay_event -> false
   in
@@ -2195,10 +2178,10 @@ let fleet_summary_json ~base_path ~keeper_names ~owner_lifecycle ~limit_per_keep
                     let ids = if valid then Event_id_set.add id ids else ids in
                     ids, Event_id_set.add id seen, ambiguous
                   | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap
-                  | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
+                  | Connector_attention _ | Hitl_resolved _
                   | Ask_answered _ | Completion_authority_rejected _ | Task_outcome _
                   | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-                  | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+                  | Composition_completed _ | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
                   | Patchbay_event _ ->
                     (* A non-scheduled selection can carry the same canonical
                        ledger ID as a scheduled one; its presence makes the

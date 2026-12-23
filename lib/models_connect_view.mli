@@ -23,7 +23,8 @@ type found =
   ; login : Runtime_account_email.t option
     (** A client that runs on a key says nobody's name. *)
   ; same_login_as : string list
-    (** The other accounts of the file signed in as the same person. *)
+    (** The other accounts of the file that spend the same limit: signed in as
+        the same person, or a client that runs on the same variable. *)
   }
 
 (** How a person gets in to a service. *)

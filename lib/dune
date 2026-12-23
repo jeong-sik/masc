@@ -22,7 +22,6 @@
   keeper_message_wire_value
   keeper_checkpoint_read_observation
   keeper_turn_checkpoint
-  fusion_decision_event
   hitl_summary_flow_outcome
   hitl_summary_flow_prepare
   hitl_summary_exact_queue
@@ -218,7 +217,6 @@
   domain-name
   fmt
   masc.agent_core
-  masc.tool_async_laws
   masc.agent_core.base
   masc.agent_core.llm_provider
   ; Tool_args / Tool_result live in a (wrapped false) leaf and are referenced
@@ -257,7 +255,6 @@
   masc.voice_config
   masc.voice_runtime_overlay
   masc.voice_bridge_core
-  masc.discovery_cache
   masc.attribution
   masc.exec_policy
   masc.keeper_registry

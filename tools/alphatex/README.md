@@ -380,6 +380,32 @@ beat and enter notes in the piano roll. `:bass Bass` and `:drums Drums` create
 those parts in the TUI. The Dashboard supports pointer and keyboard entry,
 and sounds through the browser's SoundFont output.
 
+In the Dashboard, the bar above the piano roll sets the selected track's
+instrument, volume and pan, for the tracks of an opened file as well as for
+added parts. **원본** keeps the instrument the file names. Volume 100 and pan
+**가운데** keep the levels it sets; other values raise, lower or shift them over
+the whole song. The settings are saved with the project, play on both surfaces
+and are written into the exported MIDI. Tracks that share a MIDI channel would
+change together, so one with a setting of its own moves to a free channel.
+Putting a Cubase project in again keeps the settings of each track whose name
+is still there.
+
+In the Key Editor, drag over an empty place to pick every note inside the frame,
+Shift+click to add or drop one, or press ⌘A (Ctrl+A) for the whole track. Picked
+notes change together, as one edit: drag one of them or use the arrows to move
+them, drag the end of one to change their lengths, drag a velocity handle to
+change them all by as much, or type a length or velocity for all. Its field is
+empty while they differ. A click on a velocity handle sets that note alone. **Q**
+(격자 맞춤) moves their starts to the grid. A note that would run into the next
+one of its key ends there, and one whose place is taken by its key stays and is
+counted.
+⌘C, ⌘X and ⌘V copy, cut and paste, also out of a score that cannot be edited and
+into another song. ⌘D (반복) puts the notes once more right after themselves. A
+copy keeps its place in the beat: it is pasted at the entry cursor, or else at
+the beat nearest the playhead. A click beside several picked notes lets go of
+them. An edit that would make two notes of one key sound at once is refused
+whole.
+
 For step entry in the Dashboard Key Editor, choose a note value and **리듬**.
 Focus the piano roll and press **Enter** to write a note and advance. **R**
 rests for one step in an empty position. With a note selected, it silences
@@ -401,8 +427,17 @@ resolution. A rest leaves a gap in the MIDI notes. A tie keeps the first attack
 and the last release, including across a bar line. Notes from a Guitar Pro
 score remain available as backing while you enter the MIDI part.
 
-Save the project to reopen the same edits on either surface. A stale save
-reports a conflict; save a separate copy to keep your version. Studio keeps
+Save the project to reopen the same edits on either surface. In the browser a
+save keeps the undo history, and an open song follows the saves of other
+editors, such as a Keeper or a second window: the page shows and plays them at
+once, with your unsaved edits on top. A save that came just before yours is put
+under your edits too; save once more to keep both. Undo takes back what came in,
+and then your edits from before it. Where two edits do not go together the page
+keeps your version and says so. If yours were the last steps, undo them to take
+the save in, and redo them to have your version back; otherwise reopen the saved
+song. A new source file that was put in elsewhere clears the history. In the
+terminal a stale save reports a conflict. In both cases save a separate copy to
+keep your version. Studio keeps
 the original score bytes. MIDI export contains the performed repeat order,
 tempo and time-signature events and the added MIDI tracks. Use **MIDI** in
 the browser or `:midi PATH` in the terminal to take the arrangement to a DAW.

@@ -203,7 +203,6 @@
 (include stanzas/test_memory_convergence_invariants.inc)
 (include stanzas/test_librarian_cycle_one_round.inc)
 (include stanzas/test_keeper_memory_writer_health.inc)
-(include stanzas/test_local_runtime_systemone.inc)
 
 (test
  (name test_server_lane_addon_sampling)
@@ -560,7 +559,6 @@
   test_host_fd_pressure_poller
   test_operator_control_actions
   test_operator_control_snapshot_state
-  test_operator_control_judgment
   test_with_cleanups_on_release
   test_audit_log
   test_console_sink
@@ -913,7 +911,6 @@
   test_operator_control_actions
   test_operator_control_confirm
   test_operator_control_snapshot_state
-  test_operator_control_judgment
   test_with_cleanups_on_release
   test_audit_log
   test_console_sink
@@ -1461,8 +1458,8 @@
   otel_metric_store
   eio.mock))
 
-; The operator-control helper is shared by four executables in two different
-; stanzas (the big tests group and the snapshot extraction), so it owns a
+; The operator-control helper is shared by executables in several stanzas
+; (the big tests group and the snapshot extraction among them), so it owns a
 ; dedicated library here instead of being attributed to any single stanza.
 ; The libraries list mirrors the big tests group this module historically
 ; compiled under.
@@ -1563,21 +1560,6 @@
  (modules test_runtime_defaults_json)
  (libraries masc_test_deps))
 
-(test
- (name test_fusion_delivery_obligation)
- (modules test_fusion_delivery_obligation)
- (libraries alcotest masc_test_deps masc.fusion_core))
-
-; Per-run masc_fusion roster. A wrong argument
-; shape, an unresolvable route or a roster the preset check rejects creates no
-; run; an accepted roster reaches the computation, the delivery obligation and
-; the run registry unchanged.
-
-(test
- (name test_fusion_tool_roster)
- (modules test_fusion_tool_roster)
- (libraries alcotest masc_test_deps masc.fusion_core))
-
 ; Board-unavailable-result: keeper_world_observation_board_signal's
 ; Board_unavailable exception -> (_, board_unavailable) result conversion.
 ; Pins the poison/transient classification table and the reported incident
@@ -1616,22 +1598,8 @@
  (modules test_fusion_agent_core_error_detail)
  (libraries masc_test_deps masc.fusion_core))
 
-; RFC-0266 Phase 3: masc_fusion_status tool — JSON projection of the run
-; registry + keeper-LLM visibility (Pass B Default gate). Needs masc.fusion_core
-; for the Fusion_run_registry module (not re-exported via masc_test_deps).
-
-(test
- (name test_fusion_status_tool)
- (modules test_fusion_status_tool)
- (libraries masc_test_deps masc.fusion_core))
-
-(test
- (name test_dashboard_fusion_run_projection)
- (modules test_dashboard_fusion_run_projection)
- (libraries masc_test_deps masc.fusion_core))
-
 ; 적대 리뷰 #22087 §1 — Fusion_judge.attach_usage가 파싱 실패 시에도 심판 usage를
-; 보존함을 핀한다 (refine degrade 비용 undercount 회귀 방지).
+; 보존함을 핀한다.
 
 (test
  (name test_fusion_judge_usage)
@@ -1694,13 +1662,12 @@
 (test
  (name test_fusion_metrics)
  (modules test_fusion_metrics)
- (deps (source_tree %{workspace_root}/config/prompts))
  (libraries masc_test_deps masc.fusion_core))
 
 (test
  (name test_fusion_judge_role_kind)
  (modules test_fusion_judge_role_kind)
- (libraries alcotest masc masc.fusion_core yojson))
+ (libraries alcotest masc.fusion_core))
 
 ; The per-slot CLI one-shot executor:
 ; schema sentence parity with Agent Core, strict JSON parse, ordered walk.
@@ -1729,22 +1696,6 @@
   masc.masc_eio_context
   agent_core
   eio_main))
-
-; RFC-0252 §8 — judge_meta/panel_meta structured serialization. Needs
-; masc.fusion_core for Fusion_types constructors (Answer/Recommend/Insufficient,
-; judge_synthesis record) + Masc.Fusion_sink for the public meta serializers.
-
-(test
- (name test_fusion_sink_meta)
- (modules test_fusion_sink_meta)
- (libraries masc_test_deps masc.fusion_core))
-
-; RFC-0266 §7 Phase D — fusion run registry persistence: JSONL append + replay.
-
-(test
- (name test_fusion_run_registry_persist)
- (modules test_fusion_run_registry_persist)
- (libraries alcotest fs_compat test_file_fixture yojson masc.fusion_core masc.run_registry_core masc.string_util))
 
 ; RFC-0207: per-keeper LLM runtime routing (runtime assignment + driver fail-fast).
 
@@ -1958,7 +1909,7 @@
   test_keeper_identity_parse
   test_capability_registry
   test_tool_misc_web_fetch
-  test_tool_local_runtime_probe
+  test_tool_local_runtime_http
   test_board_ttl
   test_board_explicit_writes
   test_keeper_path_check_error
@@ -1979,7 +1930,6 @@
   test_resilience
   test_common
   test_workspace_messages_raw
-  test_local_runtime_pool
   test_dashboard_keeper_cost_aggregates
   test_keeper_tool_call_view
   test_keeper_activity_summary
@@ -2092,7 +2042,7 @@
   test_keeper_identity_parse
   test_capability_registry
   test_tool_misc_web_fetch
-  test_tool_local_runtime_probe
+  test_tool_local_runtime_http
   test_board_ttl
   test_board_explicit_writes
   test_keeper_path_check_error
@@ -2113,7 +2063,6 @@
   test_resilience
   test_common
   test_workspace_messages_raw
-  test_local_runtime_pool
   test_dashboard_keeper_cost_aggregates
   test_keeper_tool_call_view
   test_keeper_activity_summary
@@ -3432,6 +3381,7 @@
 (include stanzas/test_keeper_agent_core_result_outbox.inc)
 (include stanzas/test_keeper_agent_core_retained_carrier.inc)
 (include stanzas/test_keeper_acp_prompt.inc)
+(include stanzas/test_keeper_acp_start_list.inc)
 (include stanzas/test_keeper_in_run_narrowing.inc)
 (include stanzas/test_keeper_execute_background.inc)
 (include stanzas/test_keeper_host_result_retention.inc)
@@ -4332,6 +4282,8 @@
 (include stanzas/test_keeper_addon_subscriptions.inc)
 (include stanzas/test_keeper_oauth_identity.inc)
 (include stanzas/test_keeper_rest_surface.inc)
+(include stanzas/test_keeper_call_subject.inc)
+(include stanzas/test_connector_turns.inc)
 
 (include stanzas/test_keeper_oauth_pending_cross_context.inc)
 
@@ -5039,10 +4991,6 @@
  (modules test_workspace_memory_log)
  (libraries alcotest masc masc.fs_compat test_file_fixture unix))
 
-(test
- (name test_fusion_decision)
- (modules test_fusion_decision)
- (libraries goal_measure_fixture masc.goal_measure masc_test_deps))
 (include stanzas/test_onboarding_status.inc)
 (include stanzas/test_onboarding_journey.inc)
 (include stanzas/test_setup_models.inc)
@@ -5196,12 +5144,12 @@
 (test
  (name test_lane_addon)
  (modules test_lane_addon)
- (libraries masc.masc_log machine_worker_fixture lane_addon_fake_engine mcp_protocol masc.machine_configuration masc_test_deps masc.fusion_core masc.patchbay masc.server masc.msx_lane masc.browser_lane eio eio_main yojson unix))
+ (libraries masc.masc_log machine_worker_fixture lane_addon_fake_engine mcp_protocol masc.machine_configuration masc_test_deps masc.patchbay masc.server masc.msx_lane masc.browser_lane eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_sources)
  (modules test_lane_addon_sources)
- (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.fusion_core masc.browser_lane masc.msx_lane masc.msx_tool masc.dos_lane masc.tool_schemas masc.machine_observation_packet eio eio_main yojson unix))
+ (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.browser_lane masc.msx_lane masc.msx_tool masc.dos_lane masc.tool_schemas masc.machine_observation_packet eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_row_actions)
@@ -5324,7 +5272,7 @@
 (test
  (name test_lane_addon_declaration)
  (modules test_lane_addon_declaration lane_webhook_ingress_cases)
- (libraries masc_test_deps masc.auth masc.fusion_core masc.server masc.patchbay masc.patchbay_stage masc_schedule masc.sqlite_file digestif base64 bigstringaf httpun str eio eio_main yojson unix))
+ (libraries masc_test_deps masc.auth masc.server masc.patchbay masc.patchbay_stage masc_schedule masc.sqlite_file digestif base64 bigstringaf httpun str eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_composition)
@@ -5332,7 +5280,7 @@
  (deps ../addons/protocol.py ../addons/vst-phrase/server.py
        ../addons/tests/protocol_case.py
        ../addons/tests/stdio_fixture.py)
- (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.fusion_core masc.msx_lane masc.msx_worker
+ (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.msx_lane masc.msx_worker
   mcp_protocol mcp_protocol.eio eio eio.unix eio_main yojson unix))
 
 (test
@@ -5412,7 +5360,7 @@
  (name test_lane_addon_host_cycle)
  (modules test_lane_addon_host_cycle)
  (deps ../config/prompts/workspace_memory_curator.md ../config/prompts/workspace_memory_briefing.md)
- (libraries masc_test_deps masc.server masc.fusion_core exact_output_fixture mcp_protocol eio eio_main yojson unix base64))
+ (libraries masc_test_deps masc.server exact_output_fixture mcp_protocol eio eio_main yojson unix base64))
 
 (test
  (name test_lane_addon_host_request)
@@ -5639,11 +5587,6 @@
  (libraries alcotest masc masc.secret_patterns re unix))
 
 (test
- (name test_keeper_owned_jobs)
- (modules test_keeper_owned_jobs)
- (libraries masc_test_deps masc.operator masc.server masc.skill_config masc.skill_reference masc.skill_snapshot_service mtime.clock.os keeper_owned_job_fixture_transport masc.tool_async_laws))
-
-(test
  (name test_h5_media_failover_continuity)
  (modules test_h5_media_failover_continuity)
  (libraries masc_test_deps))
@@ -5686,16 +5629,10 @@
 
 (include stanzas/test_utf8_prefix_parity.inc)
 
-; Shared synthetic CLI bytes; no Alcotest top-level is imported by the driver.
 (test
  (name test_keeper_prepared_edit)
  (modules test_keeper_prepared_edit)
  (libraries masc_test_deps eio_main masc.skill_snapshot))
-
-(library
- (name keeper_owned_job_fixture_transport)
- (wrapped false)
- (modules keeper_owned_job_fixture_transport))
 
 (test
  (name test_keeper_turn_transcript_http)
@@ -5745,7 +5682,6 @@
 
 (include stanzas/test_runtime_model_label_binding.inc)
 
-(include stanzas/test_runtime_verify_discovered_row.inc)
 
 
 (include stanzas/test_keeper_direct_goal_provider_wire.inc)

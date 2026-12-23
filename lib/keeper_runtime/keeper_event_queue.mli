@@ -124,7 +124,6 @@ type stimulus_payload =
           durable outbox, with the channel the receipt's call came from. This
           requests result delivery only, never execution. The receipt body
           remains in the outbox until client settlement. *)
-  | Fusion_completed of fusion_completion
   | Schedule_due of scheduled_wake
       (** A scheduled automation request has reached its due time and directly
           targeted this keeper. The Scheduler owns timing/approval; the keeper
@@ -146,7 +145,7 @@ type stimulus_payload =
           the keeper so it re-evaluates immediately instead of waiting for an
           unrelated stimulus or no-progress recovery. Blocking approvals
           resume their resolver directly and do not emit this duplicate
-          wake. Mirrors [Fusion_completed]. *)
+          wake. *)
   | Completion_authority_rejected of completion_authority_rejection
       (** A system completion authority rejected this Keeper's submitted
           evidence. The event is delivered to the producer Keeper as typed
@@ -171,8 +170,8 @@ type stimulus_payload =
           and nothing else, so before this payload the answer reached the
           asker only if it went back and read the id — measured over
           2026-08-17..24, no Keeper ever did (4 delegations, 0 status reads,
-          10 cancels). Mirrors [Fusion_completed] and [Hitl_resolved]: an
-          async completion the waiting Keeper has to be told about. *)
+          10 cancels). Mirrors [Hitl_resolved]: an async completion the
+          waiting Keeper has to be told about. *)
   | Composition_completed of composition_completion
       (** An async composition this Keeper submitted has finished. The tool
           returns a request id and does not wait, so before this payload the
@@ -181,9 +180,8 @@ type stimulus_payload =
           result sat unread for a median of 21.9s against a median 2.7ms of
           work -- one waited 47 minutes. Mirrors [Delegate_completed]. *)
   | Fork_completed of fork_completion
-  | Owned_job_completed of owned_job_completion
-      (** The original job has a complete canonical result. Only identity and
-          original source/channel are carried; full output stays in its journal. *)
+      (** A fork this Keeper started has ended. The row carries its identity,
+          receipt and channel. *)
   | Check_run_finished of check_run_finish
       (** A group check this Keeper started has ended. The row carries the
           run's id, the one sentence the Keeper reads about how it ended, and
@@ -203,10 +201,7 @@ type stimulus_payload =
 (** Closed set of stimulus kinds. Replaces the prior [payload : string] +
     [classify] JSON-prefix round-trip: producers hold the typed value and
     consumers match it exhaustively, so an unrecognised stimulus is
-    unrepresentable rather than silently downgraded to [Unsupported].
-    [Fusion_completed] wakes the calling keeper when an async
-    [masc_fusion] deliberation finishes so the result arrives as actionable
-    turn input rather than being discovered passively. *)
+    unrepresentable rather than silently downgraded to [Unsupported]. *)
 
 and board_attention = {
   candidate_id : string;
@@ -222,23 +217,6 @@ and board_attention_admission =
   | Judgment_failed
       (** The judge could not answer for a reason that can be about the
           input, and the event reaches the Keeper unjudged. *)
-
-and fusion_completion = {
-  run_id : string;
-  terminal : fusion_terminal;
-  board_post_id : string;
-  channel : Keeper_continuation_channel.t;
-}
-
-and fusion_terminal =
-  | Fusion_succeeded of string
-  | Fusion_failed of string
-  | Fusion_cancelled
-(** Typed terminal receipt for [Fusion_completed]. Structural cancellation is
-    distinct from an ordinary deliberation failure, so consumers never infer
-    it from an error string. The string payloads are the synthesized answer or
-    explicit failure detail. [board_post_id] correlates to the sink's board
-    evidence post ("" when none was created). *)
 
 and delegate_completion = {
   dc_operation_id : string;
@@ -275,12 +253,6 @@ and fork_completion =
   ; fk_channel : Keeper_continuation_channel.t
   }
 
-and owned_job_completion =
-  { oj_job_id : Keeper_owned_job_identity.Job_id.t
-  ; oj_source : Keeper_owned_job_identity.source
-  ; oj_channel : Keeper_continuation_channel.t
-  }
-
 and check_run_finish =
   { cr_run_id : string
   ; cr_sentence : string
@@ -294,7 +266,7 @@ and tool_result_ready =
   ; tr_channel : Keeper_continuation_channel.t
       (** The receipt's [origin]: the channel of the turn whose call produced
           the result, or an [unrouted] value. A routable one is the wake's
-          continuation channel, as an owned job's is. *)
+          continuation channel. *)
   }
 
 and composition_terminal =
@@ -449,11 +421,6 @@ val workspace_message_post_id : workspace_message -> post_id
     ["workspace-message:<request_id>"]. Redelivery of the same committed
     workspace message collapses onto the entry already queued. *)
 
-val fusion_completion_post_id : fusion_completion -> post_id
-(** Canonical dedup/correlation id for [Fusion_completed], always
-    ["fusion-run:<run_id>"]. Board projection availability is not event
-    identity. *)
-
 val delegate_completion_post_id : delegate_completion -> post_id
 (** Dedup/correlation id for [Delegate_completed]:
     ["keeper-delegate:<operation_id>"]. One delegation answers once, so the
@@ -466,8 +433,6 @@ val composition_completion_post_id : composition_completion -> post_id
 val fork_completion_post_id : fork_completion -> post_id
 (** One immutable result of a branch. The hash binds the parent snapshot
     and the result, even after the queue entry has been consumed. *)
-
-val owned_job_completion_post_id : owned_job_completion -> post_id
 
 val check_run_finish_post_id : check_run_finish -> post_id
 (** Dedup/correlation id for [Check_run_finished]: ["check-run:<run_id>"]. A
@@ -544,12 +509,7 @@ val stimulus_identity_equal : stimulus -> stimulus -> bool
     creation uses post identity, comments use comment identity, and edits use
     the content update time; changed display fields do not redeliver one event.
     A [Patchbay_event] uses its event id; its sentence is wording.
-    Urgency remains part of the queue identity. For a
-    [Fusion_completed] event, [channel] is also excluded: the first committed
-    row owns recipient authority, and a replay sources the channel from the
-    durable delivery obligation, so an [Unrouted] first commit followed by a
-    recovered-channel replay must not conflict. Result, run, and Board
-    evidence must still match exactly. *)
+    Urgency remains part of the queue identity. *)
 
 val admission_identity_equal : stimulus -> stimulus -> bool
 (** Match a direct or routing-pending Board delivery, or a [Patchbay_event],

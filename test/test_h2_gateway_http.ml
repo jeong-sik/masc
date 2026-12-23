@@ -635,7 +635,7 @@ let test_a_cut_request_body_reaches_no_route () =
               (fun line -> String_util.contains_substring line body_callback_failure)
               !lines)))
 
-let test_fusion_workspace_admission () =
+let test_board_workspace_admission () =
   with_gateway ~make_routes:production (fun ~player ~reader client ->
       let state = match Server_auth.For_testing.snapshot_server_state () with
         | Some state -> state | None -> fail "fixture server has no workspace" in
@@ -646,9 +646,8 @@ let test_fusion_workspace_admission () =
       let expected = [ "expected_base_path", [ base ]; "expected_masc_root", [ root ] ] in
       let foreign = [ "expected_base_path", [ base ^ "/foreign" ]; "expected_masc_root", [ root ] ] in
       let receipt = Masc.Workspace.read_precondition_admission_header in
-      (* Fusion runs require CanReadState, which a Player lacks (D2). *)
+      (* A Board read requires CanReadState, which a Player lacks (D2). *)
       let read_as token path fields = request_with_headers ~token ~meth:`GET client (target path fields) in
-      let read = read_as reader in
       Masc.Board.reset_global_for_test ();
       Masc.Board_dispatch.reset_for_test ();
       Result.get_ok (Masc.Board_dispatch.init_jsonl ~base_path:base
@@ -657,19 +656,6 @@ let test_fusion_workspace_admission () =
           ~post_kind:Masc.Board.System_post () with
         | Ok post -> post
         | Error error -> fail (Masc.Board.Post_publication_failure.to_string error) in
-      let code, _, _ = read_as player "/api/v1/dashboard/fusion-runs/unknown" expected in
-      check int "a Player token is refused before the Fusion detail lookup" 403 code;
-      let code, _, _ = read "/api/v1/dashboard/fusion-runs/unknown" [ "expected_base_path", [ base ] ] in
-      check int "partial workspace precondition is refused" 400 code;
-      let code, headers, _ = read "/api/v1/dashboard/fusion-runs/unknown" expected in
-      check int "bound missing detail remains a 404" 404 code;
-      check bool "bound detail attests workspace" true (List.mem receipt headers);
-      let code, headers, _ = read "/api/v1/dashboard/fusion-runs/unknown" foreign in
-      check int "foreign detail is refused before lookup" 409 code;
-      check bool "foreign detail has no admission receipt" false (List.mem receipt headers);
-      let code, headers, _ = read "/api/v1/dashboard/fusion-runs/unknown" [] in
-      check int "unbound missing detail remains a 404" 404 code;
-      check bool "unbound detail is not attested" false (List.mem receipt headers);
       let board = "/api/v1/board/" ^ Masc.Board.Post_id.to_string post.id ^ "?format=flat" in
       let board_target fields = Uri.with_query (Uri.of_string board) (("format", ["flat"]) :: fields) |> Uri.to_string in
       let read_board_anon fields = request_with_headers ~meth:`GET client (board_target fields) in
@@ -861,7 +847,6 @@ let test_a_credential_free_request_opens_a_path_by_its_kind () =
     ; "/api/v1/status", false
     ; "/api/v1/openapi.json", false
     ; "/api/v1/gate/connector/names", false
-    ; "/api/v1/board/curation", false
     ; "/api/v1/board/hearths", false
     ; "/api/v1/board/sub-boards", false
     ; "/api/v1/board/sub-boards/some-board", false
@@ -895,7 +880,7 @@ let () =
             test_cancelled_http_reports_stay_below_error
         ; test_case "a cut request body reaches no route" `Quick
             test_a_cut_request_body_reaches_no_route
-        ; test_case "Fusion workspace admission" `Quick test_fusion_workspace_admission
+        ; test_case "Board workspace admission" `Quick test_board_workspace_admission
         ; test_case "Goal reads reflect committed linked Tasks" `Quick test_goal_reads_follow_task_commits
         ; test_case "a request without a credential opens a path by its kind" `Quick
             test_a_credential_free_request_opens_a_path_by_its_kind

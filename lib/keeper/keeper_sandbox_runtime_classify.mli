@@ -15,7 +15,6 @@ type container_kind =
   | Managed_container
   | Persistent_container
   | Keeper_vm_container
-  | Owned_job_container
   | Turn_container
 
 val container_kind_to_string : container_kind -> string
@@ -26,7 +25,6 @@ val container_kind_of_string : string -> container_kind option
 val managed_container_kind : container_kind
 val persistent_container_kind : container_kind
 val keeper_vm_container_kind : container_kind
-val owned_job_container_kind : container_kind
 val turn_container_kind : container_kind
 val process_status_is_timeout : Unix.process_status -> bool
 

@@ -620,69 +620,60 @@ let format_tool_observations observations =
   |> String.concat ", "
 ;;
 
+(* [messages], in the order the turn said them, with [note] under the text of
+   the last reply. [None] when no reply is among them. *)
+let note_under_last_reply ~note messages =
+  let rec back ~after = function
+    | [] -> None
+    | (message : Agent_core.Types.message) :: before ->
+      (match message.role with
+       | Agent_core.Types.Assistant ->
+         let content = message.content @ [ Agent_core.Types.Text ("\n\n" ^ note) ] in
+         Some (List.rev_append before ({ message with content } :: after))
+       | Agent_core.Types.System | Agent_core.Types.User | Agent_core.Types.Tool ->
+         back ~after:(message :: after) before)
+  in
+  back ~after:[] (List.rev messages)
+;;
+
+(* What a turn said, in the order it said it, and the tools it used as a note
+   under its last reply. The tools of a turn that never replied are a reply of
+   their own, so what was asked is not read as still open. *)
 let messages_for_turn turn_ref fragments =
-  let msgs_rev, obs_rev =
-    List.fold_left
-      (fun (msgs, obs) fragment ->
-         match fragment with
-         | Keeper_turn_fragments.Message observed ->
-           stamp_bridged_turn_ref turn_ref observed.message :: msgs, obs
-         | Keeper_turn_fragments.Tool_observation { observation; _ } ->
-           msgs, observation :: obs)
-      ([], [])
+  let messages, observations =
+    List.partition_map
+      (function
+        | Keeper_turn_fragments.Message observed ->
+          Either.Left (stamp_bridged_turn_ref turn_ref observed.message)
+        | Keeper_turn_fragments.Tool_observation { observation; _ } -> Either.Right observation)
       fragments
   in
-  let msgs = List.rev msgs_rev in
-  let obs = List.rev obs_rev in
-  match obs with
-  | [] -> msgs
+  match observations with
+  | [] -> messages
   | _ :: _ ->
     let note =
       Printf.sprintf
         "[Official-client turn %s tool observations: %s]"
         (Ids.Turn_ref.to_string turn_ref)
-        (format_tool_observations obs)
+        (format_tool_observations observations)
     in
-    let rec attach_to_last_assistant rev_acc attached = function
-      | [] ->
-        if attached
-        then List.rev rev_acc
-        else
-          let base =
-            match msgs with
-            | [] ->
-              [ stamp_bridged_turn_ref
-                  turn_ref
-                  (Agent_core.Types.make_message
-                     ~role:Agent_core.Types.User
-                     ~origin:Agent_core.Types.Conversation
-                     [ Agent_core.Types.Text "[Official-client turn]" ])
-              ]
-            | _ :: _ -> List.rev rev_acc
-          in
-          base
-          @ [ stamp_bridged_turn_ref
-                turn_ref
-                (Agent_core.Types.make_message
-                   ~role:Agent_core.Types.Assistant
-                   ~origin:Agent_core.Types.Conversation
-                   [ Agent_core.Types.Text note ])
-            ]
-      | (msg : Agent_core.Types.message) :: rest ->
-        let is_assistant =
-          match msg.role with
-          | Agent_core.Types.Assistant -> true
-          | Agent_core.Types.System | Agent_core.Types.User | Agent_core.Types.Tool -> false
-        in
-        if (not attached) && is_assistant
-        then
-          let updated =
-            { msg with content = msg.content @ [ Agent_core.Types.Text ("\n\n" ^ note) ] }
-          in
-          attach_to_last_assistant (updated :: rev_acc) true rest
-        else attach_to_last_assistant (msg :: rev_acc) attached rest
-    in
-    attach_to_last_assistant [] false (List.rev msgs)
+    (match note_under_last_reply ~note messages with
+     | Some noted -> noted
+     | None ->
+       let said role text =
+         stamp_bridged_turn_ref
+           turn_ref
+           (Agent_core.Types.make_message
+              ~role
+              ~origin:Agent_core.Types.Conversation
+              [ Agent_core.Types.Text text ])
+       in
+       let asked =
+         match messages with
+         | [] -> [ said Agent_core.Types.User "[Official-client turn]" ]
+         | _ :: _ -> messages
+       in
+       asked @ [ said Agent_core.Types.Assistant note ])
 ;;
 
 (* The pending turns not stamped on [existing_messages], once each, in the

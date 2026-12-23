@@ -395,7 +395,6 @@ module LaneAddon : LOGGER
     replaces former raw-stderr / [Logs.*] sites that carried no context and are
     named after their domain. See [docs/LOGGING.md]. *)
 module Otel : LOGGER
-module Runtime_verify : LOGGER
 module Mcp_transport : LOGGER
 module Startup : LOGGER
 module Model_inference_metrics : LOGGER

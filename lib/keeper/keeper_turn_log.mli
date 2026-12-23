@@ -67,6 +67,7 @@ type outcome =
           the turn that takes the work up continues it (RFC
           turn-rolls-over-when-one-turn-overflows-the-window, D4). Its
           closing save closed its messages up to that round. *)
+[@@deriving enumerate]
 
 type announced =
   | Cleared
@@ -130,7 +131,6 @@ type stimulus =
       }
   | Bootstrap
   | Tool_result of { receipt : string }
-  | Fusion of { run : string }
   | Schedule of
       { schedule : string
       ; occurrence : string
@@ -165,7 +165,6 @@ type stimulus =
       ; tool : string
       }
   | Fork of { fork : string; receipt : string }
-  | Owned_job of { job : string }
   | Check_run of { run : string }
   | Patchbay_event of { event : string }
   (** An event a patchbay cable delivered, by the event's id. The sentence

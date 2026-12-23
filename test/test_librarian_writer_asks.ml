@@ -25,8 +25,8 @@ module Types = Keeper_memory_os_types
 
 let keeper_id = "keeper-a"
 let session = "session-1"
+let fast_model = "z-ai/glm-5.3-flash"
 let fast = "openrouter.z-ai-glm-5.3-flash"
-let wide = "openrouter.deepseek-deepseek-v4-flash"
 let prompt = "You keep one Keeper's Memory."
 let other_prompt = "Keep this Keeper's Memory, with a date on every event."
 let schema = `Assoc [ "type", `String "object" ]
@@ -46,27 +46,24 @@ let ticks = 1_000
 let few_lines = 10
 let many_lines = 100_000
 
-(* HITL and board attention are declared because bootstrap refuses a
-   runtime table without both. [lane] is the Librarian lane's slots, and
-   [None] declares no Librarian lane. *)
+(* [lane] is the models of the Librarian lane's steps, and [None] declares no
+   Librarian lane. *)
 let runtime_toml ~endpoint lane =
   let librarian =
     match lane with
     | None -> ""
-    | Some slots ->
+    | Some models ->
       Printf.sprintf
-        "[runtime.exact_output_lanes.librarian_memory]\nslots = [%s]\nmax_output_tokens = %d\n"
-        (String.concat ", " (List.map (Printf.sprintf "%S") slots))
+        "[runtime.exact_output_lanes.librarian_memory]\nsteps = [%s]\nmax_output_tokens = %d\n"
+        (String.concat
+           ", "
+           (List.map (Printf.sprintf "{ service = \"openrouter\", model = %S }") models))
         max_output_tokens
   in
   Printf.sprintf
     {|[runtime]
 default = "main"
-%s[runtime.exact_output_lanes.board_attention_exact]
-slots = ["openrouter.z-ai-glm-5.3-flash"]
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["openrouter.z-ai-glm-5.3-flash"]
-[providers.openrouter]
+%s[providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "%s"
 connect-timeout-s = 60.0
@@ -76,8 +73,6 @@ type = "env"
 key = "OPENROUTER_API_KEY"
 [runtime.orders.main]
 steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
-[runtime.orders.wide]
-steps = [{ service = "openrouter", model = "deepseek/deepseek-v4-flash" }]
 [runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 max-context = 128000
@@ -323,7 +318,7 @@ let with_fixture ?on_request ~reply f =
     ; sw
     }
   in
-  publish fixture (Some [ fast ]);
+  publish fixture (Some [ fast_model ]);
   ignore (append fixture [ Log_started { id = log_id; at = 50.0; mark = mark ~chat_bytes:0 } ] : Turn_store.appended);
   f fixture
 ;;
@@ -1181,9 +1176,9 @@ let test_a_slot_change_during_the_call_keeps_its_answer () =
   with_fixture ~reply:echo
   @@ fun fixture ->
   ignore (close_turn fixture 1 chat_text : int);
-  publish fixture (Some [ fast; wide ]);
+  publish fixture (Some [ fast_model; "deepseek/deepseek-v4-flash" ]);
   let widened = declared () in
-  publish fixture (Some [ fast ]);
+  publish fixture (Some [ fast_model ]);
   let lane = declared () in
   check bool "the question side is the same" true
     (Lane.equal_question_side widened.value.question lane.value.question);
@@ -1214,7 +1209,7 @@ let test_the_watcher_declares_a_published_lane () =
   Writers.pulse writers [ keeper_id ];
   settled writers;
   check int "no lane, no ask" 0 (Atomic.get calls);
-  publish fixture (Some [ fast ]);
+  publish fixture (Some [ fast_model ]);
   await_commit fixture writers 1;
   settled writers;
   check int "the published lane asks once" 1 (Atomic.get calls);

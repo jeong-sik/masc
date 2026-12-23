@@ -388,10 +388,12 @@ val acknowledge : snapshot -> (unit, string) result
     refuse removal if the journal cannot be read. The producer's confirmed
     host results carry their own delivery frontier.
 
-    Before deleting each pending file, publish its exact
+    Before deleting the pending file of a receipt that names a blob or an
+    attachment ({!Tool_blob_sweep.names_stored_bytes}), publish its exact
     validated JSON durably under the Keeper's [consumed-tool-results] directory.
     That original receipt remains a durable owner of its artifact references;
-    pending loaders never deliver it again from the consumed directory.
+    pending loaders never deliver it again from the consumed directory. A
+    receipt that names neither leaves no copy.
 
     An existing identical consumed receipt is durably rewritten, not accepted
     merely because it is visible. A conflicting or unreadable consumed file,
@@ -400,8 +402,8 @@ val acknowledge : snapshot -> (unit, string) result
     and whether the rename happened. Delete failures retain whether unlink
     happened, so callers do not infer that the pending file is still present.
 
-    A retry whose pending file is already absent may publish the original held
-    by this validated snapshot and then durably confirm the idempotent unlink.
+    A retry whose pending file is already absent may publish that original from
+    this validated snapshot and then durably confirm the idempotent unlink.
     Concurrent acknowledgements converge on the same content-addressed JSON;
     the caller keeps the receipt namespace process-owned, as for retention.
     Cancellation propagates; an archive committed before cancellation is kept.

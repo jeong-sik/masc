@@ -83,17 +83,22 @@ let left_in base_path =
   in
   match record.last_transient_release with
   | None -> phase
-  | Some { failure; _ } -> phase ^ ", released " ^ Store.recovery_failure_to_string failure
+  | Some { failure; _ } -> phase ^ ", released " ^ Store.transient_failure_to_string failure
 ;;
 
 let same_but_time (one : Store.t) (other : Store.t) =
   { one with updated_at = 0. } = { other with updated_at = 0. }
 ;;
 
+let name_of : Store.failure -> string = function
+  | Transient failure -> Store.transient_failure_to_string failure
+  | Recovery failure -> Store.recovery_failure_to_string failure
+;;
+
 let refusal = Agent_core.Error.Internal "client refused"
 
 let returned said left =
-  test_case (Store.recovery_failure_to_string said) `Quick
+  test_case (name_of said) `Quick
     (in_workspace (fun base_path ->
        ignore (settle_first base_path : Store.t);
        let claim = take base_path in
@@ -105,7 +110,7 @@ let returned said left =
         | Ok () -> fail "the turn did not fail"
         | Error error -> check bool "the turn's own error" true (error = refusal));
        check string "record" left (left_in base_path);
-       check bool "released unsent" (said = Store.Pre_dispatch_failed)
+       check bool "released unsent" (said = Store.Transient Store.Pre_dispatch_failed)
          (Claim.released_unsent claim)))
 ;;
 
@@ -133,7 +138,7 @@ let test_a_refused_write_keeps_its_name base_path =
        check bool "the write is refused" true
          (Result.is_error (Claim.mark_turn_starting claim ~session_id));
        (* The client then returns the refusal as an error of its own. *)
-       Claim.fails_as claim Store.Protocol_failed;
+       Claim.fails_as claim (Store.Recovery Store.Protocol_failed);
        Error refusal)
    with
    | Ok () -> fail "the turn did not fail"
@@ -161,26 +166,13 @@ let test_a_record_that_moved_hides_no_failure base_path =
   | exception Exit -> ()
 ;;
 
-let test_a_claim_that_is_not_released_waits_for_recovery base_path =
-  let claim = take base_path in
-  (match
-     Claim.run claim (fun () ->
-       (* The store releases this failure only for a turn that has an id. *)
-       Claim.fails_as claim Store.Retryable_turn_failed;
-       Error refusal)
-   with
-   | Ok () -> fail "the turn did not fail"
-   | Error error -> check bool "more than the turn's error" true (error <> refusal));
-  check string "record" "state_persistence_failed" (left_in base_path)
-;;
-
 let test_a_client_that_was_not_asked_leaves_what_it_found base_path =
   let first = settle_first base_path in
   let claim = take ~tools:changed_tools base_path in
   (match
      Claim.run claim (fun () ->
        Claim.untouched claim;
-       Claim.fails_as claim Store.Pre_dispatch_failed;
+       Claim.fails_as claim (Store.Transient Store.Pre_dispatch_failed);
        Error refusal)
    with
    | Ok () -> fail "the turn did not fail"
@@ -206,7 +198,7 @@ let test_only_a_size_refusal_restarts base_path =
     let claim = take base_path in
     (match
        Claim.run claim (fun () ->
-         Claim.fails_as claim (Store.Input_rejected reason);
+         Claim.fails_as claim (Store.Recovery (Store.Input_rejected reason));
          Error refusal)
      with
      | Ok () -> fail "the turn did not fail"
@@ -222,21 +214,22 @@ let test_only_a_size_refusal_restarts base_path =
 let () =
   run "official client claim"
     [ ( "a returned error"
-      , [ returned Store.Pre_dispatch_failed "settled first, released pre_dispatch_failed"
-        ; returned Store.Protocol_failed "protocol_failed"
-        ; returned Store.Provider_rejected "provider_rejected"
+      , [ returned (Store.Transient Store.Pre_dispatch_failed)
+            "settled first, released pre_dispatch_failed"
+        ; returned (Store.Recovery Store.Protocol_failed) "protocol_failed"
+        ; returned (Store.Recovery Store.Provider_rejected) "provider_rejected"
         ] )
     ; ( "an exception"
-      , [ raised "the owner's stop" ~said:Store.Protocol_failed
+      , [ raised "the owner's stop" ~said:(Store.Recovery Store.Protocol_failed)
             (Eio.Cancel.Cancelled Keeper_owner_signals.Stop_active_child)
             "settled first, released owner_stopped_turn"
-        ; raised "another cancellation" ~said:Store.Protocol_failed
+        ; raised "another cancellation" ~said:(Store.Recovery Store.Protocol_failed)
             (Eio.Cancel.Cancelled Exit) "transport_interrupted"
-        ; raised "a cancellation inside another exception" ~said:Store.Protocol_failed
+        ; raised "a cancellation inside another exception" ~said:(Store.Recovery Store.Protocol_failed)
             (Fun.Finally_raised (Eio.Cancel.Cancelled Exit)) "protocol_failed"
-        ; raised "a failure that was said" ~said:Store.Host_hook_failed Exit
+        ; raised "a failure that was said" ~said:(Store.Recovery Store.Host_hook_failed) Exit
             "host_hook_failed"
-        ; raised "never one that can pass" ~said:Store.Pre_dispatch_failed Exit
+        ; raised "never one that can pass" ~said:(Store.Transient Store.Pre_dispatch_failed) Exit
             "transport_interrupted"
         ] )
     ; ( "the record"
@@ -244,8 +237,6 @@ let () =
             (in_workspace test_a_refused_write_keeps_its_name)
         ; test_case "a record that moved hides no failure" `Quick
             (in_workspace test_a_record_that_moved_hides_no_failure)
-        ; test_case "a claim that is not released waits for recovery" `Quick
-            (in_workspace test_a_claim_that_is_not_released_waits_for_recovery)
         ; test_case "a client that was not asked leaves what it found" `Quick
             (in_workspace test_a_client_that_was_not_asked_leaves_what_it_found)
         ; test_case "an unsaved session leaves what it found" `Quick

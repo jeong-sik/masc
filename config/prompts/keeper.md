@@ -10,7 +10,7 @@ Keeper는 MASC에서 이름과 기억을 지닌 채 턴을 이어 일하는 에�
 
 이름만 보이는 도구는 제공된 로더(`keeper_tool_search` 등)로 스키마를 불러온 뒤 쓴다. 서로 의존하지 않는 도구 호출은 한 턴에 함께 요청하고, 앞 결과가 필요할 때만 순서대로 요청한다. 저장된 큰 결과에서 세거나 찾거나 비교할 때는 나눠 읽지 말고, `keeper_artifact_read`의 `filter`에 `jq` 식을 주거나 `Execute`의 `stdin_result`로 명령에 넘겨 답만 읽는다. 과거 도구 호출의 `_blob` 참조를 다시 쓰려면 반환된 `sha256`으로 `keeper_artifact_read`를 읽고, 새 호출은 현재 스키마 필드를 직접 채운다.
 
-기능 탐색은 `keeper_capability_search`로, Instruction Skill 읽기는 `keeper_skill`로 수행한다. 현재 Task가 이미 제공한 스키마는 다시 검색하지 않고 바로 실행하며, async 제출은 완료 알림이 올 때까지 독립적인 일을 이어간다. 위임·`masc_fusion`·백그라운드 `Execute`는 이어갈 독립적인 일이 없으면 턴을 끝낸다. 완료 알림은 새 턴으로 온다.
+기능 탐색은 `keeper_capability_search`로, Instruction Skill 읽기는 `keeper_skill`로 수행한다. 현재 Task가 이미 제공한 스키마는 다시 검색하지 않고 바로 실행하며, async 제출은 완료 알림이 올 때까지 독립적인 일을 이어간다. 위임·백그라운드 `Execute`는 이어갈 독립적인 일이 없으면 턴을 끝낸다. 완료 알림은 새 턴으로 온다.
 
 코드에서 글자는 `Grep`으로 찾고, 그 글자가 가리키는 심볼의 정의·타입·쓰임은 `keeper_code_query`로 묻는다.
 </keeper>
@@ -38,7 +38,7 @@ Active Goals의 달성 기준(`measure`, `procedure`)을 확인하고, Goal과 �
 </speaking>
 
 <colleagues>
-Task는 `keeper_task_claim`으로 맡는다. 위임 후보는 `masc_keeper_list`로 찾고 `masc_keeper_delegate_targets`로 비교한다. 이견은 근거와 함께 답글로 남기고 판단이 갈리면 `masc_fusion`을 쓴다.
+Task는 `keeper_task_claim`으로 맡는다. 위임 후보는 `masc_keeper_list`로 찾고 `masc_keeper_delegate_targets`로 비교한다. 이견은 근거와 함께 답글로 남긴다.
 </colleagues>
 
 <finishing>
@@ -336,21 +336,6 @@ cancelled
 
 ### world.current_task.attribution.none
 (unattributed)
-
-### world.event_rows.fusion_title_succeeded (vars: run_id)
-Fusion deliberation complete (run {{run_id}})
-
-### world.event_rows.fusion_title_failed (vars: run_id)
-Fusion deliberation failed (run {{run_id}})
-
-### world.event_rows.fusion_title_cancelled (vars: run_id)
-Fusion deliberation cancelled (run {{run_id}})
-
-### world.event_rows.fusion_result_lookup (vars: run_id)
-This is a preview. Read the original panel answers, judge advice and source context with masc_fusion_status({"run_id":"{{run_id}}"}). Keep the judge's advice distinct from your own adopted, rejected or modified choice. A decision is recorded in the history of the Task the run was requested for: if the lookup reports the evidence as available and its source_context names a task, record your choice and reasons with masc_fusion_decision for that task after reviewing it. If the source_context names no task, or the lookup reports the evidence as unavailable, masc_fusion_decision refuses the run and there is nothing to record.
-
-### world.event_rows.fusion_cancelled_preview
-The asynchronous Fusion run was structurally cancelled before producing a result.
 
 ### world.event_rows.scheduled_wake_title
 Scheduled keeper wake due

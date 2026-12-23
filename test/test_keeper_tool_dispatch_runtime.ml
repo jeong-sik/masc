@@ -6922,7 +6922,6 @@ let masc_surface ~detail masc_tools =
   Masc.Keeper_capability_surface.create_with_policy
     ~masc_tools
     ~tool_deny:[]
-    ~sandbox_profile:Masc.Keeper_types_profile.Docker
     ~skill_names:None
     ~global_skill_catalog:Masc.Keeper_skill_catalog.empty
     ~skill_inventory:
@@ -7033,9 +7032,9 @@ let test_masc_tools_disabled_rejects_dispatch () =
        ())
 ;;
 
-(* A Tool the profile denies or the sandbox refuses keeps an inventory row, and
-   calling it by name answers with that row's reason, the same words
-   [keeper_tools_list] shows for it. *)
+(* A Tool the profile denies keeps an inventory row, and calling it by name
+   answers with that row's reason, the same words [keeper_tools_list] shows for
+   it. *)
 let test_frozen_surface_rejection_names_the_inventory_reason () =
   with_exec_fixture "frozen-surface-rejection-reason"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->
@@ -7058,20 +7057,7 @@ let test_frozen_surface_rejection_names_the_inventory_reason () =
   check_frozen_surface_rejection "denied Tool" denied;
   check string "a denied call names the deny" "denied_by_profile"
     Yojson.Safe.Util.(
-      execution_data_exn "denied Tool" denied |> member "availability" |> to_string);
-  let refused =
-    call
-      ~capability_surface:
-        (Masc_test_deps.keeper_capability_surface ~sandbox_profile:Masc.Keeper_types_profile.Micro_vm ())
-      "keeper_job_start"
-  in
-  check_frozen_surface_rejection "sandbox-refused Tool" refused;
-  let refused_data = execution_data_exn "sandbox-refused Tool" refused in
-  check string "a refused call names the sandbox" "refused_by_sandbox"
-    Yojson.Safe.Util.(refused_data |> member "availability" |> to_string);
-  check bool "a refused call carries the start refusal" true
-    (Option.is_some
-       Yojson.Safe.Util.(refused_data |> member "sandbox_refusal" |> to_string_option))
+      execution_data_exn "denied Tool" denied |> member "availability" |> to_string)
 ;;
 
 (* The name entry resolves a call name by the names the model is offered. A
@@ -7779,12 +7765,6 @@ let test_metric_observation_through_dispatch () =
          | None -> fail "metric producer returned no data"
          | Some data -> data in
        let open Yojson.Safe.Util in
-       let missing = success_data "masc_agent_fitness" in
-       let row = missing |> member "agents" |> to_list |> function
-         | [ row ] -> row | _ -> fail "missing named observation lost its exact row" in
-       check string "unobserved exact identity" name (row |> member "agent_id" |> to_string);
-       check bool "missing observation keeps both nested values null" true
-         (member "metrics" row = `Null && member "components" row = `Null);
        let missing_metrics = invoke "masc_get_metrics" in
        check bool "missing metrics is a tool failure, not a success-schema value" true
          (outcome_label missing_metrics.KTE.disposition <> "success");
@@ -7797,13 +7777,7 @@ let test_metric_observation_through_dispatch () =
        check int "actual pending observation emitted" 1 (observed |> member "record_count" |> to_int);
        List.iter (fun field -> check bool (field ^ " remains null without an outcome") true
          (member field observed = `Null))
-         [ "avg_completion_time_s"; "task_success_rate"; "error_rate"; "handoff_task_success_rate" ];
-       let fitness = success_data "masc_agent_fitness" in
-       let row = fitness |> member "agents" |> to_list |> function
-         | [ row ] -> row | _ -> fail "observed named pool changed cardinality" in
-       check bool "recorded fitness uses an object rather than missing observation" true
-         (match member "metrics" row, member "components" row with
-          | `Assoc _, `Assoc _ -> true | _ -> false))
+         [ "avg_completion_time_s"; "task_success_rate"; "error_rate"; "handoff_task_success_rate" ])
 ;;
 
 let test_native_filesystem_approval_preserves_producer_boundary () =
@@ -8046,7 +8020,6 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
       let approval_id = match deferred.deferred_kind with
         | Some (Masc.Keeper_tool_execution.External_effect_deferred {approval_id=Some id}) -> id
         | None | Some Masc.Keeper_tool_execution.Generic_deferred
-        | Some (Masc.Keeper_tool_execution.Owned_job_result_wait _)
         | Some (Masc.Keeper_tool_execution.External_effect_deferred {approval_id=None}) -> fail "producer lost typed Gate identity" in
       let native_settlement = ref None in
       let native_fixture = if native then Some (native_gate_fixture ~refuse_resumed_input:native_resume_refused ~config ~meta ~deferred ()) else None in

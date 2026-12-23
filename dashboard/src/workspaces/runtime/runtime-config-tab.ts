@@ -17,6 +17,7 @@ import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '
 import { navigate, type ResolvedRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { buildLaneUnifiedDiff } from './lane-toml-editor'
+import { idleJobsNotice } from './runtime-info-format'
 import { RuntimeParamsPanel } from './runtime-params-panel'
 import { ROUTE } from '../../routes/paths'
 
@@ -186,7 +187,8 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         }
         const exactOutput = result.application.exact_output_registry
         if (exactOutput.status === 'kept') warnings.push(exactOutput.reason)
-        if (exactOutput.status === 'unpublished') warnings.push('Exact Output 레인은 서버를 다시 시작해야 적용됩니다.')
+        const idleJobs = idleJobsNotice(exactOutput)
+        if (idleJobs !== null) warnings.push(idleJobs)
         if (result.application.routing.requires_restart) warnings.push('라우팅 변경은 서버를 다시 시작해야 적용됩니다.')
         if (!signal.aborted) {
           setBase({ source_path: result.path, source_revision: result.source_revision,

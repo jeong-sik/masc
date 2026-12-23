@@ -133,7 +133,8 @@ type restore_error =
           prompt, not the instructions of a Keeper, and {!autosave_name} is the
           one of the restore before. *)
   | Restore_failed of string
-      (** The preset does not load, or the state from before cannot be kept. *)
+      (** The preset does not load, or the state from before cannot be kept.
+          Nothing was changed. *)
 
 val restore_error_to_string : restore_error -> string
 

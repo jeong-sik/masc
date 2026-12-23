@@ -770,8 +770,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const draftHeldRef = useRef(false)
   const selectedPatchIdRef = useRef(selectedPatchId)
   selectedPatchIdRef.current = selectedPatchId
-  const syncFromSnapshot = useCallback((next: PatchbaySnapshot, discard = false) => {
-    const asked = askedPatchIdRef.current
+  const syncFromSnapshot = useCallback((next: PatchbaySnapshot, discard?: PatchbayPatch) => {
+    // A lost first-save response leaves a new draft even if this id is now on disk.
+    const asked = discard?.id ?? askedPatchIdRef.current
     askedPatchIdRef.current = null
     if (discard) {
       forgetUnsavedPatch()
@@ -788,15 +789,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
       setLoadError(null)
       pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
       return
-    }
-    if (asked !== null && !next.patches.some((p) => p.id === asked)) {
-      // An empty list opens nothing, so the notice says only what is missing.
-      pushShellToast(
-        next.patches.length > 0
-          ? `패치 목록에 없는 패치입니다: ${asked}. 첫 패치를 열었습니다.`
-          : `패치 목록에 없는 패치입니다: ${asked}.`,
-        'error',
-      )
     }
     const priorBeforePreset = savedBeforePresetRef.current
     const priorBeforeWalkthrough = savedBeforeWalkthroughRef.current
@@ -824,10 +816,20 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return
     }
     const targetId =
-      priorBeforePreset?.patchId ?? priorBeforeWalkthrough?.patchId ?? selectedPatchId
+      discard?.id ?? priorBeforePreset?.patchId ?? priorBeforeWalkthrough?.patchId ?? selectedPatchId
     const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
       ?? next.patches[0]
       ?? null
+    if (asked !== null && matched?.id !== asked) {
+      pushShellToast(
+        matched
+          ? `목록에 ‘${asked}’ 패치가 없어 첫 패치를 열었습니다 (${matched.id}).`
+          : `목록에 ‘${asked}’ 패치가 없습니다.`,
+        discard ? 'info' : 'error',
+      )
+    } else if (discard) {
+      pushShellToast(`서버에서 ‘${discard.id}’ 패치를 열었습니다. 저장된 내용을 확인하세요.`, 'info')
+    }
     setSelectedPatchId(matched?.id ?? null)
     setDraft(matched ? clonePatch(matched) : null)
     setIsNewPatch(false)
@@ -906,7 +908,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       else if (!res.ok) setLoadError(res.error.message)
       else if (hasFormInput || savingInFlightRef.current || (request !== 'refresh' && request.discard !== draft)) {
         syncFromAnnouncedChange(res.value)
-      } else syncFromSnapshot(res.value, request !== 'refresh')
+      } else syncFromSnapshot(res.value, request === 'refresh' ? undefined : request.discard)
       return
     }
     if (res.ok) {
@@ -5408,13 +5410,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
             `}
 
-            ${editsOnRack && !isNewPatch && html`
+            ${editsOnRack && html`
               <button
                 type="button"
                 className="pb-btn pb-btn--quiet"
                 data-testid="patchbay-revert-btn"
                 disabled=${saving}
-                title="저장된 패치로 되돌립니다"
+                title="변경을 버리기 전에 초안을 복사할 수 있습니다"
                 onClick=${() => setPendingMove({ kind: 'revert' })}
               >
                 변경 버리기
@@ -5694,7 +5696,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
           <span className="pb-bar-label">저장하지 않은 변경</span>
           <span className="pb-route-text pb-route-text--whole">
-            ${pendingMoveQuestion(pendingMove, draft.name || draft.id)}
+            ${pendingMoveQuestion(pendingMove, draft)}
           </span>
           <div className="pb-bar2-right">
           ${pendingMove.kind !== 'revert' && !isReadOnly && html`

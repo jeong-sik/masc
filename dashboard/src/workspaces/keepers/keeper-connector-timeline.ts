@@ -4,7 +4,7 @@ import { authSession, canAccessAdmin, canManageWorkspaceContent, sessionEpoch } 
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget, keeperPath, type ConnectorTimelineTarget } from '../../routes/paths'
-import { KEEPER_TIMELINE, navigate, type ResolvedRoute } from '../../routes/router'
+import { navigate, type ResolvedRoute } from '../../routes/router'
 import { loadSetupInventory, readSetupInventory, runtimeAccountEmail } from '../runtime/setup-inventory-read'
 import type { TimelineAccounts } from './connector-timeline-columns'
 import { readPersonalCalls, usePersonalRoster } from './connector-personal'
@@ -12,6 +12,7 @@ import { useTimelineDecisions } from './connector-decision-read'
 import { useConnectorPatchActivity } from './connector-patch-activity'
 import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
 import { useConnectorChanges, type ConnectorChanges } from './connector-change-feed'
+import { ConnectorFeed } from './connector-feed'
 import { ConnectorTimeline } from './connector-timeline'
 import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelinePeriod, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
@@ -175,18 +176,46 @@ interface HistoryRead {
   readonly reader: TimelineReader
 }
 
+/** The records with nothing picked, where a link to some of them is left. */
+const RECORDS: ConnectorTimelineTarget = { kind: 'records' }
+
+function timelineBody(props: ConnectedProps, target: ConnectorTimelineTarget | undefined) {
+  const personal = props.personal === true
+  const malformed = (what: string) => html`<div className="kp-empty" role="alert">${what} 링크가 올바르지 않습니다.
+    <a href=${'#' + connectorTimelinePath(RECORDS, personal)}>내 타임라인으로</a>
+  </div>`
+  switch (target?.kind) {
+    case undefined:
+      return html`<${ConnectorFeed} personal=${personal} keepers=${personal ? props.readers : null}
+        connected=${props.sources.map(source => source.name)} seenKey=${props.preferenceKey && props.preferenceKey + '.seen'}
+        nameOf=${(name: string) => props.accounts.personal.get(name) ?? name} onKeeper=${props.onKeeper}
+        notice=${(props.partial || props.unavailable) && html`
+          ${props.partial && html`<span role="status">${props.partial}
+            <button type="button" onClick=${props.retryRoster}>목록 다시 확인</button></span>`}
+          ${props.unavailable && props.sourceNotice}`}
+        controls=${html`<${ScopeSwitch} personal=${personal} accountLabel=${props.accountLabel} />
+          <${AddConnection} personal=${personal} />
+          <button type="button" className="btn-ghost btn-compact" onClick=${props.back}><${ArrowLeft} size=${14} aria-hidden="true" />Keeper 목록</button>`} />`
+    case 'receipt':
+      return isActivityId(target.id) ? html`<${ReceiptHistory} ...${props} key=${target.id} target=${target} />` : malformed('수발신 기록')
+    case 'turn':
+      return target.from < target.until ? html`<${TimelineFeed} ...${props} requested=${target} />` : malformed('턴 기록')
+    default:
+      return html`<${TimelineFeed} ...${props} requested=${target} />`
+  }
+}
+
 function ConnectedTimeline(props: ConnectedProps) {
   const { query } = props.route
   const target = connectorTimelineTarget(query)
-  const body = target?.kind !== 'receipt' ? html`<${TimelineFeed} ...${props} requested=${target} />`
-    : isActivityId(target.id) ? html`<${ReceiptHistory} ...${props} key=${target.id} target=${target} />`
-    : html`<div className="kp-empty" role="alert">수발신 기록 링크가 올바르지 않습니다.
-        <a href=${'#' + connectorTimelinePath(undefined, props.personal)}>내 타임라인으로</a>
-      </div>`
   // Setup can be opened from the command palette on a personal or
   // unavailable link. Never replay its activity id in a wider scope.
   return html`
-    ${body}
+    <nav className="cf-tabs" aria-label="커넥터 타임라인 보기">
+      <a href=${'#' + connectorTimelinePath(undefined, props.personal)} aria-current=${target ? undefined : 'page'}>피드</a>
+      <a href=${'#' + connectorTimelinePath(RECORDS, props.personal)} aria-current=${target ? 'page' : undefined}>기록</a>
+    </nav>
+    ${timelineBody(props, target)}
     ${query.setup === 'add' && canManageWorkspaceContent(authSession.value) && html`
       <${Suspense} fallback=${html`<span role="status">설정 여는 중…</span>`}>
         <${setup.Component} operators=${props.operators}
@@ -215,7 +244,7 @@ function ReceiptHistory({ target, personal = false, accounts, readers, onKeeper,
     }
   }
   const actions = html`
-    <a className="ct-return" href=${'#' + connectorTimelinePath(undefined, personal)}>
+    <a className="ct-return" href=${'#' + connectorTimelinePath(RECORDS, personal)}>
       <${ArrowLeft} size=${15} aria-hidden="true" />내 타임라인으로
     </a>
     <${AddConnection} personal=${personal} target=${target} />
@@ -245,15 +274,29 @@ function AddConnection({ personal, target }: { personal: boolean; target?: Conne
   </button>`
 }
 
-function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTarget }) {
+function ScopeSwitch({ personal, accountLabel, target }: {
+  readonly personal: boolean
+  readonly accountLabel: string
+  readonly target?: ConnectorTimelineTarget
+}) {
+  return html`<div className="ct-scope-switch" role="group" aria-label="조회 계정">
+    ${canAccessAdmin(authSession.value) && html`<button type="button" aria-pressed=${!personal}
+      onClick=${() => personal && navigate(connectorTimelinePath(target))}><${Server} size=${14} aria-hidden="true" />서버 전체</button>`}
+    <button type="button" aria-pressed=${personal} title=${accountLabel}
+      onClick=${() => !personal && navigate(connectorTimelinePath(target, true))}><${UserRound} size=${14} aria-hidden="true" />내 계정</button>
+  </div>`
+}
+
+// The records: every call, message, webhook, signal and decision, one by one.
+function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarget }) {
   const personal = props.personal === true
   const summaries = personal && !canAccessAdmin(authSession.value)
   const { requested } = props
   // Settings links only narrow the personal feed. Never use a URL to
   // expand the owned roster or choose a tool, patch, or operator reader.
-  const target = !personal || requested?.kind === 'task' || requested?.kind === 'goal'
-    || requested?.kind === 'webhook'
-    || (requested?.kind === 'service' && (!requested.keeper || props.readers.includes(requested.keeper)))
+  const target = requested.kind !== 'records' && (!personal || requested.kind === 'task' || requested.kind === 'webhook'
+    || (requested.kind === 'turn' && props.readers.includes(requested.keeper))
+    || (requested.kind === 'service' && (!requested.keeper || props.readers.includes(requested.keeper))))
     ? requested : undefined
   const [readers] = useState(() => new Set(props.readers))
   const preferences = useTimelinePreferences(props.preferenceKey)
@@ -332,7 +375,7 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   }
   const [coverageOpen, setCoverageOpen] = useState(false)
   const actions = html`
-    <${AddConnection} personal=${personal} target=${target} />
+    <${AddConnection} personal=${personal} target=${target ?? RECORDS} />
     <button type="button" disabled=${busy || !!external.pending || patchRead.kind === 'loading'} onClick=${() => { external.refresh(); patches.refresh(); decisions.refresh(); refresh(read.limit) }} aria-label="새로고침" title="새로고침">
       <${RefreshCw} size=${14} aria-hidden="true" /><span>새로고침</span>
     </button>
@@ -340,12 +383,9 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
       <${ArrowLeft} size=${14} aria-hidden="true" /><span>Keeper 목록</span>
     </button>
   `
-  const scopeSwitch = (work?: ConnectorTimelineTarget) => html`<div className="ct-scope-switch" role="group" aria-label="조회 계정">
-    ${canAccessAdmin(authSession.value) && html`<button type="button" aria-pressed=${!personal}
-      onClick=${() => personal && navigate(connectorTimelinePath(work))}><${Server} size=${14} aria-hidden="true" />서버 전체</button>`}
-    <button type="button" aria-pressed=${personal} title=${props.accountLabel}
-      onClick=${() => !personal && navigate(connectorTimelinePath(work, true))}><${UserRound} size=${14} aria-hidden="true" />내 계정</button>
-  </div>`
+  // A Task is the same one in both lists. Any other link may name what only this list has.
+  const scopeSwitch = html`<${ScopeSwitch} personal=${personal} accountLabel=${props.accountLabel}
+    target=${target?.kind === 'task' ? target : RECORDS} />`
   const notice = html`
     ${decisions.feedback && html`<span className="ct-feedback" role=${decisions.feedback.ok ? 'status' : 'alert'}>
       ${decisions.feedback.message}
@@ -411,8 +451,7 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
     sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
-    onResetTarget=${() => navigate(personal ? KEEPER_TIMELINE.personal : KEEPER_TIMELINE.path, { replace: true })}
-    onWorkTarget=${(item: ConnectorTimelineTarget) => navigate(connectorTimelinePath(item, personal))}
+    onResetTarget=${() => navigate(connectorTimelinePath(RECORDS, personal), { replace: true })}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`
 }

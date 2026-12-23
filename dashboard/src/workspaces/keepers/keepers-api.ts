@@ -401,154 +401,154 @@ const keepersApiRosterQuery = graphql`
           status
         }
       }
-      keepers {
-        __typename
-        ... on KeeperRosterReady {
-          name
-          group
-          ownership {
-            kind
-            ownerAccountId
-          }
-          meta {
-            sandboxProfile
-          }
-          status
-          phase
-          health
-          paused
-          keepaliveRunning
-          activationMode
-          runtimeId
-          context {
-            contextRatio
-            contextTokens
-            contextMax
-            provenance
-            estimatedContextRatio
-            metricsUnavailableReason
-          }
-          attention {
-            state
-            summary
-          }
-          runtimeBlockerSummary
-          runtimeBlockerSignature
-          runtimePathRest {
+      members {
+        name
+        observation {
+          __typename
+          ... on KeeperRosterReady {
+            group
+            ownership {
+              kind
+              ownerAccountId
+            }
+            meta {
+              sandboxProfile
+            }
             status
+            phase
+            health
+            paused
+            keepaliveRunning
+            activationMode
             runtimeId
-            releaseAt
-            releaseBasis
-          }
-          operatorDisposition
-          operatorDispositionReason
-          failingSince
-          nextAction
-          runtimeLaneObservationJson
-          lastFailure {
-            cause
-            atUnix
-          }
-          recentTurns {
-            knownSince
-            slots {
-              startsAt
-              ok
-              rested
-              failed
-              scheduled
-              reacted
-              chat
-              own
-              unknown
+            context {
+              contextRatio
+              contextTokens
+              contextMax
+              provenance
+              estimatedContextRatio
+              metricsUnavailableReason
             }
-          }
-          portrait {
-            __typename
-            ... on KeeperPortraitReady {
-              equipment {
-                face
-                neck
-                head
-                hand
-                base
-                back
+            attention {
+              state
+              summary
+            }
+            runtimeBlockerSummary
+            runtimeBlockerSignature
+            runtimePathRest {
+              status
+              runtimeId
+              releaseAt
+              releaseBasis
+            }
+            operatorDisposition
+            operatorDispositionReason
+            failingSince
+            nextAction
+            runtimeLaneObservationJson
+            lastFailure {
+              cause
+              atUnix
+            }
+            recentTurns {
+              knownSince
+              slots {
+                startsAt
+                ok
+                rested
+                failed
+                scheduled
+                reacted
+                chat
+                own
+                unknown
               }
             }
-            ... on KeeperPortraitUnavailable {
-              reason
-            }
-          }
-          candleBalanceMilli
-          candleAccountRevision
-        }
-        ... on KeeperRosterDeclared {
-          name
-          group
-          ownership {
-            kind
-            ownerAccountId
-          }
-          status
-          phase
-          keepaliveRunning
-          attention {
-            state
-            summary
-          }
-          preparationRequirements
-          portrait {
-            __typename
-            ... on KeeperPortraitReady {
-              equipment {
-                face
-                neck
-                head
-                hand
-                base
-                back
+            portrait {
+              __typename
+              ... on KeeperPortraitReady {
+                equipment {
+                  face
+                  neck
+                  head
+                  hand
+                  base
+                  back
+                }
+              }
+              ... on KeeperPortraitUnavailable {
+                reason
               }
             }
-            ... on KeeperPortraitUnavailable {
-              reason
+            candleBalanceMilli
+            candleAccountRevision
+          }
+          ... on KeeperRosterDeclared {
+            group
+            ownership {
+              kind
+              ownerAccountId
             }
-          }
-          candleBalanceMilli
-          candleAccountRevision
-        }
-        ... on KeeperRosterUnreadable {
-          name
-          group
-          ownership {
-            kind
-            ownerAccountId
-          }
-          keepaliveRunning
-          effectiveMetaError {
-            message
-          }
-          persistedMeta {
-            sandboxProfile
-          }
-          persistedActivationMode
-          portrait {
-            __typename
-            ... on KeeperPortraitReady {
-              equipment {
-                face
-                neck
-                head
-                hand
-                base
-                back
+            status
+            phase
+            keepaliveRunning
+            attention {
+              state
+              summary
+            }
+            preparationRequirements
+            portrait {
+              __typename
+              ... on KeeperPortraitReady {
+                equipment {
+                  face
+                  neck
+                  head
+                  hand
+                  base
+                  back
+                }
+              }
+              ... on KeeperPortraitUnavailable {
+                reason
               }
             }
-            ... on KeeperPortraitUnavailable {
-              reason
-            }
+            candleBalanceMilli
+            candleAccountRevision
           }
-          candleBalanceMilli
-          candleAccountRevision
+          ... on KeeperRosterUnreadable {
+            group
+            ownership {
+              kind
+              ownerAccountId
+            }
+            keepaliveRunning
+            effectiveMetaError {
+              message
+            }
+            persistedMeta {
+              sandboxProfile
+            }
+            persistedActivationMode
+            portrait {
+              __typename
+              ... on KeeperPortraitReady {
+                equipment {
+                  face
+                  neck
+                  head
+                  hand
+                  base
+                  back
+                }
+              }
+              ... on KeeperPortraitUnavailable {
+                reason
+              }
+            }
+            candleBalanceMilli
+            candleAccountRevision
+          }
         }
       }
     }
@@ -1134,7 +1134,7 @@ export function mapRelayKeeperRosterPage(
   page: KeepersApiRosterQuery$data['keepers'] | null | undefined,
   readOrder: number,
 ): Result<KeeperRosterPageSlice, ApiError> {
-  if (!page || !Array.isArray(page.keepers as unknown)) {
+  if (!page || !Array.isArray(page.members as unknown)) {
     return err(decodeError('invalid_keeper_roster', 'Query.keepers 응답 형식이 잘못되었습니다.'))
   }
   let hasCandleProjection = false
@@ -1153,14 +1153,13 @@ export function mapRelayKeeperRosterPage(
   }
 
   const rows: KeeperRosterItem[] = []
-  for (const row of page.keepers) {
-    if (!isRecord(row)) {
+  for (const keeper of page.members) {
+    if (!isRecord(keeper) || !isRecord(keeper.observation)) {
       return err(decodeError('invalid_keeper_roster', 'Query.keepers: Keeper 행 형식이 잘못되었습니다.'))
     }
+    const { name, observation: row } = keeper
     switch (row.__typename) {
       case 'KeeperRosterReady': {
-        const name = asStr(row.name)
-        if (!name) continue
         const ownershipRes = mapRelayOwnership(row.ownership)
         if (!ownershipRes.ok) return ownershipRes
         const provRes = mapRelayContextProvenance(row.context.provenance)
@@ -1243,8 +1242,6 @@ export function mapRelayKeeperRosterPage(
         break
       }
       case 'KeeperRosterDeclared': {
-        const name = asStr(row.name)
-        if (!name) continue
         const ownershipRes = mapRelayOwnership(row.ownership)
         if (!ownershipRes.ok) return ownershipRes
         const attRes = mapRelayAttention(row.attention)
@@ -1301,8 +1298,6 @@ export function mapRelayKeeperRosterPage(
         break
       }
       case 'KeeperRosterUnreadable': {
-        const name = asStr(row.name)
-        if (!name) continue
         const ownershipRes = mapRelayOwnership(row.ownership)
         if (!ownershipRes.ok) return ownershipRes
         const portraitRes = mapRelayPortrait(row.portrait)
@@ -4363,16 +4358,16 @@ const keepersApiLinkedTasksQuery = graphql`
               todo
             }
             ... on TaskClaimed {
-              assignee
+              assigneeName
             }
             ... on TaskInProgress {
-              assignee
+              assigneeName
             }
             ... on TaskAwaitingVerification {
-              assignee
+              assigneeName
             }
             ... on TaskDone {
-              assignee
+              assigneeName
             }
             ... on TaskCancelled {
               cancelledBy
@@ -4401,13 +4396,13 @@ function mapLinkedTaskLifecycle(
     case 'TaskTodo':
       return ok({ status: 'Todo', assignee: null })
     case 'TaskClaimed':
-      return ok({ status: 'Claimed', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'Claimed', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskInProgress':
-      return ok({ status: 'InProgress', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'InProgress', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskAwaitingVerification':
-      return ok({ status: 'AwaitingVerification', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'AwaitingVerification', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskDone':
-      return ok({ status: 'Done', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'Done', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskCancelled':
       return ok({ status: 'Cancelled', assignee: null })
     default: {

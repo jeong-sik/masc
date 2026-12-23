@@ -46,22 +46,23 @@ describe('patchbay-rack-helpers', () => {
     expect(formatSlugTitle('fe-qa_review')).toBe('FE QA Review')
   })
 
-  it('produces 4 distinct confirmation questions naming the patch across all PendingMove variants', () => {
-    const emptyPatch = createEmptyPatch('demo')
+  it('identifies the draft to reload by id and names the current patch before a move', () => {
+    const emptyPatch = createEmptyPatch('demo', 'MyPatch')
     const template: PatchbayTemplate = {
       templateId: 'tpl-1',
       patch: emptyPatch,
       groups: [],
       card: null,
     }
+    const reload = pendingMoveQuestion({ kind: 'revert' }, emptyPatch)
+    expect(reload).toContain(emptyPatch.id)
     const questions = [
-      pendingMoveQuestion({ kind: 'revert' }, 'MyPatch'),
-      pendingMoveQuestion({ kind: 'open', patchId: 'p2' }, 'MyPatch'),
-      pendingMoveQuestion({ kind: 'new', patch: emptyPatch }, 'MyPatch'),
-      pendingMoveQuestion({ kind: 'template', template }, 'MyPatch'),
+      pendingMoveQuestion({ kind: 'open', patchId: 'p2' }, emptyPatch),
+      pendingMoveQuestion({ kind: 'new', patch: emptyPatch }, emptyPatch),
+      pendingMoveQuestion({ kind: 'template', template }, emptyPatch),
     ]
-    for (const q of questions) expect(q).toContain('MyPatch')
-    expect(new Set(questions).size).toBe(4)
+    for (const q of questions) expect(q).toContain(emptyPatch.name)
+    expect(new Set([reload, ...questions]).size).toBe(4)
   })
 
   it('extracts sorted unique quorum ports and clamps non-positive preferredK to 1', () => {

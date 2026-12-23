@@ -417,8 +417,8 @@ let pending_asks ~base_path ~keeper_name =
           match source.payload with
           | Keeper_event_queue.Ask_answered payload -> Some (source, payload)
           | Keeper_event_queue.Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-          | Fusion_completed _ | Composition_completed _ | Schedule_due _
-          | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+          | Composition_completed _ | Schedule_due _
+          | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
           | Connector_attention _ | Hitl_resolved _ | Completion_authority_rejected _
           | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
           | Patchbay_event _ -> None)
@@ -1823,8 +1823,8 @@ let test_followup_matches_committed_answer_input_tool_rows () =
     | Keeper_world_observation.Ask_answered_row {answer_source_id=Some source;_} -> source
     | Ask_answered_row {answer_source_id=None;_}
     | Board_post_created _ | Board_post_updated _ | Board_comment_added _
-    | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
-    | Delegate_completed _ | Composition_completed | Owned_job_completed _ | Fork_completed _
+    | Board_reaction_changed _ | Board_vote_cast _
+    | Delegate_completed _ | Composition_completed | Fork_completed _
     | Schedule_due _ | External_attention _ | Completion_authority_rejected _
     | Task_outcome _ | Task_cancelled _ | Work_event _ ->
       fail "canonical answer input did not retain its exact source" in

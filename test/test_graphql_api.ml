@@ -293,7 +293,6 @@ let test_enum_exhaustiveness () =
     ; ( "PatchbayToolCategory"
       , [ "PLAN"
         ; "OPERATOR"
-        ; "RUNTIME"
         ; "RUN"
         ; "AGENT"
         ; "TASK"
@@ -838,6 +837,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperFailedTurns"
       , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
+    ; ( "connectorTurns"
+      , "{ connectorTurns(first: 1, keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ( "keeperPromptCaptures"
@@ -1450,7 +1451,6 @@ let goal_measurements config =
                       ... on EvidenceArtifact { reference path }
                       ... on EvidenceNote { reference text }
                       ... on EvidenceBoardPost { reference postId }
-                      ... on EvidenceFusionRun { reference runId }
                       ... on EvidenceTask { reference taskId }
                     }
                   }
@@ -1485,7 +1485,6 @@ let test_goal_measurement_evidence_forms () =
     ; ("goal-note", "note:counted by hand", "EvidenceNote", "text",
        "counted by hand")
     ; ("goal-board", "board:post-17", "EvidenceBoardPost", "postId", "post-17")
-    ; ("goal-fusion", "fusion:run-9", "EvidenceFusionRun", "runId", "run-9")
     ; ("goal-task", "task:task-7", "EvidenceTask", "taskId", "task-7")
     ]
   in
@@ -2420,20 +2419,18 @@ let test_cache_stats_union_and_fail_closed () =
    Worker passes, a Player and a service are refused whatever they hold. *)
 let person_integrations_toml =
   {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[claude_code."claude-sonnet-5"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
 
 let test_setup_inventory_login_choices () =
@@ -2691,7 +2688,9 @@ let test_provider_accounts_query () =
 
 (* Query.runtimeResolved renders the loaded runtime state typed: the same
    runtimes, default route and lanes the view reads, a transport and a
-   credential state per runtime, and a standing that names a state. *)
+   credential state per runtime, and a standing that names a state. The
+   assigned order names its account, so it is called as written, beside the
+   order that starts where the service says. *)
 let runtime_resolved_toml =
   "[providers.rr_claude]\n\
    protocol = \"claude-code\"\n\
@@ -2701,28 +2700,29 @@ let runtime_resolved_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
-   max-context = 200000\n\
-   \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   \n\
-   [rr_claude.sonnet]\n\
-   is-default = true\n\
-   \n\
-   [rr_codex.sol]\n\
-   \n\
    [runtime]\n\
-   default = \"rr_claude.sonnet\"\n\
+   default = \"main\"\n\
    \n\
    [runtime.assignments]\n\
-   assigned = \"rr_codex.sol\"\n\
+   assigned = \"codex\"\n\
    \n\
-   [runtime.lanes.spread]\n\
-   candidates = [\"rr_claude.sonnet\", \"rr_codex.sol\"]\n\
-   order = \"spread_by_keeper\"\n"
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.codex]\n\
+   steps = [{ service = \"codex\", model = \"sol\", accounts = [\"rr_codex\"] }]\n\
+   \n\
+   [runtime.orders.spread]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }, { service = \"codex\", model = \"sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
+   max-context = 200000\n\
+   \n\
+   [runtime.services.codex]\n\
+   start = \"by_keeper\"\n\
+   \n\
+   [runtime.services.codex.models.sol]\n\
+   max-context = 400000\n"
 
 let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -2829,7 +2829,7 @@ let test_runtime_resolved_query () =
       let resolved = json |> member "data" |> member "runtimeResolved" in
       let view = Masc.Runtime_resolved_view.load ~now:0. ~config in
       Alcotest.(check (option string)) "defaultRoute is the loaded default"
-        (Some "rr_claude.sonnet")
+        (Some "main")
         (resolved |> member "defaultRoute" |> to_string_option);
       Alcotest.(check (option string)) "defaultRuntime is the loaded default"
         (Some "rr_claude.sonnet")
@@ -2882,8 +2882,6 @@ let test_runtime_resolved_query () =
       in
       Alcotest.(check int) "rr_claude.sonnet effectiveMaxContext" 200_000
         (claude_row |> member "effectiveMaxContext" |> to_int);
-      Alcotest.(check bool) "rr_claude.sonnet isDefault" true
-        (claude_row |> member "isDefault" |> to_bool);
       Alcotest.(check bool) "rr_claude.sonnet records lastAnsweredAt" true
         (Option.is_some (claude_row |> member "lastAnsweredAt" |> to_float_option));
       Alcotest.(check (option (float 0.001)))
@@ -2901,8 +2899,6 @@ let test_runtime_resolved_query () =
       in
       Alcotest.(check int) "rr_codex.sol effectiveMaxContext" 400_000
         (codex_row |> member "effectiveMaxContext" |> to_int);
-      Alcotest.(check bool) "rr_codex.sol isDefault" false
-        (codex_row |> member "isDefault" |> to_bool);
       Alcotest.(check bool) "rr_codex.sol has no lastAnsweredAt" true
         (member "lastAnsweredAt" codex_row = `Null);
       let quota_rest = member "quotaRest" codex_row in
@@ -2941,7 +2937,7 @@ let test_runtime_resolved_query () =
       Alcotest.(check string) "assigned resolves to RuntimeAssignmentLane"
         "RuntimeAssignmentLane"
         (assigned_resolved |> member "__typename" |> to_string);
-      Alcotest.(check string) "assigned laneId" "rr_codex.sol"
+      Alcotest.(check string) "assigned laneId" "codex"
         (assigned_resolved |> member "laneId" |> to_string);
       let lanes = resolved |> member "lanes" |> to_list in
       Alcotest.(check (list (triple string (list string) bool)))
@@ -2983,6 +2979,47 @@ let test_runtime_resolved_query () =
              then Some (l |> member "order" |> to_string)
              else None)
            lanes))
+
+(* [is-default] is a key of a binding table, and [isDefault] is what it says. *)
+let test_runtime_resolved_is_default () =
+  with_workspace @@ fun ~base_path ~config ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    (fun () ->
+      let config_path = Filename.concat base_path "runtime.toml" in
+      write_raw config_path
+        "[providers.rr_claude]\n\
+         protocol = \"claude-code\"\n\
+         command = \"/usr/bin/true\"\n\
+         \n\
+         [models.sonnet]\n\
+         api-name = \"sonnet\"\n\
+         max-context = 200000\n\
+         \n\
+         [models.opus]\n\
+         api-name = \"opus\"\n\
+         max-context = 200000\n\
+         \n\
+         [rr_claude.sonnet]\n\
+         is-default = true\n\
+         \n\
+         [rr_claude.opus]\n\
+         \n\
+         [runtime]\n\
+         default = \"rr_claude.sonnet\"\n";
+      (match Runtime.init_default ~config_path with
+       | Ok () -> ()
+       | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail);
+      let open Yojson.Safe.Util in
+      Alcotest.(check (list (pair string bool))) "the marked binding alone is the default"
+        [ "rr_claude.opus", false; "rr_claude.sonnet", true ]
+        (exec_ok ~config ~allow_mutations:false
+           "{ runtimeResolved { runtimes { runtimeId isDefault } } }"
+         |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
+         |> List.map (fun row ->
+              row |> member "runtimeId" |> to_string, row |> member "isDefault" |> to_bool)
+         |> List.sort compare))
 
 let test_world_memory_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -4250,20 +4287,20 @@ let runtime_accounts_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
+   [runtime]\n\
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.codex]\n\
+   steps = [{ service = \"codex\", model = \"sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
    max-context = 200000\n\
    \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   \n\
-   [ra_claude.sonnet]\n\
-   \n\
-   [ra_codex.sol]\n\
-   \n\
-   [runtime]\n\
-   default = \"ra_claude.sonnet\"\n"
+   [runtime.services.codex.models.sol]\n\
+   max-context = 400000\n"
 
 let test_runtime_accounts_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -4571,6 +4608,8 @@ let test_runtime_defaults_query () =
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperFailedTurns"
       , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
+    ; ( "connectorTurns"
+      , "{ connectorTurns(first: 1, keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ("laneRuns", "{ laneRuns { runId } }")
@@ -5757,12 +5796,12 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
               lifecycle {
                 __typename
                 ... on TaskTodo { todo }
-                ... on TaskClaimed { assignee claimedAt }
-                ... on TaskInProgress { assignee startedAt }
+                ... on TaskClaimed { assignee assigneeName claimedAt }
+                ... on TaskInProgress { assignee assigneeName startedAt }
                 ... on TaskAwaitingVerification {
-                  assignee startedAt submittedAt verificationId
+                  assignee assigneeName startedAt submittedAt verificationId
                 }
-                ... on TaskDone { assignee completedAt notes }
+                ... on TaskDone { assignee assigneeName completedAt notes }
                 ... on TaskCancelled { cancelledBy cancelledAt reason }
               }
               unansweredRejection {
@@ -5840,6 +5879,15 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     (r_claimed |> member "lifecycle" |> member "__typename" |> to_string);
   Alcotest.(check string) "t-claimed assignee" "keeper-a"
     (r_claimed |> member "lifecycle" |> member "assignee" |> to_string);
+  (* [assigneeName] is the same string as [assignee], which becomes the Keeper
+     edge (RFC every-entity-is-a-node §3.6). *)
+  List.iter
+    (fun tid ->
+      let lifecycle = find_row tid |> member "lifecycle" in
+      Alcotest.(check string) (tid ^ " assigneeName is assignee")
+        (lifecycle |> member "assignee" |> to_string)
+        (lifecycle |> member "assigneeName" |> to_string))
+    [ "t-claimed"; "t-inprog"; "t-await"; "t-done" ];
   let r_inprog = find_row "t-inprog" in
   Alcotest.(check string) "t-inprog lifecycle" "TaskInProgress"
     (r_inprog |> member "lifecycle" |> member "__typename" |> to_string);
@@ -6869,6 +6917,8 @@ let test_node_answers_like_its_root () =
     | Graphql_node_ref.Lane_addon_ask_node ->
         "{ laneAddonAsks { __typename } }"
     | Graphql_node_ref.Keeper_node -> "{ keepers { __typename } }"
+    | Graphql_node_ref.Keeper_turn_node ->
+        "{ connectorTurns(first: 1) { __typename } }"
   in
   let missing_ref = function
     | Graphql_node_ref.Goal_node -> Graphql_node_ref.Goal "no-such-goal"
@@ -6915,6 +6965,11 @@ let test_node_answers_like_its_root () =
         (match Keeper_id.Keeper_name.of_string "no-such-keeper" with
          | Ok name -> Graphql_node_ref.Keeper name
          | Error reason -> Alcotest.failf "fixture Keeper name: %s" reason)
+    | Graphql_node_ref.Keeper_turn_node ->
+        Graphql_node_ref.Keeper_turn
+          { keeper_name = "no-such-keeper"
+          ; turn_ref = Ids.Turn_ref.make ~trace_id:"no-such-trace" ~absolute_turn:1
+          }
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors
@@ -7483,7 +7538,6 @@ let test_patchbay_fusion_template_edit_and_save () =
   let runtime = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
   write_raw runtime {|[fusion]
 enabled = true
-default_preset = "workshop"
 [fusion.presets.workshop]
 panel = ["review-one", "review-two"]
 panel_system_prompt = "Private panel prompt."
@@ -8310,9 +8364,11 @@ let test_patchbay_available_addons_visibility () =
   in
   let addons_dir = Filename.concat config_root "lane-addons" in
   Fs_compat.mkdir_p addons_dir;
-  let manifest_path = Filename.concat base_path "package.toml" in
-  write_raw manifest_path
-    {|id = "gql-scope-pkg"
+  let package ~name ~world =
+    let path = Filename.concat base_path (name ^ ".toml") in
+    write_raw path
+      (Printf.sprintf
+         {|id = "gql-scope-pkg"
 revision = "1"
 title = "GraphQL Scope Fixture"
 contributions = ["observe"]
@@ -8323,20 +8379,21 @@ cpus = 0.5
 memory_bytes = 67108864
 pids = 16
 max_reply_bytes = 4096
-[world.outputs.report]
+%s[world.outputs.report]
 all_lanes = true
 [world.outputs."report.v1"]
 all_lanes = true
 [world.outputs.all]
 all_lanes = true
-|};
-  let register run_id keeper =
-    Fusion_run_registry.register_running (Fusion_run_registry.global ())
-      ~run_id ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.0
+|}
+         world);
+    path
   in
-  register "gql-patchbay-scope-alice" "alice";
-  register "gql-patchbay-scope-bob" "bob";
+  let manifest_path = package ~name:"package" ~world:"" in
+  (* A package that keeps shared storage is the operator's alone to read. *)
+  let storage_manifest_path =
+    package ~name:"storage-package" ~world:"[world]\nshared_storage = true\n"
+  in
   write_raw (Filename.concat addons_dir "shared.toml")
     (Printf.sprintf
        {|id = "shared-addon"
@@ -8354,10 +8411,14 @@ enabled = false
 run_id = "r1"
 manifest_path = %S
 [binding]
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "gql-patchbay-scope-alice"
+sources = []
+[[webhooks]]
+id = "receive"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "keeper", keeper = "alice" }
+output_id = "report"
+secret_name = "signing"
 |}
        manifest_path);
   write_raw (Filename.concat addons_dir "operator.toml")
@@ -8368,16 +8429,9 @@ operator_authority = true
 run_id = "r1"
 manifest_path = %S
 [binding]
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "gql-patchbay-scope-alice"
-[[binding.sources]]
-source_id = "fb"
-kind = "fusion_run"
-run_id = "gql-patchbay-scope-bob"
+sources = []
 |}
-       manifest_path);
+       storage_manifest_path);
   let make_named_worker name =
     let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string name) in
     {
@@ -8528,14 +8582,15 @@ max_reply_bytes = 4096
   write_raw
     (Filename.concat base_path "grade.json")
     {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
-  let acting = Filename.concat base_path "acting.toml" in
-  write_raw acting
+  let acting_package ~name ~world =
+    let path = Filename.concat base_path (name ^ ".toml") in
+    write_raw path
     (package ~id:"acting-pkg" ~contributions:{|"observe", "act"|}
        ~world:
          (Printf.sprintf
             {|[world]
 exact_protocol = %d
-[world.outputs.report]
+%s[world.outputs.report]
 all_lanes = true
 [world.exact_outputs.grade]
 schema = "grade.json"
@@ -8544,7 +8599,18 @@ tool = "lane_act"
 [world.tools]
 export = ["lookup"]
 |}
-            Masc.Lane_addon_types.exact_protocol));
+            Masc.Lane_addon_types.exact_protocol world));
+    path
+  in
+  let acting = acting_package ~name:"acting" ~world:"" in
+  (* Who may read a declaration follows its package and binding: one whose
+     package keeps shared storage reads as the operator's alone
+     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
+     admits it only with operator_authority. [operator_authority] by itself
+     hides nothing. *)
+  let operator_only =
+    acting_package ~name:"operator-only" ~world:"shared_storage = true\n"
+  in
   let exporting = Filename.concat base_path "exporting.toml" in
   write_raw exporting
     (package ~id:"exporting-pkg" ~contributions:{|"observe"|}
@@ -8560,35 +8626,10 @@ export = ["lookup"]
        ~world:{|[world.tools]
 export = ["publish", "lookup"]
 |});
-  (* Who may read a declaration follows its binding: one that reads two
-     Keepers' Fusion runs reads as the operator's alone
-     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
-     admits it only with operator_authority. [operator_authority] by itself
-     hides nothing. *)
-  let register run_id keeper =
-    Fusion_run_registry.register_running (Fusion_run_registry.global ())
-      ~run_id ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.0
-  in
-  register "gql-produced-guard-alice" "alice";
-  register "gql-produced-guard-bob" "bob";
   (* Each declaration runs under its own run id. *)
-  let declare ?(operator_only = false) ?(webhook = false) ?(manifest_path = acting) ~id ~enabled ()
+  let declare ?(operator_authority = false) ?(webhook = false) ?(manifest_path = acting) ~id ~enabled ()
       =
-    let binding =
-      if operator_only then
-        {|[binding]
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "gql-produced-guard-alice"
-[[binding.sources]]
-source_id = "fb"
-kind = "fusion_run"
-run_id = "gql-produced-guard-bob"
-|}
-      else "[binding]\nsources = []\n"
-    in
+    let binding = "[binding]\nsources = []\n" in
     let extension = if webhook then {|[[webhooks]]
 id="external"
 direction="outbound"
@@ -8607,11 +8648,11 @@ operator_authority = %b
 run_id = %S
 manifest_path = %S
 %s|}
-         id enabled (operator_only || webhook) (run_of id) manifest_path (binding ^ extension))
+         id enabled (operator_authority || webhook) (run_of id) manifest_path (binding ^ extension))
   in
   declare ~id:"reports" ~enabled:true ();
   declare ~id:"paused" ~enabled:false ();
-  declare ~id:"guarded" ~enabled:true ~operator_only:true ();
+  declare ~id:"guarded" ~enabled:true ~operator_authority:true ~manifest_path:operator_only ();
   declare ~id:"exporter" ~enabled:true ~manifest_path:exporting ();
   declare ~id:"webhook-plugin" ~enabled:true ~manifest_path:webhook_plugin ~webhook:true ();
   let cable ~id ~from ~to_ =
@@ -13530,6 +13571,8 @@ let () =
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
+        ; test_case "the binding marked is-default is the default"
+            `Quick test_runtime_resolved_is_default
         ] )
     ; ( "worldMemory"
       , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"

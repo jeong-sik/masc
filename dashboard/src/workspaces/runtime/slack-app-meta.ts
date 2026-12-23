@@ -18,7 +18,9 @@ export function slackOwnerSetup(): ReactElement {
       <strong>서버 관리자</strong>는 계정 서버의 <code>slack_apps</code>에 앱별 OAuth 설정을 추가합니다.
       ${' '}<code>redirect_uri</code>와 Slack의 <strong>Redirect URLs</strong>에 같은 주소를 입력합니다.
       <code className="block text-xs">${`https://<host>${SLACK_LINK_CALLBACK_PATH}`}</code>
-      <code>${'<host>'}</code>를 MASC 서버의 호스트명으로 바꾸고 설정 변경 후 서버를 다시 시작합니다.
+      <code>${'<host>'}</code>에 브라우저로 접속하는 호스트명을 적습니다. HTTPS 포트가 443이 아니면 포트도 붙입니다.
+      ${' '}<code>transport.http_base_url</code>을 설정했다면 같은 HTTPS 호스트와 포트를 사용합니다.
+      ${' '}설정을 바꾼 뒤 서버를 다시 시작합니다.
     </li>
   `
 }

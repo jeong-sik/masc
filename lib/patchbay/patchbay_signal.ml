@@ -268,8 +268,6 @@ let fusion_seat ~preset node =
   | Seat (Panel_seat id) -> make (Fusion_panel id)
   | Seat (Judge_seat (First id)) -> make (Fusion_first_judge id)
   | Seat (Judge_seat Single) -> make Fusion_final_judge
-  | Seat (Judge_seat (Refine_pass | Meta | Stage_meta _ | Final_meta)) ->
-      Error ("not an editable Fusion preset seat: " ^ node_to_string node)
 
 let fusion_seat_fields = function
   | Fusion_input -> ("fusion_input", None)

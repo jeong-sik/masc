@@ -85,31 +85,15 @@ let make_request_id
 
 type patchbay_fusion_invocation =
   { run_id : string
-  ; target : Fusion_evidence_store.fusion_delivery_target
   ; preset : string
   ; prompt : string
-  ; web_tools : bool
-  ; roster : Fusion_types.roster
-  ; depth : Fusion_types.Fusion_depth.t
-  ; trigger : Fusion_types.fusion_trigger
   }
 
-let build_invocation ~request_id ~patch_id ~cable_id ~preset_slug ~prompt =
+let build_invocation ~request_id ~preset_slug ~prompt =
   let* _hex = hex_digest_of_request_id request_id in
-  let* () = require_non_blank ~field:"patch_id" patch_id in
-  let* () = require_non_blank ~field:"cable_id" cable_id in
   let* () = require_non_blank ~field:"preset_slug" preset_slug in
   let* () = require_non_blank ~field:"prompt" prompt in
-  Ok
-    { run_id = request_id
-    ; target = Fusion_evidence_store.Patchbay_signal_target { patch_id; cable_id }
-    ; preset = preset_slug
-    ; prompt
-    ; web_tools = false
-    ; roster = Fusion_types.preset_roster
-    ; depth = Fusion_types.Fusion_depth.Top
-    ; trigger = Fusion_types.Operator_requested
-    }
+  Ok { run_id = request_id; preset = preset_slug; prompt }
 
 let with_configured_preset (invocation : patchbay_fusion_invocation) selected =
   {invocation with preset=(Fusion_policy.Validated_preset.preset selected).name}

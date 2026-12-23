@@ -11,7 +11,6 @@ let raw_all_tool_schemas : Masc_domain.tool_schema list =
   @ Tool_schemas_misc.schemas
   @ Board_tool.tools
   @ Keeper_schema.schemas
-  @ Tool_local_runtime.schemas
   @ Tool_agent_timeline.schemas
 
 let front_door_tool_schemas : Masc_domain.tool_schema list = raw_all_tool_schemas

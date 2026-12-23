@@ -1211,8 +1211,9 @@ timed advert or campaign rests on that channel for `timed_rest_seconds`
 ### Comparing the clock with its model
 
 The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
-with `--decide <path to masc-radio-decide>` to compare the two first. What airs
-does not change. In each channel's tick, once what had to end has ended and before
+with `--decide <path to masc-radio-decide>` to compare the two first. The
+installer [puts a copy into the package](#recording-search-and-selection-binary).
+What airs does not change. In each channel's tick, once what had to end has ended and before
 anything new starts, the worker reads the channel's state. After the tick it
 asks `masc-radio-decide` about that state, and appends one JSON line to
 `clock-shadow.jsonl` in the state folder whenever the clock's choice or the
@@ -1231,12 +1232,13 @@ another question. While a program starts, the worker records the answer as
 missing without waiting. A program that names other keys on its first line is
 never asked.
 
-Set `STATE` to the station's state folder and use the same executable. The report
-reads the file through its length at open. It sends no requests to the station.
+Set `PACKAGE` to the installed package's folder, which holds the `manifest_path`
+of its declaration, and `STATE` to the station's state folder. The report reads
+the file through its length at open. It sends no requests to the station.
 
 ```sh
-masc-radio-decide --report "$STATE/clock-shadow.jsonl"
-masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
+"$PACKAGE/masc-radio-decide" --report "$STATE/clock-shadow.jsonl"
+"$PACKAGE/masc-radio-decide" --report "$STATE/clock-shadow.jsonl" --json
 ```
 
 The report replays each stored request with the current Rocq-extracted clock.
@@ -1272,19 +1274,27 @@ Run a report from the same package revision when judging a recorded run.
 
 ### Recording search and selection binary
 
-Pass `--recording <path to masc-radio-recording>` when publishing (or starting
-the worker directly) to pin the `masc-radio-recording` executable. When omitted,
-the worker looks for it on `PATH`. Its verdict is code extracted from Rocq. The
-part that reads a title, such as finding the mark of a live or karaoke version,
-is handwritten OCaml.
+Pass `--recording <path to masc-radio-recording>` when publishing, with the
+program built from the commit you publish. The installer puts a copy into the
+package, asks it for its key names and refuses names that the worker does not
+use. It cannot tell a rule that changed under the same names. A later build
+elsewhere does not change the running station, and an older package comes back
+with its own copy. `--decide` works the same way. When `--recording` is omitted,
+or the worker is started directly without it, the worker looks for the program
+on `PATH`.
+
+Its verdict is code extracted from Rocq, and so is the part that reads titles
+and credits. Handwritten OCaml only gives it the characters with their Unicode
+properties and the order of the ids.
 
 The program plans the catalogue searches for a YouTube track and says which
-Apple Music or Spotify result is the same recording. It also picks the song of
-an Apple Music storefront. Nothing takes its place while it is missing or does
-not answer: a search that loses an answer adds no recording to the track and is
-tried again after 15 minutes, and a storefront is asked about again at the next
-request. Two choices need no answer from it: a result with the same ISRC, and
-the YouTube upload of an Apple Music or Spotify track.
+Apple Music or Spotify result is the same recording. It also picks the YouTube
+video of an Apple Music or Spotify track and the song of an Apple Music
+storefront. Nothing takes its place while it is missing or does not answer. A
+YouTube track then gets no recording at all, and a catalogue track only those
+that were answered for. Both are tried again after 15 minutes, and a storefront
+is asked about again at the next request. The worker does not use a program that
+knows other names, and says so in its log.
 
 The worker starts the program with itself and logs an error if it cannot run.
 `/health` says whether it runs, under `"recording_decider"`.
@@ -2221,11 +2231,32 @@ before publishing. Adoption of an existing directory requires atomic name
 exchange on macOS or Linux. If this step fails, the new declaration is
 already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
 
+Two programs judge for the station, and the package carries a copy of each.
+Build them from the commit you publish. The installer compares the names they
+answer with the package, but it cannot tell which commit a program came from.
+GitHub Actions builds both for a Mac with Apple silicon:
+
+```bash
+commit=$(git rev-parse origin/main)
+gh workflow run lane-addon-images.yml --ref main -f mode=macos_radio -f source_sha="$commit"
+```
+
+The command prints the address of the run, which ends in the run's number.
+When the run has ended, download and unpack the programs:
+
+```bash
+run_id=12345678901  # the number at the end of the address
+gh run download "$run_id" --name "radio-programs-macos-$commit"
+tar -xzf radio-programs-macos.tar.gz
+```
+
 For a first installation, run the following command. Keep the options in the
 operator's private workspace for subsequent updates.
 
 ```bash
 set -- \
+  --decide "$PWD/radio-programs/masc-radio-decide" \
+  --recording "$PWD/radio-programs/masc-radio-recording" \
   --base-path /path/to/masc-workspace \
   --masc-port 8935 \
   --data-dir /path/to/radio-data \
@@ -2240,7 +2271,8 @@ set -- \
 python3 scripts/install-radio.py "$@"
 ```
 
-For an update, preview with the same options. Review the station, paths,
+For an update, build and download the programs of the new commit, then preview
+with the same options. Review the station, paths,
 package digest and `changed` result. Set the shell variable `publish_id`
 to the reviewed ID and apply it between DJ turns.
 

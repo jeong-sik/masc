@@ -92,8 +92,6 @@ default = "a.b"
 # ── fusion ──
 [fusion]
 enabled = true
-default_preset = "trio"
-staged_judge_group_size = 3
 
 # trio preset note
 [fusion.presets.trio]
@@ -222,7 +220,7 @@ let test_delete_takes_the_attached_note () =
     (preset_of after "trio")
 ;;
 
-let test_rename_moves_headers_and_default () =
+let test_rename_moves_headers () =
   let text =
     ok_or_fail (Fusion_config_writer.rename_preset fixture ~from:"quorum" ~target:"panel-of-three")
   in
@@ -232,12 +230,7 @@ let test_rename_moves_headers_and_default () =
     { before with Fusion_policy.name = "panel-of-three" }
     (preset_of after "panel-of-three");
   check bool "the note stays above the header" true
-    (line_follows text ~first:"# quorum note" ~then_:"[fusion.presets.panel-of-three]");
-  let renamed_default =
-    ok_or_fail (Fusion_config_writer.rename_preset fixture ~from:"trio" ~target:"duo")
-  in
-  check string "default_preset follows the rename" "duo"
-    (policy_of renamed_default).Fusion_policy.default_preset
+    (line_follows text ~first:"# quorum note" ~then_:"[fusion.presets.panel-of-three]")
 ;;
 
 let test_rename_onto_an_existing_preset_is_refused () =
@@ -291,16 +284,9 @@ system_prompt = "Lens."
 let test_settings_are_written () =
   let text =
     ok_or_fail
-      (Fusion_config_writer.set_settings fixture
-         { Fusion_config_writer.enabled = false
-         ; default_preset = "quorum"
-         ; staged_judge_group_size = 4
-         })
+      (Fusion_config_writer.set_settings fixture { Fusion_config_writer.enabled = false })
   in
-  let after = policy_of text in
-  check bool "enabled" false after.Fusion_policy.enabled;
-  check string "default_preset" "quorum" after.default_preset;
-  check int "staged_judge_group_size" 4 after.staged_judge_group_size
+  check bool "enabled" false (policy_of text).Fusion_policy.enabled
 ;;
 
 (* An unchanged preset is written back byte for byte, whatever order its keys
@@ -310,7 +296,6 @@ let test_unchanged_keys_keep_their_lines () =
   let text =
     {|[fusion]
 enabled = true
-default_preset = "odd"
 
 [fusion.presets.odd]
 # the judge comes first here
@@ -443,7 +428,6 @@ let test_a_key_written_elsewhere_is_unaddressable () =
   let text =
     {|[fusion]
 enabled = true
-default_preset = "trio"
 presets.trio.min_answered = 2
 
 [fusion.presets.trio]
@@ -609,12 +593,7 @@ panels = [ { panel = ["p.one"], panel_system_prompt = "P." } ]
 (* [fusion] without its own header cannot take a key by lines: a second
    [\[fusion\]] would name it twice. *)
 let test_settings_need_a_fusion_header () =
-  let settings =
-    { Fusion_config_writer.enabled = true
-    ; default_preset = "a"
-    ; staged_judge_group_size = Fusion_policy.default_staged_judge_group_size
-    }
-  in
+  let settings = { Fusion_config_writer.enabled = true } in
   let refuses label text =
     match Fusion_config_writer.set_settings text settings with
     | Error Fusion_config_writer.Unaddressable_settings -> ()
@@ -623,7 +602,6 @@ let test_settings_need_a_fusion_header () =
   in
   refuses "root dotted keys"
     {|fusion.enabled = true
-fusion.default_preset = "a"
 
 [fusion.presets.a]
 panel = ["p.one"]
@@ -631,25 +609,9 @@ judge = "j.meta"
 panel_system_prompt = "P."
 judge_system_prompt = "Meta."
 |};
-  refuses "inline table" {|fusion = { enabled = true, default_preset = "a" }
+  refuses "inline table" {|fusion = { enabled = true }
 |};
-  refuses "scalar" "fusion = 1\n";
-  let renamed =
-    Fusion_config_writer.rename_preset
-      {|fusion.default_preset = "a"
-
-[fusion.presets.a]
-panel = ["p.one"]
-judge = "j.meta"
-panel_system_prompt = "P."
-judge_system_prompt = "Meta."
-|}
-      ~from:"a" ~target:"b"
-  in
-  match renamed with
-  | Error Fusion_config_writer.Unaddressable_settings -> ()
-  | Error error -> failf "rename: unexpected error: %s" (Fusion_config_writer.error_message error)
-  | Ok _ -> fail "rename must not write a second [fusion] to follow the default"
+  refuses "scalar" "fusion = 1\n"
 ;;
 
 let test_line_endings_and_the_final_newline_are_kept () =
@@ -716,8 +678,7 @@ let test_rename_keeps_a_header_comment () =
 let test_a_new_setting_joins_the_table () =
   let text =
     {|[fusion]
-enabled = true
-default_preset = "trio"
+note = "kept"
 
 # trio preset note
 [fusion.presets.trio]
@@ -727,28 +688,15 @@ panel_system_prompt = "A."
 judge_system_prompt = "J."
 |}
   in
-  let written =
-    ok_or_fail
-      (Fusion_config_writer.set_settings text
-         { Fusion_config_writer.enabled = true
-         ; default_preset = "trio"
-         ; staged_judge_group_size = 4
-         })
-  in
-  check int "the new key reads back" 4 (policy_of written).Fusion_policy.staged_judge_group_size;
+  let settings = { Fusion_config_writer.enabled = true } in
+  let written = ok_or_fail (Fusion_config_writer.set_settings text settings) in
+  check bool "the new key reads back" true (policy_of written).Fusion_policy.enabled;
   check bool "the new key follows the last key" true
-    (line_follows written ~first:{|default_preset = "trio"|} ~then_:"staged_judge_group_size = 4");
+    (line_follows written ~first:{|note = "kept"|} ~then_:"enabled = true");
   check bool "the next table keeps its note" true
     (line_follows written ~first:"# trio preset note" ~then_:"[fusion.presets.trio]");
-  let unchanged =
-    ok_or_fail
-      (Fusion_config_writer.set_settings text
-         { Fusion_config_writer.enabled = true
-         ; default_preset = "trio"
-         ; staged_judge_group_size = Fusion_policy.default_staged_judge_group_size
-         })
-  in
-  check string "settings equal to the file leave it byte-identical" text unchanged
+  let unchanged = ok_or_fail (Fusion_config_writer.set_settings written settings) in
+  check string "settings equal to the file leave it byte-identical" written unchanged
 ;;
 
 let test_deleting_the_last_preset_leaves_no_blank_at_the_end () =
@@ -836,7 +784,7 @@ let () =
         ] )
     ; ( "delete and rename"
       , [ test_case "delete takes the attached note" `Quick test_delete_takes_the_attached_note
-        ; test_case "rename moves headers and default" `Quick test_rename_moves_headers_and_default
+        ; test_case "rename moves headers" `Quick test_rename_moves_headers
         ; test_case "rename onto an existing preset is refused" `Quick
             test_rename_onto_an_existing_preset_is_refused
         ; test_case "rename keeps a header comment" `Quick test_rename_keeps_a_header_comment

@@ -288,8 +288,6 @@ type BoardPostNotFound {
 type BoardPostOrigin {
   turnRef: String
   source: String
-  fusionRunId: String
-  fusionProducer: String
 }
 
 union BoardPostResult = BoardPostFound | BoardPostInvalidPage | BoardPostNotFound | BoardPostUnavailable
@@ -738,6 +736,24 @@ enum ConfigValueState {
   WRITTEN_AS_SHIPPED
   WRITTEN_UNLIKE_SHIPPED
   WRITTEN_UNSHIPPED
+}
+
+type ConnectorTurnsConnection {
+  edges: [ConnectorTurnsEdge!]!
+  pageInfo: PageInfo!
+  lookedBackTo: Float
+  unread: [ConnectorTurnsUnread!]!
+  hiddenKeepers: Int!
+}
+
+type ConnectorTurnsEdge {
+  cursor: String!
+  node: KeeperTurn!
+}
+
+type ConnectorTurnsUnread {
+  keeperName: String!
+  detail: String!
 }
 
 type DashboardCacheComputingEntry {
@@ -1514,17 +1530,12 @@ type EvidenceBoardPost {
   postId: String!
 }
 
-type EvidenceFusionRun {
-  reference: String!
-  runId: String!
-}
-
 type EvidenceNote {
   reference: String!
   text: String!
 }
 
-union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask | EvidenceUnresolvable
+union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceNote | EvidenceTask | EvidenceUnresolvable
 
 type EvidenceTask {
   reference: String!
@@ -2718,6 +2729,7 @@ type Keeper implements Node {
   name: String!
   keeperId: String
   observation: KeeperRosterRow!
+  activeTurn: KeeperTurnEntry
 }
 
 type KeeperActiveTurn {
@@ -4024,7 +4036,6 @@ type KeeperRosterDeclared {
 
 type KeeperRosterPage {
   observerInstanceId: String!
-  keepers: [KeeperRosterRow!]!
   members: [Keeper!]!
   count: Int!
   total: Int!
@@ -4284,6 +4295,20 @@ type KeeperToolStats {
   timeline: [KeeperToolHourlyBucket!]!
 }
 
+type KeeperTurn implements Node {
+  id: ID!
+  keeperName: String!
+  keeper: Keeper
+  turnRef: String!
+  openedAt: Float!
+  closedAt: Float!
+  outcome: KeeperTurnOutcome!
+  cause: KeeperTurnCause!
+  services: [KeeperTurnService!]!
+  subjects: [KeeperTurnSubject!]!
+  closing: KeeperTurnClosing!
+}
+
 enum KeeperTurnActivity {
   PREPARING
   AWAITING_RESPONSE
@@ -4292,7 +4317,33 @@ enum KeeperTurnActivity {
   FAILED
 }
 
-union KeeperTurnEntry = KeeperTurnReady | KeeperTurnUnavailable
+type KeeperTurnBoardCause {
+  postId: String!
+  post: BoardPost
+}
+
+union KeeperTurnCause = KeeperTurnBoardCause | KeeperTurnOtherCause | KeeperTurnScheduleCause | KeeperTurnTaskCause
+
+union KeeperTurnClosing = KeeperTurnClosingAbsent | KeeperTurnClosingText | KeeperTurnClosingUnavailable
+
+enum KeeperTurnClosingAbsence {
+  NOTHING_WRITTEN
+  NO_JOURNAL
+}
+
+type KeeperTurnClosingAbsent {
+  reason: KeeperTurnClosingAbsence!
+}
+
+type KeeperTurnClosingText {
+  text: String!
+}
+
+type KeeperTurnClosingUnavailable {
+  detail: String!
+}
+
+union KeeperTurnEntry = KeeperTurnReady | KeeperTurnRefused | KeeperTurnUnavailable
 
 enum KeeperTurnFailureCause {
   AUTHORIZATION_REFUSED
@@ -4346,6 +4397,35 @@ type KeeperTurnOpenTool {
   sinceUnix: Float!
   cohort: KeeperTurnToolCohort
   reach: String
+}
+
+type KeeperTurnOtherCause {
+  kind: KeeperTurnOtherCauseKind!
+  sender: String
+}
+
+enum KeeperTurnOtherCauseKind {
+  KEEPER_ANSWER
+  WORKSPACE_MESSAGE
+  ROOM_MESSAGE
+  ASK_ANSWER
+  APPROVAL
+  TOOL_RESULT
+  PATCHBAY_EVENT
+  CHECK_RUN
+  BOOTSTRAP
+  NOT_RECORDED
+}
+
+enum KeeperTurnOutcome {
+  COMPLETED
+  ERRORED
+  CANCELLED
+  SAVE_FAILED
+  STALE_SAVE
+  CLOSE_MISSING
+  PROCESS_EXITED
+  ROLLED_OVER
 }
 
 type KeeperTurnPrefillProgress {
@@ -4410,6 +4490,7 @@ type KeeperTurnReady {
   chatControlToken: String!
   turn: KeeperActiveTurn
   waiting: KeeperTurnWaiting
+  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnRecordRow {
@@ -4427,6 +4508,10 @@ type KeeperTurnRecords {
   rows: [KeeperTurnRecordRow!]!
 }
 
+type KeeperTurnRefused {
+  keeperName: String!
+}
+
 enum KeeperTurnResponseChannel {
   NO_CONTENT
   PREFILL
@@ -4434,9 +4519,35 @@ enum KeeperTurnResponseChannel {
   TEXT
 }
 
+type KeeperTurnScheduleCause {
+  scheduleId: String!
+  title: String
+}
+
+type KeeperTurnService {
+  providerId: String!
+  label: String!
+  calls: Int!
+  failed: Int!
+  held: Int!
+}
+
 type KeeperTurnSourcePosition {
   generation: Int!
   startByte: Int!
+}
+
+type KeeperTurnSubject {
+  providerId: String!
+  label: String!
+  reference: String!
+  opaque: Boolean!
+  url: String
+}
+
+type KeeperTurnTaskCause {
+  taskId: String!
+  task: Task
 }
 
 type KeeperTurnToolCohort {
@@ -4454,6 +4565,7 @@ type KeeperTurnUnavailable {
   keeperName: String!
   detail: String!
   waiting: KeeperTurnWaiting
+  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnWaiting {
@@ -5218,6 +5330,7 @@ type ModelAccount {
   enabled: Boolean!
   billing: ModelBilling!
   login: String
+  loginCommand: String
   sameLoginAs: [String!]!
   standing: RuntimeStanding
   accountFactNotedAt: Float
@@ -6179,7 +6292,6 @@ enum PatchbayTemplateOutputBinding {
 enum PatchbayToolCategory {
   PLAN
   OPERATOR
-  RUNTIME
   RUN
   AGENT
   TASK
@@ -7026,6 +7138,7 @@ type Query {
   laneAddonActionStatus(instanceId: String!, requestId: String!): LaneAddonActionStatusResult!
   mergedActivityConnection(after: String, first: Int, keeper: String, search: String, sources: [MergedActivitySource!]): MergedActivityConnection!
   keeperForksFleet(keeper: String, limitPerKeeper: Int, view: KeeperForkView): KeeperForksFleetSnapshot!
+  connectorTurns(after: String, first: Int!, keepers: [String!]): ConnectorTurnsConnection!
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
 }
@@ -8703,6 +8816,7 @@ type Task implements Node {
 
 type TaskAwaitingVerification {
   assignee: String!
+  assigneeName: String!
   startedAt: String!
   submittedAt: String!
   verificationId: String!
@@ -8726,6 +8840,7 @@ type TaskCancelled {
 
 type TaskClaimed {
   assignee: String!
+  assigneeName: String!
   claimedAt: String!
 }
 
@@ -8749,6 +8864,7 @@ enum TaskDeletionCleanupState {
 
 type TaskDone {
   assignee: String!
+  assigneeName: String!
   completedAt: String!
   notes: String
 }
@@ -8848,6 +8964,7 @@ type TaskHistoryUnavailable {
 
 type TaskInProgress {
   assignee: String!
+  assigneeName: String!
   startedAt: String!
 }
 

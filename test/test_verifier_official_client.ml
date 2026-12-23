@@ -88,9 +88,13 @@ steps = [{ service = %S, model = "verifier-fixture", accounts = ["official"] }]
 max-context = 400000
 [runtime.services.%s.models.verifier-fixture.capabilities]
 supports-image-input = true
-[runtime.exact_output_lanes.verifier_exact]
-slots = ["official.verifier-fixture"]
 |} protocol command service service service
+
+(* The review lane names the account whose client it starts. *)
+let verifier_lane = {|
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["official"] }]
+|}
 
 (* Only a [models] table can say that a client takes no tools: a client an
    order calls always does. *)
@@ -107,8 +111,6 @@ supports-image-input = true
 max-concurrent = 2
 [runtime]
 default = "official.verifier-fixture"
-[runtime.exact_output_lanes.verifier_exact]
-slots = ["official.verifier-fixture"]
 |} command
 
 (* What an owner answers for an official client: its session reports only to the
@@ -148,7 +150,7 @@ let test_review ?(shadow_lane=false) ?(owned=false) mode =
   write forbidden_command (Printf.sprintf "#!/bin/sh\nprintf called > %s\nexit 99\n"
     (Filename.quote forbidden_capture));
   Unix.chmod forbidden_command 0o700;
-  let runtime_text = runtime_config command ^
+  let runtime_text = runtime_config command ^ verifier_lane ^
     (if shadow_lane then Printf.sprintf {|
 [providers.forbidden]
 protocol = "claude-code"

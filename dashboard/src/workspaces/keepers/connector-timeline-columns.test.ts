@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { TimelineColumns, type TimeScale } from './connector-timeline-columns'
@@ -22,53 +22,10 @@ function columns(all: readonly TimelineRow[], selection: object, limit = all.len
 
 afterEach(() => {
   cleanup()
-  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
 describe('connector comparison columns', () => {
-  it('steps through dated work without replaying actions and releases the controls when the selection changes', () => {
-    vi.useFakeTimers()
-    const send = vi.fn()
-    const late = event('github', 131)
-    const early = event('slack', 130)
-    const other = event('notion', 135)
-    const selection = {}
-    const compare = (rows: TimelineRow[], workKey: string) => html`
-      <${TimelineColumns} rows=${rows} all=${rows} selection=${selection} workKey=${workKey}
-        mode="service" scale="minute" mark=${() => null} more=${null}
-        revealThrough=${vi.fn()} onKeeper=${vi.fn()} onProvider=${vi.fn()}
-        render=${(row: TimelineRow, current: boolean) => html`
-          <article key=${row.id} className="ct-row" aria-current=${current ? 'step' : undefined}>
-            <button type="button" onClick=${send}>${row.connection.providerLabel}</button>
-          </article>`} />`
-    const view = render(compare([late, early], 'first'))
-    const button = (name: string) => view.getByRole('button', { name })
-    const cursor = () => view.container.querySelector('article[aria-current="step"]')
-    fireEvent.click(button('기록 재생'))
-    expect(cursor()?.textContent).toBe('slack')
-    expect(cursor()?.closest('[inert]')).toBeTruthy()
-    fireEvent.click(button('일시정지'))
-    view.rerender(compare([other, late, early], 'first'))
-    act(() => vi.runOnlyPendingTimers())
-    expect(cursor()?.textContent).toBe('slack')
-    fireEvent.click(button('다음 기록'))
-    expect(cursor()?.textContent).toBe('github')
-    fireEvent.click(button('이전 기록'))
-    fireEvent.click(button('계속 재생'))
-    act(() => vi.advanceTimersToNextTimer())
-    expect(cursor()?.textContent).toBe('github')
-    view.rerender(compare([other, late], 'second'))
-    act(() => vi.runOnlyPendingTimers())
-    expect(cursor()).toBeNull()
-    expect(button('github').closest('[inert]')).toBeNull()
-    expect(send).not.toHaveBeenCalled()
-    fireEvent.click(button('기록 재생'))
-    view.rerender(compare([other], 'second'))
-    expect(cursor()).toBeNull()
-    expect(button('notion').closest('[inert]')).toBeNull()
-  })
-
   it('keeps existing services in place as events arrive, until the match disappears or the selection changes', () => {
     const choice = {}
     const slack = event('slack', 131)

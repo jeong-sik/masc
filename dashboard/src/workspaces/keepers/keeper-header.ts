@@ -58,6 +58,7 @@ import {
   updateKeeperActivationModeAction,
 } from './keepers-api'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
+import { keeperToolsPath } from '../../routes/paths'
 import type { KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport, isPhoneOnItsSide, keeperBarSlot, pushShellToast } from '../../shell/shell-state'
 import { formatTurnLaneLabel } from './chat-blocks'
@@ -688,6 +689,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   connections=${identityConnectionsOf(identityConnections, keeper.name)}
                   slots=${HEADER_IDENTITY_SLOTS}
                   size="md"
+                  href=${isMobileViewport.value ? undefined : `#${keeperToolsPath(keeper.name)}`}
                 />
                 <${KeeperAddonChips}
                   addons=${addonMarksOf(addonSubscriptions, keeper.name, addonDeclarations)}

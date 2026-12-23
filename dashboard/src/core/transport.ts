@@ -57,6 +57,11 @@ export interface ApiError {
   readonly cause?: unknown
 }
 
+/** Whether the session may no longer read what it asked for, so what it read before must go too. */
+export function accessLost(error: ApiError | null): boolean {
+  return error?.kind === 'unauthorized' || error?.kind === 'forbidden' || error?.kind === 'epoch_stale'
+}
+
 /** A caller can run out of time at the transport or while waiting for
  * its subscription to a shared query. Both expose the same retry contract. */
 export function requestTimeoutError(
@@ -871,7 +876,7 @@ export function apiGet<T>(
  * so other readers can keep their pending GETs and validators. */
 export function apiReadOnce<T>(
   request: IndependentRead,
-  options: Pick<ApiRequestOptions<T>, 'headers' | 'signal' | 'timeoutMs' | 'fetchImpl'> = {},
+  options: Pick<ApiRequestOptions<T>, 'headers' | 'signal' | 'timeoutMs' | 'fetchImpl' | 'decode'> = {},
 ): Promise<Result<T, ApiError>> {
   return executeRequest<T>({ ...options, ...request, kind: 'independent-read' })
 }

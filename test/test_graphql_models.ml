@@ -179,7 +179,7 @@ let query =
             failedAttempt { failure recordedBy } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
-        accounts { name label place enabled billing login sameLoginAs maxConcurrent listsModels
+        accounts { name label place enabled billing login loginCommand sameLoginAs maxConcurrent listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts thinkingSwitch takesTools takesImages makesImages described } }
       keepers { name order followsDefault resumesAt
@@ -646,6 +646,57 @@ let test_what_the_file_says_of_accounts_and_models () =
     (assigned |> member "next" |> member "runtimeId" |> to_string)
 ;;
 
+let test_an_account_says_how_to_sign_in_again () =
+  let set = Masc_test_deps.with_process_env in
+  set "HOME" (Some (temp_dir ()))
+  @@ fun () ->
+  set "CLAUDE_CONFIG_DIR" None
+  @@ fun () ->
+  with_settings
+    ~text:
+      (settings_text
+       ^ {|
+[providers.here]
+display-name = "The login of this computer"
+protocol = "claude-code"
+command = "/usr/bin/true"
+
+[providers.keyed]
+display-name = "On a key"
+protocol = "claude-code"
+command = "/usr/bin/true"
+credentials = { type = "file", path = "/nowhere/key" }
+
+[providers.muse]
+protocol = "acp"
+driver = "muse_code"
+command = "/usr/bin/true"
+|})
+  @@ fun ~config ~config_path:_ ->
+  let commands () =
+    let accounts =
+      settings config
+      |> member "services"
+      |> to_list
+      |> List.concat_map (fun service -> service |> member "accounts" |> to_list)
+    in
+    List.map
+      (fun name -> name, `List accounts |> named name |> member "loginCommand" |> to_string_option)
+      [ "here"; "first"; "muse"; "keyed"; "own" ]
+  in
+  let expected here =
+    [ "here", here; "first", None; "muse", Some "muse login"; "keyed", None; "own", None ]
+  in
+  let rows = list (pair string (option string)) in
+  check rows "an account whose login window cannot be opened here names a command"
+    (expected (Some "claude auth login"))
+    (commands ());
+  set "ANTHROPIC_API_KEY" (Some "not-a-real-key")
+  @@ fun () ->
+  check rows "a key of the server is used before the login of this computer" (expected None)
+    (commands ())
+;;
+
 (* The catalog of a new build can refuse a step the file has. *)
 let test_a_step_the_server_goes_past_says_why () =
   let steps effort =
@@ -915,12 +966,13 @@ let test_the_media_seats () =
     (seats (Printf.sprintf "%S" own))
 ;;
 
+let revision text =
+  Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
+;;
+
 let test_a_file_changed_outside_says_so () =
   with_settings
   @@ fun ~config ~config_path ->
-  let revision text =
-    Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
-  in
   let before = settings config in
   check string "the text the server runs" (revision settings_text) (before |> member "revision" |> to_string);
   check json "is the one on disk" `Null (member "changedRevision" before);
@@ -931,6 +983,25 @@ let test_a_file_changed_outside_says_so () =
     (after |> member "revision" |> to_string);
   check json "and names the text it has not read" (`String (revision edited))
     (member "changedRevision" after)
+;;
+
+let test_a_server_that_waits_names_a_file_it_would_load () =
+  with_settings
+  @@ fun ~config ~config_path ->
+  let started = Runtime_startup_state.get () in
+  Fun.protect ~finally:(fun () -> Runtime_startup_state.set started)
+  @@ fun () ->
+  Runtime.enter_setup_required
+    ~reason:(Runtime_startup_state.Config_invalid { detail = "no order \"gone\"" })
+    ();
+  let named text =
+    write config_path text;
+    settings config |> member "changedRevision"
+  in
+  check json "a file it refuses stays open to the change that corrects it" `Null
+    (named (with_part {|default = "main"|} {|default = "gone"|}));
+  check json "the corrected one is there to be read in" (`String (revision settings_text))
+    (named settings_text)
 ;;
 
 let test_only_the_operator_reads_it () =
@@ -1031,9 +1102,15 @@ command = "vibe-acp"
       (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
       [ Runtime_account_home_layout.clients_dir; "claude" ]
   in
-  sign_in (Filename.concat kept "bobs") ~person:"bob";
-  let connections = read "modelConnections" (answer ~query:connections_query config) in
-  let found source =
+  let older = Filename.concat kept "older-bob" in
+  let newer = Filename.concat kept "bobs" in
+  sign_in older ~person:"bob";
+  sign_in newer ~person:"bob";
+  Unix.utimes older 1. 1.;
+  Unix.utimes newer 2. 2.;
+  let read_now () = read "modelConnections" (answer ~query:connections_query config) in
+  let connections = read_now () in
+  let found ?(connections = connections) source =
     connections
     |> member "found"
     |> to_list
@@ -1048,6 +1125,14 @@ command = "vibe-acp"
   check (list json) "a login made here that nothing uses"
     [ parsed {|["claude-code", "bobs", null, "bob@example.com", []]|} ]
     (found "KEPT_LOGIN");
+  (* The client itself is signed in as the person of those folders now. *)
+  sign_in (folder "bobs own") ~person:"bob";
+  set "CLAUDE_CONFIG_DIR" (Some (folder "bobs own")) (fun () ->
+    let connections = read_now () in
+    check (list json) "the login of a client that no account has"
+      [ parsed {|["claude-code", null, null, "bob@example.com", []]|} ]
+      (found ~connections "OWN_LOGIN");
+    check (list json) "is not offered a second time" [] (found ~connections "KEPT_LOGIN"));
   check (list json) "a key of the environment, once, unless an account has it"
     [ parsed {|["glm-coding", null, "ZAI_API_KEY", null, []]|}
     ; parsed {|["deepseek", null, "DEEPSEEK_API_KEY", null, []]|}
@@ -1154,6 +1239,10 @@ let () =
             `Quick
             test_what_the_file_says_of_accounts_and_models
         ; test_case
+            "an account says how to sign in again"
+            `Quick
+            test_an_account_says_how_to_sign_in_again
+        ; test_case
             "a step the server goes past says why"
             `Quick
             test_a_step_the_server_goes_past_says_why
@@ -1182,6 +1271,10 @@ let () =
             "a file changed outside says so"
             `Quick
             test_a_file_changed_outside_says_so
+        ; test_case
+            "a server that waits names a file it would load"
+            `Quick
+            test_a_server_that_waits_names_a_file_it_would_load
         ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
         ] )
     ; ( "modelConnections"

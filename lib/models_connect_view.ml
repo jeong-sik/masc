@@ -68,13 +68,14 @@ let account_of config (service : Services.t) entry =
 
 let signed_in logins service source account ({ email; login; plan = _ } : Email.account) =
   let is_another other = not (Option.equal String.equal account (Some other)) in
-  { service
-  ; source
-  ; account
-  ; login = Some email
-  ; same_login_as =
-      Option.fold login ~none:[] ~some:(Accounts.signed_in_as logins) |> List.filter is_another
-  }
+  ( login
+  , { service
+    ; source
+    ; account
+    ; login = Some email
+    ; same_login_as =
+        Option.fold login ~none:[] ~some:(Accounts.signed_in_as logins) |> List.filter is_another
+    } )
 ;;
 
 (* A client that keeps its login where masc cannot read it is only known to be
@@ -85,12 +86,13 @@ let own_login config logins (service : Services.t) =
     Option.bind (account_of config service Unstated) (fun (new_account, known) ->
       let nameless variable =
         Some
-          { service
-          ; source = Own_login variable
-          ; account = known
-          ; login = None
-          ; same_login_as = []
-          }
+          ( None
+          , { service
+            ; source = Own_login variable
+            ; account = known
+            ; login = None
+            ; same_login_as = []
+            } )
       in
       match Accounts.logins [ new_account ] with
       | [ (_, Ok login) ] -> Some (signed_in logins service (Own_login None) known login)
@@ -137,9 +139,35 @@ let kept_logins ~base_path config logins =
       homes
 ;;
 
+(* Two accounts of one login share its limit, so a login no account has is
+   offered once: from the client itself, or else from the folder signed in to
+   last. *)
+let each_login_once rows =
+  let add (offered, rows) (login, (row : found)) =
+    match row.account, login with
+    | None, Some login ->
+      if List.exists (Email.same_login login) offered
+      then offered, rows
+      else login :: offered, row :: rows
+    | None, None | Some _, (Some _ | None) -> offered, row :: rows
+  in
+  let _, rows = List.fold_left add ([], []) rows in
+  List.rev rows
+;;
+
+(* The accounts of the clients that run on this variable already. *)
+let running_on clients variable =
+  List.filter_map
+    (fun ({ source; account; _ } : found) ->
+       match source with
+       | Own_login (Some read) when String.equal read variable -> account
+       | Own_login (Some _ | None) | Kept_login _ | Environment _ | Local_server _ -> None)
+    clients
+;;
+
 (* A variable two services read says nothing of which one its key is for: the
    first of the list has it. *)
-let keys config services =
+let keys ~clients config services =
   let first_of_its_variable variable (service : Services.t) =
     List.find_map
       (fun (other : Services.t) ->
@@ -158,7 +186,12 @@ let keys config services =
           | Ok (_ : Llm_provider.Secret.t) ->
             account_of config service (Key_variable variable)
             |> Option.map (fun ((_ : Runtime_schema.provider), account) ->
-              { service; source = Environment variable; account; login = None; same_login_as = [] }))
+              { service
+              ; source = Environment variable
+              ; account
+              ; login = None
+              ; same_login_as = running_on clients variable
+              }))
        | Key _ | Login | Open -> None)
     services
 ;;
@@ -211,7 +244,7 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) =
   ; by =
       (match row.way, client with
        | Login, Some client when Option.is_none (Client.of_service row.service) ->
-         Terminal (String.concat " " (Install.name client :: Client.login_arguments client))
+         Terminal (Client.terminal_command client)
        | Login, (Some _ | None) -> Login
        | Key _, (Some _ | None) -> Key
        | Open, (Some _ | None) -> Nothing)
@@ -256,9 +289,9 @@ let load ~base_path (config : Runtime_schema.config) =
   let here, listed =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let logins = Accounts.logins config.providers in
-      ( List.filter_map (own_login config logins) services
-        @ kept_logins ~base_path config logins
-        @ keys config services
+      let clients = List.filter_map (own_login config logins) services in
+      ( each_login_once (clients @ kept_logins ~base_path config logins)
+        @ keys ~clients:(List.map snd clients) config services
       , List.map (connectable config snapshot) services ))
   in
   { found = here @ List.filter_map (local_server config) services

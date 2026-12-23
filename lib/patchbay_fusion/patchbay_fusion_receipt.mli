@@ -58,34 +58,25 @@ val make_request_id :
   event_id:string ->
   (string, string) result
 
-(** Keeper-free invocation record enforcing RFC §2.4 invariants
-    ([Patchbay_signal_target], [web_tools = false],
-    [Fusion_types.preset_roster], [Fusion_types.Fusion_depth.Top],
-    [Fusion_types.Operator_requested]). Private so callers must construct via
+(** Keeper-free invocation record (RFC §2.4): the request a cable made, the
+    preset and the prompt. Private so callers must construct via
     {!build_invocation}. *)
 type patchbay_fusion_invocation = private
   { run_id : string
-  ; target : Fusion_evidence_store.fusion_delivery_target
   ; preset : string
   ; prompt : string
-  ; web_tools : bool
-  ; roster : Fusion_types.roster
-  ; depth : Fusion_types.Fusion_depth.t
-  ; trigger : Fusion_types.fusion_trigger
   }
 
 (** Builds a {!patchbay_fusion_invocation} whose [run_id] equals [request_id]
     (validated via {!hex_digest_of_request_id}). *)
 val build_invocation :
   request_id:string ->
-  patch_id:string ->
-  cable_id:string ->
   preset_slug:string ->
   prompt:string ->
   (patchbay_fusion_invocation, string) result
 
 (** Select the configured profile for this Patchbay address while preserving
-    the admitted request, target, trigger, and evidence. *)
+    the admitted request and prompt. *)
 val with_configured_preset :
   patchbay_fusion_invocation -> Fusion_policy.Validated_preset.t -> patchbay_fusion_invocation
 

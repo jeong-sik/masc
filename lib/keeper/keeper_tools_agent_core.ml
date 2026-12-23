@@ -109,16 +109,11 @@ let descriptor_admitted ?(image_generation_admitted = true) ~(attached_service :
   | Keeper_tool_descriptor.Tool_masc_schedule_dispatch
   | Keeper_tool_descriptor.Tool_keeper_fork_dispatch
   | Keeper_tool_descriptor.Tool_keeper_check_dispatch
-  | Keeper_tool_descriptor.Tool_keeper_job_dispatch
   | Keeper_tool_descriptor.Tool_receipt_wait
   | Keeper_tool_descriptor.Tool_keeper_code_query_dispatch
   | Keeper_tool_descriptor.Tool_masc_keeper_dispatch
-  | Keeper_tool_descriptor.Tool_masc_fusion_dispatch
-  | Keeper_tool_descriptor.Tool_masc_fusion_status
-  | Keeper_tool_descriptor.Tool_masc_fusion_decision
   | Keeper_tool_descriptor.Tool_masc_file_dispatch
-  | Keeper_tool_descriptor.Tool_masc_wiki_dispatch
-  | Keeper_tool_descriptor.Tool_masc_local_runtime_dispatch -> true
+  | Keeper_tool_descriptor.Tool_masc_wiki_dispatch -> true
 
 type model_tool_surface =
   { image_admission : image_admission

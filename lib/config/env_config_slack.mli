@@ -26,7 +26,7 @@ val ping_interval_store_name : string
 val ping_interval_toml_key : string
 
 (** Seconds between WebSocket Pings on each Socket Mode connection, from
-    [slack_socket.ping_interval_sec] in runtime.toml (more than zero). A ping interval
+    [slack.ping_interval_sec] in runtime.toml (more than zero). A ping interval
     with no frame from Slack makes the app reconnect. *)
 val ping_interval_sec : unit -> float
 

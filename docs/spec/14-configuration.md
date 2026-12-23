@@ -237,9 +237,10 @@ Fusion configuration declares panel members and a Judge runtime explicitly.
 Each member result or failure is durable; the Judge receives the complete
 available evidence asynchronously. There is no minimum response quorum,
 majority authority, fixed concurrency budget, token budget, or semantic timeout
-formula. Completion wakes the originating Keeper lane.
+formula. The conclusion leaves through the `out.settled` or `out.degraded` jack
+of the preset's Patchbay module, and the cables there decide who receives it.
 
-Judge-of-Judges is composition of the same Fusion/Tool boundary, not a new
+Judge-of-Judges is a wiring of the same Fusion seats in Patchbay, not a new
 hierarchy.
 
 ## 7. Observability

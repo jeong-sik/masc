@@ -442,8 +442,7 @@ val append_tool_calls_result :
 (** [append_assistant_message_result] is {!append_assistant_message} that
     returns [Error msg] on a write failure instead of swallowing it (the failure
     is still counted + warn-logged). For callers whose own contract requires
-    surfacing a chat-append failure — e.g. {!Fusion_sink.emit}. [Ok] carries the
-    new row's id, the [id] a later read returns for it. *)
+    surfacing a chat-append failure. [Ok] carries the new row's id, the [id] a later read returns for it. *)
 val append_assistant_message_result :
   base_dir:string ->
   keeper_name:string ->

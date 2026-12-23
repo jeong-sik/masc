@@ -2,16 +2,20 @@ module R = Radio_recording
 
 let ( let* ) = Result.bind
 
-type op = Plan | Select [@@deriving enumerate]
+type op = Plan | Select | Pair [@@deriving enumerate]
 
-let op_name = function Plan -> "plan" | Select -> "select"
+let op_name = function Plan -> "plan" | Select -> "select" | Pair -> "pair"
 
 let op_of_name s = List.find_opt (fun o -> String.equal (op_name o) s) all_of_op
 
 let reference_keys = [ "source"; "artist"; "title"; "channel"; "duration_s"; "isrc" ]
-let candidate_keys = [ "id"; "artist"; "title"; "duration_s"; "isrc"; "playable" ]
+
+let candidate_keys =
+  [ "id"; "artist"; "title"; "raw_title"; "channel"; "duration_s"; "isrc"; "playable" ]
+
 let plan_request_keys = [ "op"; "reference" ]
 let select_request_keys = [ "op"; "reference"; "excluded_ids"; "preferred_isrc"; "candidates" ]
+let pair_request_keys = [ "op"; "duration_s"; "first"; "second" ]
 
 let names_line =
   let strings xs = `List (List.map (fun x -> `String x) xs) in
@@ -30,6 +34,7 @@ let names_line =
               ("artist_evidence", strings (List.map R.artist_evidence_name R.all_of_artist_evidence));
               ("title_evidence", strings (List.map R.title_evidence_name R.all_of_title_evidence));
               ("rejection", strings (List.map R.rejection_reason_name R.all_of_rejection_reason));
+              ("pair", strings (List.map R.pair_choice_name R.all_of_pair_choice));
             ] );
       ])
 
@@ -130,10 +135,12 @@ let decode_candidate label json =
   let* id = read label "id" utf8_string pairs in
   let* artist = read label "artist" utf8_string pairs in
   let* title = read label "title" utf8_string pairs in
+  let* raw_title = read label "raw_title" opt_utf8_string pairs in
+  let* channel = read label "channel" opt_utf8_string pairs in
   let* duration_s = read label "duration_s" int_value pairs in
   let* isrc = read label "isrc" opt_isrc pairs in
   let* playable = read label "playable" bool_value pairs in
-  Ok ({ R.id; artist; title; duration_s; isrc; playable } : R.candidate_track)
+  Ok ({ R.id; artist; title; raw_title; channel; duration_s; isrc; playable } : R.candidate_track)
 
 let decode_candidates label = function
   | `List items ->
@@ -154,6 +161,11 @@ type request =
       excluded_ids : string list;
       preferred_isrc : R.isrc option;
       candidates : R.candidate_track list;
+    }
+  | Pair_req of {
+      duration_s : int;
+      first : R.candidate_track;
+      second : R.candidate_track;
     }
 
 let request_of_line line =
@@ -178,7 +190,13 @@ let request_of_line line =
            let* excluded_ids = read "request" "excluded_ids" string_list pairs in
            let* preferred_isrc = read "request" "preferred_isrc" opt_isrc pairs in
            let* candidates = read "request" "candidates" decode_candidates pairs in
-           Ok (Select_req { reference; excluded_ids; preferred_isrc; candidates }))
+           Ok (Select_req { reference; excluded_ids; preferred_isrc; candidates })
+       | Pair ->
+           let* pairs = require_closed_keys "request" pair_request_keys pairs in
+           let* duration_s = read "request" "duration_s" int_value pairs in
+           let* first = read "request" "first" decode_candidate pairs in
+           let* second = read "request" "second" decode_candidate pairs in
+           Ok (Pair_req { duration_s; first; second }))
 
 let json_opt f = function None -> `Null | Some v -> f v
 
@@ -231,7 +249,9 @@ let answer line =
            [
              ("winner", json_opt json_match res.winner);
              ("evaluations", `List (List.map json_evaluation res.evaluations));
-           ])
+           ]
+     | Ok (Pair_req { duration_s; first; second }) ->
+         `Assoc [ ("pair", `String (R.pair_choice_name (R.settle_pair ~duration_s first second))) ])
 
 let serve ic oc =
   Out_channel.output_string oc (names_line ^ "\n");

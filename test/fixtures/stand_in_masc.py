@@ -30,7 +30,8 @@ def found(workspace):
     if default is not None:
         default = dict(default, calls=[
             dict(step, accounts=[account['name']]) for step in default['steps'] for account in workspace['accounts']
-            if account['service'] == step['service'] and account['name'] in step.get('accounts', [account['name']])])
+            if account['enabled'] and account['service'] == step['service']
+            and account['name'] in step.get('accounts', [account['name']])])
     say(dict({key: workspace[key] for key in ('accounts', 'found', 'services', 'jobs')},
              revision=workspace['revision'], default=default))
     return 0
@@ -63,6 +64,10 @@ def connect(workspace, request):
                                     'steps': change['steps'], 'firstAccounts': []}
         elif change['change'] == 'set_service':
             workspace['default']['firstAccounts'] = []
+        elif change['change'] == 'set_account':
+            for account in workspace['accounts']:
+                if account['name'] == change['account']:
+                    account['enabled'] = change['enabled']
         elif change['change'] == 'disconnect_account':
             workspace['accounts'] = [row for row in workspace['accounts'] if row['name'] != change['account']]
     workspace['revision'] += '+'

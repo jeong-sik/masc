@@ -215,22 +215,6 @@ let payload_to_yojson = function
   | Tool_result_ready ready ->
     `Assoc [ "kind", `String "tool_result_ready"; "receipt_id", `String ready.tr_receipt_id
            ; "channel", Keeper_continuation_channel.to_yojson ready.tr_channel ]
-  | Fusion_completed fusion ->
-    let terminal =
-      match fusion.terminal with
-      | Fusion_succeeded answer ->
-        `Assoc [ "kind", `String "succeeded"; "message", `String answer ]
-      | Fusion_failed detail ->
-        `Assoc [ "kind", `String "failed"; "message", `String detail ]
-      | Fusion_cancelled -> `Assoc [ "kind", `String "cancelled" ]
-    in
-    `Assoc
-      [ "kind", `String "fusion_completed"
-      ; "run_id", `String fusion.run_id
-      ; "terminal", terminal
-      ; "board_post_id", `String fusion.board_post_id
-      ; "channel", Keeper_continuation_channel.to_yojson fusion.channel
-      ]
   | Schedule_due sw ->
     `Assoc
       [ "kind", `String "schedule_due"
@@ -318,11 +302,6 @@ let payload_to_yojson = function
            ; "fork_id", `String completion.fk_id
            ; "receipt", `String completion.fk_receipt
            ; "channel", Keeper_continuation_channel.to_yojson completion.fk_channel ]
-  | Owned_job_completed completion ->
-    `Assoc [ "kind", `String "owned_job_completed"
-           ; "job_id", `String (Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id)
-           ; "source", Keeper_owned_job_identity.source_to_json completion.oj_source
-           ; "channel", Keeper_continuation_channel.to_yojson completion.oj_channel ]
   | Check_run_finished finish ->
     `Assoc
       [ "kind", `String "check_run_finished"
@@ -498,58 +477,6 @@ let payload_of_yojson json =
     then Ok (Tool_result_ready { tr_receipt_id = receipt_id; tr_channel })
     else Error "tool result receipt_id must be a lowercase SHA256"
   | "bootstrap" -> Ok Bootstrap
-  | "fusion_completed" ->
-    let* () =
-      exact_fields
-        ~context
-        ~expected:[ "kind"; "run_id"; "terminal"; "board_post_id"; "channel" ]
-        fields
-    in
-    let* run_id = string_field ~context "run_id" fields in
-    let* terminal =
-      let* terminal_json = required_field ~context "terminal" fields in
-      let* terminal_fields =
-        assoc_fields ~context:"stimulus.payload.terminal" terminal_json
-      in
-      let* terminal_kind =
-        string_field ~context:"stimulus.payload.terminal" "kind" terminal_fields
-      in
-      match terminal_kind with
-      | "succeeded" ->
-        let* () =
-          exact_fields
-            ~context:"stimulus.payload.terminal"
-            ~expected:[ "kind"; "message" ]
-            terminal_fields
-        in
-        let* answer =
-          string_field ~context:"stimulus.payload.terminal" "message" terminal_fields
-        in
-        Ok (Fusion_succeeded answer)
-      | "failed" ->
-        let* () =
-          exact_fields
-            ~context:"stimulus.payload.terminal"
-            ~expected:[ "kind"; "message" ]
-            terminal_fields
-        in
-        let* detail =
-          string_field ~context:"stimulus.payload.terminal" "message" terminal_fields
-        in
-        Ok (Fusion_failed detail)
-      | "cancelled" ->
-        let* () =
-          exact_fields
-            ~context:"stimulus.payload.terminal"
-            ~expected:[ "kind" ]
-            terminal_fields
-        in
-        Ok Fusion_cancelled
-      | value -> Error (Printf.sprintf "unknown fusion terminal kind: %s" value)
-    in
-    let* board_post_id = string_field ~context "board_post_id" fields in
-    let* channel = continuation_channel_field fields in
-    Ok (Fusion_completed { run_id; terminal; board_post_id; channel })
   | "schedule_due" ->
     let allowed_fields =
       [ "kind"
@@ -854,15 +781,6 @@ let payload_of_yojson json =
     let* channel = required_field ~context "channel" fields in
     let* fk_channel = Keeper_continuation_channel.of_yojson channel in
     Ok (Fork_completed {fk_id;fk_receipt;fk_channel})
-  | "owned_job_completed" ->
-    let* () = exact_fields ~context ~expected:["kind";"job_id";"source";"channel"] fields in
-    let* id = string_field ~context "job_id" fields in
-    let* oj_job_id = Keeper_owned_job_identity.Job_id.of_string id in
-    let* source = required_field ~context "source" fields in
-    let* oj_source = Keeper_owned_job_identity.source_of_json source in
-    let* channel = required_field ~context "channel" fields in
-    let* oj_channel = Keeper_continuation_channel.of_yojson channel in
-    Ok (Owned_job_completed {oj_job_id;oj_source;oj_channel})
   | "check_run_finished" ->
     let* () =
       exact_fields ~context ~expected:[ "kind"; "run_id"; "sentence"; "channel" ] fields

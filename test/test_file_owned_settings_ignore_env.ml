@@ -119,7 +119,7 @@ let file_owned_keys =
   ; "one_password.op"
   ; "one_password.service_account_token_file"
   ; "one_password.read_timeout_sec"
-  ; "slack_socket.ping_interval_sec"
+  ; "slack.ping_interval_sec"
   ; "slack_socket.reconnect_first_wait_sec"
   ; "slack_socket.reconnect_max_wait_sec"
   ; "slack_files.download_deadline_sec"

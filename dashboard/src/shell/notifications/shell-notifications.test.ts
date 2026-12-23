@@ -61,13 +61,13 @@ function task(id: string, status: string, updatedAt: string): Record<string, unk
     status === 'todo'
       ? { __typename: 'TaskTodo', todo: true }
       : status === 'claimed'
-        ? { __typename: 'TaskClaimed', assignee: 'sangsu' }
+        ? { __typename: 'TaskClaimed', assigneeName: 'sangsu' }
         : status === 'in_progress'
-          ? { __typename: 'TaskInProgress', assignee: 'sangsu' }
+          ? { __typename: 'TaskInProgress', assigneeName: 'sangsu' }
           : status === 'awaiting_verification'
-            ? { __typename: 'TaskAwaitingVerification', assignee: 'sangsu' }
+            ? { __typename: 'TaskAwaitingVerification', assigneeName: 'sangsu' }
             : status === 'done'
-              ? { __typename: 'TaskDone', assignee: 'sangsu' }
+              ? { __typename: 'TaskDone', assigneeName: 'sangsu' }
               : { __typename: 'TaskCancelled', cancelledBy: 'sangsu' }
   return {
     taskId: id,

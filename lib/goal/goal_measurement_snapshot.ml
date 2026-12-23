@@ -129,9 +129,9 @@ let load config =
            | Some _ -> Error "goal_measurement: primary missing after initialization")
       | Some json ->
           (match decode_measurements_json json with
-           | Error _ as err ->
+           | Error detail ->
                File_version_cache.Strict.forget measurements_cache primary;
-               err
+               Error (Printf.sprintf "goal_measurement: %s did not decode: %s" primary detail)
            | Ok rows ->
                Option.iter
                  (fun stamp ->

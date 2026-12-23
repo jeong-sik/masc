@@ -2844,6 +2844,11 @@ let run_named
 	        (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
 	           Keeper_request_start.of_request ~config ~keeper_name ~trace_id ~sends_from))
 	  in
+	  (* Codex and Claude Code cut every start from the history. *)
+	  let record_history_start front ~transmitted_bytes ~place =
+	    record_official_client_start front ~transmitted_bytes
+	      ~sends_from:(Keeper_request_start.From_message place)
+	  in
 	  (* Audit F8: removed dead routing knobs from the signature so callers cannot
 	     pass values that would be silently ignored. *)
   let routing_run_id = Random_id.hex ~bytes:16 in
@@ -3772,7 +3777,7 @@ let run_named
             ?keeper_turn_id
             ~carried_front_seed:official_client_carried_front_seed
             ~librarian_front:(official_client_continuity ())
-            ~on_carried_front:record_official_client_start
+            ~on_carried_front:record_history_start
             ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~history_front
             ~pre_tool_rejects
             ~base_path
@@ -4138,7 +4143,7 @@ let run_named
             ?keeper_turn_id
             ~carried_front_seed:official_client_carried_front_seed
             ~librarian_front:(official_client_continuity ())
-            ~on_carried_front:record_official_client_start
+            ~on_carried_front:record_history_start
             ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~history_front
             ~pre_tool_rejects
             ~base_path
@@ -4455,8 +4460,7 @@ let run_named
                 | Some (Keeper_internal_error.Provider_paths_waiting _) ->
                   Keeper_attempt_dispatch.Rejected_before_dispatch
                 | Some
-                    ( Keeper_internal_error.Official_client_recovery_required _
-                    | Runtime_exhausted _
+                    ( Keeper_internal_error.Runtime_exhausted _
                     | Resumable_cli_session _
                     | Accept_rejected _
                     | Internal_unhandled_exception _

@@ -91,12 +91,12 @@ let test_mandatory_lanes_and_publication_fences ~clock ~mono_clock ~net ~proc_mg
   in
   require_missing_mandatory_lane_rejected
     ~lane_id:"hitl_auto_judge"
-    (runtime_toml ~default:binding_slot ~include_hitl_auto_judge:false binding_slot);
+    (runtime_toml ~default:binding_slot ~include_hitl_auto_judge:false binding_step);
   require_missing_mandatory_lane_rejected
     ~lane_id:"board_attention_exact"
-    (runtime_toml ~default:binding_slot ~include_board_attention:false binding_slot);
+    (runtime_toml ~default:binding_slot ~include_board_attention:false binding_step);
 
-  write_file runtime_path (runtime_toml binding_slot);
+  write_file runtime_path (runtime_toml binding_step);
   create_server_state ();
   match Registry.current () with
   | Error _ -> Alcotest.fail "a binding slot must publish the registry"
@@ -855,7 +855,7 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
   in
   write_file
     runtime_path
-    (runtime_toml ~default:binding_slot ~include_hitl_auto_judge:false binding_slot);
+    (runtime_toml ~default:binding_slot ~include_hitl_auto_judge:false binding_step);
   let explicit_lanes =
     match Runtime_toml.parse_file runtime_path with
     | Error errors ->
@@ -886,7 +886,7 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
        "missing HITL returned the wrong typed error: %s"
        (Registry.lane_resolution_error_to_string error)
    | Ok _ -> Alcotest.fail "missing HITL exact lane was synthesized");
-  write_file runtime_path (runtime_toml binding_slot);
+  write_file runtime_path (runtime_toml binding_step);
   create_server_state ();
   let default_registry = current_registry "default HITL lane bootstrap" in
   require_lane_slots
@@ -897,8 +897,8 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
   write_file
     runtime_path
     (runtime_toml
-       ~auxiliary_slots:[ unlisted_slot; binding_slot ]
-       binding_slot);
+       ~librarian:(slots [ unlisted_slot; binding_slot ])
+       binding_step);
   create_server_state ();
   let unbound_optional_registry =
     current_registry "unbound optional exact-output target bootstrap"
@@ -921,8 +921,8 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
   write_file
     runtime_path
     (runtime_toml
-       ~hitl_slots:[ unlisted_slot ]
-       binding_slot);
+       ~hitl:(slots [ unlisted_slot ])
+       binding_step);
   (match create_server_state () with
    | exception Env_config_core.Config_error _ -> ()
    | () -> Alcotest.fail "an entirely unbound mandatory lane must block startup"
@@ -944,25 +944,24 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
     runtime_path
     (runtime_toml
        ~include_verifiers_order:true
-       binding_slot);
+       binding_step);
   create_server_state ();
 require_lane_slots
   "an order does not rewrite the explicit exact lane"
     ~lane_id:"hitl_auto_judge"
 ~expected:[ binding_slot ]
     (current_registry "HITL bootstrap beside an order");
-  let explicit_slots = [ secondary_binding_slot; binding_slot ] in
   write_file
     runtime_path
     (runtime_toml
-       ~hitl_slots:explicit_slots
+       ~hitl:(steps [ "gpt-5.6-terra"; "gpt-5.6-luna" ])
        ~include_verifiers_order:true
-       binding_slot);
+       binding_step);
   create_server_state ();
   require_lane_slots
     "explicit HITL lane preserves configured slot order"
     ~lane_id:"hitl_auto_judge"
-    ~expected:explicit_slots
+    ~expected:[ secondary_binding_slot; binding_slot ]
     (current_registry "explicit HITL lane bootstrap");
   (* Exercise the first-install writer and actual server admission. Each CLI
      account declares a seat so setup can select it for exact-output lanes.
@@ -970,7 +969,7 @@ require_lane_slots
   List.iter
     (fun (protocol, service, command) ->
        write_file runtime_path
-         (runtime_toml ~default:binding_slot binding_slot
+         (runtime_toml ~default:binding_slot (slots [ binding_slot ])
           ^ Printf.sprintf
               {|
 [providers.first_cli]
@@ -1111,11 +1110,8 @@ let test_an_append_keeps_a_slot_the_registry_dropped () =
   let path = Filename.concat root "runtime.toml" in
   let dropped = unlisted_slot in
   write_file path
-    (runtime_toml ~include_board_attention:false binding_slot
-     ^ Printf.sprintf
-         "\n[runtime.exact_output_lanes.board_attention_exact]\nslots = [%S, %S]\nmax_output_tokens = 4096\n"
-         dropped
-         binding_slot);
+    (runtime_toml ~include_board_attention:false binding_step
+     ^ lane_table "board_attention_exact" (slots [ dropped; binding_slot ]));
   (match Runtime.init_default ~config_path:path with
    | Ok () -> ()
    | Error detail -> Alcotest.failf "runtime initialization failed: %s" detail);

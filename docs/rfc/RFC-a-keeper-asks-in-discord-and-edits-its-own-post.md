@@ -154,7 +154,7 @@ intake 는 Discord 줄을 채널 없는 일과 한 턴에 묶는다. 그 턴은 
 |---|---|---|
 | `Connector_attention`(Wake 줄) | `Routed_attention`. 채널 없는 일과 한 턴 | `Conversation_attention` |
 | `Ask_answered` | Discord 질문이 없다(§1) | `Conversation_attention` |
-| `Fusion_completed`, `Owned_job_completed`, `Check_run_finished` | `Routed_attention` | `Conversation_attention` |
+| `Check_run_finished` | `Routed_attention` | `Conversation_attention` |
 | `Tool_result_ready`(채널이 있는 것) | `Routed_attention` | `Conversation_attention` |
 | `Hitl_resolved`(승인 결과) | `Routed_attention` | `Conversation_approval`. `same_route` 로 묶는다 |
 | `Schedule_due`(결과 보낼 곳 있음), `Fork_completed` | `Scheduled_delivery`, `Fork_delivery` | 그대로. Slack 도 이 갈래다 |

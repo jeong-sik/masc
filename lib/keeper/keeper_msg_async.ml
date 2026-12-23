@@ -101,10 +101,10 @@ module For_testing = struct
   let atomic_staging_dir = atomic_staging_dir
   let load_record = load_record
   let recover_lost_disk_records = recover_lost_disk_records
-  let submit ops ?request_context ?on_accepted ?on_worker_aborted ?on_worker_settled
+  let submit ops ?request_context ?on_accepted ?on_worker_aborted
       ~background_sw ~base_path ~caller ~f ~keeper_name () =
     submit_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
-      ?on_worker_settled ~background_sw ~base_path ~caller
+      ~background_sw ~base_path ~caller
       ~f:(fun ~request_id:_ request_sw -> f request_sw)
       ~keeper_name ()
   ;;

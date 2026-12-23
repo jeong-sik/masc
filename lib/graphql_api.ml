@@ -230,6 +230,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "laneAddonSlice", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonActionStatus", Holds Masc_domain.CanReadState)
   ; ("Query", "mergedActivityConnection", Holds Masc_domain.CanReadState)
+  ; ("Query", "connectorTurns", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperForksFleet", Holds Masc_domain.CanReadState)
   ; ("Query", "personIntegrations", Owns_provider)
   ; ("Query", "personalKeepers", Owns_keeper)
@@ -848,6 +849,11 @@ type live_ctx = {
      entry point did not supply a judge; a field that lists per-Keeper rows
      then fails instead of listing every Keeper's. *)
   reads_keeper : (string -> bool) option;
+  (* The Keeper census with waiting summaries that [Query.keeperTurns] and
+     [Keeper.activeTurn] read. *)
+  keeper_turn_census :
+    Workspace.config ->
+    (Server_keeper_waiting_inventory.turns_waiting_typed, string) result;
   (* The Board reader of the caller: which posts the caller may read. [None]
      when the entry point did not supply one; a field that reads the Board
      then fails instead of reading it as anyone. *)
@@ -1524,6 +1530,7 @@ let project_goal_activity config goal_links_lookup =
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
     ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?(keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name)
     ?board_reader ?reads_attachment ?authz_state
     ?(observer_instance_id = Build_identity.runtime_instance_id) () =
   let tasks_cache = ref None in
@@ -1552,6 +1559,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       tool_series;
       models_metrics;
       reads_keeper;
+      keeper_turn_census;
       board_reader;
       reads_attachment;
       authz_state;
@@ -1813,6 +1821,7 @@ let node_root_field = function
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
   | Graphql_node_ref.Keeper_node -> "keepers"
+  | Graphql_node_ref.Keeper_turn_node -> "connectorTurns"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)
@@ -1826,6 +1835,7 @@ let keepers_reader (live : live_ctx) : Graphql_keepers.authorized =
   ; reads_keeper = live.reads_keeper
   ; authz_state = live.authz_state
   ; observer_instance_id = live.observer_instance_id
+  ; read_turn_census = live.keeper_turn_census
   }
 
 let require_live = function
@@ -2550,7 +2560,7 @@ let activity_as_unavailable =
 (* ------------------------------------------------------------------------- *)
 
 (* [evt_target] is the reference without its prefix: the artifact path, the
-   note text, or the board post, fusion run, or task id. *)
+   note text, or the board post or task id. *)
 type evidence_reference_target = {
   evt_reference : string;
   evt_target : string;
@@ -2560,7 +2570,6 @@ type evidence_reference_form =
   | Evidence_artifact of evidence_reference_target
   | Evidence_note of evidence_reference_target
   | Evidence_board_post of evidence_reference_target
-  | Evidence_fusion_run of evidence_reference_target
   | Evidence_task of evidence_reference_target
   | Evidence_unresolvable of evidence_reference_target
 
@@ -2588,9 +2597,6 @@ let classify_evidence_reference reference =
   | Workspace_verification_store.Collaboration_reference
       (Workspace_verification_store.Board_source, post_id) ->
       Ok (Evidence_board_post (target post_id))
-  | Workspace_verification_store.Collaboration_reference
-      (Workspace_verification_store.Fusion_source, run_id) ->
-      Ok (Evidence_fusion_run (target run_id))
   | Workspace_verification_store.Collaboration_reference
       (Workspace_verification_store.Task_source, task_id) ->
       Ok (Evidence_task (target task_id))
@@ -2625,10 +2631,6 @@ let evidence_as_board_post =
   Schema.add_type evidence_reference_typ
     (evidence_reference_target_typ "EvidenceBoardPost" ~target_field:"postId")
 
-let evidence_as_fusion_run =
-  Schema.add_type evidence_reference_typ
-    (evidence_reference_target_typ "EvidenceFusionRun" ~target_field:"runId")
-
 (* The Task is named by id only. A [Task] edge here would fail the whole
    answer when the Task store cannot be read. *)
 let evidence_as_task =
@@ -2643,7 +2645,6 @@ let wrap_evidence_reference = function
   | Evidence_artifact target -> evidence_as_artifact target
   | Evidence_note target -> evidence_as_note target
   | Evidence_board_post target -> evidence_as_board_post target
-  | Evidence_fusion_run target -> evidence_as_fusion_run target
   | Evidence_task target -> evidence_as_task target
   | Evidence_unresolvable target -> evidence_as_unresolvable target
 
@@ -3489,6 +3490,10 @@ let task_claimed_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
+      ; Schema.field "assigneeName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
       ; Schema.field "claimedAt"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -3502,6 +3507,10 @@ let task_in_progress_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
+      ; Schema.field "assigneeName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
       ; Schema.field "startedAt"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -3512,6 +3521,10 @@ let task_done_typ =
   Schema.obj "TaskDone"
     ~fields:
       [ Schema.field "assignee"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
+      ; Schema.field "assigneeName"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
@@ -3835,6 +3848,11 @@ let entity_graph : entity_graph_types =
       let task_awaiting_verification_typ =
         recurse.obj "TaskAwaitingVerification" ~fields:(fun self ->
             [ Schema.field "assignee"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+                  v.tav_assignee)
+            ; Schema.field "assigneeName"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
                 ~resolve:(fun _ (v : task_awaiting_verification_view) ->
@@ -15800,6 +15818,60 @@ let merged_activity_query_fields =
           ; authz_state = live.authz_state
           })
 
+let authorize_connector_turns ctx ~parent ~field =
+  Result.map
+    (fun (live : live_ctx) ->
+      { Graphql_connector_turns.config = live.workspace_config
+      ; reads_keeper = live.reads_keeper
+      })
+    (authorize_entry ctx ~parent ~field)
+
+(* What a turn points at, read through the record of that object's own type. A
+   refusal of the object is null here and not an error: the reader may read the
+   turn, and its page must not fail because one of its turns is about a post
+   this reader may not see. A store that could not be read stays an error. *)
+let pointed_from_turn (entry : (_, _, _) node_entry) ~id_of :
+    (ctx, _) Graphql_connector_turns.pointed =
+  let visible = function
+    | Ok _ as value -> value
+    | Error (Gql_field_error.Forbidden _) -> Ok None
+    | Error (Gql_field_error.Keeper_roster_unavailable _ | Gql_field_error.Failed _) as
+      failure ->
+        failure
+  in
+  let read ctx raw_id =
+    match id_of raw_id with
+    | None -> Ok None
+    | Some id ->
+        visible
+          (Result.bind (entry.authorize ctx) (fun reader ->
+               Result.bind (consume_entity_edge_budget (require_live ctx) 1) (fun () ->
+                   Graphql_node_ref.answer_one (entry.load reader id))))
+  in
+  { typ = entry.typ; read }
+
+let connector_turns_bundle =
+  Graphql_connector_turns.make_bundle ~page_info_typ
+    ~authorize:authorize_connector_turns
+    ~keeper:
+      (pointed_from_turn entity_graph.eg_keeper ~id_of:(fun name ->
+           Result.to_option (Keeper_id.Keeper_name.of_string name)))
+    ~task:(pointed_from_turn entity_graph.eg_task ~id_of:Option.some)
+    ~board_post:
+      (pointed_from_turn board_post_node ~id_of:(fun post_id ->
+           Result.to_option (Board_types.Post_id.of_string post_id)))
+
+let keeper_turn_node =
+  {
+    typ = connector_turns_bundle.turn_typ;
+    as_node = Schema.add_type node_typ connector_turns_bundle.turn_typ;
+    authorize =
+      (fun ctx ->
+        authorize_connector_turns ctx ~parent:"Query"
+          ~field:(node_root_field Graphql_node_ref.Keeper_turn_node));
+    load = Graphql_connector_turns.load_turn;
+  }
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -15889,6 +15961,7 @@ let refetch_node ctx = function
   | Graphql_node_ref.Published_artifact id ->
       answer_node ctx published_artifact_node id
   | Graphql_node_ref.Keeper name -> answer_node ctx entity_graph.eg_keeper name
+  | Graphql_node_ref.Keeper_turn turn -> answer_node ctx keeper_turn_node turn
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -17502,6 +17575,7 @@ let execution =
     @ ops_core_query_fields
     @ lane_addons_bundle.query_fields
     @ merged_activity_query_fields
+    @ connector_turns_bundle.query_fields
     @ web_push_query_fields)
 
 (* ------------------------------------------------------------------------- *)
@@ -18250,7 +18324,7 @@ let observe_usage ~started ~client ~document_id ~query ~operation_name ~raw_vars
         }
 
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
   let started = Mtime_clock.counter () in
@@ -18322,7 +18396,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
                          ?keeper_costs ?runtime_probe ?tool_series
-                         ?models_metrics ?reads_keeper ?board_reader
+                         ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
                          ?reads_attachment ?authz_state ?observer_instance_id ()
                      in
                      let schema = Graphql_execution.schema_for_execution plan in
@@ -18386,11 +18460,11 @@ let response_of_http (r : http_response) : response =
   { status = r.http_status; body }
 
 let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query () :
     response =
   handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
-    ?tool_series ?models_metrics ?reads_keeper
+    ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
   |> response_of_http
 
@@ -18402,7 +18476,7 @@ let string_member fields name =
       Error (Printf.sprintf "Field %S must be a string" name)
 
 let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client
     ~find_document body_str : http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
@@ -18439,17 +18513,17 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
                   ()))
   | Ok _ ->
       error_http_response `Bad_request "Request body must be a JSON object"
 
 let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str :
     response =
   handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
-    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?keeper_turn_census
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str
   |> response_of_http
 

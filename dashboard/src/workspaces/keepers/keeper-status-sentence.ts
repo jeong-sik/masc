@@ -70,7 +70,6 @@ const ACTION_REASONS = [
   'config_invalid',
   'authorization_refused',
   'transcript_corruption',
-  'official_client_recovery_required',
   'official_client_session_refused',
 ] as const
 type ActionReason = (typeof ACTION_REASONS)[number]
@@ -144,8 +143,6 @@ function actionRequired(reason: ActionReason | null): KeeperStatusSentence {
       return sentence('bad', '모델 제공자가 권한을 이유로 요청을 거절했습니다.', '다른 런타임으로 바꿔 주세요.')
     case 'transcript_corruption':
       return sentence('bad', '대화 기록이 깨져서 다음 턴도 같은 곳에서 실패합니다.', '저장된 대화 기록 체크포인트를 지워 주세요.')
-    case 'official_client_recovery_required':
-      return sentence('bad', '공식 클라이언트 세션이 복구를 기다리고 있습니다.', '그 세션의 복구를 끝내 주세요.')
     case 'official_client_session_refused':
       return sentence('bad', '공식 클라이언트 세션이 바뀌어서 이어 하던 작업을 계속할 수 없습니다.', '그 작업을 어떻게 할지 정해 주세요.')
   }

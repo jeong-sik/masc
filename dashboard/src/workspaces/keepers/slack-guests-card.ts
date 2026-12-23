@@ -17,7 +17,7 @@ import {
   type SlackGuestGrant,
   type SlackGuests,
 } from './slack-guests-wire'
-import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, type SlackGuestAct } from './slack-guests-words'
+import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, guestChangeFailure, type SlackGuestAct } from './slack-guests-words'
 
 export interface SlackGuestsCardProps {
   readonly keeperName: string
@@ -29,6 +29,7 @@ type Read =
   | { readonly kind: 'loaded'; readonly guests: SlackGuests }
 
 type Removal = { readonly kind: 'withdraw' | 'revoke'; readonly id: string }
+type Change = Exclude<SlackGuestAct, 'read'>
 
 /** At most one change of the card is out at a time. */
 type Busy =
@@ -63,7 +64,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
   const [busy, setBusy] = useState<Busy | null>(null)
   const [confirming, setConfirming] = useState<Removal | null>(null)
   const [code, setCode] = useState<SlackGuestCode | null>(null)
-  const [banner, setBanner] = useState<string | null>(null)
+  const [banner, setBanner] = useState<{ action: Change; message: string } | null>(null)
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
   const write = useRef<'idle' | 'writing' | 'refresh-after-write'>('idle')
@@ -88,6 +89,9 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     loadAbortRef.current = null
     if (res.ok) {
       setRead({ kind: 'loaded', guests: res.value })
+      if (res.value.owner.state === 'active' || res.value.owner.state === 'another') {
+        setBanner(current => current?.action === 'register' ? null : current)
+      }
       setCode(current => stillPending(res.value, current) ? current : null)
       setConfirming(current => {
         if (!current) return null
@@ -164,9 +168,9 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     else if (refresh && after === 'if-changed') void reload('refresh')
   }
 
-  const mutationFailed = (action: Exclude<SlackGuestAct, 'read'>, error: ApiError) => {
+  const mutationFailed = (action: Change, error: ApiError) => {
     if (isMoot(error)) return finishWrite('stop')
-    const message = slackGuestFailureWords(action, error)
+    const { message, reload: stale } = guestChangeFailure(action, error)
     if (error.kind === 'unauthorized') {
       finishWrite('stop')
       setCode(null)
@@ -174,9 +178,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       setRead({ kind: 'failed', words: message })
       return
     }
-    setBanner(message)
-    const stale = error.kind === 'forbidden' || error.kind === 'not_found'
-      || (error.kind === 'server' && error.code === 'slack_owner_installation_changed')
+    setBanner({ action, message })
     finishWrite(stale ? 'reload' : 'if-changed')
   }
 
@@ -190,13 +192,11 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     if (res.ok) {
       setCode(res.value)
       const invitation = res.value.invitation
-      if (invitation) {
-        setRead(current => {
-          if (current.kind !== 'loaded') return current
-          const older = current.guests.invitations.filter(i => i.invitationId !== invitation.invitationId)
-          return { kind: 'loaded', guests: { ...current.guests, invitations: [invitation, ...older] } }
-        })
-      }
+      setRead(current => {
+        if (current.kind !== 'loaded') return current
+        const older = current.guests.invitations.filter(i => i.invitationId !== invitation.invitationId)
+        return { kind: 'loaded', guests: { ...current.guests, invitations: [invitation, ...older] } }
+      })
       finishWrite('if-changed')
     } else mutationFailed('code', res.error)
   }
@@ -297,7 +297,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     <li key=${invitationId} className="ap-acct-row ap-acct-row--col" data-testid="slack-invitation">
       <div className="ap-acct-row-split">
         <div className="kp-wrap-text">
-          ${code?.invitation?.invitationId === invitationId && html`<strong>${words.newest}</strong>`}
+          ${code?.invitation.invitationId === invitationId && html`<strong>${words.newest}</strong>`}
           ${invitationReference(invitationId)}
           <div>${words.issued} <time dateTime=${new Date(issuedAtMs).toISOString()}>${new Date(issuedAtMs).toLocaleString()}</time></div>
           <div>${words.expires} <time dateTime=${new Date(expiresAtMs).toISOString()}>${new Date(expiresAtMs).toLocaleString()}</time></div>
@@ -316,6 +316,10 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
         </button>
       </div>
       <p className="kp-roster-sub kp-wrap-text">${words.lead}</p>
+
+      ${banner !== null && html`
+        <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-banner">${banner.message}</div>
+      `}
 
       ${owner?.state === 'another' && html`<p>이 Keeper에는 다른 사람이 Slack 주인으로 등록되어 있습니다.</p>`}
       ${owner?.state === 'disconnected' && html`
@@ -360,7 +364,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
               <button type="button" className="btn-ghost" data-action="hide-code"
                 onClick=${() => setCode(null)}>${words.hide}</button>
             </div>
-            ${code.invitation && invitationReference(code.invitation.invitationId)}
+            ${invitationReference(code.invitation.invitationId)}
             <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
             <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
           </div>
@@ -373,9 +377,6 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
         <h4>${owner?.state === 'active' ? words.activeGuests : '기존 손님'}</h4>
       `}
 
-      ${banner !== null && html`
-        <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-banner">${banner}</div>
-      `}
       ${read.kind === 'failed' && html`
         <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-read-failed">${read.words}</div>
       `}

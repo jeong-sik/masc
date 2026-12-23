@@ -226,6 +226,8 @@ steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
         self.assertEqual(
             [[here[client][key] for key in ('source', 'login', 'variable')] for client in ('claude-code', 'codex')],
             [['OWN_LOGIN', None, 'ANTHROPIC_API_KEY'], ['OWN_LOGIN', None, None]])
+        # The same key for the API spends the limit of that client.
+        self.assertEqual(here['claude']['sameLoginAs'], ['claude-code'])
 
     def test_a_refused_request_keeps_neither_the_settings_nor_the_key(self):
         refused = self.connect(

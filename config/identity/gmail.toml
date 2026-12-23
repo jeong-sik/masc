@@ -15,3 +15,9 @@ renew_before_sec = 600
 [authorize_params]
 access_type = "offline"
 prompt = "select_account consent"
+
+# A thread id says nothing to a person, so a screen shows the label alone.
+[[works_on]]
+label = "메일 대화"
+id = "{threadId}"
+opaque = true

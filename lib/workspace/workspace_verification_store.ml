@@ -205,7 +205,7 @@ let strip_prefix ~prefix value =
   else None
 
 (* The shared reference grammar. Artifact/note capture lives here;
-   collaboration capture lives above Workspace so Board/Fusion dependencies
+   collaboration capture lives above Workspace so Board dependencies
    do not form a cycle. Both persist the same closed evidence-item type. *)
 type reference_form =
   | Artifact_reference of string

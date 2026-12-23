@@ -256,16 +256,6 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
   })
 
   it.each([
-    '/#fusion?run_id=run-1',
-    '/#/Fusion?run_id=run-2&patch=old&view=other',
-    '/#/lanes?view=patchbay',
-  ])('opens the Patchbay for a Keeper Fusion link without selecting a run as a patch (%s)', (link) => {
-    const expected = resolveRoute('/lanes?view=patchbay')
-    expect(resolveRoute(new URL(link, window.location.href).hash)).toEqual(expected)
-    expect(resolveRoute(link)).toEqual(expected)
-  })
-
-  it.each([
     ['/runtime/lanes', '/lanes', { view: 'patchbay' }],
     ['/runtime/lanes?mode=exact', '/observability/model-lanes', { mode: 'exact' }],
     ['/observability/model-lanes?mode=fusion', '/lanes', { view: 'patchbay' }],

@@ -44,8 +44,8 @@ type held =
   ; count : int
   ; latest_blocked_at : float
   }
-(** [Blocked] partitions of one reason. They stay until the ledger is
-    archived. *)
+(** [Blocked] partitions of one reason. They stay until the Keeper's
+    worker next starts and returns them to [Ready]. *)
 
 type keeper_status =
   { keeper_name : string

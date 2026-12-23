@@ -32,8 +32,6 @@ val capture : config:Workspace.config -> authority:authority -> references:strin
     never consult live Board or Task state. *)
 val read_board : submitted_evidence:Workspace_verification_store.submitted_evidence_item list -> args:Yojson.Safe.t ->
   (Yojson.Safe.t, error) result
-val read_fusion : submitted_evidence:Workspace_verification_store.submitted_evidence_item list -> args:Yojson.Safe.t ->
-  (Yojson.Safe.t, error) result
 val read_task : submitted_evidence:Workspace_verification_store.submitted_evidence_item list -> args:Yojson.Safe.t ->
   (Yojson.Safe.t, error) result
 (** [task_ids] must name exactly one explicitly submitted [task:<id>]. Capture

@@ -654,12 +654,6 @@ let test_snapshot_has_expected_sections () =
          |> Yojson.Safe.Util.member "name" |> Yojson.Safe.Util.to_string);
       Alcotest.(check bool) "attention summary present" true
         (Yojson.Safe.Util.member "attention_summary" json <> `Null);
-      Alcotest.(check bool) "recommendation summary present" true
-        (Yojson.Safe.Util.member "recommendation_summary" json <> `Null);
-      Alcotest.(check string) "judgment owner" "fallback_read_model"
-        Yojson.Safe.Util.(json |> member "judgment_owner" |> to_string);
-      Alcotest.(check bool) "no authoritative judgment" false
-        Yojson.Safe.Util.(json |> member "authoritative_judgment_available" |> to_bool);
       let inference = Yojson.Safe.Util.member "inference_inflight" json in
       Alcotest.(check bool) "inference observation present" true
         (inference <> `Null);
@@ -696,9 +690,7 @@ let test_snapshot_summary_view_excludes_retired_command_plane () =
       Alcotest.(check bool) "swarm_status omitted" true
         (Yojson.Safe.Util.member "swarm_status" json = `Null);
       Alcotest.(check bool) "attention summary still present" true
-        (Yojson.Safe.Util.member "attention_summary" json <> `Null);
-      Alcotest.(check bool) "recommendation summary still present" true
-        (Yojson.Safe.Util.member "recommendation_summary" json <> `Null))
+        (Yojson.Safe.Util.member "attention_summary" json <> `Null))
 
 let test_snapshot_lightweight_summary_omits_heavy_activity () =
   Eio_main.run @@ fun env ->

@@ -17,7 +17,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   withdrawn: '초대 코드를 폐기했습니다.',
   codeLead: '초대받은 사람이 이 앱에 DM으로 코드만 보내면 손님이 됩니다. 이 Keeper의 대화와 기억은 다른 대화에도 쓰일 수 있습니다.',
   reviewTools: '패치베이 열기 (새 탭)',
-  personalRules: '개인 Keeper는 초대만으로 승인 규칙이 생기지 않습니다. 운영자가 패치베이에서 승인이 필요한 작업을 고르고 패치를 켜서 저장해야 합니다.',
+  personalRules: '개인 Keeper는 초대만으로 승인 규칙이 생기지 않습니다. 승인이 필요하면 운영자에게 패치베이에서 대상 작업을 고르고 패치를 켜서 저장해 달라고 요청하세요.',
   takeCode: '손님 코드 만들기',
   takeAnotherCode: '새 코드 만들기',
   takingCode: '코드를 만드는 중…',
@@ -27,7 +27,7 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   copyFailed: '코드를 선택해 직접 복사하세요.',
   hide: '코드 가리기',
   activeGuests: '등록된 손님',
-  codeWarning: '이 코드는 지금만 표시됩니다. 초대할 사람에게만 전달하세요. 새 코드를 만들어도 기존 초대는 유지됩니다.',
+  codeWarning: '코드는 지금만 보입니다. 초대할 사람에게만 전달하세요. 새 코드를 만들어도 기존 초대는 유지됩니다. 서버를 재시작하면 미사용 코드는 모두 사라집니다.',
   workspace: '워크스페이스 ID',
   slackUser: 'Slack 사용자 ID',
   reload: '새로 읽기',
@@ -71,6 +71,31 @@ const UNREACHABLE = '서버에 닿지 못했습니다. 잠시 뒤에 다시 해 
 const PATCHES_REFUSED_CODE = 'guest_path_patches_refused'
 const PATCHES_REFUSED =
   '읽지 못한 패치에 이 Keeper의 손님 길이 있을 수 있습니다. 패치베이의 「설정 오류」에 나온 패치를 고친 뒤 다시 해 보세요.'
+
+/** The owner's next read depends on the receipt, never on the wording.
+ * A fresh list can show the resulting state but cannot identify which
+ * reference belongs to an issuance whose answer was lost. */
+export function guestChangeFailure(act: Exclude<SlackGuestAct, 'read'>, error: ApiError) {
+  const message = slackGuestFailureWords(act, error)
+  if (error.kind === 'forbidden' || error.kind === 'not_found'
+    || error.code === 'slack_owner_installation_changed') {
+    return { message, reload: true }
+  }
+  if (error.code !== SERVER_BOOTING_CODE && error.code !== PATCHES_REFUSED_CODE
+    && (error.kind === 'network' || error.kind === 'timeout' || error.kind === 'decode' || error.kind === 'server')) {
+    switch (act) {
+      case 'code':
+        return { reload: true, message: '코드 발급 결과를 확인하지 못했습니다. 새 코드를 만들기 전에 미사용 초대 목록을 확인하세요. 발급된 코드 원문은 다시 볼 수 없습니다.' }
+      case 'withdraw':
+        return { reload: true, message: '코드 폐기 결과를 확인하지 못했습니다. 미사용 초대와 등록된 손님 목록을 확인하세요.' }
+      case 'revoke':
+        return { reload: true, message: '허락 취소 결과를 확인하지 못했습니다. 손님 목록에서 취소 보류 여부를 확인하세요.' }
+      case 'register':
+        break
+    }
+  }
+  return { message, reload: false }
+}
 
 /** One sentence for a failed request of the card, by what the server answered. */
 export function slackGuestFailureWords(act: SlackGuestAct, error: ApiError): string {

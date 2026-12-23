@@ -542,10 +542,9 @@ val project_source :
 val carried_start_front_to_string : carried_start_front -> string
 
 (** What a lane reports for the range it sends: the front, the range's bytes,
-    and where the request starts in the history
-    ({!Runtime_model_input_tail_window.sends_from}). *)
+    and where in the history the request starts. *)
 type carried_front_observer =
-  carried_start_front -> transmitted_bytes:int -> sends_from:int -> unit
+  carried_start_front -> transmitted_bytes:int -> place:Keeper_request_start.place -> unit
 
 val warn_if_sent_on_unknown_start : keeper_name:string -> carried_start_front -> unit
 (** {!Keeper_carried_front.warn_range_opens_on_newest_atom} when the range a
@@ -708,8 +707,7 @@ val start_range_projection :
     zero-history floor stays empty and its front is {!Lane_cut}; otherwise
     the latest of the capacity, seed, Librarian, and turn-start fronts is
     composed. [on_carried_front] gets the front once, with the range's bytes
-    and where the request starts in the history
-    ({!Runtime_model_input_tail_window.sends_from}).
+    and where in the history the request starts.
     Without [librarian_front] the turn has no read end.
 
     [first_message] is the message number of the list's first unpinned

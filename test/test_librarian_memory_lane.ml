@@ -15,32 +15,35 @@ let fast = "openrouter.z-ai-glm-5.3-flash"
 let wide = "openrouter.deepseek-deepseek-v4-flash"
 let cli = "claude_code.claude-sonnet-5"
 
-let default_lane =
-  "[runtime.exact_output_lanes.librarian_memory]\n\
-   slots = [\"openrouter.z-ai-glm-5.3-flash\", \"openrouter.deepseek-deepseek-v4-flash\"]\n\
-   max_output_tokens = 8192\n"
+let fast_step = {|{ service = "openrouter", model = "z-ai/glm-5.3-flash" }|}
+let wide_step = {|{ service = "openrouter", model = "deepseek/deepseek-v4-flash" }|}
+let cli_step = {|{ service = "claude-code", model = "claude-sonnet-5" }|}
 
-(* HITL and board attention are declared because bootstrap refuses a
-   runtime.toml without both mandatory lanes. The official client never runs:
-   the walk uses an injected runner. [cli_order] is the only order that calls
-   the official client, so a test can leave that runtime out. *)
+(* The Librarian's Memory lane. One that names no step follows the default
+   order. *)
+let memory_lane ?steps () =
+  Printf.sprintf
+    "[runtime.exact_output_lanes.librarian_memory]\n%smax_output_tokens = 8192\n"
+    (Option.fold
+       ~none:""
+       ~some:(fun steps -> Printf.sprintf "steps = [%s]\n" (String.concat ", " steps))
+       steps)
+
+let default_lane = memory_lane ~steps:[ fast_step; wide_step ] ()
+
+(* The official client never runs: the walk uses an injected runner. Only a
+   lane that names it makes its runtime. *)
 let runtime_toml
       ?(lane = default_lane)
       ?(wide_context = 400000)
       ?(command = "/usr/bin/true")
       ?(display = "A")
-      ?(cli_order =
-        "[runtime.orders.cli]\nsteps = [{ service = \"claude-code\", model = \"claude-sonnet-5\" }]")
-      ?(short_order = "")
+      ?(order_window = "")
       ()
   =
   Printf.sprintf {|[runtime]
 default = "main"
-%s[runtime.exact_output_lanes.board_attention_exact]
-slots = ["openrouter.z-ai-glm-5.3-flash"]
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["openrouter.z-ai-glm-5.3-flash"]
-[providers.openrouter]
+%s[providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "https://openrouter.ai/api/v1"
 connect-timeout-s = 180.0
@@ -54,12 +57,8 @@ command = "%s"
 display-name = "%s"
 max-concurrent = 1
 [runtime.orders.main]
-steps = [
-  { service = "openrouter", model = "z-ai/glm-5.3-flash" },
-  { service = "openrouter", model = "deepseek/deepseek-v4-flash" },
-]
 %s
-%s
+steps = [%s, %s]
 [runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 max-context = 128000
@@ -68,7 +67,7 @@ tools-support = true
 max-context = %d
 [runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 200000
-|} lane command display cli_order short_order wide_context
+|} lane command display order_window fast_step wide_step wide_context
 
 let init_runtime path =
   match Runtime.init_default ~config_path:path with
@@ -103,10 +102,7 @@ let resolve registry =
 ;;
 let value text = with_registry text (fun ~root:_ registry -> resolve registry)
 
-let mixed_lane =
-  "[runtime.exact_output_lanes.librarian_memory]\n\
-   slots = [\"openrouter.z-ai-glm-5.3-flash\", \"claude_code.claude-sonnet-5\"]\n\
-   max_output_tokens = 8192\n"
+let mixed_lane = memory_lane ~steps:[ fast_step; cli_step ] ()
 
 let replace_cli ?display root command =
   let path = Filename.concat root "replacement.toml" in
@@ -220,19 +216,19 @@ let test_a_changed_window_gives_another_value () =
 (* The window an order states for itself comes before the model's, and only for
    what that order calls. *)
 let test_the_window_of_an_order_comes_first () =
-  let short = fast ^ "-max-context-64000" in
-  let lane =
-    Printf.sprintf
-      "[runtime.exact_output_lanes.librarian_memory]\nslots = [%S, %S]\nmax_output_tokens = 8192\n"
-      short wide
+  let windows_of lane =
+    let resolved =
+      value (runtime_toml ~lane ~order_window:"max-context = 64000" ()) |> require_ok "resolved"
+    in
+    windows resolved.slots
   in
-  let short_order =
-    "[runtime.orders.short]\nmax-context = 64000\n\
-     steps = [{ service = \"openrouter\", model = \"z-ai/glm-5.3-flash\" }]"
-  in
-  let resolved = value (runtime_toml ~lane ~short_order ()) |> require_ok "resolved" in
-  check (list (pair string int)) "the order's window" [ short, 64000; wide, 400000 ]
-    (windows resolved.slots)
+  let capped id = id ^ "-max-context-64000" in
+  check (list (pair string int)) "a lane that follows the order has the order's window"
+    [ capped fast, 64000; capped wide, 64000 ]
+    (windows_of (memory_lane ()));
+  check (list (pair string int)) "one with steps of its own has the models'"
+    [ fast, 128000; wide, 400000 ]
+    (windows_of default_lane)
 
 (* A later runtime table does not move an HTTP slot's window: the target and
    its window were frozen together when the registry was published. *)
@@ -272,14 +268,9 @@ let test_the_first_slot_without_a_window_names_the_lane_unknown () =
 
 (* A CLI slot reads the active table, as its call does. *)
 let test_a_cli_slot_without_a_runtime_leaves_no_value () =
-  let lane =
-    "[runtime.exact_output_lanes.librarian_memory]\n\
-     slots = [\"openrouter.z-ai-glm-5.3-flash\", \"claude_code.claude-sonnet-5\"]\n\
-     max_output_tokens = 8192\n"
-  in
-  with_registry (runtime_toml ~lane ()) (fun ~root registry ->
+  with_registry (runtime_toml ~lane:mixed_lane ()) (fun ~root registry ->
     let path = Filename.concat root "runtime-without-cli.toml" in
-    Fs_compat.save_file path (runtime_toml ~cli_order:"" ());
+    Fs_compat.save_file path (runtime_toml ());
     init_runtime path;
     check result "the CLI slot has no window" (Error (Lane.Window_unknown { slot = cli }))
       (resolve registry))
@@ -295,12 +286,7 @@ let test_a_table_without_a_reserve () =
       (resolve (republish registry (lane_decl ~max_output_tokens:None [ fast ]))))
 
 let test_the_question_side_comes_from_the_declaration () =
-  let lane =
-    "[runtime.exact_output_lanes.librarian_memory]\n\
-     slots = [\"openrouter.z-ai-glm-5.3-flash\", \"claude_code.claude-sonnet-5\"]\n\
-     max_output_tokens = 8192\n"
-  in
-  let resolved = value (runtime_toml ~lane ()) |> require_ok "resolved" in
+  let resolved = value (runtime_toml ~lane:mixed_lane ()) |> require_ok "resolved" in
   check int "reserve" 8192 resolved.question.max_output_tokens;
   check (list int) "an HTTP target carries the reserve" [ 8192 ]
     (List.filter_map
@@ -328,7 +314,9 @@ let test_the_question_side_comes_from_the_declaration () =
 let test_unconfigured_and_off_lanes () =
   check result "no table" (Error Lane.Lane_unconfigured) (value (runtime_toml ~lane:"" ()));
   let off =
-    "[runtime.exact_output_lanes.librarian_memory]\nenabled = false\nslots = [\"openrouter.z-ai-glm-5.3-flash\"]\n"
+    Printf.sprintf
+      "[runtime.exact_output_lanes.librarian_memory]\nenabled = false\nsteps = [%s]\n"
+      fast_step
   in
   check result "enabled = false" (Error Lane.Lane_off) (value (runtime_toml ~lane:off ()))
 

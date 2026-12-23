@@ -12,7 +12,7 @@ As an admin, open **Lanes → Add-ons**, choose the installation, then find
 Select **TOML 열기** to review or edit the `[[webhooks]]` entries.
 If the file has no bindings yet, use **선언 파일 → 열기** to add the first one.
 
-From **커넥터 타임라인**, choose **Webhook 설정** on a receipt to go directly
+From **커넥터 타임라인 → 기록**, choose **Webhook 설정** on a receipt to go directly
 to that installation's settings. For example, `#/lanes/addons/webhook?view=settings`
 opens the current declaration for the installation named `webhook`, even when
 its last worker is in history. Check the applied revision in Add-ons before
@@ -393,7 +393,7 @@ The **수신 이력** section under **내용 보기** shows the latest 100 accep
 deliveries for that event, newest attempt first. Earlier requests already
 deduplicated before history recording began cannot be reconstructed.
 
-**커넥터 타임라인** initially groups records by first receipt. Choose
+**커넥터 타임라인 → 기록** initially groups records by first receipt. Choose
 **발생 시각** to sort and filter the loaded events by their reported time,
 falling back to first receipt where needed. Older pages still load by first
 receipt. Choose a source chip to isolate one installation and binding.

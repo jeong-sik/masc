@@ -75,7 +75,7 @@ implementation_prs: []
 ### 2.5 턴이 끝나는 길과 이어받는 길
 
 - **[사실]** `keeper_turn.ml:1057-1081` 은 두 갈래예요. `InputRequired` 는 `defer_direct_input_wait` 로 가요. `Yielded_to_durable_stimulus` 이고 결과가 `Continuation_checkpoint` 이면 `Keeper_direct_checkpoint_continuation.defer` 나 `defer_official` 로 가요(`keeper_direct_checkpoint_continuation.ml:85-104`).
-- **[사실]** `Generic_deferred` 도구 결과는 턴을 이 체크포인트 길로 끝내요(`keeper_tools_agent_core_bundle.ml:248-257` 주석, `keeper_tool_terminal_boundary.ml:1-5`). `Owned_job_result_wait` 와 `Composition_result_wait` 는 콜백을 부르지 않아요(`keeper_tools_agent_core_handler.ml:124-136`).
+- **[사실]** `Generic_deferred` 도구 결과는 턴을 이 체크포인트 길로 끝내요(`keeper_tools_agent_core_bundle.ml:248-257` 주석, `keeper_tool_terminal_boundary.ml:1-5`). `Composition_result_wait` 는 콜백을 부르지 않아요(`keeper_tools_agent_core_handler.ml:124-136`).
 - **[사실]** `defer_direct_checkpoint` 는 한 transaction 에서 세 가지를 해요. 실행 기록을 `Suspend` 하고, 작업을 큐로 되돌리고(`requeue_continuation_with_db`), 순서를 새 입력 뒤로 옮겨요(`keeper_chat_operation_store.ml:2616-2670`).
 - **[사실]** `defer_direct_input_wait` 도 같은 모양이에요. 한 transaction 에서 `Suspend_input` 하고 큐로 되돌려요(`:2404-2444`).
 - **[사실]** 다시 시작할 때 연속 기록을 gate, checkpoint, runtime 순으로 찾아요(`keeper_turn.ml:481-493`). checkpoint 의 load 와 consume 은 `keeper_direct_checkpoint_continuation.ml:43-83` 이고, 저장소 쪽은 `resume_direct_checkpoint` 예요(`keeper_chat_operation_store.ml:2672-2704`).

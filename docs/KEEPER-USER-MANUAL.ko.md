@@ -679,7 +679,7 @@ task 제출에서 `artifact:evidence/operator/screen-1.png` 로 인용하면 검
 | 필요한 것 | 프로필 | 도구가 실행되는 곳 |
 |---|---|---|
 | 이미 운영 중인 신뢰할 수 있는 Linux 환경에서 대화·조사·가벼운 리뷰 | `remote_ssh` | 운영자가 관리하는 Linux 서버, VM 또는 컨테이너입니다. 엔드포인트 하나에 Unix 계정 하나를 씁니다. Keeper별로 계정 접근을 분리하려면 계정과 엔드포인트를 각각 만드세요. |
-| 같은 도구 버전으로 빌드·테스트를 반복하거나 `keeper_job_start`로 작업 실행 | `docker` | Keeper마다 컨테이너가 하나 생깁니다. Linux Docker Engine에서는 호스트 커널을, macOS Docker Desktop에서는 Linux VM의 커널과 자원을 함께 씁니다. |
+| 같은 도구 버전으로 빌드·테스트를 반복 | `docker` | Keeper마다 컨테이너가 하나 생깁니다. Linux Docker Engine에서는 호스트 커널을, macOS Docker Desktop에서는 Linux VM의 커널과 자원을 함께 씁니다. |
 | 호스트가 신뢰하지 않는 코드 실행 등 Keeper마다 별도 커널이 필요한 작업 | `microvm` | MASC가 Keeper마다 게스트를 띄웁니다. Linux에서는 `nerdctl_kata`, 지원되는 Mac에서는 `apple_container`를 씁니다. 물리 호스트의 CPU·메모리·디스크는 함께 씁니다. |
 
 MASC 서버가 있는 머신의 빌드 부하를 줄이려면 `remote_ssh`를 별도 빌드 서버에
@@ -689,9 +689,8 @@ MASC 서버가 있는 머신의 빌드 부하를 줄이려면 `remote_ssh`를 �
 공유해도 되는 작업에는 Docker를 쓰고, 별도 커널이 필요하면 운영자가 준비한
 별도 Linux VM에 SSH로 연결하세요.
 
-설정 방법은 [설치 가이드](INSTALL.ko.md#이미지와-linuxmicrovm의-경계),
-[SSH 엔드포인트 런북](operations/ssh-endpoints-runbook.md),
-[격리 작업 가이드](guides/keeper-owned-jobs.md)를 참고하세요.
+설정 방법은 [설치 가이드](INSTALL.ko.md#이미지와-linuxmicrovm의-경계)와
+[SSH 엔드포인트 런북](operations/ssh-endpoints-runbook.md)을 참고하세요.
 커널과 자원 공유 방식은 [Docker의 컨테이너·VM 비교](https://docs.docker.com/learn/content/what-is-a-container/#containers-versus-virtual-machines)와
 [Docker Desktop VM 자원 설정](https://docs.docker.com/desktop/settings-and-maintenance/settings/#vm-resources)에 나와 있습니다.
 

@@ -3441,13 +3441,12 @@ let bounded_model_input_projection
        state.request_start :=
          Option.map
            (fun trace_id ->
-              let sends_from =
-                Runtime_model_input_tail_window.sends_from history_openings ~first_atom
-              in
+              let place = Keeper_request_start.place history_openings ~first_atom in
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                 Keeper_request_start.of_request
                   ~config:(Workspace.default_config ctx.base_path)
-                  ~keeper_name:ctx.keeper_name ~trace_id ~sends_from))
+                  ~keeper_name:ctx.keeper_name ~trace_id
+                  ~sends_from:(Keeper_request_start.From_message place)))
            (input_trace_id ctx.request_input)
      | Error _, (Ok _ | Error _) | Ok _, Error _ -> ());
     let* projected = result in
@@ -5147,7 +5146,6 @@ let max_tokens_truncation_error error =
       | Keeper_internal_error.Internal_contract_rejected _
       | Keeper_internal_error.Incomplete_tool_transcript _
       | Keeper_internal_error.Terminal_effect_failed _
-      | Keeper_internal_error.Official_client_recovery_required _
       | Keeper_internal_error.Provider_attempt_effect_fenced _
       | Keeper_internal_error.Tool_correction_lost _
       | Keeper_internal_error.Host_stopped_turn _

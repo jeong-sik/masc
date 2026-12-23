@@ -2,13 +2,13 @@
 
     Pins the board-side half of the turn-identity contract:
     - {!Board_core_json.post_to_yojson} / {!Board_votes_json.post_of_yojson}
-      round-trip the typed [origin] (turn_ref / source / fusion_run_id).
+      round-trip the typed [origin] (turn_ref / source).
     - decoding accepts only the exact current writer shape; malformed origins,
       missing current fields, legacy keys, coercions, duplicates, and unknown
       fields reject the row.
-    - {!Masc_board_handlers.Board_core.find_post_by_turn_ref} / {!find_post_by_run_id} are exact
-      O(1) index lookups (RFC §7.6 guard #2/#3, no meta_json scan, no window),
-      and the indexes are rebuilt on load.
+    - {!Masc_board_handlers.Board_core.find_post_by_turn_ref} is an exact
+      O(1) index lookup (RFC §7.6 guard #2/#3, no meta_json scan, no window),
+      and the index is rebuilt on load.
     - reactions and sub-boards accept only their current writer shapes. *)
 
 open Masc
@@ -40,16 +40,7 @@ let with_eio f () =
   f ()
 ;;
 
-let make_origin ?turn_ref ?source ?fusion_run_id ?fusion_producer () : Board.post_origin =
-  { turn_ref
-  ; source
-  ; fusion_run_id
-  ; fusion_producer =
-      Option.map
-        (fun producer -> Result.get_ok (Board.Agent_id.of_string producer))
-        fusion_producer
-  }
-;;
+let make_origin ?turn_ref ?source () : Board.post_origin = { turn_ref; source }
 
 let create store ~origin ~content =
   match
@@ -230,10 +221,6 @@ let test_single_pass_duplicate_and_attachment_guards () =
     |> fun row ->
     prepend_field row ("closed",
       `Assoc ["closed_by", `String "bad/closer"; "closed_at", `Float 1.])
-    |> fun row ->
-    prepend_field row ("origin",
-      `Assoc ["source", `String "fusion"; "fusion_run_id", `String "r1";
-              "fusion_producer", `String "bad/producer"])
   in
   let decoded = check_rejection_count
       "duplicate post key short-circuits before nested decoders" 0
@@ -247,15 +234,11 @@ let test_single_pass_duplicate_and_attachment_guards () =
               (prepend_field bad_nested_post ("hearth", `String "a"))
               ("hearth", `String "b"))) in
   Alcotest.(check bool) "duplicate optional post key refuses row" true (Option.is_none decoded);
-  let decoded = check_rejection_count
-      "duplicate key inside origin short-circuits before producer validation" 0
-      (fun () ->
-         decode
-           (prepend_field canonical_post ("origin",
-              `Assoc ["source", `String "fusion"; "source", `String "fusion";
-                      "fusion_run_id", `String "r1";
-                      "fusion_producer", `String "bad/producer"]))) in
-  Alcotest.(check bool) "duplicate origin key refuses row" true (Option.is_none decoded);
+  Alcotest.(check bool) "duplicate origin key refuses row" true
+    (Option.is_none
+       (decode
+          (prepend_field canonical_post ("origin",
+             `Assoc ["source", `String "keeper_speech"; "source", `String "keeper_speech"]))));
   let decoded = check_rejection_count
       "duplicate key inside close state short-circuits before closer validation" 0
       (fun () ->
@@ -298,48 +281,15 @@ let test_single_pass_duplicate_and_attachment_guards () =
        (decode_comment (prepend_field canonical_comment ("attachment_ids", `String "c-att"))))
 ;;
 
-let check_origin_producer_codec canonical =
-  let origin producer = `Assoc
-      [ "source", `String "fusion"; "fusion_run_id", `String "fus-7"
-      ; "fusion_producer", producer ] in
-  let accepted = canonical
-      |> fun row -> replace_key row "author" (`String "transferred-owner")
-      |> fun row -> replace_key row "origin" (origin (`String "  origin-test  ")) in
-  let decoded = check_rejection_count "valid producer emits no rejection" 0
-      (fun () -> decode accepted) in
-  (match decoded with
-   | Some post ->
-     Alcotest.(check string) "transferred author remains independent of origin"
-       "transferred-owner" (Board.Agent_id.to_string post.author);
-     Alcotest.(check (option string)) "producer is canonicalized on decode"
-       (Some "origin-test")
-         (Option.bind post.origin (fun o ->
-              Option.map Board.Agent_id.to_string o.Board.fusion_producer))
-   | None -> Alcotest.fail "valid canonical producer with transferred author was rejected");
-  let rejected = replace_key canonical "origin" (origin (`String "bad/producer")) in
-  List.iter (fun row ->
-    let decoded = check_rejection_count
-        "invalid nested producer is diagnosed once despite an incomplete outer row" 1
-        (fun () -> decode row) in
-    Alcotest.(check bool) "invalid producer rejects the row" true (Option.is_none decoded))
-    [rejected; remove_key rejected "body"];
-  let malformed = replace_key canonical "origin" (origin (`Int 7)) in
-  let decoded = check_rejection_count "malformed producer shape avoids agent validation" 0
-      (fun () -> decode malformed) in
-  Alcotest.(check bool) "malformed producer rejects the row" true (Option.is_none decoded)
-;;
-
 let test_codec_round_trip () =
   let store = Masc_board_handlers.Board_core.create_store
       ~base_path:(Env_config_core.base_path ()) () in
   load_sources store;
   let tr = Ids.Turn_ref.make ~trace_id:"trace-abc" ~absolute_turn:42 in
-  let origin = make_origin ~fusion_producer:"origin-test" ~turn_ref:tr ~source:"fusion" ~fusion_run_id:"fus-7" () in
+  let origin = make_origin ~turn_ref:tr ~source:"keeper_speech" () in
   let post = create store ~origin ~content:"round trip" in
-  let canonical = Masc_board_handlers.Board_core.post_to_yojson post in
-  check_origin_producer_codec canonical;
   let decoded =
-    match decode canonical with
+    match decode (Masc_board_handlers.Board_core.post_to_yojson post) with
     | Some p -> p
     | None -> Alcotest.fail "encode/decode dropped the post"
   in
@@ -348,9 +298,7 @@ let test_codec_round_trip () =
     Alcotest.(check (option string))
       "turn_ref preserved" (Some "trace-abc#42")
       (Option.map Ids.Turn_ref.to_string o.turn_ref);
-    Alcotest.(check (option string)) "source preserved" (Some "fusion") o.source;
-    Alcotest.(check (option string))
-      "fusion_run_id preserved" (Some "fus-7") o.fusion_run_id
+    Alcotest.(check (option string)) "source preserved" (Some "keeper_speech") o.source
   | None -> Alcotest.fail "origin lost in round trip"
 ;;
 
@@ -380,7 +328,7 @@ let test_malformed_origin_rejected () =
     true
     (Option.is_none (decode (replace_key json "origin" (`Int 5))));
   let bad_origin =
-    `Assoc [ "turn_ref", `String "no-separator"; "source", `String "fusion" ]
+    `Assoc [ "turn_ref", `String "no-separator"; "source", `String "keeper_speech" ]
   in
   Alcotest.(check bool)
     "malformed turn_ref rejected"
@@ -671,8 +619,7 @@ let test_sub_board_update_rejects_invalid_members () =
 
 (* Producer side: the keeper-authored origin constructor used by
    keeper_speech (request-help posts) and keeper_alert. Pins that a keeper post
-   carries [origin.turn_ref = Some _] and a typed [source], with
-   [fusion_run_id = None] (fusion has its own constructor at the sink). *)
+   carries [origin.turn_ref = Some _] and a typed [source]. *)
 let test_keeper_authored_origin_with_turn_ref () =
   let tr = Ids.Turn_ref.make ~trace_id:"keeper-trace" ~absolute_turn:7 in
   let origin = Board.keeper_authored_origin ~source:"keeper_speech" ~turn_ref:tr () in
@@ -680,7 +627,6 @@ let test_keeper_authored_origin_with_turn_ref () =
   Alcotest.(check (option string))
     "turn_ref threaded" (Some "keeper-trace#7")
     (Option.map Ids.Turn_ref.to_string origin.turn_ref);
-  Alcotest.(check bool) "fusion_run_id None" true (Option.is_none origin.fusion_run_id);
   (* End-to-end: the post created with this origin carries turn_ref through the
      board codec (create -> encode -> decode). *)
   let store = Masc_board_handlers.Board_core.create_store
@@ -706,8 +652,7 @@ let test_keeper_authored_origin_without_turn_ref () =
      but no fabricated turn_ref. *)
   let origin = Board.keeper_authored_origin ~source:"keeper_alert" () in
   Alcotest.(check (option string)) "source set" (Some "keeper_alert") origin.source;
-  Alcotest.(check bool) "turn_ref None (not fabricated)" true (Option.is_none origin.turn_ref);
-  Alcotest.(check bool) "fusion_run_id None" true (Option.is_none origin.fusion_run_id)
+  Alcotest.(check bool) "turn_ref None (not fabricated)" true (Option.is_none origin.turn_ref)
 ;;
 
 let test_index_lookup_hit_and_miss () =
@@ -715,19 +660,14 @@ let test_index_lookup_hit_and_miss () =
       ~base_path:(Env_config_core.base_path ()) () in
   load_sources store;
   let tr = Ids.Turn_ref.make ~trace_id:"idx-trace" ~absolute_turn:9 in
-  let origin = make_origin ~fusion_producer:"origin-test" ~turn_ref:tr ~fusion_run_id:"run-xyz" () in
+  let origin = make_origin ~turn_ref:tr () in
   let post = create store ~origin ~content:"indexed" in
   let pid = Board.Post_id.to_string post.id in
   (match Masc_board_handlers.Board_core.find_post_by_turn_ref store ~turn_ref:(Ids.Turn_ref.to_string tr) with
    | Some p -> Alcotest.(check string) "turn_ref index hit" pid (Board.Post_id.to_string p.id)
    | None -> Alcotest.fail "turn_ref index miss");
-  (match Masc_board_handlers.Board_core.find_post_by_run_id store ~run_id:"run-xyz" with
-   | Some p -> Alcotest.(check string) "run_id index hit" pid (Board.Post_id.to_string p.id)
-   | None -> Alcotest.fail "run_id index miss");
   Alcotest.(check bool) "absent turn_ref -> None (no scan)" true
-    (Option.is_none (Masc_board_handlers.Board_core.find_post_by_turn_ref store ~turn_ref:"absent#0"));
-  Alcotest.(check bool) "absent run_id -> None (no scan)" true
-    (Option.is_none (Masc_board_handlers.Board_core.find_post_by_run_id store ~run_id:"nope"))
+    (Option.is_none (Masc_board_handlers.Board_core.find_post_by_turn_ref store ~turn_ref:"absent#0"))
 ;;
 
 let test_index_rebuilt_on_load () =
@@ -735,7 +675,7 @@ let test_index_rebuilt_on_load () =
       ~base_path:(Env_config_core.base_path ()) () in
   load_sources store1;
   let tr = Ids.Turn_ref.make ~trace_id:"load-trace" ~absolute_turn:3 in
-  let origin = make_origin ~fusion_producer:"origin-test" ~turn_ref:tr ~fusion_run_id:"load-run" () in
+  let origin = make_origin ~turn_ref:tr () in
   let _ = create store1 ~origin ~content:"persisted with origin" in
   (* Fresh store loads from the same workspace's persist file. *)
   let store2 = Masc_board_handlers.Board_core.create_store
@@ -746,9 +686,7 @@ let test_index_rebuilt_on_load () =
    | Error (p, e) -> Alcotest.failf "load failed: %s (%s)" p (Printexc.to_string e));
   Alcotest.(check bool) "turn_ref index rebuilt on load" true
     (Option.is_some
-       (Masc_board_handlers.Board_core.find_post_by_turn_ref store2 ~turn_ref:(Ids.Turn_ref.to_string tr)));
-  Alcotest.(check bool) "run_id index rebuilt on load" true
-    (Option.is_some (Masc_board_handlers.Board_core.find_post_by_run_id store2 ~run_id:"load-run"))
+       (Masc_board_handlers.Board_core.find_post_by_turn_ref store2 ~turn_ref:(Ids.Turn_ref.to_string tr)))
 ;;
 
 let test_index_pruned_on_sweep () =
@@ -758,7 +696,7 @@ let test_index_pruned_on_sweep () =
   ignore (Result.get_ok (Board.reload_votes store));
   ignore (Result.get_ok (Board.reload_reactions store));
   let tr = Ids.Turn_ref.make ~trace_id:"sweep-trace" ~absolute_turn:5 in
-  let origin = make_origin ~fusion_producer:"origin-test" ~turn_ref:tr ~fusion_run_id:"sweep-run" () in
+  let origin = make_origin ~turn_ref:tr () in
   let post = create store ~origin ~content:"to be swept" in
   let key = Ids.Turn_ref.to_string tr in
   Alcotest.(check bool) "indexed before sweep" true
@@ -769,12 +707,11 @@ let test_index_pruned_on_sweep () =
   let _ : int * int = Masc_board_handlers.Board_core.sweep store in
   Alcotest.(check bool) "post removed by sweep" true
     (Option.is_none (Masc_board_handlers.Board_core.find_post_by_turn_ref store ~turn_ref:key));
-  (* Direct index check: [find_post_by_*] would return None even with a stale
-     key (double-lookup), so prove the prune against the index table itself. *)
+  (* Direct index check: [find_post_by_turn_ref] would return None even with a
+     stale key (double-lookup), so prove the prune against the index table
+     itself. *)
   Alcotest.(check bool) "turn_ref index pruned" false
-    (Stdlib.Hashtbl.mem store.posts_by_turn_ref key);
-  Alcotest.(check bool) "run_id index pruned" false
-    (Stdlib.Hashtbl.mem store.posts_by_run_id "sweep-run")
+    (Stdlib.Hashtbl.mem store.posts_by_turn_ref key)
 ;;
 
 let () =
@@ -828,15 +765,15 @@ let () =
         ] )
     ; ( "index"
       , [ Alcotest.test_case
-            "find_post_by_turn_ref / run_id hit + miss"
+            "find_post_by_turn_ref hit + miss"
             `Quick
             (with_eio test_index_lookup_hit_and_miss)
         ; Alcotest.test_case
-            "indexes rebuilt on load"
+            "index rebuilt on load"
             `Quick
             (with_eio test_index_rebuilt_on_load)
         ; Alcotest.test_case
-            "indexes pruned on sweep"
+            "index pruned on sweep"
             `Quick
             (with_eio test_index_pruned_on_sweep)
         ] )

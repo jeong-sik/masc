@@ -792,7 +792,7 @@ the model runtime separately in `[runtime.assignments]`.
 | Need | Profile | What runs the tools |
 |---|---|---|
 | Conversation, research, or light review with a trusted Linux environment already available | `remote_ssh` | An operator-managed Linux machine, VM, or container. One endpoint has one Unix account. Use separate accounts and endpoints when Keepers need separate account access. |
-| Repeatable builds and tests with a pinned toolchain, or work queued through `keeper_job_start` | `docker` | A container per Keeper. With Docker Engine on Linux, containers share the host kernel. On macOS, Docker Desktop's Linux containers share its VM's kernel and resource budget. |
+| Repeatable builds and tests with a pinned toolchain | `docker` | A container per Keeper. With Docker Engine on Linux, containers share the host kernel. On macOS, Docker Desktop's Linux containers share its VM's kernel and resource budget. |
 | One guest kernel per Keeper, for example when executing code the host does not trust | `microvm` | MASC starts a guest per Keeper through `nerdctl_kata` on Linux or `apple_container` on compatible Macs. The guests still use the same physical host's CPU, memory, and storage. |
 
 To move build load off the MASC machine, point `remote_ssh` at a separate
@@ -802,9 +802,8 @@ command opens a fresh connection. If a Linux cloud instance lacks the
 virtualization support Kata needs, use Docker when a shared kernel is
 acceptable or connect by SSH to a separately provisioned Linux VM.
 
-For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary),
-[SSH endpoint runbook](operations/ssh-endpoints-runbook.md), and
-[isolated jobs guide](guides/keeper-owned-jobs.md).
+For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary) and
+[SSH endpoint runbook](operations/ssh-endpoints-runbook.md).
 For the underlying runtime boundaries, see [Docker's container and VM comparison](https://docs.docker.com/learn/content/what-is-a-container/#containers-versus-virtual-machines)
 and [Docker Desktop's VM resources](https://docs.docker.com/desktop/settings-and-maintenance/settings/#vm-resources).
 
@@ -1135,7 +1134,7 @@ verification sends it back to `in_progress`.
 1. Someone creates a task — an MCP client or Keeper through `masc_add_task`,
    or you by asking a Keeper in TUI chat.
 2. A Keeper claims it and starts taking turns.
-3. Work lands as file edits, commands, and board posts (plus optional isolated Docker background jobs via `keeper_job_*`).
+3. Work lands as file edits, commands, and board posts.
 4. Verification decides whether it is finished. On the runtime measured here
    that was a separate actor, not the Keeper that did the work: the two most
    frequent board authors were `system` and `verifier_exact`.
@@ -1149,7 +1148,7 @@ it is why the board has sub-boards and search rather than one feed.
 Use `keeper_task_release` with the Task ID, a summary of completed and remaining
 work, and the next step. Optional `evidence_refs` retains the sources with that
 handoff: `artifact:<producer-root-relative-path>`, `note:<text>`,
-`board:<post-id>`, `fusion:<run-id>`, `task:<task-id>`, or `check:<run-id>`. The
+`board:<post-id>`, `task:<task-id>`, or `check:<run-id>`. The
 next owner's claim and auto-start
 preserve the outgoing author's handoff and attribution. The recipient can read
 it through `keeper_tasks_list` with `task_ids` and `projection="full"`.
@@ -1243,7 +1242,7 @@ absolute turn together — rather than joining nearby timestamps.
   snapshot references, admission revisions and first-admission clocks. This
   records intake. Queue outcomes are joined from the reaction ledger by the
   exact stimulus ID, snapshot reference and admission revision. The view keeps
-  completed-turn ACK, Fusion/HITL terminal ACK, cancellation and transfer distinct.
+  completed-turn ACK, HITL terminal ACK, cancellation and transfer distinct.
   It shows when the ledger was read and any damaged rows or storage failures.
   No matching receipt means only that none was observed in that read; it does
   not establish current queue status. An ACK is not proof of PR approval or
@@ -1307,7 +1306,7 @@ before redemption or revoke the grant afterward. On Discord, check the
 | Answer one supported question from an operator Keeper | The registered owner uses a button or dropdown. Confirm multiple choices with **답 보내기**. | The person who made the request uses buttons, an overflow menu, a select or a text modal. |
 | Approve an operation | Only an operator Keeper can ask in its registered owner's DM. The Dashboard and TUI also handle approval. | Review on the Dashboard or TUI. |
 | Compare values | Ask for a table and chart. Slack can display native tables and plots. | The reply can contain aligned rows, a chart image with text values, or a text file for large tables. |
-| Inspect a long thread | Open the connector timeline and select **원문 전체 보기** on a message. | Use the same control. A missing record is left unavailable. |
+| Inspect a long thread | Open **기록** in the connector timeline and select **원문 전체 보기** on a message. | Use the same control. A missing record is left unavailable. |
 
 Ordinary channel members may see questions, choices and answers. Keep
 private decisions in a private conversation. Check the original message

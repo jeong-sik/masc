@@ -34,19 +34,17 @@ let unavailable_reason () =
 ;;
 
 (* Registered as Toml_only: the store name is only the boot store's slot for
-   [slack_socket.ping_interval_sec]. The runtime.toml loader refuses a value
-   that is not more than zero. It sits in its own table, not [slack]: a
-   registered key makes the loader own its whole table, and [slack] already
-   holds keys the connector reads ([enabled], [trigger_policy]). *)
+   [slack.ping_interval_sec]. The runtime.toml loader refuses a value
+   that is not more than zero. *)
 let ping_interval_store_name = "MASC_SLACK_PING_INTERVAL_SEC"
-let ping_interval_toml_key = Runtime_toml_namespace.path Slack_socket "ping_interval_sec"
+let ping_interval_toml_key = Runtime_toml_namespace.path Slack "ping_interval_sec"
 
 let ping_interval_sec () =
   get_float ~default:(Shipped_runtime_toml.float ping_interval_toml_key) ping_interval_store_name
 ;;
 
-(* Toml_only, in [slack_socket] with the ping interval. The reconnect waits
-   double from the first up to the longest. *)
+(* Toml_only, in [slack_socket]. The reconnect waits double from the first
+   up to the longest. *)
 let reconnect_first_wait_store_name = "MASC_SLACK_RECONNECT_FIRST_WAIT_SEC"
 let reconnect_first_wait_toml_key = Runtime_toml_namespace.path Slack_socket "reconnect_first_wait_sec"
 

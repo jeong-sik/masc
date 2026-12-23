@@ -23,7 +23,6 @@ type accepted_transfer = Keeper_event_queue_persistence.accepted_transfer =
   }
 
 type source_terminal_receipt = Keeper_event_queue_persistence.source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
 

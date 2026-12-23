@@ -80,8 +80,8 @@ let restore_slack_source config ~keeper_name ~operator_operation_id ~source_inca
     match Queue_state.prior_disposition_by_operation_id operator_operation_id state with
     | Some (Queue_state.Current_receipt receipt) -> transition receipt
     | Some (Queue_state.Projected_witness
-              { kind = (Projected_transfer _ | Projected_fusion_terminal
-                       | Projected_hitl_terminal | Projected_turn_completed); _ }) ->
+              { kind = (Projected_transfer _ | Projected_hitl_terminal
+                       | Projected_turn_completed); _ }) ->
       Error Source_conflict
     | Some (Queue_state.Projected_witness ({ kind = Projected_cancel _; _ } as witness)) ->
       (* A cancellation has no separate intent. An older source without

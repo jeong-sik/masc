@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4a4189cbf12b11fb2c4334c397f6c6d5>>
+ * @generated SignedSource<<3b2e4970489d650556270c884e34589e>>
  * @relayHash 3ed0cee09a3617ecbaad63fb96262c62
  * @lightSyntaxTransform
  */
@@ -15,7 +15,7 @@ import { FragmentRefs } from "relay-runtime";
 export type PatchbayShutGuestPathReason = "NOT_VOUCHED" | "NOT_WIRED" | "TURNED_OFF" | "WRITER_FILTERED" | "%future added value";
 export type PatchbayTemplateCategory = "OPERATIONS" | "PIPELINE" | "STARTER" | "TOOLS_ADDONS" | "%future added value";
 export type PatchbayTemplateOutputBinding = "CHOSEN_INSTALLATION" | "%future added value";
-export type PatchbayToolCategory = "AGENT" | "BOARD" | "CODE" | "CONTROL" | "EXTERNAL" | "GOAL" | "INLINE" | "KEEPER" | "KEEPER_TASK" | "MCP" | "MISC" | "OPERATOR" | "PLAN" | "RUN" | "RUNTIME" | "SCHEDULE" | "STATE" | "TASK" | "TIMELINE" | "TOOL" | "WIKI" | "%future added value";
+export type PatchbayToolCategory = "AGENT" | "BOARD" | "CODE" | "CONTROL" | "EXTERNAL" | "GOAL" | "INLINE" | "KEEPER" | "KEEPER_TASK" | "MCP" | "MISC" | "OPERATOR" | "PLAN" | "RUN" | "SCHEDULE" | "STATE" | "TASK" | "TIMELINE" | "TOOL" | "WIKI" | "%future added value";
 export type PatchbayUnresolvedStatus = "INVALID_REFERENCE" | "MISSING_GROUP" | "UNREADABLE_GROUP" | "%future added value";
 export type PatchbayRelayQuery$variables = Record<PropertyKey, never>;
 export type PatchbayRelayQuery$data = {

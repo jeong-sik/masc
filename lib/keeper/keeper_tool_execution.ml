@@ -1,7 +1,6 @@
 type deferred_kind =
   | Generic_deferred
   | External_effect_deferred of { approval_id : string option }
-  | Owned_job_result_wait of Keeper_owned_job_store.Job_id.t
 
 type terminal_effect_receipt =
   | Surface_post_completed of Keeper_surface_post.post_target
@@ -113,11 +112,6 @@ let deferred_external_effect_data ?approval_id ?(effect_disposition = Tool_resul
   ; already_observed_by = None
   ; read_writers = None
   }
-;;
-
-let deferred_owned_job_result ~job_id data =
-  { (deferred_data ~effect_disposition:Tool_result.Proven_pre_effect data) with
-    deferred_kind = Some (Owned_job_result_wait job_id) }
 ;;
 
 let failure

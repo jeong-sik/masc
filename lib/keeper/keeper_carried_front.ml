@@ -77,8 +77,8 @@ let recorded_front (window : Turn_record.model_input_window) =
   match window.Turn_record.model_input_front with
   | Model_input_front.Stored.From_first_atom _ -> None
   | ( Model_input_front.Stored.At_atom _ | Model_input_front.Stored.After_history _
-    | Model_input_front.Stored.Empty_history | Model_input_front.Stored.Floor ) as front ->
-    Some front
+    | Model_input_front.Stored.Empty_history | Model_input_front.Stored.Floor
+    | Model_input_front.Stored.Handoff_list ) as front -> Some front
 ;;
 
 (* The newest response-observed front of [trace_id] among [records], with its
@@ -133,8 +133,9 @@ let seed_of_recorded ~openings ~source front =
   | Model_input_front.Stored.Empty_history ->
     Ok { first_atom = 0; front = Model_input_front.Empty_history; source }
   (* A floor (#39013) names no front: the response carried no atom of a
-     history that held some, so it drops whatever this history holds. *)
-  | Model_input_front.Stored.Floor -> Error Front_atom_missing
+     history that held some, so it drops whatever this history holds. A
+     handoff list is no history, so its front opens no atom of one. *)
+  | Model_input_front.Stored.(Floor | Handoff_list) -> Error Front_atom_missing
 ;;
 
 type unreadable_records =
@@ -227,8 +228,9 @@ let in_history ~openings ~seed ~refusal =
     | None -> None, []
     (* A floor (#39013) is an answer, not a position: the newest response
        carried none of its history, so the range starts as with no seed and
-       no position was lost to say. *)
-    | Some ((_ : int), Model_input_front.Stored.Floor) -> None, []
+       no position was lost to say. An answer to a handoff list says the same
+       of the history: the start before it was given up. *)
+    | Some ((_ : int), Model_input_front.Stored.(Floor | Handoff_list)) -> None, []
     | Some
         ( turn
         , (( Model_input_front.Stored.At_atom _ | Model_input_front.Stored.From_first_atom _
@@ -240,8 +242,13 @@ let in_history ~openings ~seed ~refusal =
   in
   let refused_start, dropped_refusal =
     match refusal with
-    | Undecided | Answered -> None, []
-    | Refused (refused : recorded_refusal) ->
+    | Undecided | Answered | Refused { front = Model_input_front.Stored.Handoff_list; _ } -> None, []
+    | Refused
+        ({ front =
+             Model_input_front.Stored.(
+               At_atom _ | From_first_atom _ | After_history _ | Empty_history | Floor)
+         ; _
+         } as refused) ->
       (match
          seed_of_recorded ~openings ~source:(Turn_record { turn = refused.turn }) refused.front
        with

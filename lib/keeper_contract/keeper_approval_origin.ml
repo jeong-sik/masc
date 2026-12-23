@@ -164,10 +164,10 @@ let from_admission admission ~turn_ref =
            let* sources = state in
            let board_post_id = match selection.source.payload with
              | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Board_attention _ -> Some selection.source.post_id
-             | Bootstrap | Fusion_completed _ | Schedule_due _ | Connector_attention _
+             | Bootstrap | Schedule_due _ | Connector_attention _
              | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
              | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-             | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _
+             | Composition_completed _ | Tool_result_ready _ | Check_run_finished _
              | Fork_completed _ | Task_outcome _
              | Patchbay_event _ -> None
            in

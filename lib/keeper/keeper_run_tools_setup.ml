@@ -367,7 +367,6 @@ let prepare_agent_setup
       ~masc_tools
       ~tool_descriptors
       ~tool_deny:profile_defaults.Keeper_types_profile.tool_deny
-      ~sandbox_profile:meta.sandbox_profile
       ~skill_names
       ~global_skill_catalog:preparation.catalog
       ~skill_inventory:preparation.inventory

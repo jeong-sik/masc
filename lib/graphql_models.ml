@@ -272,6 +272,7 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
         ; field "enabled" (req bool) (fun (account : Accounts.account) -> account.enabled)
         ; field "billing" (req billing_type) (fun (account : Accounts.account) -> account.billing)
         ; field "login" string (fun (account : Accounts.account) -> account.login)
+        ; field "loginCommand" string (fun (account : Accounts.account) -> account.login_command)
         ; field "sameLoginAs" (all string) (fun (account : Accounts.account) ->
             account.same_login_as)
         ; field "standing" standing (fun (account : Accounts.account) -> account.standing)

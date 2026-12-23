@@ -10,7 +10,7 @@ import { phraseBacking } from '../phrase-backing.mjs'
 import { newArrangement } from '../arrangement.mjs'
 import { importArrangementPractice, importPracticeMidi, saveArrangement, loadArrangement } from '../arrangement-files.mjs'
 import { arrangementEditor, arrangementCommand, arrangementImported, arrangementAction } from '../arrangement-editor.mjs'
-import { midiSourcePattern, midiSourceHarmony, exportMidiSource } from '../midi-source.mjs'
+import { midiSourcePattern, exportMidiSource } from '../midi-source.mjs'
 import { newEditor, editorCommand, editorAction } from '../sequencer-editor.mjs'
 import { importPhraseDocument } from '../phrase-arrangement.mjs'
 
@@ -64,7 +64,6 @@ test('actual Worker derives expressive recorded MIDI for revoice, harmony, indep
   assert.deepEqual(source.sound, context.project.sound)
   assert.deepEqual(performance.timing, { kind: 'ppq', ppq: 960 })
   assert.deepEqual(performance.diagnostics, []); assert.equal(performance.notes.length, 4)
-  assert.ok(midiSourceHarmony(source, performance.notes[0].seconds + 0.001).candidates.includes('Cmaj7'))
   const wire = performance.events.filter(event => event.kind === 'channel')
   // Independent rational nearest-tick oracle at the SMF tempo, with UInt64 origin.
   const micros = 437956n, origin = BigInt(rows[0].packet.hostTime)

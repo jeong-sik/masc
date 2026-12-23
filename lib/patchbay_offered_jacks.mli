@@ -18,7 +18,6 @@ type out_jack_view = {
 type tool_category =
   | Toolcat_plan
   | Toolcat_operator
-  | Toolcat_runtime
   | Toolcat_run
   | Toolcat_agent
   | Toolcat_task

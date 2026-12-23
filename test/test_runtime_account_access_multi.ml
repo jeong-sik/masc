@@ -868,7 +868,6 @@ let test_multi_account () =
                [ Api_provider
                ; Files_api
                ; Web_search
-               ; Systemone_cloud
                ; Voice_endpoint
                ]);
         List.iter
@@ -962,7 +961,7 @@ let test_multi_account () =
           (* Outside the table (plan D4b). Request-blind host-key callers stay
              closed in Multi_account so no Person Keeper turn can reach host
              credentials through them. *)
-          (* The Files API of masc_file_* is called with DEEPSEEK_API_KEY. A
+          (* The Files API of masc_file_list is called with DEEPSEEK_API_KEY. A
              person's Keeper is refused before the key is read; a registered
              Operator Keeper reads it, and an empty key ends the call before
              any request. *)
@@ -978,7 +977,6 @@ let test_multi_account () =
                     Masc.Keeper_tool_in_process_runtime.handle_masc_file_with_outcome
                       ~account_request:(Access.keeper_tool_request ~keeper_name)
                       ~name:"masc_file_list"
-                      ~args:(`Assoc [])
                       ()))
             in
             match Yojson.Safe.from_string files.Masc.Keeper_tool_execution.raw_output with
@@ -1067,7 +1065,7 @@ let test_multi_account () =
           (* MASC tools that send with a key of the host (plan D4d). Web
              search (direct handle, keeper enrichment path, and Lane Add-on
              runner) refuses host-key providers to a person before any network
-             request; SystemOne cloud and Voice endpoints do the same. *)
+             request; Voice endpoints do the same. *)
           let person_keeper = Masc.Lane_addon_sources.Keeper alice.keeper in
           let web_search, keeper_web_search, addon_search =
             with_env "MASC_WEB_SEARCH_PROVIDER_ORDER" "brave" (fun () ->
@@ -1193,49 +1191,6 @@ let test_multi_account () =
             (searched_title
                ~host:(Error (Access.No_operator_keeper alice.keeper))
                ~title:"never-asked-row");
-          let module Systemone = Masc.Tool_local_runtime_systemone in
-          let systemone_cloud caller =
-            with_env Systemone.cloud_key_env "cloud-key" (fun () ->
-              Systemone.decide
-                ~caller
-                ~timeout_sec:5
-                { Systemone.model = "clef:cloud"
-                ; state = "a multi-account process"
-                ; questions =
-                    [ ( "risk"
-                      , Systemone.Noul
-                          { instructions = "Is it risky?"
-                          ; true_description = None
-                          ; false_description = None
-                          } )
-                    ]
-                }
-                Systemone.Cloud)
-          in
-          let systemone_refusal = Access.refusal_to_string (Access.Host_account Access.Systemone_cloud) in
-          List.iter
-            (fun (label, caller, expected) ->
-              match systemone_cloud caller with
-              | Error message -> Alcotest.(check string) label expected message
-              | Ok (_ : Yojson.Safe.t) -> Alcotest.failf "%s: SystemOne answered" label)
-            [ ( "the cloud backend of SystemOne is refused to an unknown caller"
-              , Masc.Lane_addon_sources.Unauthenticated
-              , systemone_refusal )
-            ; ( "the cloud backend of SystemOne is refused to a person's Keeper"
-              , person_keeper
-              , keeper_web_refusal )
-            ];
-          (* The Operator Keeper passes the account check and reads the key. No
-             runtime configuration is loaded here, so it stops at the address,
-             before any request. *)
-          (match systemone_cloud (Masc.Lane_addon_sources.Keeper op_keeper_name) with
-           | Error message ->
-             Alcotest.(check string)
-               "the cloud backend of SystemOne stops at its address for an Operator Keeper"
-               "no runtime configuration is loaded, so no Ollama address is known"
-               message
-           | Ok (_ : Yojson.Safe.t) ->
-             Alcotest.fail "the cloud backend of SystemOne answered without an address");
           let voice_endpoint =
             { Voice_config.id = "voice-d4d"
             ; kind = Voice_config.Elevenlabs_direct

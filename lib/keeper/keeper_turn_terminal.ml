@@ -61,12 +61,6 @@ let of_disposition ?source ?summary ?next_action disposition =
 let success () = make ~source:"turn_result" "success"
 let of_failure ~raw_error err =
   match Keeper_turn_driver.classify_masc_internal_error err with
-    | Some (Keeper_turn_driver.Official_client_recovery_required recovery) ->
-      of_disposition
-        ~source:"typed_error"
-        ~summary:(Keeper_internal_error.official_client_recovery_summary recovery)
-        (Keeper_turn_disposition.Provider_error
-           (Keeper_agent_error.terminal_reason_code_of_core_error_typed err))
     | Some (Keeper_turn_driver.Runtime_exhausted _) ->
       of_disposition
         ~source:"typed_error"

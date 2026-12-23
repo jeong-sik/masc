@@ -193,6 +193,23 @@ class OneStop(Screen):
             for name in ('claude-code', 'codex')]}))
         self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code'), (CODEX['model'], 'codex')]] * 2)
 
+    def test_an_account_that_was_switched_off_comes_on_only_when_it_is_chosen(self):
+        off, on = dict(account('codex'), enabled=False), dict(account('codex'), name='codex-2')
+        came = first_settings()['default']
+        new = {'accounts': [account('claude-code'), off], 'default': dict(came, firstAccounts=['claude-code']),
+               'found': [login('claude-code', 'claude-code'), login('codex', 'codex')]}
+        made = {'accounts': [off, on], 'default': dict(came, steps=[CODEX], firstAccounts=[])}
+        # The order stays as it came with it and without it, so each save says that it was chosen.
+        for said, keys, kinds in ((new, [''], ['set_service']),
+                                  (new, ['1,2'], ['set_account', 'set_service']),
+                                  # "Connect something else…", then Codex: its other account is on.
+                                  (made, ['2', '2'], [])):
+            with self.subTest(keys):
+                self.workspace(**said)
+                self.connect(*keys)
+                self.assertEqual([change['change'] for request in self.calls('models', 'connect')
+                                  for change in request['changes']], kinds)
+
     def test_a_second_login_answers_beside_the_one_a_new_workspace_came_with(self):
         self.workspace(found=[login('claude-code', 'claude-code'), login('codex', 'codex'),
                               here('claude-code', 'KEPT_LOGIN', keptLogin='second', login='me@example.org')])
@@ -439,7 +456,7 @@ class RealExecutable(unittest.TestCase):
 
     def test_enter_keeps_a_client_that_runs_on_a_key(self):
         signed_in_client(self.root / 'bin/claude', self.home)
-        os.environ['CLAUDE_CODE_OAUTH_TOKEN'] = 'not-a-real-token'
+        os.environ['ANTHROPIC_API_KEY'] = KEY
         self.assertEqual(self.connect(''), [CLAUDE])
 
     def test_an_account_somebody_kept_stays_after_it_signs_out(self):
@@ -447,6 +464,18 @@ class RealExecutable(unittest.TestCase):
             signed_in_client(self.root / 'bin' / name, self.home)
         self.assertEqual(self.connect(''), [CLAUDE, CODEX])
         (self.home / '.codex/auth.json').unlink()
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+
+    def test_a_step_that_somebody_gave_to_another_account_stays(self):
+        # As the Models screen leaves it: the Codex this workspace came with is off, and a second one is on.
+        signed_in_client(self.root / 'bin/claude', self.home)
+        settings = self.base / '.masc/config/runtime.toml'
+        came = settings.read_text()
+        start = came.index('[providers.codex]\n')
+        table = came[start:came.index('\n\n', start)]
+        second = table.replace('providers.codex', 'providers.codex-2').replace('"Codex"', '"Codex 2"')
+        settings.write_text(came.replace(
+            table, f'{table}\nenabled = false\n\n{second}\naccount-home = "{self.root / "second"}"'))
         self.assertEqual(self.connect(''), [CLAUDE, CODEX])
 
     def test_a_server_of_ones_own_answers_keepers(self):

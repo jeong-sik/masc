@@ -1541,7 +1541,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
       match edit ~on:file narrow with
       | Ok { receipt; undo; comments_lost; unapplied; before = _; after = _ } ->
         check bool "no comment is lost" false comments_lost;
-        check int "a process that serves no internal job says so" 1 (List.length unapplied);
+        check (list string) "a process that runs no internal job has none to report" [] unapplied;
         check
           string
           "the receipt names the text on disk"

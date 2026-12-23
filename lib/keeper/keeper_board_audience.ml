@@ -135,9 +135,9 @@ let can_project_queued_stimulus ~meta (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Board_routing_pending _ -> false
   | Keeper_event_queue.Board_signal _ -> can_read ~attention:None
   | Keeper_event_queue.Board_attention attention -> can_read ~attention:(Some attention.signal.kind)
-  | Keeper_event_queue.Bootstrap | Fusion_completed _ | Schedule_due _
+  | Keeper_event_queue.Bootstrap | Schedule_due _
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> true
+  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> true
 ;;

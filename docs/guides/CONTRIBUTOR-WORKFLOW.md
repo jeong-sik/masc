@@ -422,7 +422,7 @@ For a MASC Task, use `submit_for_verification` with a handoff summary and eviden
 [evidence capture contract](../../lib/workspace/workspace_verification_store.mli)
 for accepted references. A path/commit/PR mentioned in prose is not a snapshotted artifact.
 Keep volatile test output as a bounded artifact, and provide a public URL or a
-frozen Board/Fusion reference when the verifier needs to inspect it.
+frozen Board reference when the verifier needs to inspect it.
 
 A Goal's measurement source must be something its completion judge can read.
 The target must be comparable with that measurement. Finished Tasks or posts

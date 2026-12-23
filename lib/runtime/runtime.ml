@@ -3217,7 +3217,8 @@ let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
     let application =
       match Runtime_exact_output_registry.replacement_outcome prepared with
       | Runtime_exact_output_registry.Registry_replaced -> Exact_output_registry_replaced
-      | Runtime_exact_output_registry.Registry_unpublished -> Exact_output_registry_unpublished
+      | Runtime_exact_output_registry.Registry_unpublished ->
+        Exact_output_registry_unpublished { reason = None }
     in
     Ok (Commit_with_registry { prepared; application; gaps })
   | Error
@@ -3249,8 +3250,10 @@ let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
 
 let exact_output_registry_application_to_string = function
   | Exact_output_registry_replaced -> "replaced; targets are the runtime bindings"
-  | Exact_output_registry_unpublished ->
-    "unpublished; exact lanes stay unavailable until a restart publishes one"
+  | Exact_output_registry_unpublished { reason = Some reason } ->
+    "unpublished; the internal jobs do not run: " ^ reason
+  | Exact_output_registry_unpublished { reason = None } ->
+    "unpublished; there is no internal job to run"
   | Exact_output_registry_kept { reason } ->
     "kept as published; neither this text nor the file it replaced rebuilds it, \
      so the file on disk publishes no registry at the next boot: "
@@ -3310,9 +3313,9 @@ let report_exact_output_commit ~path ~runtimes ~turned_off_ids application =
   match application with
   | Exact_output_registry_replaced ->
     report_published_after_commit ~path ~runtimes ~turned_off_ids
-  | Exact_output_registry_unpublished ->
-    (* Boot already warned that no registry is published; a commit does not
-       change that, and processes that never publish one (the TUI) commit too. *)
+  | Exact_output_registry_unpublished _ ->
+    (* A server that cannot build one has warned why, and processes that never
+       publish one (the TUI) commit too. *)
     Log.Misc.info
       "exact_output: %s committed; registry %s"
       path
@@ -3378,7 +3381,7 @@ let record_exact_output_commit ~path ~runtimes ~turned_off_ids ~previous_view (r
          | None -> receipt.order
        in
        Some { stale_reason = reason; stale_since_commit }
-     | Exact_output_registry_replaced | Exact_output_registry_unpublished -> None);
+     | Exact_output_registry_replaced | Exact_output_registry_unpublished _ -> None);
   if exact_output_report_view () <> previous_view
   then report_exact_output_commit ~path ~runtimes ~turned_off_ids application
   else
@@ -3388,6 +3391,18 @@ let record_exact_output_commit ~path ~runtimes ~turned_off_ids ~previous_view (r
       (exact_output_registry_application_to_string application);
   receipt
 ;;
+
+type first_registry =
+  { left_out :
+      runtimes:t list
+      -> turned_off_ids:string list
+      -> lanes:Runtime_schema.exact_output_lane_decl list
+      -> (string list, string) result
+  ; publish : unit -> (unit, string) result
+  }
+
+let first_registry : first_registry option Atomic.t = Atomic.make None
+let install_first_registry registry = Atomic.set first_registry (Some registry)
 
 let config_commit_observer : (runtime_config_path:string -> unit) Atomic.t =
   Atomic.make (fun ~runtime_config_path:_ -> ())
@@ -3440,9 +3455,16 @@ let commit_config_text_locked_attempt
     |> Result.map_error (fun detail -> Config_commit_refused detail)
   in
   let previous_view = exact_output_report_view () in
-  let committed =
-    record_exact_output_commit
-      ~path ~runtimes:loaded.runtimes ~turned_off_ids:loaded.turned_off_ids ~previous_view
+  (* Every branch below that leaves the new text visible ends here, with the
+     registry settled. What waits for models reads that registry, so the wait
+     ends last. *)
+  let committed receipt =
+    let receipt =
+      record_exact_output_commit
+        ~path ~runtimes:loaded.runtimes ~turned_off_ids:loaded.turned_off_ids ~previous_view receipt
+    in
+    if Runtime_startup_state.requires_setup () then Runtime_startup_state.set Available;
+    receipt
   in
   (* Every branch below that leaves the new text visible calls this, a
      failure after the rename included. The text is on disk before the
@@ -3470,10 +3492,18 @@ let commit_config_text_locked_attempt
   let* () = check_catalog () in
   match plan with
   | Commit_without_registry ->
-    let exact_output_registry = Exact_output_registry_unpublished in
+    let publish () =
+      publish_runtimes ();
+      match Atomic.get first_registry with
+      | None -> Exact_output_registry_unpublished { reason = None }
+      | Some first ->
+        (match first.publish () with
+         | Ok () -> Exact_output_registry_replaced
+         | Error reason -> Exact_output_registry_unpublished { reason = Some reason })
+    in
     (match replace_file path content with
      | Ok () ->
-       publish_runtimes ();
+       let exact_output_registry = publish () in
        Ok
          (committed
             (committed_receipt ~observation ~durability:Durable ~exact_output_registry ~content))
@@ -3483,11 +3513,11 @@ let commit_config_text_locked_attempt
           runtime_config_atomic_failure
             ~replacement_visible:false
             ~observation
-            ~exact_output_registry
+            ~exact_output_registry:(Exact_output_registry_unpublished { reason = None })
             ~content
             failure
         | Fs_compat.After_rename ->
-          publish_runtimes ();
+          let exact_output_registry = publish () in
           runtime_config_atomic_failure
             ~replacement_visible:true
             ~observation
@@ -3690,14 +3720,12 @@ let validate_config_text ?runtime_config_path content =
   prepare_config_text ?runtime_config_path content |> Result.map (fun _ -> ())
 ;;
 
-(* What a save leaves out of the running registry. A file with no exact lane
-   has nothing in it to apply. *)
-let unapplied_exact_lanes ~lanes application =
-  match application, lanes with
-  | Exact_output_registry_replaced, _ | Exact_output_registry_unpublished, [] -> []
-  | Exact_output_registry_unpublished, _ :: _ ->
-    [ "Exact-output registry is unavailable, so a save does not apply these lanes." ]
-  | Exact_output_registry_kept _, _ ->
+(* What the file says and the running registry does not follow. *)
+let unapplied_exact_lanes = function
+  | Exact_output_registry_replaced | Exact_output_registry_unpublished { reason = None } -> []
+  | Exact_output_registry_unpublished { reason = Some reason } ->
+    [ "The internal jobs do not run yet: " ^ reason ]
+  | Exact_output_registry_kept _ as application ->
     [ "Exact-output registry " ^ exact_output_registry_application_to_string application ]
 ;;
 
@@ -3720,10 +3748,17 @@ let preview_config_text ?runtime_config_path content =
            (Runtime_exact_output_registry.resolver_snapshot registry)
            (Runtime_exact_output_registry.rejected_slots registry))
     | Commit_with_registry
-        { application = (Exact_output_registry_kept _ | Exact_output_registry_unpublished) as application
+        { application = (Exact_output_registry_kept _ | Exact_output_registry_unpublished _) as application
         ; _
-        } -> unapplied_exact_lanes ~lanes application
-    | Commit_without_registry -> unapplied_exact_lanes ~lanes Exact_output_registry_unpublished
+        } -> unapplied_exact_lanes application
+    | Commit_without_registry ->
+      (match Atomic.get first_registry with
+       | None -> []
+       | Some first ->
+         (match first.left_out ~runtimes:loaded.runtimes ~turned_off_ids:loaded.turned_off_ids ~lanes with
+          | Ok left_out -> left_out
+          | Error reason ->
+            unapplied_exact_lanes (Exact_output_registry_unpublished { reason = Some reason })))
   in
   Ok warnings
 ;;
@@ -4652,10 +4687,7 @@ let commit_models_plan ?runtime_config_path ~expected_source_revision plan =
       ( { receipt
         ; undo = undo_that_saves ~path ~text after undo
         ; comments_lost
-        ; unapplied =
-            unapplied_exact_lanes
-              ~lanes:after.exact_output_lane_decls
-              receipt.exact_output_registry
+        ; unapplied = unapplied_exact_lanes receipt.exact_output_registry
         ; before = config
         ; after
         }

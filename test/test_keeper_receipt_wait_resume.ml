@@ -316,40 +316,50 @@ let receipt_arguments config ~request_id =
 ;;
 
 (* A background Execute request as the Keeper records it: the arguments are in
-   its request record. [settled] resolves when the worker has finished and the
-   request has its final status. *)
+   its request record. *)
 let recorded_command = `Assoc [ "command", `String "sleep 30" ]
 
 let submit_background_request ~sw (config : Workspace.config) ~f =
-  let settled, resolve_settled = Eio.Promise.create () in
-  let request_id =
+  match
+    Keeper_msg_async.submit_with_request_id
+      ~request_context:[ "execute_background", `Assoc [ "arguments", recorded_command ] ]
+      ~background_sw:sw
+      ~base_path:config.base_path
+      ~caller:keeper_name
+      ~f
+      ~keeper_name
+      ()
+  with
+  | Ok { acceptance = Keeper_msg_async.Durably_accepted; request_id } -> request_id
+  | Ok _ | Error _ -> fail "the request was not accepted"
+;;
+
+(* The worker has finished and the request has its final status. *)
+let await_done ~clock (config : Workspace.config) request_id =
+  let rec sample () =
     match
-      Keeper_msg_async.submit_with_request_id
-        ~request_context:[ "execute_background", `Assoc [ "arguments", recorded_command ] ]
-        ~on_worker_settled:(fun _ ->
-          if not (Eio.Promise.is_resolved settled) then Eio.Promise.resolve resolve_settled ())
-        ~background_sw:sw
-        ~base_path:config.base_path
-        ~caller:keeper_name
-        ~f
-        ~keeper_name
-        ()
+      Keeper_msg_async.poll ~base_path:config.base_path ~caller:keeper_name request_id
     with
-    | Ok { acceptance = Keeper_msg_async.Durably_accepted; request_id } -> request_id
-    | Ok _ | Error _ -> fail "the request was not accepted"
+    | Keeper_msg_async.Found { status = Keeper_msg_async.Done _; _ } -> ()
+    | Keeper_msg_async.Found _
+    | Keeper_msg_async.Absent
+    | Keeper_msg_async.Unreadable _
+    | Keeper_msg_async.Rejected _ ->
+      Eio.Time.sleep clock 0.01;
+      sample ()
   in
-  request_id, settled
+  Eio.Time.with_timeout_exn clock 15. sample
 ;;
 
 (* A run that ended and left no receipt is settled by state. The receipt it
    gets echoes the arguments its request record kept. *)
 let test_run_without_worker_or_receipt_is_settled () =
   with_workspace (fun ~sw ~clock config ->
-    let request_id, settled =
+    let request_id =
       submit_background_request ~sw config ~f:(fun ~request_id:_ _ ->
         Keeper_types_profile.tool_result_ok "done")
     in
-    await ~clock settled;
+    await_done ~clock config request_id;
     let task = start_waiting_task ~sw ~clock config ~request_ids:[ request_id ] in
     check bool "no receipt before the sweep" false
       (outbox_has config ~viewer:Outbox.Every_receipt request_id);
@@ -558,7 +568,7 @@ let expect_completed label (execution : Keeper_tool_execution.t) =
 let test_a_request_another_conversation_waits_for_is_refused () =
   with_workspace (fun ~sw ~clock config ->
     let release, resolve_release = Eio.Promise.create () in
-    let owned, _ =
+    let owned =
       submit_background_request ~sw config ~f:(fun ~request_id:_ _ ->
         Eio.Promise.await release;
         Keeper_types_profile.tool_result_ok "done")
@@ -587,7 +597,7 @@ let test_a_request_another_conversation_waits_for_is_refused () =
     expect_completed "the owning execution calls again"
       (wait_call config ~execution_scope:task.scope owned);
     check bool "the repeat does not move the owner" true (owner_of owned = Some task.scope);
-    let free, _ =
+    let free =
       submit_background_request ~sw config ~f:(fun ~request_id:_ _ ->
         Eio.Promise.await release;
         Keeper_types_profile.tool_result_ok "done")
@@ -603,7 +613,7 @@ let test_a_request_another_conversation_waits_for_is_refused () =
 let test_run_with_a_worker_is_left_waiting () =
   with_workspace (fun ~sw ~clock config ->
     let release, resolve_release = Eio.Promise.create () in
-    let request_id, _ =
+    let request_id =
       submit_background_request ~sw config ~f:(fun ~request_id:_ _ ->
         Eio.Promise.await release;
         Keeper_types_profile.tool_result_ok "done")

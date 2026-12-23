@@ -116,7 +116,6 @@ let project
       ~tool_delivery
       ~native_posture
       ~tool_deny
-      ~sandbox_profile
       ~skill_names
       ~current_task_id
       ~(tool_authority : Keeper_turn_tool_authority.t option)
@@ -145,7 +144,6 @@ let project
         ~masc_tools
         ~tool_descriptors
         ~tool_deny
-        ~sandbox_profile
         ~skill_names
         ~global_skill_catalog
         ~skill_inventory:preparation.inventory
@@ -507,7 +505,6 @@ let resolve ~config ~keeper_name =
                      ~tool_delivery:(runtime_tool_delivery runtime)
                      ~native_posture
                      ~tool_deny:profile_defaults.tool_deny
-                     ~sandbox_profile:meta.sandbox_profile
                      ~skill_names:profile_defaults.skill_names
                      ~current_task_id
                      ~skills_left_out:[]

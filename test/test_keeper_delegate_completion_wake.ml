@@ -106,7 +106,6 @@ let queued_answers ~base_path ~keeper_name =
       | Event_queue.Board_signal _
       | Event_queue.Board_routing_pending _ | Event_queue.Board_attention _
       | Event_queue.Bootstrap
-      | Event_queue.Fusion_completed _
       | Event_queue.Schedule_due _
       | Event_queue.Connector_attention _
       | Event_queue.Hitl_resolved _
@@ -115,7 +114,7 @@ let queued_answers ~base_path ~keeper_name =
       | Event_queue.Task_outcome _
       | Event_queue.Task_cancelled _
       | Event_queue.Workspace_message _
-      | Event_queue.Tool_result_ready _ | Event_queue.Owned_job_completed _ | Event_queue.Check_run_finished _ | Event_queue.Fork_completed _
+      | Event_queue.Tool_result_ready _ | Event_queue.Check_run_finished _ | Event_queue.Fork_completed _
       | Event_queue.Composition_completed _
       | Event_queue.Patchbay_event _ -> None)
 ;;

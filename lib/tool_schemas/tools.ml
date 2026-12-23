@@ -35,7 +35,6 @@ let raw_schemas : tool_schema list =
   @ Tool_schemas_schedule.schemas
   @ [ code_query_schema; receipt_wait_schema ]
   @ Tool_schemas_fork.schemas
-  @ Tool_schemas_owned_job.schemas
   @ Tool_schemas_check_run.schemas
   @ Masc_task_handlers.Tool_task_schemas.schemas
   @ Tool_schemas_wiki.schemas
@@ -47,7 +46,6 @@ let all_schemas : tool_schema list = raw_schemas
 let all_schemas_extended =
   all_schemas
   @ Tool_schemas_misc.schemas
-  @ Tool_schemas_local_runtime.schemas
 ;;
 
 (** Get tool by name *)

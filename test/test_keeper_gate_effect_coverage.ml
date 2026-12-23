@@ -353,109 +353,6 @@ let test_keeper_effects_allow_exact_dispatch () =
        observed)
 ;;
 
-let ollama_probe_name = "masc_runtime_ollama_probe"
-let ollama_probe_input =
-  `Assoc
-    [ "server_url", `String "http://127.0.0.1:1"
-    ; "run_generate", `Bool false
-    ; "timeout_sec", `Int 3
-    ]
-
-let test_ollama_probe_defer_and_unavailable_do_not_dispatch () =
-  with_clean_gate_runtime @@ fun () ->
-  let deferred_base = temp_dir "ollama-gate-deferred" in
-  Fun.protect ~finally:(fun () -> remove_tree deferred_base) @@ fun () ->
-  let deferred_config = Workspace.default_config deferred_base in
-  (match
-     Keeper_gate_mode.set
-       deferred_config
-       ~actor:"test"
-       Keeper_gate_mode.Manual
-   with
-   | Ok _ -> ()
-   | Error error -> fail ("failed to select manual Gate mode: " ^ error));
-  ignore (install_exn ~base_path:deferred_base);
-  let meta = make_meta "ollama-gate-deferred-keeper" in
-  let deferred =
-    Keeper_tool_in_process_runtime.handle_masc_local_runtime_with_outcome
-      ~config:deferred_config
-      ~meta
-      ~name:ollama_probe_name
-      ~args:ollama_probe_input
-      ()
-  in
-  expect_deferred "probe defers" deferred;
-  let unavailable =
-    Keeper_tool_in_process_runtime.handle_masc_local_runtime_with_outcome
-      ~config:(Workspace.default_config "/dev/null")
-      ~meta
-      ~name:ollama_probe_name
-      ~args:ollama_probe_input
-      ()
-  in
-  expect_failed "probe unavailable" Tool_result.Dependency_unavailable unavailable;
-  ()
-;;
-
-let test_ollama_probe_allow_dispatches_exact_input () =
-  with_clean_gate_runtime @@ fun () ->
-  let base_path = temp_dir "ollama-gate-allow" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
-  let config = Workspace.default_config base_path in
-  let meta = make_meta ~always_allow:true "ollama-gate-allow-keeper" in
-  ignore (Keeper_registry.For_testing.register ~base_path meta.name meta);
-  Fun.protect
-    ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path meta.name)
-  @@ fun () ->
-  let result =
-    Keeper_tool_in_process_runtime.handle_masc_local_runtime_with_outcome
-      ~config
-      ~meta
-      ~name:ollama_probe_name
-      ~args:ollama_probe_input
-    ()
-  in
-  expect_completed "Always Allow proceeds" result;
-  let json = Option.value ~default:`Null result.data in
-  check bool
-    "Always Allow proceeds into the runtime handler"
-    true
-    Yojson.Safe.Util.(member "result" json <> `Null)
-;;
-
-let test_ollama_probe_leaf_requests_exact_authorization () =
-  let calls = ref [] in
-  let authorize_external_effect ~operation ~input ~continue:_ =
-    calls := (operation, input) :: !calls;
-    Tool_result.ok
-      ~tool_name:operation
-      ~start_time:(Tool_timing.start ())
-      {|{"ok":true,"effect":"intercepted"}|}
-  in
-  let result =
-    Tool_local_runtime.dispatch
-      { Tool_local_runtime_core.config = Workspace.default_config "/tmp"
-      ; agent_name = "leaf-probe"
-      ; caller = Lane_addon_sources.Operator_configuration
-      ; authorize_external_effect = Some authorize_external_effect
-      }
-      ~name:ollama_probe_name
-      ~args:ollama_probe_input
-  in
-  (match result with
-   | Some result ->
-     check bool "authorizer intercepts before network" true (Tool_result.is_success result)
-   | None -> fail "Ollama probe handler was not selected");
-  match !calls with
-  | [ operation, input ] ->
-    check string "exact operation" ollama_probe_name operation;
-    check string
-      "complete input"
-      (Yojson.Safe.to_string ollama_probe_input)
-      (Yojson.Safe.to_string input)
-  | calls -> failf "expected one authorization request, got %d" (List.length calls)
-;;
-
 (* Speak reaches the Gate only from a runtime that could actually speak: its
    handler asks the Eio context for a switch, a clock and a net first, and
    without all three it returns a text-fallback payload and never authorizes
@@ -793,20 +690,6 @@ let () =
             "Allow dispatches exact sandbox/lifecycle effect"
             `Quick
             test_keeper_effects_allow_exact_dispatch
-        ] )
-    ; ( "network_probe"
-      , [ test_case
-            "Deferred and Unavailable execute no network probe"
-            `Quick
-            test_ollama_probe_defer_and_unavailable_do_not_dispatch
-        ; test_case
-            "Allow dispatches exact network probe"
-            `Quick
-            test_ollama_probe_allow_dispatches_exact_input
-        ; test_case
-            "effect leaf requests exact authorization"
-            `Quick
-            test_ollama_probe_leaf_requests_exact_authorization
         ] )
     ; ( "voice"
       , [ test_case

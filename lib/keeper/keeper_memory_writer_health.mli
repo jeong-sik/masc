@@ -18,8 +18,10 @@
 
     ["request"] is {!Keeper_request_start.standing} against the view the row
     shows, one ["kind"] for each constructor: [behind] and [not_behind] with
-    ["sends_from"] and ["read_end"], [not_comparable] with a ["cause"] that
-    is one kind for each {!Keeper_request_start.unresolved}. W2 is on
+    ["sends_from"], ["rows_before"], ["read_end"] and ["read_through"], the
+    fields of {!Keeper_request_start.compared}, [not_comparable] with a
+    ["cause"] that is one kind for each {!Keeper_request_start.unresolved}.
+    W2 is on
     exactly when it is [behind]. It reads the turn log from the earlier of
     the read unit and the request's log end, to the end or the first
     [Reset].

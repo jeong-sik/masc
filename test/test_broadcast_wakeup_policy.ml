@@ -273,7 +273,6 @@ let queued_workspace_messages ~base_path ~keeper_name =
       | Keeper_event_queue.Board_signal _
       | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_attention _
       | Keeper_event_queue.Bootstrap
-      | Keeper_event_queue.Fusion_completed _
       | Keeper_event_queue.Schedule_due _
       | Keeper_event_queue.Connector_attention _
       | Keeper_event_queue.Hitl_resolved _
@@ -282,7 +281,7 @@ let queued_workspace_messages ~base_path ~keeper_name =
       | Keeper_event_queue.Task_outcome _
       | Keeper_event_queue.Task_cancelled _
       | Keeper_event_queue.Delegate_completed _
-      | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+      | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
       | Keeper_event_queue.Fork_completed _
       | Keeper_event_queue.Composition_completed _
       | Keeper_event_queue.Patchbay_event _ -> None)

@@ -25,8 +25,7 @@ let affects_trust = function
   | Telemetry_gap { source = Some (Keeper_metric | Agent_event | Tool_call_io
       | Trajectory_tool_call | Tool_usage | Agent_core_event | Goal_event | Tool_metric); _ }
   | Chat_operation _ | Agent_core _ | Board | Board_attention _ | Execution_invalidated | Telemetry_sample
-  | Workspace_agent_signal _ | Workspace_messages _ | Transport_state
-  | Operator_judgment _ -> false
+  | Workspace_agent_signal _ | Workspace_messages _ | Transport_state -> false
 ;;
 
 let affects_execution input =
@@ -51,7 +50,7 @@ let affects_execution input =
   | Telemetry_gap {source = None; _}
   | Telemetry_gap {source = Some (Keeper_metric | Agent_event | Tool_call_io
       | Trajectory_tool_call | Tool_usage | Agent_core_event | Goal_event | Tool_metric); _}
-  | Agent_core _ | Telemetry_sample | Transport_state | Operator_judgment _ -> false
+  | Agent_core _ | Telemetry_sample | Transport_state -> false
 ;;
 
 (* Transport health reads this process's transport state and nothing a
@@ -66,13 +65,11 @@ let affects_transport_health = function
   | Dataset _ | Keeper _ | Every_keeper_row | Chat_operation _ | Gate _ | Connector _ | Store _
   | Board | Board_attention _ | Execution_invalidated | Agent_core _ | Telemetry_sample
   | Telemetry_gap _ | Keeper_tool_call _ | Keeper_approval_audit _
-  | Workspace_agent_signal _ | Workspace_messages _ | Operator_judgment _ -> false
+  | Workspace_agent_signal _ | Workspace_messages _ -> false
 ;;
 
 let affects_digest input = match input with
-       | Input.Operator_judgment Operator_judgment.Command_namespace -> true
-       | Operator_judgment Intervene -> false
-       | Board | Transport_state | Workspace_agent_signal _ | Workspace_messages _ | Board_attention _ -> false
+       | Input.Board | Transport_state | Workspace_agent_signal _ | Workspace_messages _ | Board_attention _ -> false
        | Keeper {change = Turn_preview; _} -> false
        | Dataset _
        | Keeper {change = (Phase _ | Composite | Row | Turn | Chat | Native_tasks | Child_content
@@ -94,8 +91,8 @@ let affects_snapshot input = match input with
       | Event_queue | Waiting_inventory _); _}
   | Every_keeper_row | Chat_operation _ | Gate _ | Connector _ | Store _ | Board_attention _
   | Execution_invalidated | Agent_core _ | Telemetry_sample | Telemetry_gap _
-  | Keeper_tool_call _ | Keeper_approval_audit _ | Workspace_agent_signal _ | Workspace_messages _
-  | Operator_judgment _ -> affects_execution input
+  | Keeper_tool_call _ | Keeper_approval_audit _ | Workspace_agent_signal _ | Workspace_messages _ ->
+      affects_execution input
 ;;
 
 let affects surface input = match surface with

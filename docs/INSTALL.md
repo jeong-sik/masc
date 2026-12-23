@@ -229,7 +229,14 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 | Without a terminal, no login or key, or several | Connects none and prints what it found; with `--wizard` the install ends in an error |
 | `--provider <service>` | Connects that service without a screen. In a workspace whose Keepers already call models, it is called after them |
 | `--no-wizard` | Leaves the models alone; cannot be combined with `--provider` |
-| Regular upgrade with existing configuration | Keepers go on calling the models they called; `--wizard` opens the setup screens |
+| Regular upgrade with existing configuration | Keeps the existing settings. A workspace with a model as its default needs the order migration below before setup. |
+
+For a workspace from v0.88.0 or earlier, check `[runtime].default` before using
+`--provider`, `--wizard`, or `masc setup`. If it names a model directly, write its
+steps under `[runtime.orders.<name>]` and point `default` to that order name. See
+the [runtime order example](RUNTIME-TOML-REFERENCE.md). Until then,
+setup leaves the model settings unchanged. Once the order is valid, `--provider`
+adds the service after the existing steps without replacing the default.
 
 ```bash
 bash /tmp/masc-install.sh --version "$TAG" \
@@ -290,7 +297,8 @@ They are outside this installation and verification scope.
   `OPENROUTER_API_KEY`;
 - the models of a server that answers on this computer, such as Ollama.
 
-Logins and keys start marked, and local models do not. Enter connects what is
+Logins and keys start marked. A local model, an account that was switched off
+and a second way to the same login or key do not. Enter connects what is
 marked. **Connect something else…** lists every service: an official client is
 installed if it is missing and signed in there, a key is typed where it is not
 shown, and a server of your own takes its address and then its key, if it needs

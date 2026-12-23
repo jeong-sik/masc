@@ -17,11 +17,11 @@ let identity_payload = function
     (* The sentence renders the run's record, and a later server may word it
        differently; identity is the run. *)
     Check_run_finished { finish with cr_sentence = "" }
-  | ( Board_signal _ | Board_attention _ | Bootstrap | Fusion_completed _
+  | ( Board_signal _ | Board_attention _ | Bootstrap
     | Schedule_due _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _
     | Completion_authority_rejected _ | Workspace_message _
-    | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _
+    | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
     | Fork_completed _ | Task_outcome _
     | Patchbay_event _ ) as payload ->
     payload
@@ -34,7 +34,6 @@ type payload_identity =
   | Identity_board_post_updated of float
   | Identity_board_attention_post_updated of
       string * board_attention_admission * float
-  | Identity_fusion_completed of string * fusion_terminal * string
   | Identity_schedule_due
   | Identity_patchbay_event of string
   | Identity_canonical_payload of stimulus_payload
@@ -65,18 +64,6 @@ let payload_identity_of_payload = function
       { candidate_id; signal = { kind = Post_updated update; _ }; admission } ->
     Identity_board_attention_post_updated
       (candidate_id, admission, update.content_updated_at)
-  | Fusion_completed fusion ->
-    (* The first durably committed row owns recipient authority. The channel is
-       recipient metadata, not result identity: a replay sources it from the
-       durable delivery obligation, but a first commit can legitimately carry
-       [Unrouted] (obligation unavailable at projection time) while a later
-       startup recovery replays the same result with the recovered channel.
-       Treating [channel] as event identity would turn that exact result replay
-       into a false conflict. [enqueue_external_decision] retains the existing
-       row, so excluding the channel here never overwrites the authoritative
-       recipient. *)
-    Identity_fusion_completed
-      (fusion.run_id, fusion.terminal, fusion.board_post_id)
   | Schedule_due _ ->
     (* [post_id] is the scheduler occurrence identity. Pre-occurrence-id
        durable rows decode with an empty payload [occurrence_id], while a
@@ -106,7 +93,7 @@ let payload_identity_of_payload = function
     | Delegate_completed _
     | Composition_completed _
     | Tool_result_ready _
-    | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+    | Check_run_finished _ | Fork_completed _
     | Task_outcome _ ) as payload ->
     Identity_canonical_payload (identity_payload payload)
 
@@ -116,7 +103,6 @@ let payload_identity_rank = function
   | Identity_board_attention_comment_added _ -> 2
   | Identity_board_post_updated _ -> 3
   | Identity_board_attention_post_updated _ -> 4
-  | Identity_fusion_completed _ -> 5
   | Identity_schedule_due -> 6
   | Identity_canonical_payload _ -> 7
   | Identity_patchbay_event _ -> 8
@@ -127,20 +113,6 @@ let compare_board_attention_admission left right =
     | Judgment_failed -> 1
   in
   Int.compare (rank left) (rank right)
-
-let fusion_terminal_rank = function
-  | Fusion_succeeded _ -> 0
-  | Fusion_failed _ -> 1
-  | Fusion_cancelled -> 2
-
-let compare_fusion_terminal left right =
-  match left, right with
-  | Fusion_succeeded l, Fusion_succeeded r | Fusion_failed l, Fusion_failed r ->
-    String.compare l r
-  | Fusion_cancelled, Fusion_cancelled -> 0
-  | ( (Fusion_succeeded _ | Fusion_failed _ | Fusion_cancelled)
-    , (Fusion_succeeded _ | Fusion_failed _ | Fusion_cancelled) ) ->
-    Int.compare (fusion_terminal_rank left) (fusion_terminal_rank right)
 
 let compare_chain cmp next = if cmp <> 0 then cmp else next ()
 
@@ -431,39 +403,12 @@ let compare_composition_terminal left right =
     , (Composition_succeeded | Composition_failed _ | Composition_cancelled _) ) ->
     Int.compare (composition_terminal_rank left) (composition_terminal_rank right)
 
-let compare_turn_ref (left : Ids.Turn_ref.t) (right : Ids.Turn_ref.t) =
-  compare_chain
-    (String.compare (Ids.Turn_ref.trace_id left) (Ids.Turn_ref.trace_id right))
-    (fun () ->
-       Int.compare
-         (Ids.Turn_ref.absolute_turn left)
-         (Ids.Turn_ref.absolute_turn right))
-
-let compare_owned_job_source
-      (left : Keeper_owned_job_identity.source)
-      (right : Keeper_owned_job_identity.source)
-  =
-  compare_chain
-    (Option.compare String.compare left.task_id right.task_id)
-    (fun () ->
-       compare_chain
-         (Option.compare compare_turn_ref left.turn_ref right.turn_ref)
-         (fun () ->
-            compare_chain
-              (Option.compare String.compare left.tool_use_id right.tool_use_id)
-              (fun () ->
-                 compare_chain
-                   (Option.compare String.compare left.trace_id right.trace_id)
-                   (fun () ->
-                      Option.compare Int.compare left.keeper_turn_id right.keeper_turn_id))))
-
 let stimulus_payload_rank = function
   | Board_signal _ -> 0
   | Board_routing_pending _ -> 16
   | Board_attention _ -> 1
   | Bootstrap -> 2
   | Tool_result_ready _ -> 3
-  | Fusion_completed _ -> 4
   | Schedule_due _ -> 5
   | Connector_attention _ -> 6
   | Hitl_resolved _ -> 7
@@ -474,7 +419,6 @@ let stimulus_payload_rank = function
   | Delegate_completed _ -> 12
   | Composition_completed _ -> 13
   | Fork_completed _ -> 18
-  | Owned_job_completed _ -> 14
   | Task_outcome _ -> 15
   | Patchbay_event _ -> 17
   | Check_run_finished _ -> 19
@@ -495,16 +439,6 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
     compare_chain
       (String.compare l.tr_receipt_id r.tr_receipt_id)
       (fun () -> compare_continuation_channel l.tr_channel r.tr_channel)
-  | Fusion_completed l, Fusion_completed r ->
-    compare_chain
-      (String.compare l.run_id r.run_id)
-      (fun () ->
-         compare_chain
-           (compare_fusion_terminal l.terminal r.terminal)
-           (fun () ->
-              compare_chain
-                (String.compare l.board_post_id r.board_post_id)
-                (fun () -> compare_continuation_channel l.channel r.channel)))
   | Schedule_due l, Schedule_due r ->
     compare_chain
       (String.compare l.occurrence_id r.occurrence_id)
@@ -586,15 +520,6 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
     compare_chain (String.compare l.fk_id r.fk_id) (fun () ->
       compare_chain (String.compare l.fk_receipt r.fk_receipt) (fun () ->
         compare_continuation_channel l.fk_channel r.fk_channel))
-  | Owned_job_completed l, Owned_job_completed r ->
-    compare_chain
-      (String.compare
-         (Keeper_owned_job_identity.Job_id.to_string l.oj_job_id)
-         (Keeper_owned_job_identity.Job_id.to_string r.oj_job_id))
-      (fun () ->
-         compare_chain
-           (compare_owned_job_source l.oj_source r.oj_source)
-           (fun () -> compare_continuation_channel l.oj_channel r.oj_channel))
   | Check_run_finished l, Check_run_finished r ->
     compare_chain (String.compare l.cr_run_id r.cr_run_id) (fun () ->
       compare_chain (String.compare l.cr_sentence r.cr_sentence) (fun () ->
@@ -638,7 +563,6 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Board_attention _
       | Bootstrap
       | Tool_result_ready _
-      | Fusion_completed _
       | Schedule_due _
       | Connector_attention _
       | Hitl_resolved _
@@ -648,7 +572,7 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Workspace_message _
       | Delegate_completed _
       | Composition_completed _
-      | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+      | Check_run_finished _ | Fork_completed _
       | Task_outcome _
       | Patchbay_event _ )
     , ( Board_signal _
@@ -656,7 +580,6 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Board_attention _
       | Bootstrap
       | Tool_result_ready _
-      | Fusion_completed _
       | Schedule_due _
       | Connector_attention _
       | Hitl_resolved _
@@ -666,7 +589,7 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Workspace_message _
       | Delegate_completed _
       | Composition_completed _
-      | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+      | Check_run_finished _ | Fork_completed _
       | Task_outcome _
       | Patchbay_event _ ) ) ->
     Int.compare (stimulus_payload_rank left) (stimulus_payload_rank right)
@@ -696,14 +619,6 @@ let compare_payload_identity left right =
     else (
       let cmp = compare_board_attention_admission l_adm r_adm in
       if cmp <> 0 then cmp else Float.compare l_ts r_ts)
-  | ( Identity_fusion_completed (l_run, l_term, l_post)
-    , Identity_fusion_completed (r_run, r_term, r_post) ) ->
-    let cmp = String.compare l_run r_run in
-    if cmp <> 0
-    then cmp
-    else (
-      let cmp = compare_fusion_terminal l_term r_term in
-      if cmp <> 0 then cmp else String.compare l_post r_post)
   | Identity_patchbay_event l_event, Identity_patchbay_event r_event ->
     String.compare l_event r_event
   | Identity_canonical_payload l_payload, Identity_canonical_payload r_payload ->
@@ -713,7 +628,6 @@ let compare_payload_identity left right =
       | Identity_board_attention_comment_added _
       | Identity_board_post_updated _
       | Identity_board_attention_post_updated _
-      | Identity_fusion_completed _
       | Identity_schedule_due
       | Identity_patchbay_event _
       | Identity_canonical_payload _ )
@@ -722,7 +636,6 @@ let compare_payload_identity left right =
       | Identity_board_attention_comment_added _
       | Identity_board_post_updated _
       | Identity_board_attention_post_updated _
-      | Identity_fusion_completed _
       | Identity_schedule_due
       | Identity_patchbay_event _
       | Identity_canonical_payload _ ) ) ->
@@ -765,10 +678,10 @@ let admission_identity (stimulus : stimulus) =
      receives its ACK. A replay preserves that decision. *)
   | Patchbay_event _ | Fork_completed _ | Check_run_finished _ ->
     { identity with id_urgency = Normal }
-  | Board_attention _ | Bootstrap | Tool_result_ready _ | Fusion_completed _
+  | Board_attention _ | Bootstrap | Tool_result_ready _
   | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _
+  | Delegate_completed _ | Composition_completed _
   | Task_outcome _ -> identity
 ;;
 

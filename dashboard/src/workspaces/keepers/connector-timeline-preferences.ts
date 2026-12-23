@@ -16,7 +16,6 @@ export type PatchVisibility = 'all' | 'hidden'
 export type RawToolVisibility = 'all' | 'hidden'
 
 interface View {
-  readonly work?: boolean
   readonly columns?: ColumnMode | 'stream'
   readonly scale?: TimeScale
   readonly compact: boolean
@@ -78,7 +77,6 @@ const day = Schema.optional(Schema.String.pipe(Schema.filter(value =>
 const storedView = Schema.decodeUnknownSync(Schema.Struct({
   compact: Schema.Boolean,
   focused: Schema.optional(Schema.Boolean),
-  work: Schema.optional(Schema.Boolean),
   columns: Schema.optional(Schema.Literal('stream', 'keeper', 'account', 'service', 'runtime')),
   scale: Schema.optional(Schema.Literal('second', 'minute', 'ten_minutes', 'hour')),
   clock: Schema.optionalWith(Schema.Literal('received', 'occurred'), { default: () => 'received' as const }),

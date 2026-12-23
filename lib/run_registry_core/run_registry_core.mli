@@ -136,7 +136,6 @@ type live_compaction_result =
   | Compacted
   | Nothing_to_compact
   | Skipped_volatile
-  | Skipped_retained_history
   | Skipped_unbounded_retention
   | Skipped_incomplete_startup of replay_report
   | Skipped_unterminated_tail
@@ -183,11 +182,6 @@ module Make (Payload : Payload) : sig
       their durable source. A replayed running entry gets the subsystem's
       explicit restart verdict. As with {!cut_replay_log}, replay requires
       exclusive ownership of the log. *)
-
-  val replay_with_retained_history : string -> t
-  (** Retains JSONL history without automatic compaction while keeping completed
-      in-memory entries bounded. Only durable exact-terminal consumers need it.
-      Other registry callers retain {!replay}'s existing compaction behavior. *)
 
   type mutation_delta =
     { updated : entry option
@@ -325,11 +319,6 @@ module Make (Payload : Payload) : sig
       for a later conditional write: that write must reacquire the serializer,
       revalidate its source and confirm publication durability. The caller must
       retain exclusive ownership of the log, as for [replay]. *)
-  val completed_from_log : t -> id:string -> (entry option, string) result
-  (** Strict streamed lookup of the latest registration lifecycle for one id.
-      A later register resets an earlier completion. Running/missing ids return
-      [Ok None]; malformed rows, partial tails and I/O failures return [Error].
-      Reads only the durable log, retaining one requested entry in memory. *)
 
   type reconciliation_change =
     | Confirm_current
@@ -373,9 +362,9 @@ module Make (Payload : Payload) : sig
       disk without synthesizing a restart completion, and verified retired
       registration/completion pairs verbatim. Only completed entries dropped
       from retention and superseded rows are removed. Refuses volatile stores,
-      {!replay_with_retained_history} instances, [`All] retention, incomplete
-      startups, unterminated tails, malformed/orphan rows, and sources that
-      change between scan and atomic replacement. *)
+      [`All] retention, incomplete startups, unterminated tails,
+      malformed/orphan rows, and sources that change between scan and atomic
+      replacement. *)
 
   val cut_replay_log : execute:bool -> string -> cut_report
   (** Rewrites [path] from the state a replay of it produces. A hard-cut field

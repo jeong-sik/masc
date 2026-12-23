@@ -291,7 +291,7 @@ function ScopedConnectorPanel({
           </a>
         `}
         ${canAdmin && html`
-          <a href=${'#' + connectorTimelinePath()}>전체 타임라인</a>
+          <a href=${'#' + connectorTimelinePath({ kind: 'records' })}>전체 타임라인</a>
         `}
         ${canManageWorkspaceContent(session) && html`
           <a href=${'#' + sharedStoragePath()}>공유 스토리지</a>

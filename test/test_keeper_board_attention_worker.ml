@@ -233,7 +233,6 @@ let relevant_delivery_count ~base_path ~candidate_id =
           | Event_queue.Board_routing_pending _ | Event_queue.Board_attention _
           | Event_queue.Board_signal _
           | Event_queue.Bootstrap
-          | Event_queue.Fusion_completed _
           | Event_queue.Schedule_due _
           | Event_queue.Connector_attention _
           | Event_queue.Hitl_resolved _
@@ -243,7 +242,7 @@ let relevant_delivery_count ~base_path ~candidate_id =
           | Event_queue.Task_cancelled _
           | Event_queue.Workspace_message _
           | Event_queue.Delegate_completed _
-          | Event_queue.Tool_result_ready _ | Event_queue.Owned_job_completed _ | Event_queue.Check_run_finished _ | Event_queue.Fork_completed _
+          | Event_queue.Tool_result_ready _ | Event_queue.Check_run_finished _ | Event_queue.Fork_completed _
           | Event_queue.Composition_completed _
           | Event_queue.Patchbay_event _ -> count)
        0
@@ -282,7 +281,6 @@ let attention_events ~base_path ~keeper_name =
       Some (attention.candidate_id, attention.admission, stimulus.urgency)
     | Event_queue.Board_routing_pending _ | Event_queue.Board_signal _
     | Event_queue.Bootstrap
-    | Event_queue.Fusion_completed _
     | Event_queue.Schedule_due _
     | Event_queue.Connector_attention _
     | Event_queue.Hitl_resolved _
@@ -292,7 +290,7 @@ let attention_events ~base_path ~keeper_name =
     | Event_queue.Task_cancelled _
     | Event_queue.Workspace_message _
     | Event_queue.Delegate_completed _
-    | Event_queue.Tool_result_ready _ | Event_queue.Owned_job_completed _ | Event_queue.Check_run_finished _ | Event_queue.Fork_completed _
+    | Event_queue.Tool_result_ready _ | Event_queue.Check_run_finished _ | Event_queue.Fork_completed _
     | Event_queue.Composition_completed _
     | Event_queue.Patchbay_event _ -> None)
 ;;
@@ -1013,6 +1011,51 @@ let test_settle_walk_yields_between_captured_members () =
     (Some [ first.candidate_id ]) !mid_delivery
 ;;
 
+(* The partition ledger's lock file has permissions that every transaction
+   refuses, so the drain fails before it can claim. After the repair the same
+   candidate reaches preparation: the failed drain left it as it was. *)
+let test_storage_error_before_claim_leaves_the_candidate_for_the_next_drain () =
+  with_temp_base "board-attention-worker-storage-error" @@ fun base_path ->
+  ignore (record ~base_path (candidate ()) : A.candidate);
+  let lock_path =
+    Fs_compat.private_jsonl_lock_path (P.path ~base_path ~keeper_name:"alpha")
+  in
+  Fs_compat.mkdir_p (P.directory ~base_path);
+  Unix.close (Unix.openfile lock_path [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600);
+  Unix.chmod lock_path 0o644;
+  let prepared = ref 0 in
+  let drain () =
+    W.For_testing.drain_available_typed
+      ~yield:ignore
+      ~now:(fun () -> 3.0)
+      ~worker_epoch:(P.Worker_epoch.generate ())
+      ~base_path
+      ~keeper_name:"alpha"
+      ~prepare:(fun _candidate ->
+        incr prepared;
+        Error E.Network_unavailable)
+      ~execute:(fun ~before_visit:_ ~on_advance:_ _ ->
+        Alcotest.fail "a drain without a claim reached execution")
+  in
+  (match drain () with
+   | Error (W.For_testing.Pre_claim_ledger_failed _) -> ()
+   | Error (W.For_testing.Pre_claim_setup_unavailable _) ->
+     Alcotest.fail "the drain passed the refused ledger"
+   | Error (W.For_testing.Durable_drain_failed detail) ->
+     Alcotest.failf "a storage error before the claim would stop the worker: %s" detail
+   | Ok
+       ( W.Drained _ | W.Retry_later _ | W.Lane_deferred _
+       | W.Awaiting_registry_fence _ | W.Failure_delivery_waiting _ ) ->
+     Alcotest.fail "the drain hid a storage error");
+  Alcotest.(check int) "nothing was prepared" 0 !prepared;
+  Unix.chmod lock_path 0o600;
+  (match drain () with
+   | Error (W.For_testing.Pre_claim_setup_unavailable E.Network_unavailable) -> ()
+   | Error error -> Alcotest.fail (W.For_testing.drain_error_to_string error)
+   | Ok _ -> Alcotest.fail "the refused setup was reported as a drain");
+  Alcotest.(check int) "the candidate reached preparation" 1 !prepared
+;;
+
 let test_setup_error_stops_before_claim_without_hot_retry () =
   with_temp_base "board-attention-worker-setup-error" @@ fun base_path ->
   ignore (record ~base_path (candidate ()) : A.candidate);
@@ -1038,7 +1081,10 @@ let test_setup_error_stops_before_claim_without_hot_retry () =
        "typed setup failure renders with pre-claim detail"
        "Board attention exact setup unavailable before claim: network context unavailable"
        (W.For_testing.drain_error_to_string err)
-   | Error (W.For_testing.Pre_claim_setup_unavailable _ | W.For_testing.Durable_drain_failed _) ->
+   | Error
+       ( W.For_testing.Pre_claim_setup_unavailable _
+       | W.For_testing.Pre_claim_ledger_failed _
+       | W.For_testing.Durable_drain_failed _ ) ->
      Alcotest.fail "unexpected drain_error variant on pre-claim Network_unavailable"
    | Ok
        ( W.Drained _ | W.Retry_later _ | W.Lane_deferred _
@@ -1133,7 +1179,8 @@ let test_claim_generation_change_discards_without_sibling_selection () =
             ~base_path
             ~keeper_name:"alpha"
             ~partition_id:partition.partition_id
-            ~generation:partition.generation)
+            ~generation:partition.generation
+          |> Result.map_error P.claim_error_to_string)
      with
      | Some _ -> ()
      | None -> Alcotest.fail "competitor did not win prepared target");
@@ -1185,6 +1232,45 @@ let test_claim_generation_change_discards_without_sibling_selection () =
   Alcotest.(check int) "only the competing worker claimed a target" 1 running;
   Alcotest.(check int) "all siblings remain Ready" 3 ready;
   Alcotest.(check int) "all candidates remain present" 4 (List.length candidates)
+;;
+
+(* Only a claim that wrote nothing may be repeated. A claim that may be
+   written keeps the plain detail, and the worker stops on it. *)
+let test_only_an_unwritten_claim_is_a_pre_claim_error () =
+  Eio_main.run @@ fun _env ->
+  with_temp_base "board-attention-worker-claim-error" @@ fun base_path ->
+  ignore
+    (record ~base_path (candidate ~id:"candidate-claim-error" ~recorded_at:1.0 ())
+     : A.candidate);
+  let step claim_error =
+    W.For_testing.process_next_with_claim_ready_exact
+      ~claim_ready_exact:(fun ~now:_ ~worker_epoch:_ ~base_path:_ ~keeper_name:_
+                            ~partition_id:_ ~generation:_ -> Error claim_error)
+      ~now:(fun () -> 10.0)
+      ~worker_epoch:(P.Worker_epoch.generate ())
+      ~base_path
+      ~keeper_name:"alpha"
+      ~prepare:(fun candidate -> Ok candidate)
+      ~execute:(fun ~before_visit:_ ~on_advance:_ _candidate ->
+        Alcotest.fail "a failed claim dispatched a judgment")
+  in
+  let check_error label expected claim_error =
+    match step claim_error with
+    | Ok _ -> Alcotest.failf "%s: the claim error was lost" label
+    | Error detail ->
+      Alcotest.(check string)
+        label
+        (W.For_testing.drain_error_to_string expected)
+        detail
+  in
+  check_error
+    "nothing was written"
+    (W.For_testing.Pre_claim_ledger_failed "refused")
+    (P.Claim_not_written "refused");
+  check_error
+    "the claim may be written"
+    (W.For_testing.Durable_drain_failed "unsettled")
+    (P.Claim_may_be_written "unsettled")
 ;;
 
 let test_exact_claim_retry_exhaustion_has_no_self_wake () =
@@ -3180,7 +3266,8 @@ let test_consumed_completed_crash_settles_without_duplicate_delivery () =
            ~base_path
            ~keeper_name:"alpha"
            ~partition_id:claim_target.partition_id
-           ~generation:claim_target.generation)
+           ~generation:claim_target.generation
+         |> Result.map_error P.claim_error_to_string)
     with
     | Some partition -> partition
     | None -> Alcotest.fail "existing Consumed root was not claimable"
@@ -3330,7 +3417,8 @@ let test_deferred_lane_retries_without_another_board_signal () =
      records the failure. The failure reaches the Keeper queue once, and the
      candidate is consumed and its root settled. It is never walked again.
    - masc's own record failure: the root is [Blocked] and the candidate keeps
-     its status. It is never walked again.
+     its status. It is not walked again before the Keeper's worker next
+     starts, which returns the root to [Ready].
 
    Only the failure puts anything in the Keeper queue. *)
 type three_way_row =
@@ -3346,6 +3434,7 @@ type three_way_row =
   ; queued : int (* Board-attention events in the Keeper queue *)
   ; walks : int
       (* walks after two drains: the first one and any the next drain makes *)
+  ; walks_after_restart : int (* walks after a restart and a third drain *)
   }
 
 let partition_kind (partition : P.t) =
@@ -3385,6 +3474,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 2
+    ; walks_after_restart = 3
     }
   ; { label = "not every passed slot rested"
     ; absent_candidate = false
@@ -3393,6 +3483,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "consumed"
     ; queued = 1
     ; walks = 1
+    ; walks_after_restart = 1
     }
   ; { label = "a slot's flow was replayed"
     ; absent_candidate = false
@@ -3401,6 +3492,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "a slot's flow could not keep its bookkeeping"
     ; absent_candidate = false
@@ -3412,6 +3504,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "the ledger refused a walk record"
     ; absent_candidate = false
@@ -3421,6 +3514,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "a walk record is visible and unconfirmed"
     ; absent_candidate = false
@@ -3432,6 +3526,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "the completion could not be recorded"
     ; absent_candidate = false
@@ -3443,6 +3538,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "the worker raised"
     ; absent_candidate = false
@@ -3451,6 +3547,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "the candidate ledger lacks the member"
     ; absent_candidate = true
@@ -3459,6 +3556,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "absent"
     ; queued = 0
     ; walks = 0
+    ; walks_after_restart = 0
     }
   ]
 ;;
@@ -3502,8 +3600,82 @@ let test_each_typed_walk_result_takes_one_of_three_ways () =
          (ok (row.label ^ ": next drain")
             (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
           : W.step);
-       Alcotest.(check int) (row.label ^ ": walks") row.walks !walks)
+       Alcotest.(check int) (row.label ^ ": walks") row.walks !walks;
+       let blocked = String.equal row.partition "blocked" in
+       Alcotest.(check int)
+         (row.label ^ ": roots a restart releases")
+         (if blocked then 1 else 0)
+         (ok
+            (row.label ^ ": restart")
+            (P.recover_for_process_start ~now:4.0 ~base_path ~keeper_name:"alpha"));
+       ignore
+         (ok (row.label ^ ": drain after the restart")
+            (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
+          : W.step);
+       Alcotest.(check int)
+         (row.label ^ ": walks after a restart")
+         row.walks_after_restart
+         !walks;
+       if blocked
+       then
+         Alcotest.(check string)
+           (row.label ^ ": the same failure blocks the root again")
+           "blocked"
+           (partition_kind (load_one_partition ~base_path));
+       Alcotest.(check int)
+         (row.label ^ ": Keeper queue after a restart")
+         row.queued
+         (relevant_delivery_count ~base_path ~candidate_id))
     three_way_rows
+;;
+
+(* On 2026-12-22 and 23 a ledger lock refused once left 13 roots [Blocked]
+   and their candidates [Pending], and no restart after it moved them. A
+   restart now gives such a candidate its judgment, and the Keeper gets it
+   once. *)
+let test_a_restart_judges_a_blocked_root_and_delivers_it_once () =
+  with_temp_base "board-attention-worker-blocked-restart" @@ fun base_path ->
+  let persisted = record ~base_path (candidate ~id:"candidate-blocked-restart" ()) in
+  let run label execute =
+    ok label (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
+  in
+  (match
+     run "drain with a failing record" (fun ~before_visit:_ ~on_advance:_ _ ->
+       stopped E.Flow_bookkeeping_failed)
+   with
+   | W.Partition_blocked { candidate_id; _ } ->
+     Alcotest.(check string) "the blocked candidate" persisted.candidate_id candidate_id
+   | _ -> Alcotest.fail "the record failure did not block the root");
+  Alcotest.(check int)
+    "a restart releases the root"
+    1
+    (ok
+       "restart"
+       (P.recover_for_process_start ~now:4.0 ~base_path ~keeper_name:"alpha"));
+  let exact = provenance "after-restart" in
+  (match
+     run "drain after the restart" (fun ~before_visit ~on_advance:_ _ ->
+       walk_recorded "bind after the restart" (before_visit (P.Http_visit exact));
+       Ok (judgment exact J.Relevant))
+   with
+   | W.Judgment_completed { candidate_id; _ } ->
+     Alcotest.(check string) "the judged candidate" persisted.candidate_id candidate_id
+   | _ -> Alcotest.fail "the released root was not judged");
+  let settle label =
+    ok label (W.settle_completed_snapshot ~base_path ~keeper_name:"alpha" ())
+  in
+  (match settle "owner settlement" with
+   | W.Partition_settled _ -> ()
+   | W.No_completed_partition | W.Completed_partitions_held _ ->
+     Alcotest.fail "the judgment after the restart was not settled");
+  (match settle "second owner settlement" with
+   | W.No_completed_partition -> ()
+   | W.Partition_settled _ | W.Completed_partitions_held _ ->
+     Alcotest.fail "the judgment was settled twice");
+  Alcotest.(check int)
+    "the Keeper gets the judgment once"
+    1
+    (relevant_delivery_count ~base_path ~candidate_id:persisted.candidate_id)
 ;;
 
 (* A crash between the two writes leaves the root [Failed] and the candidate
@@ -3526,7 +3698,8 @@ let fail_a_root ~base_path (persisted : A.candidate) =
            ~base_path
            ~keeper_name:"alpha"
            ~partition_id:ready.partition_id
-           ~generation:ready.generation)
+           ~generation:ready.generation
+         |> Result.map_error P.claim_error_to_string)
     with
     | Some claimed -> claimed
     | None -> Alcotest.fail "the Ready root was not claimed"
@@ -4369,6 +4542,10 @@ let () =
             `Quick
             test_worker_exact_callback_integration_and_owner_settlement
         ; Alcotest.test_case
+            "a storage error before a claim leaves the candidate for the next drain"
+            `Quick
+            test_storage_error_before_claim_leaves_the_candidate_for_the_next_drain
+        ; Alcotest.test_case
             "setup error stops before claim"
             `Quick
             test_setup_error_stops_before_claim_without_hot_retry
@@ -4380,6 +4557,10 @@ let () =
             "claim generation change discards without sibling selection"
             `Quick
             test_claim_generation_change_discards_without_sibling_selection
+        ; Alcotest.test_case
+            "only an unwritten claim is a pre-claim error"
+            `Quick
+            test_only_an_unwritten_claim_is_a_pre_claim_error
         ; Alcotest.test_case
             "exact claim retry exhaustion has no self wake"
             `Quick
@@ -4544,6 +4725,10 @@ let () =
             "each typed walk result takes one of three ways"
             `Quick
             test_each_typed_walk_result_takes_one_of_three_ways
+        ; Alcotest.test_case
+            "a restart judges a blocked root and delivers it once"
+            `Quick
+            test_a_restart_judges_a_blocked_root_and_delivers_it_once
         ; Alcotest.test_case
             "a drain delivers the failure a crash left on its root"
             `Quick

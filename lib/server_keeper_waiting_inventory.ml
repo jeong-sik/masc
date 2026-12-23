@@ -6,7 +6,6 @@ type waiting_source =
   | Chat_operation_queued
   | Chat_operation_running
   | Hitl_pending
-  | Fusion_running
   | Schedule_waiting
   | Owner_shutdown
   | Operator_pending_confirm
@@ -25,7 +24,6 @@ type wake_producer =
   | Board_attention_judge
   | Keeper_owner_actor
   | Keeper_supervisor
-  | Fusion_sink
   | Connector_attention_hook
   | Hitl_resolution_hook
   | Keeper_ask_answer
@@ -38,7 +36,6 @@ type wake_producer =
   | Keeper_delegate
   | Keeper_composition
   | Keeper_fork
-  | Keeper_job
   | Keeper_check_run
   | Patchbay_runtime
   | Read_model_reader
@@ -59,7 +56,6 @@ type next_action =
   | Inspect_keeper_shutdown_record
   | Operator_resolve_hitl
   | Repair_external_attention_store
-  | Await_fusion_completion
   | Operator_confirm_action
   | Repair_schedule_ledger
   | Repair_operator_pending_confirms
@@ -91,7 +87,6 @@ let next_action_to_string = function
   | Inspect_keeper_shutdown_record -> "inspect_keeper_shutdown_record"
   | Operator_resolve_hitl -> "operator_resolve_hitl"
   | Repair_external_attention_store -> "repair_external_attention_store"
-  | Await_fusion_completion -> "await_fusion_completion"
   | Operator_confirm_action -> "operator_confirm_action"
   | Repair_schedule_ledger -> "repair_schedule_ledger"
   | Repair_operator_pending_confirms -> "repair_operator_pending_confirms"
@@ -138,7 +133,6 @@ let source_to_string = function
   | Chat_operation_queued -> "chat_operation_queued"
   | Chat_operation_running -> "chat_operation_running"
   | Hitl_pending -> "hitl_pending"
-  | Fusion_running -> "fusion_running"
   | Schedule_waiting -> "schedule_waiting"
   | Owner_shutdown -> "owner_shutdown"
   | Operator_pending_confirm -> "operator_pending_confirm"
@@ -152,7 +146,6 @@ let all_waiting_sources =
   ; Chat_operation_queued
   ; Chat_operation_running
   ; Hitl_pending
-  ; Fusion_running
   ; Schedule_waiting
   ; Owner_shutdown
   ; Operator_pending_confirm
@@ -176,7 +169,6 @@ let wake_producer_to_string = function
   | Board_attention_judge -> "board_attention_judge"
   | Keeper_owner_actor -> "keeper_owner_actor"
   | Keeper_supervisor -> "keeper_supervisor"
-  | Fusion_sink -> "fusion_sink"
   | Connector_attention_hook -> "connector_attention_hook"
   | Hitl_resolution_hook -> "hitl_resolution_hook"
   | Keeper_ask_answer -> "keeper_ask_answer"
@@ -187,7 +179,6 @@ let wake_producer_to_string = function
   | Completion_authority -> "completion_authority"
   | Keeper_composition -> "keeper_composition"
   | Keeper_fork -> "keeper_fork"
-  | Keeper_job -> "keeper_job"
   | Keeper_check_run -> "keeper_check_run"
   | Patchbay_runtime -> "patchbay_runtime"
   | Keeper_workspace_message -> "keeper_workspace_message"
@@ -200,7 +191,6 @@ let wake_producer_of_payload : Keeper_event_queue.stimulus_payload -> wake_produ
   | Board_routing_pending _ | Board_signal _ -> Board_dispatch
   | Board_attention _ -> Board_attention_judge
   | Bootstrap -> Keeper_supervisor
-  | Fusion_completed _ -> Fusion_sink
   | Schedule_due _ -> Schedule_runner
   | Connector_attention _ -> Connector_attention_hook
   | Hitl_resolved _ -> Hitl_resolution_hook
@@ -213,7 +203,6 @@ let wake_producer_of_payload : Keeper_event_queue.stimulus_payload -> wake_produ
   | Composition_completed _ -> Keeper_composition
   | Tool_result_ready _ -> Keeper_owner_actor
   | Fork_completed _ -> Keeper_fork
-  | Owned_job_completed _ -> Keeper_job
   | Check_run_finished _ -> Keeper_check_run
   | Patchbay_event _ -> Patchbay_runtime
 ;;
@@ -273,7 +262,6 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
   | Board_routing_pending _ | Board_signal _
   | Board_attention _
   | Bootstrap
-  | Fusion_completed _
   | Schedule_due _
   | Connector_attention _
   | Hitl_resolved _ -> []
@@ -286,10 +274,6 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
   | Fork_completed c ->
     [ "fork_id", `String c.fk_id; "receipt", `String c.fk_receipt
     ; "channel", Keeper_continuation_channel.public_yojson c.fk_channel ]
-  | Owned_job_completed completion ->
-    [ "job_id", `String (Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id)
-    ; "source", Keeper_owned_job_identity.source_to_json completion.oj_source
-    ; "channel", Keeper_continuation_channel.public_yojson completion.oj_channel ]
   | Check_run_finished finish ->
     [ "check_run_id", `String finish.cr_run_id
     ; "channel", Keeper_continuation_channel.public_yojson finish.cr_channel ]
@@ -306,11 +290,6 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
 let queue_payload_what ~quotes_patches : Keeper_event_queue.stimulus_payload -> string = function
   | Board_routing_pending _ | Board_signal _ | Board_attention _ -> "Board 알림 대기"
   | Bootstrap -> "기동 직후 첫 턴"
-  | Fusion_completed completion ->
-    (match completion.terminal with
-     | Fusion_succeeded _ -> Printf.sprintf "Fusion 결과 도착 · %s" completion.run_id
-     | Fusion_failed _ -> Printf.sprintf "Fusion 실패 · %s" completion.run_id
-     | Fusion_cancelled -> Printf.sprintf "Fusion 취소됨 · %s" completion.run_id)
   | Schedule_due wake ->
     Printf.sprintf
       "예약 실행 시각 도래 · %s"
@@ -343,8 +322,6 @@ let queue_payload_what ~quotes_patches : Keeper_event_queue.stimulus_payload -> 
        Printf.sprintf "%s가 끝내지 못함 · %s" dc.dc_keeper dc.dc_operation_id)
   | Tool_result_ready _ -> "도구 결과 확인 예정"
   | Fork_completed c -> "분기 결과 도착 · " ^ c.fk_id
-  | Owned_job_completed completion ->
-    "실행 결과 도착 · " ^ Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id
   (* This read is public and the sentence can quote what the check printed,
      so only the run is named. *)
   | Check_run_finished finish -> "검사 종료 · " ^ finish.cr_run_id
@@ -426,10 +403,10 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                 Some ((event_id, stimulus.arrived_at) :: Option.value members ~default:[]))
              groups
          | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
-         | Fusion_completed _ | Schedule_due _ | Hitl_resolved _ | Ask_answered _
+         | Schedule_due _ | Hitl_resolved _ | Ask_answered _
          | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
          | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
-         | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
+         | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
       By_urgency.empty selections
   in
   (* Members keep queue order, so the first one is the row the group takes
@@ -447,10 +424,10 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                       :: Option.value members ~default:[]))
              groups
          | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
-         | Fusion_completed _ | Schedule_due _ | Connector_attention _ | Hitl_resolved _
+         | Schedule_due _ | Connector_attention _ | Hitl_resolved _
          | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
          | Workspace_message _ | Delegate_completed _ | Composition_completed _
-         | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
+         | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
       By_urgency.empty selections
     |> By_urgency.map List.rev
   in
@@ -467,10 +444,10 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
              Option.value (String_map.find_opt wake.schedule_id acc) ~default:[]
            in
            String_map.add wake.schedule_id ((wake, selection) :: existing) acc
-         | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap | Fusion_completed _
+         | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap
          | Connector_attention _ | Hitl_resolved _ | Ask_answered _
          | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-         | Workspace_message _ | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _
+         | Workspace_message _ | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Check_run_finished _
          | Fork_completed _
          | Patchbay_event _ -> acc)
       String_map.empty selections
@@ -503,10 +480,10 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
         | Keeper_event_queue.Board_routing_pending _ | Board_signal _ | Board_attention _ ->
           [ "source_ref", `String source_ref
           ; "source_incarnation", `String (Int64.to_string selection.admitted_revision) ]
-        | Bootstrap | Fusion_completed _ | Schedule_due _ | Connector_attention _
+        | Bootstrap | Schedule_due _ | Connector_attention _
         | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
         | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-        | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
+        | Composition_completed _ | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
         | Patchbay_event _ ->
         [ "queue_index", `Int queue_index
         ; "post_id", `String stimulus.post_id
@@ -539,11 +516,11 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
         | Keeper_event_queue.Schedule_due wake ->
           Option.map (fun members -> wake, members) (schedule_group wake.schedule_id)
         | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-        | Keeper_event_queue.Board_attention _ | Keeper_event_queue.Fusion_completed _
+        | Keeper_event_queue.Board_attention _
         | Keeper_event_queue.Connector_attention _ | Keeper_event_queue.Hitl_resolved _
         | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
         | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-        | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
+        | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
         | Keeper_event_queue.Fork_completed _
         | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
       in
@@ -702,10 +679,10 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                     :: acc)
                  rest)
           | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
-          | Fusion_completed _ | Schedule_due _ | Hitl_resolved _ | Ask_answered _
+          | Schedule_due _ | Hitl_resolved _ | Ask_answered _
           | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
           | Delegate_completed _ | Composition_completed _
-          | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> single_row ()))
+          | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> single_row ()))
   in
   go 0 [] selections
 ;;
@@ -1020,35 +997,6 @@ let external_attention_store_error_rows ~keeper_name = function
     ]
 ;;
 
-let fusion_rows keeper_name runs =
-  runs
-  |> List.filter_map (fun (run : Fusion_run_registry.run) ->
-    if not (String.equal run.keeper keeper_name)
-    then None
-    else
-      match run.status with
-      | Fusion_run_registry.Running ->
-        Some
-          { keeper_name = Some keeper_name
-          ; source = Fusion_running
-          ; bearing = Holds_state
-          ; waiting_on = run.run_id
-          ; what = Printf.sprintf "Fusion 실행 중 · %s" run.preset
-          ; wake_producer = Fusion_sink
-          ; since = Some run.started_at
-          ; due_at = None
-          ; next_action = Await_fusion_completion
-          ; detail =
-              `Assoc
-                [ "run_id", `String run.run_id
-                ; "preset", `String run.preset
-                ; "status", `String (Fusion_run_registry.status_label run.status)
-                ]
-          }
-      | Completed _ -> None)
-;;
-
-
 let pending_confirm_row ?keeper_name
       (entry : Workspace_hooks.operator_pending_confirm_request)
   =
@@ -1272,7 +1220,7 @@ let keeper_names_or_error_rows config =
    until that source finishes; any other row is something it waits on. *)
 let defers (row : waiting_row) =
   match row.source with
-  | Fusion_running | Owner_shutdown -> true
+  | Owner_shutdown -> true
   | Event_queue_pending | Chat_operation_queued | Chat_operation_running
   | Hitl_pending | Schedule_waiting | Operator_pending_confirm
   | Runtime_quota_spent | Read_error | Observation_unavailable -> false
@@ -1644,7 +1592,7 @@ let runtime_quota_spent_rows ~now ~base_path keeper_name =
          ])
 ;;
 
-let keeper_rows ~now ~config ~pending_approvals ~fusion_runs ~pending_confirms keeper_names =
+let keeper_rows ~now ~config ~pending_approvals ~pending_confirms keeper_names =
   let base_path = config.Workspace.base_path in
   (* Both stores preserve positions, including errors and duplicate names.
      Only the durable reads enter the batch. Owner and registry lookups
@@ -1664,7 +1612,6 @@ let keeper_rows ~now ~config ~pending_approvals ~fusion_runs ~pending_confirms k
       @ owner_shutdown_rows ~config keeper_name owner
       @ hitl_rows keeper_name pending_approvals
       @ external_attention_store_error_rows ~keeper_name attention_error
-      @ fusion_rows keeper_name fusion_runs
       @ pending_confirm_rows [ keeper_name ] pending_confirms
       @ runtime_quota_spent_rows ~now ~base_path keeper_name
     in
@@ -1735,7 +1682,6 @@ let read_inventory_for_census ?keeper_name ~now ~keeper_names
       , Keeper_approval_queue_result.approval_queue_unavailable_state_json error
       , [ pending_approval_read_error error ] )
   in
-  let fusion_runs = Fusion_run_registry.list_runs (Fusion_run_registry.global ()) in
   let pending_confirm_before = Pending_confirm_observation.read config in
   let pending_confirms, pending_confirm_read_error_rows =
     pending_confirms_or_error_rows config
@@ -1749,8 +1695,7 @@ let read_inventory_for_census ?keeper_name ~now ~keeper_names
   in
   let busy_names = busy_keeper_names ~base_path:config.Workspace.base_path in
   let per_keeper =
-    keeper_rows ~now ~config ~pending_approvals ~fusion_runs
-      ~pending_confirms keeper_names
+    keeper_rows ~now ~config ~pending_approvals ~pending_confirms keeper_names
     |> List.map (fun (keeper_name, queue_residence, rows) ->
       let rows = rows @ rows_for_keeper keeper_name schedule_rows in
       keeper_name, keeper_is_busy busy_names keeper_name, queue_residence, rows)

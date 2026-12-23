@@ -398,6 +398,7 @@ let test_observe_names_the_front_by_the_message_that_opens_it () =
     | Model_input_front.Stored.After_history { message; digest = _ } -> "after_history", message
     | Model_input_front.Stored.Empty_history -> "empty_history", -1
     | Model_input_front.Stored.Floor -> "floor", -1
+    | Model_input_front.Stored.Handoff_list -> "handoff_list", -1
   in
   check (pair string int) "a window that skipped atoms 0 and 1 opens at message 3"
     ("at_atom", 3) (message (observed 2));
@@ -480,6 +481,23 @@ let test_a_floor_record_drops_the_seed () =
   check dropped_t "and drops no position" [] (dropped_reasons read)
 ;;
 
+let test_a_handoff_list_record_names_no_place_in_the_history () =
+  let rows ~refused =
+    [ recorded ~turn:4 ~transmitted_atoms:3
+        (Model_input_front.Stored.At_atom (witness_of offset_history 1))
+    ; recorded ~turn:5 ~refused ~transmitted_atoms:2 Model_input_front.Stored.Handoff_list
+    ]
+  in
+  let answered = read_rows offset_history (rows ~refused:false) in
+  check bool "the newest answer went to a handoff list, so no older front seeds" true
+    (Option.is_none answered.seed);
+  check dropped_t "and no position was lost" [] (dropped_reasons answered);
+  let refused = read_rows offset_history (rows ~refused:true) in
+  check bool "a refused handoff list refuses no place either" true
+    (Option.is_none refused.refused_start);
+  check dropped_t "and drops nothing" [] (dropped_reasons refused)
+;;
+
 let test_a_refused_whole_history_starts_at_the_first_atom () =
   let read =
     read_rows offset_history
@@ -530,6 +548,8 @@ let () =
         ; test_case "a whole-history record leaves the older front" `Quick
             test_a_whole_history_record_leaves_the_older_front
         ; test_case "a floor record drops the seed" `Quick test_a_floor_record_drops_the_seed
+        ; test_case "a handoff list record names no place in the history" `Quick
+            test_a_handoff_list_record_names_no_place_in_the_history
         ; test_case "a refused whole history starts at the first atom" `Quick
             test_a_refused_whole_history_starts_at_the_first_atom
         ; test_case "a record with the old window keys does not decode" `Quick

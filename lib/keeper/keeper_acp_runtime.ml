@@ -7,6 +7,7 @@ module Session_store = Keeper_official_client_session_store
 module Claim = Keeper_official_client_claim
 module Acp = Runtime_acp_client
 module Session = Keeper_acp_session
+module Start_list = Keeper_acp_start_list
 module Muse_log = Runtime_muse_session_log
 
 let config_error = Host.config_error
@@ -136,67 +137,6 @@ let clear_rollover_marker ~base_path ~keeper_id =
 
 let prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry =
   planned_fresh_rollover || force_fresh_retry
-;;
-
-let is_non_carried_message (m : Agent_core.Types.message) =
-  m.role <> Agent_core.Types.System && not (Host.is_carried_on_resume m)
-;;
-
-(* The list a Start composes from. The turn's own list, with any canonical
-   turns it lacks appended, keeps the turn's message numbers, so it starts at
-   the turn's first message. A handoff list comes from the canonical turn
-   store, not the checkpoint, and is numbered from 0. *)
-type start_list =
-  | Start_from_handoff of Agent_core.Types.message list
-  | Start_from_turn of Agent_core.Types.message list
-
-let start_list_messages = function
-  | Start_from_handoff messages | Start_from_turn messages -> messages
-;;
-
-let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_handoff messages =
-  if prefer_handoff
-  then (
-    match
-      Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id
-      |> Result.map (fun handoff ->
-        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-          Keeper_canonical_turn_store.handoff_messages handoff))
-    with
-    | Ok (_ :: _ as handoff_messages) ->
-      let carried_system =
-        List.filter
-          (fun (m : Agent_core.Types.message) ->
-             m.role = Agent_core.Types.System || Host.is_carried_on_resume m)
-          messages
-      in
-      let safe_nudges = List.filter is_non_carried_message appended_nudges in
-      Start_from_handoff (carried_system @ handoff_messages @ safe_nudges)
-    | Ok [] | Error _ ->
-      (match
-         Keeper_canonical_hydrate.missing_turns
-           ~keepers_dir
-           ~keeper_id
-           ~existing_messages:messages
-       with
-       | Ok [] -> Start_from_turn messages
-       | Ok extra_msgs -> Start_from_turn (messages @ extra_msgs)
-       | Error _ -> Start_from_turn messages))
-  else (
-    match
-      Keeper_canonical_hydrate.missing_turns
-        ~keepers_dir
-        ~keeper_id
-        ~existing_messages:messages
-    with
-    | Ok [] -> Start_from_turn messages
-    | Ok extra_msgs -> Start_from_turn (messages @ extra_msgs)
-    | Error err ->
-      Log.Keeper.warn
-        ~keeper_name:keeper_id
-        "canonical handoff context load skipped for ACP start: %s"
-        (Keeper_canonical_turn_store.store_error_to_string err);
-      Start_from_turn messages)
 ;;
 
 (* One table for a provider refusal, whether the host answered the request with
@@ -349,14 +289,14 @@ let should_evict_persistent_child_on_error = function
   | Acp.Message_over_client_limit _ -> false
 ;;
 
-let recovery_failure_of_acp_error = function
-  | Acp.Invalid_config _ | Acp.Login_missing -> Session_store.Pre_dispatch_failed
-  | Acp.Spawn_refused refusal -> Session_store.recovery_failure_of_spawn_refusal refusal
-  | Acp.Protocol_error _ -> Session_store.Protocol_failed
+let session_failure_of_acp_error : _ -> Session_store.failure = function
+  | Acp.Invalid_config _ | Acp.Login_missing -> Transient Pre_dispatch_failed
+  | Acp.Spawn_refused refusal -> Session_store.failure_of_spawn_refusal refusal
+  | Acp.Protocol_error _ -> Recovery Protocol_failed
   | Acp.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
   | Acp.Host_turn_failed
       { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ } ->
-    Session_store.Input_rejected Session_store.Bootstrap_floor_exceeded
+    Recovery (Input_rejected Bootstrap_floor_exceeded)
   | Acp.Host_turn_failed
       { refusal =
           ( None
@@ -380,11 +320,9 @@ let recovery_failure_of_acp_error = function
               | Llm_provider.Retry.Signal_authorization_error _
               | Llm_provider.Retry.Signal_provider_unavailable _ ) )
       ; _
-      } -> Session_store.Provider_rejected
-  | Acp.Timeout _ -> Session_store.Transport_interrupted
-  | Acp.Process_exited _ -> Session_store.Transport_interrupted
-  | Acp.Client_closed -> Session_store.Transport_interrupted
-  | Acp.Message_over_client_limit _ -> Session_store.Pre_dispatch_failed
+      } -> Recovery Provider_rejected
+  | Acp.Timeout _ | Acp.Process_exited _ | Acp.Client_closed -> Recovery Transport_interrupted
+  | Acp.Message_over_client_limit _ -> Transient Pre_dispatch_failed
 ;;
 
 (* A context overflow is judged by when it came: in a Gate continuation the
@@ -397,6 +335,7 @@ let classify_context_overflow
       ~session_full_detail
       ~after_activity_detail
       ~before_activity_error
+  : Session_store.failure * Agent_core.Error.t
   =
   let reported detail =
     Agent_core.Error.Provider
@@ -405,24 +344,25 @@ let classify_context_overflow
   in
   if is_gate_continuation
   then
-    ( Session_store.Vendor_session_full
-        (if activity_observed
-         then Session_store.Activity_observed
-         else Session_store.No_activity_observed)
+    ( Recovery
+        (Vendor_session_full
+           (if activity_observed then Activity_observed else No_activity_observed))
     , reported session_full_detail )
   else if activity_observed
-  then Session_store.Input_rejected Session_store.Effect_fenced, reported after_activity_detail
-  else Session_store.Input_rejected Session_store.Bootstrap_floor_exceeded, before_activity_error
+  then Recovery (Input_rejected Effect_fenced), reported after_activity_detail
+  else Recovery (Input_rejected Bootstrap_floor_exceeded), before_activity_error
 ;;
 
-let classify_prompt_error ~is_gate_continuation ~activity_observed = function
+let classify_prompt_error ~is_gate_continuation ~activity_observed
+  : _ -> Session_store.failure * Agent_core.Error.t
+  = function
   | ( Acp.Rpc_error {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
     | Acp.Host_turn_failed {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
     ) as err ->
     (match Keeper_fork_laws.body_decision Provider_413 activity_observed with
-     | Refused_body -> recovery_failure_of_acp_error err, acp_error_to_core_error err
+     | Refused_body -> session_failure_of_acp_error err, acp_error_to_core_error err
      | Fence_response | Fit_locally ->
-       Session_store.Input_rejected Session_store.Effect_fenced,
+       Recovery (Input_rejected Effect_fenced),
        Agent_core.Error.Provider
          (Llm_provider.Error.ProviderReportedError
             { provider="acp"; error_type=Some "body_refused_after_activity"
@@ -500,7 +440,7 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
     | Acp.Process_exited _
     | Acp.Client_closed
     | Acp.Message_over_client_limit _ ) as err ->
-    recovery_failure_of_acp_error err, acp_error_to_core_error err
+    session_failure_of_acp_error err, acp_error_to_core_error err
 ;;
 
 let should_evict_on_session_setup_error = function
@@ -2101,7 +2041,7 @@ let first_atom_with_row
 (* What the fresh session after a rollover or an overflow retry starts from
    decides the list both ACP producers compact. That start sends the handoff
    list when it holds anything, else the run's message history
-   ({!hydrate_start_list}). The history is [initial_messages], never a
+   ({!Start_list.load}). The history is [initial_messages], never a
    projected start window: a boundary covers everything before it, so the
    turns in front of the window would count as archived and the watermark
    would prune their rows. *)
@@ -2407,15 +2347,6 @@ let effective_held_for_resume ~resume_system_notice previously_held =
       previously_held
 ;;
 
-let rec drop_prefix n xs =
-  if n <= 0
-  then xs
-  else (
-    match xs with
-    | [] -> []
-    | _ :: rest -> drop_prefix (n - 1) rest)
-;;
-
 (* ── Main Keeper ACP turn execution ───────────────────────────────────────── *)
 
 (* A profile masc writes for the host is part of the session's tool surface:
@@ -2461,22 +2392,26 @@ let reconcile_prepared_tools ?account_home ?continuation ~driver ~native_posture
       Ok (Session_store.reconcile_tool_surface claim_plan ~tool_surface_sha256, tool_surface_sha256)
 ;;
 
-(* The start range a fresh session sent, as the host composed it. Kept until
-   the prompt answers so the agent's count is written against that very
-   range. *)
+(* The range of the turn's list a fresh session sent, as the host composed
+   it. Kept until the prompt answers so the agent's count is written against
+   that very range. A handoff list's range is none of the history's. *)
 type sent_start =
   { openings : Runtime_model_input_tail_window.openings
-  ; sends_from : int
+  ; place : Keeper_request_start.place
   }
 
-let ledger_request ~system_prompt ~tools { openings; sends_from } =
+let ledger_request ~system_prompt ~tools { openings; place } =
   let atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
   (* The host reports where the request starts as a message number
      ({!Runtime_model_input_tail_window.sends_from}) taken on these openings,
      so it falls on the list; the range's first atom is the one that message
      or the next unpinned one opens or joins. *)
   let first_atom =
-    match Runtime_model_input_tail_window.atom_at_or_after openings ~message:sends_from with
+    match
+      Runtime_model_input_tail_window.atom_at_or_after
+        openings
+        ~message:place.Keeper_request_start.message
+    with
     | Runtime_model_input_tail_window.Position atom -> atom
     | Runtime_model_input_tail_window.Before_list -> 0
     | Runtime_model_input_tail_window.Past_list -> atom_count
@@ -2863,14 +2798,6 @@ let run_without_lifecycle
     reconcile_prepared_tools ?account_home:config.oauth_source ?continuation:official_client_continuation
       ~driver:config.driver ~native_posture ~claim_plan prepared
   in
-  let initial_non_carried_count =
-    List.length (List.filter is_non_carried_message initial_messages)
-  in
-  let before_turn_nudges =
-    prepared.messages
-    |> List.filter is_non_carried_message
-    |> drop_prefix initial_non_carried_count
-  in
   let system_guard =
     Host.canonical_system_guard
       ~raw_system_prompt:prepared.system_prompt
@@ -2879,7 +2806,7 @@ let run_without_lifecycle
   in
   let { Keeper_canonical_source.message_count; sha256 = snapshot_sha256 } =
     Keeper_canonical_source.of_turn ~history_front ~system_guard ~initial_messages
-      ~nudges:before_turn_nudges
+      ~nudges:(Start_list.nudges_after ~initial:initial_messages prepared.messages)
   in
   let prepared =
     match posture_notes with
@@ -2961,60 +2888,97 @@ let run_without_lifecycle
       | None -> capacity_bytes
       | Some budget -> Int.min capacity_bytes (reserved_bytes + budget)
     in
+    let project
+          ~first_message ~carried_front_seed ~librarian_front ~turn_start ~on_window ~on_front messages
+      =
+      Host.start_range_projection
+        ~input_source
+        ?argument_projection:
+          (Option.bind argument_source (fun source ->
+             Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
+        ~capacity_bytes:start_capacity_bytes
+        ~unbounded_capacity_bytes
+        ~reserved_bytes
+        ?on_model_input_window_observation:on_window
+        ?carried_front_seed
+        ?librarian_front
+        ~on_carried_front:on_front
+        ~turn_start
+        ~first_message
+        ~base_path
+        ~keeper_name
+        ~runtime_id
+        ~finish
+        messages
+    in
+    let observe_front front ~transmitted_bytes ~sends_from =
+      Option.iter (fun observe -> observe front ~transmitted_bytes ~sends_from) on_carried_front
+    in
     let start =
-      hydrate_start_list
-        ~appended_nudges:before_turn_nudges
+      Start_list.load
         ~keepers_dir
         ~keeper_id:keeper_name
         ~prefer_handoff
+        ~initial:initial_messages
         messages
     in
-    let hydrated = start_list_messages start in
-    let first_message =
-      match start with
-      | Start_from_turn _ -> Keeper_turn_history.front_first_message history_front
-      | Start_from_handoff _ -> 0
-    in
-    (* The same list the host composes from, so atom positions agree. *)
-    let source_messages = Runtime_model_input_tail_window.for_compaction_replay hydrated in
-    let openings = Runtime_model_input_tail_window.openings_from ~first_message source_messages in
-    let carried_front_seed =
-      match Keeper_request_source.trace_id input_source with
-      | None -> carried_front_seed
-      | Some session_id ->
-        seed_past_max_context
-          ~keeper_name
-          ~runtime_id
-          ~session_id
-          ~input_limit
-          ~librarian_front
-          ~turn_start
-          ~openings
-          carried_front_seed
-    in
-    let on_carried_front front ~transmitted_bytes ~sends_from =
-      sent_start := Some { openings; sends_from };
-      Option.iter (fun observe -> observe front ~transmitted_bytes ~sends_from) on_carried_front
-    in
-    Host.start_range_projection
-      ~input_source
-      ?argument_projection:
-        (Option.bind argument_source (fun source ->
-           Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
-      ~capacity_bytes:start_capacity_bytes
-      ~unbounded_capacity_bytes
-      ~reserved_bytes
-      ?on_model_input_window_observation
-      ?carried_front_seed
-      ?librarian_front
-      ~on_carried_front
-      ~turn_start
-      ~first_message
-      ~base_path
-      ~keeper_name
-      ~runtime_id
-      ~finish
-      hydrated
+    match start with
+    | Start_list.From_turn messages ->
+      let first_message = Keeper_turn_history.front_first_message history_front in
+      (* The same list the host composes from, so atom positions agree. *)
+      let openings =
+        Runtime_model_input_tail_window.openings_from
+          ~first_message
+          (Runtime_model_input_tail_window.for_compaction_replay messages)
+      in
+      let carried_front_seed =
+        match Keeper_request_source.trace_id input_source with
+        | None -> carried_front_seed
+        | Some session_id ->
+          seed_past_max_context
+            ~keeper_name
+            ~runtime_id
+            ~session_id
+            ~input_limit
+            ~librarian_front
+            ~turn_start
+            ~openings
+            carried_front_seed
+      in
+      project
+        ~first_message
+        ~carried_front_seed
+        ~librarian_front
+        ~turn_start
+        ~on_window:on_model_input_window_observation
+        ~on_front:(fun front ~transmitted_bytes ~place ->
+          sent_start := Some { openings; place };
+          observe_front
+            front
+            ~transmitted_bytes
+            ~sends_from:(Keeper_request_start.From_message place))
+        messages
+    | Start_list.From_handoff handoff ->
+      (* The recorded fronts and the size ledger hold places in the history.
+         This list has none, so neither is read or written for it. *)
+      project
+        ~first_message:0
+        ~carried_front_seed:None
+        ~librarian_front:
+          (Option.map (Start_list.read_end ~history:initial_messages handoff) librarian_front)
+        ~turn_start:Start_list.turn_start
+        ~on_window:
+          (Option.map
+             (fun observe window -> observe (Start_list.window_observation window))
+             on_model_input_window_observation)
+        ~on_front:(fun front ~transmitted_bytes ~place:_ ->
+          (* A fit before this one may have composed the turn's list. *)
+          sent_start := None;
+          observe_front
+            front
+            ~transmitted_bytes
+            ~sends_from:Keeper_request_start.From_handoff_list)
+        (Start_list.messages start)
   in
   let* messages =
     if is_resume
@@ -3196,7 +3160,7 @@ let run_without_lifecycle
     | Error (Keeper_acp_start_fit.Failed error) -> Error error
     | Error (Keeper_acp_start_fit.Over over) ->
       let err = Acp.Message_over_client_limit over in
-      Claim.fails_as claim (recovery_failure_of_acp_error err);
+      Claim.fails_as claim (session_failure_of_acp_error err);
       Error (acp_error_to_core_error err)
   in
   let build_fallback_start_prompt ~prefer_handoff ~use_meta_append () =
@@ -3215,7 +3179,7 @@ let run_without_lifecycle
     let setup_failure err =
       Response.record response_clock (Time_compat.now ());
       if should_evict_on_session_setup_error err then evict_or_close ();
-      Claim.fails_as claim (recovery_failure_of_acp_error err);
+      Claim.fails_as claim (session_failure_of_acp_error err);
       acp_error_to_core_error err
     in
     let close_session_best_effort sid =
@@ -3240,7 +3204,7 @@ let run_without_lifecycle
       let* () =
         if goal_images <> [] && not (Acp.capabilities entry.client).image_prompt
         then (
-          Claim.fails_as claim Session_store.Pre_dispatch_failed;
+          Claim.fails_as claim (Transient Pre_dispatch_failed);
           Error
             (Agent_core.Error.Provider
                (Llm_provider.Error.ProviderReportedError
@@ -3408,7 +3372,7 @@ let run_without_lifecycle
              | `Unsupported ->
                if is_gate_continuation
                then (
-                 Claim.fails_as claim Session_store.Pre_dispatch_failed;
+                 Claim.fails_as claim (Transient Pre_dispatch_failed);
                  Error
                    (Keeper_official_client_session_refusal.core_error
                       Keeper_official_client_session_refusal.Gate_continuation_unresumable))
@@ -3427,7 +3391,7 @@ let run_without_lifecycle
                then (
                  (* Gate continuation MUST bind strictly to its settled session;
                     never fall back to a fresh session and run effects there. *)
-                 Claim.fails_as claim Session_store.Pre_dispatch_failed;
+                 Claim.fails_as claim (Transient Pre_dispatch_failed);
                  Error
                    (Keeper_official_client_session_refusal.core_error
                       Keeper_official_client_session_refusal.Gate_continuation_unresumable))
@@ -3436,7 +3400,7 @@ let run_without_lifecycle
                  (* A resume failure followed by a fresh start is no
                     longer the turn's result. Adopt only the returned one. *)
                  Response.record response_clock returned_at;
-                 Claim.fails_as claim (recovery_failure_of_acp_error err);
+                 Claim.fails_as claim (session_failure_of_acp_error err);
                  Error (acp_error_to_core_error err))
                else (
                  (* Child restarted or prior session gone: open a clean session with
@@ -3477,7 +3441,7 @@ let run_without_lifecycle
         |> Result.map_error (fun over ->
           ignore (reduce_previous () : bool);
           let err = Acp.Message_over_client_limit over in
-          Claim.fails_as claim (recovery_failure_of_acp_error err);
+          Claim.fails_as claim (session_failure_of_acp_error err);
           acp_error_to_core_error err)
       in
       let position =
@@ -3523,7 +3487,7 @@ let run_without_lifecycle
         | Ok () -> Ok ()
         | Error error ->
           if not !input_started then on_input_never_sent ();
-          Claim.fails_as claim Session_store.Pre_dispatch_failed;
+          Claim.fails_as claim (Transient Pre_dispatch_failed);
           Error error
       in
       let record_input () =
@@ -3798,7 +3762,7 @@ let run_without_lifecycle
       (match Atomic.get initialization with
        | Some (observed, at) when observed == err -> Response.record response_clock at
        | Some _ | None -> ());
-      Claim.fails_as claim (recovery_failure_of_acp_error err);
+      Claim.fails_as claim (session_failure_of_acp_error err);
       acp_error_to_core_error err
     in
     match Eio_context.get_root_switch_opt () with
@@ -3830,7 +3794,7 @@ let run_without_lifecycle
              Acp.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
            | Keeper_acp_pool.Keeper_folder dir -> Ok dir)
           |> Result.map_error (fun err ->
-            Claim.fails_as claim (recovery_failure_of_acp_error err);
+            Claim.fails_as claim (session_failure_of_acp_error err);
             acp_error_to_core_error err)
         in
         let turn_slot = ref None in
@@ -3945,7 +3909,7 @@ let run_without_lifecycle
           Claim.mark_turn_started claim ~session_id ~turn_id
           |> Result.map_error internal_error
         in
-        Claim.fails_as claim Session_store.Host_hook_failed;
+        Claim.fails_as claim (Recovery Host_hook_failed);
         let latency_ms =
           Int.of_float (Float.max 0.0 ((Time_compat.now () -. started_at) *. 1000.0))
         in
@@ -4010,7 +3974,7 @@ let run_without_lifecycle
           Claim.mark_turn_started claim ~session_id ~turn_id
           |> Result.map_error internal_error
         in
-        Claim.fails_as claim Session_store.Host_hook_failed;
+        Claim.fails_as claim (Recovery Host_hook_failed);
         let* () =
           match !terminal_error with
           | None -> Ok ()
@@ -4496,7 +4460,7 @@ module For_testing = struct
   let should_evict_persistent_child_on_error = should_evict_persistent_child_on_error
   let native_cwd_of_posture = native_cwd_of_posture
   let declared_skills_dirs = declared_skills_dirs
-  let recovery_failure_of_acp_error = recovery_failure_of_acp_error
+  let session_failure_of_acp_error = session_failure_of_acp_error
   let classify_prompt_error = classify_prompt_error
   let api_usage_of_acp_usage = api_usage_of_acp_usage
   let usage_is_nonzero = usage_is_nonzero
@@ -4549,10 +4513,6 @@ module For_testing = struct
   ;;
   let prefer_handoff_for_start = prefer_handoff_for_start
   let start_unless_stopped = start_unless_stopped
-  let hydrate_start_messages ?appended_nudges ~keepers_dir ~keeper_id ~prefer_handoff messages =
-    start_list_messages
-      (hydrate_start_list ?appended_nudges ~keepers_dir ~keeper_id ~prefer_handoff messages)
-  ;;
   let compact_once_for_overflow = compact_once_for_overflow
   let overflow_trigger = overflow_trigger
 

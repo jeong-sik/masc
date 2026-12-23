@@ -110,9 +110,8 @@ function toPreparationReq(raw: unknown): string {
   return s
 }
 
-export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
+function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
   const r = isRecord(raw) ? raw : {}
-  const name = String(r.name ?? '')
   const group = typeof r.group === 'string' ? r.group : null
   const ownership = toOwnership(r)
   const portrait = toPortrait(r.portrait)
@@ -130,7 +129,6 @@ export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
   if (r.declaration_only === true) {
     return {
       __typename: 'KeeperRosterDeclared',
-      name,
       group,
       ownership,
       status: typeof r.status === 'string' ? r.status : 'unbooted',
@@ -150,7 +148,6 @@ export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
     const meta = isRecord(r.meta) ? r.meta : null
     return {
       __typename: 'KeeperRosterUnreadable',
-      name,
       group,
       ownership,
       keepaliveRunning: r.keepalive_running === true,
@@ -186,7 +183,6 @@ export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
 
   return {
     __typename: 'KeeperRosterReady',
-    name,
     group,
     ownership,
     meta: {
@@ -225,6 +221,12 @@ export function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
   }
 }
 
+/** The server's id is a base64 string; a test needs only one id per name. */
+function toGqlKeeper(raw: unknown): Record<string, unknown> {
+  const name = isRecord(raw) ? String(raw.name ?? '') : ''
+  return { id: `Keeper:${name}`, name, observation: toGqlKeeperRosterRow(raw) }
+}
+
 function toCandleProjection(raw: Record<string, unknown>): Record<string, unknown> | null {
   if (!Object.hasOwn(raw, 'candle') || raw.candle === null || raw.candle === undefined) return null
   const c = isRecord(raw.candle) ? raw.candle : {}
@@ -236,19 +238,19 @@ function toCandleProjection(raw: Record<string, unknown>): Record<string, unknow
 
 export function makeKeepersRosterGqlEnvelope(restPayload: Record<string, unknown>) {
   const list = Array.isArray(restPayload.keepers) ? restPayload.keepers : []
-  const keepers = list.map(toGqlKeeperRosterRow)
+  const members = list.map(toGqlKeeper)
   return {
     data: {
       keepers: {
         observerInstanceId: typeof restPayload.observer_instance_id === 'string' ? restPayload.observer_instance_id : '',
-        total: typeof restPayload.total === 'number' ? restPayload.total : keepers.length,
+        total: typeof restPayload.total === 'number' ? restPayload.total : members.length,
         limit: typeof restPayload.limit === 'number' ? restPayload.limit : 200,
         truncated: restPayload.truncated === true,
         offset: typeof restPayload.offset === 'number' ? restPayload.offset : null,
         nextOffset: typeof restPayload.next_offset === 'number' ? restPayload.next_offset : null,
         rosterRevision: typeof restPayload.roster_revision === 'string' ? restPayload.roster_revision : null,
         candle: toCandleProjection(restPayload),
-        keepers,
+        members,
       },
     },
   }

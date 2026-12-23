@@ -117,7 +117,6 @@ module For_testing : sig
     tool_delivery:tool_delivery ->
     native_posture:Runtime_native_tools.posture option ->
     tool_deny:string list ->
-    sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile ->
     skill_names:string list option ->
     current_task_id:string option ->
     tool_authority:Keeper_turn_tool_authority.t option ->
@@ -134,7 +133,6 @@ module For_testing : sig
     tool_delivery:tool_delivery ->
     native_posture:Runtime_native_tools.posture option ->
     tool_deny:string list ->
-    sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile ->
     skill_names:string list option ->
     current_task_id:string option ->
     tool_authority:Keeper_turn_tool_authority.t option ->

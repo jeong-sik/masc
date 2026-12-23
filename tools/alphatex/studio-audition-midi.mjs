@@ -1,5 +1,4 @@
-import { encodeMidiFile, importMidiSource, meterEvent, midiSourcePattern } from './midi-source.mjs'
-import { barSpan, meterSegments } from './meter-bars.mjs'
+import { encodeMidiFile, importMidiSource, midiSourcePattern } from './midi-source.mjs'
 
 // The browser's AlphaSynth handles keys, but ignores MIDI CC64. Move key
 // releases to pedal-up in the listening copy. Release a sustained copy before
@@ -46,15 +45,6 @@ export async function auditionMidi(bytes, { startTick, endTick }) {
     throw new Error('Select an increasing range in whole MIDI ticks')
   const performance = midiSourcePattern(importMidiSource(bytes))
   if (performance.timing.kind !== 'ppq') throw new Error('Audition needs a musical tick clock')
-  const ppq = performance.timing.ppq, horizon = Math.max(performance.ticks, 4 * ppq)
-  if (endTick > horizon) {
-    const meters = performance.events.flatMap(event => {
-      const meter = meterEvent(event)
-      return meter ? [{ tick: event.tick, numerator: meter.numerator, denominator: meter.denominator }] : []
-    })
-    if (endTick > barSpan(horizon - 1, meterSegments(meters), ppq).end)
-      throw new Error('Select a range within the final bar of the song')
-  }
   const duration = endTick - startTick, wire = sustainEvents(performance)
   const entering = new Set(), closing = []
   const byId = new Map(wire.map(event => [event.id, event]))

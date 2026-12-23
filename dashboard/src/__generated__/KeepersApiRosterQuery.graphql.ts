@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4cad52c21b1c2d05df01afd8db18f32d>>
+ * @generated SignedSource<<1ae6728c8810f59e0fea2122cf155f0d>>
  * @relayHash b3eb45fea3e1ca73aad230c954cd615f
  * @lightSyntaxTransform
  */
@@ -17,7 +17,7 @@ export type KeeperOwnershipKind = "OPERATOR" | "PERSON" | "UNKNOWN" | "%future a
 export type KeeperPathRestStatus = "RESTING" | "SERVING" | "%future added value";
 export type KeeperPreparationRequirement = "DECLARATION_INVALID" | "RUNTIME_CHECK_REQUIRED" | "SANDBOX_CHECK_REQUIRED" | "%future added value";
 export type KeeperReceiptDispositionKind = "EFFECT_REVIEW_REQUIRED" | "FAIL_OPEN_NEXT_RUNTIME" | "OPERATOR_ACTION_REQUIRED" | "PASS" | "PASS_NEXT_MODEL" | "RETRY_LATER" | "SKIPPED" | "UNKNOWN" | "USER_CANCELLED" | "%future added value";
-export type KeeperReceiptDispositionReason = "ACCEPT_REJECTED" | "AUTHORIZATION_REFUSED" | "CANCELLED" | "CONFIG_INVALID" | "DEGRADED_RETRY" | "HEALTHY" | "INPUT_REQUIRED" | "INTERNAL_ERROR" | "OFFICIAL_CLIENT_RECOVERY_REQUIRED" | "OFFICIAL_CLIENT_SESSION_REFUSED" | "PHASE_SKIPPED" | "PROVIDER_ATTEMPT_EFFECT_FENCED" | "PROVIDER_RUNTIME_ERROR" | "RUNTIME_EXHAUSTED" | "RUNTIME_FALLBACK" | "TERMINAL_EFFECT_FAILED" | "TOOL_CORRECTION_LOST" | "TRANSCRIPT_CORRUPTION" | "TRANSIENT_RUNTIME_RETRY" | "UNMAPPED_RUNTIME_STATE" | "%future added value";
+export type KeeperReceiptDispositionReason = "ACCEPT_REJECTED" | "AUTHORIZATION_REFUSED" | "CANCELLED" | "CONFIG_INVALID" | "DEGRADED_RETRY" | "HEALTHY" | "INPUT_REQUIRED" | "INTERNAL_ERROR" | "OFFICIAL_CLIENT_SESSION_REFUSED" | "PHASE_SKIPPED" | "PROVIDER_ATTEMPT_EFFECT_FENCED" | "PROVIDER_RUNTIME_ERROR" | "RUNTIME_EXHAUSTED" | "RUNTIME_FALLBACK" | "TERMINAL_EFFECT_FAILED" | "TOOL_CORRECTION_LOST" | "TRANSCRIPT_CORRUPTION" | "TRANSIENT_RUNTIME_RETRY" | "UNMAPPED_RUNTIME_STATE" | "%future added value";
 export type KeepersApiRosterQuery$variables = {
   fresh?: boolean | null | undefined;
   name?: string | null | undefined;

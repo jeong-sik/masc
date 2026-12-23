@@ -3544,9 +3544,6 @@ let test_tui_settings_enum_parity_roundtrip () =
     | (Bd.Hot | Bd.Trending | Bd.Recent | Bd.Updated | Bd.Discussed) as o ->
         Bd.sort_order_to_string o
   in
-  let candle_string = function
-    | (Tp.Painted | Tp.Dotted) as c -> Tp.candle_to_string c
-  in
   let server_lang_string = function
     | (Tp.Lang_ko | Tp.Lang_en) as l -> Tp.language_to_string l
   in
@@ -3576,94 +3573,14 @@ let test_tui_settings_enum_parity_roundtrip () =
           Alcotest.(check string)
             ("Tui_preference board_sort wire round-trip for " ^ raw)
             raw (sort_order_string order)
-      | Ok
-          ( Tp.Chat_visited _
-          | Tp.Theme_chosen _
-          | Tp.Language_chosen _
-          | Tp.Candle_chosen _
-          | Tp.Help_hint_retired ) ->
+      | Ok (Tp.Theme_chosen _ | Tp.Language_chosen _) ->
           Alcotest.fail ("unexpected preference variant for board_sort " ^ raw)
       | Error err ->
           Alcotest.fail
             (Printf.sprintf "Tui_preference.change_of_yojson rejected board_sort %S: %s"
                raw err))
     Config_store.valid_board_sort_values;
-  (* 2. tui.candle <-> Tui_preference.candle & change_of_yojson *)
-  let seen_candles =
-    List.map
-      (fun raw ->
-        let parsed =
-          match Tp.candle_of_string raw with
-          | Some c ->
-              Alcotest.(check string)
-                ("Tui_preference.candle_to_string round-trip for " ^ raw)
-                raw (candle_string c);
-              c
-          | None ->
-              Alcotest.fail ("Tui_preference.candle_of_string rejected " ^ raw)
-        in
-        let wire_json =
-          `Assoc [ ("change", `String "candle"); ("candle", `String raw) ]
-        in
-        (match Tp.change_of_yojson wire_json with
-        | Ok (Tp.Candle_chosen c) ->
-            Alcotest.(check string)
-              ("Tui_preference candle wire round-trip for " ^ raw)
-              raw (candle_string c)
-        | Ok
-            ( Tp.Chat_visited _
-            | Tp.Theme_chosen _
-            | Tp.Language_chosen _
-            | Tp.Board_sort_chosen _
-            | Tp.Help_hint_retired ) ->
-            Alcotest.fail ("unexpected preference variant for candle " ^ raw)
-        | Error err ->
-            Alcotest.fail
-              (Printf.sprintf "Tui_preference.change_of_yojson rejected candle %S: %s"
-                 raw err));
-        parsed)
-      Config_store.valid_candle_values
-  in
-  let server_candle_strings =
-    List.map candle_string [ Tp.Painted; Tp.Dotted ]
-  in
-  Alcotest.(check (list string))
-    "Config_store.valid_candle_values covers every Tui_preference.candle"
-    (sort_uniq server_candle_strings)
-    (sort_uniq (List.map candle_string seen_candles));
-  (* 3. tui.opening <-> Tui_preference.settings_of_reading / opening_of_doc *)
-  let opening_mode_of = function
-    | Tp.Overview -> "overview"
-    | Tp.Last _ -> "last"
-    | Tp.Keeper _ -> "keeper"
-  in
-  let seen_openings =
-    List.map
-      (fun raw ->
-        let toml =
-          if String.equal raw "keeper" then
-            "[tui]\nopening = \"keeper\"\nopening_keeper = \"alpha\"\n"
-          else Printf.sprintf "[tui]\nopening = %S\n" raw
-        in
-        let settings = Tp.settings_of_reading (Ok (Some toml)) in
-        match settings.Tp.opening with
-        | Ok opening ->
-            let mode = opening_mode_of opening in
-            Alcotest.(check string)
-              ("Tui_preference.opening_of_doc mode for " ^ raw)
-              raw mode;
-            mode
-        | Error err ->
-            Alcotest.fail
-              (Printf.sprintf "Tui_preference.settings_of_reading rejected opening %S: %s"
-                 raw err))
-      Config_store.valid_opening_values
-  in
-  Alcotest.(check (list string))
-    "Config_store.valid_opening_values covers overview/last/keeper"
-    [ "keeper"; "last"; "overview" ]
-    (sort_uniq seen_openings);
-  (* 4. tui.language <-> Tui_preference.language & change_of_yojson *)
+  (* 2. tui.language <-> Tui_preference.language & change_of_yojson *)
   let all_tui_langs = [ Say.Lang_ko; Say.Lang_en ] in
   let all_server_langs = [ Tp.Lang_ko; Tp.Lang_en ] in
   Alcotest.(check (list string))
@@ -3681,12 +3598,7 @@ let test_tui_settings_enum_parity_roundtrip () =
           Alcotest.(check string)
             ("Tui_preference language wire round-trip for " ^ code)
             code (server_lang_string parsed)
-      | Ok
-          ( Tp.Chat_visited _
-          | Tp.Theme_chosen _
-          | Tp.Board_sort_chosen _
-          | Tp.Candle_chosen _
-          | Tp.Help_hint_retired ) ->
+      | Ok (Tp.Theme_chosen _ | Tp.Board_sort_chosen _) ->
           Alcotest.fail ("unexpected preference variant for language " ^ code)
       | Error err ->
           Alcotest.fail

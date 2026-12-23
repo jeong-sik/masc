@@ -38,7 +38,6 @@ type tui_preference_change =
   | Pref_theme of string option
   | Pref_language of Say.lang
   | Pref_board_sort of string
-  | Pref_chat_visited of string
 
 let nonblank_preference = function
   | None -> None
@@ -105,8 +104,6 @@ let encode_tui_preference_change = function
   | Pref_board_sort sort ->
       (* [lib/tui_preference.ml] reads key ["sort"] for ["change": "board_sort"]. *)
       `Assoc [ ("change", `String "board_sort"); ("sort", `String sort) ]
-  | Pref_chat_visited keeper ->
-      `Assoc [ ("change", `String "chat_visited"); ("keeper", `String keeper) ]
 
 type config_category =
   | Cat_general_ui

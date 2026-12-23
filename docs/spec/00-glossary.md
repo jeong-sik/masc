@@ -926,6 +926,7 @@ status: reference
     상태 그대로다. 원인은 `Candidate_membership_conflict`·`Durable_partition_invariant`·
     `Exact_flow_replayed`·`Exact_flow_bookkeeping_failed`·`Exact_completion_failed`·
     `Unexpected_worker_failure`·`Exact_execution_quarantined`(호출 단계 미기록)의 닫힌 값이다.
+    서버가 다시 시작하면 파티션이 `Ready`로 돌아가 한 번 더 판정한다.
   - 어느 갈래도 운영자가 다시 넣는 명령은 없다.
   → [Keeper_board_attention_worker](../../lib/keeper/keeper_board_attention_worker.mli)
 

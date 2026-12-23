@@ -187,7 +187,14 @@ let partition_legal previous next next_progress progress_ok completion_ok fail_o
      | PK_Settled -> true
      | PK_Blocked -> false)
   | PK_Settled -> false
-  | PK_Blocked -> false
+  | PK_Blocked ->
+    (match next with
+     | PK_Ready -> true
+     | PK_Running -> false
+     | PK_Completed -> false
+     | PK_Failed -> false
+     | PK_Settled -> false
+     | PK_Blocked -> false)
 
 module Snapshot =
  struct

@@ -3417,7 +3417,8 @@ let test_deferred_lane_retries_without_another_board_signal () =
      records the failure. The failure reaches the Keeper queue once, and the
      candidate is consumed and its root settled. It is never walked again.
    - masc's own record failure: the root is [Blocked] and the candidate keeps
-     its status. It is never walked again.
+     its status. It is not walked again before the next process start, which
+     returns the root to [Ready].
 
    Only the failure puts anything in the Keeper queue. *)
 type three_way_row =
@@ -3433,6 +3434,7 @@ type three_way_row =
   ; queued : int (* Board-attention events in the Keeper queue *)
   ; walks : int
       (* walks after two drains: the first one and any the next drain makes *)
+  ; walks_after_restart : int (* walks after a process start and a third drain *)
   }
 
 let partition_kind (partition : P.t) =
@@ -3472,6 +3474,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 2
+    ; walks_after_restart = 3
     }
   ; { label = "not every passed slot rested"
     ; absent_candidate = false
@@ -3480,6 +3483,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "consumed"
     ; queued = 1
     ; walks = 1
+    ; walks_after_restart = 1
     }
   ; { label = "a slot's flow was replayed"
     ; absent_candidate = false
@@ -3488,6 +3492,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "a slot's flow could not keep its bookkeeping"
     ; absent_candidate = false
@@ -3499,6 +3504,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "the ledger refused a walk record"
     ; absent_candidate = false
@@ -3508,6 +3514,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "a walk record is visible and unconfirmed"
     ; absent_candidate = false
@@ -3519,6 +3526,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "the completion could not be recorded"
     ; absent_candidate = false
@@ -3530,6 +3538,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "the worker raised"
     ; absent_candidate = false
@@ -3538,6 +3547,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "pending"
     ; queued = 0
     ; walks = 1
+    ; walks_after_restart = 2
     }
   ; { label = "the candidate ledger lacks the member"
     ; absent_candidate = true
@@ -3546,6 +3556,7 @@ let three_way_rows : three_way_row list =
     ; candidate_status = "absent"
     ; queued = 0
     ; walks = 0
+    ; walks_after_restart = 0
     }
   ]
 ;;
@@ -3589,8 +3600,74 @@ let test_each_typed_walk_result_takes_one_of_three_ways () =
          (ok (row.label ^ ": next drain")
             (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
           : W.step);
-       Alcotest.(check int) (row.label ^ ": walks") row.walks !walks)
+       Alcotest.(check int) (row.label ^ ": walks") row.walks !walks;
+       ignore
+         (ok
+            (row.label ^ ": process start")
+            (P.recover_for_process_start ~now:4.0 ~base_path ~keeper_name:"alpha")
+          : int);
+       ignore
+         (ok (row.label ^ ": drain after the process start")
+            (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
+          : W.step);
+       Alcotest.(check int)
+         (row.label ^ ": walks after a process start")
+         row.walks_after_restart
+         !walks;
+       Alcotest.(check int)
+         (row.label ^ ": Keeper queue after a process start")
+         row.queued
+         (relevant_delivery_count ~base_path ~candidate_id))
     three_way_rows
+;;
+
+(* On 2026-12-22 and 23 a ledger lock refused once left 13 roots [Blocked]
+   and their candidates [Pending], and the process starts after it kept them
+   so. The next process start gives such a candidate its judgment, and the
+   Keeper gets it once. *)
+let test_a_process_start_judges_a_blocked_root_and_delivers_it_once () =
+  with_temp_base "board-attention-worker-blocked-restart" @@ fun base_path ->
+  let persisted = record ~base_path (candidate ~id:"candidate-blocked-restart" ()) in
+  let run label execute =
+    ok label (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
+  in
+  (match
+     run "drain with a failing record" (fun ~before_visit:_ ~on_advance:_ _ ->
+       stopped E.Flow_bookkeeping_failed)
+   with
+   | W.Partition_blocked { candidate_id; _ } ->
+     Alcotest.(check string) "the blocked candidate" persisted.candidate_id candidate_id
+   | _ -> Alcotest.fail "the record failure did not block the root");
+  Alcotest.(check int)
+    "a process start releases the root"
+    1
+    (ok
+       "process start"
+       (P.recover_for_process_start ~now:4.0 ~base_path ~keeper_name:"alpha"));
+  let exact = provenance "after-restart" in
+  (match
+     run "drain after the process start" (fun ~before_visit ~on_advance:_ _ ->
+       walk_recorded "bind after the process start" (before_visit (P.Http_visit exact));
+       Ok (judgment exact J.Relevant))
+   with
+   | W.Judgment_completed { candidate_id; _ } ->
+     Alcotest.(check string) "the judged candidate" persisted.candidate_id candidate_id
+   | _ -> Alcotest.fail "the released root was not judged");
+  let settle label =
+    ok label (W.settle_completed_snapshot ~base_path ~keeper_name:"alpha" ())
+  in
+  (match settle "owner settlement" with
+   | W.Partition_settled _ -> ()
+   | W.No_completed_partition | W.Completed_partitions_held _ ->
+     Alcotest.fail "the judgment after the process start was not settled");
+  (match settle "second owner settlement" with
+   | W.No_completed_partition -> ()
+   | W.Partition_settled _ | W.Completed_partitions_held _ ->
+     Alcotest.fail "the judgment was settled twice");
+  Alcotest.(check int)
+    "the Keeper gets the judgment once"
+    1
+    (relevant_delivery_count ~base_path ~candidate_id:persisted.candidate_id)
 ;;
 
 (* A crash between the two writes leaves the root [Failed] and the candidate
@@ -4640,6 +4717,10 @@ let () =
             "each typed walk result takes one of three ways"
             `Quick
             test_each_typed_walk_result_takes_one_of_three_ways
+        ; Alcotest.test_case
+            "a process start judges a blocked root and delivers it once"
+            `Quick
+            test_a_process_start_judges_a_blocked_root_and_delivers_it_once
         ; Alcotest.test_case
             "a drain delivers the failure a crash left on its root"
             `Quick

@@ -101,8 +101,9 @@ let empty_view cursor =
 ;;
 
 (* A live root holds its candidate: no other root is made for it. A
-   [Failed] or [Blocked] root keeps holding it, so its candidate is never
-   walked again. *)
+   [Failed] root keeps holding it, so its candidate is never walked again. A
+   [Blocked] root holds it until a process start returns the root to
+   [Ready]. *)
 let is_live = function
   | Ready | Running _ | Completed _ | Failed _ | Blocked _ -> true
   | Settled _ -> false
@@ -1036,14 +1037,18 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
                (fun result partition ->
                   let* recovered, latest = result in
                   match partition.state with
-                  | Running _ ->
-                    (* A restart that cut a run is not a judgment about its
-                       candidate. The judgment lane is a read-only model
-                       call and every claim starts a fresh walk whose HTTP
-                       flows get their own flow ids, so the next claim
-                       re-dispatches without meeting the cut run's attempt. The live
-                       ledger held 49 cut runs on 2026-09-26, each waiting
-                       for an operator before this returned them. *)
+                  | Running _ | Blocked _ ->
+                    (* Neither a restart that cut a run nor a record masc
+                       could not write is a judgment about the candidate. The
+                       judgment lane is a read-only model call and every
+                       claim starts a fresh walk whose HTTP flows get their
+                       own flow ids, so the next claim re-dispatches without
+                       meeting the earlier attempt. The live ledger held 49
+                       cut runs on 2026-09-26, each waiting for an operator
+                       before this returned them, and 13 Blocked roots on
+                       2026-12-23, each stopped by one refused ledger lock.
+                       A root whose ledgers still disagree is Blocked again
+                       by the next claim, without a model call. *)
                     let* released = advance_state partition Ready in
                     Ok (recovered + 1, released :: latest)
                   | Settled _ when settled_receipt_droppable settled_receipt_gate partition ->
@@ -1053,7 +1058,7 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
                        partition ledger grow with consumed board events,
                        one row per judgment, for the keeper's whole life. *)
                     Ok (recovered, latest)
-                  | Ready | Completed _ | Failed _ | Settled _ | Blocked _ ->
+                  | Ready | Completed _ | Failed _ | Settled _ ->
                     Ok (recovered, partition :: latest))
                (Ok (0, []))
         in

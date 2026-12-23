@@ -389,25 +389,20 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   let { registry_entry; lifecycle; diagnostic; short } =
     read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta)
   in
-  let { Keeper_status_bridge.blocker; fault; keepalive_running; actions; _ } =
+  let { Keeper_status_bridge.registry_entry; blocker; fault; keepalive_running; actions; _ } =
     Keeper_status_bridge.read_runtime ~receipt config meta ~registry_entry
   in
-  (* A report superseded by this turn's verified receipt cannot name
-     the current cause. The registry retains it for crash accounting. *)
   let last_failure =
-    match actions.report, registry_entry with
-    | Superseded_by_receipt, _ -> None
-    | (Active_report _ | Unreported),
-      Some { Keeper_registry.last_failure_reason = Some reason; last_failure_at; _ } ->
+    match registry_entry with
+    | Some { Keeper_registry.last_failure_reason = Some reason; last_failure_at; _ } ->
       let cause = keeper_failure_cause reason in
       let at_unix = Option.bind last_failure_at Finite_float.of_float in
       Some { Keeper_roster_row.cause; at_unix }
-    | (Active_report _ | Unreported), Some { Keeper_registry.heartbeat_failure = Some heartbeat; _ } ->
+    | Some { Keeper_registry.heartbeat_failure = Some heartbeat; _ } ->
       let at_unix = Finite_float.of_float heartbeat.last_failed_at in
       Some { Keeper_roster_row.cause = "heartbeat"; at_unix }
-    | (Active_report _ | Unreported),
-      Some { Keeper_registry.last_failure_reason = None; heartbeat_failure = None; _ }
-    | (Active_report _ | Unreported), None -> None
+    | Some { Keeper_registry.last_failure_reason = None; heartbeat_failure = None; _ }
+    | None -> None
   in
   (* Shown exactly while health reads failing: the Running phase and a
      failure observation. *)

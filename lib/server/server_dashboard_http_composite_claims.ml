@@ -189,13 +189,14 @@ type response =
   | No_response
 
 let response_to_blocker (disposition : Receipt.operator_disposition option) =
-  match disposition with
-  | Some (Disp_effect_review_required, _) -> Inspect_effect
-  | Some (Disp_operator_action_required, reason)
-    when reason = Reason_config_invalid || reason = Reason_authorization_refused -> Inspect_setup
-  | Some ((Disp_operator_action_required | Disp_unknown | Disp_pass
-          | Disp_fail_open_next_runtime | Disp_retry_later | Disp_pass_next_model
-          | Disp_user_cancelled | Disp_skipped), _)
+  match Option.bind disposition Keeper_status_bridge.operator_blocker with
+  | Some { blocker_class = Blocked_by_effect_review; _ } -> Inspect_effect
+  | Some { blocker_class = Blocked_by_turn_configuration_error; _ } -> Inspect_setup
+  | Some { blocker_class =
+      (Blocked_by_turn_failures | Blocked_by_heartbeat_failures | Blocked_by_runtime_exhaustion
+      | Blocked_by_provider_runtime_error
+      | Blocked_by_unresolved_fiber | Blocked_by_exception | Blocked_by_operator_interrupt
+      | Blocked_by_sandbox_lane); _ }
   | None -> Inspect_operator_action
 ;;
 

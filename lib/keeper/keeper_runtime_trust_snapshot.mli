@@ -3,6 +3,18 @@ val cache_identity :
 (** Shared identity of a Keeper's trace, turn and pause state. A caller
     may add its own source revisions to this cache key. *)
 
+type status_observation = private
+  { reading : Keeper_status_bridge.runtime_reading
+  ; attention_fields : (string * Yojson.Safe.t) list
+  ; runtime : Yojson.Safe.t
+  ; trust : Yojson.Safe.t
+  }
+
+(** Read status, approvals and trust together. The detailed status
+    endpoint renders these projections from one uncached observation. *)
+val observe_status :
+  config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> status_observation
+
 val snapshot_json :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t
 

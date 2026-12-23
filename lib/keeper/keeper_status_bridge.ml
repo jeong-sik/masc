@@ -197,84 +197,72 @@ let read_diagnosis config (meta : keeper_meta) () =
   |> Keeper_execution_receipt.diagnosis_for_trace ~trace_id:(trace_of meta)
 ;;
 
-(* A receipt can publish before the registry catches up. Never attach a
-   superseded failure's details, timestamp or signature to a later action. *)
-let blocker_with_actions config meta ~registry_entry ~latest_receipt (actions : Receipt.operator_actions) =
+let operator_blocker_with_code ~code ((kind, reason) as decision : Receipt.operator_disposition) =
+  let surface blocker_class summary = Some { blocker_class; summary; diagnostic = None } in
+  if not (Receipt.needs_operator_broadcast kind) then None
+  else
+    match reason with
+    | Reason_provider_attempt_effect_fenced | Reason_tool_correction_lost
+    | Reason_terminal_effect_failed ->
+      Option.map
+        (fun cause ->
+           let code =
+             Option.value code ~default:(Receipt.operator_disposition_reason_to_string reason)
+           in
+           effect_review_blocker ~reason:cause ~code ~detail:None ~runtime_id:None)
+        (Receipt.effect_review_of_disposition decision)
+    | Reason_authorization_refused ->
+      surface Blocked_by_turn_configuration_error
+        (lazy "The runtime refused authorization. Check the account and its permissions.")
+    | Reason_config_invalid ->
+      surface Blocked_by_turn_configuration_error
+        (lazy "Correct the Keeper configuration before the next attempt.")
+    | Reason_official_client_session_refused ->
+      surface Blocked_by_turn_failures
+        (lazy "Check the official client session before the next attempt.")
+    | Reason_provider_runtime_error ->
+      surface Blocked_by_provider_runtime_error
+        (lazy "The provider rejected this request. Inspect its refusal before retrying.")
+    | Reason_transcript_corruption ->
+      surface Blocked_by_turn_failures
+        (lazy "Inspect the damaged turn transcript before retrying.")
+    | Reason_unmapped_runtime_state ->
+      surface Blocked_by_turn_failures
+        (lazy "The runtime did not identify the outcome. Inspect the execution receipt.")
+    | Reason_healthy | Reason_runtime_exhausted | Reason_degraded_retry
+    | Reason_runtime_fallback | Reason_transient_runtime_retry | Reason_internal_error
+    | Reason_input_required | Reason_cancelled | Reason_phase_skipped | Reason_accept_rejected -> None
+;;
+
+let operator_blocker = operator_blocker_with_code ~code:None
+
+(* Only a turn failure is superseded. A workspace heartbeat can still be
+   failing and a remote lane still unavailable. Never reuse the previous
+   report's timestamp, detail or signature for the new action. *)
+let visible_entry (actions : Receipt.operator_actions) registry_entry =
   match actions.report with
-  | Active_report _ | Unreported ->
-    blocker_of_entry config meta ~registry_entry ~latest_receipt
+  | Active_report _ | Unreported -> registry_entry
   | Superseded_by_receipt ->
-    match Option.bind actions.effective Receipt.effect_review_of_disposition with
-    | Some reason ->
-      Some
-        { surface =
-            { blocker_class = Blocked_by_effect_review
-            ; summary = lazy (Keeper_turn_disposition.effect_review_summary reason)
-            ; signature = None }
-        ; failed_at_unix = None }
-    | None ->
-      let registry_entry =
-        Option.map (fun entry -> Keeper_registry_error_tracking.with_failure_reason entry None)
-          registry_entry
+    Option.map (fun entry -> Keeper_registry_error_tracking.with_failure_reason entry None)
+      registry_entry
+;;
+
+let blocker_with_actions config meta ~registry_entry ~latest_receipt (actions : Receipt.operator_actions) =
+  let from_receipt =
+    match actions.report with
+    | Active_report _ | Unreported -> None
+    | Superseded_by_receipt ->
+      let code =
+        match latest_receipt () with
+        | Receipt.Latest_receipt row -> Some row.latest_terminal_reason_code
+        | No_receipt | Latest_receipt_undecodable _ | Receipt_store_unreadable _ -> None
       in
-      blocker_of_entry config meta ~registry_entry ~latest_receipt
-;;
-
-let runtime_blocker_observation_opt (config : Workspace_utils.config) (meta : keeper_meta) =
-  let registry_entry = runtime_registry_entry config meta.name in
-  match registry_entry with
-  | Some { failure_precedes_turn = Some _; _ } ->
-    let receipt = Receipt.observe_latest config meta.name in
-    let trace_id = trace_of meta in
-    let actions = operator_actions ~trace_id ~registry_entry receipt in
-    let latest_receipt () = Receipt.diagnosis_for_trace ~trace_id receipt in
-    blocker_with_actions config meta ~registry_entry ~latest_receipt actions
-  | Some { failure_precedes_turn = None; _ } | None ->
-    blocker_of_entry config meta ~registry_entry ~latest_receipt:(read_diagnosis config meta)
-;;
-
-let runtime_lifecycle_reading (config : Workspace_utils.config) (meta : keeper_meta) =
-  Option.map Keeper_registry.Lifecycle_reading.of_entry
-    (runtime_registry_entry config meta.name)
-;;
-
-let runtime_blocker_surface_opt config meta =
-  Option.map
-    (fun (observation : runtime_blocker_observation) -> observation.surface)
-    (runtime_blocker_observation_opt config meta)
-;;
-
-let runtime_blocker_fields_json_of_surface = function
-  | Some blocker ->
-    [ "runtime_blocker_class", `String (runtime_blocker_class_to_string blocker.blocker_class)
-    ; "runtime_blocker_summary", `String (Lazy.force blocker.summary)
-    ; "runtime_blocker_signature",
-      (match runtime_blocker_signature blocker with Some s -> `String s | None -> `Null)
-    ]
-  | None ->
-    [ "runtime_blocker_class", `Null
-    ; "runtime_blocker_summary", `Null
-    ; "runtime_blocker_signature", `Null
-    ]
-;;
-
-let runtime_blocker_fields_json (config : Workspace_utils.config) (meta : keeper_meta) =
-  runtime_blocker_fields_json_of_surface (runtime_blocker_surface_opt config meta)
-;;
-
-let state_of_surface (meta : keeper_meta) runtime_blocker =
-  let pause_state = if meta.paused then "paused" else "active" in
-  let blocker_state =
-    match runtime_blocker with
-    | Some _ -> "blocked"
-    | None -> "clear"
+      Option.bind actions.effective (operator_blocker_with_code ~code)
   in
-  [ "pause_state", `String pause_state; "runtime_blocker_state", `String blocker_state ]
+  match from_receipt with
+  | Some surface -> Some { surface; failed_at_unix = None }
+  | None -> blocker_of_entry config meta ~registry_entry ~latest_receipt
 ;;
-
-type approval_queue_attention =
-  | Approval_queue_ready of int
-  | Approval_queue_unavailable of Keeper_approval_queue_result.storage_error
 
 let effective_fault_of_entry ~entry ~latest_receipt runtime_blocker =
   let streak_fault =
@@ -320,7 +308,8 @@ let effective_fault_surface (config : Workspace_utils.config) (meta : keeper_met
 ;;
 
 type runtime_reading =
-  { blocker : runtime_blocker_observation option
+  { registry_entry : Keeper_registry.registry_entry option
+  ; blocker : runtime_blocker_observation option
   ; fault : runtime_blocker_surface option
   ; keepalive_running : bool
   ; receipt : Keeper_execution_receipt.latest_observation
@@ -341,11 +330,71 @@ let read_runtime ?receipt (config : Workspace_utils.config) (meta : keeper_meta)
   let trace_id = trace_of meta in
   let actions = operator_actions ~trace_id ~registry_entry receipt in
   let latest_receipt () = Receipt.diagnosis_for_trace ~trace_id receipt in
+  let registry_entry = visible_entry actions registry_entry in
   let blocker = blocker_with_actions config meta ~registry_entry ~latest_receipt actions in
   let surface = Option.map (fun observation -> observation.surface) blocker in
   let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt surface in
-  { blocker; fault; keepalive_running; receipt; actions }
+  { registry_entry; blocker; fault; keepalive_running; receipt; actions }
 ;;
+
+let observe_runtime config (meta : keeper_meta) =
+  let receipt = Receipt.observe_latest config meta.name in
+  let registry_entry = runtime_registry_entry config meta.name in
+  read_runtime ~receipt config meta ~registry_entry
+;;
+
+let runtime_blocker_observation_opt (config : Workspace_utils.config) (meta : keeper_meta) =
+  match runtime_registry_entry config meta.name with
+  | Some { failure_precedes_turn = Some _; _ } ->
+    (* Refresh the registry after the receipt read. The report may have
+       been reasserted while the store yielded. *)
+    (observe_runtime config meta).blocker
+  | (Some { failure_precedes_turn = None; _ } | None) as registry_entry ->
+    blocker_of_entry config meta ~registry_entry ~latest_receipt:(read_diagnosis config meta)
+;;
+
+let runtime_lifecycle_reading (config : Workspace_utils.config) (meta : keeper_meta) =
+  Option.map Keeper_registry.Lifecycle_reading.of_entry
+    (runtime_registry_entry config meta.name)
+;;
+
+let runtime_blocker_surface_opt config meta =
+  Option.map
+    (fun (observation : runtime_blocker_observation) -> observation.surface)
+    (runtime_blocker_observation_opt config meta)
+;;
+
+let runtime_blocker_fields_json_of_surface = function
+  | Some blocker ->
+    [ "runtime_blocker_class", `String (runtime_blocker_class_to_string blocker.blocker_class)
+    ; "runtime_blocker_summary", `String (Lazy.force blocker.summary)
+    ; "runtime_blocker_signature",
+      (match runtime_blocker_signature blocker with Some s -> `String s | None -> `Null)
+    ]
+  | None ->
+    [ "runtime_blocker_class", `Null
+    ; "runtime_blocker_summary", `Null
+    ; "runtime_blocker_signature", `Null
+    ]
+;;
+
+let runtime_blocker_fields_json (config : Workspace_utils.config) (meta : keeper_meta) =
+  runtime_blocker_fields_json_of_surface (runtime_blocker_surface_opt config meta)
+;;
+
+let state_of_surface (meta : keeper_meta) runtime_blocker =
+  let pause_state = if meta.paused then "paused" else "active" in
+  let blocker_state =
+    match runtime_blocker with
+    | Some _ -> "blocked"
+    | None -> "clear"
+  in
+  [ "pause_state", `String pause_state; "runtime_blocker_state", `String blocker_state ]
+;;
+
+type approval_queue_attention =
+  | Approval_queue_ready of int
+  | Approval_queue_unavailable of Keeper_approval_queue_result.storage_error
 
 let attention_of_surface_reading
       ~disposition
@@ -469,9 +518,7 @@ let attention_fields_of_reading config meta reading =
 ;;
 
 let attention_fields_json (config : Workspace_utils.config) (meta : keeper_meta) =
-  let receipt = Receipt.observe_latest config meta.name in
-  let registry_entry = runtime_registry_entry config meta.name in
-  attention_fields_of_reading config meta (read_runtime ~receipt config meta ~registry_entry)
+  attention_fields_of_reading config meta (observe_runtime config meta)
 ;;
 
 let json_string_opt_member = Json_util.get_string_nonempty
@@ -566,10 +613,9 @@ let shutdown_reading config keeper_name =
     Some (List.exists Keeper_shutdown_types.requires_admission_fence operations)
 ;;
 
-let runtime_surface_json config (meta : keeper_meta) =
-  let receipt = Receipt.observe_latest config meta.name in
-  let registry_entry = runtime_registry_entry config meta.name in
-  let reading = read_runtime ~receipt config meta ~registry_entry in
+let runtime_surface_of_reading config (meta : keeper_meta) (reading : runtime_reading)
+      ~attention_fields =
+  let registry_entry = reading.registry_entry in
   let keepalive_running = reading.keepalive_running in
   let surface = Option.map (fun observation -> observation.surface) reading.blocker in
   let fiber_health =
@@ -599,7 +645,13 @@ let runtime_surface_json config (meta : keeper_meta) =
      ]
      @ state_of_surface meta surface
      @ runtime_blocker_fields_json_of_surface surface
-     @ attention_fields_of_reading config meta reading)
+     @ attention_fields)
+;;
+
+let runtime_surface_json config (meta : keeper_meta) =
+  let reading = observe_runtime config meta in
+  runtime_surface_of_reading config meta reading
+    ~attention_fields:(attention_fields_of_reading config meta reading)
 ;;
 
 let existing_path_json ?source path =

@@ -195,8 +195,9 @@ let memory_source_current_store =
            Config_dir_resolver.keepers_dir_for_base_path ~base_path
          in
          Ok
-           (Keeper_memory_source_current.list_keeper_ids_for_keepers_dir
+           (Keeper_memory_os_current.list_present_keeper_ids
               ~keepers_dir
+              ~suffix:Keeper_memory_source_current.suffix
             |> List.fold_left
                  (fun report keeper_id ->
                     match

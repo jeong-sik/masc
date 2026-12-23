@@ -96,13 +96,13 @@ let read_with_snapshot_sha256 ~keepers_dir ~keeper_id =
 
 let keeper_id_of_filename filename = Filename.chop_suffix_opt ~suffix filename
 
-let list_keeper_ids_for_keepers_dir ~keepers_dir =
+let list_present_keeper_ids ~keepers_dir ~suffix =
   if not (Fs_compat.is_directory keepers_dir)
   then []
   else
     Sys.readdir keepers_dir
     |> Array.to_list
-    |> List.filter_map keeper_id_of_filename
+    |> List.filter_map (Filename.chop_suffix_opt ~suffix)
     |> List.sort String.compare
 ;;
 

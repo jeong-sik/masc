@@ -187,13 +187,15 @@ Definition instrument_only : list N :=
 
 (** What every instrument answers to (8.4), as FluidSynth takes it: velocity
     leaves the cutoff alone, and the balance is pan. In order: velocity, volume,
-    expression, pan, pressure and the modulation wheel. *)
+    expression, pan, pressure, the modulation wheel, and how much goes to the
+    reverb and to the chorus. *)
 Definition always_there : list mover :=
   let moves source target amount :=
     {| source := source; target := target; amount := amount; scaled_by := 0;
        transform := 0 |} in
   [moves 1282 48 960%Z; moves 1415 48 960%Z; moves 1419 48 960%Z;
-   moves 650 17 500%Z; moves 13 6 50%Z; moves 129 6 50%Z].
+   moves 650 17 500%Z; moves 13 6 50%Z; moves 129 6 50%Z;
+   moves 219 16 200%Z; moves 221 15 200%Z].
 
 (** ---- Lists ---- *)
 

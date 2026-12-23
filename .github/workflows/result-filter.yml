@@ -1,47 +1,46 @@
 name: Stored-result filter program
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      suites:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: music-sound-${{ github.ref }}
+  group: music-${{ github.ref }}-${{ inputs.suites }}
   cancel-in-progress: true
 
 jobs:
-  sound:
-    name: Sound (${{ matrix.font }})
+  proof:
+    name: ${{ matrix.suite.dir }}
     strategy:
       fail-fast: false
       matrix:
-        font: [sonivox]
-    runs-on: macos-15
-    timeout-minutes: 30
+        suite: ${{ fromJSON(inputs.suites) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
-      - name: Compare
-        working-directory: tools/sound
+          sparse-checkout: proofs
+      - name: Prove
         run: |
           set -euo pipefail
-          rustup toolchain install --profile minimal
-          cargo fmt --check
-          cargo clippy --release --locked --all-targets -- -D warnings
-          cargo test --release --locked
-          brew install fluid-synth >/dev/null
-          fluidsynth --version | head -1
-          case "${{ matrix.font }}" in
-            vintage) font="$(brew --prefix fluid-synth)/share/fluid-synth/sf2/VintageDreamsWaves-v2.sf2" ;;
-            sonivox) (cd "$RUNNER_TEMP" && npm pack --silent @coderline/alphatab@1.8.4 && tar xzf coderline-alphatab-*.tgz)
-                     font="$RUNNER_TEMP/package/dist/soundfont/sonivox.sf2" ;;
-            fluidr3) (cd "$RUNNER_TEMP" && curl -fsSLO http://archive.ubuntu.com/ubuntu/pool/universe/f/fluid-soundfont/fluid-soundfont-gm_3.1-5.3_all.deb && ar x fluid-soundfont-gm_3.1-5.3_all.deb && tar xf data.tar.*)
-                     font="$RUNNER_TEMP/usr/share/sounds/sf2/FluidR3_GM.sf2" ;;
-          esac
-          ls -l "$font"; shasum -a 256 "$font"
-          cargo build --release --locked --target wasm32-unknown-unknown --features fluidsynth-pitch
-          node tests/partwave.mjs target/wasm32-unknown-unknown/release/masc_sound.wasm "$font" 2>&1 | grep -E "^block|/" | cut -c1-900 || true
-          time node tests/like_fluidsynth.mjs target/wasm32-unknown-unknown/release/masc_sound.wasm "$font"
+          mkdir -p out && chmod 777 out
+          docker run --rm --network none --platform linux/amd64 --entrypoint "" \
+            -e PATH=/home/rocq/.opam/5.3.0+flambda/bin:/usr/local/bin:/usr/bin:/bin \
+            -v "$PWD:/repo:ro" -v "$PWD/out:/out" -w /tmp \
+            rocq/rocq-prover:9.3.1-ocaml-5.3.0-flambda@sha256:d394424a68ae68936c5497b74db6606f7d984fb0974c1805c0f74a649ac85c38 \
+            python3 -I -B /repo/proofs/one_suite.py /out ${{ matrix.suite.dir }} ${{ matrix.suite.space }} ${{ matrix.suite.file }} ${{ matrix.suite.module }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.suite.dir }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 3
+

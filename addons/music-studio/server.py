@@ -16,10 +16,11 @@ if not (HERE / "protocol.py").exists():
     sys.path.insert(0, str(HERE.parent))
     sys.path.append(str(HERE.parents[1] / "tools" / "alphatex"))
 from keeper_access import KeeperAccess
+from studio_pages import PROJECTION, page_window, project_pages
 from arrangement_requests import ArrangementRequests, READ_ONLY as ARRANGEMENT_READS
-from studio_reply import StudioReply, confirmed, refused
+from studio_reply import StudioReply, confirmed, refused, widest_keeper_window
 from studio_diagnostics import ARRANGEMENTS, StudioDiagnostics
-from protocol import InvalidInput, OUTPUT_SCHEMA, decode_json, encode_output, object_value, serve_tools, validate_json
+from protocol import InvalidInput, OUTPUT_SCHEMA, decode_json, encode_output, list_item_bytes, object_value, serve_tools, validate_json
 
 TEXT = {"type": "string", "minLength": 1}
 OFFSET = {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
@@ -36,7 +37,7 @@ def action(kind, fields, *, optional=()):
 
 
 MIDI_BYTE = {"type": "integer", "minimum": 0, "maximum": 127}
-NAME = {**TEXT, "maxLength": 192}
+NAME = {**TEXT, "maxLength": PROJECTION["name_characters"]}
 NOTE = closed({"tick": OFFSET, "duration": {**OFFSET, "minimum": 1}, "pitch": MIDI_BYTE,
                "velocity": {**MIDI_BYTE, "minimum": 1}})
 ARRANGEMENT_ID = {"project_id": TEXT, "request_id": NAME}
@@ -204,7 +205,9 @@ def output_row(lane, subject, title, fields):
 
 class Worker:
     def __init__(self, options, limit):
-        self.command = [str(options.node), str(HERE / "studio-action.mjs"), str(options.companion), str(options.project_root)]
+        policy = {**PROJECTION, "max_reply_bytes": limit}
+        self.command = [str(options.node), str(HERE / "studio-action.mjs"), str(options.companion),
+                        str(options.project_root), encode_output(policy)]
         self.process = None
         self.library = None
         self.access = KeeperAccess(options.project_root)
@@ -233,10 +236,38 @@ class Worker:
             self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.process.stdin.write((encode_output(request) + "\n").encode())
         self.process.stdin.flush()
+        response = object_value(self.read_line(), "Studio reply")
+        if response.get("status") == "confirmed":
+            scan = request.get("check_windows", False)
+            response["result"] = project_pages(response.get("result"), lambda window: self.read_window(window, scan))
+        return response
+
+    def read_line(self):
         data = self.process.stdout.readline(self.limit + 1)
-        if not data.endswith(b"\n"):
+        if len(data) > self.limit or not data.endswith(b"\n"):
             raise OSError("Studio companion did not return a complete bounded reply")
-        return object_value(decode_json(data.decode()), "Studio reply")
+        return decode_json(data.decode())
+
+    def read_window(self, window, scan):
+        count, offset, total = window["items"], window["offset"], window["total"]
+        if isinstance(count, list):
+            return window
+        if (not all(type(n) is int and n >= 0 for n in (count, offset, total))
+                or count > max(0, total - offset) or scan and (offset != 0 or count != total)):
+            raise InvalidInput("Invalid Studio window length")
+        items = (self.read_line() for _ in range(count))
+        if scan:
+            return widest_keeper_window(items, offset, total)
+        # Drain every item. Retain only the prefix whose array contents
+        # could fit on their own, then fit all cursors to the actual port.
+        rows, size = [], 0
+        for item in items:
+            size += list_item_bytes(item, first=not rows)
+            if size <= self.limit:
+                rows.append(item)
+        if count and not rows:
+            raise InvalidInput("The first Studio item cannot fit this response")
+        return page_window(rows, offset, total)
 
     def keeper_call(self, args, reply):
         checked(args, CONTROL)

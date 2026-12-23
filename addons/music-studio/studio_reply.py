@@ -1,6 +1,6 @@
 """Receipts shared by the Studio operator port and Keeper exports."""
-from keeper_access import page_window
-from protocol import Frame, InvalidInput, brief_failure, encode_output
+from studio_pages import page_window, project_pages
+from protocol import Frame, InvalidInput, brief_failure, encode_output, wire
 
 
 def confirmed(result):
@@ -24,6 +24,26 @@ def tool_reply(name, out):
     return result
 
 
+def widest_keeper_window(items, offset, total):
+    """Select the largest one-row response, including its actual cursors.
+
+    The enclosing record and RPC ID have constant byte cost. Each window
+    contributes its own JSON and the escaped text copy. Maximizing these
+    independently covers mixed note, event, timing and bar offsets.
+    """
+    def size(window):
+        return len(wire(tool_reply("lane_call", confirmed(window))))
+
+    largest = page_window([], total, total)
+    budget = size(largest)
+    for index, item in enumerate(items, offset):
+        one = page_window([item], index, total)
+        cost = size(one)
+        if cost > budget:
+            largest, budget = one, cost
+    return largest
+
+
 class StudioReply:
     """The caller's actual UTF-8 envelope. Reserve before any project write."""
 
@@ -44,19 +64,15 @@ class StudioReply:
         windows = []
 
         def minimum(value):
-            if not isinstance(value, dict):
-                return value
-            if value.keys() == {"items", "offset", "next_offset", "total"}:
-                items, offset, total = value["items"], value["offset"], value["total"]
-                if (isinstance(items, list) and type(offset) is int and type(total) is int
-                        and len(items) > 1 and value == page_window(items, offset, total)):
-                    window = page_window(items[:1], offset, total)
-                    windows.append((window, value))
-                    return window
-                return value
-            return {key: minimum(child) for key, child in value.items()}
+            items, offset, total = value["items"], value["offset"], value["total"]
+            if (isinstance(items, list) and type(offset) is int and type(total) is int
+                    and len(items) > 1 and value == page_window(items, offset, total)):
+                window = page_window(items[:1], offset, total)
+                windows.append((window, value))
+                return window
+            return value
 
-        answer = confirmed(minimum(result))
+        answer = confirmed(project_pages(result, minimum))
         if not windows or not self.fits(answer):
             return refused("invalid", "The next item does not fit this Lane reply frame")
         for window, original in windows:
@@ -88,8 +104,13 @@ class StudioReply:
 
     def finish(self, answer):
         result = tool_reply(self.name, answer)
-        if self.overflow is None or answer["status"] == "failed_before_effect":
+        # Observations carry rows and coverage, never a write disposition.
+        if self.name == "lane_observe":
             return result
-        if self.frame.fits(result):
+        if answer["status"] == "failed_before_effect" or self.frame.fits(result):
             return result
-        return self.overflow
+        if answer["status"] == "confirmed":
+            fitted = self.page(answer["result"])
+            if fitted["status"] == "confirmed" or self.overflow is None:
+                return tool_reply(self.name, fitted)
+        return self.overflow if self.overflow is not None else result

@@ -5,15 +5,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-
-# Matches the project's paged track and library views.
-PAGE_SIZE = 20
-
-
-def page_window(items, offset, total):
-    following = offset + len(items)
-    return {"total": total, "offset": offset, "next_offset": following if following < total else None,
-            "items": items}
+from studio_pages import PAGE_SIZE, page_window
 
 
 def enable_wal(db, timeout=5.0):

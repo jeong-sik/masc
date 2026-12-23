@@ -235,7 +235,7 @@
   masc.resource_requirement
   masc.tool_input_contract
   masc.machine_input_history masc.machine_controller_contract masc.machine_pad_laws
-  masc.browser_input_laws masc.browser_space_laws
+  masc.browser_input_laws masc.browser_space_laws masc.browser_outcome_laws
   masc.msx_tool
   masc.machine_observation_packet
   masc.tool_metrics_store

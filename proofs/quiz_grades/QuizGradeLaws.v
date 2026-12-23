@@ -124,14 +124,26 @@ Definition is_waited_for {request : Type} (same : request -> request -> bool) (w
   end.
 
 (** Whether a grade is asked for now: when the answer arrives, with no line
-    yet, and again whenever the operator starts another quiz. *)
+    yet, and again whenever the operator starts another quiz. An objection is
+    the last line only when the worker stopped before it wrote the request. *)
 Definition wants_a_grade {id request : Type} (answer : response id) (lines : list (line request)) : bool :=
   match standing_of lines with
   | Failed_for _ => true
   | Nothing_asked => match answer with Wrote => true | Chose _ => false | Left_out => false end
   | Waits_for _ => false
   | Settled => false
-  | Only_objected => false
+  | Only_objected => true
+  end.
+
+(** Whether the last objection still waits for a judgment. The next request then
+    carries what the operator wrote, also when the request before it failed. *)
+Fixpoint unheard {request : Type} (lines : list (line request)) : bool :=
+  match lines with
+  | [] => false
+  | Objected :: _ => true
+  | Judged _ _ :: _ => false
+  | Asked_for _ :: older => unheard older
+  | Could_not _ :: older => unheard older
   end.
 
 (** A request that is larger than the host takes ends at once. *)
@@ -215,32 +227,6 @@ Fixpoint streak (tries : list verdict) : nat :=
 
 (** ---- The log that the worker writes ---- *)
 
-(** One request, newest line first. *)
-Definition asking {request : Type} (fits : bool) (which : request) : list (line request) :=
-  match once_asked fits with
-  | It_waits => [Asked_for which]
-  | It_failed => [Could_not which; Asked_for which]
-  end.
-
-(** Everything the worker writes about one answer. An objection and its request
-    are one write, and so are an answer and its first request. *)
-Inductive history {id request : Type} (same : request -> request -> bool) (answer : response id)
-    : list (line request) -> Prop :=
-  | It_arrived : forall fits which,
-      history same answer (if wants_a_grade answer (@nil (line request)) then asking fits which else [])
-  | A_judgment : forall lines which how,
-      history same answer lines -> is_waited_for same which lines = true ->
-      history same answer (Judged which how :: lines)
-  | A_failure : forall lines which,
-      history same answer lines -> is_waited_for same which lines = true ->
-      history same answer (Could_not which :: lines)
-  | Another_quiz : forall lines fits which,
-      history same answer lines -> wants_a_grade answer lines = true ->
-      history same answer (asking fits which ++ lines)
-  | An_objection : forall lines fits which,
-      history same answer lines -> object_to true lines = Take_it ->
-      history same answer (asking fits which ++ Objected :: lines).
-
 (** Any log at all in which every line was allowed. *)
 Definition is_request {request : Type} (same : request -> request -> bool) (which : request) (one : line request) : bool :=
   match one with Asked_for this => same this which | Judged _ _ | Could_not _ | Objected => false end.
@@ -297,49 +283,27 @@ Proof.
   - destruct (all_in same chosen right && all_in same right chosen); [left|right]; reflexivity.
 Qed.
 
-Lemma asking_stands : forall (request : Type) fits (which : request) older,
-  (standing_of (asking fits which ++ older) = Waits_for which
-   \/ standing_of (asking fits which ++ older) = Failed_for which)
-  /\ last_judgment (asking fits which ++ older) = last_judgment older.
-Proof. intros request [|] which older; cbn; split; auto. Qed.
-
-Lemma written_is_followed : forall (id request : Type) (same : request -> request -> bool) lines,
-  history same (@Wrote id) lines ->
-  (exists which, standing_of lines = Waits_for which)
-  \/ (exists which, standing_of lines = Failed_for which)
-  \/ (exists how, last_judgment lines = Some how).
-Proof.
-  intros id request same lines H.
-  destruct H as [fits which | lines which how H M | lines which H M | lines fits which H W | lines fits which H W].
-  - cbn [wants_a_grade standing_of]. rewrite <- (app_nil_r (asking fits which)).
-    destruct (asking_stands request fits which []) as ([S|S] & _); rewrite S; eauto.
-  - right. right. exists how. reflexivity.
-  - right. left. exists which. reflexivity.
-  - destruct (asking_stands request fits which lines) as ([S|S] & _); rewrite S; eauto.
-  - destruct (asking_stands request fits which (Objected :: lines)) as ([S|S] & _); rewrite S; eauto.
-Qed.
-
-(** No answer is lost: each one is graded, or its grade is on its way, or the
-    row says that grading failed. *)
+(** No answer is lost, whatever the log holds: each one is graded, or its grade
+    is on its way, or the next quiz asks for it. *)
 Theorem no_answer_is_lost :
-  forall (id request : Type) (same_id : id -> id -> bool) (same : request -> request -> bool)
-         (answer : response id) right lines what,
-    history same answer lines ->
+  forall (id request : Type) (same_id : id -> id -> bool) (answer : response id) right
+         (lines : list (line request)) what,
     worth_of same_id answer right lines = Worth what ->
     what <> Awaiting_judgment
     \/ (exists which, standing_of lines = Waits_for which)
-    \/ (exists which, standing_of lines = Failed_for which).
+    \/ wants_a_grade answer lines = true.
 Proof.
-  intros id request same_id same answer right lines what H E.
-  destruct answer as [chosen| |].
-  - left. intros ->. unfold worth_of in E.
-    destruct (last_judgment lines) as [[| |]|]; cbn [judged] in E; try discriminate E.
-    unfold by_key in E. destruct right as [ids|]; [|discriminate E].
-    destruct (same_choices same_id chosen ids); discriminate E.
-  - destruct (written_is_followed id request same lines H) as [W|[F|(how & J)]]; [auto|auto|].
-    left. unfold worth_of in E. rewrite J in E. destruct how; cbn [judged] in E; injection E as <-; discriminate.
-  - left. intros ->. unfold worth_of in E.
-    destruct (last_judgment lines) as [[| |]|]; cbn [judged by_key] in E; discriminate E.
+  intros id request same_id answer right lines what E.
+  destruct lines as [|[which|which how|which|] older].
+  - destruct answer as [chosen| |].
+    + left. intros ->. unfold worth_of in E. cbn [last_judgment] in E. unfold by_key in E.
+      destruct right as [ids|]; [|discriminate E]. destruct (same_choices same_id chosen ids); discriminate E.
+    + right. right. reflexivity.
+    + left. intros ->. unfold worth_of in E. cbn [last_judgment by_key] in E. discriminate E.
+  - right. left. exists which. reflexivity.
+  - left. intros ->. unfold worth_of in E. cbn [last_judgment] in E. destruct how; discriminate E.
+  - right. right. reflexivity.
+  - right. right. reflexivity.
 Qed.
 
 (** A written answer is never called right or wrong without a judgment. *)
@@ -391,6 +355,26 @@ Proof.
   - intros (which & ->). reflexivity.
   - intros (which & ->). reflexivity.
   - intros ->. reflexivity.
+Qed.
+
+(** An objection is not forgotten. It stays until a judgment answers it, also
+    when a request fails or was never written, and until then a request is on
+    its way or the next quiz asks again. *)
+Theorem an_objection_stays_until_it_is_judged :
+  forall (id request : Type) (answer : response id) (lines : list (line request)),
+    unheard (Objected :: lines) = true
+    /\ (forall next, unheard lines = true -> (forall which how, next <> Judged which how) ->
+          unheard (next :: lines) = true)
+    /\ (unheard lines = true ->
+          (exists which, standing_of lines = Waits_for which) \/ wants_a_grade answer lines = true).
+Proof.
+  intros id request answer lines. split; [reflexivity|]. split.
+  - intros [which|which how|which|] U N; cbn [unheard]; try exact U; try reflexivity.
+    destruct (N which how eq_refl).
+  - intros U. destruct lines as [|[which|which how|which|] older]; try discriminate U.
+    + left. exists which. reflexivity.
+    + right. reflexivity.
+    + right. reflexivity.
 Qed.
 
 (** The operator can object to every answer, except while a grade for it is on

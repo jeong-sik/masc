@@ -8,6 +8,7 @@ Print Assumptions no_answer_is_lost.
 Print Assumptions a_written_answer_is_never_guessed.
 Print Assumptions only_a_judgment_changes_a_grade.
 Print Assumptions a_failed_grade_is_asked_for_again.
+Print Assumptions an_objection_stays_until_it_is_judged.
 Print Assumptions every_grade_can_be_objected_to.
 Print Assumptions a_result_lands_once.
 Print Assumptions a_first_grade_is_not_a_change.

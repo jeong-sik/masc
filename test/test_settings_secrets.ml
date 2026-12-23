@@ -9,6 +9,7 @@ let passphrase text =
 let secrets =
   [ Secrets.Env { scope = Every_keeper; name = "SHARED"; value = "shared value" }
   ; Secrets.Env { scope = One_keeper "alpha"; name = "OWN"; value = "" }
+  ; Secrets.Env { scope = One_keeper "slack"; name = "alpha"; value = "own" }
   ; Secrets.File { scope = One_keeper "alpha"; path = "/run/key"; value = "\255\001\n" }
   ; Secrets.References { scope = Every_keeper; text = "[env]\nA = \"op://v/i/f\"\n" }
   ; Secrets.Provider_key { provider = "fixture"; key = "fixture-key" }

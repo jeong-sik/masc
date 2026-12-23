@@ -55,6 +55,8 @@ let group = function
   | Discord_token _ | Telegram_token _ | Slack_app _ -> Connector_tokens
 ;;
 
+let slack_app_name keeper = "slack app: " ^ keeper
+
 let name secret =
   let within scope rest =
     match scope with
@@ -68,7 +70,7 @@ let name secret =
   | Provider_key { provider; key = _ } -> "provider " ^ provider
   | Discord_token (_ : string) -> "discord"
   | Telegram_token (_ : string) -> "telegram"
-  | Slack_app { keeper; app_id = _; app_token = _; bot_token = _ } -> "slack: " ^ keeper
+  | Slack_app { keeper; app_id = _; app_token = _; bot_token = _ } -> slack_app_name keeper
 ;;
 
 (* The rows. A value is any bytes, so each is written in Base64. *)

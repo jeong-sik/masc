@@ -159,7 +159,7 @@ let read_slack_apps ~config =
   List.fold_right
     (fun (keeper, decision) found ->
       let stays reason =
-        { found with left_out = { name = "slack: " ^ keeper; reason } :: found.left_out }
+        { found with left_out = { name = Secrets.slack_app_name keeper; reason } :: found.left_out }
       in
       match operators ~config keeper with
       | Error reason -> stays reason

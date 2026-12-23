@@ -50,6 +50,10 @@ val group : secret -> group
 val name : secret -> string
 (** What a person reads and chooses by. It never holds a value. *)
 
+val slack_app_name : string -> string
+(** The {!name} of a Keeper's Slack app. It starts with words no Keeper can be
+    called, so a value of a Keeper named [slack] does not share it. *)
+
 type passphrase
 
 val shortest_passphrase : int

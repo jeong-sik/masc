@@ -19,33 +19,31 @@ let test_typed_json_parse_and_object_fields () =
   (match Jdf.Typed.parse_json_string "{\"ok\":true}" with
    | Ok (`Assoc [ ("ok", `Bool true) ]) -> ()
    | Ok _ | Error _ -> fail "expected parsed JSON object");
-  (match Jdf.Typed.exact_object_fields ~context:"payload" ~allowed:[ "a"; "b" ] (`List []) with
+  let read ?optional json =
+    Jdf.Typed.object_fields ~context:"payload" ~required:[ "a" ] ?optional json
+  in
+  (match read (`List []) with
    | Error (Jdf.Expected_object { context = Some "payload"; actual = "array" }) -> ()
    | Ok _ | Error _ -> fail "expected Expected_object for non-object");
-  (match
-     Jdf.Typed.exact_object_fields ~context:"payload" ~allowed:[ "a"; "b" ]
-       (`Assoc [ ("a", `Int 1); ("a", `Int 2) ])
-   with
-   | Error (Jdf.Duplicate_fields { context = "payload"; fields = [ "a" ] }) -> ()
-   | Ok _ | Error _ -> fail "expected Duplicate_fields");
-  (match
-     Jdf.Typed.exact_object_fields ~context:"payload" ~allowed:[ "a"; "b" ]
-       (`Assoc [ ("a", `Int 1); ("extra", `String "x") ])
-   with
-   | Error (Jdf.Unknown_fields { context = "payload"; fields = [ "extra" ] }) -> ()
-   | Ok _ | Error _ -> fail "expected Unknown_fields");
-  (match
-     Jdf.Typed.exact_object_fields ~context:"payload" ~allowed:[ "a"; "b" ]
-       (`Assoc [ ("a", `Int 1) ])
-   with
+  (match read ~optional:[ "b" ] (`Assoc [ ("a", `Int 1) ]) with
    | Ok [ ("a", `Int 1) ] -> ()
-   | Ok _ | Error _ -> fail "optional allowed field should be permitted to be absent");
+   | Ok _ | Error _ -> fail "an optional name may be absent");
+  (* One refusal names everything that is wrong. *)
   (match
-     Jdf.Typed.require_exact_object_fields ~context:"payload" ~expected:[ "a"; "b" ]
-       (`Assoc [ ("a", `Int 1) ])
+     read ~optional:[ "b"; "c" ]
+       (`Assoc [ ("b", `Int 1); ("extra", `Null); ("b", `Int 2) ])
    with
-   | Error (Jdf.Missing_field { field = "b" }) -> ()
-   | Ok _ | Error _ -> fail "expected Missing_field from require_exact_object_fields")
+   | Error
+       (Jdf.Object_mismatch
+          { context = "payload"
+          ; unknown = [ "extra" ]
+          ; repeated = [ "b" ]
+          ; missing = [ "a" ]
+          } as err) ->
+     check string "sentence"
+       "payload fields mismatch (missing=[a], unknown=[extra], repeated=[b])"
+       (Jdf.decode_error_to_string err)
+   | Ok _ | Error _ -> fail "expected every wrong name in one refusal")
 ;;
 
 let test_typed_json_field_readers () =
@@ -326,7 +324,7 @@ let test_candle_status_inner_error_preservation () =
 let () =
   run "composable_errors"
     [ ( "json_decode_fields_typed"
-      , [ test_case "parse_json_string and exact_object_fields" `Quick
+      , [ test_case "parse_json_string and object_fields" `Quick
             test_typed_json_parse_and_object_fields
         ; test_case "typed field readers and validators" `Quick
             test_typed_json_field_readers

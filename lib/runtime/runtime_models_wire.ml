@@ -8,8 +8,7 @@ open Result.Syntax
 (* --- Reading --- *)
 
 let fields ~context allowed json =
-  Fields.Typed.exact_object_fields ~context ~allowed json
-  |> Result.map_error Fields.decode_error_to_string
+  Fields.object_fields ~context ~required:[] ~optional:allowed json
 ;;
 
 let nonempty = Fields.required_nonempty_string_field

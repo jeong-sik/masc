@@ -49,17 +49,19 @@ val optional_int_field : Yojson.Safe.t -> string -> (int option, string) result
 val decode_bool_field_or : Yojson.Safe.t -> string -> default:bool -> (bool, string) result
 val required_nonempty_string_field : Yojson.Safe.t -> string -> (string, string) result
 
-val require_exact_object_fields :
-  string -> string list -> Yojson.Safe.t -> (unit, string) result
-(** Reject missing, unknown and duplicate object fields, naming each mismatch. *)
-
 (** Structured JSON field decoding errors for typed decoders. *)
 type decode_error =
   | Invalid_json_syntax of { detail : string }
   | Expected_object of { context : string option; actual : string }
   | Missing_field of { field : string }
-  | Duplicate_fields of { context : string; fields : string list }
-  | Unknown_fields of { context : string; fields : string list }
+  | Object_mismatch of
+      { context : string
+      ; unknown : string list
+      ; repeated : string list
+      ; missing : string list
+      }
+      (** Every name that is wrong, of all three kinds; at least one list is
+          not empty. *)
   | Field_type_mismatch of { field : string; expected : string; actual : string }
   | Invalid_field_value of { field : string; reason : string }
   | Element_error of { context : string; index : int; cause : decode_error }
@@ -73,21 +75,25 @@ module Typed : sig
   val parse_json_string : string -> (Yojson.Safe.t, decode_error) result
   (** Parse raw JSON text, surfacing {!Invalid_json_syntax} on syntax failure. *)
 
-  val exact_object_fields :
+  val object_members :
     context:string ->
-    allowed:string list ->
-    Yojson.Safe.t ->
-    ((string * Yojson.Safe.t) list, decode_error) result
-  (** Require a JSON object with no duplicate or unknown keys. Optional keys in
-      [allowed] may be absent. *)
+    required:string list ->
+    ?optional:string list ->
+    (string * Yojson.Safe.t) list ->
+    (unit, decode_error) result
+  (** [object_members ~context ~required ~optional members] accepts [members]
+      when they carry every name in [required], no name outside [required] and
+      [optional], and no name twice. The rule is {!Object_fields_laws.check},
+      proved in [proofs/object_fields]. *)
 
-  val require_exact_object_fields :
+  val object_fields :
     context:string ->
-    expected:string list ->
+    required:string list ->
+    ?optional:string list ->
     Yojson.Safe.t ->
     ((string * Yojson.Safe.t) list, decode_error) result
-  (** Like {!exact_object_fields}, and additionally require every key in
-      [expected] to be present. *)
+  (** {!object_members} of a JSON object, returning its members. Any other JSON
+      value fails with {!Expected_object}. *)
 
   val required_member :
     Yojson.Safe.t -> string -> (Yojson.Safe.t, decode_error) result
@@ -138,3 +144,19 @@ module Typed : sig
   (** Preserve element order; wrap the first failed element in
       {!Element_error} with its zero-based index. *)
 end
+
+val object_fields :
+  context:string ->
+  required:string list ->
+  ?optional:string list ->
+  Yojson.Safe.t ->
+  ((string * Yojson.Safe.t) list, string) result
+(** {!Typed.object_fields} for a decoder whose errors are sentences. *)
+
+val object_members :
+  context:string ->
+  required:string list ->
+  ?optional:string list ->
+  (string * Yojson.Safe.t) list ->
+  (unit, string) result
+(** {!Typed.object_members} for a decoder whose errors are sentences. *)

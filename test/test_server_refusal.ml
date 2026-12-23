@@ -506,14 +506,13 @@ let test_of_decode_error () =
       , Jdf.Missing_field { field = "name" }
       , C.Invalid_request
       , [ "field", `String "name" ] )
-    ; ( "duplicate_fields"
-      , Jdf.Duplicate_fields { context = "body"; fields = [ "a"; "b" ] }
+    ; ( "object_mismatch"
+      , Jdf.Object_mismatch
+          { context = "body"; unknown = [ "extra" ]; repeated = []; missing = [ "a"; "b" ] }
       , C.Invalid_request
-      , [ "fields", `List [ `String "a"; `String "b" ] ] )
-    ; ( "unknown_fields"
-      , Jdf.Unknown_fields { context = "body"; fields = [ "extra" ] }
-      , C.Invalid_request
-      , [ "fields", `List [ `String "extra" ] ] )
+      , [ "missing", `List [ `String "a"; `String "b" ]
+        ; "unknown", `List [ `String "extra" ]
+        ] )
     ; ( "field_type_mismatch"
       , Jdf.Field_type_mismatch { field = "hours"; expected = "an int"; actual = "string" }
       , C.Invalid_request

@@ -1115,10 +1115,15 @@ let of_decode_error ?code (err : Json_decode_fields.decode_error) =
       Code.Invalid_request, [ "actual", `String actual ]
     | Json_decode_fields.Missing_field { field } ->
       Code.Invalid_request, [ "field", `String field ]
-    | Json_decode_fields.Duplicate_fields { context = _; fields } ->
-      Code.Invalid_request, [ "fields", `List (List.map (fun f -> `String f) fields) ]
-    | Json_decode_fields.Unknown_fields { context = _; fields } ->
-      Code.Invalid_request, [ "fields", `List (List.map (fun f -> `String f) fields) ]
+    | Json_decode_fields.Object_mismatch { context = _; unknown; repeated; missing } ->
+      let names label = function
+        | [] -> None
+        | names -> Some (label, `List (List.map (fun name -> `String name) names))
+      in
+      ( Code.Invalid_request
+      , List.filter_map
+          Fun.id
+          [ names "missing" missing; names "unknown" unknown; names "repeated" repeated ] )
     | Json_decode_fields.Field_type_mismatch { field; expected; actual } ->
       ( Code.Invalid_request
       , [ "field", `String field

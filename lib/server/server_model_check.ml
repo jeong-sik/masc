@@ -21,7 +21,7 @@ let settings ~base_path =
 let steps_of_body body =
   let* fields = Server_json_object_body.fields body in
   let request = `Assoc fields in
-  let* () = Fields.require_exact_object_fields "the request" [ "steps" ] request in
+  let* _ = Fields.object_fields ~context:"the request" ~required:[ "steps" ] request in
   Wire.steps_field request "steps"
 ;;
 

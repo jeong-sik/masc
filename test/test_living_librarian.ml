@@ -3,7 +3,6 @@ module Types = Masc.Keeper_memory_os_types
 module Current = Masc.Keeper_memory_os_current_types
 module Answer = Masc.Librarian_answer
 module Effects = Masc.Librarian_effects
-module Lifecycle = Masc.Librarian_lifecycle
 module Plan = Masc.Librarian_plan
 module Store = Masc.Librarian_store
 module Log_store = Masc.Librarian_log_store
@@ -50,30 +49,6 @@ let fact ~category claim : Types.fact =
   ; origin = { kind = Authored; trace_id = "t-1" }
   ; basis = Observed Transcript
   }
-;;
-
-let test_lifecycle_transitions () =
-  let ok_tr from to_ =
-    match Lifecycle.transition ~from ~to_ with
-    | Ok next -> check string "lifecycle token" (Lifecycle.lifecycle_to_string to_) (Lifecycle.lifecycle_to_string next)
-    | Error err -> fail (Lifecycle.invalid_transition_to_string err)
-  in
-  let err_tr from to_ =
-    match Lifecycle.transition ~from ~to_ with
-    | Ok _ ->
-      failf "expected rejection for %s -> %s"
-        (Lifecycle.lifecycle_to_string from) (Lifecycle.lifecycle_to_string to_)
-    | Error _ -> ()
-  in
-  ok_tr Ephemeral Working;
-  ok_tr Working Consolidated;
-  ok_tr Consolidated Canonical;
-  ok_tr Canonical (Superseded_by "sha256:next");
-  ok_tr Working Molted_to_archive;
-  err_tr Ephemeral Canonical;
-  err_tr Canonical Working;
-  err_tr Molted_to_archive Working;
-  err_tr (Superseded_by "sha256:next") Consolidated
 ;;
 
 let test_derived_synthesize_molt_promote () =
@@ -432,8 +407,7 @@ let test_promotion_only_plan_commits_without_fact_change () =
 
 let () =
   run "living_librarian"
-    [ "lifecycle", [ test_case "declarative state transitions" `Quick test_lifecycle_transitions ]
-    ; ( "evolution"
+    [ ( "evolution"
       , [ test_case "derived synthesize + molt + promote_to_world" `Quick
             test_derived_synthesize_molt_promote
         ; test_case "checkpoint compaction + frozen digest + persistent WAL FTS5" `Quick

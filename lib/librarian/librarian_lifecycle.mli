@@ -1,37 +1,11 @@
-(** Declarative Ship-of-Theseus lifecycle state machine, structural molt
-    triggers, and world-memory promotion proposals for the v2 Librarian.
+(** Structural molt triggers and world-memory promotion proposals for the v2
+    Librarian.
 
-    All lifecycle transitions are pure, closed algebraic sum types. Molt
-    rounds are asked by a committed compaction epoch or by memory growth past
-    [memory_os.facts_max_bytes], never by wall-clock TTL expiry or a priority
-    score. *)
+    Molt rounds are asked by a committed compaction epoch or by memory growth
+    past [memory_os.facts_max_bytes], never by wall-clock TTL expiry or a
+    priority score. *)
 
 open Keeper_memory_os_types
-
-(** Closed algebraic lifecycle states for a fact as it evolves through
-    consolidation, canonicalization, supersession, and archival molting. *)
-type lifecycle =
-  | Ephemeral
-  | Working
-  | Consolidated
-  | Canonical
-  | Superseded_by of string
-  | Molted_to_archive
-
-type invalid_transition =
-  { from : lifecycle
-  ; to_ : lifecycle
-  ; reason : string
-  }
-
-(** Pure declarative lifecycle transition validator. Terminal states
-    ([Superseded_by _] and [Molted_to_archive]) never silently resurrect, and
-    lifecycle never regresses backwards. *)
-val transition : from:lifecycle -> to_:lifecycle -> (lifecycle, invalid_transition) result
-
-val invalid_transition_to_string : invalid_transition -> string
-
-val lifecycle_to_string : lifecycle -> string
 
 (** What asks the Librarian for a molt round: a Keeper compaction epoch was
     committed, or a commit grew the rendered current facts past

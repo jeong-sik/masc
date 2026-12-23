@@ -23,9 +23,6 @@ type t =
                 ({!Mcp_transport_protocol.classify_request_protocol}). *)
       }
 
-(** The error object of [code] with [message], for the request [id]. *)
-val error : ?data:Yojson.Safe.t -> id:Yojson.Safe.t -> Mcp_error_code.t -> string -> Yojson.Safe.t
-
 (** The answer to request metadata that selects no supported revision:
     invalid params, or "unsupported protocol version" with the supported and
     the requested revision as its data. *)

@@ -19,16 +19,6 @@ let method_of_string = function
 let response ~id result =
   `Assoc [ "jsonrpc", `String "2.0"; "id", id; "result", result ]
 
-let error_with_wire_code ~id code message =
-  `Assoc
-    [ "jsonrpc", `String "2.0"
-    ; "id", id
-    ; "error", `Assoc [ "code", `Int code; "message", `String message ]
-    ]
-
-let error ~id code message =
-  error_with_wire_code ~id (Mcp_error_code.to_wire_code code) message
-
 (* Refusals carry a closed [reason] in [data] so clients branch on the kind
    and never parse [message]. *)
 type refusal_reason =
@@ -49,21 +39,12 @@ let refusal ~id ~reason ?(data = []) message =
   let code =
     match reason with
     | Unknown_skill | Snapshot_stale | Approval_invalidated ->
-      Mcp_error_code.to_wire_code Mcp_error_code.Invalid_params
+      Mcp_error_code.Invalid_params
     | Snapshot_unavailable | File_unreadable ->
-      Mcp_error_code.to_wire_code Mcp_error_code.Not_ready
+      Mcp_error_code.Not_ready
   in
-  `Assoc
-    [ ("jsonrpc", `String "2.0")
-    ; ("id", id)
-    ; ( "error"
-      , `Assoc
-          [ ("code", `Int code)
-          ; ("message", `String message)
-          ; ( "data"
-            , `Assoc (("reason", `String (refusal_reason_to_wire reason)) :: data) )
-          ] )
-    ]
+  Mcp_error_code.response ~id code message
+    ~data:(`Assoc (("reason", `String (refusal_reason_to_wire reason)) :: data))
 
 type availability =
   | Ready of { base_path : string; snapshot : SS.t }
@@ -263,6 +244,6 @@ let handle ~base_path ~id method_ params =
       | List -> handle_list ~base_path ~id snapshot
       | Get -> (
           match get_params params with
-          | Error message -> error ~id Mcp_error_code.Invalid_params message
+          | Error message -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
           | Ok (name, expected_sha256, expected_size) ->
             handle_get ~base_path ~id ~name ~expected_sha256 ~expected_size snapshot ))

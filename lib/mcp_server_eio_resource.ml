@@ -16,16 +16,6 @@ let wiki_topic_prefix = "wiki/"
 let wiki_log_topic = Filename.chop_suffix Wiki_journal.log_file ".md"
 
 let make_response = Mcp_transport_protocol.make_response
-let make_error = Mcp_transport_protocol.make_error
-
-(* Typed wrapper.  The bare [-32602] literal at three call sites was a
-   "Magic Number repetition" anti-pattern (sw-dev §"Magic Number 금지")
-   that bypassed the existing [Mcp_error_code.t] typed sum.  Mirrors
-   the [make_error_typed] helper already used in
-   [mcp_server_eio_protocol.ml]; routes the typed variant through
-   [to_wire_code] so the JSON-RPC envelope stays unchanged. *)
-let make_error_typed ?data ~id (code : Mcp_error_code.t) message =
-  make_error ?data ~id (Mcp_error_code.to_wire_code code) message
 
 let public_tool_help_schemas () =
   Config.visible_tool_schemas ()
@@ -1245,11 +1235,11 @@ let read_world_resource ~base_path ~world ~curator =
 
 let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state id params =
   match params with
-  | None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
+  | None -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Missing params"
   | Some (`Assoc _ as p) ->
       let uri_str = Safe_ops.json_string "uri" p in
       if uri_str = "" then
-        make_error_typed ~id Mcp_error_code.Invalid_params "Missing uri"
+        Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Missing uri"
       else begin
         let resource_id, uri = Mcp_server.parse_masc_resource_uri uri_str in
         let config = (Mcp_server.workspace_config state) in
@@ -1751,12 +1741,12 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
 
         match resource_outcome with
         | Error (code, message) ->
-            make_error_typed ~id
+            Mcp_error_code.response ~id
               ~data:(`Assoc [ ("uri", `String uri_str) ])
               code
               message
         | Ok None ->
-            make_error_typed ~id
+            Mcp_error_code.response ~id
               ~data:(`Assoc [ ("uri", `String uri_str) ])
               Mcp_error_code.Invalid_params
               "Resource not found"
@@ -1786,4 +1776,4 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
                 @ Mcp_server.(cache_hint_fields live_state_cache_hint)))
       end
   | Some _ ->
-      make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params"
+      Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Invalid params"

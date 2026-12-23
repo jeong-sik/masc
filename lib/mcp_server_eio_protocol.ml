@@ -14,11 +14,6 @@ type tool_profile = Mcp_server_eio_types.tool_profile =
   | Seat
 
 let make_response = Mcp_transport_protocol.make_response
-let make_error = Mcp_transport_protocol.make_error
-
-let make_error_typed ?data ~id (code : Mcp_error_code.t) message =
-  make_error ?data ~id (Mcp_error_code.to_wire_code code) message
-;;
 
 let is_jsonrpc_v2 = Mcp_transport_protocol.is_jsonrpc_v2
 let is_jsonrpc_response = Mcp_transport_protocol.is_jsonrpc_response
@@ -285,7 +280,7 @@ let capabilities_for_profile = function
 
 let handle_initialize_eio ?(profile = Full) id params =
   match Mcp_transport_protocol.initialize_protocol_version params with
-  | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
+  | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
   | Ok requested_version ->
     let protocol_version =
       Mcp_transport_protocol.negotiate_initialize_version requested_version
@@ -471,7 +466,7 @@ let handle_list_tools_eio
    | None -> ());
   let total_count = List.length tools in
   match TP.page_items_with_cursor ~kind:"tools" tools cursor with
-  | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
+  | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
   | Ok (page, next_cursor) ->
     let result_fields =
       [ "tools", `List (List.map snd page) ]
@@ -524,7 +519,7 @@ let handle_list_resources_eio ~base_path id cursor =
     |> List.sort (fun (a : Mcp_server.mcp_resource) b -> String.compare a.uri b.uri)
   in
   match TP.page_items_with_cursor ~kind:"resources" resources cursor with
-  | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
+  | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
   | Ok (page, next_cursor) ->
     let resources_json = List.map Mcp_server.resource_to_json page in
     let result_fields =
@@ -544,7 +539,7 @@ let handle_list_resource_templates_eio id cursor =
       String.compare a.uri_template b.uri_template)
   in
   match TP.page_items_with_cursor ~kind:"resourceTemplates" templates cursor with
-  | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
+  | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
   | Ok (page, next_cursor) ->
     let templates_json = List.map Mcp_server.resource_template_to_json page in
     let result_fields =
@@ -565,7 +560,7 @@ let handle_list_prompts_eio id cursor =
             String.compare a.name b.name)
   in
   match TP.page_items_with_cursor ~kind:"prompts" prompts cursor with
-  | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
+  | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
   | Ok (page, next_cursor) ->
     let prompts_json = List.map Mcp_prompt_surface.prompt_json page in
     let result_fields =
@@ -580,7 +575,7 @@ let handle_list_prompts_eio id cursor =
 
 let handle_get_prompt_eio state id params =
   match params with
-  | None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
+  | None -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Missing params"
   | Some (`Assoc _ as payload) ->
     (match Json_util.assoc_member_opt "name" payload with
      | Some (`String name) ->
@@ -598,36 +593,36 @@ let handle_get_prompt_eio state id params =
             Config.raw_all_tool_schemas
         with
         | Ok json -> make_response ~id json
-        | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg)
-     | _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: name must be a string")
-  | Some _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
+        | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg)
+     | _ -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Invalid params: name must be a string")
+  | Some _ -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
 ;;
 
 let handle_resources_subscribe_eio id ?mcp_session_id params =
   match mcp_session_id, params with
-  | None, _ -> make_error_typed ~id Mcp_error_code.Invalid_request "resources/subscribe requires an MCP session"
+  | None, _ -> Mcp_error_code.response ~id Mcp_error_code.Invalid_request "resources/subscribe requires an MCP session"
   | Some session_id, Some (`Assoc _ as payload) ->
     (match Json_util.assoc_member_opt "uri" payload with
      | Some (`String uri) ->
        (match try_subscribe_resource_for_session ~session_id ~uri with
         | Ok () -> make_response ~id (`Assoc [])
-        | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg)
-     | _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: uri must be a string")
-  | Some _, None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
-  | Some _, Some _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
+        | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg)
+     | _ -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Invalid params: uri must be a string")
+  | Some _, None -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Missing params"
+  | Some _, Some _ -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
 ;;
 
 let handle_resources_unsubscribe_eio id ?mcp_session_id params =
   match mcp_session_id, params with
-  | None, _ -> make_error_typed ~id Mcp_error_code.Invalid_request "resources/unsubscribe requires an MCP session"
+  | None, _ -> Mcp_error_code.response ~id Mcp_error_code.Invalid_request "resources/unsubscribe requires an MCP session"
   | Some session_id, Some (`Assoc _ as payload) ->
     (match Json_util.assoc_member_opt "uri" payload with
      | Some (`String uri) ->
        unsubscribe_resource_for_session ~session_id ~uri;
        make_response ~id (`Assoc [])
-     | _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: uri must be a string")
-  | Some _, None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
-  | Some _, Some _ -> make_error_typed ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
+     | _ -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Invalid params: uri must be a string")
+  | Some _, None -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Missing params"
+  | Some _, Some _ -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Invalid params: expected object"
 ;;
 
 let tool_call_outcome (json : Yojson.Safe.t) : Tool_result.tool_call_outcome =
@@ -801,7 +796,7 @@ let handle_request
                     if valid_params then
                       `Assoc [ "jsonrpc", `String "2.0"; "id", id; "result", `Assoc [] ]
                     else
-                      make_error_typed ~id Mcp_error_code.Invalid_params
+                      Mcp_error_code.response ~id Mcp_error_code.Invalid_params
                         "Ping params or progress metadata are invalid")
               | "notifications/initialized" ->
                 with_required_auth
@@ -814,7 +809,7 @@ let handle_request
                   ?auth_token
                   (fun _auth_token ->
                      match TP.parse_cursor_only_params req.params with
-                     | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
+                     | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
                      | Ok { cursor } ->
                        handle_list_resources_eio ~base_path id cursor)
               | "resources/read" ->
@@ -838,7 +833,7 @@ let handle_request
                   ?auth_token
                   (fun _auth_token ->
                      match TP.parse_cursor_only_params req.params with
-                     | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
+                     | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
                      | Ok { cursor } -> handle_list_resource_templates_eio id cursor)
               | "subscriptions/listen" ->
                 with_required_auth
@@ -847,7 +842,7 @@ let handle_request
                   (fun _auth_token ->
                      match Mcp_transport_protocol.validate_subscription_filter_params req.params with
                      | Error message ->
-                       make_error_typed ~id Mcp_error_code.Invalid_params message
+                       Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
                      | Ok _filter ->
                        (* The transport opens the long-lived stream only after
                           this common admission succeeds. *)
@@ -879,7 +874,7 @@ let handle_request
                   ?auth_token
                   (fun _auth_token ->
                      match TP.parse_cursor_only_params req.params with
-                     | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
+                     | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
                      | Ok { cursor } -> handle_list_prompts_eio id cursor)
               | "prompts/get" ->
                 with_required_auth
@@ -892,11 +887,11 @@ let handle_request
                   ?auth_token
                   (fun credential ->
                      match TP.requested_tool_list_params req.params with
-                     | Error msg -> make_error_typed ~id Mcp_error_code.Invalid_params msg
+                     | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg
                      | Ok { include_usage = true; _ } when profile = Seat ->
                        (* Usage telemetry counts every agent's calls and names
                           the host path it is read from. *)
-                       make_error_typed
+                       Mcp_error_code.response
                          ~id
                          Mcp_error_code.Invalid_params
                          "include_usage is not available on the seat endpoint"
@@ -946,7 +941,7 @@ let handle_request
                          ~success:false
                          ~duration_seconds:
                            (max 0.0 (Eio.Time.now clock -. operation_start_time));
-                       make_error_typed ~id code message)
+                       Mcp_error_code.response ~id code message)
 	                in
 	                (match Mcp_server_eio_call_request.decode req.params with
 	                 | Error error ->
@@ -1247,7 +1242,7 @@ let handle_request
                   match Mcp_task_runner.task_request_of_params req.params with
                   | Mcp_task_runner.Not_requested -> handle_tools_call ~sw auth_token
                   | Mcp_task_runner.Invalid message ->
-                    make_error_typed ~id Mcp_error_code.Invalid_params message
+                    Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
                   | Mcp_task_runner.Requested ->
                     (match Mcp_server_eio_call_request.decode req.params, state.Mcp_server.sw with
                      | Error _, (Some _ | None) ->
@@ -1256,14 +1251,14 @@ let handle_request
                      | Ok call, (Some _ | None)
                        when Mcp_elicitation.needs_confirmation
                               (Mcp_server_eio_call_request.requested_name call) ->
-                       make_error_typed ~id Mcp_error_code.Invalid_params
+                       Mcp_error_code.response ~id Mcp_error_code.Invalid_params
                          (Printf.sprintf
                             "%s asks for confirmation before it runs; call it without params.task"
                             (Mcp_server_eio_call_request.requested_name call))
                      | Ok _, None ->
                        (* Internal_error: without the server's switch a background
                           call would end with this request. *)
-                       make_error_typed ~id Mcp_error_code.Internal_error
+                       Mcp_error_code.response ~id Mcp_error_code.Internal_error
                          "this server has no long-lived switch for background tasks"
                      | Ok call, Some server_sw ->
                        Mcp_task_runner.start
@@ -1303,7 +1298,7 @@ let handle_request
                   (fun _auth_token ->
                      match Mcp_task_methods.method_of_string method_name with
                      | None ->
-                       make_error_typed ~id Mcp_error_code.Method_not_found
+                       Mcp_error_code.response ~id Mcp_error_code.Method_not_found
                          ("Method not found: " ^ method_name)
                      | Some task_method ->
                        Mcp_task_methods.handle
@@ -1322,7 +1317,7 @@ let handle_request
                   (fun _auth_token ->
                      match Mcp_skill_methods.method_of_string method_name with
                      | None ->
-                       make_error_typed ~id Mcp_error_code.Method_not_found
+                       Mcp_error_code.response ~id Mcp_error_code.Method_not_found
                          ("Method not found: " ^ method_name)
                      | Some skill_method ->
                        Mcp_skill_methods.handle ~base_path ~id skill_method
@@ -1332,13 +1327,13 @@ let handle_request
                   ~requirement:Auth_requirement.Public
                   ?auth_token
                   (fun _auth_token ->
-                     make_error_typed
+                     Mcp_error_code.response
                        ~id
                        Mcp_error_code.Method_not_found
                        ("Method not found: " ^ method_))
             with
             | Workspace.Not_initialized ->
-              make_error_typed
+              Mcp_error_code.response
                 ~id
                 Mcp_error_code.Internal_error
                 (Masc_domain.masc_error_to_string
@@ -1347,11 +1342,11 @@ let handle_request
             | exn ->
               let err = Printexc.to_string exn in
               Log.Mcp.error "Request handling failed: method=%s: %s" req.method_ err;
-              make_error_typed ~id Mcp_error_code.Internal_error (Printf.sprintf "Internal error: %s" err))
+              Mcp_error_code.response ~id Mcp_error_code.Internal_error (Printf.sprintf "Internal error: %s" err))
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
-    make_error_typed
+    Mcp_error_code.response
       ~id:`Null
       ~data:(`String (Printexc.to_string exn))
       Mcp_error_code.Internal_error
@@ -1644,7 +1639,7 @@ let run_stdio ~handle_request ~sw ~env state =
             Log.Mcp.error "Stdio request failed: %s" (Printexc.to_string exn);
             if control.response_committed then raise exn
             else respond_if_live
-              (make_error_typed ~id Mcp_error_code.Internal_error "Internal error")))
+              (Mcp_error_code.response ~id Mcp_error_code.Internal_error "Internal error")))
   in
   let rec loop request_sw mode_opt =
     match read_line_message buf with
@@ -1717,7 +1712,7 @@ let run_stdio ~handle_request ~sw ~env state =
                 if Hashtbl.mem listen_tokens (Yojson.Safe.to_string id)
                    || Hashtbl.mem active_requests (Yojson.Safe.to_string id) then
                   Some
-                    (make_error_typed ~id:`Null Mcp_error_code.Invalid_request
+                    (Mcp_error_code.response ~id:`Null Mcp_error_code.Invalid_request
                        "Request id is already in use")
                 else
                   let allow_legacy =

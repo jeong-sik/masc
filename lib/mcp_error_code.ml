@@ -165,6 +165,9 @@ let all =
     Quiet { reason = "<exemplar>"; recovered = false };
   ]
 
+let response ?data ~id t message =
+  Mcp_transport_protocol.make_error ?data ~id (to_wire_code t) message
+
 (* Encoded through Yojson rather than [Printf] + [String.escaped]. The latter
    writes a non-ASCII byte as OCaml's decimal escape -- "한" becomes
    \237\149\156 -- and \2 is not an escape JSON knows, so any message

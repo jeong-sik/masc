@@ -18,26 +18,16 @@ let related_task_meta_key = "io.modelcontextprotocol/related-task"
 let response ~id result =
   `Assoc [ "jsonrpc", `String "2.0"; "id", id; "result", result ]
 
-let error_with_wire_code ~id code message =
-  `Assoc
-    [ "jsonrpc", `String "2.0"
-    ; "id", id
-    ; "error", `Assoc [ "code", `Int code; "message", `String message ]
-    ]
-
-let error ~id code message =
-  error_with_wire_code ~id (Mcp_error_code.to_wire_code code) message
-
 let store_error ~id (e : S.error) =
   let message = S.error_to_string e in
   match e with
   | S.Invalid_task_id _ | S.Not_found _ | S.Already_terminal _ ->
-    error ~id Mcp_error_code.Invalid_params message
+    Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
   | S.Storage_failed _ | S.Corrupt_record _ ->
     (* Internal_error: the request was well formed and names a task this
        caller may read; the server's own record could not be written or
        read back. No narrower code in the closed set describes that. *)
-    error ~id Mcp_error_code.Internal_error message
+    Mcp_error_code.response ~id Mcp_error_code.Internal_error message
 
 let task_id_param params =
   match params with
@@ -75,21 +65,21 @@ let rec await_result ~base_path ~owner ~wait ~id task_id =
   | Ok record ->
     (match S.result_view record with
      | S.Result_ready result -> response ~id (with_related_task ~task_id result)
-     | S.Result_error { code; message } -> error_with_wire_code ~id code message
+     | S.Result_error { code; message } -> Mcp_transport_protocol.make_error ~id code message
      | S.Result_cancelled ->
-       error ~id Mcp_error_code.Invalid_params
+       Mcp_error_code.response ~id Mcp_error_code.Invalid_params
          (Printf.sprintf "MCP task %s was cancelled; it has no result" task_id)
      | S.Result_pending (S.Working | S.Input_required) ->
        wait ~ms:record.poll_interval_ms;
        await_result ~base_path ~owner ~wait ~id task_id
      | S.Result_pending (S.Completed _ | S.Failed _ | S.Cancelled) ->
        (* result_view never reports a terminal status as pending. *)
-       error ~id Mcp_error_code.Internal_error
+       Mcp_error_code.response ~id Mcp_error_code.Internal_error
          (Printf.sprintf "MCP task %s reported a terminal status as pending" task_id))
 
 let with_task_id ~id params f =
   match task_id_param params with
-  | Error message -> error ~id Mcp_error_code.Invalid_params message
+  | Error message -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
   | Ok task_id -> f task_id
 
 let task_response ~id = function
@@ -109,7 +99,7 @@ let handle ~base_path ~owner ~now ~wait ~id method_ params =
       await_result ~base_path ~owner ~wait ~id task_id)
   | List ->
     (match list_params_ok params with
-     | Error message -> error ~id Mcp_error_code.Invalid_params message
+     | Error message -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
      | Ok () ->
        (match S.list ~base_path ~owner with
         | Error e -> store_error ~id e

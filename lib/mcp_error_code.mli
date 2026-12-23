@@ -106,6 +106,11 @@ val all : t list
     [Quiet] (reason = ["<exemplar>"], recovered = false). Used by
     [test/test_mcp_error_code.ml] to assert wire-code uniqueness. *)
 
+val response :
+  ?data:Yojson.Safe.t -> id:Yojson.Safe.t -> t -> string -> Yojson.Safe.t
+(** [response ?data ~id t message] is {!Mcp_transport_protocol.make_error}
+    with the wire code of [t]. *)
+
 val jsonrpc_error_body : t -> message:string -> string
 (** [jsonrpc_error_body t ~message] returns a complete JSON-RPC 2.0 error
     response string with [id:null].  Replaces scattered [Printf.sprintf]

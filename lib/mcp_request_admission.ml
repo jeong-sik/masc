@@ -12,14 +12,10 @@ type t =
       ; protocol : P.request_protocol
       }
 
-let error ?data ~id (code : Mcp_error_code.t) message =
-  P.make_error ?data ~id (Mcp_error_code.to_wire_code code) message
-;;
-
 let protocol_error ~id = function
-  | P.Invalid_request_meta message -> error ~id Mcp_error_code.Invalid_params message
+  | P.Invalid_request_meta message -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params message
   | P.Unsupported_request_version requested ->
-    error
+    Mcp_error_code.response
       ~id
       ~data:
         (`Assoc
@@ -70,7 +66,7 @@ let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_reques
     then Answer `Null
     else
       Answer
-        (error
+        (Mcp_error_code.response
            ~id
            Mcp_error_code.Method_not_found
            (Printf.sprintf "%s is not available on the %s endpoint" request.method_ endpoint))
@@ -79,7 +75,7 @@ let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_reques
   else if not (P.is_valid_request_id id)
   then
     Answer
-      (error
+      (Mcp_error_code.response
          ~id:`Null
          Mcp_error_code.Invalid_request
          "Invalid Request: MCP id must be a string or integer")
@@ -93,10 +89,10 @@ let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_reques
     | Error failure -> Answer (protocol_error ~id failure)
     | Ok (P.Stateless_protocol (_ : string)) when removed_from_stateless_protocol request.method_
       ->
-      Answer (error ~id Mcp_error_code.Method_not_found ("Method not found: " ^ request.method_))
+      Answer (Mcp_error_code.response ~id Mcp_error_code.Method_not_found ("Method not found: " ^ request.method_))
     | Ok (P.Stateless_protocol (_ : string)) when is_unissued_continuation request ->
       Answer
-        (error
+        (Mcp_error_code.response
            ~id
            Mcp_error_code.Invalid_params
            "This server has no resumable request for the supplied continuation")
@@ -115,14 +111,14 @@ let admit ~method_allowed ~endpoint text =
     (* Whatever the parser raises on text it cannot read is a parse error of
        the message, a stack exhausted by its nesting included. *)
     Answer
-      (error
+      (Mcp_error_code.response
          ~id:`Null
          ~data:(`String (Printexc.to_string exn))
          Mcp_error_code.Parse_error
          "Parse error")
   | `List (_ : Yojson.Safe.t list) ->
     Answer
-      (error
+      (Mcp_error_code.response
          ~id:`Null
          Mcp_error_code.Invalid_request
          "JSON-RPC batch requests are not supported on this MCP endpoint")
@@ -131,15 +127,15 @@ let admit ~method_allowed ~endpoint text =
     then Answer `Null
     else if not (P.is_jsonrpc_v2 json)
     then
-      Answer (error ~id:`Null Mcp_error_code.Invalid_request "Invalid Request: jsonrpc must be 2.0")
+      Answer (Mcp_error_code.response ~id:`Null Mcp_error_code.Invalid_request "Invalid Request: jsonrpc must be 2.0")
     else if not (P.has_unique_jsonrpc_fields json)
     then
       Answer
-        (error ~id:`Null Mcp_error_code.Invalid_request "Invalid Request: duplicate JSON-RPC field")
+        (Mcp_error_code.response ~id:`Null Mcp_error_code.Invalid_request "Invalid Request: duplicate JSON-RPC field")
     else (
       match P.jsonrpc_request_of_yojson json with
       | Error message ->
         Answer
-          (error ~id:`Null ~data:(`String message) Mcp_error_code.Invalid_request "Invalid Request")
+          (Mcp_error_code.response ~id:`Null ~data:(`String message) Mcp_error_code.Invalid_request "Invalid Request")
       | Ok request -> admit_request ~method_allowed ~endpoint ~message:json request)
 ;;

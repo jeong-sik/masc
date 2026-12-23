@@ -38,6 +38,7 @@ describe('Patchbay tool approval', () => {
     fireEvent.click(view.getByLabelText('다른 주체에게 위임'))
     expect(apply.disabled).toBe(false)
     expect(view.queryByLabelText('네트워크 요청')).toBeNull()
+    expect(view.queryByRole('note')).toBeNull()
     fireEvent.click(apply)
     expect(onChange).toHaveBeenCalledWith([rule])
     const patch = {
@@ -48,6 +49,29 @@ describe('Patchbay tool approval', () => {
     expect(renderPatchToml(patch)).toContain('operator_authority = true')
     expect(renderPatchToml(patch)).toContain('writers = ["guest", "addon_outside"]')
     expect(renderPatchToml({ ...patch, outsideText: [] })).not.toContain('[[outside_text]]')
+  })
+
+  it('explains the scope of unattributed history per rule without changing the selected writers', () => {
+    const writers = [...policy.writers, 'unknown']
+    const other = { ...rule, writers: ['unknown'], ask: ['runs_code'] }
+    const onChange = vi.fn()
+    const editor = (rules: readonly PatchbayOutsideTextRule[]) => h(ApprovalRules, {
+      keepers: ['desk'], rules, enabled: true, policy: { ...policy, writers }, editable: true, onChange,
+    })
+    const { container, rerender } = render(editor([rule, other]))
+    const view = within(container)
+    fireEvent.click(container.querySelector('summary')!)
+    const excluded = view.getByRole('checkbox', {
+      name: '글쓴이 미확인', checked: false, description: /이전 대화.*손님/,
+    })
+    const selected = { name: '글쓴이 미확인', checked: true, description: /이전 대화.*내가 한 요청/ }
+    const included = view.getByRole('checkbox', selected)
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.click(excluded)
+    const updated = [{ ...rule, writers: [...rule.writers, 'unknown'] }, other]
+    expect(onChange).toHaveBeenCalledWith(updated)
+    rerender(editor(updated))
+    expect(view.getAllByRole('checkbox', selected)).toEqual([excluded, included])
   })
 
   it('changes only the intended row, even when two rules use one Keeper', () => {

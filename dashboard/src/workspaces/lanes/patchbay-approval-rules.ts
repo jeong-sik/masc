@@ -1,4 +1,4 @@
-import { useState, type SyntheticEvent } from 'react'
+import { useId, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from './patchbay-model'
 import { channelWriterLabels } from './patchbay-channel-writers'
@@ -51,7 +51,7 @@ interface Props {
   onChange: (rules: readonly Rule[]) => void
 }
 
-function options(field: Field, policy: Policy, rule: Rule, change: (rule: Rule) => void) {
+function options(field: Field, policy: Policy, rule: Rule, change: (rule: Rule) => void, historyId?: string) {
   const values = field === 'writers' ? policy.writers : policy.effects
   const chosen = rule[field]
   return html`
@@ -61,6 +61,7 @@ function options(field: Field, policy: Policy, rule: Rule, change: (rule: Rule) 
         ${values.map((name) => html`
           <label key=${name}>
             <input type="checkbox" checked=${chosen.includes(name)}
+              aria-describedby=${name === 'unknown' ? historyId : undefined}
               onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
                 const selection = new Set(chosen)
                 if (event.currentTarget.checked) selection.add(name)
@@ -74,6 +75,13 @@ function options(field: Field, policy: Policy, rule: Rule, change: (rule: Rule) 
           전체 선택
         </button>
       </div>
+      ${historyId && html`
+        <p role="note" id=${historyId}>
+          이전 대화에 「${channelWriterLabels.unknown}」으로 남은 글${chosen.includes('unknown')
+            ? '도 포함합니다. 내가 한 요청에도 승인을 물을 수 있습니다.'
+            : '은 손님이 썼어도 이 규칙에 포함되지 않습니다.'}
+        </p>
+      `}
     </fieldset>
   `
 }
@@ -88,6 +96,7 @@ export function approvalProblems(policy: Policy | undefined): readonly string[] 
 
 export function ApprovalRules({ policy, keepers, rules, enabled, editable, onChange }: Props) {
   const [adding, setAdding] = useState<Rule | null>(null)
+  const id = useId()
   if (!editable && rules.length === 0) return null
 
   const form = (rule: Rule, index: number | null) => {
@@ -97,6 +106,7 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, onCha
     }
     const knownKeeper = keepers.includes(rule.keeper)
     const complete = knownKeeper && rule.writers.length > 0 && rule.ask.length > 0
+    const historyId = policy.writers.includes('unknown') ? `${id}-history-${index ?? 'new'}` : undefined
     return html`
       <div className="pb-approval-row" key=${index ?? 'new'}>
         <div className="pb-approval-head">
@@ -115,7 +125,7 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, onCha
             </button>
           `}
         </div>
-        ${options('writers', policy, rule, change)}
+        ${options('writers', policy, rule, change, historyId)}
         ${options('ask', policy, rule, change)}
         ${complete
           ? html`<p><strong>${rule.keeper}</strong>가 ${display(rule.writers)} 중 한 곳의 글을 읽으면

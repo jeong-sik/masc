@@ -278,8 +278,15 @@ let url_credential_re = Re.compile url_credential
     once at init, not rebuilt on every [redact_text] call. [Re] is thread-safe
     (see file header), so sharing compiled regexes across fibers/domains is
     safe — [url_credential_re] already does this. *)
+
+(* The letters and digits of a token's own body. [Re.alnum] also holds the
+   Latin-1 letters: it took the first byte of a character written in UTF-8
+   right behind a token (an ellipsis, a Korean particle) and left the rest of
+   it, so the text around the mask was no longer UTF-8. *)
+let ascii_alnum = Re.alt [ Re.rg 'a' 'z'; Re.rg 'A' 'Z'; Re.rg '0' '9' ]
+
 let sk_prefixes = [ "sk-" ]
-let sk = Re.seq [Re.bow; Re.alt (List.map Re.str sk_prefixes); Re.rep1 (Re.alt [Re.alnum; Re.char '-'])]
+let sk = Re.seq [Re.bow; Re.alt (List.map Re.str sk_prefixes); Re.rep1 (Re.alt [ascii_alnum; Re.char '-'])]
 let sk_re = Re.compile sk
 
 let stripe_key_prefixes = [ "sk_live_"; "sk_test_"; "rk_live_" ]
@@ -288,11 +295,11 @@ let stripe_key =
   Re.seq
     [ Re.bow
     ; Re.alt (List.map Re.str stripe_key_prefixes)
-    ; Re.rep1 (Re.alt [ Re.alnum; Re.char '_' ])
+    ; Re.rep1 (Re.alt [ ascii_alnum; Re.char '_' ])
     ]
 let stripe_key_re = Re.compile stripe_key
 
-let awsakia = Re.seq [Re.bow; Re.str "AKIA"; Re.repn Re.alnum 16 (Some 16); Re.eow]
+let awsakia = Re.seq [Re.bow; Re.str "AKIA"; Re.repn ascii_alnum 16 (Some 16); Re.eow]
 let awsakia_re = Re.compile awsakia
 
 (* AWS STS temporary access keys start with ASIA followed by 16 uppercase
@@ -314,7 +321,7 @@ let slack_token =
   Re.seq
     [ Re.bow
     ; Re.alt (List.map Re.str slack_token_prefixes)
-    ; Re.rep1 (Re.alt [ Re.alnum; Re.char '-' ])
+    ; Re.rep1 (Re.alt [ ascii_alnum; Re.char '-' ])
     ]
 let slack_token_re = Re.compile slack_token
 
@@ -344,7 +351,7 @@ let github_token =
   Re.seq
     [ Re.bow
     ; Re.alt (List.map Re.str github_token_prefixes)
-    ; Re.rep1 (Re.alt [ Re.alnum; Re.set "_-." ])
+    ; Re.rep1 (Re.alt [ ascii_alnum; Re.set "_-." ])
     ]
 
 let github_token_re = Re.compile github_token
@@ -357,7 +364,7 @@ let masc_credential_token =
   Re.seq
     [ Re.bow
     ; Re.alt (List.map Re.str masc_credential_prefixes)
-    ; Re.rep1 (Re.alt [ Re.alnum; Re.set "_-." ])
+    ; Re.rep1 (Re.alt [ ascii_alnum; Re.set "_-." ])
     ]
 
 let masc_credential_token_re = Re.compile masc_credential_token
@@ -605,9 +612,8 @@ let redact_pieces_with_lookbehind ~prev_ended_word pieces =
           invalid_arg
             "Secret_patterns.redact_pieces_with_lookbehind: synthetic prefix consumed"
 
-(* Exact match to [Re.Cset.alnum] and [Re.Category.from_char] in [re], so
-   prefix-safety decisions agree bit-for-bit with [Re.bow], [Re.eow] and
-   [Re.alnum] even on non-ASCII UTF-8 bytes. *)
+(* Exact match to [Re.Category.from_char] in [re], so prefix-safety decisions
+   agree bit-for-bit with [Re.bow] and [Re.eow] even on non-ASCII UTF-8 bytes. *)
 let is_re_alnum = function
   | 'a' .. 'z'
   | 'A' .. 'Z'
@@ -620,10 +626,15 @@ let is_re_alnum = function
 
 let is_word_char c = Char.equal c '_' || is_re_alnum c
 
-let is_sk_body c = is_re_alnum c || Char.equal c '-'
-let is_stripe_body c = is_re_alnum c || Char.equal c '_'
+(* Exact match to [ascii_alnum], the body of the token patterns. *)
+let is_ascii_alnum = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
+  | _ -> false
+
+let is_sk_body c = is_ascii_alnum c || Char.equal c '-'
+let is_stripe_body c = is_ascii_alnum c || Char.equal c '_'
 let is_token_dot_body c =
-  is_re_alnum c || Char.equal c '_' || Char.equal c '-' || Char.equal c '.'
+  is_ascii_alnum c || Char.equal c '_' || Char.equal c '-' || Char.equal c '.'
 let is_upper_ascii_alnum = function
   | 'A' .. 'Z' | '0' .. '9' -> true
   | _ -> false
@@ -863,7 +874,7 @@ let non_pem_hold_owner_at ~prev_ended_word s ~start ~len =
       with
       | Some (_, owner) -> Some (Some owner)
       | None ->
-          if fixed_aws_holds_at ~is_body:is_re_alnum ~prefix:"AKIA" s ~start ~len
+          if fixed_aws_holds_at ~is_body:is_ascii_alnum ~prefix:"AKIA" s ~start ~len
           || fixed_aws_holds_at ~is_body:is_upper_ascii_alnum ~prefix:"ASIA" s ~start ~len
           then Some None
           else if List.exists (sensitive_header_holds_at s ~start ~len) sensitive_header_names

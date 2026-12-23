@@ -4,9 +4,10 @@
     over, and the walk ends as [runtime_refused] only when every candidate
     refused it. A review on a real lane (§3.7): a reviewer that records its
     verdict and closes its turn with nothing said passed the draft, and one
-    that failed after its verdict is not followed by another candidate. The
-    providers are loopback HTTP fixtures. The official clients are scripts
-    that leave a mark when they start, and none may start. *)
+    that failed after its verdict is not followed by another candidate. A
+    reviewer whose lane is Claude Code starts that client with its verdict
+    tool. The providers are loopback HTTP fixtures. The official clients are
+    scripts that leave a mark when they start and then exit. *)
 
 open Alcotest
 open Masc
@@ -150,7 +151,11 @@ steps = [
   { service = "cut", model = "tool-fixture" },
   { service = "spare", model = "tool-fixture" },
 ]
+[runtime.orders.claude_judges]
+steps = [{ service = "claude", model = "tool-fixture" }]
 [runtime.services.codex.models.tool-fixture]
+max-context = 200000
+[runtime.services.claude.models.tool-fixture]
 max-context = 200000
 |}
       client
@@ -372,6 +377,17 @@ let test_a_reviewer_that_failed_after_its_verdict_is_not_followed () =
     check int "the next candidate was not asked" 0 (Fixture.post_count lanes.spare))
 ;;
 
+(* Claude Code checks the reviewer's verdict tool before it starts its
+   client. The script here exits at once, so the review fails either way; that
+   the client started says the tool was taken. *)
+let test_a_claude_code_reviewer_starts_with_its_verdict_tool () =
+  load_shipped_prompts ();
+  with_lanes (fun lanes ->
+    check string "the script gave no verdict" "failed review_error"
+      (lanes.reviewed_on "claude_judges");
+    check bool "the client started" true (lanes.client_started ()))
+;;
+
 let () =
   run "keeper_patch_walk_lane"
     [ ( "lane"
@@ -389,6 +405,8 @@ let () =
             test_a_reviewer_that_passes_and_says_nothing_passed
         ; test_case "a reviewer that failed after its verdict is not followed" `Quick
             test_a_reviewer_that_failed_after_its_verdict_is_not_followed
+        ; test_case "a Claude Code reviewer starts with its verdict tool" `Quick
+            test_a_claude_code_reviewer_starts_with_its_verdict_tool
         ] )
     ]
 ;;

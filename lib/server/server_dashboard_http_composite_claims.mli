@@ -53,8 +53,7 @@ type composite_runtime_attention = private {
   cra_response : response;
 }
 val composite_runtime_attention :
-  trace_id:string ->
-  failure:Keeper_registry.failure_reason option ->
+  entry:Keeper_registry.registry_entry ->
   snapshot:Keeper_composite_observer.snapshot ->
   execution:execution -> composite_runtime_attention
 val composite_runtime_attention_json :

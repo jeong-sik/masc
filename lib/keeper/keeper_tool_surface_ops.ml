@@ -385,22 +385,29 @@ let listed_path_rest ~now ~runtime_id (meta : keeper_meta) () =
 let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   : Keeper_roster_row.ready =
   let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
+  let receipt = Keeper_execution_receipt.observe_latest config meta.name in
   let { registry_entry; lifecycle; diagnostic; short } =
     read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta)
   in
-  (* A turn or fiber cause leads; a failing workspace heartbeat shows
-     when there is no cause. The same order picks [runtime_blocker]. *)
-  let last_failure, intervention =
-    match registry_entry with
-    | Some { Keeper_registry.last_failure_reason = Some reason; last_failure_at; _ } ->
-      let cause, action = Keeper_status_bridge.failure_observation reason in
+  let { Keeper_status_bridge.blocker; fault; keepalive_running; actions; _ } =
+    Keeper_status_bridge.read_runtime ~receipt config meta ~registry_entry
+  in
+  (* A report superseded by this turn's verified receipt cannot name
+     the current cause. The registry retains it for crash accounting. *)
+  let last_failure =
+    match actions.report, registry_entry with
+    | Superseded_by_receipt, _ -> None
+    | (Active_report _ | Unreported),
+      Some { Keeper_registry.last_failure_reason = Some reason; last_failure_at; _ } ->
+      let cause = keeper_failure_cause reason in
       let at_unix = Option.bind last_failure_at Finite_float.of_float in
-      Some { Keeper_roster_row.cause; at_unix }, action
-    | Some { Keeper_registry.heartbeat_failure = Some heartbeat; _ } ->
+      Some { Keeper_roster_row.cause; at_unix }
+    | (Active_report _ | Unreported), Some { Keeper_registry.heartbeat_failure = Some heartbeat; _ } ->
       let at_unix = Finite_float.of_float heartbeat.last_failed_at in
-      Some { Keeper_roster_row.cause = "heartbeat"; at_unix }, None
-    | Some { Keeper_registry.last_failure_reason = None; heartbeat_failure = None; _ }
-    | None -> None, None
+      Some { Keeper_roster_row.cause = "heartbeat"; at_unix }
+    | (Active_report _ | Unreported),
+      Some { Keeper_registry.last_failure_reason = None; heartbeat_failure = None; _ }
+    | (Active_report _ | Unreported), None -> None
   in
   (* Shown exactly while health reads failing: the Running phase and a
      failure observation. *)
@@ -450,9 +457,6 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
       (Keeper_turn_pulse.get ~base_path:config.Workspace.base_path ~keeper_name:meta.name)
       Keeper_roster_row.turn_pulse_of_pulse
   in
-  let { Keeper_status_bridge.blocker; fault; keepalive_running; receipt } =
-    Keeper_status_bridge.read_runtime config meta ~registry_entry
-  in
   let runtime_blocker =
     Option.map (fun observation -> observation.Keeper_status_bridge.surface) blocker
   in
@@ -467,10 +471,6 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   in
   let runtime_lane =
     Option.map (fun row -> Lazy.force row.Keeper_execution_receipt.lane) receipt.row
-  in
-  let actions =
-    Keeper_execution_receipt.operator_actions
-      ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~intervention receipt
   in
   let attention =
     Keeper_status_bridge_blocker.attention_of_blocker

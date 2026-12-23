@@ -865,9 +865,12 @@ type latest_receipt_reading =
   | Latest_receipt_undecodable of { field : string }
   | Receipt_store_unreadable of Dated_jsonl.read_error
 
+type operator_disposition = operator_disposition_kind * operator_disposition_reason
+
 type observed_row =
   { json : Yojson.Safe.t
   ; lane : runtime_lane_observation Lazy.t
+  ; decision : operator_disposition option Lazy.t
   }
 
 type latest_observation =
@@ -875,11 +878,20 @@ type latest_observation =
   ; diagnosis : latest_receipt_reading Lazy.t
   }
 
-type operator_disposition = operator_disposition_kind * operator_disposition_reason
+type reference_turn =
+  | During of { number : int; started_at : float }
+  | After of { number : int; ended_at : float }
+
+type intervention_state =
+  | Unreported
+  | Active_report of intervention
+  | Superseded_by_receipt
 
 type operator_actions =
   { recorded : operator_disposition option
   ; effective : operator_disposition option
+  ; receipt_current : bool
+  ; report : intervention_state
   }
 
 let applies_to_trace ~trace_id observation =
@@ -888,14 +900,58 @@ let applies_to_trace ~trace_id observation =
   | None -> false
 ;;
 
-let operator_actions ~trace_id ~intervention observation =
-  let recorded = Option.bind observation.row (fun row -> receipt_operator_disposition row.json) in
-  let effective =
-    match intervention with
-    | Some action -> Some (intervention_disposition action)
-    | None -> if applies_to_trace ~trace_id observation then recorded else None
+let receipt_matches_turn turn row =
+  let module Row = Keeper_row_facts in
+  let by_time () =
+    match turn with
+    | None -> true
+    | Some reference ->
+      let boundary = match reference with
+        | During { started_at; _ } -> started_at
+        | After { ended_at; _ } -> ended_at
+      in
+      match Row.unique_member "recorded_at" row with
+      | Some (`String at) -> Option.exists (fun ts -> ts >= boundary) (Masc_domain.parse_iso8601_opt at)
+      | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> false
   in
-  { recorded; effective }
+  match Row.turn_number "turn_count" row with
+  | Some n when Option.is_some (Row.trace_id row) ->
+    (match turn with
+     | Some (During { number; _ }) -> n = number
+     | Some (After { number; _ }) -> n >= number
+     | None -> true)
+  | Some _ -> by_time ()
+  | None ->
+    (* A repeated, negative or malformed number is never a legacy row. *)
+    let unnumbered =
+      match row with
+      | `Assoc fields ->
+        not (List.mem_assoc "turn_count" fields) || Row.unique_member "turn_count" row = Some `Null
+      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false
+    in
+    unnumbered && by_time ()
+;;
+
+let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observation =
+  let recorded = Option.bind observation.row (fun row -> Lazy.force row.decision) in
+  let receipt_current =
+    applies_to_trace ~trace_id observation
+    && Option.exists (fun row -> receipt_matches_turn turn row.json) observation.row
+  in
+  let follows_report () =
+    match failure_precedes_turn, observation.row with
+    | Some (trace, number), Some row when receipt_current && Option.is_some recorded ->
+      Keeper_row_facts.trace_id row.json = Some (Keeper_id.Trace_id.to_string trace)
+      && Keeper_row_facts.turn_number "turn_count" row.json = Some number
+    | Some _, Some _ | None, _ | Some _, None -> false
+  in
+  let report, effective =
+    match intervention with
+    | Some _ when follows_report () -> Superseded_by_receipt, recorded
+    | Some action -> Active_report action, Some (intervention_disposition action)
+    | None -> Unreported, (if receipt_current then recorded else None)
+  in
+  { recorded; effective; receipt_current; report }
 ;;
 
 let diagnosis_for_trace ~trace_id observation =
@@ -906,7 +962,10 @@ let diagnosis_for_trace ~trace_id observation =
 ;;
 
 let observe_row json =
-  { json; lane = lazy (runtime_lane_observation_of_receipt_json json) }
+  { json
+  ; lane = lazy (runtime_lane_observation_of_receipt_json json)
+  ; decision = lazy (receipt_operator_disposition json)
+  }
 ;;
 
 let latest_receipt_reading_of_row { json; lane } =

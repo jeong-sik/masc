@@ -144,7 +144,7 @@ let select ~trace_id ~decision ~receipt =
     if Keeper_row_facts.belongs_to_trace ~trace_id row.json then Some (row, receipt_stamp row.json) else None)
   in
   let disposition = Option.bind receipt (fun (row, _) ->
-    Receipt.receipt_operator_disposition row.json)
+    Lazy.force row.decision)
   in
   let decision, receipt, disposition =
     match decision, receipt with

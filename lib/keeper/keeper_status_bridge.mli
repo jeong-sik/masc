@@ -134,16 +134,26 @@ val effective_fault_surface :
     when [runtime_blocker] is [None] or owned by nobody ([Owner_nobody]).
     Shared by {!attention_of_surface} and the roster row projection. *)
 
+(** Compare a receipt with one registry observation. A known turn number
+    beats recording time and a failure reported within a turn wins ties. *)
+val operator_actions :
+  trace_id:string ->
+  registry_entry:Keeper_registry.registry_entry option ->
+  Keeper_execution_receipt.latest_observation ->
+  Keeper_execution_receipt.operator_actions
+
 type runtime_reading =
   { blocker : runtime_blocker_observation option
   ; fault : runtime_blocker_surface option
   ; keepalive_running : bool
   ; receipt : Keeper_execution_receipt.latest_observation
+  ; actions : Keeper_execution_receipt.operator_actions
   }
 
 (** The registry entry supplies phase, blocker and streak. The reading
     captures the newest receipt once, even if a cause is forced later. *)
 val read_runtime :
+  ?receipt:Keeper_execution_receipt.latest_observation ->
   Workspace_utils.config ->
   keeper_meta ->
   registry_entry:Keeper_registry.registry_entry option ->

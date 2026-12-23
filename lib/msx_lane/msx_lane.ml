@@ -3,6 +3,10 @@
 (* 순수 판별 코어를 lane 의 namespace 로 올린다 (mli 재노출용). *)
 module Screen_change = Screen_change
 
+(* Which keys go down and up, and which disk is in the drive:
+   proofs/msx_play/MsxPlayLaws.v. *)
+module Play = Msx_play_laws
+
 type key = Msx.key
 
 type sprite = { index : int; x : int; y : int; pattern : int; color : int }
@@ -578,6 +582,12 @@ type medium =
   | Cartridge of string
   | Disk of string
 
+let same_medium one other =
+  match one, other with
+  | Cartridge one, Cartridge other | Disk one, Disk other -> String.equal one other
+  | Cartridge _, Disk _ | Disk _, Cartridge _ -> false
+;;
+
 type transition = {
   before : medium option;
   after : medium option;
@@ -781,11 +791,12 @@ let eject () =
 
 let screen () = with_machine (fun st -> Ok (observe st))
 
+let out_of_range ~what n =
+  Printf.sprintf "%s must be 1..%d, got %d" what max_frames_per_call n
+;;
+
 let check_frames ~what n =
-  if n < 1 || n > max_frames_per_call then
-    Error
-      (Invalid_request
-         (Printf.sprintf "%s must be 1..%d, got %d" what max_frames_per_call n))
+  if n < 1 || n > max_frames_per_call then Error (Invalid_request (out_of_range ~what n))
   else Ok ()
 ;;
 
@@ -857,34 +868,28 @@ let step_until_change ~max_frames =
           } ))
 ;;
 
-(* Press everything or nothing: a key without a matrix place is refused
-   before any key goes down, and a refusal releases whatever went down. *)
-let press_all st keys =
-  let rec go pressed = function
-    | [] -> Ok ()
-    | k :: rest ->
-      if Msx.set_key st.m k ~pressed:true then go (k :: pressed) rest
-      else begin
-        (* See Msx.set_key: a key that went down has a matrix place, so its release cannot miss. *)
-        List.iter (fun p -> ignore (Msx.set_key st.m p ~pressed:false : bool)) pressed;
-        Error
-          (Invalid_request
-             (Printf.sprintf "the keyboard matrix has no key for %S" (key_to_string k)))
-      end
-  in
-  go [] keys
+(* One deed of a press, as the proved rules list them
+   (proofs/msx_play/MsxPlayLaws.v). *)
+let do_deed st ~who = function
+  | Play.Press k ->
+    (* See Msx.set_key: [press] asked every key for its place, so this edge cannot miss. *)
+    ignore (Msx.set_key st.m k ~pressed:true : bool);
+    append_entry st { at_frame = st.frame; who; key_name = key_to_string k; down = true }
+  | Play.Release k ->
+    (* See Msx.set_key: the key went down before, so its release cannot miss. *)
+    ignore (Msx.set_key st.m k ~pressed:false : bool);
+    append_entry st { at_frame = st.frame; who; key_name = key_to_string k; down = false }
+  | Play.Run frames -> advance st frames
 ;;
 
-let tap_one st ~who ~hold_frames ~step_frames k =
-  (* Tap [k] in its own frame window: down, hold, up, then the rest idle. *)
-  (* See Msx.set_key: press_all checked [k]'s matrix place, so this edge cannot miss. *)
-  ignore (Msx.set_key st.m k ~pressed:true : bool);
-  append_entry st { at_frame = st.frame; who; key_name = key_to_string k; down = true };
-  advance st hold_frames;
-  (* See Msx.set_key: the key just went down, so its release cannot miss. *)
-  ignore (Msx.set_key st.m k ~pressed:false : bool);
-  append_entry st { at_frame = st.frame; who; key_name = key_to_string k; down = false };
-  advance st (step_frames - hold_frames)
+let why_not_pressed ~hold_frames ~step_frames = function
+  | Play.No_keys -> "keys must name at least one key"
+  | Play.Hold_out_of_range -> out_of_range ~what:"hold_frames" hold_frames
+  | Play.Frames_out_of_range -> out_of_range ~what:"frames" step_frames
+  | Play.Held_longer_than_the_call ->
+    Printf.sprintf "hold_frames (%d) cannot exceed frames (%d)" hold_frames step_frames
+  | Play.No_such_key k ->
+    Printf.sprintf "the keyboard matrix has no key for %S" (key_to_string k)
 ;;
 
 (* Keys go down only inside a press. When recording an edge raises, the keys
@@ -898,7 +903,7 @@ let releasing_on_raise st keys body =
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     (* Releasing a key that is already up changes nothing. *)
-    (* See Msx.set_key: press_all placed every key, so no release can miss. *)
+    (* See Msx.set_key: [press] asked every key for its place, so no release can miss. *)
     List.iter (fun k -> ignore (Msx.set_key st.m k ~pressed:false : bool)) keys;
     Printexc.raise_with_backtrace exn backtrace
 ;;
@@ -921,47 +926,16 @@ let recording_ledger body =
 let press ~who ~keys ~hold_frames ~step_frames ~sequence =
   let* () = require_activity () in
   with_machine (fun st ->
-    if keys = [] then Error (Invalid_request "keys must name at least one key")
-    else
-      match check_frames ~what:"hold_frames" hold_frames, check_frames ~what:"frames" step_frames with
-      | Error e, _ | _, Error e -> Error e
-      | Ok (), Ok () when hold_frames > step_frames ->
-        Error
-          (Invalid_request
-             (Printf.sprintf "hold_frames (%d) cannot exceed frames (%d)" hold_frames step_frames))
-      | Ok (), Ok () -> (
-        (* [press_all] validates every key against the matrix up front, so a
-           bad key in a sequence is refused before any tap advances time. *)
-        match press_all st keys with
-        | Error e -> Error e
-        | Ok () when sequence ->
-          (* [press_all] left the keys down with no frame advanced; release them
-             and tap each in turn, so ["down"; "return"] is a menu sequence, not
-             a chord held together. *)
-          (* See Msx.set_key: press_all just checked every key, so these cannot miss. *)
-          List.iter (fun k -> ignore (Msx.set_key st.m k ~pressed:false : bool)) keys;
-          recording_ledger (fun () ->
-            releasing_on_raise st keys (fun () ->
-              List.iter (tap_one st ~who ~hold_frames ~step_frames) keys;
-              Ok (observe st)))
-        | Ok () ->
-          recording_ledger (fun () ->
-            releasing_on_raise st keys (fun () ->
-              List.iter
-                (fun k ->
-                  append_entry st
-                    { at_frame = st.frame; who; key_name = key_to_string k; down = true })
-                keys;
-              advance st hold_frames;
-              List.iter
-                (fun k ->
-                  (* See Msx.set_key: the key went down a moment ago, so its release cannot miss. *)
-                  ignore (Msx.set_key st.m k ~pressed:false : bool);
-                  append_entry st
-                    { at_frame = st.frame; who; key_name = key_to_string k; down = false })
-                keys;
-              advance st (step_frames - hold_frames);
-              Ok (observe st)))))
+    (* Releasing a key that is up changes nothing and says whether the machine
+       has it (Msx.set_key). *)
+    let has_a_place k = Msx.set_key st.m k ~pressed:false in
+    match Play.press max_frames_per_call sequence hold_frames step_frames has_a_place keys with
+    | Play.Refused why -> Error (Invalid_request (why_not_pressed ~hold_frames ~step_frames why))
+    | Play.Do_all deeds ->
+      recording_ledger (fun () ->
+        releasing_on_raise st keys (fun () ->
+          List.iter (do_deed st ~who) deeds;
+          Ok (observe st))))
 ;;
 
 let ledger () =
@@ -1377,27 +1351,38 @@ let change_disk ~path ~backup_path =
     let original = read_file path in
     let target_id = media_id original in
     with_machine (fun st ->
-      match st.disk_id, Msx.disk_image st.m with
-      | Some current_id, Some current_bytes -> (
-        let media = (current_id, current_bytes) :: List.remove_assoc current_id st.media in
-        let target_bytes = match List.assoc_opt target_id media with
-          | Some retained -> retained | None -> original in
+      let in_the_drive =
+        match st.disk_id, Msx.disk_image st.m with
+        | Some inside, Some written -> Some { Play.inside; written; shelf = st.media }
+        | (Some _ | None), (Some _ | None) -> None
+      in
+      match Play.change String.equal target_id original in_the_drive with
+      | None -> Error (Invalid_request "load a disk game before changing disks")
+      | Some (image, and_then) -> (
         match Msx.restore ~state:(Msx.serialize st.m) with
         | Error message -> Error (Unreadable ("cannot checkpoint current machine: " ^ message))
-        | Ok m -> (
-          match Msx.change_disk m target_bytes with
+        | Ok copy -> (
+          match Msx.change_disk copy image with
           | Error message -> Error (Invalid_request message)
           | Ok () ->
-            let* () = atomic_write backup_path (Yojson.Safe.to_string (checkpoint_json st)) in
-            (* The copy's sound is off (Msx.restore), so its recording starts
-               at this frame. Samples still waiting for an observation go:
-               they and the copy's samples cannot share one clip's range. *)
-            let next = {st with m; pixels = None; disk = Some (Filename.basename path); disk_id = Some target_id; media = List.remove_assoc target_id media;
-                                sound = start_sound m} in
-            state := Some next;
-            mark_change ();
-            Ok (observe next)))
-      | _ -> Error (Invalid_request "load a disk game before changing disks"))
+            let rec go_on st = function
+              | [] -> Ok (observe st)
+              | Play.Back_up :: rest ->
+                let* () = atomic_write backup_path (Yojson.Safe.to_string (checkpoint_json st)) in
+                go_on st rest
+              | Play.Go_on_with (m, (now : (string, string) Play.disks)) :: rest ->
+                (* The copy's sound is off (Msx.restore), so its recording starts
+                   at this frame. Samples still waiting for an observation go:
+                   they and the copy's samples cannot share one clip's range. *)
+                let next =
+                  { st with m; pixels = None; disk = Some (Filename.basename path)
+                  ; disk_id = Some now.inside; media = now.shelf; sound = start_sound m }
+                in
+                state := Some next;
+                mark_change ();
+                go_on next rest
+            in
+            go_on st (and_then copy))))
   with
   | Sys_error message -> Error (Unreadable message)
   | Unix.Unix_error (error, operation, path) ->

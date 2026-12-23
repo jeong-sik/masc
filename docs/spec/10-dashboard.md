@@ -22,7 +22,7 @@ The UI projects source facts from:
   diffs (`/prompt-captures`, `/prompt-capture`, `/prompt-diff`), Jobs,
   and lifecycle events;
 - Task and Goal versions, judgments, and evidence references;
-- Board posts, comments, reactions, mentions, and LLM curation snapshots;
+- Board posts, comments, reactions, and mentions;
 - Channel/Connector scope and message correlations;
 - Gate pending/resolved records, persisted `auto`/`yolo` mode state, rule
   renewal expiry (`expires_at`), and LLM/operator provenance;

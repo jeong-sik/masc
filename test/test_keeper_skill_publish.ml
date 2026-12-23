@@ -909,8 +909,7 @@ let test_update_refuses_read_only_source () =
 let with_board ~base_path f =
   let reset () =
     Board.reset_global_for_test ();
-    Board_dispatch.reset_for_test ();
-    Board_curation.reset_for_test ()
+    Board_dispatch.reset_for_test ()
   in
   reset ();
   (match

@@ -191,43 +191,6 @@ let attach_gate_authorization_to_tool_result authorization result =
     result
 ;;
 
-let with_external_gate_tool_result
-      ~config
-      ~(meta : keeper_meta)
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~operation
-      ~input
-      ~call_summary
-      continue
-  =
-  match
-    external_gate_decision
-      ~config
-      ~meta
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~operation
-      ~input
-      ~call_summary
-      ()
-  with
-  | Ok authorization ->
-    continue () |> attach_gate_authorization_to_tool_result authorization
-  | Error (Gate_deferred deferred) ->
-    Keeper_gate_deferred_payload.to_tool_result
-      ~tool_name:operation
-      ~start_time:(Tool_timing.start ())
-      deferred
-  | Error (Gate_unavailable blocked) ->
-    tool_result_error
-      ~tool_name:operation
-      ~class_:blocked.failure_class
-      blocked.payload
-;;
-
 let with_external_gate_tool_result_option
       ~config
       ~(meta : keeper_meta)
@@ -1053,8 +1016,8 @@ let handle_masc_fusion_with_outcome ~(config : Workspace.config) ~(meta : keeper
             ]))
 ;;
 
-(* masc_file_* provider Files tools. Same root-switch+net
-   gate as fusion (the upload posts over provider HTTP), and the API key comes
+(* The provider Files tool masc_file_list. Same root-switch+net
+   gate as fusion (the listing goes over provider HTTP), and the API key comes
    from the same env the direct provider binding declares. Results are the
    client's typed decode rendered as JSON — a tool result, never a silent
    fallback. *)
@@ -1064,7 +1027,7 @@ let masc_file_failure message =
     (Yojson.Safe.to_string (`Assoc [ "ok", `Bool false; "error", `String message ]))
 ;;
 
-let handle_masc_file_with_outcome ~account_request ~name ~args () =
+let handle_masc_file_with_outcome ~account_request ~name () =
   let start_time = Tool_timing.start () in
   (* The Files API is called with DEEPSEEK_API_KEY, an
      account of the host, which a multi-account process shares with no person
@@ -1111,55 +1074,6 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
     (* The name is parsed once into the closed file vocabulary, so a file
        operation added to [Tool_name.File_name] is a compile error here. *)
     match Tool_name.File_name.of_string name with
-    | Some Tool_name.File_name.File_upload -> (
-      match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
-      | Error msg, _ | _, Error msg -> masc_file_failure msg
-      | Ok api_key, Ok base_url ->
-        let filename = Tool_args.get_string args "filename" "" in
-        let content_base64 = Tool_args.get_string args "content_base64" "" in
-        let purpose = Tool_args.get_string args "purpose" "user_data" in
-        if filename = "" || content_base64 = "" then
-          masc_file_failure "filename and content_base64 are required"
-        else (
-          (* The boundary only needs to be unique within one request body. *)
-          let boundary = "masc-file-" ^ string_of_int (int_of_float (Unix.time ())) in
-          match
-            Llm_provider.Provider_files.upload ~sw ~net ~base_url ~api_key ~boundary
-              ~filename ~purpose ~content:content_base64 ()
-          with
-          | Error msg -> masc_file_failure msg
-          | Ok file ->
-            Keeper_tool_execution.of_tool_result
-              (Tool_result.make_ok
-                 ~tool_name:name
-                 ~start_time
-                 ~data:
-                   (`Assoc
-                      [ ("ok", `Bool true)
-                      ; ("file_id", `String file.Llm_provider.Provider_files.id)
-                      ; ("filename", `String file.Llm_provider.Provider_files.filename)
-                      ; ("bytes", `Int file.Llm_provider.Provider_files.bytes)
-                      ])
-                 ()))
-        )
-    | Some Tool_name.File_name.File_delete -> (
-      match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
-      | Error msg, _ | _, Error msg -> masc_file_failure msg
-      | Ok api_key, Ok base_url ->
-        let file_id = Tool_args.get_string args "file_id" "" in
-        if file_id = "" then masc_file_failure "file_id is required"
-        else
-          match Llm_provider.Provider_files.delete ~sw ~net ~base_url ~api_key ~file_id () with
-          | Error msg -> masc_file_failure msg
-          | Ok true ->
-            Keeper_tool_execution.of_tool_result
-              (Tool_result.make_ok
-                 ~tool_name:name
-                 ~start_time
-                 ~data:(`Assoc [ ("ok", `Bool true); ("file_id", `String file_id) ])
-                 ())
-          | Ok false -> masc_file_failure "deletion not confirmed"
-      )
     | Some Tool_name.File_name.File_list -> (
       match require_env "DEEPSEEK_API_KEY", resolve_files_base_url () with
       | Error msg, _ | _, Error msg -> masc_file_failure msg
@@ -1347,42 +1261,6 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
         "Provide a non-empty sandbox image path alone, or an artifact or attachment_id \
          without path.")
   | _ -> invalid "Image analysis arguments must be an object."
-;;
-
-let handle_masc_local_runtime_with_outcome
-      ~(config : Workspace.config)
-      ~(meta : keeper_meta)
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~name
-      ~args
-      ()
-  =
-  (* The local-runtime leaves behind this authorizer (runtime verify, the
-     Ollama probe) are not host-replayed and declare no call summary, so their
-     approval rows name the tool and nothing else. *)
-  let authorize_external_effect ~operation ~input ~continue =
-    with_external_gate_tool_result
-      ~config
-      ~meta
-      ?continuation_channel
-      ?gate_context
-      ?gate_grant
-      ~operation
-      ~input
-      ~call_summary:None
-      continue
-  in
-  Tool_local_runtime.dispatch
-    { Tool_local_runtime_core.config
-    ; agent_name = meta.name
-    ; caller = Lane_addon_sources.Keeper meta.name
-    ; authorize_external_effect = Some authorize_external_effect
-    }
-    ~name
-    ~args
-  |> dispatch_option_to_execution ~name
 ;;
 
 (* masc_keeper cluster.  [Keeper_tool_surface] lives in lib/

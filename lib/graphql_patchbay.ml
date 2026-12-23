@@ -107,7 +107,6 @@ let template_output_binding_name :
 let tool_category_name : Offered_jacks.tool_category -> string = function
   | Toolcat_plan -> "PLAN"
   | Toolcat_operator -> "OPERATOR"
-  | Toolcat_runtime -> "RUNTIME"
   | Toolcat_run -> "RUN"
   | Toolcat_agent -> "AGENT"
   | Toolcat_task -> "TASK"

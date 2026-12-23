@@ -100,11 +100,4 @@ val normalize_board_post_meta :
     Raw [meta.attachments] is never copied into the persisted carrier. *)
 val source_entries_arg : Yojson.Safe.t -> Yojson.Safe.t list option
 val merge_sources_into_meta : Yojson.Safe.t option -> Yojson.Safe.t list -> Yojson.Safe.t option
-val string_field : (string * Yojson.Safe.t) list -> string -> string -> string
-val float_field : (string * Yojson.Safe.t) list -> string -> float -> float
-val string_list_field : (string * Yojson.Safe.t) list -> string -> string list
-val string_opt_arg : Yojson.Safe.t -> string -> string option
-val string_list_arg : Yojson.Safe.t -> string -> string list
-val object_list_arg : Yojson.Safe.t -> string -> (string * Yojson.Safe.t) list list
-val provenance_arg : Yojson.Safe.t -> (Yojson.Safe.t, string) result
 val with_yojson_boundary : tool_name:string -> start_time:Tool_timing.started -> (unit -> Tool_result.result) -> Tool_result.result

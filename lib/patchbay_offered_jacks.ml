@@ -13,7 +13,6 @@ type out_jack_view = {
 type tool_category =
   | Toolcat_plan
   | Toolcat_operator
-  | Toolcat_runtime
   | Toolcat_run
   | Toolcat_agent
   | Toolcat_task
@@ -157,7 +156,6 @@ let offered_out_jacks_of_owner ~rings owner =
 let category_of_module_tag = function
   | Tool_dispatch.Mod_plan -> Toolcat_plan
   | Tool_dispatch.Mod_operator -> Toolcat_operator
-  | Tool_dispatch.Mod_local_runtime -> Toolcat_runtime
   | Tool_dispatch.Mod_run -> Toolcat_run
   | Tool_dispatch.Mod_agent -> Toolcat_agent
   | Tool_dispatch.Mod_task -> Toolcat_task

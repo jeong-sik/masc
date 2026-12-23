@@ -83,7 +83,6 @@ let tag_of_runtime_handler
   | Tool_browser_read
   | Tool_browser_session
   | Tool_browser_goto | Tool_browser_act | Tool_browser_interact -> Mod_misc
-  | Tool_masc_local_runtime_dispatch -> Mod_local_runtime
   | Tool_masc_wiki_dispatch -> Mod_wiki
   | Tool_board_dispatch -> Mod_inline
   | Tool_task_dispatch -> Mod_keeper_task
@@ -215,7 +214,6 @@ let runtime_schema_for_descriptor
     | Keeper_tool_descriptor.Tool_masc_fusion_decision
     | Keeper_tool_descriptor.Tool_masc_file_dispatch
     | Keeper_tool_descriptor.Tool_masc_wiki_dispatch
-    | Keeper_tool_descriptor.Tool_masc_local_runtime_dispatch
     | Keeper_tool_descriptor.Tool_analyze_image | Keeper_tool_descriptor.Tool_read_image | Keeper_tool_descriptor.Tool_generate_image
     | Keeper_tool_descriptor.Tool_music_render
     | Keeper_tool_descriptor.Tool_lane_addon _ -> Config.raw_all_tool_schemas

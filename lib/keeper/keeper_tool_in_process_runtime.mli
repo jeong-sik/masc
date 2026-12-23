@@ -347,8 +347,7 @@ val handle_masc_run_with_outcome
   -> Keeper_tool_execution.t
 
 (** [handle_masc_agent_with_outcome] is the descriptor-projection
-    cluster handler for [masc_get_metrics] / [masc_agent_fitness] /
-    [masc_agent_card].
+    cluster handler for [masc_get_metrics] / [masc_agent_card].
     Constructs a [Tool_agent.context] from [config + meta.name] and calls
     [Tool_agent.dispatch]. *)
 val handle_masc_agent_with_outcome
@@ -452,9 +451,8 @@ val handle_masc_fusion_with_outcome
   -> Keeper_tool_execution.t
 
 (** [handle_masc_file_with_outcome] is the in-process
-    handler for the [masc_file_{upload,delete}] provider Files tools: it
-    resolves the server root switch + net from {!Eio_context} (same reason as
-    fusion: the upload must not be tied to the keeper turn) and the API key
+    handler for the provider Files tool [masc_file_list]: it
+    resolves the server root switch + net from {!Eio_context} and the API key
     from the [DEEPSEEK_API_KEY] environment. The key is an account of the
     host, so a call whose [account_request] the access refuses
     ({!Runtime_account_access.authorize_host_for} [Files_api], plan D4b)
@@ -464,7 +462,6 @@ val handle_masc_fusion_with_outcome
 val handle_masc_file_with_outcome
   :  account_request:Runtime_account_access.request
   -> name:string
-  -> args:Yojson.Safe.t
   -> unit
   -> Keeper_tool_execution.t
 
@@ -536,17 +533,6 @@ val handle_masc_keeper_with_outcome
   -> ?gate_grant:Keeper_gate.cycle_grant
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
-  -> name:string
-  -> args:Yojson.Safe.t
-  -> unit
-  -> Keeper_tool_execution.t
-
-val handle_masc_local_runtime_with_outcome
-  :  config:Workspace.config
-  -> meta:Keeper_meta_contract.keeper_meta
-  -> ?continuation_channel:Keeper_continuation_channel.t
-  -> ?gate_context:(unit -> Keeper_gate.causal_context)
-  -> ?gate_grant:Keeper_gate.cycle_grant
   -> name:string
   -> args:Yojson.Safe.t
   -> unit

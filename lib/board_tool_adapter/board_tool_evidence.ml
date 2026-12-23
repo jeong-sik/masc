@@ -173,7 +173,7 @@ let for_tool ~tool_name evidence =
         | Comment_added _ -> Error "Board reaction producer returned another write kind")
      | Some (Board_post | Board_post_update | Board_list | Board_post_get
             | Board_vote | Board_stats | Board_search | Board_comment_vote
-            | Board_profile | Board_hearths | Board_curation_read | Board_curation_submit
+            | Board_hearths
             | Board_delete | Board_cleanup | Board_close | Board_reopen
             | Board_sub_board_create | Board_sub_board_list | Board_sub_board_get
             | Board_sub_board_update | Board_sub_board_delete)

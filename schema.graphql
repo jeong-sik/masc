@@ -6179,7 +6179,6 @@ enum PatchbayTemplateOutputBinding {
 enum PatchbayToolCategory {
   PLAN
   OPERATOR
-  RUNTIME
   RUN
   AGENT
   TASK

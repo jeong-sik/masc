@@ -47,7 +47,6 @@ let all_schemas : tool_schema list = raw_schemas
 let all_schemas_extended =
   all_schemas
   @ Tool_schemas_misc.schemas
-  @ Tool_schemas_local_runtime.schemas
 ;;
 
 (** Get tool by name *)

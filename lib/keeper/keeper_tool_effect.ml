@@ -94,7 +94,6 @@ let classify ~command_writers (descriptor : D.t) input =
   | D.Tool_masc_fusion_dispatch -> known L.Sends_to_network nothing
   | D.Tool_masc_file_dispatch -> Fixed (V.file name)
   | D.Tool_masc_wiki_dispatch -> Fixed (V.wiki name)
-  | D.Tool_masc_local_runtime_dispatch -> Fixed (V.local_runtime name)
   | D.Tool_analyze_image | D.Tool_read_image -> Fixed (V.image_read input)
   (* The operator's image model, and a renderer on the host. Both keep what
      they made as an attachment. *)

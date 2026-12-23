@@ -101,14 +101,11 @@ type host_client =
   | Api_provider
       (** An Agent_core Runtime of the runtime table: see {!api_sealed}. *)
   | Files_api
-      (** The provider Files API of the [masc_file_*] tools, called with
+      (** The provider Files API of [masc_file_list], called with
           [DEEPSEEK_API_KEY] (plan D4b). *)
   | Web_search
       (** A provider of [masc_web_search] that needs a key: Brave, Tavily,
           Exa, Ollama or Z.AI (plan D4d). SearXNG needs none. *)
-  | Systemone_cloud
-      (** The cloud backend of the SystemOne tool, called with
-          [OLLAMA_CLOUD_API_KEY] (plan D4d). The local backend needs none. *)
   | Voice_endpoint
       (** A voice endpoint whose adapter names a key variable, such as
           ElevenLabs (plan D4d). An endpoint that names none needs no key. *)

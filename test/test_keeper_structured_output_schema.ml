@@ -75,8 +75,7 @@ let test_operator_remote_tool_name_ssot_matches_remote_schemas () =
   (* remote_tool_names is derived from remote_schemas, so their agreement is
      structural and not worth asserting. What is worth pinning is the policy
      those two express: which operator tools the remote profile advertises.
-     Operator_tool.remote_schema decides it constructor by constructor, and
-     masc_operator_judgment_write is deliberately absent. *)
+     Operator_tool.tool_def decides it constructor by constructor. *)
   check
     (list string)
     "operator remote profile advertises exactly these"
@@ -87,11 +86,6 @@ let test_operator_remote_tool_name_ssot_matches_remote_schemas () =
     ; "masc_operator_task_recovery_resolve"
     ]
     schema_names;
-  check
-    bool
-    "judgment_write stays off the remote profile"
-    false
-    (List.mem "masc_operator_judgment_write" Operator_tool.remote_tool_names);
   check bool "task recovery cannot bypass operator profile" false
     (Tool_catalog.allow_direct_call "masc_operator_task_recovery_resolve")
 ;;

@@ -19,8 +19,7 @@ type target_type = Workspace
     explicitly so the JSONL on-disk format remains
     backward-compatible. *)
 
-(** Where a judgment applies. Closed, so every per-surface policy (the
-    freshness default in {!Operator_control_action}) answers for each one. *)
+(** Where a judgment applies. *)
 type surface =
   | Command_namespace
   | Intervene
@@ -56,7 +55,7 @@ type record = {
   disagreement_with_truth : bool;
 }
 (** Concrete record because consumers
-    ({!Operator_control_action}, {!test_operator_control_judgment}) field-access the record
+    ({!Operator_digest_guidance}, {!test_operator_control_judgment}) field-access the record
     when projecting to JSON or checking specific fields.  All
     19 fields are part of the on-disk JSONL contract — drift
     requires synchronized migration. *)

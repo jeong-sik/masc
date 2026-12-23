@@ -616,12 +616,6 @@ let sub_board_owner_error ~owner ~sub_board_id (sb : Board.sub_board) =
              (Board.Agent_id.to_string sb.Board.owner)) )
     ]
 
-let board_curation_json ~reader () =
-  match Board_dispatch.latest_curation_snapshot ~reader () with
-  | Ok None | Error Board_dispatch.Curation_operator_required ->
-    `Assoc [ ("snapshot", `Null) ]
-  | Ok (Some snap) -> `Assoc [ ("snapshot", Board_curation.snapshot_to_yojson snap) ]
-
 let board_sub_boards_json ~reader () =
   Board_dispatch.list_sub_boards ~reader () |> Result.map (fun sub_boards ->
   `Assoc
@@ -1168,11 +1162,6 @@ let add_routes ~sw ~clock router =
          Server_auth_gate_wrappers.with_human_member
            reqd
            ~on_member:(fun _ _ -> run ()))
-
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/curation" (fun state req reqd ->
-         Server_auth.with_board_access (fun reader _board_reader_actor ->
-         respond_board_json reqd (board_curation_json ~reader ())
-       ))
 
   |> Server_route.get Server_route.Always_public "/api/v1/board/flairs" (fun _request reqd ->
        let flairs = List.map Board.flair_to_yojson Board.available_flairs in

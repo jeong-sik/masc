@@ -4,7 +4,7 @@ description = """
 List the files currently stored in the provider Files API.
 
 Each row carries \
-file_id, name, size, and upload time — enough to find a previously \
-uploaded image to reuse in a vision request."""
+file_id, name, size, and upload time — enough to find an image \
+already stored there to use in a vision request."""
 
 defer_loading = true

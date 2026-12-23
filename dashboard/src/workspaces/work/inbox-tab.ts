@@ -1899,7 +1899,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             </div>
             ${personAnswersDespiteMode(selectedEntry.item, gate?.gateMode ?? null) && html`
               <div className="wk-notice wk-notice--info" data-testid="inbox-gate-person-only">
-                자동 승인을 켜 두어도 이 요청은 사람이 답합니다. 대화에 손님이 쓴 글이나 글쓴이를 확인하지 못한 글이 있을 때, 또는 Slack 에서 받은 일이 승인을 요구할 때 그렇습니다.
+                자동 승인을 켜 두어도 이 요청은 사람이 답합니다. 손님이 시킨 일이거나, 대화에 글쓴이를 확인하지 못한 글이 있거나, Slack 에서 받은 일이 승인을 요구할 때 그렇습니다.
               </div>
             `}
             <details className="ap-disclosure">

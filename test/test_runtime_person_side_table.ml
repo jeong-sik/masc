@@ -455,7 +455,6 @@ let test_person_side_table () =
                  (List.mem (Runtime.get_default_route ()) choices)
              | Masc.Keeper_runtime_assign.Committed _
              | Masc.Keeper_runtime_assign.Unchanged _
-             | Masc.Keeper_runtime_assign.Runtime_unavailable _
              | Masc.Keeper_runtime_assign.Not_read _
              | Masc.Keeper_runtime_assign.Write_failed _ ->
                Alcotest.fail "the assign tool must refuse a person runtime to an operator keeper");

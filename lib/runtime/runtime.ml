@@ -4088,7 +4088,7 @@ let assignment_state_of_config (config : Runtime_schema.config) keeper_name =
 ;;
 
 let assignment_transaction_of_source ~path ~source_text ~keeper_name =
-  let* config =
+  let* (config : Runtime_schema.config) =
     Runtime_toml.parse_string source_text
     |> Result.map_error (fun errors ->
       Printf.sprintf
@@ -4102,6 +4102,7 @@ let assignment_transaction_of_source ~path ~source_text ~keeper_name =
        { path
        ; source_text
        ; keeper_name
+       ; orders = Runtime_schema.order_names config.orders
        ; revision =
            Runtime_config_present
              { source_revision = observation.source_revision
@@ -4150,6 +4151,10 @@ let keeper_assignment_revision = function
   | Missing_runtime_config _ -> Runtime_config_missing
   | Present_runtime_config transaction -> transaction.revision
 
+let keeper_assignment_orders = function
+  | Missing_runtime_config _ -> []
+  | Present_runtime_config transaction -> transaction.orders
+
 let keeper_assignment_transaction_path = function
   | Missing_runtime_config _ -> None
   | Present_runtime_config transaction -> Some transaction.path
@@ -4184,12 +4189,12 @@ let commit_keeper_assignment_using ?egress_allow ~commit_text transaction ~runti
   let* assigned_source =
     if requested = current_assignment then Ok transaction.source_text
     else
-      let runtime_id = match requested with
+      let order = match requested with
         | Assignment_missing -> None
-        | Assignment_present runtime_id -> Some runtime_id
+        | Assignment_present order -> Some order
       in
-      edit_runtime_assignment_text transaction.source_text
-        ~keeper_name:transaction.keeper_name ~runtime_id
+      put_on_order_text transaction.source_text
+        ~keeper_name:transaction.keeper_name ~order
   in
   let* next = match egress_allow with
     | None -> Ok assigned_source

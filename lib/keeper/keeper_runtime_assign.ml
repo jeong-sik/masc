@@ -19,10 +19,6 @@ type outcome =
       ; runtime_id : string
       ; choices : string list
       }
-  | Runtime_unavailable of
-      { previous : string option
-      ; runtime_id : string
-      }
   | Not_read of
       { runtime_id : string
       ; reason : string
@@ -33,19 +29,15 @@ type outcome =
       ; reason : string
       }
 
-let takes ~keeper_name id =
-  match Runtime.resolve_assignment_for_keeper ~keeper_name id with
-  | `Lane (_ : Runtime_lane.t) -> true
-  | `Unavailable _ | `Missing -> false
-;;
-
-(* Runtime ids and lane ids are both assignment targets; the resolver says
-   which of them this Keeper may take, so a person's runtime never shows up
-   for an operator Keeper. *)
-let choices ~keeper_name =
-  Runtime.get_runtime_ids () @ List.map Runtime_lane.id (Runtime.lanes ())
-  |> List.sort_uniq String.compare
-  |> List.filter (takes ~keeper_name)
+(* The file's orders, as far as the resolver answers them for this Keeper: it
+   answers none for a name no Keeper has. *)
+let choices ~keeper_name transaction =
+  Runtime.keeper_assignment_orders transaction
+  |> List.filter (fun order ->
+    match Runtime.resolve_assignment_for_keeper ~keeper_name order with
+    | `Lane (_ : Runtime_lane.t) -> true
+    | `Unavailable _ | `Missing -> false)
+  |> List.sort String.compare
 ;;
 
 let previous_of = function
@@ -71,24 +63,23 @@ let with_lock_warnings warnings = function
   | Committed committed ->
     Committed { committed with warnings = committed.warnings @ warnings }
   | Unchanged unchanged -> Unchanged { unchanged with warnings = unchanged.warnings @ warnings }
-  | (Unknown_runtime _ | Runtime_unavailable _ | Not_read _ | Write_failed _) as outcome ->
-    outcome
+  | (Unknown_runtime _ | Not_read _ | Write_failed _) as outcome -> outcome
 ;;
 
 (* The check runs inside the lock: every writer publishes while holding it, so
    what the resolver reads here is what the commit validates against. *)
 let decide ~keeper_name ~runtime_id transaction =
   let previous = previous_of (Runtime.keeper_assignment_revision transaction) in
-  match Runtime.resolve_assignment_for_keeper ~keeper_name runtime_id with
-  | `Unavailable _ -> Runtime_unavailable { previous; runtime_id }
-  | `Missing -> Unknown_runtime { previous; runtime_id; choices = choices ~keeper_name }
-  | `Lane (_ : Runtime_lane.t) ->
-    (match Runtime.commit_keeper_assignment transaction ~runtime_id:(Some runtime_id) with
-     | Error reason -> Write_failed { previous; runtime_id; reason }
-     | Ok (Runtime.Assignment_unchanged _ as write) ->
-       Unchanged { runtime_id; warnings = durability_warnings write }
-     | Ok (Runtime.Assignment_committed _ as write) ->
-       Committed { previous; runtime_id; warnings = durability_warnings write })
+  let choices = choices ~keeper_name transaction in
+  if not (List.mem runtime_id choices)
+  then Unknown_runtime { previous; runtime_id; choices }
+  else (
+    match Runtime.commit_keeper_assignment transaction ~runtime_id:(Some runtime_id) with
+    | Error reason -> Write_failed { previous; runtime_id; reason }
+    | Ok (Runtime.Assignment_unchanged _ as write) ->
+      Unchanged { runtime_id; warnings = durability_warnings write }
+    | Ok (Runtime.Assignment_committed _ as write) ->
+      Committed { previous; runtime_id; warnings = durability_warnings write })
 ;;
 
 let assign ~runtime_config_path ~keeper_name ~runtime_id =
@@ -122,7 +113,6 @@ let outcome_label = function
   | Committed _ -> "committed"
   | Unchanged _ -> "unchanged"
   | Unknown_runtime _ -> "unknown_runtime"
-  | Runtime_unavailable _ -> "runtime_unavailable"
   | Not_read _ -> "runtime_config_not_read"
   | Write_failed _ -> "write_failed"
 ;;
@@ -153,8 +143,6 @@ let outcome_fields ~keeper_name outcome =
     ; error
     ; "choices", `List (List.map (fun id -> `String id) choices)
     ]
-  | Runtime_unavailable { previous; runtime_id } ->
-    [ keeper; "previous", string_or_null previous; "runtime_id", `String runtime_id; error ]
   | Not_read { runtime_id; reason } ->
     [ keeper; "runtime_id", `String runtime_id; error; "reason", `String reason ]
   | Write_failed { previous; runtime_id; reason } ->
@@ -172,7 +160,7 @@ let audit ~config ~agent_name ~keeper_name outcome =
   let audit_outcome =
     match outcome with
     | Committed _ | Unchanged _ -> Audit_log.Success
-    | Unknown_runtime _ | Runtime_unavailable _ | Not_read _ | Write_failed _ ->
+    | Unknown_runtime _ | Not_read _ | Write_failed _ ->
       Audit_log.Failure (outcome_label outcome)
   in
   try
@@ -204,7 +192,7 @@ let result_of ~keeper_name outcome =
   let fields = outcome_fields ~keeper_name outcome in
   match outcome with
   | Committed _ | Unchanged _ -> Keeper_types_profile.tool_result_ok_data (`Assoc fields)
-  | Unknown_runtime _ | Runtime_unavailable _ ->
+  | Unknown_runtime _ ->
     refuse
       ~effect_disposition:Tool_result.Proven_pre_effect
       ~class_:Tool_result.Policy_rejection

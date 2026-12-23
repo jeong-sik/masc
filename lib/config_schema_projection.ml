@@ -1556,39 +1556,15 @@ let read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt =
            | None -> None)
         | None, _ | Some _, Error _ -> None
       in
-      let runtime_choices =
+      let orders =
         match Runtime_toml.parse_string raw with
         | Error _ -> []
-        | Ok cfg ->
-          let lane_ids =
-            List.map (fun (l : Runtime_schema.lane_decl) -> l.id) cfg.lane_decls
-          in
-          let binding_ids =
-            List.filter_map
-              (fun (b : Runtime_schema.binding) ->
-                 if b.enabled then Some (Runtime_schema.binding_key b) else None)
-              cfg.bindings
-          in
-          let base = lane_ids @ binding_ids in
-          let with_assigned =
-            match assigned_runtime_opt with
-            | Some cur when not (List.mem cur base) -> cur :: base
-            | Some _ | None -> base
-          in
-          let seen = Hashtbl.create 32 in
-          List.filter
-            (fun id ->
-               if Hashtbl.mem seen id
-               then false
-               else (
-                 Hashtbl.replace seen id ();
-                 true))
-            with_assigned
+        | Ok (cfg : Runtime_schema.config) -> Runtime_schema.order_names cfg.orders
       in
-      assigned_runtime_opt, runtime_choices)
+      assigned_runtime_opt, orders)
 ;;
 
-let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices ~sandbox_image_kind =
+let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_image_kind =
   let lookup full_key = List.assoc_opt full_key doc in
   let prov_of full_key =
     if is_create
@@ -1636,7 +1612,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
     let written = (not is_create) && Option.is_some assigned_runtime_opt in
     let prov = if written then Prov_project else Prov_default in
     let kind =
-      match Config_field_kind.runtime_target_of_choices runtime_choices with
+      match Config_field_kind.runtime_target_of_choices orders with
       | Some k -> k
       | None -> Config_field_kind.Line
     in
@@ -1658,7 +1634,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; secret = false
       ; writable = true
       ; description =
-          "Assigned runtime or failover lane stored in runtime.toml [runtime.assignments]"
+          "The order this Keeper's turns follow, stored in runtime.toml [runtime.assignments]"
       ; meta = None
       } )
   in
@@ -1796,7 +1772,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
     let file_sha256 = Auth.sha256_hash raw_text in
     let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
     List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
-    let assigned_runtime_opt, runtime_choices =
+    let assigned_runtime_opt, orders =
       read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt
     in
     (* A new Keeper picks its image from the names this binary ships, the
@@ -1824,8 +1800,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
            | None -> []
          in
          Hashtbl.replace by_cat cat (spec :: prev))
-      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices
-         ~sandbox_image_kind);
+      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_image_kind);
     let categories =
       List.map
         (fun category ->

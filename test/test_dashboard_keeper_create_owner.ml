@@ -42,14 +42,16 @@ let owner_label fx name =
   | Some (Authz_keeper_state.Person _) -> "person"
 ;;
 
-let set_keeper key value =
+let set table key value : Yojson.Safe.t =
   `Assoc
     [ "op", `String "set_string"
-    ; "table", `String "keeper"
+    ; "table", `String table
     ; "key", `String key
     ; "value", `String value
     ]
 ;;
+
+let set_keeper key value = set "keeper" key value
 
 (* What the dashboard's create dialog sends for a Keeper that boots. *)
 let bootable = [ set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" "base" ]
@@ -247,7 +249,7 @@ let test_a_create_boot_would_refuse_is_refused () =
     Alcotest.(check bool) "its definition is written" true (definition_exists ~config name))
 ;;
 
-let sandbox_image_kind ~config target =
+let field_kind ~config target key =
   match
     Config_schema_projection.read ~base_path:config.Workspace.base_path ~target ()
   with
@@ -258,11 +260,13 @@ let sandbox_image_kind ~config target =
          (fun (category : Config_schema_projection.category_spec) -> category.fields)
          schema.Config_schema_projection.categories
        |> List.find_opt (fun (field : Config_schema_projection.field_spec) ->
-         String.equal field.full_key "keeper.sandbox_image")
+         String.equal field.full_key key)
      with
      | Some field -> field.kind
-     | None -> Alcotest.fail "the schema has no keeper.sandbox_image")
+     | None -> Alcotest.failf "the schema has no %s" key)
 ;;
+
+let sandbox_image_kind ~config target = field_kind ~config target "keeper.sandbox_image"
 
 (* The create dialog picks from the names this binary ships. An existing
    Keeper's file may name one it no longer ships, so its field stays a line. *)
@@ -278,6 +282,55 @@ let test_a_new_keeper_picks_a_shipped_image () =
     match sandbox_image_kind ~config (Config_schema_projection.Target_keeper name) with
     | Shared_types.Config_field_kind.Line -> ()
     | _ -> Alcotest.fail "an existing Keeper's image field is not a line")
+;;
+
+(* The step of [main] makes the runtime [alpha.one], and its name goes away
+   when the step changes: a Keeper is offered the order and put on that only. *)
+let one_order =
+  {|
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "alpha", model = "one" }]
+
+[runtime.services.alpha.models.one]
+max-context = 64000
+tools-support = true
+
+[providers.alpha]
+protocol = "openai-compatible-http"
+endpoint = "https://alpha.invalid/v1"
+|}
+;;
+
+let test_a_new_keeper_is_put_on_an_order_only () =
+  with_fixture (fun ~config fx ->
+    let runtime_path =
+      Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.Workspace.base_path
+    in
+    Fs_compat.mkdir_p (Filename.dirname runtime_path);
+    Out_channel.with_open_bin runtime_path (fun oc -> Out_channel.output_string oc one_order);
+    (match
+       field_kind
+         ~config
+         Config_schema_projection.Target_keeper_create
+         "runtime.assignments.runtime"
+     with
+     | Shared_types.Config_field_kind.Runtime_target { first; rest } ->
+       Alcotest.(check (list string)) "the orders are offered" [ "main" ] (first :: rest)
+     | _ -> Alcotest.fail "the field is not a list of orders");
+    let preview order =
+      status_of
+        (create
+           ~changes:(set "runtime.assignments" "runtime" order :: bootable)
+           ~config
+           ~caller:(Some (admin_caller fx))
+           ~dry_run:true
+           "on-an-order")
+    in
+    Alcotest.(check int) "an order is taken" 200 (preview "main");
+    Alcotest.(check int) "the runtime of its step is not" 422 (preview "alpha.one"))
 ;;
 
 let path_exists path =
@@ -379,6 +432,10 @@ let () =
             "a new Keeper picks a shipped image"
             `Quick
             test_a_new_keeper_picks_a_shipped_image
+        ; Alcotest.test_case
+            "a new Keeper is put on an order only"
+            `Quick
+            test_a_new_keeper_is_put_on_an_order_only
         ] )
     ; ( "snapshots"
       , [ Alcotest.test_case

@@ -136,7 +136,7 @@ tools-support = false
           non-streaming body phase. *)
        | Agent_core.Error.Provider
            (Llm_provider.Error.Timeout
-              { timeout_phase = Some Llm_provider.Http_client.Non_streaming_body; _ })
+              { timeout_phase = Some Llm_provider.Http_error.Non_streaming_body; _ })
          -> ()
        | error ->
          failf

@@ -13,8 +13,8 @@ type provider_error =
   | ParseError of { detail : string }
   | ProviderWireError of
       { provider : string
-      ; format : Http_client.provider_wire_format
-      ; kind : Http_client.provider_wire_error_kind
+      ; format : Http_error.provider_wire_format
+      ; kind : Http_error.provider_wire_error_kind
       ; detail : string
       }
   | ProviderReportedError of
@@ -67,18 +67,18 @@ type provider_error =
       }
   | NetworkError of
       { provider : string
-      ; kind : Http_client.network_error_kind
-      ; timeout_phase : Http_client.timeout_phase option
+      ; kind : Http_error.network_error_kind
+      ; timeout_phase : Http_error.timeout_phase option
       ; detail : string
       }
   | Connect_failed of
       { provider : string
-      ; kind : Http_client.network_error_kind
+      ; kind : Http_error.network_error_kind
       ; detail : string
       }
   | Timeout of
       { provider : string
-      ; timeout_phase : Http_client.timeout_phase option
+      ; timeout_phase : Http_error.timeout_phase option
       ; detail : string
       }
   | InvalidRequest of
@@ -91,7 +91,7 @@ type provider_error =
       }
   | ProviderTerminal of
       { provider : string
-      ; kind : Http_client.provider_terminal_kind
+      ; kind : Http_error.provider_terminal_kind
       ; detail : string
       }
 
@@ -124,7 +124,7 @@ let capacity_scope_to_string = function
 
 let timeout_phase_suffix = function
   | None -> ""
-  | Some phase -> Printf.sprintf " phase=%s" (Http_client.timeout_phase_to_label phase)
+  | Some phase -> Printf.sprintf " phase=%s" (Http_error.timeout_phase_to_label phase)
 ;;
 
 let retry_after_suffix = function
@@ -138,8 +138,8 @@ let affected_suffix = function
 ;;
 
 let provider_terminal_reason = function
-  | Http_client.Session_conflict -> "session_conflict"
-  | Http_client.Other reason -> reason
+  | Http_error.Session_conflict -> "session_conflict"
+  | Http_error.Other reason -> reason
 ;;
 
 let to_string = function
@@ -149,8 +149,8 @@ let to_string = function
     Printf.sprintf
       "Provider '%s' wire error (%s/%s): %s"
       r.provider
-      (Http_client.provider_wire_format_to_string r.format)
-      (Http_client.provider_wire_error_kind_to_string r.kind)
+      (Http_error.provider_wire_format_to_string r.format)
+      (Http_error.provider_wire_error_kind_to_string r.kind)
       r.detail
   | ProviderReportedError r ->
     Printf.sprintf
@@ -210,14 +210,14 @@ let to_string = function
     Printf.sprintf
       "Provider '%s' network error (%s%s): %s"
       r.provider
-      (Http_client.network_error_kind_to_string r.kind)
+      (Http_error.network_error_kind_to_string r.kind)
       (timeout_phase_suffix r.timeout_phase)
       r.detail
   | Connect_failed r ->
     Printf.sprintf
       "Provider '%s' connect failed (%s): %s"
       r.provider
-      (Http_client.network_error_kind_to_string r.kind)
+      (Http_error.network_error_kind_to_string r.kind)
       r.detail
   | Timeout r ->
     Printf.sprintf
@@ -280,18 +280,18 @@ let of_retry_api_error ?provider err =
 ;;
 
 let capacity_scope_of_http = function
-  | Http_client.Failure_scope_model -> CapacityModel
-  | Http_client.Failure_scope_account -> CapacityAccount
-  | Http_client.Failure_scope_region -> CapacityRegion
-  | Http_client.Failure_scope_provider -> CapacityProvider
-  | Http_client.Failure_scope_unknown -> CapacityUnknown
+  | Http_error.Failure_scope_model -> CapacityModel
+  | Http_error.Failure_scope_account -> CapacityAccount
+  | Http_error.Failure_scope_region -> CapacityRegion
+  | Http_error.Failure_scope_provider -> CapacityProvider
+  | Http_error.Failure_scope_unknown -> CapacityUnknown
 ;;
 
 let of_provider_failure ?provider kind message =
   let affected_default = affected_provider provider in
   let provider = provider_name provider in
   match kind with
-  | Http_client.Capacity_exhausted { scope; retry_after; model } ->
+  | Http_error.Capacity_exhausted { scope; retry_after; model } ->
     let affected =
       match model with
       | Some model -> [ model ]
@@ -299,16 +299,16 @@ let of_provider_failure ?provider kind message =
     in
     CapacityExhausted
       { scope = capacity_scope_of_http scope; affected; retry_after; detail = message }
-  | Http_client.Hard_quota { retry_after } ->
+  | Http_error.Hard_quota { retry_after } ->
     HardQuota { provider; retry_after; detail = message }
-  | Http_client.Capability_mismatch { capability } ->
+  | Http_error.Capability_mismatch { capability } ->
     let reason =
       match capability with
       | Some capability -> Printf.sprintf "missing capability: %s" capability
       | None -> "missing provider capability"
     in
     InvalidRequest { provider; reason = reason ^ ": " ^ message }
-  | Http_client.Cli_policy_invalid { tool_name; rule } ->
+  | Http_error.Cli_policy_invalid { tool_name; rule } ->
     let tool =
       match tool_name with
       | Some name -> name
@@ -320,25 +320,25 @@ let of_provider_failure ?provider kind message =
       | None -> Printf.sprintf "CLI policy rejected %s" tool
     in
     InvalidRequest { provider; reason = reason ^ ": " ^ message }
-  | Http_client.Cli_startup_failed { reason } ->
+  | Http_error.Cli_startup_failed { reason } ->
     ProviderUnavailable
       { provider
       ; detail =
           Printf.sprintf
             "%s: %s"
-            (Http_client.cli_startup_failure_reason_to_string reason)
+            (Http_error.cli_startup_failure_reason_to_string reason)
             message
       }
-  | Http_client.Provider_parse_error { parser } ->
+  | Http_error.Provider_parse_error { parser } ->
     let parser =
       match parser with
       | Some parser -> parser
       | None -> "unknown_parser"
     in
     ParseError { detail = Printf.sprintf "%s: %s" parser message }
-  | Http_client.Provider_wire_error { format; kind } ->
+  | Http_error.Provider_wire_error { format; kind } ->
     ProviderWireError { provider; format; kind; detail = message }
-  | Http_client.Provider_reported_error { error_type } ->
+  | Http_error.Provider_reported_error { error_type } ->
     ProviderReportedError { provider; error_type; detail = message }
   (* The provider took the request and then ended the generation without
      saying why. There is no envelope to report and no status to classify, and
@@ -346,14 +346,14 @@ let of_provider_failure ?provider kind message =
      class the documented shape of this failure carries when the provider does
      attach its object (OpenRouter's mid-stream 502 "Provider disconnected").
      The exact fact stays on the transport kind
-     ([Http_client.Provider_interrupted]). *)
-  | Http_client.Provider_interrupted -> ProviderUnavailable { provider; detail = message }
-  | Http_client.Response_body_too_large { limit_bytes } ->
+     ([Http_error.Provider_interrupted]). *)
+  | Http_error.Provider_interrupted -> ProviderUnavailable { provider; detail = message }
+  | Http_error.Response_body_too_large { limit_bytes } ->
     ParseError
       { detail =
           Printf.sprintf "provider response exceeded %d bytes: %s" limit_bytes message
       }
-  | Http_client.Empty_completion { stop_reason } ->
+  | Http_error.Empty_completion { stop_reason } ->
     (match Retry.verdict_of_empty_completion ~stop_reason ~message with
      | Retry.Empty_overflow overflow ->
        (* Third promotion site of the #2621 misclassification fix: a
@@ -370,7 +370,7 @@ let of_provider_failure ?provider kind message =
           other unavailability producers matches this variant instead of a
           rendered prefix. *)
        EmptyCompletion { provider; stop_reason; detail = message })
-  | Http_client.Context_overflow { limit } ->
+  | Http_error.Context_overflow { limit } ->
     (* agent-core boundary: same agent-core-boundary flattening as the Empty_overflow arm above —
        the typed overflow value is rendered via [Retry.error_message] into
        [InvalidRequest] so the public surface stays source-compatible, while
@@ -380,7 +380,7 @@ let of_provider_failure ?provider kind message =
       { provider
       ; reason = Retry.error_message (Retry.ContextOverflow { message; limit })
       }
-  | Http_client.Unknown_provider_failure { reason } ->
+  | Http_error.Unknown_provider_failure { reason } ->
     let reason =
       match reason with
       | Some reason -> reason
@@ -390,23 +390,23 @@ let of_provider_failure ?provider kind message =
 ;;
 
 let of_http_error ?provider = function
-  | Http_client.HttpError { code; body; retry_after_header } ->
+  | Http_error.HttpError { code; body; retry_after_header } ->
     Retry.classify_refusal ~retry_after_header ~status:code ~body
     |> of_retry_api_error ?provider
-  | Http_client.NetworkError { message; kind } ->
+  | Http_error.NetworkError { message; kind } ->
     NetworkError
       { provider = provider_name provider; kind; timeout_phase = None; detail = message }
-  | Http_client.Connect_failed { message; kind } ->
+  | Http_error.Connect_failed { message; kind } ->
     Connect_failed { provider = provider_name provider; kind; detail = message }
-  | Http_client.TimeoutError { message; phase } ->
+  | Http_error.TimeoutError { message; phase } ->
     Timeout
       { provider = provider_name provider; timeout_phase = Some phase; detail = message }
-  | Http_client.AcceptRejected { reason } ->
+  | Http_error.AcceptRejected { reason } ->
     InvalidRequest
       { provider = provider_name provider; reason = "accept rejected: " ^ reason }
-  | Http_client.ProviderTerminal { kind; message } ->
+  | Http_error.ProviderTerminal { kind; message } ->
     ProviderTerminal { provider = provider_name provider; kind; detail = message }
-  | Http_client.ProviderFailure { kind; message } ->
+  | Http_error.ProviderFailure { kind; message } ->
     of_provider_failure ?provider kind message
 ;;
 
@@ -415,7 +415,7 @@ let is_retryable = function
   | CapacityExhausted _ -> true
   | ServerError r -> r.transient
   | NetworkError { kind; _ } | Connect_failed { kind; _ } ->
-    not (Http_client.network_error_kind_is_non_retryable kind)
+    not (Http_error.network_error_kind_is_non_retryable kind)
   | Timeout _ -> true
   | InvalidConfig _
   | ParseError _
@@ -437,16 +437,16 @@ let is_retryable = function
    so no caller answers the question by default. *)
 
 let timeout_phase_is_local_admission = function
-  | Some (Http_client.Queue | Http_client.Capacity_backpressure) -> true
+  | Some (Http_error.Queue | Http_error.Capacity_backpressure) -> true
   | Some
-      ( Http_client.First_token
-      | Http_client.Wall_clock
-      | Http_client.Http_operation
-      | Http_client.Non_streaming_body
-      | Http_client.Stream_body
-      | Http_client.Stream_idle _
-      | Http_client.Provider_step
-      | Http_client.Unknown_timeout )
+      ( Http_error.First_token
+      | Http_error.Wall_clock
+      | Http_error.Http_operation
+      | Http_error.Non_streaming_body
+      | Http_error.Stream_body
+      | Http_error.Stream_idle _
+      | Http_error.Provider_step
+      | Http_error.Unknown_timeout )
   | None -> false
 ;;
 

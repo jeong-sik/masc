@@ -29,8 +29,8 @@ type output_admission_error =
   | Unsupported_document_input
   | Unsupported_audio_input
   | Unsupported_system_prompt
-  | Provider_request_rejected of Http_client.http_error
-  | Request_serialization_rejected of Http_client.http_error
+  | Provider_request_rejected of Http_error.http_error
+  | Request_serialization_rejected of Http_error.http_error
 
 type json_validation_provenance =
   | Json_syntax_validated
@@ -459,13 +459,13 @@ type frozen_serialization =
 let exact_artifact_error (config : Provider_config.t) = function
   | Exact_output_count_tokens.Output_token_resolution_failed error ->
     Provider_request_rejected
-      (Http_client.AcceptRejected
+      (Http_error.AcceptRejected
          { reason = Backend_anthropic.required_output_token_error_message config error })
   | Exact_output_count_tokens.Invalid_completion_request reason ->
-    Request_serialization_rejected (Http_client.AcceptRejected { reason })
+    Request_serialization_rejected (Http_error.AcceptRejected { reason })
   | Exact_output_count_tokens.Input_count_failed _ ->
     Request_serialization_rejected
-      (Http_client.AcceptRejected
+      (Http_error.AcceptRejected
          { reason = "exact completion artifact rejected a supported measurement wire" })
 ;;
 
@@ -528,7 +528,7 @@ let preflight
     in
     let request = Prepared_completion_request.request prepared in
     let* auth_headers = Provider_config.resolve_auth_headers config
-      |> Result.map_error (fun reason -> Provider_request_rejected (Http_client.AcceptRejected { reason })) in
+      |> Result.map_error (fun reason -> Provider_request_rejected (Http_error.AcceptRejected { reason })) in
     if request_uses_exact_cross_feature request
     then Error Unsupported_exact_cross_feature
     else if Option.is_some config.max_concurrent_requests

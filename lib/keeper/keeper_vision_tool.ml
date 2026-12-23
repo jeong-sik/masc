@@ -407,26 +407,26 @@ let err_json ?detail ~failure_class code =
    the same pixels under a different request/context ceiling. HTTP 413 states
    that cause directly; arbitrary HTTP 400/422 prose must not infer it. *)
 let candidate_capacity_http_error = function
-  | Llm_provider.Http_client.HttpError { code = 413; _ }
-  | Llm_provider.Http_client.ProviderFailure
-      { kind = Llm_provider.Http_client.Context_overflow _; _ } -> true
-  | Llm_provider.Http_client.HttpError _ | Llm_provider.Http_client.NetworkError _ | Llm_provider.Http_client.Connect_failed _
-  | Llm_provider.Http_client.TimeoutError _ | Llm_provider.Http_client.AcceptRejected _
-  | Llm_provider.Http_client.ProviderTerminal _
-  | Llm_provider.Http_client.ProviderFailure
+  | Llm_provider.Http_error.HttpError { code = 413; _ }
+  | Llm_provider.Http_error.ProviderFailure
+      { kind = Llm_provider.Http_error.Context_overflow _; _ } -> true
+  | Llm_provider.Http_error.HttpError _ | Llm_provider.Http_error.NetworkError _ | Llm_provider.Http_error.Connect_failed _
+  | Llm_provider.Http_error.TimeoutError _ | Llm_provider.Http_error.AcceptRejected _
+  | Llm_provider.Http_error.ProviderTerminal _
+  | Llm_provider.Http_error.ProviderFailure
       { kind =
-          ( Llm_provider.Http_client.Capacity_exhausted _
-          | Llm_provider.Http_client.Hard_quota _
-          | Llm_provider.Http_client.Capability_mismatch _
-          | Llm_provider.Http_client.Cli_policy_invalid _
-          | Llm_provider.Http_client.Cli_startup_failed _
-          | Llm_provider.Http_client.Provider_parse_error _
-          | Llm_provider.Http_client.Provider_wire_error _
-          | Llm_provider.Http_client.Provider_reported_error _
-          | Llm_provider.Http_client.Provider_interrupted
-          | Llm_provider.Http_client.Response_body_too_large _
-          | Llm_provider.Http_client.Empty_completion _
-          | Llm_provider.Http_client.Unknown_provider_failure _ )
+          ( Llm_provider.Http_error.Capacity_exhausted _
+          | Llm_provider.Http_error.Hard_quota _
+          | Llm_provider.Http_error.Capability_mismatch _
+          | Llm_provider.Http_error.Cli_policy_invalid _
+          | Llm_provider.Http_error.Cli_startup_failed _
+          | Llm_provider.Http_error.Provider_parse_error _
+          | Llm_provider.Http_error.Provider_wire_error _
+          | Llm_provider.Http_error.Provider_reported_error _
+          | Llm_provider.Http_error.Provider_interrupted
+          | Llm_provider.Http_error.Response_body_too_large _
+          | Llm_provider.Http_error.Empty_completion _
+          | Llm_provider.Http_error.Unknown_provider_failure _ )
       ; _
       } -> false
 
@@ -440,7 +440,7 @@ let candidate_capacity_http_error = function
    answered. *)
 let candidate_policy_http_error err =
   match err with
-  | Llm_provider.Http_client.HttpError { code; _ } ->
+  | Llm_provider.Http_error.HttpError { code; _ } ->
     code >= 400
     && code < 500
     && (not (candidate_capacity_http_error err))
@@ -450,10 +450,10 @@ let candidate_policy_http_error err =
      thinking control, admission declaration) or the caller's wiring. Nothing
      reached an endpoint, so advancing costs no call. If the wiring is what is
      wrong, every candidate refuses it and the last refusal is the outcome. *)
-  | Llm_provider.Http_client.AcceptRejected _ -> true
-  | Llm_provider.Http_client.NetworkError _ | Llm_provider.Http_client.Connect_failed _ | Llm_provider.Http_client.TimeoutError _
-  | Llm_provider.Http_client.ProviderTerminal _
-  | Llm_provider.Http_client.ProviderFailure _ -> false
+  | Llm_provider.Http_error.AcceptRejected _ -> true
+  | Llm_provider.Http_error.NetworkError _ | Llm_provider.Http_error.Connect_failed _ | Llm_provider.Http_error.TimeoutError _
+  | Llm_provider.Http_error.ProviderTerminal _
+  | Llm_provider.Http_error.ProviderFailure _ -> false
 
 let failure_class_of_http_error = function
   | err when candidate_policy_http_error err ->
@@ -679,7 +679,7 @@ let sleep_before_next_candidate ~clock ~attempt_index =
 
 type candidate_failure =
   | Candidate_timeout
-  | Candidate_provider_error of Llm_provider.Http_client.http_error
+  | Candidate_provider_error of Llm_provider.Http_error.http_error
   | Candidate_output_limit
   | Candidate_invalid_output of string
   | Candidate_official_failure of { runtime_id : string; failure : Fusion_official_client.failure }
@@ -968,7 +968,7 @@ let run_candidates_outcome
                 ?tool_use_id ?trace_id ~runtime_id ();
               raise exn)
          with
-       | Error (Llm_provider.Http_client.TimeoutError _ as err) ->
+       | Error (Llm_provider.Http_error.TimeoutError _ as err) ->
             Runtime_candidate_standing.observe_http_error ~now:(Eio.Time.now clock)
               ~candidate:rt.Runtime_instance.candidate_backpressure
               ~quota_scope:(Runtime_instance.quota_scope_of_runtime rt) err;
@@ -977,11 +977,11 @@ let run_candidates_outcome
               ~reason:"timeout" ~duration_ms:0.0 ~success:false ();
             continue_with Candidate_timeout
        | Error
-           (( Llm_provider.Http_client.HttpError _
-            | Llm_provider.Http_client.NetworkError _ | Llm_provider.Http_client.Connect_failed _
-            | Llm_provider.Http_client.AcceptRejected _
-            | Llm_provider.Http_client.ProviderTerminal _
-            | Llm_provider.Http_client.ProviderFailure _ ) as err) ->
+           (( Llm_provider.Http_error.HttpError _
+            | Llm_provider.Http_error.NetworkError _ | Llm_provider.Http_error.Connect_failed _
+            | Llm_provider.Http_error.AcceptRejected _
+            | Llm_provider.Http_error.ProviderTerminal _
+            | Llm_provider.Http_error.ProviderFailure _ ) as err) ->
             Runtime_candidate_standing.observe_http_error ~now:(Eio.Time.now clock)
               ~candidate:rt.Runtime_instance.candidate_backpressure
               ~quota_scope:(Runtime_instance.quota_scope_of_runtime rt) err;

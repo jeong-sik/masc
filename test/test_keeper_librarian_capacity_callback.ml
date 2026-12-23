@@ -100,9 +100,9 @@ let test_named_provider_input_refusals () =
     ; "quota cannot become a named size refusal", refused E.Rate_limited, []
     ; "invalid answer cannot become a named size refusal", E.Invalid_json_output, []
     ];
-  let module Http = Agent_core.Llm_provider.Http_client in
-  let context_error = Http.ProviderFailure
-    {kind=Http.Context_overflow {limit=None};message="fixture"} in
+  let module Http_error = Agent_core.Llm_provider.Http_error in
+  let context_error = Http_error.ProviderFailure
+    {kind=Http_error.Context_overflow {limit=None};message="fixture"} in
   Alcotest.(check (list string)) "an unsent context failure is not a provider refusal" []
     (List.map I.to_string (Runtime.For_testing.cause_input_refusals
       (E.Completion_failed {error=context_error;dispatch=E.No_generation_dispatch})));

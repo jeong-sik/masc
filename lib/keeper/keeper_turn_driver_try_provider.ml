@@ -4711,7 +4711,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                           rotation, and this is still a wall-clock-derived
                           verdict. Introducing a new phase would change retry
                           policy, which #28417 does not intend to touch. *)
-                   ; phase = Some Llm_provider.Http_client.Wall_clock
+                   ; phase = Some Llm_provider.Http_error.Wall_clock
                    })))
       | None ->
         (* A process with no clock in [Eio_context] cannot count the
@@ -5262,10 +5262,10 @@ let connection_recovery_sequence ~same_run_retry_authorized ~on_reconnect
   | (Error error, _, _) as failed ->
     let kind =
       match Keeper_turn_driver_try_runtime.core_error_to_http_error error with
-      | Some (Llm_provider.Http_client.NetworkError { kind; _ })
-        when Llm_provider.Http_client.network_error_kind_loses_connection kind ->
+      | Some (Llm_provider.Http_error.NetworkError { kind; _ })
+        when Llm_provider.Http_error.network_error_kind_loses_connection kind ->
         Some kind
-      | Some (Llm_provider.Http_client.NetworkError _)
+      | Some (Llm_provider.Http_error.NetworkError _)
       (* Nothing was lost with a connection that never opened: the walk moves
          to the next candidate instead. *)
       | Some (Connect_failed _)
@@ -5307,7 +5307,7 @@ let run_try_provider_with_truncation_recovery
         ~on_reconnect:(fun kind ->
           emit_runtime_manifest ctx ~status:"provider_connection_reconnect"
             ~decision:(`Assoc
-              [ "network_error_kind", `String (Llm_provider.Http_client.network_error_kind_to_string kind)
+              [ "network_error_kind", `String (Llm_provider.Http_error.network_error_kind_to_string kind)
               ; "connection_reuse", `String "disabled"
               ])
             Keeper_runtime_manifest.Provider_lane_resolved)
@@ -5316,7 +5316,7 @@ let run_try_provider_with_truncation_recovery
             | None -> Ok ()
             | Some recheck -> recheck () in
           match admitted with
-          | Ok () -> Llm_provider.Http_client.with_new_connections attempt
+          | Ok () -> Llm_provider.Http_connection.with_new_connections attempt
           | Error error -> Error error,None,None)
         ~attempt ()
     | Some { Runtime_instance.execution =

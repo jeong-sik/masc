@@ -70,7 +70,7 @@ type runtime_exhaustion_reason = Keeper_internal_error.runtime_exhaustion_reason
       (** Typed surface for hostname-resolution failure.
           Closes the dominant Other_detail share (50% live on 5/21,
           "failed to resolve hostname: ...") by mapping the existing
-          [Llm_provider.Http_client.network_error_kind.Dns_failure] kind
+          [Llm_provider.Http_error.network_error_kind.Dns_failure] kind
           directly to a typed runtime reason instead of routing through
           the substring SSOT. *)
   | No_providers_available

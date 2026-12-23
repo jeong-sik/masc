@@ -114,7 +114,7 @@ let test_fleet_turn = { Driver.keeper_name = "failover-test" }
 let retryable_network_error message =
   Agent_core.Error.Api
     (Agent_core.Retry.NetworkError
-       { message; kind = Llm_provider.Http_client.Unknown })
+       { message; kind = Llm_provider.Http_error.Unknown })
 
 let dispatch_disposition : Masc.Keeper_attempt_dispatch.t Alcotest.testable =
   Alcotest.testable
@@ -4845,8 +4845,8 @@ let test_attempt_loop_retries_provider_wire_failure_same_turn () =
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderWireError
          { provider = "test-provider"
-         ; format = Llm_provider.Http_client.Sse
-         ; kind = Llm_provider.Http_client.Malformed_payload
+         ; format = Llm_provider.Http_error.Sse
+         ; kind = Llm_provider.Http_error.Malformed_payload
          ; detail = "malformed SSE payload"
          })
   in
@@ -5101,7 +5101,7 @@ let test_a_resumed_retry_whose_request_was_not_sent_waits_on_its_checkpoint () =
       (Agent_core.Error.Api
          (Agent_core.Retry.Connect_failed
             { message = "failed to resolve hostname"
-            ; kind = Llm_provider.Http_client.Dns_failure
+            ; kind = Llm_provider.Http_error.Dns_failure
             }))
     ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
     ~expected_resumes:1
@@ -5130,7 +5130,7 @@ let test_another_continuation_whose_request_was_not_sent_does_not_wait () =
       (Agent_core.Error.Api
          (Agent_core.Retry.Connect_failed
             { message = "failed to resolve hostname"
-            ; kind = Llm_provider.Http_client.Dns_failure
+            ; kind = Llm_provider.Http_error.Dns_failure
             }))
     ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
     ~expected_resumes:0
@@ -5431,9 +5431,9 @@ let test_attempt_loop_does_not_gate_network_retry () =
    the Api.RateLimited variant returned by the real provider path. *)
 let rate_limit_error_from_a_429 ?(retry_after_header = None) ~body () =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
-    (Llm_provider.Http_client.HttpError
+    (Llm_provider.Http_error.HttpError
        { code = 429
-       ; body = Llm_provider.Http_client.Received body
+       ; body = Llm_provider.Http_error.Received body
        ; retry_after_header
        })
 ;;
@@ -5799,9 +5799,9 @@ let test_access_refusal_rotates_this_turn_and_the_next_turn_tries_the_head () =
            let access_refusal =
              Agent_core.Provider_failure_attribution.core_error_of_http_error
                ~provider:"candidate-access-fixture"
-               (Llm_provider.Http_client.HttpError
+               (Llm_provider.Http_error.HttpError
                   { code
-                  ; body = Llm_provider.Http_client.Received "arbitrary provider denial"
+                  ; body = Llm_provider.Http_error.Received "arbitrary provider denial"
                   ; retry_after_header = None
                   })
            in
@@ -5874,9 +5874,9 @@ let kimi_usages_body ~five_hour_used ~five_hour_reset =
 let kimi_account_refusal () =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
     ~provider:"kimi_coding"
-    (Llm_provider.Http_client.HttpError
+    (Llm_provider.Http_error.HttpError
        { code = 403
-       ; body = Llm_provider.Http_client.Received kimi_usage_limit_403_body
+       ; body = Llm_provider.Http_error.Received kimi_usage_limit_403_body
        ; retry_after_header = None
        })
 ;;
@@ -6083,9 +6083,9 @@ let ollama_session_limit_429_body =
 let ollama_rate_limit ?retry_after_header () =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
     ~provider:"ollama_cloud"
-    (Llm_provider.Http_client.HttpError
+    (Llm_provider.Http_error.HttpError
        { code = 429
-       ; body = Llm_provider.Http_client.Received ollama_session_limit_429_body
+       ; body = Llm_provider.Http_error.Received ollama_session_limit_429_body
        ; retry_after_header
        })
 ;;
@@ -6238,8 +6238,8 @@ let zai_spent_five_hour_body_without_reset =
 let glm_spent_window_refusal () =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
     ~provider:"glm-coding"
-    (Llm_provider.Http_client.ProviderFailure
-       { kind = Llm_provider.Http_client.Hard_quota { retry_after = None }
+    (Llm_provider.Http_error.ProviderFailure
+       { kind = Llm_provider.Http_error.Hard_quota { retry_after = None }
        ; message =
            "Glm error 1308: Usage limit reached for 5 hour. Your limit will reset at \
             2026-11-06 14:20:44"
@@ -6565,7 +6565,7 @@ let test_only_the_candidates_own_failures_are_evidence () =
         (one "shared_b.test_model"
            (Agent_core.Error.Api
               (Agent_core.Retry.Connect_failed
-                 { message = "connection refused"; kind = Llm_provider.Http_client.Connection_refused })));
+                 { message = "connection refused"; kind = Llm_provider.Http_error.Connection_refused })));
       reset_quota_lane_rests ();
       Alcotest.check attempt_failure "a provider overload (HTTP 529)"
         (Some Runtime_candidate_backpressure.Provider_capacity)
@@ -6578,7 +6578,7 @@ let test_only_the_candidates_own_failures_are_evidence () =
            (Agent_core.Error.Provider
               (Llm_provider.Error.Timeout
                  { provider = "shared_a"
-                 ; timeout_phase = Some Llm_provider.Http_client.First_token
+                 ; timeout_phase = Some Llm_provider.Http_error.First_token
                  ; detail = "no first token"
                  })));
       reset_quota_lane_rests ();
@@ -6591,13 +6591,13 @@ let test_only_the_candidates_own_failures_are_evidence () =
         , Agent_core.Error.Provider
             (Llm_provider.Error.Timeout
                { provider = "other"
-               ; timeout_phase = Some Llm_provider.Http_client.Queue
+               ; timeout_phase = Some Llm_provider.Http_error.Queue
                ; detail = "no admission permit"
                })
         ; "local capacity that expired before sending"
         , Agent_core.Error.Api
             (Agent_core.Retry.Timeout
-               { message = "capacity"; phase = Some Llm_provider.Http_client.Capacity_backpressure })
+               { message = "capacity"; phase = Some Llm_provider.Http_error.Capacity_backpressure })
         ; "a model the provider does not serve"
         , Agent_core.Error.Api (Agent_core.Retry.NotFound { message = "no such model" })
         ; "a context overflow is the turn's input"
@@ -6642,8 +6642,8 @@ let test_a_connection_that_did_not_open_keeps_the_order () =
       in
       (match
          walk (function
-           | "shared_a.test_model" -> not_opened Llm_provider.Http_client.Dns_failure
-           | "shared_b.test_model" -> not_opened Llm_provider.Http_client.Connection_refused
+           | "shared_a.test_model" -> not_opened Llm_provider.Http_error.Dns_failure
+           | "shared_b.test_model" -> not_opened Llm_provider.Http_error.Connection_refused
            | "other.test_model" -> Ok ()
            | other -> Alcotest.failf "unexpected candidate %s" other)
        with
@@ -6665,7 +6665,7 @@ let test_a_connection_that_did_not_open_keeps_the_order () =
         ~recorded_by:peer;
       let (_ : (unit, Agent_core.Error.t) result) =
         walk_once
-          (fun _ -> not_opened Llm_provider.Http_client.Dns_failure)
+          (fun _ -> not_opened Llm_provider.Http_error.Dns_failure)
           [ "shared_a.test_model" ]
       in
       Alcotest.check attempt_failure "a mark already held stays as it was"
@@ -6681,13 +6681,13 @@ let test_a_connection_that_did_not_open_keeps_the_order () =
             Error
               (Agent_core.Error.Api
                  (Agent_core.Retry.NetworkError
-                    { message = "reset"; kind = Llm_provider.Http_client.Connection_reset }))
+                    { message = "reset"; kind = Llm_provider.Http_error.Connection_reset }))
           | "shared_b.test_model" ->
             Error
               (Agent_core.Error.Provider
                  (Llm_provider.Error.Timeout
                     { provider = "shared_b"
-                    ; timeout_phase = Some Llm_provider.Http_client.First_token
+                    ; timeout_phase = Some Llm_provider.Http_error.First_token
                     ; detail = "no first token"
                     }))
           | "other.test_model" -> Ok ()
@@ -7743,7 +7743,7 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
         Agent_core.Error.Api
           (Agent_core.Retry.Connect_failed
              { message = "failed to resolve hostname"
-             ; kind = Llm_provider.Http_client.Dns_failure
+             ; kind = Llm_provider.Http_error.Dns_failure
              })
       in
       let rate_limited =
@@ -9530,7 +9530,7 @@ let test_connection_failure_then_check () =
   and waiting = "shared_b.test_model" in
   let network = Agent_core.Error.Api
     (Agent_core.Retry.Connect_failed
-       { message = "could not resolve"; kind = Llm_provider.Http_client.Dns_failure }) in
+       { message = "could not resolve"; kind = Llm_provider.Http_error.Dns_failure }) in
   let busy = Agent_core.Error.Api
     (Agent_core.Retry.ServerError { status = 503; message = "busy" }) in
   let exercise start ids =
@@ -9666,7 +9666,7 @@ let test_client_refusal_after_dated_probe () =
     (Agent_core.Retry.ServerError { status = 503; message = "down" }) in
   let dns = Agent_core.Error.Api
     (Agent_core.Retry.Connect_failed
-       { message = "could not resolve"; kind = Llm_provider.Http_client.Dns_failure }) in
+       { message = "could not resolve"; kind = Llm_provider.Http_error.Dns_failure }) in
   let exercise ?(failure = busy) candidates continuation ~rescheduled =
     with_quota_lane_rests_reset (fun () ->
       let attempted = ref [] in
@@ -9742,7 +9742,7 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     Agent_core.Error.Api
       (Agent_core.Retry.Connect_failed
          { message = "failed to resolve hostname"
-         ; kind = Llm_provider.Http_client.Dns_failure
+         ; kind = Llm_provider.Http_error.Dns_failure
          })
   in
   (* 1. Earlier candidate learned a dated wait during its probe; last candidate
@@ -11364,8 +11364,8 @@ let test_guarded_empty_truncation_requires_owner_carrier_at_core_boundary () =
 
 let test_unmodeled_empty_response_does_not_replay_candidates () =
   let error = Agent_core.Provider_failure_attribution.core_error_of_http_error ~provider:"fixture"
-    (Llm_provider.Http_client.ProviderFailure
-      {kind=Llm_provider.Http_client.Empty_completion {stop_reason=Llm_provider.Types.Unknown "future_stop"};
+    (Llm_provider.Http_error.ProviderFailure
+      {kind=Llm_provider.Http_error.Empty_completion {stop_reason=Llm_provider.Types.Unknown "future_stop"};
        message="original diagnostic"}) in
   let attempts = ref [] in
   let result, hints, rows = same_path_walk ~continuation:resume_chat_operation ["first";"next"]
@@ -11912,8 +11912,8 @@ let test_initial_lane_exhaustion_cannot_escape_declared_candidates () =
 let access_error_from_http code =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
     ~provider:"candidate-access-fixture"
-    (Llm_provider.Http_client.HttpError
-       { code; body = Llm_provider.Http_client.Received "candidate access denied"; retry_after_header = None })
+    (Llm_provider.Http_error.HttpError
+       { code; body = Llm_provider.Http_error.Received "candidate access denied"; retry_after_header = None })
 ;;
 
 (* Exercise the lane with both API and official-client error carriage. Codex

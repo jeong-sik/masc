@@ -373,12 +373,12 @@ let test_wire_error_kinds_split_on_what_arrived () =
       (Agent_core.Error.Provider
          (Llm_provider.Error.ProviderWireError
             { provider = "openrouter"
-            ; format = Llm_provider.Http_client.Sse
+            ; format = Llm_provider.Http_error.Sse
             ; kind
             ; detail = "stream_terminated_without_stop_reason"
             }))
   in
-  (match wire Llm_provider.Http_client.Incomplete_stream with
+  (match wire Llm_provider.Http_error.Incomplete_stream with
    | KFR.Retry_after_observed { retry_class = KFR.Network_transient; retry_after = None } -> ()
    | other ->
      Alcotest.failf "an incomplete stream should observe a transient failure, got %s:%s"
@@ -389,11 +389,11 @@ let test_wire_error_kinds_split_on_what_arrived () =
        | KFR.Rotate_now { rotate = KFR.Provider_wire_defect } -> ()
        | other ->
          Alcotest.failf "%s should rotate as a wire defect, got %s:%s"
-           (Llm_provider.Http_client.provider_wire_error_kind_to_string kind)
+           (Llm_provider.Http_error.provider_wire_error_kind_to_string kind)
            (KFR.route_kind_label other) (KFR.route_class_label other))
-    [ Llm_provider.Http_client.Malformed_payload
-    ; Llm_provider.Http_client.Unknown_event
-    ; Llm_provider.Http_client.Oversized_payload
+    [ Llm_provider.Http_error.Malformed_payload
+    ; Llm_provider.Http_error.Unknown_event
+    ; Llm_provider.Http_error.Oversized_payload
     ]
 
 (* A generation the provider ended without saying why reads as the provider
@@ -403,8 +403,8 @@ let test_an_interrupted_generation_observes_a_server_failure () =
   match
     Llm_provider.Error.of_http_error
       ~provider:"openrouter"
-      (Llm_provider.Http_client.ProviderFailure
-         { kind = Llm_provider.Http_client.Provider_interrupted
+      (Llm_provider.Http_error.ProviderFailure
+         { kind = Llm_provider.Http_error.Provider_interrupted
          ; message =
              "SSE stream error: the provider ended the choice with finish_reason error"
          })
@@ -425,8 +425,8 @@ let test_provider_wire_error_rotates () =
       (Agent_core.Error.Provider
          (Llm_provider.Error.ProviderWireError
             { provider = "glm"
-            ; format = Llm_provider.Http_client.Sse
-            ; kind = Llm_provider.Http_client.Malformed_payload
+            ; format = Llm_provider.Http_error.Sse
+            ; kind = Llm_provider.Http_error.Malformed_payload
             ; detail = "malformed JSON"
             }))
   with
@@ -903,19 +903,19 @@ let test_candidate_fault_route_agreement () =
       , retry KFR.Provider_timeout )
     ; ( "Timeout waiting for the first token"
       , Llm_provider.Retry.Timeout
-          { message = "deadline"; phase = Some Llm_provider.Http_client.First_token }
+          { message = "deadline"; phase = Some Llm_provider.Http_error.First_token }
       , retry KFR.Provider_timeout )
     ; ( "Timeout in the permit queue"
       , Llm_provider.Retry.Timeout
-          { message = "deadline"; phase = Some Llm_provider.Http_client.Queue }
+          { message = "deadline"; phase = Some Llm_provider.Http_error.Queue }
       , retry KFR.Local_admission_timeout )
     ; ( "NetworkError"
       , Llm_provider.Retry.NetworkError
-          { message = "connection reset"; kind = Llm_provider.Http_client.Connection_reset }
+          { message = "connection reset"; kind = Llm_provider.Http_error.Connection_reset }
       , retry KFR.Network_transient )
     ; ( "Connect_failed"
       , Llm_provider.Retry.Connect_failed
-          { message = "connection refused"; kind = Llm_provider.Http_client.Connection_refused }
+          { message = "connection refused"; kind = Llm_provider.Http_error.Connection_refused }
       , retry KFR.Connection_not_opened )
     ]
   in
@@ -994,15 +994,15 @@ let test_route_factors_through_candidate_fault () =
     ; invalid_request Llm_provider.Retry.Unknown_invalid_request
     ; Llm_provider.Retry.Timeout { message = "deadline"; phase = None }
     ; Llm_provider.Retry.Timeout
-        { message = "deadline"; phase = Some Llm_provider.Http_client.Queue }
+        { message = "deadline"; phase = Some Llm_provider.Http_error.Queue }
     ; Llm_provider.Retry.Timeout
-        { message = "deadline"; phase = Some Llm_provider.Http_client.Capacity_backpressure }
+        { message = "deadline"; phase = Some Llm_provider.Http_error.Capacity_backpressure }
     ; Llm_provider.Retry.NetworkError
-        { message = "connection reset"; kind = Llm_provider.Http_client.Connection_reset }
+        { message = "connection reset"; kind = Llm_provider.Http_error.Connection_reset }
     ; Llm_provider.Retry.Connect_failed
-        { message = "connection refused"; kind = Llm_provider.Http_client.Connection_refused }
+        { message = "connection refused"; kind = Llm_provider.Http_error.Connection_refused }
     ; Llm_provider.Retry.Connect_failed
-        { message = "handshake"; kind = Llm_provider.Http_client.Tls_error }
+        { message = "handshake"; kind = Llm_provider.Http_error.Tls_error }
     ]
   in
   (* For each judgment, the first route label seen; every later error with the
@@ -1036,9 +1036,9 @@ let test_provider_connect_failed_is_connection_not_opened () =
   let not_opened =
     KFR.Retry_after_observed { retry_class = KFR.Connection_not_opened; retry_after = None }
   in
-  check_route "refused" not_opened (connect_failed Llm_provider.Http_client.Connection_refused);
-  check_route "name lookup" not_opened (connect_failed Llm_provider.Http_client.Dns_failure);
-  check_route "TLS handshake" not_opened (connect_failed Llm_provider.Http_client.Tls_error)
+  check_route "refused" not_opened (connect_failed Llm_provider.Http_error.Connection_refused);
+  check_route "name lookup" not_opened (connect_failed Llm_provider.Http_error.Dns_failure);
+  check_route "TLS handshake" not_opened (connect_failed Llm_provider.Http_error.Tls_error)
 ;;
 
 (* A provider timeout carries its phase too. The route reads it with
@@ -1051,11 +1051,11 @@ let test_provider_timeout_names_local_admission () =
   in
   let retry retry_class = KFR.Retry_after_observed { retry_class; retry_after = None } in
   check_route "permit queue" (retry KFR.Local_admission_timeout)
-    (timeout (Some Llm_provider.Http_client.Queue));
+    (timeout (Some Llm_provider.Http_error.Queue));
   check_route "local capacity" (retry KFR.Local_admission_timeout)
-    (timeout (Some Llm_provider.Http_client.Capacity_backpressure));
+    (timeout (Some Llm_provider.Http_error.Capacity_backpressure));
   check_route "first token" (retry KFR.Provider_timeout)
-    (timeout (Some Llm_provider.Http_client.First_token));
+    (timeout (Some Llm_provider.Http_error.First_token));
   check_route "no phase" (retry KFR.Provider_timeout) (timeout None)
 
 let test_model_absent_classifier () =

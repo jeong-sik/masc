@@ -681,8 +681,8 @@ max-context = 128000
   let postcard_calls = ref 0 in
   let unavailable ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _ =
     incr postcard_calls;
-    Error (Llm_provider.Http_client.HttpError
-             { code = 429; body = Llm_provider.Http_client.Received "limited";
+    Error (Llm_provider.Http_error.HttpError
+             { code = 429; body = Llm_provider.Http_error.Received "limited";
                retry_after_header = None })
   in
   check bool "no implicit retry for a private claim" true
@@ -706,7 +706,7 @@ max-context = 128000
        Error (Keeper_generate_image.Dispatch_refused Keeper_generate_image.Outcome_unknown));
   check int "refused reservation never invokes the endpoint" 1 !postcard_calls;
   let no_connection ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _ =
-    Error (Llm_provider.Http_client.Connect_failed
+    Error (Llm_provider.Http_error.Connect_failed
              { message = "fixture connection refused"; kind = Connection_refused })
   in
   check bool "only explicit connect failure proves no dispatch" true
@@ -816,11 +816,11 @@ max-context = 128000
   let in_turn_failure error ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () = Error error in
   check bool "an indeterminate in-turn connection failure retains the reservation" true
     (render_in_turn ~read_claim ~complete_in_turn:(in_turn_failure
-       (Llm_provider.Http_client.Connect_failed { message = "fixture"; kind = Connection_refused })) =
+       (Llm_provider.Http_error.Connect_failed { message = "fixture"; kind = Connection_refused })) =
      Error Keeper_generate_image.Generation_failed);
   check bool "an in-turn timeout before admission proves no dispatch" true
     (render_in_turn ~read_claim ~complete_in_turn:(in_turn_failure
-       (Llm_provider.Http_client.TimeoutError { message = "fixture"; phase = Queue })) =
+       (Llm_provider.Http_error.TimeoutError { message = "fixture"; phase = Queue })) =
      Error Keeper_generate_image.Provider_not_dispatched);
   let queued_config =
     Llm_provider.Provider_config.make
@@ -1857,9 +1857,9 @@ supports-image-output = true
         if !calls = 1
         then
           Error
-            (Llm_provider.Http_client.HttpError
+            (Llm_provider.Http_error.HttpError
                { code = 429
-               ; body = Llm_provider.Http_client.Received "rate limited"
+               ; body = Llm_provider.Http_error.Received "rate limited"
                ; retry_after_header = None
                })
         else
@@ -1890,9 +1890,9 @@ supports-image-output = true
       ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
         incr calls_400;
         Error
-          (Llm_provider.Http_client.HttpError
+          (Llm_provider.Http_error.HttpError
              { code = 400
-             ; body = Llm_provider.Http_client.Received "safety_system: prompt rejected"
+             ; body = Llm_provider.Http_error.Received "safety_system: prompt rejected"
              ; retry_after_header = None
              }))
       ~args:(`Assoc [ "prompt", `String "blocked" ])
@@ -1911,8 +1911,8 @@ supports-image-output = true
       ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
         incr calls_to;
         Error
-          (Llm_provider.Http_client.TimeoutError
-             { message = "deadline exceeded"; phase = Llm_provider.Http_client.Wall_clock }))
+          (Llm_provider.Http_error.TimeoutError
+             { message = "deadline exceeded"; phase = Llm_provider.Http_error.Wall_clock }))
       ~args:(`Assoc [ "prompt", `String "slow" ])
       ()
   in
@@ -1926,8 +1926,8 @@ supports-image-output = true
       ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
         incr calls_big;
         Error
-          (Llm_provider.Http_client.ProviderFailure
-             { kind = Llm_provider.Http_client.Response_body_too_large { limit_bytes = 1024 }
+          (Llm_provider.Http_error.ProviderFailure
+             { kind = Llm_provider.Http_error.Response_body_too_large { limit_bytes = 1024 }
              ; message = "too large"
              }))
       ~args:(`Assoc [ "prompt", `String "huge" ])
@@ -1943,7 +1943,7 @@ supports-image-output = true
     run
       ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
         incr calls_neg;
-        Error (Llm_provider.Http_client.AcceptRejected { reason = "should not reach" }))
+        Error (Llm_provider.Http_error.AcceptRejected { reason = "should not reach" }))
       ~args:(`Assoc [ "prompt", `String "cat"; "negative_prompt", `String "blurry" ])
       ()
   in

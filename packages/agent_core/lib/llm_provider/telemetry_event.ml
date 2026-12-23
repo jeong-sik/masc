@@ -10,7 +10,7 @@ type timeout_type =
   | Ttft_exceeded
   | Non_streaming_body
   | Stream_body
-  | Stream_idle of Http_client.stream_production
+  | Stream_idle of Http_error.stream_production
   | Provider_step
   | Unknown_timeout
 [@@deriving yojson, show]

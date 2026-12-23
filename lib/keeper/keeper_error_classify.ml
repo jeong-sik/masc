@@ -12,15 +12,15 @@
     Uses structured [Agent_core.Error.t] pattern matching instead of
     substring matching on stringified error messages. *)
 let is_transient_internal_transport_error = function
-  | Llm_provider.Http_client.Tls_error -> true
-  | Llm_provider.Http_client.Connection_refused
-  | Llm_provider.Http_client.Dns_failure
-  | Llm_provider.Http_client.Unreachable
-  | Llm_provider.Http_client.Timeout
-  | Llm_provider.Http_client.Local_resource_exhaustion
-  | Llm_provider.Http_client.Connection_reset
-  | Llm_provider.Http_client.End_of_file
-  | Llm_provider.Http_client.Unknown ->
+  | Llm_provider.Http_error.Tls_error -> true
+  | Llm_provider.Http_error.Connection_refused
+  | Llm_provider.Http_error.Dns_failure
+  | Llm_provider.Http_error.Unreachable
+  | Llm_provider.Http_error.Timeout
+  | Llm_provider.Http_error.Local_resource_exhaustion
+  | Llm_provider.Http_error.Connection_reset
+  | Llm_provider.Http_error.End_of_file
+  | Llm_provider.Http_error.Unknown ->
     false
 ;;
 
@@ -64,7 +64,7 @@ let is_transient_network_error (err : Agent_core.Error.t) : bool =
   | Agent_core.Error.Provider
       ( Llm_provider.Error.NetworkError { kind; _ }
       | Llm_provider.Error.Connect_failed { kind; _ } ) ->
-      not (Llm_provider.Http_client.network_error_kind_is_non_retryable kind)
+      not (Llm_provider.Http_error.network_error_kind_is_non_retryable kind)
   | Agent_core.Error.Provider (Llm_provider.Error.Timeout _) -> true
   | Agent_core.Error.Api (Overloaded _) -> true
   | Agent_core.Error.Provider (Llm_provider.Error.ServerError { transient; _ }) ->

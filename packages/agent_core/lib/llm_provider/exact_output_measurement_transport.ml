@@ -1,3 +1,4 @@
+open Http_error
 open Http_client
 
 open Result.Syntax
@@ -34,11 +35,11 @@ let create_dispatch_intent ~commit_fence ~mark_dispatch_started =
   }
 ;;
 
-let classify_network_exn = Http_client.classify_network_exn
+let classify_network_exn = Http_error.classify_network_exn
 
 type transport_exception_disposition =
   | Reserved_transport_exception
-  | Typed_transport_error of Http_client.http_error
+  | Typed_transport_error of Http_error.http_error
 
 let transport_exception_disposition exn =
   match classify_network_exn exn with
@@ -174,7 +175,7 @@ let resolve_origin net ({ uri; scheme; host; port } : validated_origin) =
              ; kind = Dns_failure
              })
     with
-    | exn -> Http_client.connection_failure exn (Printexc.get_raw_backtrace ())
+    | exn -> Http_error.connection_failure exn (Printexc.get_raw_backtrace ())
   in
   let* tls_wrap =
     match scheme with
@@ -229,7 +230,7 @@ let make_connection ~sw ~net ~origin =
     in
     Ok connection
   with
-  | exn -> Http_client.connection_failure exn (Printexc.get_raw_backtrace ())
+  | exn -> Http_error.connection_failure exn (Printexc.get_raw_backtrace ())
 ;;
 
 let read_response_body response_body =
@@ -302,7 +303,7 @@ let post_sync_once_after_commit
     (* Same rule as [Http_client.post_sync_once]: [Connect_failed] comes only
        from [make_connection], which ends before dispatch. *)
     | (Dispatch_started, None | Response_received, Some _)
-      when Http_client.is_connect_failed error ->
+      when Http_error.is_connect_failed error ->
       invalid_arg "exact-output measurement transport has a connect failure after dispatch"
     | Dispatch_started, None -> Dispatch_started_error error
     | Response_received, Some status -> Response_received_error { status; error }
@@ -433,7 +434,7 @@ let post_sync_once_after_commit
        let retry_after_header = retry_after_header response in
        let content_type = content_type_header response in
        let rate_limit_headers =
-         Http_client.rate_limit_headers_of_response_headers
+         Http_response_headers.rate_limit_headers_of_response_headers
            (Cohttp.Response.headers response)
        in
        release_connection ();

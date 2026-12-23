@@ -847,8 +847,8 @@ let test_explicit_vision_runtime_selection () =
         assert (assoc_string "runtime_id" json = "p2.vision-b");
         assert (assoc_string "text" json = "selected reader");
         let json, calls = run (`String "p2.vision-b")
-          (Error (Llm_provider.Http_client.HttpError
-            { code = 500; body = Llm_provider.Http_client.Received "selected unavailable"; retry_after_header = None })) in
+          (Error (Llm_provider.Http_error.HttpError
+            { code = 500; body = Llm_provider.Http_error.Received "selected unavailable"; retry_after_header = None })) in
         assert (calls = ["vision-b"]);
         assert (assoc_string "error" json = "provider_error");
         List.iter (fun (selected, code) ->
@@ -889,8 +889,8 @@ let test_retryable_provider_error_tries_next_runtime () =
         models := config.Llm_provider.Provider_config.model_id :: !models;
         if !calls = 1 then
           Error
-            (Llm_provider.Http_client.HttpError
-               { code = 500; body = Llm_provider.Http_client.Received "down"; retry_after_header = None })
+            (Llm_provider.Http_error.HttpError
+               { code = 500; body = Llm_provider.Http_error.Received "down"; retry_after_header = None })
         else Ok (ok_response "second runtime answered")
       in
       let raw =
@@ -1019,9 +1019,9 @@ let test_candidate_policy_error_tries_next_runtime () =
         models := config.Llm_provider.Provider_config.model_id :: !models;
         if !calls = 1 then
           Error
-            (Llm_provider.Http_client.HttpError
+            (Llm_provider.Http_error.HttpError
                { code = 400
-               ; body = Llm_provider.Http_client.Received "{\"error\":{\"code\":\"1210\",\"message\":\"max_tokens illegal\"}}"
+               ; body = Llm_provider.Http_error.Received "{\"error\":{\"code\":\"1210\",\"message\":\"max_tokens illegal\"}}"
                ; retry_after_header = None
                })
         else Ok (ok_response "second runtime answered")
@@ -1101,7 +1101,7 @@ let with_vision_standing ?(runtime_text=vision_failover_runtime_toml) f =
             ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" () in
         f ~a ~b ~run))))
 
-let vision_rate_error = Llm_provider.Http_client.HttpError
+let vision_rate_error = Llm_provider.Http_error.HttpError
   {code=429; body=Received {|{"error":{"retry_after":180}}|}; retry_after_header=Some 360.0}
 
 let test_vision_dispatch_reads_existing_candidate_rate () =
@@ -1150,7 +1150,7 @@ key = "VISION_SHARED_TEST_KEY"
         List.iter (fun retry_after ->
           Runtime_quota_window.reset_for_testing ();
           let before = Time_compat.now () in
-          ignore (run ~runtime_id:a.id (refusal (Llm_provider.Http_client.ProviderFailure
+          ignore (run ~runtime_id:a.id (refusal (Llm_provider.Http_error.ProviderFailure
             {kind=Hard_quota {retry_after}; message="typed provider account refusal"})));
           let after = Time_compat.now () in
           Alcotest.(check bool) "typed quota reaches shared account" true
@@ -1289,7 +1289,7 @@ let test_vision_held_runtime_is_not_called_by_any_path () =
     let calls = ref [] in
     let refuse ~sw:_ ~net:_ ~clock:_ ~config ~messages:_ ?tools:_ () =
       calls := config.Llm_provider.Provider_config.model_id :: !calls;
-      Error (Llm_provider.Http_client.HttpError
+      Error (Llm_provider.Http_error.HttpError
         { code = 400
         ; body = Received {|{"error":{"code":"1210","message":"max_tokens illegal"}}|}
         ; retry_after_header = None }) in
@@ -1327,9 +1327,9 @@ let test_vision_402_marks_the_account_exhausted_and_moves_on () =
           models := config.Llm_provider.Provider_config.model_id :: !models;
           if !calls = 1 then
             Error
-              (Llm_provider.Http_client.HttpError
+              (Llm_provider.Http_error.HttpError
                  { code = 402
-                 ; body = Llm_provider.Http_client.Received "{\"error\":{\"message\":\"Insufficient Balance\"}}"
+                 ; body = Llm_provider.Http_error.Received "{\"error\":{\"message\":\"Insufficient Balance\"}}"
                  ; retry_after_header = None
                  })
           else Ok (ok_response "second account answered")
@@ -1366,8 +1366,8 @@ let test_policy_error_on_every_candidate_is_reported () =
       let complete ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () =
         incr calls;
         Error
-          (Llm_provider.Http_client.HttpError
-             { code = 400; body = Llm_provider.Http_client.Received "field refused"; retry_after_header = None })
+          (Llm_provider.Http_error.HttpError
+             { code = 400; body = Llm_provider.Http_error.Received "field refused"; retry_after_header = None })
       in
       let raw =
         Eio_main.run (fun env ->
@@ -1400,12 +1400,12 @@ let test_policy_error_then_transient_reports_the_last_candidate () =
         incr calls;
         if !calls = 1 then
           Error
-            (Llm_provider.Http_client.HttpError
-               { code = 400; body = Llm_provider.Http_client.Received "field refused"; retry_after_header = None })
+            (Llm_provider.Http_error.HttpError
+               { code = 400; body = Llm_provider.Http_error.Received "field refused"; retry_after_header = None })
         else
           Error
-            (Llm_provider.Http_client.HttpError
-               { code = 500; body = Llm_provider.Http_client.Received "down"; retry_after_header = None })
+            (Llm_provider.Http_error.HttpError
+               { code = 500; body = Llm_provider.Http_error.Received "down"; retry_after_header = None })
       in
       let raw =
         Eio_main.run (fun env ->
@@ -1427,12 +1427,12 @@ let test_policy_error_then_transient_reports_the_last_candidate () =
 
 let test_capacity_failover_preserves_image () =
   let errors =
-    [ Llm_provider.Http_client.ProviderFailure
-        { kind = Llm_provider.Http_client.Context_overflow { limit = Some 4096 }
+    [ Llm_provider.Http_error.ProviderFailure
+        { kind = Llm_provider.Http_error.Context_overflow { limit = Some 4096 }
         ; message = "image context exceeds this candidate"
         }
-    ; Llm_provider.Http_client.HttpError
-        { code = 413; body = Llm_provider.Http_client.Received "payload refused"; retry_after_header = None }
+    ; Llm_provider.Http_error.HttpError
+        { code = 413; body = Llm_provider.Http_error.Received "payload refused"; retry_after_header = None }
     ]
   in
   List.iter
@@ -1481,8 +1481,8 @@ let test_capacity_exhaustion_retains_size_failure () =
     let complete ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () =
       incr calls;
       Error
-        (Llm_provider.Http_client.HttpError
-           { code = 413; body = Llm_provider.Http_client.Received "payload refused"; retry_after_header = None })
+        (Llm_provider.Http_error.HttpError
+           { code = 413; body = Llm_provider.Http_error.Received "payload refused"; retry_after_header = None })
     in
     let outcome =
       Eio_main.run (fun env ->
@@ -1509,8 +1509,8 @@ let test_candidate_failover_is_not_cut_off_by_local_deadline () =
         incr calls;
         models := config.Llm_provider.Provider_config.model_id :: !models;
         Error
-          (Llm_provider.Http_client.HttpError
-             { code = 500; body = Llm_provider.Http_client.Received "down"; retry_after_header = None })
+          (Llm_provider.Http_error.HttpError
+             { code = 500; body = Llm_provider.Http_error.Received "down"; retry_after_header = None })
       in
       let raw =
         Eio_main.run (fun env ->
@@ -1553,8 +1553,8 @@ let test_credential_error_tries_next_runtime () =
         models := config.Llm_provider.Provider_config.model_id :: !models;
         if !calls = 1 then
           Error
-            (Llm_provider.Http_client.HttpError
-               { code = 401; body = Llm_provider.Http_client.Received "bad credentials"; retry_after_header = None })
+            (Llm_provider.Http_error.HttpError
+               { code = 401; body = Llm_provider.Http_error.Received "bad credentials"; retry_after_header = None })
         else Ok (ok_response "second runtime answered")
       in
       let raw =
@@ -1592,7 +1592,7 @@ let test_accept_rejected_advances_to_the_next_candidate () =
         incr calls;
         models := config.Llm_provider.Provider_config.model_id :: !models;
         Error
-          (Llm_provider.Http_client.AcceptRejected
+          (Llm_provider.Http_error.AcceptRejected
              { reason = "provider rejected the image" })
       in
       let raw =
@@ -1628,7 +1628,7 @@ let test_accept_rejected_first_candidate_lets_the_second_answer () =
         if String.equal model "vision-a"
         then
           Error
-            (Llm_provider.Http_client.AcceptRejected
+            (Llm_provider.Http_error.AcceptRejected
                { reason = "reasoning effort is not accepted by this candidate" })
         else Ok (ok_response "the second candidate answered")
       in
@@ -1942,8 +1942,8 @@ let test_candidate_rows_join_parent_tool_call () =
           incr calls;
           if !calls = 1 then
             Error
-              (Llm_provider.Http_client.HttpError
-                 { code = 500; body = Llm_provider.Http_client.Received "down"; retry_after_header = None })
+              (Llm_provider.Http_error.HttpError
+                 { code = 500; body = Llm_provider.Http_error.Received "down"; retry_after_header = None })
           else Ok (ok_response "second runtime answered")
         in
         let outcome =
@@ -2409,9 +2409,9 @@ let test_length_failover_preserves_candidate_http_recovery () =
           let complete ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () =
             incr calls;
             if !calls = 1 then
-              Error (Llm_provider.Http_client.HttpError
+              Error (Llm_provider.Http_error.HttpError
                 { code
-                ; body = Llm_provider.Http_client.Received "max_tokens request rejected"
+                ; body = Llm_provider.Http_error.Received "max_tokens request rejected"
                 ; retry_after_header = None
                 })
             else Ok (ok_response "candidate HTTP fallback")
@@ -3177,7 +3177,7 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
     let complete ~sw:_ ~net:_ ~clock:_ ~config ~messages:_ ?tools:_ () =
       calls := config.Llm_provider.Provider_config.model_id :: !calls;
       if String.equal config.model_id "vision-a"
-      then Error (Llm_provider.Http_client.TimeoutError { message = "gateway timed out"; phase = Llm_provider.Http_client.Wall_clock })
+      then Error (Llm_provider.Http_error.TimeoutError { message = "gateway timed out"; phase = Llm_provider.Http_error.Wall_clock })
       else Ok (ok_response "recovered after timeout")
     in
     let outcome =

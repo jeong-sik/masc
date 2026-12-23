@@ -25,7 +25,7 @@ type measurement_evidence =
 
 type measurement_failure =
   | Unsupported_failure of Input_token_count.error
-  | Transport_failure of Http_client.http_error
+  | Transport_failure of Http_error.http_error
   | Invalid_response_failure of Input_token_count.error
   | Output_token_resolution_failure of Types.required_output_token_error
   | Invalid_request_failure of string

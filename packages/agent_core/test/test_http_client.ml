@@ -5,12 +5,12 @@ open Llm_provider
 
 let injected = function
   | Ok body -> body
-  | Error error -> Alcotest.fail (Http_client.body_injection_error_to_string error)
+  | Error error -> Alcotest.fail (Stream_request_fields.body_injection_error_to_string error)
 ;;
 
 let test_inject_stream_param_basic () =
   let body = {|{"model":"gpt-4","messages":[]}|} in
-  let result = injected (Http_client.inject_stream_param body) in
+  let result = injected (Stream_request_fields.inject_stream_param body) in
   let json = Yojson.Safe.from_string result in
   let open Yojson.Safe.Util in
   Alcotest.(check bool) "stream present" true (json |> member "stream" |> to_bool);
@@ -19,7 +19,7 @@ let test_inject_stream_param_basic () =
 
 let test_inject_stream_param_existing_stream () =
   let body = {|{"stream":false,"model":"test"}|} in
-  let result = injected (Http_client.inject_stream_param body) in
+  let result = injected (Stream_request_fields.inject_stream_param body) in
   let json = Yojson.Safe.from_string result in
   let fields =
     match json with
@@ -32,9 +32,9 @@ let test_inject_stream_param_existing_stream () =
 ;;
 
 let test_inject_stream_param_non_json () =
-  match Http_client.inject_stream_param "not json" with
-  | Error Http_client.Body_not_json -> ()
-  | Error Http_client.Body_not_object -> Alcotest.fail "unparseable text is not JSON at all"
+  match Stream_request_fields.inject_stream_param "not json" with
+  | Error Stream_request_fields.Body_not_json -> ()
+  | Error Stream_request_fields.Body_not_object -> Alcotest.fail "unparseable text is not JSON at all"
   | Ok body -> Alcotest.failf "an unparseable body was accepted as %S" body
 ;;
 
@@ -44,10 +44,10 @@ let test_injection_error_text_does_not_quote_the_body () =
   let secret = "sk-secret-prompt-fragment" in
   List.iter
     (fun body ->
-       match Http_client.inject_stream_param body with
+       match Stream_request_fields.inject_stream_param body with
        | Ok accepted -> Alcotest.failf "a malformed body was accepted as %S" accepted
        | Error error ->
-         let text = Http_client.body_injection_error_to_string error in
+         let text = Stream_request_fields.body_injection_error_to_string error in
          Alcotest.(check bool)
            ("error text omits the body " ^ body)
            false
@@ -57,16 +57,16 @@ let test_injection_error_text_does_not_quote_the_body () =
 
 let test_inject_stream_param_empty () =
   let body = "{}" in
-  let result = injected (Http_client.inject_stream_param body) in
+  let result = injected (Stream_request_fields.inject_stream_param body) in
   let json = Yojson.Safe.from_string result in
   let open Yojson.Safe.Util in
   Alcotest.(check bool) "stream added" true (json |> member "stream" |> to_bool)
 ;;
 
 let test_inject_stream_param_array () =
-  match Http_client.inject_stream_param "[1,2,3]" with
-  | Error Http_client.Body_not_object -> ()
-  | Error Http_client.Body_not_json -> Alcotest.fail "an array is valid JSON"
+  match Stream_request_fields.inject_stream_param "[1,2,3]" with
+  | Error Stream_request_fields.Body_not_object -> ()
+  | Error Stream_request_fields.Body_not_json -> Alcotest.fail "an array is valid JSON"
   | Ok body -> Alcotest.failf "a JSON array was accepted as %S" body
 ;;
 
@@ -79,11 +79,11 @@ let test_inject_stream_refusals_agree () =
          Result.is_error (injector body)
        in
        Alcotest.(check bool) ("param refuses " ^ body) true
-         (refused Http_client.inject_stream_param);
+         (refused Stream_request_fields.inject_stream_param);
        Alcotest.(check bool) ("options refuses " ^ body) true
-         (refused Http_client.inject_stream_options_include_usage);
+         (refused Stream_request_fields.inject_stream_options_include_usage);
        Alcotest.(check bool) ("combined refuses " ^ body) true
-         (refused Http_client.inject_stream_and_options))
+         (refused Stream_request_fields.inject_stream_and_options))
     [ "not json"; "[1,2,3]"; ""; "null"; "42"; {|"text"|}; "{not-json" ]
 ;;
 
@@ -106,16 +106,16 @@ let test_inject_stream_and_options_parity () =
   in
   List.iter
     (fun body ->
-       let combined = Http_client.inject_stream_and_options body in
+       let combined = Stream_request_fields.inject_stream_and_options body in
        let chained =
          Result.bind
-           (Http_client.inject_stream_param body)
-           Http_client.inject_stream_options_include_usage
+           (Stream_request_fields.inject_stream_param body)
+           Stream_request_fields.inject_stream_options_include_usage
        in
        Alcotest.(check (result string string))
          "parity with chained"
-         (Result.map_error Http_client.body_injection_error_to_string chained)
-         (Result.map_error Http_client.body_injection_error_to_string combined))
+         (Result.map_error Stream_request_fields.body_injection_error_to_string chained)
+         (Result.map_error Stream_request_fields.body_injection_error_to_string combined))
     bodies
 ;;
 
@@ -126,11 +126,11 @@ let test_read_sse_basic () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   let events = List.rev !events in
   Alcotest.(check int) "2 events" 2 (List.length events);
@@ -149,11 +149,11 @@ let test_read_sse_joins_multiple_data_fields () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   match List.rev !events with
   | [ (Some "message", "first\nsecond"); (None, "next") ] -> ()
@@ -167,15 +167,15 @@ let test_read_sse_bounds_accumulated_event_payload () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   match
-    Http_client.read_sse
+    Http_stream_reader.read_sse
       ~max_event_bytes:10
       ~reader
-      ~on_data:(fun ~event_type:_ _ -> Http_client.Continue Http_client.Output)
+      ~on_data:(fun ~event_type:_ _ -> Http_stream_reader.Continue Http_stream_reader.Output)
       ()
   with
-  | exception Http_client.Sse_event_too_large { actual_bytes = 11; limit_bytes = 10 } ->
+  | exception Http_stream_reader.Sse_event_too_large { actual_bytes = 11; limit_bytes = 10 } ->
     ()
-  | exception Http_client.Sse_event_too_large _ ->
+  | exception Http_stream_reader.Sse_event_too_large _ ->
     Alcotest.fail "unexpected SSE event size evidence"
   | () -> Alcotest.fail "oversized accumulated SSE event must fail closed"
 ;;
@@ -189,12 +189,12 @@ let test_read_sse_accepts_event_exactly_at_the_bound () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~max_event_bytes:10 (* exactly "12345\n6789" *)
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   match List.rev !events with
   | [ (None, "12345\n6789") ] -> ()
@@ -220,12 +220,12 @@ let test_read_sse_ignored_fields_do_not_extend_first_event_deadline () =
          Eio.Flow.copy_string "data: too-late\n\n" sink;
          Eio.Flow.close sink)
       (fun () ->
-         Http_client.read_sse
+         Http_stream_reader.read_sse
            ~clock
            ~idle_timeout:1.0
            ~first_event_timeout:0.05
            ~reader
-           ~on_data:(fun ~event_type:_ _ -> Http_client.Continue Http_client.Output)
+           ~on_data:(fun ~event_type:_ _ -> Http_stream_reader.Continue Http_stream_reader.Output)
            ());
     Alcotest.fail "ignored SSE fields must not refresh the first-event deadline"
   with
@@ -239,11 +239,11 @@ let test_read_sse_empty_lines () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   Alcotest.(check int) "1 event" 1 (List.length !events)
 ;;
@@ -255,11 +255,11 @@ let test_read_sse_done_marker () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   Alcotest.(check int) "1 event (DONE)" 1 (List.length !events);
   Alcotest.(check string) "data is DONE" "[DONE]" (snd (List.hd !events))
@@ -275,11 +275,11 @@ let test_read_sse_no_space_after_colon () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   Alcotest.(check int) "1 event" 1 (List.length !events);
   let ev = List.hd !events in
@@ -294,11 +294,11 @@ let test_read_sse_eventsource_line_boundaries () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   match List.rev !events with
   | [ (Some "message", "hello"); (None, "next") ] -> ()
@@ -312,11 +312,11 @@ let test_read_sse_empty_event_type_restores_default () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   match List.rev !events with
   | [ (None, "payload") ] -> ()
@@ -330,11 +330,11 @@ let test_read_sse_does_not_dispatch_unterminated_event () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   Alcotest.(check int) "unterminated event is discarded" 0 (List.length !events)
 ;;
@@ -346,11 +346,11 @@ let test_read_sse_ignores_id_and_retry_fields () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   Alcotest.(check int) "only the data field dispatches" 1 (List.length !events);
   Alcotest.(check string) "payload intact" "payload" (snd (List.hd !events))
@@ -363,11 +363,11 @@ let test_read_sse_comment_lines_skipped () =
   let flow = Eio.Flow.string_source input in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type data ->
       events := (event_type, data) :: !events;
-      Http_client.Continue Http_client.Output)
+      Http_stream_reader.Continue Http_stream_reader.Output)
     ();
   Alcotest.(check int) "comments are not events" 1 (List.length !events);
   Alcotest.(check string) "real payload" "real" (snd (List.hd !events))
@@ -384,11 +384,11 @@ let test_read_sse_stop_leaves_the_rest_of_the_body_unread () =
   let flow = Eio.Flow.string_source "data: first\n\ndata: second\n\ndata: third\n\n" in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
-  Http_client.read_sse
+  Http_stream_reader.read_sse
     ~reader
     ~on_data:(fun ~event_type:_ data ->
       events := data :: !events;
-      Http_client.Stop)
+      Http_stream_reader.Stop)
     ();
   Alcotest.(check (list string)) "only the event that stopped it" [ "first" ] !events;
   (* The proof that the socket was not drained: what the provider sent next is
@@ -427,11 +427,11 @@ let test_read_sse_stop_does_not_wait_on_a_quiet_provider () =
        Eio.Time.sleep clock (idle_budget *. 4.))
     (fun () ->
        let started = Eio.Time.now clock in
-       Http_client.read_sse
+       Http_stream_reader.read_sse
          ~clock
          ~idle_timeout:idle_budget
          ~reader
-         ~on_data:(fun ~event_type:_ _ -> Http_client.Stop)
+         ~on_data:(fun ~event_type:_ _ -> Http_stream_reader.Stop)
          ();
        elapsed := Eio.Time.now clock -. started);
   if !elapsed >= idle_budget
@@ -448,11 +448,11 @@ let test_read_ndjson_stop_leaves_the_rest_of_the_body_unread () =
   let flow = Eio.Flow.string_source "{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n" in
   let reader = Eio.Buf_read.of_flow ~max_size:1024 flow in
   let lines = ref [] in
-  Http_client.read_ndjson
+  Http_stream_reader.read_ndjson
     ~reader
     ~on_line:(fun line ->
       lines := line :: !lines;
-      Http_client.Stop)
+      Http_stream_reader.Stop)
     ();
   Alcotest.(check (list string)) "only the line that stopped it" [ "{\"a\":1}" ] !lines;
   Alcotest.(check bool)
@@ -469,7 +469,7 @@ let test_read_sse_idle_without_clock_raises () =
   let flow = Eio.Flow.string_source "data: x\n\n" in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   match
-    Http_client.read_sse ~idle_timeout:1.0 ~reader ~on_data:(fun ~event_type:_ _ -> Http_client.Continue Http_client.Output) ()
+    Http_stream_reader.read_sse ~idle_timeout:1.0 ~reader ~on_data:(fun ~event_type:_ _ -> Http_stream_reader.Continue Http_stream_reader.Output) ()
   with
   | () -> Alcotest.fail "expected Invalid_argument for idle_timeout without clock"
   | exception Invalid_argument msg ->
@@ -488,7 +488,7 @@ let test_read_ndjson_idle_without_clock_raises () =
 |}
   in
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
-  match Http_client.read_ndjson ~idle_timeout:1.0 ~reader ~on_line:(fun _ -> Http_client.Continue Http_client.Output) () with
+  match Http_stream_reader.read_ndjson ~idle_timeout:1.0 ~reader ~on_line:(fun _ -> Http_stream_reader.Continue Http_stream_reader.Output) () with
   | () -> Alcotest.fail "expected Invalid_argument for idle_timeout without clock"
   | exception Invalid_argument msg ->
     Alcotest.(check bool)
@@ -529,14 +529,14 @@ let test_read_ndjson_prelude_lines_do_not_extend_the_first_event_budget () =
        Eio.Flow.close sink)
     (fun () ->
        match
-         Http_client.read_ndjson
+         Http_stream_reader.read_ndjson
            ~clock
            ~first_event_timeout:1.0
            ~reader
            ~on_line:(fun line ->
              delivered := line :: !delivered;
-             Http_client.Continue
-               (if String.equal line output_line then Http_client.Output else Http_client.Prelude))
+             Http_stream_reader.Continue
+               (if String.equal line output_line then Http_stream_reader.Output else Http_stream_reader.Prelude))
            ()
        with
        | () -> ()
@@ -575,14 +575,14 @@ let test_read_ndjson_prelude_lines_keep_the_first_event_budget () =
        Eio.Flow.copy_string (output_line ^ "\n") sink;
        Eio.Flow.close sink)
     (fun () ->
-       Http_client.read_ndjson
+       Http_stream_reader.read_ndjson
          ~clock
          ~first_event_timeout:1.0
          ~reader
          ~on_line:(fun line ->
            delivered := line :: !delivered;
-           Http_client.Continue
-             (if String.equal line output_line then Http_client.Output else Http_client.Prelude))
+           Http_stream_reader.Continue
+             (if String.equal line output_line then Http_stream_reader.Output else Http_stream_reader.Prelude))
          ());
   Alcotest.(check (list string))
     "every line was read"
@@ -602,22 +602,22 @@ let test_with_post_stream_invalid_url_returns_network_error () =
       ~f:(fun ~pre_header_elapsed_s:_ _reader -> ())
       ()
   with
-  | Error (Http_client.NetworkError { message; _ }) ->
+  | Error (Http_error.NetworkError { message; _ }) ->
     Alcotest.(check bool)
       "mentions missing host"
       true
       (Util.contains_substring_ci ~haystack:message ~needle:"missing host")
-  | Error (Http_client.AcceptRejected _) ->
+  | Error (Http_error.AcceptRejected _) ->
     Alcotest.fail "expected invalid URL to fail before headers are accepted"
-  | Error (Http_client.HttpError _) ->
+  | Error (Http_error.HttpError _) ->
     Alcotest.fail "expected network error for invalid URL"
-  | Error (Http_client.Connect_failed _) ->
+  | Error (Http_error.Connect_failed _) ->
     Alcotest.fail "an invalid URL fails before any connection is attempted"
-  | Error (Http_client.ProviderTerminal _) ->
+  | Error (Http_error.ProviderTerminal _) ->
     Alcotest.fail "expected NetworkError for invalid URL, not ProviderTerminal"
-  | Error (Http_client.ProviderFailure _) ->
+  | Error (Http_error.ProviderFailure _) ->
     Alcotest.fail "expected NetworkError for invalid URL, not ProviderFailure"
-  | Error (Http_client.TimeoutError _) ->
+  | Error (Http_error.TimeoutError _) ->
     Alcotest.fail "expected NetworkError for invalid URL, not TimeoutError"
   | Ok _ -> Alcotest.fail "expected invalid URL to fail before opening a stream"
 ;;
@@ -628,7 +628,7 @@ let test_http_deadlines_without_clock_are_rejected () =
   Eio.Switch.run
   @@ fun sw ->
   let check label parameter = function
-    | Error (Http_client.AcceptRejected { reason }) ->
+    | Error (Http_error.AcceptRejected { reason }) ->
       Alcotest.(check bool)
         label
         true
@@ -690,7 +690,7 @@ let test_explicit_deadline_requires_finite_positive_timeout () =
            ~clock:(Some ())
            ~timeout_s:(Some timeout_s)
        with
-       | Error (Http_client.AcceptRejected { reason }) ->
+       | Error (Http_error.AcceptRejected { reason }) ->
          Alcotest.(check string) label expected_reason reason
        | Error _ -> Alcotest.failf "%s returned the wrong typed error" label
        | Ok _ -> Alcotest.failf "%s accepted an invalid timeout" label)
@@ -710,17 +710,17 @@ let test_explicit_deadline_requires_finite_positive_timeout () =
 
 let test_timeout_phase_policy_labels () =
   let cases =
-    [ Http_client.Queue, "queue"
-    ; Http_client.First_token, "first_token"
-    ; Http_client.Wall_clock, "wall_clock"
-    ; Http_client.Capacity_backpressure, "capacity_backpressure"
-    ; Http_client.Http_operation, "http_operation"
-    ; Http_client.Non_streaming_body, "non_streaming_body"
-    ; Http_client.Stream_body, "stream_body"
-    ; ( Http_client.Stream_idle Http_client.Streaming_thinking
+    [ Http_error.Queue, "queue"
+    ; Http_error.First_token, "first_token"
+    ; Http_error.Wall_clock, "wall_clock"
+    ; Http_error.Capacity_backpressure, "capacity_backpressure"
+    ; Http_error.Http_operation, "http_operation"
+    ; Http_error.Non_streaming_body, "non_streaming_body"
+    ; Http_error.Stream_body, "stream_body"
+    ; ( Http_error.Stream_idle Http_error.Streaming_thinking
       , "stream_idle:streaming_thinking" )
-    ; Http_client.Provider_step, "provider_step"
-    ; Http_client.Unknown_timeout, "unknown_timeout"
+    ; Http_error.Provider_step, "provider_step"
+    ; Http_error.Unknown_timeout, "unknown_timeout"
     ]
   in
   List.iter
@@ -728,7 +728,7 @@ let test_timeout_phase_policy_labels () =
        Alcotest.(check string)
          expected
          expected
-         (Http_client.timeout_phase_to_label phase))
+         (Http_error.timeout_phase_to_label phase))
     cases
 ;;
 
@@ -737,13 +737,13 @@ let test_timeout_phase_policy_labels () =
    argument type now says. *)
 let test_every_production_has_its_own_idle_phase_label () =
   let cases =
-    [ Http_client.Streaming_answer, "stream_idle:streaming_answer"
-    ; Http_client.Streaming_thinking, "stream_idle:streaming_thinking"
-    ; Http_client.Streaming_tool_call, "stream_idle:streaming_tool_call"
-    ; Http_client.Streaming_heartbeat, "stream_idle:streaming_heartbeat"
-    ; Http_client.Streaming_substrate, "stream_idle:streaming_substrate"
-    ; Http_client.Streaming_done, "stream_idle:streaming_done"
-    ; Http_client.Streaming_unknown, "stream_idle:streaming_unknown"
+    [ Http_error.Streaming_answer, "stream_idle:streaming_answer"
+    ; Http_error.Streaming_thinking, "stream_idle:streaming_thinking"
+    ; Http_error.Streaming_tool_call, "stream_idle:streaming_tool_call"
+    ; Http_error.Streaming_heartbeat, "stream_idle:streaming_heartbeat"
+    ; Http_error.Streaming_substrate, "stream_idle:streaming_substrate"
+    ; Http_error.Streaming_done, "stream_idle:streaming_done"
+    ; Http_error.Streaming_unknown, "stream_idle:streaming_unknown"
     ]
   in
   List.iter
@@ -751,63 +751,63 @@ let test_every_production_has_its_own_idle_phase_label () =
        Alcotest.(check string)
          expected
          expected
-         (Http_client.timeout_phase_to_label (Http_client.Stream_idle production)))
+         (Http_error.timeout_phase_to_label (Http_error.Stream_idle production)))
     cases
 ;;
 
 let test_provider_failure_string_helpers () =
   let cases =
-    [ ( Http_client.Capacity_exhausted
-          { scope = Http_client.Failure_scope_model
+    [ ( Http_error.Capacity_exhausted
+          { scope = Http_error.Failure_scope_model
           ; retry_after = Some 1.0
           ; model = Some "m"
           }
       , "capacity_exhausted:model" )
-    ; ( Http_client.Capacity_exhausted
-          { scope = Http_client.Failure_scope_account; retry_after = None; model = None }
+    ; ( Http_error.Capacity_exhausted
+          { scope = Http_error.Failure_scope_account; retry_after = None; model = None }
       , "capacity_exhausted:account" )
-    ; ( Http_client.Capacity_exhausted
-          { scope = Http_client.Failure_scope_region; retry_after = None; model = None }
+    ; ( Http_error.Capacity_exhausted
+          { scope = Http_error.Failure_scope_region; retry_after = None; model = None }
       , "capacity_exhausted:region" )
-    ; ( Http_client.Capacity_exhausted
-          { scope = Http_client.Failure_scope_provider; retry_after = None; model = None }
+    ; ( Http_error.Capacity_exhausted
+          { scope = Http_error.Failure_scope_provider; retry_after = None; model = None }
       , "capacity_exhausted:provider" )
-    ; ( Http_client.Capacity_exhausted
-          { scope = Http_client.Failure_scope_unknown; retry_after = None; model = None }
+    ; ( Http_error.Capacity_exhausted
+          { scope = Http_error.Failure_scope_unknown; retry_after = None; model = None }
       , "capacity_exhausted:unknown" )
-    ; Http_client.Hard_quota { retry_after = None }, "hard_quota"
-    ; ( Http_client.Capability_mismatch { capability = Some "json_schema" }
+    ; Http_error.Hard_quota { retry_after = None }, "hard_quota"
+    ; ( Http_error.Capability_mismatch { capability = Some "json_schema" }
       , "capability_mismatch:json_schema" )
-    ; Http_client.Capability_mismatch { capability = None }, "capability_mismatch"
-    ; ( Http_client.Cli_policy_invalid { tool_name = Some "Read"; rule = Some 2 }
+    ; Http_error.Capability_mismatch { capability = None }, "capability_mismatch"
+    ; ( Http_error.Cli_policy_invalid { tool_name = Some "Read"; rule = Some 2 }
       , "cli_policy_invalid:rule_2:Read" )
-    ; ( Http_client.Cli_policy_invalid { tool_name = Some "Read"; rule = None }
+    ; ( Http_error.Cli_policy_invalid { tool_name = Some "Read"; rule = None }
       , "cli_policy_invalid:Read" )
-    ; ( Http_client.Cli_policy_invalid { tool_name = None; rule = Some 7 }
+    ; ( Http_error.Cli_policy_invalid { tool_name = None; rule = Some 7 }
       , "cli_policy_invalid:rule_7" )
-    ; ( Http_client.Cli_policy_invalid { tool_name = None; rule = None }
+    ; ( Http_error.Cli_policy_invalid { tool_name = None; rule = None }
       , "cli_policy_invalid" )
-    ; ( Http_client.Cli_startup_failed { reason = Http_client.Executable_unavailable }
+    ; ( Http_error.Cli_startup_failed { reason = Http_error.Executable_unavailable }
       , "cli_startup_failed:executable_unavailable" )
-    ; Http_client.Provider_parse_error { parser = Some "glm" }, "provider_parse_error:glm"
-    ; Http_client.Provider_parse_error { parser = None }, "provider_parse_error"
-    ; ( Http_client.Provider_wire_error
-          { format = Http_client.Sse; kind = Http_client.Malformed_payload }
+    ; Http_error.Provider_parse_error { parser = Some "glm" }, "provider_parse_error:glm"
+    ; Http_error.Provider_parse_error { parser = None }, "provider_parse_error"
+    ; ( Http_error.Provider_wire_error
+          { format = Http_error.Sse; kind = Http_error.Malformed_payload }
       , "provider_wire_error:sse:malformed_payload" )
-    ; ( Http_client.Provider_wire_error
-          { format = Http_client.Ndjson; kind = Http_client.Oversized_payload }
+    ; ( Http_error.Provider_wire_error
+          { format = Http_error.Ndjson; kind = Http_error.Oversized_payload }
       , "provider_wire_error:ndjson:oversized_payload" )
-    ; ( Http_client.Provider_reported_error { error_type = Some "rate_limit_exceeded" }
+    ; ( Http_error.Provider_reported_error { error_type = Some "rate_limit_exceeded" }
       , "provider_reported_error:rate_limit_exceeded" )
-    ; ( Http_client.Response_body_too_large { limit_bytes = 1024 }
+    ; ( Http_error.Response_body_too_large { limit_bytes = 1024 }
       , "response_body_too_large:1024" )
-    ; ( Http_client.Empty_completion { stop_reason = Types.EndTurn }
+    ; ( Http_error.Empty_completion { stop_reason = Types.EndTurn }
       , "empty_completion:end_turn" )
-    ; ( Http_client.Empty_completion { stop_reason = Types.MaxTokens }
+    ; ( Http_error.Empty_completion { stop_reason = Types.MaxTokens }
       , "empty_completion:max_tokens" )
-    ; ( Http_client.Unknown_provider_failure { reason = Some "exit_status" }
+    ; ( Http_error.Unknown_provider_failure { reason = Some "exit_status" }
       , "unknown_provider_failure:exit_status" )
-    ; Http_client.Unknown_provider_failure { reason = None }, "unknown_provider_failure"
+    ; Http_error.Unknown_provider_failure { reason = None }, "unknown_provider_failure"
     ]
   in
   List.iter
@@ -815,28 +815,28 @@ let test_provider_failure_string_helpers () =
        Alcotest.(check string)
          expected
          expected
-         (Http_client.provider_failure_kind_to_string kind))
+         (Http_error.provider_failure_kind_to_string kind))
     cases;
   Alcotest.(check string)
     "blank message"
     "hard_quota"
-    (Http_client.provider_failure_to_string
-       ~kind:(Http_client.Hard_quota { retry_after = None })
+    (Http_error.provider_failure_to_string
+       ~kind:(Http_error.Hard_quota { retry_after = None })
        ~message:"   ");
   Alcotest.(check string)
     "with message"
     "hard_quota: quota exhausted"
-    (Http_client.provider_failure_to_string
-       ~kind:(Http_client.Hard_quota { retry_after = None })
+    (Http_error.provider_failure_to_string
+       ~kind:(Http_error.Hard_quota { retry_after = None })
        ~message:"quota exhausted")
 ;;
 
 let test_empty_completion_error_preserves_stop_reason () =
   List.iter
     (fun expected ->
-       match Http_client.empty_completion_error ~stop_reason:expected with
-       | Http_client.ProviderFailure
-           { kind = Http_client.Empty_completion { stop_reason }; message } ->
+       match Http_error.empty_completion_error ~stop_reason:expected with
+       | Http_error.ProviderFailure
+           { kind = Http_error.Empty_completion { stop_reason }; message } ->
          Alcotest.(check bool) "typed stop reason" true (stop_reason = expected);
          Alcotest.(check bool) "nonempty detail" true (String.trim message <> "")
        | _ -> Alcotest.fail "expected Empty_completion provider failure")
@@ -1171,12 +1171,12 @@ let test_safe_cohttp_response_flow_multi_refill_large_payload () =
 let test_anthropic_rate_limit_headers_parsing () =
   let empty = Http.Header.init () in
   Alcotest.(check bool) "empty headers -> None" true
-    (Http_client.rate_limit_headers_of_response_headers empty = None);
+    (Http_response_headers.rate_limit_headers_of_response_headers empty = None);
   let unrelated =
     Http.Header.of_list [ "content-type", "application/json"; "retry-after", "5" ]
   in
   Alcotest.(check bool) "unrelated headers -> None" true
-    (Http_client.rate_limit_headers_of_response_headers unrelated = None);
+    (Http_response_headers.rate_limit_headers_of_response_headers unrelated = None);
   let full =
     Http.Header.of_list
       [ "Anthropic-Ratelimit-Requests-Limit", " 1000 "
@@ -1193,7 +1193,7 @@ let test_anthropic_rate_limit_headers_parsing () =
       ; "anthropic-ratelimit-tokens-reset", "2026-11-22T04:00:03Z"
       ]
   in
-  (match Http_client.rate_limit_headers_of_response_headers full with
+  (match Http_response_headers.rate_limit_headers_of_response_headers full with
    | None -> Alcotest.fail "expected Some rate_limit_headers"
    | Some h ->
      Alcotest.(check (option int)) "requests_limit" (Some 1000) h.requests_limit;
@@ -1211,7 +1211,7 @@ let test_anthropic_rate_limit_headers_parsing () =
   let zero_remaining =
     Http.Header.of_list [ "anthropic-ratelimit-tokens-remaining", "0" ]
   in
-  (match Http_client.rate_limit_headers_of_response_headers zero_remaining with
+  (match Http_response_headers.rate_limit_headers_of_response_headers zero_remaining with
    | Some h ->
      Alcotest.(check (option int)) "zero remaining preserved" (Some 0) h.tokens_remaining;
      Alcotest.(check (option int)) "unset fields remain None" None h.requests_limit
@@ -1224,7 +1224,7 @@ let test_anthropic_rate_limit_headers_parsing () =
       ]
   in
   Alcotest.(check bool) "all malformed/negative/blank headers -> None" true
-    (Http_client.rate_limit_headers_of_response_headers malformed = None);
+    (Http_response_headers.rate_limit_headers_of_response_headers malformed = None);
   let duplicate_reset =
     Http.Header.of_list
       [ "anthropic-ratelimit-requests-reset", "2026-11-22T04:00:00Z"
@@ -1234,7 +1234,7 @@ let test_anthropic_rate_limit_headers_parsing () =
       ]
   in
   Alcotest.(check bool) "ambiguous duplicate rate-limit headers are rejected" true
-    (Http_client.rate_limit_headers_of_response_headers duplicate_reset = None)
+    (Http_response_headers.rate_limit_headers_of_response_headers duplicate_reset = None)
 ;;
 
 (* ── Test runner ────────────────────────────────── *)

@@ -3,7 +3,7 @@
 
 module Detail = Masc.Keeper_exact_flow_detail
 module Exact_output = Agent_core.Exact_output
-module Http = Agent_core.Llm_provider.Http_client
+module Http_error = Agent_core.Llm_provider.Http_error
 
 let test_raw_response_excerpt_none () =
   Alcotest.(check string)
@@ -86,19 +86,19 @@ let test_raw_response_excerpt_cuts_on_utf8_boundary () =
 let test_every_execution_cause_renders_distinctly () =
   let causes : Exact_output.execution_error_cause list =
     [ Completion_failed
-        { error = Http.NetworkError { message = ""; kind = Http.End_of_file }
+        { error = Http_error.NetworkError { message = ""; kind = Http_error.End_of_file }
         ; dispatch = Generation_dispatch_started
         }
     ; Completion_failed
-        { error = Http.TimeoutError { message = ""; phase = Http.Http_operation }
+        { error = Http_error.TimeoutError { message = ""; phase = Http_error.Http_operation }
         ; dispatch = No_generation_dispatch
         }
     ; Completion_failed
-        { error = Http.TimeoutError { message = ""; phase = Http.Http_operation }
+        { error = Http_error.TimeoutError { message = ""; phase = Http_error.Http_operation }
         ; dispatch = Generation_dispatch_started
         }
     ; Completion_failed
-        { error = Http.ProviderFailure { kind = Http.Hard_quota { retry_after = None }; message = "" }
+        { error = Http_error.ProviderFailure { kind = Http_error.Hard_quota { retry_after = None }; message = "" }
         ; dispatch = Generation_dispatch_started
         }
     ; Response_body_deadline_exceeded
@@ -114,15 +114,15 @@ let test_every_execution_cause_renders_distinctly () =
     ; Provider_response_refused { http_status = 400; refusal = Context_overflow; retry_after_s = None }
     ; Provider_context_overflow
         { error =
-            Http.ProviderFailure
-              { kind = Http.Context_overflow { limit = Some 8192 }; message = "" }
+            Http_error.ProviderFailure
+              { kind = Http_error.Context_overflow { limit = Some 8192 }; message = "" }
         ; http_status = None
         ; dispatch = No_generation_dispatch
         }
     ; Provider_context_overflow
         { error =
-            Http.ProviderFailure
-              { kind = Http.Context_overflow { limit = Some 8192 }; message = "" }
+            Http_error.ProviderFailure
+              { kind = Http_error.Context_overflow { limit = Some 8192 }; message = "" }
         ; http_status = Some 400
         ; dispatch = Generation_dispatch_started
         }
@@ -130,7 +130,7 @@ let test_every_execution_cause_renders_distinctly () =
     ; Provider_response_refused { http_status = 400; refusal = Network_error; retry_after_s = None }
     ; Provider_response_refused { http_status = 400; refusal = Connect_failed; retry_after_s = None }
     ; Completion_failed
-        { error = Http.Connect_failed { message = ""; kind = Http.Connection_refused }
+        { error = Http_error.Connect_failed { message = ""; kind = Http_error.Connection_refused }
         ; dispatch = No_generation_dispatch
         }
     ; Provider_response_refused { http_status = 408; refusal = Timeout; retry_after_s = None }
@@ -160,7 +160,7 @@ let test_every_execution_cause_renders_distinctly () =
        (Exact_output.execution_error_cause_to_string
           (Completion_failed
              { error =
-                 Http.ProviderFailure { kind = Http.Hard_quota { retry_after = None }; message = "" }
+                 Http_error.ProviderFailure { kind = Http_error.Hard_quota { retry_after = None }; message = "" }
              ; dispatch = Generation_dispatch_started
              }))
        (Exact_output.execution_error_cause_to_string Output_limit_reached))

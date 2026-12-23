@@ -8,7 +8,7 @@
    helper, so diagnostic file failures do not replace the provider error. *)
 
 type refused_frame =
-  { wire_format : Http_client.provider_wire_format
+  { wire_format : Http_error.provider_wire_format
   ; reason : string
   ; raw : string
   }
@@ -45,7 +45,7 @@ let append_refused_frame_to_path ~path ({ wire_format; reason; raw } : refused_f
   | path ->
     (try
        let label =
-         Http_client.provider_wire_format_to_string wire_format |> String.uppercase_ascii
+         Http_error.provider_wire_format_to_string wire_format |> String.uppercase_ascii
        in
        let scrubbed = Secret_redactor.redact_string raw in
        let verbatim = String.equal scrubbed raw in

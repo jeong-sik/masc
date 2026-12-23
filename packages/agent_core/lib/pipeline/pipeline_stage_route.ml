@@ -243,7 +243,7 @@ let provider_config_for_turn ?on_provider_failure ~turn_config agent =
 (* The measurement spent the caller's whole window; the next stage is not
    sent. *)
 let window_spent_by_the_measurement ~operation ~parameter ~seconds ~phase ~next_stage =
-  Llm_provider.Http_client.TimeoutError
+  Llm_provider.Http_error.TimeoutError
     { message =
         Printf.sprintf
           "%s deadline exceeded after %.17gs in the count-tokens request, before the %s \
@@ -444,7 +444,8 @@ let rec route_requests ?on_provider_failure ~send position
 
 module Complete = Llm_provider.Complete
 module Deadline = Llm_provider.Deadline_window
-module Http = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
+module Http_client = Llm_provider.Http_client
 module Outcome = Llm_provider.Completion_outcome
 module Failure = Provider_failure_attribution
 
@@ -457,7 +458,7 @@ type 'clock spent =
 
 let first_event_spent seconds =
   window_spent_by_the_measurement ~operation:"dispatch_stream"
-    ~parameter:"first_event_timeout_s" ~seconds ~phase:Http.First_token
+    ~parameter:"first_event_timeout_s" ~seconds ~phase:Http_error.First_token
     ~next_stage:"stream"
 ;;
 
@@ -483,7 +484,7 @@ let start_measurement ~clock agent (strategy : Pipeline_common.api_strategy) pos
         | Stream _ ->
           "Pipeline_stage_route.dispatch_stream", "admission_timeout_s", agent.options.admission_timeout_s
       in
-      let* deadline = Http.resolve_explicit_deadline ~operation ~parameter ~clock ~timeout_s in
+      let* deadline = Http_client.resolve_explicit_deadline ~operation ~parameter ~clock ~timeout_s in
       Ok { window = Deadline.open_ deadline; counted_s = 0.0 }
   in
   match strategy with
@@ -514,8 +515,8 @@ let finish_measurement agent (strategy : Pipeline_common.api_strategy) spent cou
   | `Spent seconds ->
     let operation, parameter, phase, next_stage =
       match strategy with
-      | Sync -> "dispatch_sync", "call_timeout_s", Http.Non_streaming_body, "completion"
-      | Stream _ -> "dispatch_stream", "admission_timeout_s", Http.Queue, "stream"
+      | Sync -> "dispatch_sync", "call_timeout_s", Http_error.Non_streaming_body, "completion"
+      | Stream _ -> "dispatch_stream", "admission_timeout_s", Http_error.Queue, "stream"
     in
     Error (window_spent_by_the_measurement ~operation ~parameter ~seconds ~phase ~next_stage)
 ;;

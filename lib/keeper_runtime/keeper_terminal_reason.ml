@@ -18,7 +18,7 @@ let wire_provider_error_network_prefix = "provider_error_network:"
 
 let wire_provider_error_network_timeout =
   wire_provider_error_network_prefix
-  ^ Llm_provider.Http_client.network_error_kind_to_string Llm_provider.Http_client.Timeout
+  ^ Llm_provider.Http_error.network_error_kind_to_string Llm_provider.Http_error.Timeout
 ;;
 
 let wire_provider_error_network_timeout_prefix = wire_provider_error_network_timeout ^ ":"
@@ -28,7 +28,7 @@ let wire_provider_error_connect_failed_prefix = "provider_error_connect_failed:"
    one exact string: the prefix and the kind's own label. *)
 let wire_provider_error_connect_failed_timeout =
   wire_provider_error_connect_failed_prefix
-  ^ Llm_provider.Http_client.network_error_kind_to_string Llm_provider.Http_client.Timeout
+  ^ Llm_provider.Http_error.network_error_kind_to_string Llm_provider.Http_error.Timeout
 ;;
 
 (* An [Internal] or [Internal_carried] error, read once. The spelling and the
@@ -142,7 +142,7 @@ let agent_error_code = function
 
 let provider_timeout_suffix = function
   | None -> ""
-  | Some phase -> ":" ^ Llm_provider.Http_client.timeout_phase_to_label phase
+  | Some phase -> ":" ^ Llm_provider.Http_error.timeout_phase_to_label phase
 ;;
 
 let provider_error_code = function
@@ -152,8 +152,8 @@ let provider_error_code = function
   | Llm_provider.Error.ProviderWireError { format; kind; _ } ->
     Printf.sprintf
       "provider_error_wire:%s:%s"
-      (Llm_provider.Http_client.provider_wire_format_to_string format)
-      (Llm_provider.Http_client.provider_wire_error_kind_to_string kind)
+      (Llm_provider.Http_error.provider_wire_format_to_string format)
+      (Llm_provider.Http_error.provider_wire_error_kind_to_string kind)
   | Llm_provider.Error.ProviderReportedError { error_type = Some error_type; _ } ->
     Printf.sprintf "provider_error_reported:%s" error_type
   | Llm_provider.Error.ProviderReportedError { error_type = None; _ } ->
@@ -173,11 +173,11 @@ let provider_error_code = function
   | Llm_provider.Error.ServerError { code; _ } -> Printf.sprintf "provider_error_server:%d" code
   | Llm_provider.Error.NetworkError { kind; timeout_phase; _ } ->
     wire_provider_error_network_prefix
-    ^ Llm_provider.Http_client.network_error_kind_to_string kind
+    ^ Llm_provider.Http_error.network_error_kind_to_string kind
     ^ provider_timeout_suffix timeout_phase
   | Llm_provider.Error.Connect_failed { kind; _ } ->
     wire_provider_error_connect_failed_prefix
-    ^ Llm_provider.Http_client.network_error_kind_to_string kind
+    ^ Llm_provider.Http_error.network_error_kind_to_string kind
   | Llm_provider.Error.Timeout { timeout_phase; _ } ->
     wire_provider_error_timeout ^ provider_timeout_suffix timeout_phase
   | Llm_provider.Error.InvalidRequest _ -> "provider_error_invalid_request"
@@ -311,15 +311,15 @@ let failure_class_of_api_error (err : Agent_core.Error.api_error) =
 ;;
 
 let retry_of_network_kind = function
-  | Llm_provider.Http_client.Timeout -> Transient
-  | Llm_provider.Http_client.Connection_refused
-  | Llm_provider.Http_client.Dns_failure
-  | Llm_provider.Http_client.Unreachable
-  | Llm_provider.Http_client.Tls_error
-  | Llm_provider.Http_client.Local_resource_exhaustion
-  | Llm_provider.Http_client.Connection_reset
-  | Llm_provider.Http_client.End_of_file
-  | Llm_provider.Http_client.Unknown -> Persistent
+  | Llm_provider.Http_error.Timeout -> Transient
+  | Llm_provider.Http_error.Connection_refused
+  | Llm_provider.Http_error.Dns_failure
+  | Llm_provider.Http_error.Unreachable
+  | Llm_provider.Http_error.Tls_error
+  | Llm_provider.Http_error.Local_resource_exhaustion
+  | Llm_provider.Http_error.Connection_reset
+  | Llm_provider.Http_error.End_of_file
+  | Llm_provider.Http_error.Unknown -> Persistent
 ;;
 
 let failure_class_of_provider_error = function

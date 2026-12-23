@@ -35,20 +35,20 @@ type provider_error =
   | `Provider_unavailable of string * string
     (** provider, detail. Distinct from [`Network_error] and non-retryable,
         matching {!Llm_provider.Error.is_retryable}. *)
-  | `Network_error of string option * Llm_provider.Http_client.network_error_kind * string
+  | `Network_error of string option * Llm_provider.Http_error.network_error_kind * string
     (** provider (when a provider error carried it), typed network failure
         kind, detail. Retryability follows
-        {!Llm_provider.Http_client.network_error_kind_is_non_retryable}. *)
-  | `Connect_failed of string option * Llm_provider.Http_client.network_error_kind * string
+        {!Llm_provider.Http_error.network_error_kind_is_non_retryable}. *)
+  | `Connect_failed of string option * Llm_provider.Http_error.network_error_kind * string
     (** The connection did not open, so the request was not sent: provider
         (when a provider error carried it), kind, detail. Converts back to the
         [Retry] or provider [Connect_failed] it came from. *)
   | `Empty_completion of string * Llm_provider.Types.stop_reason * string
     (** Provider, typed stop reason and detail; never flattened to a network
         error or invalid request. Same-attempt retry remains refused. *)
-  | `Provider_timeout of Llm_provider.Http_client.timeout_phase option * string
+  | `Provider_timeout of Llm_provider.Http_error.timeout_phase option * string
   | `Streaming_timeout of
-      Llm_provider.Http_client.timeout_phase * string * string option
+      Llm_provider.Http_error.timeout_phase * string * string option
     (** phase, message, and the provider that stalled when one is known.
             [None] is an API-level timeout, which has no provider to name; it
             converts back to an API error rather than a provider error wearing a
@@ -66,8 +66,8 @@ type provider_error =
       * string
   | `Provider_wire_error of
       string
-      * Llm_provider.Http_client.provider_wire_format
-      * Llm_provider.Http_client.provider_wire_error_kind
+      * Llm_provider.Http_error.provider_wire_format
+      * Llm_provider.Http_error.provider_wire_error_kind
       * string
     (** provider, wire format, wire failure kind, detail *)
   | `Provider_reported_error of string * string option * string

@@ -464,13 +464,13 @@ let parse_created_resource_name body =
 ;;
 
 let describe_http_error = function
-  | Http_client.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
-  | Http_client.NetworkError { message; _ } -> "network_error: " ^ message
-  | Http_client.Connect_failed { message; _ } -> "connect_failed: " ^ message
-  | Http_client.TimeoutError { message; _ } -> "timeout: " ^ message
-  | Http_client.AcceptRejected { reason } -> "accept_rejected: " ^ reason
-  | Http_client.ProviderTerminal { message; _ } -> "provider_terminal: " ^ message
-  | Http_client.ProviderFailure { message; _ } -> "provider_failure: " ^ message
+  | Http_error.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
+  | Http_error.NetworkError { message; _ } -> "network_error: " ^ message
+  | Http_error.Connect_failed { message; _ } -> "connect_failed: " ^ message
+  | Http_error.TimeoutError { message; _ } -> "timeout: " ^ message
+  | Http_error.AcceptRejected { reason } -> "accept_rejected: " ^ reason
+  | Http_error.ProviderTerminal { message; _ } -> "provider_terminal: " ^ message
+  | Http_error.ProviderFailure { message; _ } -> "provider_failure: " ^ message
 ;;
 
 let resolve_or_create
@@ -732,24 +732,24 @@ let structured_rpc_cached_content_error body =
   | Ok (`String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) -> None
 ;;
 
-let is_cached_content_error (err : Http_client.http_error) : bool =
+let is_cached_content_error (err : Http_error.http_error) : bool =
   match err with
-  | Http_client.HttpError { code = 404; _ } -> true
-  | Http_client.HttpError { code = 400 | 403; body = Http_client.Received body; _ } ->
+  | Http_error.HttpError { code = 404; _ } -> true
+  | Http_error.HttpError { code = 400 | 403; body = Http_error.Received body; _ } ->
     (match structured_rpc_cached_content_error body with
      | Some matched -> matched
      | None -> mentions_cached_content body)
-  | Http_client.HttpError
+  | Http_error.HttpError
       { code = _
       ; body =
-          ( Http_client.Received _ | Http_client.Received_not_json _
-          | Http_client.Not_received_in_window )
+          ( Http_error.Received _ | Http_error.Received_not_json _
+          | Http_error.Not_received_in_window )
       ; retry_after_header = _
       }
-  | Http_client.NetworkError _
-  | Http_client.Connect_failed _
-  | Http_client.TimeoutError _
-  | Http_client.AcceptRejected _
-  | Http_client.ProviderTerminal _
-  | Http_client.ProviderFailure _ -> false
+  | Http_error.NetworkError _
+  | Http_error.Connect_failed _
+  | Http_error.TimeoutError _
+  | Http_error.AcceptRejected _
+  | Http_error.ProviderTerminal _
+  | Http_error.ProviderFailure _ -> false
 ;;

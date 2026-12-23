@@ -73,7 +73,7 @@ val prepare_request
 val admit_request_body
   :  stream:bool
   -> prepared_request
-  -> (serialized_request, Http_client.http_error) result
+  -> (serialized_request, Http_error.http_error) result
 
 (** Retain the serialization fact owned by an admitted body when a later
     measurement or local admission rejects the request before completion.
@@ -101,7 +101,7 @@ type 'clock measurement_next_stage = 'clock Prepared_completion_request.next_sta
     admission windows carry their own clock. Unsupported protocols return the
     existing typed [Unsupported] measurement error; no estimate is used. *)
 val measure_request
-  :  ?connection_cache:Http_client.cache
+  :  ?connection_cache:Http_connection.cache
   -> ?clock:'clock Eio.Time.clock
   -> ?timeout_s:float
   -> next_stage:'clock Eio.Time.clock measurement_next_stage
@@ -155,7 +155,7 @@ val inspect_serialized_request
   -> messages:Types.message list
   -> ?tools:Yojson.Safe.t list
   -> unit
-  -> (Request_wire_observer.observation, Http_client.http_error) result
+  -> (Request_wire_observer.observation, Http_error.http_error) result
 
 (** {1 Transport} *)
 
@@ -189,7 +189,7 @@ type latency_counter = Complete_common.latency_counter
 val make_http_transport
   :  ?clock:_ Eio.Time.clock
   -> ?body_timeout_s:float
-  -> ?connection_cache:Http_client.cache
+  -> ?connection_cache:Http_connection.cache
   -> ?latency_counter:latency_counter
   -> sw:Eio.Switch.t
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
@@ -235,14 +235,14 @@ val complete
   -> ?trace_context:(string * string) list
   -> ?model_identity:model_identity
   -> ?cache:Cache.t
-  -> ?connection_cache:Http_client.cache
+  -> ?connection_cache:Http_connection.cache
   -> ?metrics:Metrics.t
   -> ?body_timeout_s:float
   -> ?call_timeout_s:float
   -> ?capture_id:string
   -> ?request_wire_observer:Request_wire_observer.try_observe
   -> unit
-  -> (Types.api_response, Http_client.http_error) result Completion_outcome.t
+  -> (Types.api_response, Http_error.http_error) result Completion_outcome.t
 
 (** Dispatch an already measured and admitted request. The transport receives
     the request owned by [admitted_request]; callers cannot substitute config,
@@ -261,14 +261,14 @@ val complete_admitted
   -> ?transport:Llm_transport.t
   -> admitted_request
   -> ?cache:Cache.t
-  -> ?connection_cache:Http_client.cache
+  -> ?connection_cache:Http_connection.cache
   -> ?metrics:Metrics.t
   -> ?body_timeout_s:float
   -> call_window:'a Eio.Time.clock Deadline_window.t
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
   -> ?request_wire_observer:Request_wire_observer.try_observe
   -> unit
-  -> (Types.api_response, Http_client.http_error) result Completion_outcome.t
+  -> (Types.api_response, Http_error.http_error) result Completion_outcome.t
 
 (** Dispatch a request whose exact final body already passed byte admission,
     without attaching token-fit evidence. This is the typed body-only path;
@@ -280,14 +280,14 @@ val complete_serialized
   -> ?transport:Llm_transport.t
   -> serialized_request
   -> ?cache:Cache.t
-  -> ?connection_cache:Http_client.cache
+  -> ?connection_cache:Http_connection.cache
   -> ?metrics:Metrics.t
   -> ?body_timeout_s:float
   -> ?call_timeout_s:float
   -> ?permit_wait:Provider_admission.permit_wait Atomic.t
   -> ?request_wire_observer:Request_wire_observer.try_observe
   -> unit
-  -> (Types.api_response, Http_client.http_error) result Completion_outcome.t
+  -> (Types.api_response, Http_error.http_error) result Completion_outcome.t
 (** [body_timeout_s] is the caller-owned deadline, in seconds, for the provider
     round-trip of a non-streaming call after a cache miss. It must be finite and
     greater than zero and requires [clock].
@@ -388,13 +388,13 @@ val complete_serialized
 
     [clock] and [stream_idle_timeout_s] bound inter-line stalls on every HTTP
     streaming path. The idle deadline covers Ollama native NDJSON
-    (see {!Http_client.read_ndjson}) and the SSE format used by
+    (see {!Http_stream_reader.read_ndjson}) and the SSE format used by
     Anthropic, OpenAI-compatible, Gemini, and Glm
-    (see {!Http_client.read_sse}). The deadline resets after each
+    (see {!Http_stream_reader.read_sse}). The deadline resets after each
     payload-bearing line. Thinking, answer, tool-call, heartbeat, substrate,
     and terminal lines are all liveness; there is no thinking-only or total
     stream wall-clock cutoff. SSE keepalive comments do not renew the
-    deadline (see {!Http_client.read_sse}).
+    deadline (see {!Http_stream_reader.read_sse}).
     A stall before the first output surfaces as
     [TimeoutError { phase = First_token; _ }]; a stall after it as
     [TimeoutError { phase = Stream_idle state; _ }], where [state] is the
@@ -457,10 +457,10 @@ val complete_stream
   -> ?trace_context:(string * string) list
   -> on_event:(Types.sse_event -> unit)
   -> ?metrics:Metrics.t
-  -> ?connection_cache:Http_client.cache
+  -> ?connection_cache:Http_connection.cache
   -> ?on_telemetry:(Telemetry_event.t -> unit)
   -> unit
-  -> (Types.api_response, Http_client.http_error) result Completion_outcome.t
+  -> (Types.api_response, Http_error.http_error) result Completion_outcome.t
 
 (** Streaming counterpart of {!complete_admitted}. Capture identity and idle
     deadline are fixed when the request is prepared. Pre-dispatch serialization
@@ -484,10 +484,10 @@ val complete_stream_admitted
   -> admitted_request
   -> on_event:(Types.sse_event -> unit)
   -> ?metrics:Metrics.t
-  -> ?connection_cache:Http_client.cache
+  -> ?connection_cache:Http_connection.cache
   -> ?on_telemetry:(Telemetry_event.t -> unit)
   -> unit
-  -> (Types.api_response, Http_client.http_error) result Completion_outcome.t
+  -> (Types.api_response, Http_error.http_error) result Completion_outcome.t
 
 (** Streaming counterpart of {!complete_serialized}. *)
 val complete_stream_serialized
@@ -502,7 +502,7 @@ val complete_stream_serialized
   -> serialized_request
   -> on_event:(Types.sse_event -> unit)
   -> ?metrics:Metrics.t
-  -> ?connection_cache:Http_client.cache
+  -> ?connection_cache:Http_connection.cache
   -> ?on_telemetry:(Telemetry_event.t -> unit)
   -> unit
-  -> (Types.api_response, Http_client.http_error) result Completion_outcome.t
+  -> (Types.api_response, Http_error.http_error) result Completion_outcome.t

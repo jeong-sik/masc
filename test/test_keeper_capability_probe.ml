@@ -443,9 +443,9 @@ let test_probe_and_turn_agree_on_the_seed () =
 let test_detail_keeps_unknown_failure_reason () =
   let detail =
     Probe.detail_of_http_error
-      (Llm_provider.Http_client.ProviderFailure
+      (Llm_provider.Http_error.ProviderFailure
          { kind =
-             Llm_provider.Http_client.Unknown_provider_failure
+             Llm_provider.Http_error.Unknown_provider_failure
                { reason = Some "Mirage_crypto_rng.No_default_generator" }
          ; message = "unclassified transport exception"
          })
@@ -457,8 +457,8 @@ let test_detail_keeps_unknown_failure_reason () =
     detail;
   let bare =
     Probe.detail_of_http_error
-      (Llm_provider.Http_client.ProviderFailure
-         { kind = Llm_provider.Http_client.Unknown_provider_failure { reason = None }
+      (Llm_provider.Http_error.ProviderFailure
+         { kind = Llm_provider.Http_error.Unknown_provider_failure { reason = None }
          ; message = "unclassified transport exception"
          })
   in

@@ -93,7 +93,7 @@ type wire_admission_error =
   | Measured_serving_constraint_rejected of token_capacity_rejection
   | Token_measurement_failed
   | Unsupported_target_model of { model_id : string }
-  | Target_request_rejected of Http_client.http_error
+  | Target_request_rejected of Http_error.http_error
       (** What the provider config or its credentials refused, kept as the
           transport said it. Dropping it left the operator with the bare kind
           name for a refusal whose cause is the only actionable part: the
@@ -101,7 +101,7 @@ type wire_admission_error =
           "wire_admission_rejected:target_request_rejected" on every run for
           three days while the refusal itself named the model and the control
           it could not send (#37674). *)
-  | Request_serialization_rejected of Http_client.http_error
+  | Request_serialization_rejected of Http_error.http_error
       (** What the serializer refused, kept as it said it. *)
   | Measured_request_mismatch
       (** The measured request is not the one the plan froze. No transport

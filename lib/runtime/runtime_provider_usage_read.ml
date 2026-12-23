@@ -164,7 +164,7 @@ let read_muse ~scope (muse : Runtime_execution.acp_client) =
 type http_error =
   | Credential_unavailable
   | Credential_not_refreshed
-  | Request_failed of Llm_provider.Http_client.http_error
+  | Request_failed of Llm_provider.Http_error.http_error
   | Http_status of int
   | Body_not_json
   | Decode_failed of Runtime_provider_usage_window.decode_error
@@ -172,7 +172,7 @@ type http_error =
 (* Neither the response body nor the key reaches the log: an HTTP error keeps
    only its status, and a JSON parse error only that it failed, because
    Yojson's message quotes the body. *)
-let request_error_to_string : Llm_provider.Http_client.http_error -> string = function
+let request_error_to_string : Llm_provider.Http_error.http_error -> string = function
   | HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
   | NetworkError { message; _ } -> "network: " ^ message
   | Connect_failed { message; _ } -> "connect failed: " ^ message
@@ -180,7 +180,7 @@ let request_error_to_string : Llm_provider.Http_client.http_error -> string = fu
   | AcceptRejected { reason } -> "rejected: " ^ reason
   | ProviderTerminal { message; _ } -> "provider terminal: " ^ message
   | ProviderFailure { kind; message } ->
-    Llm_provider.Http_client.provider_failure_to_string ~kind ~message
+    Llm_provider.Http_error.provider_failure_to_string ~kind ~message
 ;;
 
 let http_error_to_string = function

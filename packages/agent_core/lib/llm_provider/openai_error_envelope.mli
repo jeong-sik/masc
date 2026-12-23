@@ -12,7 +12,7 @@ type t =
   ; error_type : string option
     (** The object's [type] (OpenAI's discriminator); when it has none,
         OpenRouter's [metadata.error_type]. Diagnostic only: it rides
-        [Http_client.Provider_reported_error], whose contract is that
+        [Http_error.Provider_reported_error], whose contract is that
         agent_core infers no retry semantics from it. *)
   ; provider_status : Types.provider_status option
     (** A numeric [code] that states the provider's condition: [429] (Too Many

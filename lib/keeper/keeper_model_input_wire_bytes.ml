@@ -54,5 +54,5 @@ let measurer ~config message =
          ~stream:false ~config ~messages ~tools:[]
      with
      | Ok body -> Some (String.length body)
-     | Error (_ : Agent_core.Llm_provider.Http_client.http_error) -> None)
+     | Error (_ : Agent_core.Llm_provider.Http_error.http_error) -> None)
 ;;

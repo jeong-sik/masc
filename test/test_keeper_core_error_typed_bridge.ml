@@ -22,7 +22,7 @@ module KFR = Keeper_runtime_failure_route
 module KTD = Masc.Keeper_turn_driver
 module CoreError = Agent_core.Error
 module Retry = Agent_core.Retry
-module Http = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module Tool_contract = Agent_core.Tool_contract
 
 let typed_wire t = Code.to_wire t
@@ -121,10 +121,10 @@ let api_cases : (string * CoreError.api_error * string) list =
         }
     , "api_error_input_capacity:measurement_unavailable" )
   ; ( "NetworkError"
-    , Retry.NetworkError { message = "ECONNRESET"; kind = Http.Connection_reset }
+    , Retry.NetworkError { message = "ECONNRESET"; kind = Http_error.Connection_reset }
     , "api_error_network" )
   ; ( "Connect_failed"
-    , Retry.Connect_failed { message = "ECONNREFUSED"; kind = Http.Connection_refused }
+    , Retry.Connect_failed { message = "ECONNREFUSED"; kind = Http_error.Connection_refused }
     , "api_error_connect_failed" )
   ; "Timeout", Retry.Timeout { message = "60s"; phase = None }, "api_error_timeout"
   ; ( "TimeoutWithExecutionBudgetProse"
@@ -177,7 +177,7 @@ let core_error_cases : (string * CoreError.t * string) list =
   ; ( "Provider/Connect_failed"
     , CoreError.Provider
         (Llm_provider.Error.Connect_failed
-           { provider = "glm"; kind = Http.Dns_failure; detail = "no such host" })
+           { provider = "glm"; kind = Http_error.Dns_failure; detail = "no such host" })
     , "provider_error_connect_failed:dns_failure" )
   ; ( "Provider/AuthorizationError"
     , CoreError.Provider
@@ -225,15 +225,15 @@ let test_phased_network_error_preserves_typed_timeout () =
     CoreError.Provider
       (Llm_provider.Error.NetworkError
          { provider = "provider"
-         ; kind = Http.Dns_failure
-         ; timeout_phase = Some Http.First_token
+         ; kind = Http_error.Dns_failure
+         ; timeout_phase = Some Http_error.First_token
          ; detail = "resolver timed out during first-token wait"
          })
   in
   match AE.terminal_reason_code_of_core_error_typed error with
   | Code.Agent_core_error
       { wire
-      ; timeout = Some { source = Code.Agent_core_provider; phase = Some Http.First_token }
+      ; timeout = Some { source = Code.Agent_core_provider; phase = Some Http_error.First_token }
       } ->
     Alcotest.(check string)
       "wire remains byte-compatible"
@@ -353,7 +353,7 @@ let test_user_message_of_network_errors () =
     CoreError.Api
       (Retry.NetworkError
          { message = "failed to resolve hostname: ollama.com"
-         ; kind = Http.Dns_failure
+         ; kind = Http_error.Dns_failure
          })
   in
   Alcotest.(check string)
@@ -370,7 +370,7 @@ let test_user_message_of_network_errors () =
     CoreError.Provider
       (Llm_provider.Error.NetworkError
          { provider = "ollama_cloud"
-         ; kind = Http.Dns_failure
+         ; kind = Http_error.Dns_failure
          ; timeout_phase = None
          ; detail = "failed to resolve hostname: ollama.com"
          })
@@ -387,7 +387,7 @@ let test_user_message_of_network_errors () =
     CoreError.Provider
       (Llm_provider.Error.NetworkError
          { provider = "ollama_cloud"
-         ; kind = Http.End_of_file
+         ; kind = Http_error.End_of_file
          ; timeout_phase = None
          ; detail = "End_of_file"
          })
@@ -402,7 +402,7 @@ let test_user_message_of_network_errors () =
     CoreError.Provider
       (Llm_provider.Error.NetworkError
          { provider = "ollama_cloud"
-         ; kind = Http.Connection_reset
+         ; kind = Http_error.Connection_reset
          ; timeout_phase = None
          ; detail = "Unix.Unix_error(Unix.ECONNRESET, \"read\", \"\")"
          })
@@ -824,7 +824,7 @@ let test_a_host_stop_still_rotates_nowhere () =
 
 let test_unmodeled_completion_keeps_its_contract_boundary () =
   let error = Agent_core.Provider_failure_attribution.core_error_of_http_error ~provider:"fixture"
-    (Http.ProviderFailure {kind=Http.Empty_completion {stop_reason=Llm_provider.Types.Unknown "future_stop"};
+    (Http_error.ProviderFailure {kind=Http_error.Empty_completion {stop_reason=Llm_provider.Types.Unknown "future_stop"};
       message="original diagnostic"})
     |> Agent_core.Error_domain.of_core_error |> Agent_core.Error_domain.to_core_error in
   Alcotest.(check bool) "ordinary empty recovery refuses unknown contract" false
@@ -834,7 +834,7 @@ let test_unmodeled_completion_keeps_its_contract_boundary () =
   Alcotest.(check bool) "no whole-runtime server-failure classification" true
     (EC.recoverable_runtime_failure_reason error = None);
   match Masc.Keeper_runtime_attempt.core_error_to_runtime_outcome error with
-  | Some (Runtime_attempt_fsm.Call_err (Http.ProviderTerminal _ as http_error)) ->
+  | Some (Runtime_attempt_fsm.Call_err (Http_error.ProviderTerminal _ as http_error)) ->
     Alcotest.(check bool) "candidate walk stops on the contract boundary" false
       (Runtime_attempt_fsm.should_try_next http_error)
   | _ -> Alcotest.fail "unmodeled empty response must stop candidate replay"

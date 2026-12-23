@@ -1,7 +1,7 @@
 open Alcotest
 open Agent_core
 module Retry = Llm_provider.Retry
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 
 let expect_rate_limited err =
   match err with
@@ -138,18 +138,18 @@ let test_payment_status_and_wait () =
         (Retry.retry_after_of_api_error err)
     | _ -> fail "expected typed account refusal"
   in
-  check_payment ~status:402 ~body:(Http_client.Received {|{"error":{"retry_after":7}}|}) 7.;
-  check_payment ~status:402 ~body:(Http_client.Received {|{"error":{}}|}) 60.;
-  check_payment ~status:402 ~body:(Http_client.Received {|{"error":{"retry_after":0}}|}) 60.;
+  check_payment ~status:402 ~body:(Http_error.Received {|{"error":{"retry_after":7}}|}) 7.;
+  check_payment ~status:402 ~body:(Http_error.Received {|{"error":{}}|}) 60.;
+  check_payment ~status:402 ~body:(Http_error.Received {|{"error":{"retry_after":0}}|}) 60.;
   check_payment ~status:403
-    ~body:(Http_client.Received {|{"error":{"code":"key_limit_exceeded","retry_after":0}}|}) 60.;
+    ~body:(Http_error.Received {|{"error":{"code":"key_limit_exceeded","retry_after":0}}|}) 60.;
   List.iter
     (fun header ->
        check (option (float 0.)) "invalid header ignored" None
          (Retry.resolve_retry_after ~body:"{}" ~header:(Some header)))
     [ Float.nan; Float.infinity; Float.neg_infinity; -1. ];
   check_payment ~status:403
-    ~body:(Http_client.Received {|{"error":{"code":"key_limit_exceeded"}}|}) 60.
+    ~body:(Http_error.Received {|{"error":{"code":"key_limit_exceeded"}}|}) 60.
 ;;
 
 let test_classify_error_403_authorization_denied () =
@@ -382,7 +382,7 @@ let test_a_refusal_body_that_never_arrived_is_not_an_empty_body () =
          Retry.classify_refusal
            ~retry_after_header:None
            ~status
-           ~body:Llm_provider.Http_client.Not_received_in_window
+           ~body:Llm_provider.Http_error.Not_received_in_window
        with
        | Retry.InvalidRequest { reason = Retry.Refusal_body_not_received; _ } as err ->
          check
@@ -401,7 +401,7 @@ let test_a_refusal_body_that_never_arrived_is_not_an_empty_body () =
      Retry.classify_refusal
        ~retry_after_header:None
        ~status:400
-       ~body:(Llm_provider.Http_client.Received "")
+       ~body:(Llm_provider.Http_error.Received "")
    with
    | Retry.InvalidRequest { reason = Retry.Unknown_invalid_request; _ } as err ->
      check bool "a body that arrived empty still ends the attempt" false (Retry.is_retryable err)
@@ -410,7 +410,7 @@ let test_a_refusal_body_that_never_arrived_is_not_an_empty_body () =
     Retry.classify_refusal
       ~retry_after_header:None
       ~status:429
-      ~body:(Llm_provider.Http_client.Received {|{"error":{"message":"slow down"}}|})
+      ~body:(Llm_provider.Http_error.Received {|{"error":{"message":"slow down"}}|})
   with
   | Retry.RateLimited { message; _ } ->
     check string "the provider's message survives" "slow down" message
@@ -432,14 +432,14 @@ let cdn_error_page =
 let contains ~needle haystack = Agent_core_strings.contains_substring ~haystack ~needle
 
 let refusal ~content_type body =
-  Http_client.refusal_body_of_response ~content_type (Http_client.Received body)
+  Http_error.refusal_body_of_response ~content_type (Http_error.Received body)
 ;;
 
 let test_a_content_type_is_read_as_json_or_not () =
   let show = function
-    | Http_client.Json_media -> "json"
-    | Http_client.Other_media media_type -> "other " ^ media_type
-    | Http_client.Undeclared_media -> "undeclared"
+    | Http_error.Json_media -> "json"
+    | Http_error.Other_media media_type -> "other " ^ media_type
+    | Http_error.Undeclared_media -> "undeclared"
   in
   List.iter
     (fun (raw, expected) ->
@@ -447,7 +447,7 @@ let test_a_content_type_is_read_as_json_or_not () =
          string
          (Printf.sprintf "Content-Type %s" (Option.value raw ~default:"absent"))
          expected
-         (show (Http_client.declared_media_of_content_type raw)))
+         (show (Http_error.declared_media_of_content_type raw)))
     [ None, "undeclared"
     ; Some "", "undeclared"
     ; Some "; charset=utf-8", "undeclared"
@@ -463,8 +463,8 @@ let test_a_refusal_body_keeps_its_text_only_when_json_or_undeclared () =
   let json = {|{"error":{"message":"upstream overloaded"}}|} in
   let json_body = refusal ~content_type:(Some "application/json; charset=utf-8") json in
   (match json_body with
-   | Http_client.Received kept -> check string "a JSON body is kept" json kept
-   | Http_client.Received_not_json _ | Http_client.Not_received_in_window ->
+   | Http_error.Received kept -> check string "a JSON body is kept" json kept
+   | Http_error.Received_not_json _ | Http_error.Not_received_in_window ->
      fail "a JSON body was not kept");
   (match Retry.classify_refusal ~retry_after_header:None ~status:503 ~body:json_body with
    | Retry.ServerError { status = 503; message } ->
@@ -473,10 +473,10 @@ let test_a_refusal_body_keeps_its_text_only_when_json_or_undeclared () =
   (* HTML: the record names the status and the media type, not the page. *)
   let html_body = refusal ~content_type:(Some "text/html; charset=UTF-8") cdn_error_page in
   (match html_body with
-   | Http_client.Received_not_json { media_type; bytes } ->
+   | Http_error.Received_not_json { media_type; bytes } ->
      check string "declared media type" "text/html" media_type;
      check int "length of the page that arrived" (String.length cdn_error_page) bytes
-   | Http_client.Received _ | Http_client.Not_received_in_window ->
+   | Http_error.Received _ | Http_error.Not_received_in_window ->
      fail "an HTML error page was kept as the refusal body");
   (match Retry.classify_refusal ~retry_after_header:None ~status:520 ~body:html_body with
    | Retry.ServerError { status = 520; message } ->
@@ -501,14 +501,14 @@ let test_a_refusal_body_keeps_its_text_only_when_json_or_undeclared () =
   (* No Content-Type: nothing says the body is not JSON, so it is read as before. *)
   let undeclared = {|{"error":{"message":"slow down"}}|} in
   (match refusal ~content_type:None undeclared with
-   | Http_client.Received kept -> check string "an undeclared body is kept" undeclared kept
-   | Http_client.Received_not_json _ | Http_client.Not_received_in_window ->
+   | Http_error.Received kept -> check string "an undeclared body is kept" undeclared kept
+   | Http_error.Received_not_json _ | Http_error.Not_received_in_window ->
      fail "a body with no Content-Type was not kept");
   (* An empty body has nothing to withhold. *)
   match refusal ~content_type:(Some "text/html") "" with
-  | Http_client.Received "" -> ()
-  | Http_client.Received _ | Http_client.Received_not_json _
-  | Http_client.Not_received_in_window -> fail "an empty HTML body changed shape"
+  | Http_error.Received "" -> ()
+  | Http_error.Received _ | Http_error.Received_not_json _
+  | Http_error.Not_received_in_window -> fail "an empty HTML body changed shape"
 ;;
 
 let test_error_message_all_variants () =
@@ -543,10 +543,10 @@ let test_error_message_all_variants () =
          the error into a provider error it was not. *)
     ; ( Retry.Timeout
           { message = "no token for 120s"
-          ; phase = Some (Http_client.Stream_idle Http_client.Streaming_answer)
+          ; phase = Some (Http_error.Stream_idle Http_error.Streaming_answer)
           }
       , "Timeout phase=stream_idle:streaming_answer: no token for 120s" )
-    ; ( Retry.Timeout { message = "prefill"; phase = Some Http_client.First_token }
+    ; ( Retry.Timeout { message = "prefill"; phase = Some Http_error.First_token }
       , "Timeout phase=first_token: prefill" )
     ]
   in

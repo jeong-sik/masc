@@ -901,19 +901,19 @@ val memory_capacity_retry_sequence :
 
 val connection_recovery_sequence :
   same_run_retry_authorized:(unit -> bool) ->
-  on_reconnect:(Llm_provider.Http_client.network_error_kind -> unit) ->
+  on_reconnect:(Llm_provider.Http_error.network_error_kind -> unit) ->
   reconnect:(unit -> (('ok, Agent_core.Error.t) result * 'checkpoint * 'sample)) ->
   attempt:(unit -> (('ok, Agent_core.Error.t) result * 'checkpoint * 'sample)) ->
   unit -> (('ok, Agent_core.Error.t) result * 'checkpoint * 'sample)
-(** A connection lost ([Http_client.network_error_kind_loses_connection])
+(** A connection lost ([Http_error.network_error_kind_loses_connection])
     before the answer began ([Agent_core.Types.sse_event_starts_answer]) and
     before checkpoint or effect progress may be answered by rebuilding the same
-    HTTP attempt on new connections ([Http_client.with_new_connections]). The
+    HTTP attempt on new connections ([Http_connection.with_new_connections]). The
     reconnect result is returned directly, including its checkpoint and failure;
     it does not enter another reconnect loop. Other failures remain unchanged.
 
-    The connection must have opened ([Http_client.NetworkError]). For one that
-    never opened ([Http_client.Connect_failed]) the walk moves to the next
+    The connection must have opened ([Http_error.NetworkError]). For one that
+    never opened ([Http_error.Connect_failed]) the walk moves to the next
     candidate, whatever its kind: a reset or EOF during the TLS handshake of a
     new connection is not rebuilt (RFC #52028 §3.5). *)
 

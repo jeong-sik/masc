@@ -148,7 +148,7 @@ let alias_default () = with_catalog (fun () ->
 
 let expect_timeout clock request =
   match Eio.Time.with_timeout clock 5. (fun () -> Ok (request ())) with
-  | Ok (Error (Http_client.TimeoutError _)) ->
+  | Ok (Error (Http_error.TimeoutError _)) ->
     Alcotest.(check (float 0.001)) "timeout fires at the declared four seconds"
       1004.0 (Eio.Time.now clock)
   | Ok (Error _) -> Alcotest.fail "the request failed before its declared deadline"

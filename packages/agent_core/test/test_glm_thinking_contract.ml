@@ -112,7 +112,7 @@ let test_nonreasoning_default_omits_thinking () =
           ~messages:[Types.user_msg "Return text."] ~tools:[]) in
       let wire = match serialized with
         | Ok artifact -> Yojson.Safe.from_string artifact.body
-        | Error (Http_client.AcceptRejected {reason}) -> Alcotest.fail reason
+        | Error (Http_error.AcceptRejected {reason}) -> Alcotest.fail reason
         | Error _ -> Alcotest.fail "non-reasoning request serialization failed" in
       Alcotest.(check bool) "absent controls do not invent a thinking object" true
         (field "thinking" wire = `Null))

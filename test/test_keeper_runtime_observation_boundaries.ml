@@ -43,7 +43,7 @@ let tls_handshake_internal_error () =
     (KTD.Internal_unhandled_exception
        { site = KTD.runtime_runner_execute_site
        ; exn_repr = "TLS alert from peer: handshake failure"
-       ; transport_error_kind = Some Llm_provider.Http_client.Tls_error
+       ; transport_error_kind = Some Llm_provider.Http_error.Tls_error
        })
 
 
@@ -52,8 +52,8 @@ let test_raw_agent_core_provider_timeout_preserves_typed_observation () =
     raw_provider_timeout_error
       ~phase:
         (Some
-           (Llm_provider.Http_client.Stream_idle
-              Llm_provider.Http_client.Streaming_thinking))
+           (Llm_provider.Http_error.Stream_idle
+              Llm_provider.Http_error.Streaming_thinking))
   in
   Alcotest.(check bool)
     "raw provider timeout is a provider timeout"
@@ -157,16 +157,16 @@ let timeout_observation_cases =
   [ "API timeout without phase", api None,
       KPB.Provider_timeout { source = KPB.Agent_core_api; phase = None },
       Some "API timeout"
-  ; "API timeout with phase", api (Some Llm_provider.Http_client.Non_streaming_body),
+  ; "API timeout with phase", api (Some Llm_provider.Http_error.Non_streaming_body),
       KPB.Provider_timeout
         { source = KPB.Agent_core_api; phase = Some KPB.Non_streaming_body },
       Some "API timeout during non_streaming_body"
   ; "API stream idle timeout",
-      api (Some (Llm_provider.Http_client.Stream_idle Llm_provider.Http_client.Streaming_thinking)),
+      api (Some (Llm_provider.Http_error.Stream_idle Llm_provider.Http_error.Streaming_thinking)),
       KPB.Provider_timeout
         { source = KPB.Agent_core_api; phase = Some (KPB.Stream_idle KPB.Streaming_thinking) },
       Some "API timeout during stream_idle:streaming_thinking"
-  ; "API explicit unknown phase", api (Some Llm_provider.Http_client.Unknown_timeout),
+  ; "API explicit unknown phase", api (Some Llm_provider.Http_error.Unknown_timeout),
       KPB.Provider_timeout
         { source = KPB.Agent_core_api; phase = Some KPB.Unknown_timeout },
       Some "API timeout during unknown_timeout"
@@ -174,18 +174,18 @@ let timeout_observation_cases =
       KPB.Provider_timeout { source = KPB.Agent_core_provider; phase = None },
       Some "Provider timeout"
   ; "Provider timeout with phase",
-      raw_provider_timeout_error ~phase:(Some Llm_provider.Http_client.First_token),
+      raw_provider_timeout_error ~phase:(Some Llm_provider.Http_error.First_token),
       KPB.Provider_timeout
         { source = KPB.Agent_core_provider; phase = Some KPB.First_token },
       Some "Provider timeout during first_token"
   ; "Provider network timeout with phase",
-      network Llm_provider.Http_client.Timeout
-        (Some Llm_provider.Http_client.Http_operation),
+      network Llm_provider.Http_error.Timeout
+        (Some Llm_provider.Http_error.Http_operation),
       KPB.Provider_timeout
         { source = KPB.Agent_core_provider; phase = Some KPB.Http_operation },
       Some "Provider timeout during http_operation"
   ; "Provider network error without timeout evidence",
-      network Llm_provider.Http_client.Dns_failure None,
+      network Llm_provider.Http_error.Dns_failure None,
       KPB.No_timeout_observed, None
   ]
 
@@ -215,7 +215,7 @@ let test_wire_only_provider_timeout_keeps_its_known_phase () =
 let test_api_specific_bridge_preserves_timeout_phase () =
   let error =
     Llm_provider.Retry.Timeout
-      { message = "synthetic timeout"; phase = Some Llm_provider.Http_client.Queue }
+      { message = "synthetic timeout"; phase = Some Llm_provider.Http_error.Queue }
   in
   let terminal =
     Keeper_turn_terminal.of_disposition
@@ -233,7 +233,7 @@ let test_provider_network_timeout_without_phase_reaches_registry () =
     Agent_core.Error.Provider
       (Llm_provider.Error.NetworkError
          { provider = "fixture"
-         ; kind = Llm_provider.Http_client.Timeout
+         ; kind = Llm_provider.Http_error.Timeout
          ; timeout_phase = None
          ; detail = "synthetic timeout"
          })
@@ -252,7 +252,7 @@ let test_reset_internal_error_is_not_transient_runner () =
       (KTD.Internal_unhandled_exception
          { site = KTD.runtime_runner_execute_site
          ; exn_repr = "Unix.Unix_error(Unix.ECONNRESET, \"read\", \"\")"
-         ; transport_error_kind = Some Llm_provider.Http_client.Connection_reset
+         ; transport_error_kind = Some Llm_provider.Http_error.Connection_reset
          })
   in
   Alcotest.(check bool)
@@ -267,7 +267,7 @@ let test_runner_exception_reads_reset_as_reset () =
   let kind = Runtime_agent.For_testing.transport_error_kind_of_exception in
   let kind_label = function
     | None -> "none"
-    | Some kind -> Llm_provider.Http_client.network_error_kind_to_string kind
+    | Some kind -> Llm_provider.Http_error.network_error_kind_to_string kind
   in
   let check_kind name expected exn =
     Alcotest.(check string) name expected (kind_label (kind exn))
@@ -352,8 +352,8 @@ let test_provider_wire_error_is_not_rate_limit_or_request_parse () =
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderWireError
          { provider = "glm"
-         ; format = Llm_provider.Http_client.Sse
-         ; kind = Llm_provider.Http_client.Malformed_payload
+         ; format = Llm_provider.Http_error.Sse
+         ; kind = Llm_provider.Http_error.Malformed_payload
          ; detail = "SSE parse failed: malformed JSON"
          })
   in
@@ -701,8 +701,8 @@ let test_failed_ticks_preserve_current_runtime_cause () =
      | None -> Alcotest.fail "missing public blocker");
     record_failed_turn ~config ~meta
       (raw_provider_timeout_error
-         ~phase:(Some (Llm_provider.Http_client.Stream_idle
-                        Llm_provider.Http_client.Streaming_thinking)));
+         ~phase:(Some (Llm_provider.Http_error.Stream_idle
+                        Llm_provider.Http_error.Streaming_thinking)));
     refresh_failure_reason ~base_path ~keeper_name:meta.name;
     Alcotest.(check int) "both failures counted" 2 (R.get_turn_failures ~base_path meta.name);
     (match failure_reason ~base_path ~keeper_name:meta.name with

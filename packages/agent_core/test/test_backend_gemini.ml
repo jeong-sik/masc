@@ -1834,8 +1834,8 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
     (vertex_body |> member "model" |> to_string);
   (* Stale cachedContent error detection covers 404, 403, and spaced 'cached content' *)
   let mk_http_err code body =
-    Http_client.HttpError
-      { code; body = Http_client.Received body; retry_after_header = None }
+    Http_error.HttpError
+      { code; body = Http_error.Received body; retry_after_header = None }
   in
   check bool "404 is cachedContent error" true
     (Gemini_context_cache.is_cached_content_error (mk_http_err 404 "not found"));

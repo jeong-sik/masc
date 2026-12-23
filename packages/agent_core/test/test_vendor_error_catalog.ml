@@ -4,7 +4,7 @@ module Wire = Llm_provider.Provider_wire_boundary
 module Retry = Llm_provider.Retry
 module Glm = Llm_provider.Backend_glm
 module Gemini_cache = Llm_provider.Gemini_context_cache
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 
 let read_file path =
   let ic = open_in_bin path in
@@ -295,9 +295,9 @@ let test_vendor_tokens_classify_identically () =
   List.iter
     (fun msg ->
        let err =
-         Http_client.HttpError
+         Http_error.HttpError
            { code = 400
-           ; body = Http_client.Received (Printf.sprintf {|{"error":{"message":%S}}|} msg)
+           ; body = Http_error.Received (Printf.sprintf {|{"error":{"message":%S}}|} msg)
            ; retry_after_header = None
            }
        in

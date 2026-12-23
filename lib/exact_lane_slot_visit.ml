@@ -1,5 +1,5 @@
 module Exact = Agent_core.Exact_output
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module Outcome = Exact_lane_slot_outcome
 
 type 'rejection http =
@@ -82,12 +82,12 @@ let stop_reason (bodies : 'rejection bodies) (stop : Llm_provider.Types.stop_rea
   | EndTurn | StopToolUse | StopSequence | RepetitionTruncation | PauseTurn | Compaction
   | UnmatchedToolCalls | Unknown _ -> Silent (Unusable bodies.empty_or_partial)
 
-let provider_terminal (kind : Http_client.provider_terminal_kind) : 'rejection Outcome.unanswered =
+let provider_terminal (kind : Http_error.provider_terminal_kind) : 'rejection Outcome.unanswered =
   match kind with
   | Session_conflict -> Silent Unavailable
   | Other _ -> Silent Lost
 
-let provider_failure (bodies : 'rejection bodies) (kind : Http_client.provider_failure_kind)
+let provider_failure (bodies : 'rejection bodies) (kind : Http_error.provider_failure_kind)
   : 'rejection Outcome.unanswered
   =
   match kind with
@@ -105,7 +105,7 @@ let provider_failure (bodies : 'rejection bodies) (kind : Http_client.provider_f
    ([Keeper_exact_walk_failure.of_api_observation] and [of_completion]). The
    same deadline before the request was sent, a deadline on waiting or on an
    idle stream, and one whose phase is unknown are [Lost]. *)
-let timeout_phase (dispatch : Exact.generation_dispatch_fact) (phase : Http_client.timeout_phase)
+let timeout_phase (dispatch : Exact.generation_dispatch_fact) (phase : Http_error.timeout_phase)
   : 'rejection Outcome.unanswered
   =
   match phase, dispatch with
@@ -119,7 +119,7 @@ let timeout_phase (dispatch : Exact.generation_dispatch_fact) (phase : Http_clie
 let http_error
   (bodies : 'rejection bodies)
   (dispatch : Exact.generation_dispatch_fact)
-  (error : Http_client.http_error)
+  (error : Http_error.http_error)
   : 'rejection Outcome.unanswered
   =
   match error with

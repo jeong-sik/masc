@@ -570,7 +570,7 @@ let test_zero_declaration_rejected_before_dispatch () =
       ~messages:[]
       ()).Llm_provider.Completion_outcome.result
   with
-  | Error (Http_client.AcceptRejected { reason }) ->
+  | Error (Http_error.AcceptRejected { reason }) ->
     check
       bool
       "rejection names the offending field"
@@ -601,7 +601,7 @@ let test_zero_priority_run_limit_rejected_before_dispatch () =
       ~messages:[]
       ()).Llm_provider.Completion_outcome.result
   with
-  | Error (Http_client.AcceptRejected { reason }) ->
+  | Error (Http_error.AcceptRejected { reason }) ->
     check
       bool
       "rejection names the offending field"
@@ -633,7 +633,7 @@ let test_run_limit_without_max_rejected_before_dispatch () =
       ~messages:[]
       ()).Llm_provider.Completion_outcome.result
   with
-  | Error (Http_client.AcceptRejected { reason }) ->
+  | Error (Http_error.AcceptRejected { reason }) ->
     check
       bool
       "rejection names the missing field"
@@ -667,8 +667,8 @@ let test_complete_dispatch_is_admitted () =
           Atomic.decr in_flight;
           { Llm_transport.response =
               Error
-                (Http_client.NetworkError
-                   { message = "test transport declines"; kind = Http_client.Unknown })
+                (Http_error.NetworkError
+                   { message = "test transport declines"; kind = Http_error.Unknown })
           ; latency_ms = None
           })
     ; complete_stream =
@@ -709,8 +709,8 @@ let slow_declining_transport ~clock ~on_dispatch ~provider_takes_s : Llm_transpo
         Eio.Time.sleep clock provider_takes_s;
         { Llm_transport.response =
             Error
-              (Http_client.NetworkError
-                 { message = "test transport declines"; kind = Http_client.Unknown })
+              (Http_error.NetworkError
+                 { message = "test transport declines"; kind = Http_error.Unknown })
         ; latency_ms = None
         })
   ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ -> fail "sync test must not stream")
@@ -753,14 +753,14 @@ let test_call_deadline_ends_the_wait_for_a_permit () =
        ~call_timeout_s:call_deadline_s
        ()).Llm_provider.Completion_outcome.result
    with
-   | Error (Http_client.TimeoutError { phase = Http_client.Queue; message }) ->
+   | Error (Http_error.TimeoutError { phase = Http_error.Queue; message }) ->
      check
        bool
        "the message names the call deadline"
        true
        (Agent_core_strings.contains_substring ~needle:"call_timeout_s" ~haystack:message)
-   | Error (Http_client.TimeoutError { phase; _ }) ->
-     failf "the wait ended in phase %s, not Queue" (Http_client.timeout_phase_to_label phase)
+   | Error (Http_error.TimeoutError { phase; _ }) ->
+     failf "the wait ended in phase %s, not Queue" (Http_error.timeout_phase_to_label phase)
    | Error _ | Ok _ -> fail "expected a queue timeout while the permit was held");
   check bool "the wait ended at the call deadline" true (within_call_deadline ~started ~clock);
   check bool "nothing was sent" false !dispatched;
@@ -795,8 +795,8 @@ let test_admission_deadline_ends_the_wait_for_a_stream_permit () =
         (fun ?on_telemetry:_ ~on_event:_ _ ->
           dispatched := true;
           Error
-            (Http_client.NetworkError
-               { message = "test transport declines"; kind = Http_client.Unknown }))
+            (Http_error.NetworkError
+               { message = "test transport declines"; kind = Http_error.Unknown }))
     })
   in
   let started = Eio.Time.now clock in
@@ -812,7 +812,7 @@ let test_admission_deadline_ends_the_wait_for_a_stream_permit () =
        ~on_event:(fun _ -> ())
        ()).Llm_provider.Completion_outcome.result
    with
-   | Error (Http_client.TimeoutError { phase = Http_client.Queue; message }) ->
+   | Error (Http_error.TimeoutError { phase = Http_error.Queue; message }) ->
      check
        bool
        "the message names the admission deadline"
@@ -825,8 +825,8 @@ let test_admission_deadline_ends_the_wait_for_a_stream_permit () =
        (Agent_core_strings.contains_substring
           ~needle:"admission_snapshot=after_wait max_slots=1 active=1 available=0 queue_length=0"
           ~haystack:message)
-   | Error (Http_client.TimeoutError { phase; _ }) ->
-     failf "the wait ended in phase %s, not Queue" (Http_client.timeout_phase_to_label phase)
+   | Error (Http_error.TimeoutError { phase; _ }) ->
+     failf "the wait ended in phase %s, not Queue" (Http_error.timeout_phase_to_label phase)
    | Error _ | Ok _ -> fail "expected a queue timeout while the permit was held");
   check bool "the wait ended at the admission deadline" true (within_call_deadline ~started ~clock);
   check bool "the stream was never dispatched" false !dispatched;
@@ -871,16 +871,16 @@ let test_call_deadline_bounds_the_round_trip_with_what_the_wait_left () =
        ~call_timeout_s:call_deadline_s
        ()).Llm_provider.Completion_outcome.result
    with
-   | Error (Http_client.TimeoutError { phase = Http_client.Non_streaming_body; message }) ->
+   | Error (Http_error.TimeoutError { phase = Http_error.Non_streaming_body; message }) ->
      check
        bool
        "the message names the call deadline"
        true
        (Agent_core_strings.contains_substring ~needle:"call_timeout_s" ~haystack:message)
-   | Error (Http_client.TimeoutError { phase; _ }) ->
+   | Error (Http_error.TimeoutError { phase; _ }) ->
      failf
        "the round trip ended in phase %s, not Non_streaming_body"
-       (Http_client.timeout_phase_to_label phase)
+       (Http_error.timeout_phase_to_label phase)
    | Error _ | Ok _ -> fail "expected the round trip to end at the call deadline");
   check bool "the request was sent once the permit came" true !dispatched;
   check bool "the whole call ended at the call deadline" true (within_call_deadline ~started ~clock)
@@ -910,14 +910,14 @@ let test_a_narrower_body_deadline_fires_inside_the_call_deadline () =
        ~call_timeout_s:call_deadline_s
        ()).Llm_provider.Completion_outcome.result
    with
-   | Error (Http_client.TimeoutError { phase = Http_client.Non_streaming_body; message }) ->
+   | Error (Http_error.TimeoutError { phase = Http_error.Non_streaming_body; message }) ->
      check
        bool
        "the message names the body deadline that fired"
        true
        (Agent_core_strings.contains_substring ~needle:"body_timeout_s" ~haystack:message)
-   | Error (Http_client.TimeoutError { phase; _ }) ->
-     failf "ended in phase %s, not Non_streaming_body" (Http_client.timeout_phase_to_label phase)
+   | Error (Http_error.TimeoutError { phase; _ }) ->
+     failf "ended in phase %s, not Non_streaming_body" (Http_error.timeout_phase_to_label phase)
    | Error _ | Ok _ -> fail "expected the body deadline to fire");
   check
     bool

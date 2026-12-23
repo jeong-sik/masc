@@ -191,19 +191,19 @@ let core_api_error_fields = function
   | Agent_core.Retry.NetworkError { message; kind } ->
     [ "variant", `String "network_error"
     ; "message", `String message
-    ; "network_kind", `String (Llm_provider.Http_client.network_error_kind_to_string kind)
+    ; "network_kind", `String (Llm_provider.Http_error.network_error_kind_to_string kind)
     ]
   | Agent_core.Retry.Connect_failed { message; kind } ->
     [ "variant", `String "connect_failed"
     ; "message", `String message
-    ; "network_kind", `String (Llm_provider.Http_client.network_error_kind_to_string kind)
+    ; "network_kind", `String (Llm_provider.Http_error.network_error_kind_to_string kind)
     ]
   | Agent_core.Retry.Timeout { message; phase } ->
     [ "variant", `String "timeout"
     ; "message", `String message
     ; ( "timeout_phase"
       , Json_encode.string_opt
-          (Option.map Llm_provider.Http_client.timeout_phase_to_label phase) )
+          (Option.map Llm_provider.Http_error.timeout_phase_to_label phase) )
     ]
 ;;
 
@@ -379,8 +379,8 @@ let core_provider_error_fields error =
     [ "variant", `String "provider_wire_error"
     ; "message", `String message
     ; "provider", `String provider
-    ; "format", `String (Llm_provider.Http_client.provider_wire_format_to_string format)
-    ; "wire_kind", `String (Llm_provider.Http_client.provider_wire_error_kind_to_string kind)
+    ; "format", `String (Llm_provider.Http_error.provider_wire_format_to_string format)
+    ; "wire_kind", `String (Llm_provider.Http_error.provider_wire_error_kind_to_string kind)
     ; "detail", `String detail
     ]
   | Llm_provider.Error.ProviderReportedError { provider; error_type; detail } ->
@@ -460,10 +460,10 @@ let core_provider_error_fields error =
     [ "variant", `String "network_error"
     ; "message", `String message
     ; "provider", `String provider
-    ; "network_kind", `String (Llm_provider.Http_client.network_error_kind_to_string kind)
+    ; "network_kind", `String (Llm_provider.Http_error.network_error_kind_to_string kind)
     ; ( "timeout_phase"
       , match timeout_phase with
-        | Some phase -> `String (Llm_provider.Http_client.timeout_phase_to_label phase)
+        | Some phase -> `String (Llm_provider.Http_error.timeout_phase_to_label phase)
         | None -> `Null )
     ; "detail", `String detail
     ]
@@ -471,7 +471,7 @@ let core_provider_error_fields error =
     [ "variant", `String "connect_failed"
     ; "message", `String message
     ; "provider", `String provider
-    ; "network_kind", `String (Llm_provider.Http_client.network_error_kind_to_string kind)
+    ; "network_kind", `String (Llm_provider.Http_error.network_error_kind_to_string kind)
     ; "detail", `String detail
     ]
   | Llm_provider.Error.Timeout { provider; timeout_phase; detail } ->
@@ -480,7 +480,7 @@ let core_provider_error_fields error =
     ; "provider", `String provider
     ; ( "timeout_phase"
       , match timeout_phase with
-        | Some phase -> `String (Llm_provider.Http_client.timeout_phase_to_label phase)
+        | Some phase -> `String (Llm_provider.Http_error.timeout_phase_to_label phase)
         | None -> `Null )
     ; "detail", `String detail
     ]

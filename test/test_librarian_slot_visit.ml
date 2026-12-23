@@ -10,7 +10,7 @@
    when classify disagrees with the last one, or when a row has no sample. *)
 
 module Exact = Agent_core.Exact_output
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module Stop = Llm_provider.Types
 module Oneshot = Masc.Keeper_lane_cli_oneshot
 module Client = Masc.Fusion_official_client
@@ -152,22 +152,22 @@ let http_error_sent =
 
 let timeout_under http_error =
   below http_error "TimeoutError" ~file:http ~type_:"timeout_phase" (fun phase ->
-    Http_client.TimeoutError { message = ""; phase })
+    Http_error.TimeoutError { message = ""; phase })
 
 let timeout = timeout_under http_error
 let timeout_sent = timeout_under http_error_sent
 
 let terminal =
   below http_error "ProviderTerminal" ~file:http ~type_:"provider_terminal_kind" (fun kind ->
-    Http_client.ProviderTerminal { kind; message = "" })
+    Http_error.ProviderTerminal { kind; message = "" })
 
 let failure_kind =
   below http_error "ProviderFailure" ~file:http ~type_:"provider_failure_kind" (fun kind ->
-    Http_client.ProviderFailure { kind; message = "" })
+    Http_error.ProviderFailure { kind; message = "" })
 
 let stop_reason =
   below failure_kind "Empty_completion" ~file:"types.mli" ~type_:"stop_reason" (fun stop_reason ->
-    Http_client.Empty_completion { stop_reason })
+    Http_error.Empty_completion { stop_reason })
 
 let cli =
   root ~file:"keeper_lane_cli_oneshot.mli" ~type_:"failure" (fun f -> Visit.Unanswered (Cli (Cli_failed f)))
@@ -264,7 +264,7 @@ let samples =
   ; at cause "Response_body_deadline_exceeded" Exact.Response_body_deadline_exceeded
   ; at cause "Provider_context_overflow"
       (Exact.Provider_context_overflow
-         { error = Http_client.ProviderFailure { kind = Context_overflow { limit = None }; message = "" }
+         { error = Http_error.ProviderFailure { kind = Context_overflow { limit = None }; message = "" }
          ; http_status = None
          ; dispatch = Exact.Generation_dispatch_started
          })
@@ -302,47 +302,47 @@ let samples =
   ; at incomplete "Unmatched_tool_calls" Exact.Unmatched_tool_calls
   ; at incomplete "Unknown_stop" (Exact.Unknown_stop "")
   ; at http_error "HttpError"
-      (Http_client.HttpError { code = 0; body = Http_client.Received ""; retry_after_header = None })
-  ; at http_error "NetworkError" (Http_client.NetworkError { message = ""; kind = Connection_refused })
-  ; at http_error "Connect_failed" (Http_client.Connect_failed { message = ""; kind = Dns_failure })
-  ; at timeout_sent "First_token" ~case:"dispatch = Generation_dispatch_started" Http_client.First_token
-  ; at timeout "First_token" ~case:"dispatch = No_generation_dispatch" Http_client.First_token
-  ; at timeout_sent "Wall_clock" ~case:"dispatch = Generation_dispatch_started" Http_client.Wall_clock
-  ; at timeout "Wall_clock" ~case:"dispatch = No_generation_dispatch" Http_client.Wall_clock
-  ; at timeout_sent "Http_operation" ~case:"dispatch = Generation_dispatch_started" Http_client.Http_operation
-  ; at timeout "Http_operation" ~case:"dispatch = No_generation_dispatch" Http_client.Http_operation
-  ; at timeout_sent "Non_streaming_body" ~case:"dispatch = Generation_dispatch_started" Http_client.Non_streaming_body
-  ; at timeout "Non_streaming_body" ~case:"dispatch = No_generation_dispatch" Http_client.Non_streaming_body
-  ; at timeout_sent "Stream_body" ~case:"dispatch = Generation_dispatch_started" Http_client.Stream_body
-  ; at timeout "Stream_body" ~case:"dispatch = No_generation_dispatch" Http_client.Stream_body
-  ; at timeout_sent "Queue" Http_client.Queue
-  ; at timeout "Queue" Http_client.Queue
-  ; at timeout_sent "Capacity_backpressure" Http_client.Capacity_backpressure
-  ; at timeout "Capacity_backpressure" Http_client.Capacity_backpressure
-  ; at timeout_sent "Stream_idle" (Http_client.Stream_idle Http_client.Streaming_answer)
-  ; at timeout "Stream_idle" (Http_client.Stream_idle Http_client.Streaming_answer)
-  ; at timeout_sent "Provider_step" Http_client.Provider_step
-  ; at timeout "Provider_step" Http_client.Provider_step
-  ; at timeout_sent "Unknown_timeout" Http_client.Unknown_timeout
-  ; at timeout "Unknown_timeout" Http_client.Unknown_timeout
-  ; at http_error "AcceptRejected" (Http_client.AcceptRejected { reason = "" })
-  ; at terminal "Session_conflict" Http_client.Session_conflict
-  ; at terminal "Other" (Http_client.Other "")
+      (Http_error.HttpError { code = 0; body = Http_error.Received ""; retry_after_header = None })
+  ; at http_error "NetworkError" (Http_error.NetworkError { message = ""; kind = Connection_refused })
+  ; at http_error "Connect_failed" (Http_error.Connect_failed { message = ""; kind = Dns_failure })
+  ; at timeout_sent "First_token" ~case:"dispatch = Generation_dispatch_started" Http_error.First_token
+  ; at timeout "First_token" ~case:"dispatch = No_generation_dispatch" Http_error.First_token
+  ; at timeout_sent "Wall_clock" ~case:"dispatch = Generation_dispatch_started" Http_error.Wall_clock
+  ; at timeout "Wall_clock" ~case:"dispatch = No_generation_dispatch" Http_error.Wall_clock
+  ; at timeout_sent "Http_operation" ~case:"dispatch = Generation_dispatch_started" Http_error.Http_operation
+  ; at timeout "Http_operation" ~case:"dispatch = No_generation_dispatch" Http_error.Http_operation
+  ; at timeout_sent "Non_streaming_body" ~case:"dispatch = Generation_dispatch_started" Http_error.Non_streaming_body
+  ; at timeout "Non_streaming_body" ~case:"dispatch = No_generation_dispatch" Http_error.Non_streaming_body
+  ; at timeout_sent "Stream_body" ~case:"dispatch = Generation_dispatch_started" Http_error.Stream_body
+  ; at timeout "Stream_body" ~case:"dispatch = No_generation_dispatch" Http_error.Stream_body
+  ; at timeout_sent "Queue" Http_error.Queue
+  ; at timeout "Queue" Http_error.Queue
+  ; at timeout_sent "Capacity_backpressure" Http_error.Capacity_backpressure
+  ; at timeout "Capacity_backpressure" Http_error.Capacity_backpressure
+  ; at timeout_sent "Stream_idle" (Http_error.Stream_idle Http_error.Streaming_answer)
+  ; at timeout "Stream_idle" (Http_error.Stream_idle Http_error.Streaming_answer)
+  ; at timeout_sent "Provider_step" Http_error.Provider_step
+  ; at timeout "Provider_step" Http_error.Provider_step
+  ; at timeout_sent "Unknown_timeout" Http_error.Unknown_timeout
+  ; at timeout "Unknown_timeout" Http_error.Unknown_timeout
+  ; at http_error "AcceptRejected" (Http_error.AcceptRejected { reason = "" })
+  ; at terminal "Session_conflict" Http_error.Session_conflict
+  ; at terminal "Other" (Http_error.Other "")
   ; at failure_kind "Capacity_exhausted"
-      (Http_client.Capacity_exhausted { scope = Failure_scope_unknown; retry_after = None; model = None })
-  ; at failure_kind "Hard_quota" (Http_client.Hard_quota { retry_after = None })
-  ; at failure_kind "Capability_mismatch" (Http_client.Capability_mismatch { capability = None })
-  ; at failure_kind "Cli_policy_invalid" (Http_client.Cli_policy_invalid { tool_name = None; rule = None })
+      (Http_error.Capacity_exhausted { scope = Failure_scope_unknown; retry_after = None; model = None })
+  ; at failure_kind "Hard_quota" (Http_error.Hard_quota { retry_after = None })
+  ; at failure_kind "Capability_mismatch" (Http_error.Capability_mismatch { capability = None })
+  ; at failure_kind "Cli_policy_invalid" (Http_error.Cli_policy_invalid { tool_name = None; rule = None })
   ; at failure_kind "Cli_startup_failed"
-      (Http_client.Cli_startup_failed { reason = Unknown_cli_startup_failure })
-  ; at failure_kind "Provider_parse_error" (Http_client.Provider_parse_error { parser = None })
+      (Http_error.Cli_startup_failed { reason = Unknown_cli_startup_failure })
+  ; at failure_kind "Provider_parse_error" (Http_error.Provider_parse_error { parser = None })
   ; at failure_kind "Provider_wire_error"
-      (Http_client.Provider_wire_error { format = Sse; kind = Malformed_payload })
-  ; at failure_kind "Provider_reported_error" (Http_client.Provider_reported_error { error_type = None })
-  ; at failure_kind "Provider_interrupted" Http_client.Provider_interrupted
-  ; at failure_kind "Response_body_too_large" (Http_client.Response_body_too_large { limit_bytes = 0 })
-  ; at failure_kind "Context_overflow" (Http_client.Context_overflow { limit = None })
-  ; at failure_kind "Unknown_provider_failure" (Http_client.Unknown_provider_failure { reason = None })
+      (Http_error.Provider_wire_error { format = Sse; kind = Malformed_payload })
+  ; at failure_kind "Provider_reported_error" (Http_error.Provider_reported_error { error_type = None })
+  ; at failure_kind "Provider_interrupted" Http_error.Provider_interrupted
+  ; at failure_kind "Response_body_too_large" (Http_error.Response_body_too_large { limit_bytes = 0 })
+  ; at failure_kind "Context_overflow" (Http_error.Context_overflow { limit = None })
+  ; at failure_kind "Unknown_provider_failure" (Http_error.Unknown_provider_failure { reason = None })
   ; at stop_reason "EndTurn" Stop.EndTurn
   ; at stop_reason "StopToolUse" Stop.StopToolUse
   ; at stop_reason "MaxTokens" Stop.MaxTokens

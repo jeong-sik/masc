@@ -295,10 +295,10 @@ let test_observe_http_error_promotes_429_budget_exhausted_to_hard_quota () =
     in
     let now = Unix.gettimeofday () in
     let err =
-      Llm_provider.Http_client.HttpError
+      Llm_provider.Http_error.HttpError
         { code = 429
         ; body =
-            Llm_provider.Http_client.Received
+            Llm_provider.Http_error.Received
               {|{"object":"error","type":"billing_api_budget_exhausted","code":"2303","message":"API budget exhausted"}|}
         ; retry_after_header = None
         }
@@ -310,10 +310,10 @@ let test_observe_http_error_promotes_429_budget_exhausted_to_hard_quota () =
       (Option.is_none
          (Runtime_candidate_backpressure.candidate_backpressure ~now ~candidate));
     let dated_err =
-      Llm_provider.Http_client.HttpError
+      Llm_provider.Http_error.HttpError
         { code = 429
         ; body =
-            Llm_provider.Http_client.Received
+            Llm_provider.Http_error.Received
               {|{"object":"error","type":"billing_api_budget_exhausted","code":"2303","message":"API budget exhausted"}|}
         ; retry_after_header = Some 300.0
         }
@@ -334,9 +334,9 @@ let test_http_quota_observations_distinguish_payment () =
   let check code expected retry_after_header =
     Window.reset_for_testing ();
     let now = Unix.gettimeofday () in
-    let body = Llm_provider.Http_client.Received {|{"error":{"code":"key_limit_exceeded"}}|} in
+    let body = Llm_provider.Http_error.Received {|{"error":{"code":"key_limit_exceeded"}}|} in
     Runtime_candidate_standing.observe_http_error ~now ~candidate ~quota_scope:scope
-      (Llm_provider.Http_client.HttpError { code; body; retry_after_header });
+      (Llm_provider.Http_error.HttpError { code; body; retry_after_header });
     match Window.spent ~scope ~now with
     | Some { cause = Window.Refused source; rest } ->
       Alcotest.(check bool) "quota source" true (source = expected);
@@ -363,11 +363,11 @@ let test_credit_balance_exhausted_and_anthropic_prose_400 () =
   in
   let scope = Window.scope_of_credential ~provider_id:"credit-fixture" None in
   let openai_body =
-    Llm_provider.Http_client.Received
+    Llm_provider.Http_error.Received
       {|{"error":{"type":"insufficient_quota","code":"credit_balance_exhausted","message":"Credit balance exhausted"}}|}
   in
   let anthropic_prose_400 =
-    Llm_provider.Http_client.Received
+    Llm_provider.Http_error.Received
       {|{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}|}
   in
   Fun.protect ~finally:Window.reset_for_testing (fun () ->
@@ -375,7 +375,7 @@ let test_credit_balance_exhausted_and_anthropic_prose_400 () =
       Window.reset_for_testing ();
       let now = Unix.gettimeofday () in
       Runtime_candidate_standing.observe_http_error ~now ~candidate ~quota_scope:scope
-        (Llm_provider.Http_client.HttpError
+        (Llm_provider.Http_error.HttpError
            { code; body = openai_body; retry_after_header = None });
       match Window.spent ~scope ~now with
       | Some { cause = Window.Refused Window.Provider_quota_refused; rest = Window.Observed_until _ } ->
@@ -388,7 +388,7 @@ let test_credit_balance_exhausted_and_anthropic_prose_400 () =
     Window.reset_for_testing ();
     let now = Unix.gettimeofday () in
     Runtime_candidate_standing.observe_http_error ~now ~candidate ~quota_scope:scope
-      (Llm_provider.Http_client.HttpError
+      (Llm_provider.Http_error.HttpError
          { code = 400; body = anthropic_prose_400; retry_after_header = None });
     Alcotest.(check bool) "Anthropic prose-only 400 does not exhaust quota window" false
       (Window.is_exhausted ~scope ~now);

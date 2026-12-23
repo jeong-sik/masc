@@ -80,7 +80,7 @@ let parse_llm_endpoints_env ?(getenv = fun name -> Cli_common_env.get name) () =
 ;;
 
 (* HTTP helpers moved to {!Discovery_http} so the exhaustive
-   [Http_client.http_error] pattern match lives in one place.
+   [Http_error.http_error] pattern match lives in one place.
    Re-export keeps the in-file probe call sites
    (lines ~250, 480, 487, 510) unchanged. *)
 let get_json = Discovery_http.get_json

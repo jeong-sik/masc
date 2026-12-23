@@ -53,7 +53,7 @@ val request : t -> Llm_transport.completion_request
 val admit_serialized_body
   :  stream:bool
   -> t
-  -> (serialized, Http_client.http_error) result
+  -> (serialized, Http_error.http_error) result
 
 (** What the measurement is ahead of, and the caller's bounds for it. The
     whole-call and admission bounds arrive as the caller's own opened
@@ -82,7 +82,7 @@ type 'clock next_stage =
       }
 
 val measure
-  :  ?connection_cache:Http_client.cache
+  :  ?connection_cache:Http_connection.cache
   -> ?clock:'clock Eio.Time.clock
   -> ?timeout_s:float
   -> next_stage:'clock Eio.Time.clock next_stage

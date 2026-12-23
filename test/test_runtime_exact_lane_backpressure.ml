@@ -586,7 +586,7 @@ let test_typed_quota_uses_actual_generation_dispatch_receipt env () =
             check int "the actual receipt retains its generation count" (if unreachable then 0 else 1)
               (Exact.receipt_dispatch_count cause.receipt);
             Lane.For_testing.note_failure ~resolved candidate (Exact.Completion_failed
-              {error=Llm_provider.Http_client.ProviderFailure
+              {error=Llm_provider.Http_error.ProviderFailure
                  {kind=Hard_quota {retry_after=None};message="typed quota fixture port"};dispatch})
           | Ok _ | Error (Exact.Flow_execution_terminal
               {cause=(Exact.Flow_attempt_already_started _ | Exact.Flow_attempt_start_failed _

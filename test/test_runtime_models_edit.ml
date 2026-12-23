@@ -1962,7 +1962,7 @@ let said_in_a_request ~runtime field =
          ~messages:[]
          ~tools:[]
      with
-     | Error (_ : Llm_provider.Http_client.http_error) -> failf "%s has no request" runtime
+     | Error (_ : Llm_provider.Http_error.http_error) -> failf "%s has no request" runtime
      | Ok body ->
        Yojson.Safe.from_string body
        |> Yojson.Safe.Util.path field

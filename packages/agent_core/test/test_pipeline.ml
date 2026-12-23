@@ -748,7 +748,7 @@ let test_provider_turn_identity_is_shared_across_multiturn_tool_loop () =
       Ok response
     | [] ->
       Error
-        (Llm_provider.Http_client.AcceptRejected
+        (Llm_provider.Http_error.AcceptRejected
            { reason = "provider-turn identity fixture exhausted responses" })
   in
   let transport : Llm_provider.Llm_transport.t =
@@ -1840,7 +1840,7 @@ let test_terminal_disposition_retires_settled_provider_failure () =
              ()
              [])
       ; Error
-          (Llm_provider.Http_client.AcceptRejected
+          (Llm_provider.Http_error.AcceptRejected
              { reason = "provider failed after persisted checkpoint" })
       ]
   in
@@ -2359,7 +2359,7 @@ let test_fmt_failure_keeps_durable_run fault () =
       (* Keep reporting outside the failed formatter. A replay still fails
          the result and the exact provider-call assertion below. *)
       | [] ->
-        Error (Llm_provider.Http_client.AcceptRejected
+        Error (Llm_provider.Http_error.AcceptRejected
           { reason = "tracer failure repeated a provider request" })
     in
     let transport = Llm_provider.Llm_transport.custom
@@ -3147,7 +3147,7 @@ let test_agent_run_uses_durable_tool_authority () =
            Ok response
          | [] ->
            Error
-             (Llm_provider.Http_client.AcceptRejected
+             (Llm_provider.Http_error.AcceptRejected
                 { reason = "durable execution test exhausted responses" })
        in
        let transport : Llm_provider.Llm_transport.t =

@@ -51,11 +51,11 @@ type completion_request =
   }
 
 type sync_result =
-  { response : (Types.api_response, Http_client.http_error) result
+  { response : (Types.api_response, Http_error.http_error) result
   ; latency_ms : int option
   }
 
-type stream_result = (Types.api_response, Http_client.http_error) result
+type stream_result = (Types.api_response, Http_error.http_error) result
 
 type callbacks =
   { complete_sync : completion_request -> sync_result

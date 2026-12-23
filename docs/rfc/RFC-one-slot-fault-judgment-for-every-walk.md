@@ -222,7 +222,7 @@ exact 걸음은 판정을 가리지 않고 모두 넘기므로 이 판정을 읽
   `Anti_rationalization.failure_certainty`, `Request_observation`. 하나를 더하지 않는다.
 
 1. **만드는 곳.**
-   - `Http_client.http_error` 에 `Connect_failed of { message; kind }` 를 더한다.
+   - `Http_error.http_error` 에 `Connect_failed of { message; kind }` 를 더한다.
    - §1.4 의 연결 함수 두 쌍은 실패를 이 생성자로 돌려준다. 다른 자리는 이 생성자를 만들지 않는다.
    - 두 `make_connection` 은 TCP 연결과 TLS 감싸기를 도는 동안 난 예외를 잡는다.
      `classify_network_exn` 이 `NetworkError` 로 읽는 예외는 같은 `kind` 의 `Connect_failed` 로 돌려준다.
@@ -300,7 +300,7 @@ exact 걸음의 동작은 바뀌지 않는다. 이 실패는 지금처럼 `Befor
    `Local_admission` 에 접지 않는다. 그건 MASC 자신의 대기열이라 어느 바인딩의 이야기도 아니다.
    `Not_sent` 는 이 바인딩의 host 이름이 틀렸을 수도 있다. route 가 두 class 를 따로 적어야 운영자가 가른다.
    Keeper 걸음의 넘김은 바뀌지 않는다. 바뀌는 것은 요청 하나의 판정, route class, 증거 이름, 같은 실행 안의 다시 잇기다.
-   - 다시 잇기(`connection_recovery_sequence`)는 열린 연결을 잃었을 때의 처방이다(`Http_client.network_error_kind_loses_connection`).
+   - 다시 잇기(`connection_recovery_sequence`)는 열린 연결을 잃었을 때의 처방이다(`Http_error.network_error_kind_loses_connection`).
      열리지 않은 연결은 잃은 연결이 아니다. 그래서 `Connect_failed` 는 `kind` 와 상관없이 다시 잇지 않는다.
    - 전에는 새 연결의 TLS handshake 중 EOF·reset 이 `NetworkError {End_of_file | Connection_reset}` 로 읽혀 새 연결로 한 번 더 보냈다.
      이제 걸음은 다음 후보로 넘어간다. 후보가 하나뿐이면 턴이 끝나고, route `Connection_not_opened` 의 쉼(`rate_limit_backoff_floor_sec`)을 기다린다.

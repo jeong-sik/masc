@@ -1429,7 +1429,7 @@ let test_openrouter_reasoning_enabled_responses_request () =
         ~messages:[user_msg "Explain the evidence."] ~tools:[]) in
     let artifact = match serialized with
       | Ok artifact -> artifact
-      | Error (Llm_provider.Http_client.AcceptRejected {reason}) -> fail reason
+      | Error (Llm_provider.Http_error.AcceptRejected {reason}) -> fail reason
       | Error _ -> fail "OpenRouter Responses serialization failed" in
     check string "admitted request uses the Responses codec" "openai-responses"
       (Llm_provider.Provider_http_codec.fingerprint_tag artifact.http_codec);

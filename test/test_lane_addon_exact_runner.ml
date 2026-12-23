@@ -323,10 +323,10 @@ let test_original_incomplete_responses_body_stays_unobserved () =
     check bool "a body deadline cannot be a terminal response" true
       (Result.is_error (Receipt.of_json terminal_body_deadline));
     let module EO=Agent_core.Exact_output in
-    let module Http=Agent_core.Llm_provider.Http_client in
+    let module Http_error = Agent_core.Llm_provider.Http_error in
     let network_failure=Keeper_exact_walk_failure.(api_observation
       (EO.Completion_failed {dispatch=EO.Generation_dispatch_started;
-        error=Http.NetworkError {message="synthetic connection reset";kind=Http.Connection_reset}})
+        error=Http_error.NetworkError {message="synthetic connection reset";kind=Http_error.Connection_reset}})
       |> api_observation_to_yojson) in
     let replaced=ref false in
     let rec replace_deadline = function

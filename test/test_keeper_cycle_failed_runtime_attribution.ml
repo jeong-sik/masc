@@ -23,8 +23,8 @@ let malformed_payload_error =
   Agent_core.Error.Provider
     (Llm_provider.Error.ProviderWireError
        { provider = "unknown"
-       ; format = Llm_provider.Http_client.Sse
-       ; kind = Llm_provider.Http_client.Malformed_payload
+       ; format = Llm_provider.Http_error.Sse
+       ; kind = Llm_provider.Http_error.Malformed_payload
        ; detail = "SSE parse failed: json_error: unexpected token"
        })
 ;;

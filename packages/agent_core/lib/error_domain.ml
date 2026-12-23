@@ -1,7 +1,7 @@
 (** Fine-grained error domains using polymorphic variants. *)
 
 module Retry = Llm_provider.Retry
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 
 type provider_error =
   [ `Rate_limited of float option * string (** retry_after seconds, message *)
@@ -11,12 +11,12 @@ type provider_error =
   | `Server_error of int * string
   | `Provider_server_error of string * int * bool * string
   | `Provider_unavailable of string * string
-  | `Network_error of string option * Http_client.network_error_kind * string
-  | `Connect_failed of string option * Http_client.network_error_kind * string
+  | `Network_error of string option * Http_error.network_error_kind * string
+  | `Connect_failed of string option * Http_error.network_error_kind * string
     (** provider (when a provider error carried it), kind, detail *)
   | `Empty_completion of string * Llm_provider.Types.stop_reason * string
-  | `Provider_timeout of Http_client.timeout_phase option * string
-  | `Streaming_timeout of Http_client.timeout_phase * string * string option
+  | `Provider_timeout of Http_error.timeout_phase option * string
+  | `Streaming_timeout of Http_error.timeout_phase * string * string option
   | `Overloaded
   | `Invalid_request of Llm_provider.Retry.invalid_request_reason * string
   | `Not_found of string
@@ -25,8 +25,8 @@ type provider_error =
       Retry.input_capacity_reason * Llm_provider.Serving_constraint.t * string
   | `Provider_wire_error of
       string
-      * Http_client.provider_wire_format
-      * Http_client.provider_wire_error_kind
+      * Http_error.provider_wire_format
+      * Http_error.provider_wire_error_kind
       * string
   | `Provider_reported_error of string * string option * string
   | `Payment_required of int * float option * string
@@ -80,14 +80,14 @@ type core_error_poly =
   ]
 
 let is_streaming_timeout_phase = function
-  | Http_client.First_token | Http_client.Stream_body | Http_client.Stream_idle _ -> true
-  | Http_client.Queue
-  | Http_client.Wall_clock
-  | Http_client.Capacity_backpressure
-  | Http_client.Http_operation
-  | Http_client.Non_streaming_body
-  | Http_client.Provider_step
-  | Http_client.Unknown_timeout -> false
+  | Http_error.First_token | Http_error.Stream_body | Http_error.Stream_idle _ -> true
+  | Http_error.Queue
+  | Http_error.Wall_clock
+  | Http_error.Capacity_backpressure
+  | Http_error.Http_operation
+  | Http_error.Non_streaming_body
+  | Http_error.Provider_step
+  | Http_error.Unknown_timeout -> false
 ;;
 
 (* ── Conversion from Error.t ────────────────────── *)

@@ -45,15 +45,15 @@ type api_error =
       }
   | NetworkError of
       { message : string
-      ; kind : Http_client.network_error_kind
+      ; kind : Http_error.network_error_kind
       }
   | Connect_failed of
       { message : string
-      ; kind : Http_client.network_error_kind
+      ; kind : Http_error.network_error_kind
       }
   | Timeout of
       { message : string
-      ; phase : Http_client.timeout_phase option
+      ; phase : Http_error.timeout_phase option
       }
 
 let retry_after_of_api_error : api_error -> float option = function
@@ -131,20 +131,20 @@ let error_message = function
   | NetworkError
       { message
       ; kind =
-          ( Http_client.Connection_refused
-          | Http_client.Dns_failure
-          | Http_client.Unreachable
-          | Http_client.Tls_error
-          | Http_client.Timeout
-          | Http_client.Local_resource_exhaustion
-          | Http_client.Connection_reset
-          | Http_client.End_of_file ) as kind
+          ( Http_error.Connection_refused
+          | Http_error.Dns_failure
+          | Http_error.Unreachable
+          | Http_error.Tls_error
+          | Http_error.Timeout
+          | Http_error.Local_resource_exhaustion
+          | Http_error.Connection_reset
+          | Http_error.End_of_file ) as kind
       } ->
-    Printf.sprintf "Network error (%s): %s" (Http_client.network_error_kind_to_string kind) message
+    Printf.sprintf "Network error (%s): %s" (Http_error.network_error_kind_to_string kind) message
   | Connect_failed { message; kind } ->
     Printf.sprintf
       "Connect failed (%s): %s"
-      (Http_client.network_error_kind_to_string kind)
+      (Http_error.network_error_kind_to_string kind)
       message
   | Timeout r ->
     (* The phase is the whole diagnostic value of a timeout -- a stalled stream
@@ -155,7 +155,7 @@ let error_message = function
       match r.phase with
       | None -> ""
       | Some phase ->
-        Printf.sprintf " phase=%s" (Http_client.timeout_phase_to_label phase)
+        Printf.sprintf " phase=%s" (Http_error.timeout_phase_to_label phase)
     in
     Printf.sprintf "Timeout%s: %s" phase_suffix r.message
 ;;
@@ -164,7 +164,7 @@ let is_retryable = function
   | RateLimited _ -> true
   | Overloaded _ | ServerError _ | Timeout _ -> true
   | NetworkError { kind; _ } | Connect_failed { kind; _ } ->
-    not (Http_client.network_error_kind_is_non_retryable kind)
+    not (Http_error.network_error_kind_is_non_retryable kind)
   | InvalidRequest { reason = Json_parse_error; _ } ->
     (* Malformed JSON from model output is transient — retry may produce valid JSON. *)
     true
@@ -622,16 +622,16 @@ let classify_error ~retry_after_header ~status ~body : api_error =
    than JSON was not kept: it is classified from the status alone, as any
    body with no JSON fields is, and the record names its media type and
    length instead of its text. *)
-let classify_refusal ~retry_after_header ~status ~(body : Http_client.refusal_body) : api_error =
+let classify_refusal ~retry_after_header ~status ~(body : Http_error.refusal_body) : api_error =
   match body with
-  | Http_client.Received body -> classify_error ~retry_after_header ~status ~body
-  | Http_client.Received_not_json _ ->
+  | Http_error.Received body -> classify_error ~retry_after_header ~status ~body
+  | Http_error.Received_not_json _ ->
     classify_status
       ~retry_after_header
       ~status
       ~body:""
-      ~message:(Printf.sprintf "HTTP %d: %s" status (Http_client.refusal_body_text body))
-  | Http_client.Not_received_in_window ->
+      ~message:(Printf.sprintf "HTTP %d: %s" status (Http_error.refusal_body_text body))
+  | Http_error.Not_received_in_window ->
     InvalidRequest
       { message =
           Printf.sprintf

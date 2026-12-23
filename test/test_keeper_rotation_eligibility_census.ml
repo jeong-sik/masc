@@ -89,7 +89,7 @@ let provider_network_error =
   Agent_core.Error.Provider
     (Llm_provider.Error.NetworkError
        { provider = "ollama_cloud"
-       ; kind = Llm_provider.Http_client.Unknown
+       ; kind = Llm_provider.Http_error.Unknown
        ; timeout_phase = None
        ; detail = "failed to resolve hostname: ollama.com"
        })
@@ -115,7 +115,7 @@ let api_network_error =
   Agent_core.Error.Api
     (Agent_core.Retry.NetworkError
        { message = "failed to resolve hostname: ollama.com"
-       ; kind = Llm_provider.Http_client.Unknown
+       ; kind = Llm_provider.Http_error.Unknown
        })
 
 let api_payment_required =
@@ -184,7 +184,7 @@ let provider_authorization_error =
 
 let api_attempt_rejected =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
-    (Llm_provider.Http_client.AcceptRejected
+    (Llm_provider.Http_error.AcceptRejected
        { reason = "selected runtime cannot encode the request" })
 
 (* A provider's own 400, as the HTTP classifier reads it. On 2026-09-04
@@ -245,7 +245,7 @@ let provider_terminal =
   Agent_core.Error.Provider
     (Llm_provider.Error.ProviderTerminal
        { provider = "claude_code"
-       ; kind = Llm_provider.Http_client.Session_conflict
+       ; kind = Llm_provider.Http_error.Session_conflict
        ; detail = "session already in use"
        })
 
@@ -253,8 +253,8 @@ let provider_wire_malformed_payload =
   Agent_core.Error.Provider
     (Llm_provider.Error.ProviderWireError
        { provider = "glm"
-       ; format = Llm_provider.Http_client.Sse
-       ; kind = Llm_provider.Http_client.Malformed_payload
+       ; format = Llm_provider.Http_error.Sse
+       ; kind = Llm_provider.Http_error.Malformed_payload
        ; detail = "malformed SSE payload"
        })
 

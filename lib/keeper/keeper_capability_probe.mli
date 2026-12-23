@@ -120,7 +120,7 @@ val arguments_problem_json : Llm_provider.Tool_call_input.parse_error -> Yojson.
     callers that render [Tool_arguments_unreadable] without linking the
     provider library themselves. *)
 
-val detail_of_http_error : Llm_provider.Http_client.http_error -> string
+val detail_of_http_error : Llm_provider.Http_error.http_error -> string
 (** Render a provider error for [Provider_rejected.detail]. Exhaustive over
     the closed error type; an [Unknown_provider_failure] keeps its raw
     exception reason so an operator can tell a seeding bug from a quota

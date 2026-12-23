@@ -769,9 +769,9 @@ let turn_failure_to_provider_error error ~detail codex_error_info =
       ( Runtime_codex_app_server.Codex_error_info.Http_connection_failed _
       | Runtime_codex_app_server.Codex_error_info.Response_stream_connection_failed _ )
     ->
-    network Llm_provider.Http_client.Unknown
+    network Llm_provider.Http_error.Unknown
   | Some (Runtime_codex_app_server.Codex_error_info.Response_stream_disconnected _) ->
-    network Llm_provider.Http_client.End_of_file
+    network Llm_provider.Http_error.End_of_file
   | Some Runtime_codex_app_server.Codex_error_info.Unauthorized ->
     Llm_provider.Error.AuthError { provider; detail }
   (* Answered above: these two are the spent-usage refusal. *)

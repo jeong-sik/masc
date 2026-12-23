@@ -158,16 +158,16 @@ let start_completion
     | Error err ->
       let reason, message =
         match err with
-        | Http_client.HttpError { code; _ } ->
+        | Http_error.HttpError { code; _ } ->
           (if code = 429 then Metrics.Rate_limit else Metrics.Unknown),
           Printf.sprintf "HTTP %d" code
-        | Http_client.TimeoutError { message; _ } -> Metrics.Timeout, message
-        | Http_client.AcceptRejected { reason } -> Metrics.Unknown, reason
-        | Http_client.NetworkError { message; _ }
-        | Http_client.Connect_failed { message; _ }
-        | Http_client.ProviderTerminal { message; _ } -> Metrics.Unknown, message
-        | Http_client.ProviderFailure { kind; message } ->
-          Metrics.Unknown, Http_client.provider_failure_to_string ~kind ~message
+        | Http_error.TimeoutError { message; _ } -> Metrics.Timeout, message
+        | Http_error.AcceptRejected { reason } -> Metrics.Unknown, reason
+        | Http_error.NetworkError { message; _ }
+        | Http_error.Connect_failed { message; _ }
+        | Http_error.ProviderTerminal { message; _ } -> Metrics.Unknown, message
+        | Http_error.ProviderFailure { kind; message } ->
+          Metrics.Unknown, Http_error.provider_failure_to_string ~kind ~message
       in
       Metrics.deliver (fun () -> metrics.on_error ~provider ~model_id ~message ~reason);
       Error err
@@ -199,7 +199,7 @@ let complete_prepared_sync
       ~(prepared : Prepared_completion_request.t)
       ?(model_identity = Configured_model_fallback)
       ?(cache : Cache.t option)
-      ?(connection_cache : Http_client.cache option)
+      ?(connection_cache : Http_connection.cache option)
       ?(metrics : Metrics.t option)
       ?body_timeout_s
       ~call_bound
@@ -344,13 +344,13 @@ let complete_prepared_sync
                  Completion_outcome.interrupted_unobserved
                    { Llm_transport.response =
                      Error
-                       (Http_client.TimeoutError
+                       (Http_error.TimeoutError
                           { message =
                               Printf.sprintf
                                 "body_timeout_s deadline exceeded after %.17gs \
                                  (Complete.complete injected sync transport)"
                                 timeout_s
-                          ; phase = Http_client.Non_streaming_body
+                          ; phase = Http_error.Non_streaming_body
                           })
                  ; latency_ms = None
                  }))
@@ -389,7 +389,7 @@ let complete_prepared_sync
            let call_deadline_exceeded ~wrap ~phase ~stage =
              wrap { Llm_transport.response =
                  Error
-                   (Http_client.TimeoutError
+                   (Http_error.TimeoutError
                       { message =
                           Printf.sprintf
                             "call_timeout_s deadline exceeded after %.17gs %s (Complete.complete)"
@@ -413,7 +413,7 @@ let complete_prepared_sync
               call_deadline_exceeded
                 ~wrap:(preserve_prepared_body ~transport ~admitted_body
                   ~unobserved:Completion_outcome.before_serialization)
-                ~phase:Http_client.Queue
+                ~phase:Http_error.Queue
                 ~stage:"before a provider admission permit was granted"
             | Error Provider_admission.Permit_granted_as_deadline_passed ->
               (* Nothing was sent, and the permit went straight back. Still
@@ -421,13 +421,13 @@ let complete_prepared_sync
               call_deadline_exceeded
                 ~wrap:(preserve_prepared_body ~transport ~admitted_body
                   ~unobserved:Completion_outcome.before_serialization)
-                ~phase:Http_client.Queue
+                ~phase:Http_error.Queue
                 ~stage:"with a provider admission permit granted as the deadline passed"
             | Error Provider_admission.Work_expired ->
               call_deadline_exceeded
                 ~wrap:(preserve_prepared_body ~transport ~admitted_body
                   ~unobserved:Completion_outcome.interrupted_unobserved)
-                ~phase:Http_client.Non_streaming_body
+                ~phase:Http_error.Non_streaming_body
                 ~stage:"during the provider round trip")
        in
        let transport_outcome = with_status_delivery admitted_dispatch in
@@ -565,7 +565,7 @@ let complete_prepared_stream
       ~(prepared : Prepared_completion_request.t)
       ~(on_event : Types.sse_event -> unit)
       ?metrics
-      ?(connection_cache : Http_client.cache option)
+      ?(connection_cache : Http_connection.cache option)
       ?(on_telemetry : (Telemetry_event.t -> unit) option)
       ()
   =
@@ -732,14 +732,14 @@ let complete_prepared_stream
            preserve_prepared_body ~transport ~admitted_body
              ~unobserved:Completion_outcome.before_serialization
              (Error
-               (Http_client.TimeoutError
+               (Http_error.TimeoutError
                 { message =
                     Printf.sprintf
                       "admission_timeout_s deadline exceeded after %.17gs before a \
                        provider admission permit was granted (Complete.complete_stream)%s"
                       admission_timeout_s
                       admission_snapshot
-                ; phase = Http_client.Queue
+                ; phase = Http_error.Queue
                 })))
     in
     Completion_outcome.map_result
@@ -877,7 +877,7 @@ let complete_stream_serialized
 let make_http_transport
       ?clock
       ?body_timeout_s
-      ?(connection_cache : Http_client.cache option)
+      ?(connection_cache : Http_connection.cache option)
       ?latency_counter
       ~sw
       ~net

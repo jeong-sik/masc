@@ -15,8 +15,8 @@ let encode ~fields json =
   then
     let body = Yojson.Safe.to_string json in
     match fields with
-    | Stream_only -> Http_client.inject_stream_param body
-    | Stream_with_usage -> Http_client.inject_stream_and_options body
+    | Stream_only -> Stream_request_fields.inject_stream_param body
+    | Stream_with_usage -> Stream_request_fields.inject_stream_and_options body
   else
     match json with
     | `Assoc members ->
@@ -35,5 +35,5 @@ let encode ~fields json =
       in
       Ok (Compact_json.to_string (`Assoc members))
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      Error Http_client.Body_not_object
+      Error Stream_request_fields.Body_not_object
 ;;

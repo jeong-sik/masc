@@ -43,7 +43,7 @@ let deadline_slack_s = 5.0
 let queue_timeout = function
   | Agent_core.Error.Provider
       (Llm_provider.Error.Timeout
-         { timeout_phase = Some Llm_provider.Http_client.Queue; _ }) -> true
+         { timeout_phase = Some Llm_provider.Http_error.Queue; _ }) -> true
   | _ -> false
 ;;
 

@@ -324,9 +324,9 @@ let test_core_error_of_http_error_labels_provider () =
   (* #28852: a first-token timeout must name its provider; without the label
      every provider timeout in the fleet read "Provider 'unknown'". *)
   let timeout_error =
-    Llm_provider.Http_client.TimeoutError
+    Llm_provider.Http_error.TimeoutError
       { message = "first_event_timeout_s deadline exceeded while awaiting_first_event"
-      ; phase = Llm_provider.Http_client.First_token
+      ; phase = Llm_provider.Http_error.First_token
       }
   in
   (match
@@ -353,10 +353,10 @@ let test_core_error_label_populates_affected_provider () =
      for 'unknown'). Dashboards echo this field; retry/ownership logic
     ignores it — pin the improvement so it cannot silently regress. *)
   let capacity_error =
-    Llm_provider.Http_client.ProviderFailure
+    Llm_provider.Http_error.ProviderFailure
       { kind =
-          Llm_provider.Http_client.Capacity_exhausted
-            { scope = Llm_provider.Http_client.Failure_scope_unknown
+          Llm_provider.Http_error.Capacity_exhausted
+            { scope = Llm_provider.Http_error.Failure_scope_unknown
             ; retry_after = None
             ; model = None
             }
@@ -388,10 +388,10 @@ let test_core_error_preserves_streaming_timeout_phase () =
   @@ fun env ->
   let net = Eio.Stdenv.net env in
   let timeout_error =
-    Llm_provider.Http_client.TimeoutError
+    Llm_provider.Http_error.TimeoutError
       { message = "stream stalled"
       ; phase =
-          Llm_provider.Http_client.Stream_idle Llm_provider.Http_client.Streaming_thinking
+          Llm_provider.Http_error.Stream_idle Llm_provider.Http_error.Streaming_thinking
       }
   in
   let transport : Llm_provider.Llm_transport.t =
@@ -438,7 +438,7 @@ let test_core_error_preserves_streaming_timeout_phase () =
     Alcotest.(check string)
       "phase"
       "stream_idle:streaming_thinking"
-      (Llm_provider.Http_client.timeout_phase_to_label phase);
+      (Llm_provider.Http_error.timeout_phase_to_label phase);
     Alcotest.(check string) "detail" "stream stalled" detail
   | _ -> Alcotest.failf "expected provider timeout, got %s" (Error.to_string err)
 ;;

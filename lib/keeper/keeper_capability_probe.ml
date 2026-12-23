@@ -109,43 +109,43 @@ type invocation =
    reason must survive into the detail: it carries the raw exception
    (e.g. No_default_generator), and dropping it turned a one-line
    diagnosis into an archaeology dig (2026-08-16). *)
-let detail_of_http_error (err : Llm_provider.Http_client.http_error) : string =
+let detail_of_http_error (err : Llm_provider.Http_error.http_error) : string =
   match err with
-  | Llm_provider.Http_client.HttpError { code; body; _ } ->
+  | Llm_provider.Http_error.HttpError { code; body; _ } ->
     Printf.sprintf
       "HTTP %d: %s"
       code
-      (String.trim (Llm_provider.Http_client.refusal_body_text body))
-  | Llm_provider.Http_client.NetworkError { message; _ } ->
+      (String.trim (Llm_provider.Http_error.refusal_body_text body))
+  | Llm_provider.Http_error.NetworkError { message; _ } ->
     Printf.sprintf "network: %s" message
-  | Llm_provider.Http_client.Connect_failed { message; _ } ->
+  | Llm_provider.Http_error.Connect_failed { message; _ } ->
     Printf.sprintf "connect failed: %s" message
-  | Llm_provider.Http_client.TimeoutError { message; _ } ->
+  | Llm_provider.Http_error.TimeoutError { message; _ } ->
     Printf.sprintf "timeout: %s" message
-  | Llm_provider.Http_client.AcceptRejected { reason } ->
+  | Llm_provider.Http_error.AcceptRejected { reason } ->
     Printf.sprintf "accept rejected: %s" reason
-  | Llm_provider.Http_client.ProviderTerminal { message; _ } ->
+  | Llm_provider.Http_error.ProviderTerminal { message; _ } ->
     Printf.sprintf "provider terminal: %s" message
-  | Llm_provider.Http_client.ProviderFailure
-      { kind = Llm_provider.Http_client.Unknown_provider_failure { reason = Some reason }
+  | Llm_provider.Http_error.ProviderFailure
+      { kind = Llm_provider.Http_error.Unknown_provider_failure { reason = Some reason }
       ; message
       } ->
     Printf.sprintf "provider failure: %s (%s)" message reason
-  | Llm_provider.Http_client.ProviderFailure
+  | Llm_provider.Http_error.ProviderFailure
       { kind =
-          ( Llm_provider.Http_client.Capacity_exhausted _
-          | Llm_provider.Http_client.Hard_quota _
-          | Llm_provider.Http_client.Capability_mismatch _
-          | Llm_provider.Http_client.Cli_policy_invalid _
-          | Llm_provider.Http_client.Cli_startup_failed _
-          | Llm_provider.Http_client.Provider_parse_error _
-          | Llm_provider.Http_client.Provider_wire_error _
-          | Llm_provider.Http_client.Provider_reported_error _
-          | Llm_provider.Http_client.Provider_interrupted
-          | Llm_provider.Http_client.Response_body_too_large _
-          | Llm_provider.Http_client.Empty_completion _
-          | Llm_provider.Http_client.Context_overflow _
-          | Llm_provider.Http_client.Unknown_provider_failure { reason = None } )
+          ( Llm_provider.Http_error.Capacity_exhausted _
+          | Llm_provider.Http_error.Hard_quota _
+          | Llm_provider.Http_error.Capability_mismatch _
+          | Llm_provider.Http_error.Cli_policy_invalid _
+          | Llm_provider.Http_error.Cli_startup_failed _
+          | Llm_provider.Http_error.Provider_parse_error _
+          | Llm_provider.Http_error.Provider_wire_error _
+          | Llm_provider.Http_error.Provider_reported_error _
+          | Llm_provider.Http_error.Provider_interrupted
+          | Llm_provider.Http_error.Response_body_too_large _
+          | Llm_provider.Http_error.Empty_completion _
+          | Llm_provider.Http_error.Context_overflow _
+          | Llm_provider.Http_error.Unknown_provider_failure { reason = None } )
       ; message
       } ->
     Printf.sprintf "provider failure: %s" message

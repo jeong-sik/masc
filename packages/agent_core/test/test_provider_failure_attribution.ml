@@ -1,6 +1,6 @@
 open Agent_core
 module Attribution = Provider_failure_attribution
-module Http = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module PC = Llm_provider.Provider_config
 
 let check_bool label expected actual = Alcotest.(check bool) label expected actual
@@ -199,22 +199,22 @@ let test_closed_ownership_matrix () =
     "401 with identity is credential pool"
     Attribution.Credential_pool
     with_credential
-    (Http.HttpError { code = 401; body = Http.Received "auth"; retry_after_header = None });
+    (Http_error.HttpError { code = 401; body = Http_error.Received "auth"; retry_after_header = None });
   check_ownership
     "401 without identity fails local"
     Attribution.Unclassified
     without_credential
-    (Http.HttpError { code = 401; body = Http.Received "auth"; retry_after_header = None });
+    (Http_error.HttpError { code = 401; body = Http_error.Received "auth"; retry_after_header = None });
   check_ownership
     "402 with identity is credential pool"
     Attribution.Credential_pool
     with_credential
-    (Http.HttpError { code = 402; body = Http.Received "payment"; retry_after_header = None });
+    (Http_error.HttpError { code = 402; body = Http_error.Received "payment"; retry_after_header = None });
   check_ownership
     "402 without identity fails local"
     Attribution.Unclassified
     without_credential
-    (Http.HttpError { code = 402; body = Http.Received "payment"; retry_after_header = None });
+    (Http_error.HttpError { code = 402; body = Http_error.Received "payment"; retry_after_header = None });
   (* 429 is handled by its own dedicated test below (test_429_capacity_evidence):
      it is no longer part of the generic "ambiguous" catch-all — it now routes
      through the typed capacity vocabulary instead of [Http_status]. *)
@@ -224,21 +224,21 @@ let test_closed_ownership_matrix () =
          (Printf.sprintf "ambiguous HTTP %d" code)
          Attribution.Unclassified
          with_credential
-         (Http.HttpError { code; body = Http.Received "ambiguous"; retry_after_header = None }))
+         (Http_error.HttpError { code; body = Http_error.Received "ambiguous"; retry_after_header = None }))
     [ 403 ];
   check_ownership
     "binding HTTP 404"
     Attribution.Runtime_binding
     with_credential
-    (Http.HttpError { code = 404; body = Http.Received "binding"; retry_after_header = None });
+    (Http_error.HttpError { code = 404; body = Http_error.Received "binding"; retry_after_header = None });
   List.iter
     (fun code ->
        check_ownership
          (Printf.sprintf "ambiguous server HTTP %d" code)
          Attribution.Unclassified
          with_credential
-         (Http.HttpError
-            { code; body = Http.Received "ambiguous server failure"; retry_after_header = None }))
+         (Http_error.HttpError
+            { code; body = Http_error.Received "ambiguous server failure"; retry_after_header = None }))
     [ 500; 503 ];
   List.iter
     (fun kind ->
@@ -246,33 +246,33 @@ let test_closed_ownership_matrix () =
          "endpoint network evidence"
          Attribution.Endpoint
          with_credential
-         (Http.NetworkError { message = "network detail"; kind }))
-    [ Http.Connection_refused
-    ; Http.Dns_failure
-    ; Http.Tls_error
-    ; Http.Connection_reset
-    ; Http.End_of_file
+         (Http_error.NetworkError { message = "network detail"; kind }))
+    [ Http_error.Connection_refused
+    ; Http_error.Dns_failure
+    ; Http_error.Tls_error
+    ; Http_error.Connection_reset
+    ; Http_error.End_of_file
     ];
   check_ownership
     "local resource exhaustion is attempt local"
     Attribution.Attempt_local
     with_credential
-    (Http.NetworkError
-       { message = "local resource detail"; kind = Http.Local_resource_exhaustion });
+    (Http_error.NetworkError
+       { message = "local resource detail"; kind = Http_error.Local_resource_exhaustion });
   (* No route names neither this host's network nor the endpoint's path. *)
   check_ownership
     "no route to the network or host is unclassified"
     Attribution.Unclassified
     with_credential
-    (Http.NetworkError { message = "no route detail"; kind = Http.Unreachable });
+    (Http_error.NetworkError { message = "no route detail"; kind = Http_error.Unreachable });
   check_ownership
     "provider first-token timeout is not widened"
     Attribution.Unclassified
     with_credential
-    (Http.TimeoutError { message = "first token"; phase = Http.First_token });
+    (Http_error.TimeoutError { message = "first token"; phase = Http_error.First_token });
   let capacity scope =
-    Http.ProviderFailure
-      { kind = Http.Capacity_exhausted { scope; retry_after = None; model = None }
+    Http_error.ProviderFailure
+      { kind = Http_error.Capacity_exhausted { scope; retry_after = None; model = None }
       ; message = "capacity"
       }
   in
@@ -280,54 +280,54 @@ let test_closed_ownership_matrix () =
     "model capacity"
     Attribution.Runtime_binding
     with_credential
-    (capacity Http.Failure_scope_model);
+    (capacity Http_error.Failure_scope_model);
   check_ownership
     "account capacity"
     Attribution.Credential_pool
     with_credential
-    (capacity Http.Failure_scope_account);
+    (capacity Http_error.Failure_scope_account);
   check_ownership
     "account capacity without identity fails local"
     Attribution.Unclassified
     without_credential
-    (capacity Http.Failure_scope_account);
+    (capacity Http_error.Failure_scope_account);
   check_ownership
     "region capacity"
     Attribution.Provider_region
     with_credential
-    (capacity Http.Failure_scope_region);
+    (capacity Http_error.Failure_scope_region);
   check_ownership
     "provider capacity"
     Attribution.Provider
     with_credential
-    (capacity Http.Failure_scope_provider);
+    (capacity Http_error.Failure_scope_provider);
   check_ownership
     "parse is attempt local"
     Attribution.Attempt_local
     with_credential
-    (Http.ProviderFailure
-       { kind = Http.Provider_parse_error { parser = Some "fixture" }
+    (Http_error.ProviderFailure
+       { kind = Http_error.Provider_parse_error { parser = Some "fixture" }
        ; message = "parse detail"
        });
   check_ownership
     "provider-reported envelope is not attributed locally"
     Attribution.Unclassified
     with_credential
-    (Http.ProviderFailure
-       { kind = Http.Provider_reported_error { error_type = Some "rate_limit_exceeded" }
+    (Http_error.ProviderFailure
+       { kind = Http_error.Provider_reported_error { error_type = Some "rate_limit_exceeded" }
        ; message = "provider-reported detail"
        });
   check_ownership
     "terminal is session local"
     Attribution.Session_local
     with_credential
-    (Http.ProviderTerminal { kind = Http.Session_conflict; message = "session detail" });
+    (Http_error.ProviderTerminal { kind = Http_error.Session_conflict; message = "session detail" });
   check_ownership
     "typed CLI startup auth"
     Attribution.Credential_pool
     with_credential
-    (Http.ProviderFailure
-       { kind = Http.Cli_startup_failed { reason = Http.Authentication_unavailable }
+    (Http_error.ProviderFailure
+       { kind = Http_error.Cli_startup_failed { reason = Http_error.Authentication_unavailable }
        ; message = "startup detail"
        });
   check_detailed_ownership
@@ -349,12 +349,12 @@ let test_closed_ownership_matrix () =
   check_retains_binding
     "session conflict retains attempted binding"
     with_credential
-    (Http.ProviderTerminal { kind = Http.Session_conflict; message = "session detail" });
+    (Http_error.ProviderTerminal { kind = Http_error.Session_conflict; message = "session detail" });
   check_retains_binding
     "CLI startup retains attempted binding"
     with_credential
-    (Http.ProviderFailure
-       { kind = Http.Cli_startup_failed { reason = Http.Authentication_unavailable }
+    (Http_error.ProviderFailure
+       { kind = Http_error.Cli_startup_failed { reason = Http_error.Authentication_unavailable }
        ; message = "startup detail"
        })
 ;;
@@ -373,9 +373,9 @@ let test_closed_ownership_matrix () =
 let test_429_capacity_evidence () =
   let with_credential = identity ~api_key:"credential-a" () in
   let body_only =
-    Http.HttpError
+    Http_error.HttpError
       { code = 429
-      ; body = Http.Received {|{"error":{"retry_after":7.0,"message":"slow down"}}|}
+      ; body = Http_error.Received {|{"error":{"retry_after":7.0,"message":"slow down"}}|}
       ; retry_after_header = None
       }
   in
@@ -385,8 +385,8 @@ let test_429_capacity_evidence () =
            { ownership = Attribution.Unclassified
            ; evidence =
                Attribution.Provider_failure
-                 (Http.Capacity_exhausted
-                    { scope = Http.Failure_scope_unknown
+                 (Http_error.Capacity_exhausted
+                    { scope = Http_error.Failure_scope_unknown
                     ; retry_after = Some ra
                     ; model = None
                     })
@@ -396,9 +396,9 @@ let test_429_capacity_evidence () =
      } -> check_bool "body retry_after carried" true (Float.equal ra 7.0)
    | _ -> Alcotest.fail "expected typed capacity evidence with body retry_after");
   let header_fallback =
-    Http.HttpError
+    Http_error.HttpError
       { code = 429
-      ; body = Http.Received {|{"error":"too many concurrent requests"}|}
+      ; body = Http_error.Received {|{"error":"too many concurrent requests"}|}
       ; retry_after_header = Some 15.0
       }
   in
@@ -408,8 +408,8 @@ let test_429_capacity_evidence () =
           { ownership = Attribution.Unclassified
           ; evidence =
               Attribution.Provider_failure
-                (Http.Capacity_exhausted
-                   { scope = Http.Failure_scope_unknown
+                (Http_error.Capacity_exhausted
+                   { scope = Http_error.Failure_scope_unknown
                    ; retry_after = Some ra
                    ; model = None
                    })
@@ -458,8 +458,8 @@ let provider_config () =
     ()
 ;;
 
-let transport_error : Http.http_error =
-  Http.NetworkError { message = "dns fixture"; kind = Http.Dns_failure }
+let transport_error : Http_error.http_error =
+  Http_error.NetworkError { message = "dns fixture"; kind = Http_error.Dns_failure }
 ;;
 
 let failing_transport error : Llm_provider.Llm_transport.t =
@@ -561,8 +561,8 @@ let test_agent_sync_stream_and_legacy_projection () =
 let test_empty_completion_overflow_types_as_context_overflow () =
   match
     Attribution.core_error_of_http_error
-      (Http.ProviderFailure
-         { kind = Http.Empty_completion { stop_reason = Types.ContextWindowExceeded }
+      (Http_error.ProviderFailure
+         { kind = Http_error.Empty_completion { stop_reason = Types.ContextWindowExceeded }
          ; message = "provider returned an empty assistant turn"
          })
   with
@@ -576,8 +576,8 @@ let test_empty_completion_overflow_types_as_context_overflow () =
 let test_provider_reported_overflow_types_as_context_overflow () =
   match
     Attribution.core_error_of_http_error
-      (Http.ProviderFailure
-         { kind = Http.Context_overflow { limit = None }
+      (Http_error.ProviderFailure
+         { kind = Http_error.Context_overflow { limit = None }
          ; message = "Prompt exceeds max length"
          })
   with
@@ -592,8 +592,8 @@ let test_provider_reported_overflow_types_as_context_overflow () =
 let test_empty_completion_end_turn_is_its_own_variant () =
   match
     Attribution.core_error_of_http_error
-      (Http.ProviderFailure
-         { kind = Http.Empty_completion { stop_reason = Types.EndTurn }
+      (Http_error.ProviderFailure
+         { kind = Http_error.Empty_completion { stop_reason = Types.EndTurn }
          ; message = "provider returned an empty assistant turn"
          })
   with
@@ -611,8 +611,8 @@ let test_empty_completion_unmodeled_stop_reason_fails_loud () =
   let token = "provider_specific_overflow" in
   let detail = "provider returned an empty assistant turn" in
   match Attribution.core_error_of_http_error ~provider:"fixture"
-      (Http.ProviderFailure
-         { kind = Http.Empty_completion { stop_reason = Types.Unknown token }; message = detail }) with
+      (Http_error.ProviderFailure
+         { kind = Http_error.Empty_completion { stop_reason = Types.Unknown token }; message = detail }) with
   | Error.Provider (Llm_provider.Error.EmptyCompletion observed as provider_error) ->
     check_string "provider retained" "fixture" observed.provider;
     check_bool "unknown token remains typed" true (observed.stop_reason = Types.Unknown token);
@@ -625,8 +625,8 @@ let test_error_boundary_unmodeled_stop_reason_stays_typed () =
   let token = "provider_specific_overflow" in
   let detail = "provider returned an empty assistant turn" in
   match Llm_provider.Error.of_http_error ~provider:"fixture"
-      (Http.ProviderFailure
-         { kind = Http.Empty_completion { stop_reason = Types.Unknown token }; message = detail }) with
+      (Http_error.ProviderFailure
+         { kind = Http_error.Empty_completion { stop_reason = Types.Unknown token }; message = detail }) with
   | Llm_provider.Error.EmptyCompletion observed ->
     check_string "provider retained" "fixture" observed.provider;
     check_bool "unknown token remains typed" true (observed.stop_reason = Types.Unknown token);
@@ -650,7 +650,7 @@ let test_stream_finalization_keeps_empty_completion_evidence () =
     Attribution.Attempt_local
     attribution.ownership;
   match attribution.evidence with
-  | Attribution.Provider_failure (Http.Empty_completion { stop_reason = Types.EndTurn })
+  | Attribution.Provider_failure (Http_error.Empty_completion { stop_reason = Types.EndTurn })
     -> ()
   | _ -> Alcotest.fail "expected typed empty-completion evidence"
 ;;
@@ -662,9 +662,9 @@ let test_stream_finalization_keeps_empty_completion_evidence () =
    network kind gives. *)
 let test_connect_failed_keeps_its_name () =
   let binding = identity ~api_key:"credential-a" () in
-  let error = Http.Connect_failed { message = "lookup detail"; kind = Http.Dns_failure } in
+  let error = Http_error.Connect_failed { message = "lookup detail"; kind = Http_error.Dns_failure } in
   (match Attribution.core_error_of_http_error ~provider:"fixture" error with
-   | Error.Api (Llm_provider.Retry.Connect_failed { message = "lookup detail"; kind = Http.Dns_failure })
+   | Error.Api (Llm_provider.Retry.Connect_failed { message = "lookup detail"; kind = Http_error.Dns_failure })
      -> ()
    | other ->
      Alcotest.failf "connect failure became %s" (Error.to_string other));
@@ -683,8 +683,8 @@ let test_attribution_json_omits_diagnostics () =
   let detailed =
     Attribution.of_http_error
       ~binding
-      (Http.NetworkError
-         { message = "sensitive diagnostic body"; kind = Http.Dns_failure })
+      (Http_error.NetworkError
+         { message = "sensitive diagnostic body"; kind = Http_error.Dns_failure })
   in
   let attribution = Option.get detailed.provider_failure in
   let rendered = Attribution.to_yojson attribution |> Yojson.Safe.to_string in
@@ -701,8 +701,8 @@ let test_attribution_json_omits_diagnostics () =
   let empty =
     Attribution.of_http_error
       ~binding
-      (Http.ProviderFailure
-         { kind = Http.Empty_completion { stop_reason = Types.Unknown unknown_stop }
+      (Http_error.ProviderFailure
+         { kind = Http_error.Empty_completion { stop_reason = Types.Unknown unknown_stop }
          ; message = "sensitive empty detail"
          })
   in

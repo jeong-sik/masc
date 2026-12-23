@@ -11,7 +11,7 @@
     a byte and read the elapsed time off the clock, so a hang is a failure
     at [outer_budget_s] and not a wait. *)
 
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 
 let outer_budget_s = 10.0
 let connect_budget_s = 0.5
@@ -46,19 +46,19 @@ let start_silent_server ~sw ~net =
 ;;
 
 type outcome =
-  | Ended of (unit, Http_client.http_error) result
+  | Ended of (unit, Http_error.http_error) result
   | Hung
 
 let describe = function
   | Hung -> Printf.sprintf "hung past the %.0fs guard" outer_budget_s
   | Ended (Ok ()) -> "returned Ok"
-  | Ended (Error (Http_client.TimeoutError { phase; message })) ->
-    Printf.sprintf "TimeoutError phase=%s (%s)" (Http_client.timeout_phase_to_label phase) message
-  | Ended (Error (Http_client.NetworkError { message; _ })) -> "NetworkError " ^ message
-  | Ended (Error (Http_client.Connect_failed { message; _ })) -> "Connect_failed " ^ message
-  | Ended (Error (Http_client.AcceptRejected { reason })) -> "AcceptRejected " ^ reason
-  | Ended (Error (Http_client.HttpError { code; _ })) -> Printf.sprintf "HttpError %d" code
-  | Ended (Error (Http_client.ProviderTerminal _ | Http_client.ProviderFailure _)) ->
+  | Ended (Error (Http_error.TimeoutError { phase; message })) ->
+    Printf.sprintf "TimeoutError phase=%s (%s)" (Http_error.timeout_phase_to_label phase) message
+  | Ended (Error (Http_error.NetworkError { message; _ })) -> "NetworkError " ^ message
+  | Ended (Error (Http_error.Connect_failed { message; _ })) -> "Connect_failed " ^ message
+  | Ended (Error (Http_error.AcceptRejected { reason })) -> "AcceptRejected " ^ reason
+  | Ended (Error (Http_error.HttpError { code; _ })) -> Printf.sprintf "HttpError %d" code
+  | Ended (Error (Http_error.ProviderTerminal _ | Http_error.ProviderFailure _)) ->
     "a provider error"
 ;;
 
@@ -113,7 +113,7 @@ let test_a_silent_server_ends_the_sync_call_at_the_connect_budget () =
   in
   let elapsed = Eio.Time.now clock -. started in
   (match outcome with
-   | Ended (Error (Http_client.TimeoutError { phase = Http_client.Http_operation; _ })) -> ()
+   | Ended (Error (Http_error.TimeoutError { phase = Http_error.Http_operation; _ })) -> ()
    | other ->
      Alcotest.failf
        "expected TimeoutError phase=http_operation, got %s after %.2fs"
@@ -139,7 +139,7 @@ let test_a_connect_budget_without_a_clock_is_refused_before_dispatch () =
   @@ fun ~sw ~clock:_ ~net ->
   let config = config_for ~port:closed_port ~connect_timeout_s:(Some connect_budget_s) in
   match complete ~sw ~net ~config () with
-  | Error (Http_client.AcceptRejected { reason }) ->
+  | Error (Http_error.AcceptRejected { reason }) ->
     Alcotest.(check string)
       "the refusal names the budget and the missing clock"
       "post_sync_once: connect_timeout_s was supplied without the clock required to enforce it"

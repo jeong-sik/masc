@@ -838,7 +838,7 @@ let test_timeout_projection_preserves_phase () =
       (Agent_core.Error.Api
          (Agent_core.Retry.Timeout
             { message = "per-provider timeout after 90.0s"
-            ; phase = Some Llm_provider.Http_client.Queue
+            ; phase = Some Llm_provider.Http_error.Queue
             }))
   in
   check
@@ -850,8 +850,8 @@ let test_timeout_projection_preserves_phase () =
     (option string)
     "typed phase"
     (Some
-       (Llm_provider.Http_client.timeout_phase_to_label
-          Llm_provider.Http_client.Queue))
+       (Llm_provider.Http_error.timeout_phase_to_label
+          Llm_provider.Http_error.Queue))
     (string_of_field (member "timeout_phase" projection.error_detail))
 
 (* An absent phase stays absent on the wire. Naming one would report a phase

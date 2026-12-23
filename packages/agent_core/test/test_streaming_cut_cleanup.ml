@@ -20,7 +20,9 @@
     (its contract closes the fd on return).  An unbounded outcome trips the
     outer wall-clock and fails the test as a hang. *)
 
+module Http_error = Llm_provider.Http_error
 module Http_client = Llm_provider.Http_client
+module Http_stream_reader = Llm_provider.Http_stream_reader
 
 let idle_timeout_s = 1.0
 let outer_budget_s = 5.0
@@ -127,13 +129,13 @@ let run_client ~clock ~net ~port =
             ~headers:[ "content-type", "application/json" ]
             ~body:"{}"
             ~f:(fun ~pre_header_elapsed_s:_ reader ->
-              Http_client.read_sse
+              Http_stream_reader.read_sse
                 ~clock
                 ~idle_timeout:idle_timeout_s
                 ~reader
                 ~on_data:(fun ~event_type:_ _ ->
                   incr lines;
-                  Http_client.Continue Http_client.Output)
+                  Http_stream_reader.Continue Http_stream_reader.Output)
                 ())
             ()
         with
@@ -251,18 +253,18 @@ let test_close_before_response_is_typed_eof () =
           (Printexc.to_string exn)
     in
     match result with
-    | Error (Http_client.NetworkError { kind = Http_client.End_of_file; _ }) -> ()
-    | Error (Http_client.NetworkError { message; _ }) ->
+    | Error (Http_error.NetworkError { kind = Http_error.End_of_file; _ }) -> ()
+    | Error (Http_error.NetworkError { message; _ }) ->
       Alcotest.failf
         "NetworkError, but not the End_of_file kind that keeps it retryable: %s"
         message
     | Error
-        ( Http_client.HttpError _
-        | Http_client.Connect_failed _
-        | Http_client.TimeoutError _
-        | Http_client.AcceptRejected _
-        | Http_client.ProviderTerminal _
-        | Http_client.ProviderFailure _ ) ->
+        ( Http_error.HttpError _
+        | Http_error.Connect_failed _
+        | Http_error.TimeoutError _
+        | Http_error.AcceptRejected _
+        | Http_error.ProviderTerminal _
+        | Http_error.ProviderFailure _ ) ->
       Alcotest.fail
         "expected NetworkError End_of_file; any other constructor still counts \
          toward the keeper crash threshold"

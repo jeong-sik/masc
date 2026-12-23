@@ -648,8 +648,8 @@ let test_full_tool_use_sequence () =
 
 let test_map_http_error_http_error () =
   let http_err =
-    Llm_provider.Http_client.HttpError
-      { code = 429; body = Llm_provider.Http_client.Received "rate limited"; retry_after_header = None }
+    Llm_provider.Http_error.HttpError
+      { code = 429; body = Llm_provider.Http_error.Received "rate limited"; retry_after_header = None }
   in
   let core_err = Streaming.map_http_error http_err in
   match core_err with
@@ -659,7 +659,7 @@ let test_map_http_error_http_error () =
 
 let test_map_http_error_network_error () =
   let http_err =
-    Llm_provider.Http_client.NetworkError
+    Llm_provider.Http_error.NetworkError
       { message = "connection refused"; kind = Unknown }
   in
   let core_err = Streaming.map_http_error http_err in
@@ -671,9 +671,9 @@ let test_map_http_error_network_error () =
 
 let test_map_http_error_server_error () =
   let http_err =
-    Llm_provider.Http_client.HttpError
+    Llm_provider.Http_error.HttpError
       { code = 500
-      ; body = Llm_provider.Http_client.Received {|{"error":{"message":"Internal server error"}}|}
+      ; body = Llm_provider.Http_error.Received {|{"error":{"message":"Internal server error"}}|}
       ; retry_after_header = None
       }
   in
@@ -685,8 +685,8 @@ let test_map_http_error_server_error () =
 
 let test_map_http_error_auth_error () =
   let http_err =
-    Llm_provider.Http_client.HttpError
-      { code = 401; body = Llm_provider.Http_client.Received "unauthorized"; retry_after_header = None }
+    Llm_provider.Http_error.HttpError
+      { code = 401; body = Llm_provider.Http_error.Received "unauthorized"; retry_after_header = None }
   in
   let core_err = Streaming.map_http_error http_err in
   match core_err with
@@ -696,7 +696,7 @@ let test_map_http_error_auth_error () =
 
 let test_map_http_error_accept_rejected_not_network () =
   let http_err =
-    Llm_provider.Http_client.AcceptRejected { reason = "missing transport" }
+    Llm_provider.Http_error.AcceptRejected { reason = "missing transport" }
   in
   let core_err = Streaming.map_http_error http_err in
   match core_err with
@@ -707,7 +707,7 @@ let test_map_http_error_accept_rejected_not_network () =
 
 let test_map_http_error_provider_parse_not_network () =
   let http_err =
-    Llm_provider.Http_client.ProviderFailure
+    Llm_provider.Http_error.ProviderFailure
       { kind = Provider_parse_error { parser = Some "sse" }
       ; message = "SSE parse failed: bad json"
       }

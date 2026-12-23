@@ -1662,9 +1662,7 @@ let test_a_single_file_must_be_a_program () =
 ;;
 
 (* Ask the catalog, not the facade. The gate that decides whether a tool call
-   counts as a read looks the flag up in Tool_catalog, and Tool_misc writes it
-   there when it registers each name -- so a classification that never reaches
-   the catalog fails here instead of passing against an internal function. *)
+   counts as a read looks the flag up in Tool_catalog. *)
 let test_read_only_classification () =
   let read_only name =
     match Tool_catalog.registered_metadata name with

@@ -102,23 +102,15 @@ let dispatch ctx ~name ~args : Tool_result.result option =
 (* Tool_spec registration                                           *)
 (* ================================================================ *)
 
-let is_read_only = function
-  | Tool_schemas_misc.Plan_get_task -> true
-  | Tool_schemas_misc.Plan_clear_task | Tool_schemas_misc.Plan_set_task -> false
-
-(* Registration walks the same list [dispatch] matches. It used to scan the
-   whole misc schema list through an [is_plan] string filter, so the filter,
-   the dispatcher and the read-only list were three copies of one vocabulary. *)
+(* Registration walks the same list [dispatch] matches. *)
 let () =
   Tool_schemas_misc.plan_operations
   |> List.iter (fun operation ->
        let schema = Tool_schemas_misc.plan_schema operation in
        Tool_spec.register
-         (Tool_spec.create
+         (Tool_spec.of_catalog
             ~name:(Tool_schemas_misc.plan_tool_name operation)
             ~description:schema.description
             ~module_tag:Tool_dispatch.Mod_plan
             ~input_schema:schema.input_schema
-            ~handler_binding:Tag_dispatch
-            ~is_read_only:(is_read_only operation)
-            ()))
+            ~handler_binding:Tag_dispatch))

@@ -17,18 +17,8 @@ module Args = Masc_task_handlers.Tool_task_args
 module Anti_rationalization = Masc_task_handlers.Anti_rationalization
 module Planning_eio = Masc_task_handlers.Planning_eio
 
-let is_read_only = function
-  | Tool_name.Task_name.Task_history | Tool_name.Task_name.Tasks -> true
-  | Tool_name.Task_name.Add_task
-  | Tool_name.Task_name.Batch_add_tasks
-  | Tool_name.Task_name.Task_set_goal
-  | Tool_name.Task_name.Transition
-  | Tool_name.Task_name.Update_priority -> false
-;;
-
 (* Registration walks Tool_name.Task_name, the same vocabulary
-   [Schemas.schemas] is derived from, so read_only is a match on the
-   constructor rather than a membership test over two name strings.
+   [Schemas.schemas] is derived from.
 
    The registered name still comes from the declaration, not from
    [to_string]: [schema_for] maps a constructor to a pre-loaded value rather
@@ -39,12 +29,10 @@ let () =
     (fun name ->
        let schema = Schemas.schema_for name in
        Tool_spec.register
-         (Tool_spec.create
+         (Tool_spec.of_catalog
             ~name:schema.name
             ~description:schema.description
             ~module_tag:Tool_dispatch.Mod_task
             ~input_schema:schema.input_schema
-            ~handler_binding:Tag_dispatch
-            ~is_read_only:(is_read_only name)
-            ()))
+            ~handler_binding:Tag_dispatch))
     Tool_name.Task_name.all

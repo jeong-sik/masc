@@ -59,6 +59,18 @@ val create :
     if omitted). All optional arguments default to fail-closed values:
     booleans to [false], options to [None], visibility to [Default]. *)
 
+val of_catalog :
+  name:string ->
+  description:string ->
+  module_tag:Tool_dispatch.module_tag ->
+  input_schema:Yojson.Safe.t ->
+  handler_binding:handler_binding ->
+  t
+(** A spec whose read-only, idempotent and MCP-context flags are those of the
+    tool's {!Tool_catalog} row.
+
+    @raise Invalid_argument if the row leaves one of them out. *)
+
 (** {1 Registration} *)
 
 val register : t -> unit

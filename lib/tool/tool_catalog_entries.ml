@@ -300,9 +300,9 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_board_stats", No_keeper, read_state_tool);
     ("masc_board_sub_board_list", No_keeper, read_state_tool);
     ("masc_board_sub_board_get", No_keeper, read_state_tool);
-    ("masc_ask", Own_keepers, broadcast_tool);
-    ("masc_ask_status", Own_keepers, read_state_tool);
-    ("masc_ask_withdraw", Own_keepers, broadcast_tool);
+    ("masc_ask", Own_keepers, with_semantic_flags ~mcp_context_required:true broadcast_tool);
+    ("masc_ask_status", Own_keepers, with_semantic_flags ~mcp_context_required:true read_state_tool);
+    ("masc_ask_withdraw", Own_keepers, with_semantic_flags ~mcp_context_required:true broadcast_tool);
     ("masc_board_post", No_keeper, broadcast_tool);
     ("masc_board_post_update", No_keeper, broadcast_tool);
     ("masc_board_comment", No_keeper, broadcast_tool);
@@ -328,6 +328,7 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_run_get", No_keeper, broadcast_tool);
     ("masc_run_list", No_keeper, read_state_tool);
     ("masc_run_init", No_keeper, broadcast_tool);
+    (* Writes run.json and the plan mirror. *)
     ("masc_run_plan", No_keeper, broadcast_tool);
     ("masc_schedule_create", Names_keeper { argument = "keeper_name"; scope = Private_mutate }, broadcast_tool);
     ("masc_schedule_update", Resolves_keeper, broadcast_tool);
@@ -391,8 +392,8 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
         read_state_tool );
     (* Keeper shard schemas are registered directly by [Unified_tool_registry],
        not through [Tool_spec].  Their callable names still need an explicit
-       permission authority here; descriptor policy remains the SSOT for
-       execution axes such as readonly/idempotent. *)
+       permission authority here; for these rows the Keeper descriptor owns the
+       read-only and idempotent flags. *)
     ("keeper_lane_status", Own_keepers, keeper_shard_read);
     (* Fork status only reads the durable journal. *)
     ("keeper_fork", Own_keepers, keeper_shard_write);

@@ -663,11 +663,10 @@ let () =
   List.iter
     (fun (_operation, (s : Masc_domain.tool_schema)) ->
       Tool_spec.register
-        (Tool_spec.create
+        (Tool_spec.of_catalog
            ~name:s.name
            ~description:s.description
            ~module_tag:Tool_dispatch.Mod_agent_timeline
            ~input_schema:s.input_schema
-           ~handler_binding:Tag_dispatch
-           ()))
+           ~handler_binding:Tag_dispatch))
     Tool_schemas_agent_timeline.definitions

@@ -7,8 +7,7 @@
     not widen the subject, swap the evidence or restore a closure it was
     never given.
 
-    Unlike the HITL judge original (an approval has one bundled context), a
-    verifier review keeps its pieces apart so that a worker cannot flatten
+    A verifier review keeps its pieces apart so that a worker cannot flatten
     away the distinction that protects evidence: the subject, the question
     the verifier asked of it, and the lookup grants the reviewer held. The
     three are fixed together for one attempt. The next attempt asks the same

@@ -113,6 +113,13 @@ it('says why there is no order while the settings file gives the models the old 
   expect(view.queryByText(/아직 모델 순서가 없습니다/)).toBeNull()
 })
 
+it('does not say that a Keeper goes on with its model while the server refuses the old settings', async () => {
+  serve(makeSettings({ defaultOrder: null, running: false, refusal: 'unknown key', keepers: [makeKeeper('planner', null, { followsDefault: true, outsideOrders: true })] }))
+  const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
+  expect(words(await view.findByTestId('models-old-ways'))).not.toContain('그대로 씁니다')
+  expect(view.getByText('서버가 이 설정을 받지 않아서 답하지 않습니다.')).toBeTruthy()
+})
+
 it.each<[string, boolean, number]>([
   ['takes a save back with U while the line about it is there', false, 2],
   ['leaves U alone once that line is closed, as nothing says any more what it would take back', true, 1],

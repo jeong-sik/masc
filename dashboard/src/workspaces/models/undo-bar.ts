@@ -6,10 +6,10 @@ import { resolveCopy } from '../../lib/copy'
 import { isNonEditableKeyCode } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import type { ModelSettings } from './model-types'
-import { modelsLine } from './models-read'
+import { modelsLine, modelsRead } from './models-read'
 import { useModels } from './models-view'
 import { reasonsOf } from './refusal-reasons'
-import type { Out, Undo } from './save-line'
+import { isUnheard, type Out, type Undo } from './save-line'
 import { say, UNHEARD } from './words'
 
 /** How long the way back is offered. It stays for as long as the pointer or the focus is on it. */
@@ -47,11 +47,15 @@ function lateWords(out: Out): string {
       return out.isUnheard ? resolveCopy(UNHEARD) : say('저장하는 중입니다.', 'Saving.')
     case 'take_back':
       return out.isUnheard
-        ? say('되돌렸는지 아직 모릅니다. 서버와 다시 이어지면 확인합니다.', 'It is not known yet whether this was taken back. It will be checked once the server answers again.')
+        ? say('되돌렸는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 읽기]를 누르면 확인합니다.', 'It is not known yet whether this was taken back. It is checked when the server is back, or when you press Read again.')
         : say('되돌리는 중입니다.', 'Taking it back.')
     case 'read_file':
       return say('바뀐 설정 파일을 읽는 중입니다.', 'Reading the changed settings file.')
   }
+}
+
+function ReadAgain() {
+  return html`<button type="button" className="btn-ghost btn-sm" onClick=${() => { void modelsRead.refresh('manual') }}>${say('다시 읽기', 'Read again')}</button>`
 }
 
 function Line({ undo, out }: { readonly undo: Undo; readonly out: Out | null }) {
@@ -85,7 +89,7 @@ function Line({ undo, out }: { readonly undo: Undo; readonly out: Out | null }) 
         <p>${out ? lateWords(out) : sentenceOf(stored, undo)}</p>
         ${warnings.length > 0 && html`<p className="mdl-hint">${outcome?.kind === 'saved' ? say('다만:', 'But:') : say('저장했습니다. 다만:', 'Saved, but:')} ${warnings.join(' ')}</p>`}
       </div>
-      ${canTakeBack && html`
+      ${isUnheard(out) ? html`<${ReadAgain} />` : canTakeBack && html`
         <button
           type="button" className="btn-ghost btn-sm" aria-disabled=${!canChange} aria-keyshortcuts="u"
           onClick=${() => { if (canChange) void modelsLine.takeBack() }}
@@ -104,7 +108,7 @@ export function UndoBar() {
   return html`
     <div role="status">
       ${out !== null && out.kind !== 'take_back'
-        ? html`<div className="mdl-undo mdl-undo--late">${lateWords(out)}</div>`
+        ? html`<div className="mdl-undo mdl-undo--late">${lateWords(out)}${isUnheard(out) && html`<${ReadAgain} />`}</div>`
         : undo && html`<${Line} key=${undo.id} undo=${undo} out=${out} />`}
     </div>
   `

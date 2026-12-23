@@ -22,8 +22,6 @@ const MODEL_READS: readonly ServerRead[] = ['model_settings']
 const MODEL_SETTINGS_TTL_MS = 15_000
 /** Notices come in bursts; one read after the burst settles. */
 const NOTICE_SETTLE_MS = 450
-/** A computer that slept does not run its timers on time, so what is waited for is looked at this often. A read that failed is tried again then too. */
-export const LOOK_AGAIN_MS = 30_000
 
 export const modelsRead = createStoreRead<modelsScreenQuery>({
   key: 'models:settings',
@@ -73,15 +71,17 @@ async function storedSettings(): Promise<ModelSettings | null> {
 }
 
 /**
- * The settings as the server has them now. When the change stream comes back, a newer read takes the place of the one
- * that is out, and that one hands back what was there before it. The newer read is the one with the answer.
+ * The settings as the server has them now, or `null` when no answer came. When the change stream comes back, a newer read
+ * takes the place of the one that is out, and that one hands back what was there before it, though it may have failed. So
+ * only an answer that has come since counts.
  */
 async function rereadSettings(): Promise<ModelSettings | null> {
   const before = modelsRead.answers.peek()
+  const isAnswered = () => modelsRead.answers.peek() !== before
   const asked = await modelsRead.refresh('manual')
-  const isReplaced = (asked.kind === 'value' || asked.kind === 'loading') && modelsRead.answers.peek() === before
+  const isReplaced = (asked.kind === 'value' || asked.kind === 'loading') && !isAnswered()
   const read = isReplaced ? await modelsRead.refresh('sse') : asked
-  return read.kind === 'value' && read.refreshError === undefined ? storedSettings().catch(() => null) : null
+  return isAnswered() && read.kind === 'value' && read.refreshError === undefined ? storedSettings().catch(() => null) : null
 }
 
 /** Reads as a notice has it done, so that a read that is out is not cut off. */
@@ -90,20 +90,15 @@ export function lookAgain(): void {
   void modelsRead.refresh('sse')
 }
 
-/**
- * The settings of the next answer the store takes in. The change stream reads again when it comes back. No notice comes
- * while it never broke, so the settings are asked for now and then too.
- */
+/** The settings of the next answer the store takes in. The change stream reads again when it comes back, and so does a person who asks. */
 function nextRead(): Promise<ModelSettings> {
   return new Promise((resolve) => {
     const before = modelsRead.answers.peek()
-    const timer = setInterval(lookAgain, LOOK_AGAIN_MS)
     const unsubscribe = modelsRead.answers.subscribe((answers) => {
       if (answers === before) return
       void storedSettings().catch(() => null).then((settings) => {
         if (settings === null) return
         unsubscribe()
-        clearInterval(timer)
         resolve(settings)
       })
     })

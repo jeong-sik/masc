@@ -6,7 +6,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
-import { LOOK_AGAIN_MS, modelsLine, modelsRead } from './models-read'
+import { lookAgain, modelsLine, modelsRead } from './models-read'
 import { isUnheard } from './save-line'
 import { useAsDefault } from './who-uses-edits'
 
@@ -18,7 +18,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  vi.useRealTimers()
   vi.unstubAllGlobals()
   modelsLine.clear()
   resourceCache.clearAll()
@@ -57,23 +56,30 @@ it('sends a change again on what a newer read brings, when that one took the pla
   expect(sentOn).toEqual(['r1', 'r2'])
 })
 
-it('finds out by itself whether a change was saved, though the change stream never broke', async () => {
-  let isAway = false
-  let isSaved = false
+it('does not say that a change was not saved when the reads after it hang and fail', async () => {
+  const out: { readonly fail: () => void; readonly answer: (settings: unknown) => void }[] = []
+  let isSent = false
   vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST') {
-      isAway = isSaved = true
+      isSent = true
       return Promise.reject(new TypeError('Failed to fetch'))
     }
     if (!String(url).includes('modelsScreenQuery')) return Promise.resolve(answer({}))
-    if (isAway) return Promise.reject(new TypeError('Failed to fetch'))
-    return Promise.resolve(answer({ data: { modelSettings: isSaved ? { ...settings('r2'), defaultOrder: 'quick' } : settings('r1') } }))
+    if (!isSent) return Promise.resolve(answer({ data: { modelSettings: settings('r1') } }))
+    return new Promise<Response>((resolve, reject) => {
+      out.push({ fail: () => reject(new TypeError('Failed to fetch')), answer: (modelSettings) => resolve(answer({ data: { modelSettings } })) })
+    })
   }))
   await modelsRead.refresh('mount')
-  vi.useFakeTimers()
   const saved = modelsLine.save(useAsDefault(settings('r1'), 'quick'))
-  await vi.waitUntil(() => modelsLine.now.peek()?.kind === 'change' && isUnheard(modelsLine.now.peek()))
-  isAway = false
-  await vi.advanceTimersByTimeAsync(LOOK_AGAIN_MS)
+  for (const nth of [0, 1]) {
+    await vi.waitUntil(() => out.length > nth)
+    // Another read waits for this one, so that its failure is not told.
+    lookAgain()
+    out[nth]?.fail()
+  }
+  await vi.waitUntil(() => isUnheard(modelsLine.now.peek()))
+  await vi.waitUntil(() => out.length > 2)
+  out[2]?.answer({ ...settings('r2'), defaultOrder: 'quick' })
   expect((await saved).kind).toBe('saved')
 })

@@ -152,7 +152,8 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
     const window = readTokens(nextText)
     onChange({ ...draft, described: window === saved?.window && nextTools === saved.tools ? null : { window, tools: nextTools } })
   }
-  const isUnreadable = text.trim() !== '' && readTokens(text) === null
+  // One that nobody has said yet is asked for by the label. One that was taken out again is missing without a word.
+  const isUnreadable = readTokens(text) === null && (saved !== null || text.trim() !== '')
   return html`
     <div className=${saved ? 'mdl-labelled' : 'mdl-labelled mdl-labelled--ask'}>
       <label className="mdl-label" htmlFor=${inputId}>${saved ? say('컨텍스트 크기', 'Context') : say('컨텍스트 크기를 적어 주세요', 'How large is its context?')}</label>

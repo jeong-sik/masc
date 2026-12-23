@@ -9,8 +9,11 @@ import { useModels } from './models-view'
 import type { Unsaved } from './save-line'
 import { say } from './words'
 
-/** Sends a change of the form. `onSaved` is where the form closes. */
-export type Save = (edit: Edit, onSaved?: () => void) => void
+/**
+ * Sends a change of the form. `onSaved` is where the form closes. `onLost` hears that no answer came and the settings do
+ * not have the change: it can still arrive.
+ */
+export type Save = (edit: Edit, onSaved?: () => void, onLost?: () => void) => void
 
 export interface Saving {
   /** What was sent from this form is out. */
@@ -31,7 +34,7 @@ export interface Saving {
 export function useSaving(): Saving {
   const { stored, canChange } = useModels()
   const [isOut, setIsOut] = useState(false)
-  const [last, setLast] = useState<{ readonly unsaved: Unsaved; readonly onSaved: () => void } | null>(null)
+  const [last, setLast] = useState<{ readonly unsaved: Unsaved; readonly onSaved: () => void; readonly onLost: () => void } | null>(null)
   const [number, writeNumber] = useState<string | null>(null)
   /** The numbers that were missing so far. One is asked for after the other, and all of them go out. */
   const given = useRef<readonly Given[]>([])
@@ -44,7 +47,7 @@ export function useSaving(): Saving {
   const missing = last && missingOf(stored, last.unsaved)
   const filled = missing && filledIn(missing, number)
 
-  const save: Save = (edit, onSaved = () => {}) => {
+  const save: Save = (edit, onSaved = () => {}, onLost = () => {}) => {
     if (!canChange) return
     if (filled) given.current = [...given.current, ...filled]
     writeNumber(null)
@@ -53,15 +56,16 @@ export function useSaving(): Saving {
     void modelsLine.save(withNumbers(stored, edit, given.current), () => isOpen.current, last?.unsaved.why).then((outcome) => {
       if (!isOpen.current) return
       setIsOut(false)
-      if (outcome.kind === 'saved') onSaved()
-      else setLast({ unsaved: { edit, why: outcome }, onSaved })
+      if (outcome.kind === 'saved') return onSaved()
+      setLast({ unsaved: { edit, why: outcome }, onSaved, onLost })
+      if (outcome.kind === 'failed' && outcome.held) onLost()
     })
   }
   return {
     isOut,
     unsaved: last?.unsaved ?? null,
     save,
-    again: (edit) => save(edit, last?.onSaved),
+    again: (edit) => save(edit, last?.onSaved, last?.onLost),
     number,
     writeNumber,
     isNumberWrong: missing !== null && filled === null && number !== null && number.trim() !== '',

@@ -127,10 +127,9 @@ export function NewOrder({ onClose, onMade }: { readonly onClose: () => void; re
         onClose=${close}
         onSave=${(drafts: readonly StepDraft[], save: Save) => {
           const made = name === '' ? freeName(stored, drafts[0]?.model ?? '') : name
-          // It keeps that name: an order whose save was not heard of can still be made, and the next press must not make another.
-          setTyped(made)
           onMade(made)
-          save(newOrder(stored, { name: made, drafts, window, everybody }), close)
+          // An order whose save was not heard of can still be made. It keeps its name then, so that the next press does not make another.
+          save(newOrder(stored, { name: made, drafts, window, everybody }), close, () => setTyped(made))
         }}
       />
     </article>

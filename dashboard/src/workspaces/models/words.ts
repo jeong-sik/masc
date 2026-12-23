@@ -17,8 +17,8 @@ export const GONE: BilingualCopy = { ko: '바꾸려던 것이 그 사이에 없�
 
 /** Said of a save that got no answer, while the settings cannot be read either. */
 export const UNHEARD: BilingualCopy = {
-  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지면 확인합니다.',
-  en: 'It is not known yet whether this was saved. It will be checked once the server answers again.',
+  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 읽기]를 누르면 확인합니다.',
+  en: 'It is not known yet whether this was saved. It is checked when the server is back, or when you press Read again.',
 }
 
 /** Who goes by an order, as the subject of a sentence. `null` when nobody does. */

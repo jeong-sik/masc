@@ -15,14 +15,13 @@ import json
 import os
 from pathlib import Path
 import stat
-import sys
 import time
 import tomllib
 from typing import Callable
 import uuid
 
-from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, InvalidRequest, encode_output,
-                      object_value, reply_id, request_method)
+from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, Frame, InvalidInput, encode_output,
+                      object_value, serve_tools)
 
 TEXT = {"type": "string", "minLength": 1}
 OBJECT = {"type": "object", "properties": {}, "additionalProperties": True}
@@ -122,8 +121,12 @@ def decode(raw: str):
         raise InvalidInput(f"non-finite JSON number {value}")
     try:
         return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant)
+    except (json.JSONDecodeError, InvalidInput):
+        raise
     except RecursionError as error:
         raise InvalidInput("Exact request JSON nesting is not supported") from error
+    except ValueError as error:
+        raise InvalidInput("JSON value exceeds the decoder limits") from error
 
 
 def final_of_json(raw) -> dict:
@@ -376,7 +379,15 @@ class Worker:
             return {"request_id": request_id, "state": "pending"}
         return {"request_id": request_id, "state": "finished", "result": record["result"]}
 
-    def invoke(self, args, caller: dict, *, tool_name: str | None = None) -> dict:
+    def commit(self, record: dict, answer: dict, frame: Frame | None) -> dict:
+        # A retried ID could have been much shorter than this caller's.
+        # Confirm that this reply is deliverable before publishing a change.
+        if frame is not None and not frame.fits(tool_result(answer)):
+            raise InvalidInput("Exact acknowledgement exceeds the declared worker reply frame")
+        self.store.write(record)
+        return answer
+
+    def invoke(self, args, caller: dict, *, tool_name: str | None = None, frame: Frame | None = None) -> dict:
         tool_name = self.contract.tool_name if tool_name is None else tool_name
         text(tool_name, "tool")
         if tool_name not in self.contract.exported_names():
@@ -419,11 +430,9 @@ class Worker:
                     # body: a read after a lost reply gives this answer, not
                     # absent.
                     refused = self.terminal_record(request_id, request_digest, {**REQUEST_BODY_REFUSED}, tool_name)
-                    self.store.write(refused)
-                    return self.status(request_id, refused)
+                    return self.commit(refused, self.status(request_id, refused), frame)
                 accepted = {"version": 2, "request": request, "digest": request_digest, "result": None}
-                self.store.write(accepted)
-                return self.status(request_id, accepted)
+                return self.commit(accepted, self.status(request_id, accepted), frame)
             case "refuse_body":
                 exact(caller, {"kind"}, "host admission")
                 if caller["kind"] != "operator":
@@ -452,8 +461,7 @@ class Worker:
                 refused = self.terminal_record(request_id, request_digest, {**REQUEST_BODY_REFUSED}, tool_name)
                 if not self.fits(self.status(request_id, refused)):
                     raise InvalidInput("Exact refusal identity exceeds the declared worker reply frame")
-                self.store.write(refused)
-                return self.status(request_id, refused)
+                return self.commit(refused, self.status(request_id, refused), frame)
             case "read":
                 exact(args, {"kind", "request_id"}, "read")
                 request_id = text(args["request_id"], "request_id")
@@ -508,7 +516,7 @@ class Worker:
                                "a listing page in the current declared reply frame")
         return {"requests": []}
 
-    def host_result(self, args) -> dict:
+    def host_result(self, args, *, frame: Frame | None = None) -> dict:
         args = exact(args, {"request_id", "result"}, "host result arguments")
         request_id = text(args["request_id"], "request_id")
         record = self.store.read(request_id)
@@ -522,8 +530,7 @@ class Worker:
         if not self.fits(self.status(request_id, {**record, "result": result})):
             raise InvalidInput("Exact result exceeds the declared worker reply frame")
         terminal = self.terminal_record(request_id, record["digest"], result, self.retained_tool(record))
-        self.store.write(terminal)
-        return {"accepted": True}
+        return self.commit(terminal, {"accepted": True}, frame)
 
     def observe(self, args) -> dict:
         exact(args, {"binding", "sources"}, "observation")
@@ -569,60 +576,26 @@ def serve(here: Path, contract: Contract) -> None:
     options = parser.parse_args()
     manifest = tomllib.loads((here / "lane.toml").read_text(encoding="utf-8"))
     worker = Worker(options.state, manifest["resources"]["max_reply_bytes"], contract)
-    for line in sys.stdin.buffer:
-        request_id = None
+
+    def dispatch(params: dict, frame: Frame) -> dict:
+        name, args = params.get("name"), params.get("arguments")
         try:
-            rpc = decode(line.decode("utf-8"))
-            if not isinstance(rpc, dict):
-                raise InvalidRequest("expected a JSON-RPC 2.0 request")
-            request_id = reply_id(rpc.get("id"))
-            method = request_method(rpc)
-            if method is None:
-                continue
-            params = object_value(rpc.get("params", {}), "params")
-            match method:
-                case "initialize":
-                    result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                              "serverInfo": {"name": "masc-" + contract.package_id, "version": manifest["revision"]}}
-                case "ping":
-                    result = {}
-                case "tools/list":
-                    result = {"tools": tools(contract)}
-                case "tools/call":
-                    name, args = params.get("name"), params.get("arguments")
-                    try:
-                        match name:
-                            case "lane_observe": output = worker.observe(args)
-                            case "lane_host_requests": output = worker.host_requests(args)
-                            case "lane_host_result": output = worker.host_result(args)
-                            case "lane_call":
-                                envelope = exact(args, {"tool", "arguments", "caller"}, "host call")
-                                text(envelope["tool"], "tool")
-                                if envelope["tool"] not in contract.exported_names():
-                                    raise InvalidInput("unknown exported Exact tool")
-                                output = worker.invoke(envelope["arguments"], object_value(envelope["caller"], "caller"),
-                                                       tool_name=envelope["tool"])
-                            case _:
-                                raise InvalidInput("use the admitted caller envelope for exported tools")
-                        result = tool_result(output)
-                    except (InvalidInput, OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
-                        result = {"content": [{"type": "text", "text": str(error)}], "isError": True}
+            match name:
+                case "lane_observe":
+                    output = worker.observe(args)
+                case "lane_host_requests":
+                    output = worker.host_requests(args)
+                case "lane_host_result":
+                    output = worker.host_result(args, frame=frame)
+                case "lane_call":
+                    envelope = exact(args, {"tool", "arguments", "caller"}, "host call")
+                    output = worker.invoke(envelope["arguments"], object_value(envelope["caller"], "caller"),
+                                           tool_name=text(envelope["tool"], "tool"), frame=frame)
                 case _:
-                    print(encode_output({"jsonrpc": "2.0", "id": request_id,
-                                         "error": {"code": -32601, "message": "Method not found"}}), flush=True)
-                    continue
-            encoded = encode_output({"jsonrpc": "2.0", "id": request_id, "result": result})
-            if len((encoded + "\n").encode("utf-8")) > worker.max_reply_bytes:
-                encoded = encode_output({"jsonrpc": "2.0", "id": request_id,
-                                         "result": {"content": [{"type": "text", "text": "worker reply exceeds declared frame"}],
-                                                    "isError": True}})
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            encoded = encode_output({"jsonrpc": "2.0", "id": None,
-                                     "error": {"code": -32700, "message": "Parse error"}})
-        except (ValueError, UnicodeError) as error:
-            code = error.rpc_code if isinstance(error, InvalidInput) else -32602
-            encoded = encode_output({"jsonrpc": "2.0", "id": request_id,
-                                     "error": {"code": code, "message": str(error)}})
-        print(encoded, flush=True)
+                    raise InvalidInput("use the admitted caller envelope for exported tools")
+            return tool_result(output)
+        except (OSError, ValueError) as error:
+            return {"content": [{"type": "text", "text": str(error)}], "isError": True}
 
-
+    serve_tools("masc-" + contract.package_id, manifest["revision"], tools(contract), dispatch,
+                max_reply_bytes=worker.max_reply_bytes, decode=decode)

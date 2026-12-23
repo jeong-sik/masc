@@ -1,8 +1,8 @@
-; Media_format — tells which document format a byte string holds, from its
-; structure and never from a file name.
+; Tells which document or image format a byte string holds, from the bytes and
+; never from a file name.
 ;
-; It sits below masc so the attachment store and the TUI can link it. It reads
-; no file and starts no process.
+; It sits below masc so the attachment store, the TUI and agent_core can link
+; it. It reads no file and starts no process.
 
 (include_subdirs no)
 
@@ -18,10 +18,11 @@
   zip_package_identity
   compound_file
   compound_identity
+  image_format
   media_format)
  (flags
   (:standard -w +4 -w +33 -w +37))
- ; [Document_format.all] is derived, so a new format is in it by construction.
+ ; Each [all] is derived, so a new format is in it by construction.
  (preprocess
   (pps ppx_enumerate))
  (libraries xmlm zipc))

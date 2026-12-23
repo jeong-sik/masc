@@ -477,8 +477,8 @@ let normalize_media_type value =
    carry: a type it cannot read would go to the provider at full size. *)
 let supported_image_media_types =
   List.map
-    Keeper_vision_downscale.media_type_to_string
-    Keeper_vision_downscale.all_media_types
+    Image_format.wire_mime
+    Image_format.all
 
 let supported_image_media_type media_type =
   List.mem media_type supported_image_media_types
@@ -512,24 +512,10 @@ let json_member_opt key = function
   | `Assoc fields -> List.assoc_opt key fields
   | _ -> None
 
-(* Magic-byte identification, shared so the TUI composer and this tool agree on
-   what counts as an image. Two copies of a byte-prefix table drift the moment
-   one side learns a format the other does not. *)
 let sniff_image_media_type bytes =
-  let starts prefix =
-    let lp = String.length prefix in
-    String.length bytes >= lp && String.equal (String.sub bytes 0 lp) prefix
-  in
-  let named media_type = Ok (Keeper_vision_downscale.media_type_to_string media_type) in
-  if starts "\x89PNG" then named Keeper_vision_downscale.Png
-  else if starts "\xff\xd8\xff" then named Keeper_vision_downscale.Jpeg
-  else if starts "GIF8" then named Keeper_vision_downscale.Gif
-  else if
-    String.length bytes >= 12
-    && String.equal (String.sub bytes 0 4) "RIFF"
-    && String.equal (String.sub bytes 8 4) "WEBP"
-  then named Keeper_vision_downscale.Webp
-  else
+  match Image_format.of_bytes bytes with
+  | Some format -> Ok (Image_format.wire_mime format)
+  | None ->
     Error
       (Printf.sprintf
          "could not identify image media type; expected one of %s"

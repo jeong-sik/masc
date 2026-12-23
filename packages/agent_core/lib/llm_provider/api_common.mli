@@ -236,12 +236,8 @@ val kimi_message_to_json : Types.message -> Yojson.Safe.t
     Returns [None] for unknown or non-raster formats (no catch-all fallback). *)
 val image_mime_of_format_opt : string -> string option
 
-(** Inspect leading magic bytes of decoded binary data for PNG, JPEG, WebP, or
-    GIF. Returns [None] when the bytes do not match a supported raster header. *)
-val sniff_image_mime_of_bytes : string -> string option
-
 (** Decode only the leading header bytes of a base64 payload and run
-    {!sniff_image_mime_of_bytes}. Returns [None] on invalid base64 or
+    {!Image_format.of_bytes}. Returns [None] on invalid base64 or
     unrecognized headers without copying the full image. *)
 val sniff_image_mime_of_base64 : string -> string option
 

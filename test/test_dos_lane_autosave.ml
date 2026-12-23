@@ -482,6 +482,34 @@ let test_a_restore_commit_refuses_when_the_previous_autosave_changed () =
         check string "the running machine is the one from before" machine (incarnation ())))
 ;;
 
+(* With only a previous autosave nothing is discarded, so the preparation asks
+   for nothing. A save of the running machine that lands before the commit
+   changes that: the restored machine's first save would now replace the
+   previous autosave, so the commit asks. *)
+let test_a_restore_commit_asks_again () =
+  with_fixture (fun fixture ->
+    let campaign_steps, _ = campaign_in_previous fixture in
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
+    Sys.remove (autosave_path fixture);
+    let prepared =
+      require
+        (Dos_lane.prepare_restore ~dir:fixture.checkpoints ~slot:(slot_of "quick")
+           ~previous_autosave:Dos_lane.Keep_previous_autosave ~ledger_dir:fixture.directory
+           ~saves_dir_of:(fun _ -> fixture.saves))
+    in
+    Fun.protect
+      ~finally:(fun () -> Dos_lane.discard_prepared_restore prepared)
+      (fun () ->
+        step ();
+        let machine = incarnation () in
+        (match Dos_lane.commit_restore ~who prepared ~announce:ignore with
+         | Error (Dos_lane.Would_discard_previous_autosave _) -> ()
+         | Error error -> fail (Dos_lane.error_to_string error)
+         | Ok _ -> fail "a restore went through that nobody agreed to");
+        check string "the running machine is the one from before" machine (incarnation ());
+        check int "and the campaign is still there" campaign_steps (steps_in fixture "autosave-prev")))
+;;
+
 (* ---------- slots ---------- *)
 
 let test_the_lane_owned_slots_are_not_named () =
@@ -897,6 +925,8 @@ let () =
             test_a_slot_that_does_not_exist_is_reported_not_asked_about
         ; test_case "a restore commit refuses when the previous autosave changed" `Quick
             test_a_restore_commit_refuses_when_the_previous_autosave_changed
+        ; test_case "a restore commit asks again when an autosave has appeared" `Quick
+            test_a_restore_commit_asks_again
         ] )
     ; ( "slots"
       , [ test_case "the lane-owned slots are not names" `Quick

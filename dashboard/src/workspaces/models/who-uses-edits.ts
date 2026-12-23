@@ -30,12 +30,23 @@ export function everybodyOn(settings: ModelSettings, order: string): ModelSettin
   return { ...settings, defaultOrder: order, keepers: settings.keepers.map((keeper) => walking(keeper, order, true)) }
 }
 
+/** The Keepers with a choice of their own, which they lose once an order is everybody's. */
+const setApart = ({ keepers }: ModelSettings): readonly string[] => keepers.filter((keeper) => !keeper.followsDefault).map(({ name }) => name)
+
 export function sendEverybody(before: ModelSettings, order: string): readonly Change[] {
-  const setApart = before.keepers.filter((keeper) => !keeper.followsDefault).map((keeper) => keeper.name)
+  const released = setApart(before)
   return [
     { change: 'set_default', order },
-    ...(setApart.length > 0 ? [{ change: 'assign', keepers: setApart, order: null } as const] : []),
+    ...(released.length > 0 ? [{ change: 'assign', keepers: released, order: null } as const] : []),
   ]
+}
+
+/** What is lost with an order for everybody, to be read before it is pressed. `null` when no Keeper has a choice of its own. */
+export function releasedWords(before: ModelSettings): BilingualCopy | null {
+  const { length } = setApart(before)
+  return length === 0
+    ? null
+    : { ko: `따로 정한 Keeper ${length}명의 배정이 풀립니다.`, en: `${counted(length, 'Keeper')} set apart will lose that choice.` }
 }
 
 export function useForEverybody(before: ModelSettings, name: string): Edit {

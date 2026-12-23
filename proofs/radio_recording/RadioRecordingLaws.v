@@ -2308,7 +2308,7 @@ Section Reading.
     | None => (owner, trim line)
     | Some (front, back) =>
         match mended false (channel_artist owner) front back with
-        | Some pair => pair
+        | Some said => said
         | None => (front, back)
         end
     end.
@@ -2319,8 +2319,8 @@ Section Reading.
     let channel_name := if topic then [] else channel_artist channel in
     let credit := if topic then name_of channel else r_artist r in
     let mend := mended topic channel_name credit (r_title r) in
-    let (artist, title) := match mend with Some pair => pair | None => (credit, r_title r) end in
-    let repaired := option_map (fun pair => editions (snd pair)) mend in
+    let (artist, title) := match mend with Some said => said | None => (credit, r_title r) end in
+    let repaired := option_map (fun said => editions (snd said)) mend in
     if match repaired with Some e => is_derivative_only e | None => false end then
       Refused RR_derivative_only_reference
     else

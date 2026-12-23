@@ -28,7 +28,6 @@ import subprocess
 import threading
 import time
 from typing import Awaitable, Callable, TypeVar
-import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -75,41 +74,6 @@ STOREFRONT_APPLE_HIT_TTL = 3600.0
 STOREFRONT_APPLE_MISS_TTL = 900.0
 JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 
-_NOISE_BRACKET_RE = re.compile(
-    r"(?i)[\(\[\{]\s*(?:"
-    r"official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m/?v)?"
-    r"|m/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k"
-    r"|(?:feat|ft)\.?\s+[^\)\]\}]+"
-    r"|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?"
-    r"|(?:theme\s+)?from\s+[^\)\]\}]+"
-    r"|original(?:\s+12[\"”']?|\s+album|\s+single)?\s+(?:mix|version)"
-    r"|(?:album|single|radio)\s+version(?:\s*/\s*(?:mono|stereo))?"
-    r"|mtv\s+unplugged(?:\s+in\s+[^\)\]\}]*)?"
-    r"|mixed"
-    r")\s*[\)\]\}]"
-)
-_ARTIST_SINGLE_NOISE_WORDS = frozenset({"official", "oficial", "vevo"})
-_ARTIST_OFFICIAL_SUFFIX_WORDS = frozenset({"channel", "music", "youtube"})
-_FEAT_ARTIST_RE = re.compile(r"(?i)\b(?:feat|ft)\.?\s+([^\)\]\}\(\[\{]+)")
-_NON_NOISE_STANDALONE_TITLE_RE = re.compile(r"(?i)^(?:(?:theme\s+)?from|(?:feat|ft)\.?)\s+")
-_OUTER_QUOTE_PAIRS: tuple[tuple[str, str], ...] = (
-    ('"', '"'),
-    ("\u201c", "\u201d"),
-    ("'", "'"),
-    ("\u300c", "\u300d"),
-    ("\u300e", "\u300f"),
-)
-_DASH_QUALIFIER_RE = re.compile(
-    r"(?i)(^|\S)\s+[-–—]\s+(?:"
-    r"(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?"
-    r"|(?:theme\s+)?from\s+.+"
-    r"|original(?:\s+12[\"”']?|\s+album|\s+single)?\s+(?:mix|version)"
-    r"|(?:album|single|radio)\s+version(?:\s*/\s*(?:mono|stereo))?"
-    r"|mtv\s+unplugged(?:\s+in\s+.+)?"
-    r")$"
-)
-_FEAT_TAIL_RE = re.compile(r"(?i)(^|\S)\s+(?:feat|ft)\.?\s+.+$")
-_NON_WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
 _YEAR_RE = re.compile(r"(\d{4})")
 
 
@@ -299,162 +263,64 @@ def _normalize_origin(value: str | None) -> str | None:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _norm_key(text: str) -> str:
-    if not isinstance(text, str):
-        return ""
-    normalized = unicodedata.normalize("NFKC", text).casefold()
-    stripped = _NON_WORD_RE.sub(" ", normalized)
-    return " ".join(stripped.split())
+@dataclass(frozen=True, slots=True)
+class Upload:
+    """What YouTube says of a video. `credit` holds the artist and the song when YouTube names both."""
+
+    title: str
+    uploader: str
+    credit: tuple[str, str] | None
+    album: str
+    release_year: int | None
 
 
-def _strip_title_noise(text: str) -> str:
-    cleaned = _NOISE_BRACKET_RE.sub(" ", text or "")
-    cleaned = _DASH_QUALIFIER_RE.sub(r"\1", cleaned)
-    cleaned = _FEAT_TAIL_RE.sub(r"\1", cleaned)
-    return _norm_key(cleaned)
-
-
-def _prev_word_token(text: str, end: int) -> tuple[str, int, int] | None:
-    """Return (lowercased_token, start, new_end) walking strictly left in O(len)."""
-    i = end
-    while i > 0 and text[i - 1].isspace():
-        i -= 1
-    if i == 0:
+def _read_upload(item: dict) -> Upload | None:
+    """An upload from yt-dlp's description of a video. None if it says nothing."""
+    title = str(item.get("title") or "").strip()
+    track, artist, artists = item.get("track"), item.get("artist"), item.get("artists")
+    if not (isinstance(artist, str) and artist.strip()):
+        artist = ", ".join(a.strip() for a in artists if isinstance(a, str) and a.strip()) if isinstance(artists, list) else ""
+    credit = (artist.strip(), track.strip()) if isinstance(track, str) and track.strip() and artist else None
+    if not title and credit is None:
         return None
-    tok_end = i
-    while i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
-        i -= 1
-    if i == tok_end:
-        return None
-    return text[i:tok_end].casefold(), i, tok_end
+    album = item.get("album")
+    return Upload(
+        title=title,
+        uploader=str(item.get("channel") or item.get("uploader") or "").strip(),
+        credit=credit,
+        album=album.strip() if isinstance(album, str) else "",
+        release_year=_parse_year(item.get("release_year") or item.get("release_date")),
+    )
 
 
-def _clean_artist_label(text: str) -> str:
-    raw = (text or "").strip()
-    end = len(raw)
-    while end > 0:
-        while end > 0 and raw[end - 1].isspace():
-            end -= 1
-        tok = _prev_word_token(raw, end)
-        if tok is None:
-            break
-        word, w_start, _ = tok
-        if word in _ARTIST_SINGLE_NOISE_WORDS:
-            end = w_start
-            continue
-        if word == "topic":
-            j = w_start
-            while j > 0 and raw[j - 1].isspace():
-                j -= 1
-            if j > 0 and raw[j - 1] == "-":
-                end = j - 1
-                continue
-        if word in _ARTIST_OFFICIAL_SUFFIX_WORDS:
-            prev = _prev_word_token(raw, w_start)
-            if prev is not None and prev[0] in ("official", "oficial"):
-                end = prev[1]
-                continue
-            if word == "channel" and prev is not None and prev[0] == "artist":
-                prev2 = _prev_word_token(raw, prev[1])
-                if prev2 is not None and prev2[0] in ("official", "oficial"):
-                    end = prev2[1]
-                    continue
-        break
-    return raw[:end].strip()
-
-
-def _is_pure_title_noise(text: str) -> bool:
-    s = (text or "").strip()
-    if not s:
-        return False
-    if _NON_NOISE_STANDALONE_TITLE_RE.match(s.lstrip("([{").strip()):
-        return False
-    return _strip_title_noise(f"({s})") == "" or _strip_title_noise(f" - {s}") == ""
-
-
-def _extract_feat_artist(text: str) -> str:
-    match = _FEAT_ARTIST_RE.search(text or "")
-    if not match:
-        return ""
-    return _clean_artist_label(match.group(1))
-
-
-def _unwrap_leading_quoted_title(text: str) -> str:
-    raw = (text or "").strip()
-    if not raw:
-        return ""
-    for opener, closer in _OUTER_QUOTE_PAIRS:
-        if raw.startswith(opener):
-            search_from = len(opener)
-            end_idx = -1
-            while True:
-                cand_end = raw.find(closer, search_from)
-                if cand_end == -1:
-                    break
-                after = cand_end + len(closer)
-                if after == len(raw) or raw[after].isspace() or raw[after] in "([{,.;:!?":
-                    end_idx = cand_end
-                    break
-                search_from = after
-            if end_idx > len(opener):
-                inner = raw[len(opener) : end_idx].strip()
-                tail = raw[end_idx + len(closer) :].strip()
-                if inner:
-                    return f"{inner} {tail}".strip()
-            break
-    return raw
-
-
-def _extract_youtube_meta(item: dict) -> tuple[str, str, str, int | None, str] | None:
-    raw_title = str(item.get("title") or "").strip()
-    uploader = str(item.get("channel") or item.get("uploader") or "").strip()
-    track_field = item.get("track")
-    artist_field = item.get("artist")
-    artists_field = item.get("artists")
-    if isinstance(track_field, str) and track_field.strip():
-        title = track_field.strip()
-        if isinstance(artist_field, str) and artist_field.strip():
-            artist = artist_field.strip()
-        elif isinstance(artists_field, list):
-            names = [a.strip() for a in artists_field if isinstance(a, str) and a.strip()]
-            artist = ", ".join(names) if names else (uploader.replace(" - Topic", "").strip() or "Unknown Artist")
-        else:
-            artist = uploader.replace(" - Topic", "").strip() or "Unknown Artist"
-    elif raw_title:
-        artist, title = _split_artist_title(raw_title, uploader)
-    else:
-        return None
-    raw_album = item.get("album")
-    album = raw_album.strip() if isinstance(raw_album, str) and raw_album.strip() else ""
-    year = _parse_year(item.get("release_year") or item.get("release_date"))
+def _youtube_row(vid: str, upload: Upload, credit: tuple[str, str], seconds: int | None) -> dict | None:
+    """A song row for an upload. None if a name is not one short line. Nobody measured a length of None."""
+    artist, title = credit
     try:
-        clean_artist = plain(artist, 120)
-        clean_title = plain(title, 180)
-        clean_album = plain(album, 180) if album else ""
-        clean_uploader = plain(uploader, 120) if uploader else ""
+        return {
+            "id": vid,
+            "artist": plain(artist or "Unknown Artist", 120),
+            "title": plain(title, 180),
+            "seconds": seconds if seconds is not None else 210,
+            "channel": plain(upload.uploader, 120) if upload.uploader else "",
+            "album": plain(upload.album, 180) if upload.album else "",
+            "release_year": upload.release_year,
+            "raw_title": upload.title,
+            "duration_measured": seconds is not None,
+        }
     except ValueError:
         return None
-    return clean_artist, clean_title, clean_album, year, clean_uploader
 
 
-def _split_artist_title(raw_title: str, uploader: str) -> tuple[str, str]:
-    cleaned_uploader = uploader.replace(" - Topic", "").strip()
-    for sep in _SEPARATORS:
-        if sep in raw_title:
-            left, right = raw_title.split(sep, 1)
-            left_s, right_s = left.strip(), right.strip()
-            if left_s and right_s:
-                if _is_pure_title_noise(right_s) and _strip_title_noise(left_s):
-                    uploader_artist = _clean_artist_label(cleaned_uploader)
-                    if _norm_key(uploader_artist) in ("unknown artist", "spotify", "soundcloud"):
-                        uploader_artist = ""
-                    feat_artist = _extract_feat_artist(left_s)
-                    if uploader_artist or feat_artist:
-                        recovered_title = _unwrap_leading_quoted_title(left_s)
-                        recovered_artist = feat_artist or uploader_artist or "Unknown Artist"
-                        return recovered_artist[:120], recovered_title[:180]
-                return left_s[:120], right_s[:180]
-    return (cleaned_uploader or "Unknown Artist")[:120], raw_title.strip()[:180]
+def _playable_seconds(value: object) -> int | None:
+    """A video's length if a song can be that long."""
+    if not isinstance(value, (int, float, str)):
+        return None
+    try:
+        seconds = round(float(value))
+    except (ValueError, OverflowError):
+        return None
+    return seconds if MIN_TRACK_SECONDS <= seconds <= MAX_TRACK_SECONDS else None
 
 
 def _probe_duration_sync(ffprobe: str | None, path: Path) -> int:
@@ -640,7 +506,8 @@ class TrackSearcher:
             bin_path = recording_bin or shutil.which("masc-radio-recording")
             self._recording_decider = RecordingDecider(bin_path) if bin_path else None
             if bin_path is None and self.allow_live_network:
-                LOG.error("masc-radio-recording is not installed, so no recording is linked with another service.")
+                LOG.error("masc-radio-recording is not installed, so no recording is linked with another service "
+                          "and no YouTube upload is found.")
 
     def _prune_cache(self, cache: dict[str, tuple[float, _Cached]], ttl: float, now: float):
         expired = [k for k, (ts, _) in cache.items() if now - ts > ttl]
@@ -727,8 +594,18 @@ class TrackSearcher:
         entries = await asyncio.to_thread(self._scan_local_files_sync)
         return self._commit_local_entries(entries)
 
-    async def _fetch_youtube_candidates(self, query: str, count: int, *, mixed: bool = False) -> list[dict]:
-        """One bounded yt-dlp lookup. Cancellation must also reap the child."""
+    async def _credits(self, uploads: list[Upload]) -> list[tuple[str, str]] | None:
+        """The artist and the song of each upload. None means that masc-radio-recording did not answer."""
+        unread = [(upload.title, upload.uploader) for upload in uploads if upload.credit is None]
+        read = await self._recording_decider.split(unread) if unread and self._recording_decider is not None else None
+        if unread and read is None:
+            LOG.warning("masc-radio-recording did not answer, so %d YouTube uploads are left out.", len(unread))
+            return None
+        answers = iter(read or ())
+        return [upload.credit or next(answers) for upload in uploads]
+
+    async def _fetch_youtube_candidates(self, query: str, count: int, *, mixed: bool = False) -> list[dict] | None:
+        """One bounded yt-dlp lookup. Cancellation must also reap the child. None means that nobody read the titles."""
         if not self.yt_dlp:
             return []
         fetch_n = max(4, min(count * 2, 12))
@@ -764,12 +641,9 @@ class TrackSearcher:
             return []
         if proc.returncode != 0:
             return []
-        candidates: list[dict] = []
+        found: list[tuple[str, Upload, int]] = []
         seen: set[str] = set()
         for line in output.decode("utf-8", errors="replace").splitlines():
-            line = line.strip()
-            if not line:
-                continue
             try:
                 item = json.loads(line)
             except json.JSONDecodeError:
@@ -777,37 +651,17 @@ class TrackSearcher:
             if not isinstance(item, dict):
                 continue
             vid = video_id(item.get("id") or item.get("url") or "")
-            if not vid or vid in seen:
+            seconds = _playable_seconds(item.get("duration"))
+            upload = _read_upload(item)
+            if not vid or vid in seen or seconds is None or upload is None:
                 continue
-            raw_dur = item.get("duration")
-            if raw_dur is None:
-                continue
-            try:
-                val = float(raw_dur)
-                if not math.isfinite(val):
-                    continue
-                sec = int(round(val))
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if not (MIN_TRACK_SECONDS <= sec <= MAX_TRACK_SECONDS):
-                continue
-            parsed_meta = _extract_youtube_meta(item)
-            if parsed_meta is None:
-                continue
-            clean_artist, clean_title, clean_album, release_year, clean_uploader = parsed_meta
-            raw_title = str(item.get("title") or "").strip()
             seen.add(vid)
-            candidates.append({
-                "id": vid,
-                "artist": clean_artist,
-                "title": clean_title,
-                "seconds": sec,
-                "channel": clean_uploader,
-                "album": clean_album,
-                "release_year": release_year,
-                "raw_title": raw_title,
-                "duration_measured": True,
-            })
+            found.append((vid, upload, seconds))
+        credits = await self._credits([upload for _, upload, _ in found])
+        if credits is None:
+            return None
+        rows = [_youtube_row(vid, upload, credit, seconds) for (vid, upload, seconds), credit in zip(found, credits)]
+        candidates = [row for row in rows if row is not None]
         # Cache the bounded provider batch. Mixed queries rank after checking
         # the current channel's queue, which may change while we await a reply.
         return candidates[:fetch_n if mixed else count]
@@ -839,74 +693,37 @@ class TrackSearcher:
                     continue
         return tracks
 
-    def _verify_youtube_oembed_sync(self, vid: str) -> dict | None:
+    def _youtube_upload_sync(self, vid: str, *, measure: bool) -> tuple[Upload, int | None] | None:
+        """What YouTube says of one video. yt-dlp says more, and how long it is."""
         data = youtube_metadata(vid)
-        if data is None:
+        if data is None or not isinstance(data.get("title"), str) or not data["title"].strip():
             return None
-        raw_title = data.get("title")
-        author = data.get("author_name") or ""
-        if not isinstance(raw_title, str) or not raw_title.strip():
-            return None
-        artist, title = _split_artist_title(raw_title, str(author))
+        upload = Upload(data["title"].strip(), str(data.get("author_name") or "").strip(), None, "", None)
+        if not measure or not self.yt_dlp:
+            return upload, None
         try:
-            clean_artist = plain(artist, 120)
-            clean_title = plain(title, 180)
-            clean_author = plain(str(author), 120) if author else ""
-        except ValueError:
-            return None
-        return {
-            "id": vid,
-            "artist": clean_artist,
-            "title": clean_title,
-            "seconds": 210,
-            "channel": clean_author,
-            "album": "",
-            "release_year": None,
-            "raw_title": raw_title.strip(),
-            "duration_measured": False,
-        }
+            proc = subprocess.run(
+                [
+                    self.yt_dlp, "--ignore-config", "--no-playlist",
+                    "--dump-json", "--skip-download", "--no-warnings",
+                    "--", f"https://www.youtube.com/watch?v={vid}",
+                ],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            item = json.loads(proc.stdout.splitlines()[0]) if proc.returncode == 0 and proc.stdout.strip() else None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            item = None
+        if not isinstance(item, dict):
+            return upload, None
+        return _read_upload(item) or upload, _playable_seconds(item.get("duration"))
 
-    def _verify_youtube_url_sync(self, vid: str) -> dict | None:
-        meta = self._verify_youtube_oembed_sync(vid)
-        if meta is None:
+    async def _look_up_youtube(self, vid: str, *, measure: bool) -> dict | None:
+        found = await asyncio.to_thread(self._youtube_upload_sync, vid, measure=measure)
+        if found is None:
             return None
-        if self.yt_dlp:
-            try:
-                proc = subprocess.run(
-                    [
-                        self.yt_dlp, "--ignore-config", "--no-playlist",
-                        "--dump-json", "--skip-download", "--no-warnings",
-                        "--", f"https://www.youtube.com/watch?v={vid}",
-                    ],
-                    capture_output=True, text=True, timeout=10, check=False,
-                )
-                if proc.returncode == 0 and proc.stdout.strip():
-                    parsed = json.loads(proc.stdout.splitlines()[0])
-                    if isinstance(parsed, dict):
-                        extracted = _extract_youtube_meta(parsed)
-                        if extracted is not None:
-                            clean_artist, clean_title, clean_album, release_year, clean_uploader = extracted
-                            meta["artist"] = clean_artist
-                            meta["title"] = clean_title
-                            if clean_album:
-                                meta["album"] = clean_album
-                            if release_year is not None:
-                                meta["release_year"] = release_year
-                            if clean_uploader:
-                                meta["channel"] = clean_uploader
-                        raw_t = parsed.get("title")
-                        if isinstance(raw_t, str) and raw_t.strip():
-                            meta["raw_title"] = raw_t.strip()
-                        if parsed.get("duration") is not None:
-                            val = float(parsed["duration"])
-                            if math.isfinite(val):
-                                d = int(round(val))
-                                if MIN_TRACK_SECONDS <= d <= MAX_TRACK_SECONDS:
-                                    meta["seconds"] = d
-                                    meta["duration_measured"] = True
-            except (OSError, subprocess.SubprocessError, ValueError, OverflowError, json.JSONDecodeError):
-                pass
-        return meta
+        upload, seconds = found
+        credits = await self._credits([upload])
+        return _youtube_row(vid, upload, credits[0], seconds) if credits is not None else None
 
     def _spotify_stamp(self) -> tuple[int, ...] | None:
         if self.spotify_toml is None:
@@ -1301,18 +1118,10 @@ class TrackSearcher:
         data = _http_get_json_sync(url, timeout=6.0)
         if not isinstance(data, dict) or not isinstance(data.get("title"), str):
             return None
-        raw_title = data["title"].strip()
-        if not raw_title:
-            return None
-        # Spotify oEmbed title is typically "<Track>" or "<Track> - <Artist>"
-        artist = str(data.get("author_name") or "").strip()
-        if artist:
-            title = raw_title
-        else:
-            artist, title = _split_artist_title(raw_title, "Spotify")
+        # The title is the song's name. Spotify does not say who plays it.
         try:
-            clean_artist = plain(artist, 120)
-            clean_title = plain(title, 180)
+            clean_artist = plain(str(data.get("author_name") or "Spotify"), 120)
+            clean_title = plain(data["title"], 180)
         except ValueError:
             return None
         return {
@@ -1380,18 +1189,11 @@ class TrackSearcher:
         html = data.get("html")
         if not isinstance(html, str) or ("/tracks/" not in html and "tracks%2F" not in html and "tracks%2f" not in html):
             return None
-        raw_title = data["title"].strip()
+        # SoundCloud writes "<title> by <account>".
         author = str(data.get("author_name") or "").strip()
-        if " by " in raw_title and author and raw_title.endswith(f" by {author}"):
-            title = raw_title[: -len(f" by {author}")].strip() or raw_title
-            artist = author
-        elif author:
-            artist, title = author, raw_title
-        else:
-            artist, title = _split_artist_title(raw_title, "SoundCloud")
         try:
-            clean_artist = plain(artist, 120)
-            clean_title = plain(title, 180)
+            clean_artist = plain(author or "SoundCloud", 120)
+            clean_title = plain(data["title"].strip().removesuffix(f" by {author}"), 180)
         except ValueError:
             return None
         return {
@@ -1796,7 +1598,8 @@ class TrackSearcher:
                     try:
                         yt_query = f"{track['artist']} {track['title']} Topic"
                         yt_cands = await self._fetch_youtube_candidates(yt_query, 5, mixed=True)
-                        same = await _judge(decider, reference, yt_cands, excluded_ids=unavailable_youtube)
+                        same = None if yt_cands is None else await _judge(
+                            decider, reference, yt_cands, excluded_ids=unavailable_youtube)
                         if same is None:
                             had_error = True
                         elif same.row is not None:
@@ -2087,7 +1890,7 @@ class TrackSearcher:
             if existing:
                 return annotate([existing])
             if allow_live_youtube and self.allow_youtube:
-                meta = await asyncio.to_thread(self._verify_youtube_url_sync, direct_vid)
+                meta = await self._look_up_youtube(direct_vid, measure=True)
                 if meta:
                     committed = self._commit_youtube_candidates([meta], actor)
                     return annotate(committed)
@@ -2235,7 +2038,7 @@ class TrackSearcher:
             cands = await self._fetch_youtube_candidates(q, lim, mixed=mixed)
             if cands:
                 self._yt_cache[cache_key] = (now, [dict(c) for c in cands])
-            return cands
+            return cands or []
 
         fetch_plan: list[tuple[str, object]] = []
         if want_spotify:
@@ -2469,7 +2272,7 @@ class TrackSearcher:
                 if is_explicit_yt_url:
                     return []
             else:
-                meta = await asyncio.to_thread(self._verify_youtube_oembed_sync, direct_vid)
+                meta = await self._look_up_youtube(direct_vid, measure=False)
                 if meta:
                     proj = public_track({
                         "id": meta["id"],

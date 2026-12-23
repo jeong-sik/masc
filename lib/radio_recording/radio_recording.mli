@@ -31,19 +31,6 @@ val all_of_source_kind : source_kind list
 val source_kind_name : source_kind -> string
 val source_kind_of_name : string -> source_kind option
 
-type edition_marker =
-  | Live
-  | Unplugged
-  | Cover
-  | Karaoke
-  | Remix
-  | Acoustic
-  | Instrumental
-  | Tempo_shifted
-
-val all_of_edition_marker : edition_marker list
-val edition_marker_name : edition_marker -> string
-
 type match_tier = Radio_recording_laws.match_tier =
   | Tier_isrc
   | Tier_1
@@ -158,6 +145,11 @@ val normal : string -> Radio_recording_laws.text
     names and titles in this form. *)
 
 (** {1 Planning and selection} *)
+
+val split_upload : title:string -> uploader:string -> string * string
+(** The artist and the song of a YouTube upload, by
+    {!Radio_recording_laws.artist_and_song}. The artist is empty when neither the
+    title nor the uploader names one. *)
 
 val derive_search_plan : reference_track -> (search_plan, rejection_reason) result
 (** What to search for, by {!Radio_recording_laws.plan_for}. *)

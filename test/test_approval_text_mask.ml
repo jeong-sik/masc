@@ -15,6 +15,8 @@ let test_a_mask_ends_with_the_value () =
        check string "a second pass changes nothing" once (Mask.redact ~redact_text once))
     [ ( {|curl -H "Authorization: Bearer abc" https://h.test; ./run.sh|}
       , {|curl -H "Authorization: Bearer [REDACTED]" https://h.test; ./run.sh|} )
+    ; ( {|curl -H "Authorization: Bearer abc1" h; run|}
+      , {|curl -H "Authorization: Bearer [REDACTED]" h; run|} )
     ; "curl -H 'X-Api-Key: abc' h\n./run.sh --all", "curl -H 'X-Api-Key: [REDACTED]' h\n./run.sh --all"
     ; "echo cookie: x; ./run.sh", "echo cookie: [REDACTED]; ./run.sh"
     ; ( "curl -H 'Cookie: a=b; c=d; Path=/' h; run"
@@ -52,6 +54,7 @@ let test_what_may_run_is_shown () =
     [ {|curl -H "Authorization: Bearer $(cat t)" u|}
     ; {|curl -H "Authorization: Bearer $TOKEN" u|}
     ; "A=cookie: run"
+    ; "A=bearer run1"
     ; "> cookie: run"
     ; "> \\\n cookie: run"
     ; "A=\\\ncookie: run"

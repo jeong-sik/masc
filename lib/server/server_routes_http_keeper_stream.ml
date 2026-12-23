@@ -3210,11 +3210,6 @@ let from_journal ~base_path ~keeper_name ~operation_id ~reader ~none read =
      | exception exn -> skipped (Printexc.to_string exn))
 ;;
 
-(* The keeper's redaction now, as a replay applies it. *)
-let current_redaction ~base_path ~keeper_name =
-  Keeper_secret_redaction.redact_text
-    (Keeper_secret_redaction.snapshot ~base_path ~keeper_name)
-
 (* The projection each member's live projection starts from for a turn
    whose first event is [first_seq]: its journal before it, folded as a
    replay folds it. A turn a restart cut left its items open; the new turn's
@@ -3299,7 +3294,9 @@ let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
   let record batch =
     let public_batch =
       List.map
-        (with_event (Keeper_chat_events.public_content ~redact_text:journal_redact_text))
+        (with_event (fun event ->
+           Keeper_chat_events.mask_approval_values journal_redaction event
+           |> Keeper_chat_events.public_content ~redact_text:journal_redact_text))
         batch
     in
     List.iter (fun (operation_id, journal) ->
@@ -3501,6 +3498,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                    | Keeper_chat_events.Closed ->
                      if not terminal_seen then settle_delivery (Error no_terminal_before_close)
                    | Keeper_chat_events.Next { Keeper_chat_events.seq; ts; event } ->
+                   let event = Keeper_chat_events.mask_approval_values redaction event in
                    let projections = List.map (fun (member_id, projection) ->
                      member_id,
                      project_and_emit_operation_member ~base_path ~keeper_name
@@ -3837,8 +3835,13 @@ let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =
     ~reader:("replay since_seq=" ^ Server_keeper_chat_replay.resume_to_string resume)
     ~none:[]
     (fun entries ->
-      Server_keeper_chat_replay.replay ~base_path
-        ~redact_text:(current_redaction ~base_path ~keeper_name) ~resume entries)
+      let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+      List.map
+        (fun (entry : Keeper_chat_event_log.journaled_event) ->
+           { entry with event = Keeper_chat_events.mask_approval_values redaction entry.event })
+        entries
+      |> Server_keeper_chat_replay.replay ~base_path
+           ~redact_text:(Keeper_secret_redaction.redact_text redaction) ~resume)
 ;;
 
 (* The end of the run an operation is, built from its record
@@ -3881,8 +3884,9 @@ let operation_run_close ~base_path ~keeper_name (operation : Keeper_chat_operati
           ~operation_id:(Keeper_chat_operation.Operation_id.to_string operation.operation_id)
           ~reader:"run end item close" ~none:[]
           (fun entries ->
+            let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
             Server_keeper_chat_replay.open_item_ends ~base_path
-              ~redact_text:(current_redaction ~base_path ~keeper_name)
+              ~redact_text:(Keeper_secret_redaction.redact_text redaction)
               ~timestamp:completed_at entries)
       in
       { item_ends; run_end })

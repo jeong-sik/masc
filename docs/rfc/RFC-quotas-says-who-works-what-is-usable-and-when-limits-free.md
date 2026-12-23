@@ -121,7 +121,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
   - 모든 풀을 어느 Keeper 나 쓸 수 있다고 보고 더한다. lane 구성을 보지 않는다.
   - 지금 소진된 풀을 7일 내내 0턴으로 센다.
   - 실데이터로 검증한 적이 없다(#57696 본문).
-- 사용량 이력 차트의 「평균 사용률」은 모든 계정·모든 창(5시간, 7일, 크레딧 %, 막지 않는 창)을 한 시간 버킷에서 평균 낸다(`quotas-tab.ts:134-189`). Efficiency 탭도 같은 함수를 쓴다(`efficiency-tab.ts:658`).
+- 사용량 이력 차트의 「평균 사용률」은 모든 계정·모든 창(5시간, 7일, 크레딧 %, 막지 않는 창)을 한 시간 버킷에서 평균 낸다(`quotas-tab.ts:134-189`).
   - 서버는 UTC 하루마다 창별 마지막 보고 한 점만 준다(`lib/server/server_provider_usage_history.mli:54`).
   - 1일 창에서는 점이 한 버킷에 모여 x 축이 몇 해에 걸쳐 그려진다.
 - 「창 경과 X · 현재 페이스 기준 약 Y 지속 예상」의 Y 는 창 시작부터 소진까지의 길이다. 남은 시간이 아니고, 창 길이와 견주지도 않는다(`quota-scope-view.ts:423-430`).
@@ -402,7 +402,7 @@ RunPod Serverless   성공 기록 없음  결제 잔액 $x              worker �
 - 새로 넣는 것: 계정·창별 사용률 선(A3·B5).
   - 계정마다 창 하나에 선 하나를 그린다. 서로 다른 창을 평균 내지 않는다.
   - 서버의 사용량 기록 조회는 하루 마지막 한 점 대신 1시간 버킷마다 창별 마지막 값과 최고값을 준다. 조회 창은 기록이 받는 1·7·14일이다(`server_provider_usage_history.mli:37`). 상단 시간 창 선택은 이 셋에 맞춘다.
-  - 바뀌는 응답을 읽는 곳은 넷이다. Pulse(`pulse-data.ts:718`)의 기록 읽기는 B6 이 런타임 카드와 함께 지운다. 요약 한 줄은 기록을 읽지 않는다. TUI(`lib/masc_tui/protocol/wire_runtime.mli:242-270`)는 A3 에서 새 응답에 맞춘다. Quotas 와 Efficiency 탭(`efficiency-tab.ts:658`)의 평균 차트와 `buildUsageHistoryChartData` 는 A3 에서 지운다. 새 응답에 맞춰 고친 뒤 다음 층에서 지우는 일을 하지 않는다.
+  - 바뀌는 응답을 읽는 곳은 넷이다. Pulse(`pulse-data.ts:718`)의 기록 읽기는 B6 이 런타임 카드와 함께 지운다. 요약 한 줄은 기록을 읽지 않는다. TUI(`lib/masc_tui/protocol/wire_runtime.mli:242-270`)는 A3 에서 새 응답에 맞춘다. Quotas 의 평균 차트와 `buildUsageHistoryChartData` 는 A3 에서 지운다. 새 응답에 맞춰 고친 뒤 다음 층에서 지우는 일을 하지 않는다.
   - 하루 투영 모듈은 재시작 복원도 맡는다(`server_provider_usage_history_projection.mli:59`). 복원은 두고 조회 투영만 바꾼다.
 - 창마다 한 줄 예측을 붙인다. 계산식은 하나다.
   - 창 시작 = `resets_at` − 창 길이. 지금 속도 = 사용률 ÷ (관측 시각 − 창 시작).
@@ -411,7 +411,7 @@ RunPod Serverless   성공 기록 없음  결제 잔액 $x              worker �
   - 창 길이를 모르는 창(제공사 라벨 창, 크레딧), 사용률이 0 인 창, `resets_at` 이 없는 창에는 적지 않는다. `resets_at < now` 인 창은 예측 대신 「리셋 뒤 관측 없음」(D5-3)을 적는다. 관측이 하나여도 계산된다.
 - 지우는 것:
   - 「7일 최소 동시 가동 Keeper」 카드와 `quotas-capacity-model.ts`.
-  - 사용량 이력 「평균 사용률·최고 사용률·일시 중지 수」 차트와 `buildUsageHistoryChartData`(A3). Efficiency 탭에는 B5 가 계정·창별 선을 같은 부품으로 넣는다.
+  - 사용량 이력 「평균 사용률·최고 사용률·일시 중지 수」 차트와 `buildUsageHistoryChartData`(A3). 계정 한도는 이 탭 한 곳에서 본다. 「비용 · 캐시」 화면은 비용과 캐시만 보인다.
 - 지금 탭과 한도 탭은 시간 창 선택을 쓰지 않는다. 늘 「지금」이다.
 
 ### D8 지금 탭 펼침 기본값
@@ -697,8 +697,8 @@ stack 3 — 한도 탭(A1 병합 뒤 `main` 에서. B4 가 A1 의 필드를 읽�
    - B4b 줄마다 가장 빠듯한 한도 하나(D6)와 RunPod 줄(D9). A2·A4 가 병합된 뒤 연다.
 
 stack 4 — 사용량 탭(stack 2 병합 뒤 `main` 에서. B6 이 Pulse 의 「한도 소진」 카드를 먼저 지운다):
-1. A3 사용량 기록 조회가 1시간 버킷을 준다. TUI 를 같은 층에서 고치고 Quotas·Efficiency 의 평균 차트를 지운다(D7).
-2. B5 사용량 탭과 Efficiency 탭의 계정·창별 선(D7). 추정 카드와 capacity model 을 지운다.
+1. A3 사용량 기록 조회가 1시간 버킷을 준다. TUI 를 같은 층에서 고치고 Quotas 의 평균 차트를 지운다(D7).
+2. B5 사용량 탭의 계정·창별 선(D7). 추정 카드와 capacity model 을 지운다.
 
 - A5 사용자 spend limit 400(D5-2, Q1 의 (라))은 `main` 에서 따로 쌓는다. A5 가 `Runtime_credential_refusal` 의 이유를 닫힌 합으로 먼저 바꾸므로, A1 은 그 합에 생성자를 더한다.
 - 화면 층은 자기가 읽는 서버 필드를 만드는 층 위에만 쌓는다. 필드가 없는 응답은 decode 실패로 다룬다. 없는 필드를 「미확인」으로 읽는 호환 코드는 만들지 않는다.

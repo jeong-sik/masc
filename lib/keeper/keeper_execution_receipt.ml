@@ -914,9 +914,9 @@ let applies_to_turn ~trace_id ~reference observation =
    and a setup refusal cannot settle an earlier tool effect. *)
 let replaces_report intervention (kind, _reason) =
   match intervention with
-  | None -> true
   | Some (Review_effect _) -> kind = Disp_effect_review_required
-  | Some Repair_configuration ->
+  | None | Some Repair_configuration ->
+    (* A runtime blocker can have no receipt-shaped intervention. *)
     kind = Disp_effect_review_required || kind = Disp_operator_action_required
 ;;
 

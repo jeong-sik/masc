@@ -1455,6 +1455,34 @@ let test_private_jsonl_transaction_preserves_primary_when_data_close_fails () =
   check int "data and stable lock descriptors closed" 2 !calls
 ;;
 
+(* A forked child that has not reached exec holds a copy of each descriptor.
+   [Unix.dup] makes the same kind of copy: both name one open file, and that
+   open file owns the lock. The copies stay open across the second read. *)
+let test_private_jsonl_lock_is_free_while_a_copy_is_open () =
+  with_transaction_jsonl (Some "{\"row\":1}\n") @@ fun path ->
+  let copies = ref [] in
+  let io : Fs_compat.private_jsonl_transaction_io_for_testing =
+    { before_sync_parent = (fun _dir -> ())
+    ; close_fd =
+        (fun fd ->
+          copies := Unix.dup ~cloexec:true fd :: !copies;
+          Unix.close fd)
+    }
+  in
+  Fun.protect ~finally:(fun () -> List.iter Unix.close !copies) @@ fun () ->
+  (match
+     Fs_compat.read_private_jsonl_durable_locked_with_io_for_testing
+       ~io
+       path
+       ~after:None
+   with
+   | Ok read -> check string "first read" "{\"row\":1}\n" read.bytes
+   | Error error -> fail (Fs_compat.private_jsonl_transaction_error_to_string error));
+  check int "the data and the lock descriptors were copied" 2 (List.length !copies);
+  let read = transaction_snapshot path ~after:None in
+  check string "second read takes the lock" "{\"row\":1}\n" read.bytes
+;;
+
 let test_private_jsonl_transaction_accumulates_nested_close_failures () =
   with_transaction_jsonl (Some "{\"row\":1}\n") @@ fun path ->
   let io, calls = injected_close_io ~fail_calls:[ 1; 2 ] in
@@ -2636,6 +2664,10 @@ let () =
             (test_private_file_replacement_before_decide (Some "{\"original_binding\":true}\n"))
         ; test_case "private file decision cannot authorize detached inode" `Quick
             test_private_file_replacement_during_decide
+        ; test_case
+            "private JSONL lock is free while a copied descriptor is open"
+            `Quick
+            test_private_jsonl_lock_is_free_while_a_copy_is_open
         ; test_case
             "private JSONL nested close failures accumulate"
             `Quick

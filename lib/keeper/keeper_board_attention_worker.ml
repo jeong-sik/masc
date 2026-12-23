@@ -1349,14 +1349,24 @@ type 'prepared ready_selection =
       ; prepared : (string * 'prepared) option
       }
 
+(* A storage error before a claim leaves every root as it was, so a later
+   drain does the same work again. After a claim the root can be [Running]
+   under this worker, and only a restart cuts a [Running] root. *)
 type drain_error =
   | Pre_claim_setup_unavailable of Exact_flow.setup_error
+  | Pre_claim_storage_unavailable of string
   | Durable_drain_failed of string
+
+let pre_claim_storage result =
+  Result.map_error (fun detail -> Pre_claim_storage_unavailable detail) result
+;;
 
 let drain_error_to_string = function
   | Pre_claim_setup_unavailable error ->
     "Board attention exact setup unavailable before claim: "
     ^ setup_error_detail error
+  | Pre_claim_storage_unavailable detail ->
+    "Board attention storage unavailable before claim: " ^ detail
   | Durable_drain_failed detail -> detail
 ;;
 
@@ -1371,8 +1381,7 @@ let prepare_next_ready
       candidates
   =
   let* partitions =
-    Partition.load ~base_path ~keeper_name
-    |> Result.map_error (fun detail -> Durable_drain_failed detail)
+    Partition.load ~base_path ~keeper_name |> pre_claim_storage
   in
   let ready_lane_free, ready_needs_lane =
     List.fold_right
@@ -1534,8 +1543,10 @@ let process_next_with_claim_ready_exact_current_typed
   (* The prunes and the candidate read run as one seam; a test can install
      a hook that fires immediately before the first prune, landing an owner
      settlement in exactly the gap the read position defines. *)
-  let* candidates = durable (prunes_and_read ~base_path ~keeper_name ()) in
-  let* (_ : int) = durable (Partition.ensure_roots ~base_path ~keeper_name candidates) in
+  let* candidates = pre_claim_storage (prunes_and_read ~base_path ~keeper_name ()) in
+  let* (_ : int) =
+    pre_claim_storage (Partition.ensure_roots ~base_path ~keeper_name candidates)
+  in
   let selected_generation_is_ready ~partition_id ~generation =
     let* partitions = Partition.load ~base_path ~keeper_name in
     Ok
@@ -1988,8 +1999,7 @@ let drain_available_current_typed
       ~execute
   =
   let* waiting =
-    deliver_failed_roots ~base_path ~keeper_name
-    |> Result.map_error (fun detail -> Durable_drain_failed detail)
+    deliver_failed_roots ~base_path ~keeper_name |> pre_claim_storage
   in
   drain_available_with_process
     ~waiting
@@ -2241,6 +2251,10 @@ let run
                  (drain_error_to_string (Pre_claim_setup_unavailable error));
                schedule_deferred_rearm deferred_rearm;
                await ()
+             | Error (Pre_claim_storage_unavailable _ as error) ->
+               observe_error ~base_path ~keeper_name (drain_error_to_string error);
+               schedule_deferred_rearm deferred_rearm;
+               await ()
              | Error (Durable_drain_failed detail) -> fail Durable_drain detail
            in
            (try drain () with
@@ -2285,6 +2299,7 @@ module For_testing = struct
   let wake_admission_of_meta_read = wake_admission_of_meta_read
   type nonrec drain_error = drain_error =
     | Pre_claim_setup_unavailable of Exact_flow.setup_error
+    | Pre_claim_storage_unavailable of string
     | Durable_drain_failed of string
   let drain_error_to_string = drain_error_to_string
 end

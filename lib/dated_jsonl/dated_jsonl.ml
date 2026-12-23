@@ -85,7 +85,7 @@ type place =
 
 (* The order the strict reads visit day files in, oldest first: months by
    name, as [list_month_dirs_result] sorts them, and the files of a month as
-   [list_day_entries_result] does. *)
+   [list_day_files_result] does. *)
 let compare_places left right =
   match String.compare left.month_dir right.month_dir with
   | 0 -> compare_day_files left.day_file right.day_file
@@ -506,7 +506,7 @@ let list_month_dirs_result t =
     (List.filter (fun entry -> not (is_side_file entry)) entries)
 ;;
 
-let list_day_entries_result month_path =
+let list_day_files_result month_path =
   let open Result.Syntax in
   let month_entry = Filename.basename month_path in
   let* year, month =
@@ -528,11 +528,7 @@ let list_day_entries_result month_path =
       ~is_valid:(day_file_name_is_valid ~year ~month)
       entries
   in
-  Ok (entries, List.sort (fun left right -> compare_day_files right left) days)
-;;
-
-let list_day_files_result month_path =
-  list_day_entries_result month_path |> Result.map snd
+  Ok (List.sort (fun left right -> compare_day_files right left) days)
 ;;
 
 let month_dir_paths_newest_first_result t =
@@ -1294,17 +1290,22 @@ let next_rotation_sequence ~month_path ~day_prefix =
 
 let set_append_guard guard = Atomic.set append_guard guard
 
+(* Day files newest first; each month is listed only when the walk reaches
+   it, so a read that fills its window in the newest month lists no other. *)
+let day_files_newest_first_on_demand t =
+  List.to_seq (list_month_dirs t.base_dir)
+  |> Seq.flat_map (fun month ->
+    let month_path = Filename.concat t.base_dir month in
+    Seq.map (Filename.concat month_path) (List.to_seq (list_day_files month_path)))
+
 (* The only traversal for recent-row reads. [f] is applied per row so the
    caller's projection is the only thing that accumulates; [read_recent] gets
    its old behaviour back by projecting each row to itself.
 
    [f] runs outside the parse [try] on purpose: the reader swallows
    [Yojson.Json_error] to skip malformed rows, and a caller's decoder must not
-   inherit that swallow.
-
-   [day_files] are the paths to visit, newest first. [before_read] sees each
-   path just before that file is read. *)
-let filter_map_recent_over ?(offset=0) t n ~f ~before_read day_files =
+   inherit that swallow. *)
+let filter_map_recent ?(offset=0) t n ~f =
   if n <= 0 then []
   else begin
     let skip = ref offset in
@@ -1325,7 +1326,6 @@ let filter_map_recent_over ?(offset=0) t n ~f ~before_read day_files =
               and read the file again until it yields [need] parsed rows or
               runs out of lines. A file with no malformed rows settles on
               the first round, which is every call this had before. *)
-           before_read path;
            let parsed_newest_first =
              off_fiber ~name:(job_name t) (fun () ->
                let rec read_widening window =
@@ -1369,151 +1369,10 @@ let filter_map_recent_over ?(offset=0) t n ~f ~before_read day_files =
                  incr count
                end
            ) parsed_newest_first
-       ) day_files
+       ) (day_files_newest_first_on_demand t)
      with Done -> ());
     !collected
   end
-
-(* Day files newest first; each month is listed only when the walk reaches
-   it, so a read that fills its window in the newest month lists no other. *)
-let day_files_newest_first_on_demand t =
-  List.to_seq (list_month_dirs t.base_dir)
-  |> Seq.flat_map (fun month ->
-    let month_path = Filename.concat t.base_dir month in
-    Seq.map (Filename.concat month_path) (List.to_seq (list_day_files month_path)))
-
-let filter_map_recent ?offset t n ~f =
-  filter_map_recent_over ?offset t n ~f ~before_read:ignore
-    (day_files_newest_first_on_demand t)
-
-(* A recent read kept per store until the store's files change. Day files
-   only grow by appending and leave by whole-file removal, so the newest [n]
-   parsed rows are a function of the day-file list and of the files the read
-   opened. When the list is the same and each opened file is still the same
-   file (device, inode) with the same size and modification time, the
-   previous answer is the answer.
-
-   The read walks the very list the answer is kept under: listing twice let a
-   second listing that failed quietly (a month read as empty when the process
-   ran out of descriptors) leave a short answer under a complete list. The
-   list is taken with the listing functions that report errors, and a failed
-   listing keeps nothing. Each file's identity is taken just before its bytes
-   are read: a row appended during the read leaves the recorded identity
-   behind the bytes the answer saw, so the next call reads again. A file
-   whose identity cannot be taken keeps the answer out. Every race costs one
-   more read, never a stale answer. *)
-type file_identity =
-  { fi_device : int
-  ; fi_inode : int
-  ; fi_size : int
-  ; fi_modified_at : float
-  }
-
-let identity_if_present path =
-  match Unix.stat path with
-  | stats ->
-    Some
-      { fi_device = stats.Unix.st_dev
-      ; fi_inode = stats.Unix.st_ino
-      ; fi_size = stats.Unix.st_size
-      ; fi_modified_at = stats.Unix.st_mtime
-      }
-  | exception Unix.Unix_error _ -> None
-
-let equal_file_identity left right =
-  Int.equal left.fi_device right.fi_device
-  && Int.equal left.fi_inode right.fi_inode
-  && Int.equal left.fi_size right.fi_size
-  && Float.equal left.fi_modified_at right.fi_modified_at
-
-type 'a recent_answer =
-  { ra_day_files : string list
-  ; ra_read_files : (string * file_identity) list
-  ; ra_values : 'a list
-  }
-
-type 'a recent_view =
-  { rv_rows : int
-  ; rv_project : Yojson.Safe.t -> 'a option
-  ; rv_mu : Stdlib.Mutex.t
-  ; rv_answers : (string, 'a recent_answer) Hashtbl.t
-  }
-
-let recent_view n ~f =
-  { rv_rows = n
-  ; rv_project = f
-  ; rv_mu = Stdlib.Mutex.create ()
-  ; rv_answers = Hashtbl.create 64
-  }
-
-let recent_answer_is_current answer ~day_files =
-  List.equal String.equal answer.ra_day_files day_files
-  && List.for_all
-       (fun (path, identity) ->
-          Option.equal equal_file_identity (identity_if_present path) (Some identity))
-       answer.ra_read_files
-
-(* Every month's day files, newest first, from listings that all succeeded. *)
-let day_file_paths_newest_first_listed t =
-  let open Result.Syntax in
-  let* months = month_dir_paths_newest_first_result t in
-  let rec collect newest_first_by_month = function
-    | [] -> Ok (List.concat (List.rev newest_first_by_month))
-    | month :: older ->
-      let* days = day_file_paths_newest_first_result month in
-      collect (days :: newest_first_by_month) older
-  in
-  collect [] months
-
-(* Counts have always included every .jsonl name; recent views ignore foreign
-   dotfiles. Keep both selections from the same successful directory reads so
-   switching to permissive fallback does not add previously omitted dotfiles
-   to the count. *)
-let day_file_paths_for_summary t =
-  let open Result.Syntax in
-  let* months = month_dir_paths_newest_first_result t in
-  let rec collect count_parts recent_parts = function
-    | [] -> Ok (List.concat (List.rev count_parts), List.concat (List.rev recent_parts))
-    | month :: older ->
-      let* entries, days = list_day_entries_result month in
-      let counted =
-        entries
-        |> List.filter (fun name -> Filename.check_suffix name ".jsonl")
-        |> List.sort (fun left right -> compare_day_files right left)
-        |> List.map (Filename.concat month)
-      in
-      let recent = List.map (Filename.concat month) days in
-      collect (counted :: count_parts) (recent :: recent_parts) older
-  in
-  collect [] [] months
-
-let read_recent_view_over view t day_files =
-  let kept =
-    Stdlib.Mutex.protect view.rv_mu (fun () ->
-      Hashtbl.find_opt view.rv_answers t.base_dir)
-  in
-  match kept with
-  | Some answer when recent_answer_is_current answer ~day_files -> answer.ra_values
-  | Some _ | None ->
-    let read_files = ref [] and every_file_identified = ref true in
-    let values =
-      filter_map_recent_over t view.rv_rows ~f:view.rv_project
-        ~before_read:(fun path ->
-          match identity_if_present path with
-          | Some identity -> read_files := (path, identity) :: !read_files
-          | None -> every_file_identified := false)
-        (List.to_seq day_files)
-    in
-    if !every_file_identified then
-      Stdlib.Mutex.protect view.rv_mu (fun () ->
-        Hashtbl.replace view.rv_answers t.base_dir
-          { ra_day_files = day_files; ra_read_files = !read_files; ra_values = values });
-    values
-
-let read_recent_view view t =
-  match day_file_paths_newest_first_listed t with
-  | Error _ -> filter_map_recent t view.rv_rows ~f:view.rv_project
-  | Ok day_files -> read_recent_view_over view t day_files
 
 (* [n] counts the values [f] produced, where [filter_map_recent]'s [n] counts
    rows visited. Each day file is scanned backwards in adaptive 8 KB to 256 KB
@@ -2190,17 +2049,6 @@ let count_entries_incremental t =
    Metadata still scales with retained file count; a TTL would hide changes
    by external writers rather than remove that work while staying current. *)
 let count_entries = count_entries_incremental
-
-let count_and_read_recent_view view t =
-  match day_file_paths_for_summary t with
-  | Error _ ->
-    let count = count_entries t in
-    count, filter_map_recent t view.rv_rows ~f:view.rv_project
-  | Ok (counted_files, recent_files) ->
-    let count = List.fold_left
-      (fun total path -> total + count_non_empty_lines_cached path) 0 counted_files in
-    count, read_recent_view_over view t recent_files
-;;
 
 let reset_count_cache_for_testing () =
   Stdlib.Mutex.protect file_count_cache_mu (fun () -> Hashtbl.reset file_count_cache)
@@ -2973,8 +2821,7 @@ let find_committed_entry_result t select =
    Returns entries oldest-first within the collected set (same convention
    as [read_recent]). *)
 (* Range counterpart to [filter_map_recent]: the caller's projection runs per
-   row so the parsed tree is unreachable before the next row is read, and
-   [read_range_recent] is this with an identity projection.
+   row so the parsed tree is unreachable before the next row is read.
 
    [f] runs outside the parse [try] for the same reason as in
    [filter_map_recent]: the reader swallows [Yojson.Json_error] to skip
@@ -3040,10 +2887,6 @@ let filter_map_range_recent ?(offset = 0) t ~since ~until n ~f =
        with
        | Done -> ());
       !collected)
-
-let read_range_recent ?offset t ~since ~until n =
-  filter_map_range_recent ?offset t ~since ~until n ~f:(fun json -> Some json)
-;;
 
 (* Keep the existing store mutex on the fiber. Descriptor operations offload
    through Fs_compat, so neither directory reads nor unlinks block the domain. *)

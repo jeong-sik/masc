@@ -86,9 +86,9 @@ type unreadable =
   ; reason : string
   }
 
-(** The latest pass over the Keepers. Every Keeper it looked at is counted
-    once: [owners] is the sum of [without_meta], [no_step], [switched_off],
-    [scheduled] and the lengths of [unreadable] and [still_running]. *)
+(** The latest pass over the Keepers. The pass counted every Keeper it looked
+    at once. An attempt that has ended since is no longer in [still_running],
+    so the counts can add up to less than [owners]. *)
 type pass =
   { started_at : float
   ; owners : int  (** Keepers the pass looked at. *)

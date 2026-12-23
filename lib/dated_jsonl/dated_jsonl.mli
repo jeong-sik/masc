@@ -263,42 +263,6 @@ val filter_map_recent :
     and a 100k-row window materialises gigabytes that the decoder immediately
     discards. *)
 
-type 'a recent_view
-(** A {!filter_map_recent} read with a fixed row count and projection that
-    keeps each store's answer until the store's day files change. The kept
-    answers live in the view, so make one view per projection and keep it.
-    The view holds one answer per store directory it has read, for as long
-    as the view lives; an answer for a store that is gone is never served,
-    because its files no longer match. *)
-
-val recent_view : int -> f:(Yojson.Safe.t -> 'a option) -> 'a recent_view
-(** [recent_view n ~f] reads like [filter_map_recent t n ~f]. [f] must be
-    pure: a kept answer is returned without calling it again. *)
-
-val read_recent_view : 'a recent_view -> t -> 'a list
-(** [read_recent_view view t] is [filter_map_recent t n ~f] for the view's
-    [n] and [f]. It lists [t]'s day files once and reads from that list.
-    When the list equals the one the previous read used, and every file that
-    read opened is still the same file (device and inode) with the same size
-    and modification time, it returns that read's answer without opening a
-    day file.
-
-    A listing that fails, or a file whose identity cannot be taken before it
-    is read, keeps no answer; the call still returns what
-    [filter_map_recent] returns. A file replaced in place by different bytes
-    with the same inode, size and modification time reads as unchanged; the
-    store's writers only append and remove whole files. *)
-
-val count_and_read_recent_view : 'a recent_view -> t -> int * 'a list
-(** Count all retained complete lines and project the recent window from one
-    shared day-file listing. Reuses the existing per-file count cache and
-    recent-view invalidation; files are still checked for external changes.
-    Counts use [count_entries]'s [.jsonl] selection, including dot-prefixed
-    files. Recent rows keep the view's validated dated-file selection.
-    This is a best-effort observation, not an atomic multi-file snapshot.
-    On listing failure, uses the same permissive count/recent readers without
-    retaining a recent answer under an incomplete listing. *)
-
 val read_recent : ?offset:int -> t -> int -> Yojson.Safe.t list
 (** [read_recent ?offset t n] returns the newest [n] entries in chronological
     order (oldest first), skipping the first [offset] newest entries.
@@ -637,30 +601,14 @@ val filter_map_range_recent
   -> int
   -> f:(Yojson.Safe.t -> 'a option)
   -> 'a list
-(** Range counterpart to {!filter_map_recent}: [List.filter_map f
-    (read_range_recent ?offset t ~since ~until n)] without ever holding the
-    intermediate [Yojson.Safe.t list].
+(** Range counterpart to {!filter_map_recent}: at most the newest [n] entries
+    whose day-file falls within [[since, until]] (inclusive), projected. Reads
+    newest day-file first and only the tail of each file, so it parses ~[n]
+    entries instead of the whole window.
 
     Same contract as {!filter_map_recent} in every respect that matters —
     [n] and [offset] count parsed rows rather than selected ones, the returned
-    list is chronological, and {b [f] is called newest-first}, so a projection
-    whose side effects depend on call order is not interchangeable with the
-    [read_range_recent |> List.filter_map] form. *)
-
-val read_range_recent
-  :  ?offset:int
-  -> t
-  -> since:string
-  -> until:string
-  -> int
-  -> Yojson.Safe.t list
-(** [read_range_recent ?offset t ~since ~until n] returns at most the newest
-    [n] entries whose day-file falls within [[since, until]] (inclusive). Reads
-    newest day-file first and only the tail of each file, so it parses ~[n]
-    entries instead of the whole window — use it instead of {!read_range} when
-    a result bound exists and the window may span large stores. Result is
-    chronological (oldest-first) within the collected set, matching
-    {!read_recent}. *)
+    list is chronological, and {b [f] is called newest-first}. *)
 
 val iter_all : t -> (Yojson.Safe.t -> unit) -> unit
 (** [iter_all t f] calls [f] for every parseable JSONL entry in chronological

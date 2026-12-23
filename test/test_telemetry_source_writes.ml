@@ -24,18 +24,15 @@ let test_original_writers_notify_their_store () = fixture (fun config ->
   Fun.protect ~finally:(fun () -> remove (); remove_goal ()) (fun () ->
     let before = goal_events config in
     Masc.Telemetry_eio.track_agent_session_bound config ~agent_id:"source-fixture" ();
-    Masc.Tool_usage_log.init ~base_path:config.base_path ();
-    Masc.Tool_usage_log.log_call ~on_io_failure:(fun ~site:_ exn -> raise exn)
-      ~tool_name:"source-fixture" ~disposition:(Tool_result.Completed ()) ~caller:None;
     let result = Goal_store.append_audit_event config
         (`Assoc ["ts", `Float (Time_compat.now ()); "event", `String "verified"]) in
     check bool "original goal transaction succeeds" true (Result.is_ok result);
     check int "the goal ledger gained one row" (before + 1) (goal_events config);
-    check bool "actual flat-store writes reach the existing workspace Commit consumer" true
+    check bool "an actual flat-store write reaches the existing workspace Commit consumer" true
       (List.length (List.filter (function
         | Commit.Workspace {base_path; payload} ->
             base_path = config.base_path && payload.topic = `Telemetry && payload.scope = `Workspace
-        | Commit.Process _ -> false) !commits) >= 2);
+        | Commit.Process _ -> false) !commits) >= 1);
     check (list string) "goal leaf retains its actual workspace owner" [config.base_path] !goal_owners))
 
 let test_goal_callback_cancellation_preserves_result () = fixture (fun config ->

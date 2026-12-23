@@ -17,7 +17,6 @@ module Root : sig
     | Events
     | Activity_events
     | Tool_calls
-    | Tool_usage
     | Agent_core_events
     | Costs
     | Provider_usage_history

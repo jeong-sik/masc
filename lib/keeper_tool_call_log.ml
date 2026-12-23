@@ -3,9 +3,8 @@
     Persists complete tool call records (input arguments + output text)
     to [.masc/tool_calls/YYYY-MM/DD.jsonl] via {!Dated_jsonl}.
 
-    Unlike {!Tool_usage_log} (metadata only) and {!Tool_metrics_persist}
-    (aggregated counts), this module stores the actual I/O for debugging
-    and dashboard inspection.
+    Unlike {!Tool_metrics_persist} (aggregated counts), this module stores
+    the actual I/O for debugging and dashboard inspection.
 
     Output is truncated to {!max_output_len} bytes to prevent disk
     explosion from large tool results (e.g. full file reads).

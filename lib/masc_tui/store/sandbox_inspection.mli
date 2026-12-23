@@ -7,7 +7,7 @@ type section = Resources | Metrics | Events
 (** What the last storage cleanup pass has to say about one Keeper. *)
 type cleanup =
   | Declaration_unread of string  (** The pass chose no step. The text says why. *)
-  | Still_running  (** Its earlier attempt had not returned when the pass began. *)
+  | Still_running  (** Its attempt from an earlier pass has not returned yet. *)
   | Finished of Sandboxes_graphql_t.keeper_cleanup_result
 
 type row =

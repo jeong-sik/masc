@@ -4,17 +4,21 @@
 module Js = Jsoo_runtime.Js
 module Rules = Music_timeline_laws
 
-(* Frames of the longest song that is taken: 6.7 hours at 44.1 kHz. Far enough
-   under 2^31 that no sum in the rules leaves a 32-bit integer. *)
+(* A page has 32-bit integers. The longest song that is taken has [longest]
+   frames, 6.7 hours at 44.1 kHz, and one call asks for [most_frames] at most.
+   By [numbers_stay_small] every number in the rules then stays under
+   [longest + most_frames + 1] or [(most_frames + 1) * full_speed], and both are
+   under 2^31. *)
 let longest = 1 lsl 30
+let most_frames = 1 lsl 20
 
 exception Not_a_number of string
 
 let field o name = Js.get o (Js.string name)
 
-let whole name v =
+let whole ?(most = longest) name v =
   let f = Js.float_of_number v in
-  if Float.is_integer f && f >= 0. && f <= float_of_int longest then
+  if Float.is_integer f && f >= 0. && f <= float_of_int most then
     int_of_float f
   else raise (Not_a_number name)
 
@@ -64,7 +68,7 @@ let handle playing =
     match playing.at with
     | None -> Js.array [||]
     | Some place ->
-        let pieces, next = Rules.play playing.plan (whole "frames" n) place in
+        let pieces, next = Rules.play playing.plan (whole ~most:most_frames "frames" n) place in
         playing.at <- next;
         Js.array (Array.of_list (List.map piece pieces))
   in

@@ -56,10 +56,13 @@ jobs:
           command -v js_of_ocaml || opam install -y js_of_ocaml-compiler.6.4.1
           eval "$(opam env)"
           mkdir -p page && cd page
-          cp ../proof/music_timeline_laws.ml ../proof/music_timeline_laws.mli ../proofs/extra/music_rules.ml .
+          cp ../proof/music_timeline_laws.ml ../proof/music_timeline_laws.mli ../proofs/extra/{music_rules.ml,ask.ml,compare.mjs} .
           ocamlfind ocamlc -package js_of_ocaml-compiler.runtime -linkpkg music_timeline_laws.mli music_timeline_laws.ml music_rules.ml -o rules.byte
           js_of_ocaml --version
           js_of_ocaml --opt 3 rules.byte -o music-rules.js
+          ocamlfind ocamlopt music_timeline_laws.mli music_timeline_laws.ml ask.ml -o ask
+          ./ask > answers.jsonl
+          node compare.mjs music-rules.js answers.jsonl
           ls -l music-rules.js; gzip -9 -c music-rules.js | wc -c
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

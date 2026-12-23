@@ -85,6 +85,61 @@ class CandleWorker(unittest.TestCase):
             self.assertEqual(rows[4]["result"], {})
             self.assertEqual(list((Path(directory) / "candle-appraiser").iterdir()), [])
 
+    def framed(self, root, limit, messages):
+        # Run the installed entry point with an isolated resource declaration.
+        (root / "lane.toml").write_text(
+            f'revision = "fixture"\n[resources]\nmax_reply_bytes = {limit}\n', encoding="utf-8")
+        program = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv.pop(1)); "
+                   "import server; server.serve(Path(sys.argv.pop(1)), server.CONTRACT)")
+        completed = run_stdio([sys.executable, "-B", "-c", program, str(SERVER.parent),
+                               str(root), "--state", str(root)],
+                              input="".join(json.dumps(item) + "\n" for item in messages))
+        lines = completed.stdout.encode("utf-8").splitlines(keepends=True)
+        for line in lines:
+            self.assertTrue(line.endswith(b"\n"))
+            self.assertLessEqual(len(line), limit)
+        return [json.loads(line) for line in lines]
+
+    def test_result_must_fit_the_id_on_this_call_before_storage(self):
+        intent = request("wire")
+        call = submit(intent)
+        pending = exact_worker.tool_result({"request_id": "wire", "state": "pending"})
+        rpc_id = '"한\\' * 70
+        capacity = len((exact_worker.encode_output(
+            {"jsonrpc": "2.0", "id": rpc_id, "result": pending}) + "\n").encode("utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            refused, visible = self.framed(root, capacity - 1, [
+                {"jsonrpc": "2.0", "id": rpc_id, **call},
+                {"jsonrpc": "2.0", "id": 2, **listing()},
+            ])
+            self.assertEqual(refused["id"], rpc_id)
+            self.assertTrue(refused["result"]["isError"])
+            self.assertEqual(visible["result"]["structuredContent"]["requests"], [])
+            [admitted] = self.framed(root, capacity, [{"jsonrpc": "2.0", "id": rpc_id, **call}])
+            self.assertEqual(admitted["result"], pending)
+
+    def test_unreturnable_id_stops_without_executing_a_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            attempt = {"jsonrpc": "2.0", "id": "한" * 512, **submit(request())}
+            self.assertEqual(self.framed(root, 512, [attempt]), [])
+            [visible] = self.framed(root, 512, [{"jsonrpc": "2.0", "id": 2, **listing()}])
+            self.assertEqual(visible["result"]["structuredContent"]["requests"], [])
+
+    def test_error_frames_retain_the_rpc_id_and_allow_the_next_call(self):
+        rpc_id = '"한' * 20
+        compact = {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": ""}}
+        capacity = len((exact_worker.encode_output(compact) + "\n").encode("utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            replies = self.framed(Path(directory), capacity, [
+                {"jsonrpc": "2.0", "id": rpc_id, "method": "unknown"},
+                {"jsonrpc": "2.0", "id": rpc_id, "method": []},
+                {"jsonrpc": "2.0", "id": 3, "method": "ping"},
+            ])
+            self.assertEqual(replies, [compact, {**compact, "error": {"code": -32600, "message": ""}},
+                                       {"jsonrpc": "2.0", "id": 3, "result": {}}])
+
     def run_worker(self, state: Path, operations):
         rpc = [{"method": "initialize", "params": {"capabilities": {}}}, *operations]
         lines = [json.dumps({"jsonrpc": "2.0", "id": i, **entry}, ensure_ascii=False)

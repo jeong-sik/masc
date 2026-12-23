@@ -475,6 +475,11 @@ let load ~packages ~workspace ~directory =
 
 let source_authority source_text = Result.bind (toml_table source_text) authority_of_fields
 let source_enabled source_text = Result.bind (toml_table source_text) enabled_of_fields
+let source_manifest ~directory source_text =
+  let+ choice = Result.bind (toml_table source_text) (package_choice ~directory) in
+  match choice with
+  | `Manifest path -> Some path
+  | `Carried (_ : Lane_addon_carried.id) -> None
 
 type package_references = {
   carried : Lane_addon_carried.id list;

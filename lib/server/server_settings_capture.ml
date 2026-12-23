@@ -926,11 +926,49 @@ let preset_here ~config name =
     name
 ;;
 
+(* A Keeper nobody started here is an operator's for now, as it is for the
+   declarations. [Prompt_preset.holds_anothers_words] would count it as
+   another's, and a new server could not take a preset twice. *)
+let preset_holds_a_persons_words files =
+  Prompt_preset.instructed_keepers (List.map fst files)
+  |> List.fold_left
+       (fun found keeper ->
+         let* found = found in
+         let* owner = owner_of_keeper keeper in
+         match owner with
+         | Persons -> Ok true
+         | Operators -> Ok found)
+       (Ok false)
+;;
+
+(* The files of a Skill and of a preset are chosen and written as one. *)
+let count item documents =
+  match item with
+  | Item.Skills | Item.Presets ->
+    List.map (fun (path, (_ : string)) -> first_segment path) documents
+    |> List.sort_uniq String.compare
+    |> List.length
+  | Item.Identity_overrides
+  | Item.Groups
+  | Item.Runtime
+  | Item.Prompt_overrides
+  | Item.Keepers
+  | Item.Patches
+  | Item.Lane_addons
+  | Item.Candle_policy
+  | Item.Live_parameters
+  | Item.Repositories
+  | Item.Approval_modes
+  | Item.Lane_subscriptions
+  | Item.Channel_bindings
+  | Item.Schedules -> List.length documents
+;;
+
 let survey ~config ~bundled_skills =
   List.map
     (fun item ->
       ( item
       , read_here ~config ~bundled_skills item
-        |> Result.map (fun here -> List.length here.documents) ))
+        |> Result.map (fun here -> count item here.documents) ))
     Item.all
 ;;

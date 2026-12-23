@@ -120,6 +120,10 @@ val capture :
     workspace state reads a preset, and a person's instructions are private
     to them ({!Keeper_access.check}). *)
 
+val instructed_keepers : string list -> string list
+(** The Keepers whose instructions a preset folder of these files holds, by the
+    names of the files. *)
+
 val holds_anothers_words : string list -> (bool, string) result
 (** Whether a preset folder of these files, by path below it, has instructions
     of a Keeper {!capture} would leave out as not the operator's. A file the

@@ -63,6 +63,11 @@ enabled = false
     "a file both servers have stays as it is"
     incoming
     (arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some incoming) incoming)).text;
+  let scattered = "[transport]\nport = 1\n\n[voice]\ndefault = \"calm\"\n\n[transport.limits]\nstreams = 2\n" in
+  Alcotest.(check string)
+    "also where a table of the server is written in two places"
+    scattered
+    (arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some scattered) scattered)).text;
   Alcotest.(check bool)
     "a table with no section of its own is refused, not guessed"
     true

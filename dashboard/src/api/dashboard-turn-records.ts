@@ -5,12 +5,9 @@ import { get, type AbortableRequestOptions } from './core'
 import { isRecord, asBoolean, asNumber } from '../components/common/normalize'
 import { type TelemetryFreshnessMetadata } from './dashboard-shared'
 
-// The type is derived from the list, and the decoder reads the list, so a
-// block id is added or removed in one place. It used to be a hand-written
-// union with a switch beside it and a second switch in dashboard-keeper-prompt:
-// the persona hard-cut (masc#27048) updated the type and one switch, the twin
-// kept `case 'persona'`, and three adversarial-review rounds ran red on it.
-export const TURN_PROMPT_BLOCK_IDS = [
+/** `Prompt_block_id.to_string` (lib/types/prompt_block_id.ml), in declaration order. Turn records and
+ *  prompt captures both read this list. */
+export const PROMPT_BLOCK_IDS = [
   'keeper_instructions',
   'dynamic_context',
   'active_goals',
@@ -29,11 +26,11 @@ export const TURN_PROMPT_BLOCK_IDS = [
   'meter',
 ] as const
 
-export type TurnPromptBlockId = (typeof TURN_PROMPT_BLOCK_IDS)[number]
+export type PromptBlockId = (typeof PROMPT_BLOCK_IDS)[number]
 
-export function decodeTurnPromptBlockId(raw: unknown): TurnPromptBlockId | null {
-  return (TURN_PROMPT_BLOCK_IDS as readonly unknown[]).includes(raw)
-    ? (raw as TurnPromptBlockId)
+export function decodeTurnPromptBlockId(raw: unknown): PromptBlockId | null {
+  return (PROMPT_BLOCK_IDS as readonly unknown[]).includes(raw)
+    ? (raw as PromptBlockId)
     : null
 }
 
@@ -54,11 +51,11 @@ export const TURN_INPUT_COMPONENT_LITERALS = [
 ] as const
 
 export type TurnInputComponentId =
-  | `prompt.${TurnPromptBlockId}`
+  | `prompt.${PromptBlockId}`
   | (typeof TURN_INPUT_COMPONENT_LITERALS)[number]
 
 export type TurnBlock = {
-  block: TurnPromptBlockId
+  block: PromptBlockId
   bytes: number
   digest: string
 }

@@ -14,7 +14,7 @@
     when a token is configured, while {!credential_source} continues to report
     the underlying provenance honestly. *)
 
-type connector_state =
+type connector_state = Connector_config.state =
   | Enabled
   | Disabled
   | Invalid_configuration of string

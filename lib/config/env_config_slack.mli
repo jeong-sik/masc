@@ -4,7 +4,7 @@
     server-wide credentials: each Keeper's own app keeps its tokens in its
     app file ({!Slack_apps.app_file}). *)
 
-type connector_state =
+type connector_state = Connector_config.state =
   | Enabled
   | Disabled
   | Invalid_configuration of string

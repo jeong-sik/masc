@@ -153,27 +153,21 @@ let extension_of_mime = function
   | Video_quicktime -> ".mov"
 ;;
 
-let supported_mime_of_normalized = function
+let supported_mime_of_normalized name =
+  match Mime_alias.canonical name with
   | "image/png" -> Some Image_png
-  | "image/jpeg" | "image/jpg" -> Some Image_jpeg
+  | "image/jpeg" -> Some Image_jpeg
   | "image/webp" -> Some Image_webp
   | "image/gif" -> Some Image_gif
-  | "audio/mpeg" | "audio/mp3" -> Some Audio_mpeg
-  | "audio/wav" | "audio/x-wav" | "audio/wave" -> Some Audio_wav
+  | "audio/mpeg" -> Some Audio_mpeg
+  | "audio/wav" -> Some Audio_wav
   | "audio/ogg" -> Some Audio_ogg
-  | "audio/midi" | "audio/x-midi" | "audio/mid" -> Some Audio_midi
-  | "audio/mp4" | "audio/x-m4a" | "audio/m4a" -> Some Audio_mp4
+  | "audio/midi" -> Some Audio_midi
+  | "audio/mp4" -> Some Audio_mp4
   | "audio/webm" -> Some Audio_webm
-  | "video/mp4" | "video/x-m4v" -> Some Video_mp4
+  | "video/mp4" -> Some Video_mp4
   | "video/webm" -> Some Video_webm
   | "video/quicktime" -> Some Video_quicktime
-  (* Other names for HWP and HWPX that clients declare: freedesktop
-     shared-mime-info (7261213d200b), which a Linux browser reads, makes
-     application/x-hwpx its HWPX type; Apache Tika (bc502d9c81ae) calls an
-     HWP 5 file application/x-hwp-v5. IANA registers no HWP type. *)
-  | "application/vnd.haansoft-hwp" | "application/x-hwp-v5" -> Some (Document Document_format.Hwp)
-  | "application/x-hwpx" | "application/vnd.hancom.hwpx" | "application/x-hwp+zip" ->
-    Some (Document Document_format.Hwpx)
   | other ->
     (match Document_format.of_wire_mime other with
      | Some format -> Some (Document format)

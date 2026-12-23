@@ -1,5 +1,4 @@
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
-import { DEFAULT_MAX_ATTACHMENT_BYTES } from '../../components/attachments/validation'
 import { asRecord } from '../../lib/json-coerce'
 import { isWorkspaceMediaSha256, parseWorkspaceRasterMime, type WorkspaceRasterMime } from '../../lib/keeper-media'
 
@@ -80,16 +79,14 @@ export function decodeToolPresentation(
   if (refs === undefined && view) return { ...identity, view, images: [] }
   if (!Array.isArray(refs) || !refs.length || refs.length > 8) return invalid
   const images: ToolImage[] = []
-  let remaining = DEFAULT_MAX_ATTACHMENT_BYTES
   for (const input of refs) {
     const row = asRecord(input)
     const mime = parseWorkspaceRasterMime(row?.mime_type)
     if (!row || !mime || mime !== row.mime_type || !isWorkspaceMediaSha256(row.sha256)
       || typeof row.bytes !== 'number' || !Number.isSafeInteger(row.bytes) || row.bytes <= 0
-      || row.bytes > remaining || images.some(item => item.sha256 === row.sha256)
+      || images.some(item => item.sha256 === row.sha256)
       || Object.keys(row).length !== 3) return invalid
     images.push({ sha256: row.sha256, mime, bytes: row.bytes })
-    remaining -= row.bytes
   }
   return { ...identity, images, view }
 }

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_MAX_ATTACHMENT_BYTES } from '../../components/attachments/validation'
 import { decodeToolPresentation, presentationForExecution, mayHaveToolImages } from './tool-result-presentation'
 import { applyToolResultPage } from './tool-result-state'
 import type { KeeperToolResultResponse } from './types'
@@ -28,7 +27,6 @@ describe('original result gallery', () => {
       null, [], [null], [image, image], [{ ...image, sha256: '../private' }],
       [{ ...image, url: 'https://example.org/untrusted.png' }], [{ ...image, mime_type: 'image/svg+xml' }],
       [{ ...image, bytes: 0 }], [{ ...image, bytes: 3.5 }],
-      [image, { ...image, sha256: bodySha256, bytes: DEFAULT_MAX_ATTACHMENT_BYTES }],
       Array.from({ length: 9 }, (_, i) => ({ ...image, sha256: String(i).repeat(64) })),
     ]) expect(decode({ mcp_images: bad })).toBeUndefined()
   })

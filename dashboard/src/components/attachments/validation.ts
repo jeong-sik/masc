@@ -1,5 +1,5 @@
 /**
- * Client-side attachment MIME / size validation and local preview helpers.
+ * Client-side attachment type checks and local preview helpers.
  *
  * Shared by `<AttachmentComposer>` (Keeper Chat + Board) and `<AttachmentGallery>`.
  */
@@ -45,9 +45,9 @@ export const ALLOWED_VIDEO_TYPES: readonly string[] = [
 ]
 
 /**
- * The declared MIME types the attachment store takes as text
- * (`Text_format.of_mime` in `lib/media_format/text_format.ml`). There is no
- * `text/*` wildcard; the server checks the bytes as UTF-8 text again.
+ * The MIME types the attachment store keeps text under (`Text_format.wire_mime`
+ * in `lib/media_format/text_format.ml`). There is no `text/*` wildcard; the
+ * server checks the bytes as UTF-8 text again.
  */
 export const ALLOWED_TEXT_TYPES: readonly string[] = [
   'text/plain',
@@ -56,8 +56,11 @@ export const ALLOWED_TEXT_TYPES: readonly string[] = [
   'text/markdown',
   'application/json',
   'text/yaml',
-  'application/yaml',
   'application/toml',
+]
+
+/** Source code types, which the store keeps as `text/plain` (`Text_format.of_mime`). */
+const SOURCE_TEXT_TYPES: readonly string[] = [
   'text/x-python',
   'text/x-c',
   'text/x-csrc',
@@ -117,17 +120,12 @@ export const ATTACHMENT_INPUT_ACCEPT = [
   ...ALLOWED_DOCUMENT_TYPES,
   ...ALLOWED_TEXT_EXTENSIONS,
   ...ALLOWED_TEXT_TYPES,
+  ...SOURCE_TEXT_TYPES,
   'audio/*',
   'video/mp4',
   'video/webm',
   'video/quicktime',
 ].join(',')
-
-/** Default per-file limit for images/documents/audio: 20 MiB. */
-export const DEFAULT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
-
-/** Default per-file limit for video clips: 50 MiB. */
-export const DEFAULT_MAX_VIDEO_BYTES = 50 * 1024 * 1024
 
 /** Max attachments per single message or post. */
 export const MAX_COMPOSER_ATTACHMENTS = 8
@@ -138,18 +136,16 @@ const MIME_ALIAS_MAP: Readonly<Record<string, string>> = {
   'audio/x-wav': 'audio/wav',
   'audio/wave': 'audio/wav',
   'audio/x-m4a': 'audio/mp4',
+  'audio/m4a': 'audio/mp4',
   'audio/mp3': 'audio/mpeg',
   'video/x-m4v': 'video/mp4',
   'image/jpg': 'image/jpeg',
-  'application/vnd.haansoft-hwp': DOCUMENT_FORMAT_WIRE_MIME.hwp,
-  'application/x-hwp-v5': DOCUMENT_FORMAT_WIRE_MIME.hwp,
-  'application/x-hwpx': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
-  'application/vnd.hancom.hwpx': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
-  'application/x-hwp+zip': DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+  'application/yaml': 'text/yaml',
   'application/x-yaml': 'text/yaml',
   'text/x-yaml': 'text/yaml',
   'text/x-markdown': 'text/markdown',
-  'text/x-python-script': 'text/x-python',
+  'text/x-python-script': 'text/plain',
+  ...Object.fromEntries(SOURCE_TEXT_TYPES.map((type) => [type, 'text/plain'])),
 }
 
 const EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
@@ -207,7 +203,8 @@ export function fileExtensionOf(name: string): string {
 
 export function normalizeAttachmentMimeType(rawMime: string): string {
   const base = rawMime.trim().toLowerCase().split(';')[0]?.trim() ?? ''
-  if (!base) return ''
+  const documentFormat = documentFormatOfMime(base)
+  if (documentFormat !== null) return DOCUMENT_FORMAT_WIRE_MIME[documentFormat]
   return MIME_ALIAS_MAP[base] ?? base
 }
 
@@ -295,22 +292,12 @@ export function documentFormatBadge(mimeType: string, filename?: string | null):
   return 'DOC'
 }
 
-export function maxBytesForAttachmentMime(mimeType: string, explicitMaxBytes?: number): number {
-  if (typeof explicitMaxBytes === 'number' && Number.isFinite(explicitMaxBytes) && explicitMaxBytes > 0) {
-    return explicitMaxBytes
-  }
-  return classifyAttachmentKind(mimeType) === 'video'
-    ? DEFAULT_MAX_VIDEO_BYTES
-    : DEFAULT_MAX_ATTACHMENT_BYTES
-}
-
 /**
- * Validate a candidate file before upload. Returns `null` when valid or a
- * human-readable Korean error message when rejected.
+ * Why a file cannot be attached, in Korean, or `null`. The size limit is the
+ * server's: `uploadAttachment` reads it.
  */
 export function validateAttachmentFile(
   file: Pick<File, 'name' | 'type' | 'size'>,
-  maxBytes?: number,
 ): string | null {
   const mime = resolveAttachmentMimeType(file)
   const ext = fileExtensionOf(file.name)
@@ -325,11 +312,6 @@ export function validateAttachmentFile(
 
   if (file.size <= 0) {
     return `${file.name || '파일'}: 빈 파일은 첨부할 수 없습니다.`
-  }
-
-  const limit = maxBytesForAttachmentMime(mime, maxBytes)
-  if (file.size > limit) {
-    return `${file.name || '파일'}: 최대 크기(${formatAttachmentBytes(limit)})를 초과했습니다 (${formatAttachmentBytes(file.size)}).`
   }
 
   return null

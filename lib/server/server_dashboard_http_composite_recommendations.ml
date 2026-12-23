@@ -26,7 +26,11 @@ let fleet_fsm_message_payload ~keeper_name ~reason ~snapshot ~execution =
 ;;
 
 let composite_recommended_actions_json ~keeper_name ~snapshot ~execution ~attention =
-  let idle_attention = attention.cra_idle_attention in
+  let execution =
+    if attention.cra_execution_current && attention.cra_blocker_source <> Some Registry_failure
+    then execution
+    else `Null
+  in
   let reason = Option.value ~default:"runtime_attention" attention.cra_reason in
   let make action severity reason suggested_payload : Operator_digest_types.recommended_action =
     { action; target_id = Some keeper_name; severity; reason; suggested_payload }
@@ -56,24 +60,23 @@ let composite_recommended_actions_json ~keeper_name ~snapshot ~execution ~attent
          ~execution))
   in
   let actions =
-    if not attention.cra_needs_attention
-    then []
-    else if composite_execution_config_blocked execution
-    then
+    match attention.cra_response with
+    | No_response -> []
+    | Inspect_effect -> [ probe Keeper_turn_disposition.effect_review_action ]
+    | Inspect_operator_action -> [ probe reason ]
+    | Inspect_setup ->
       [ probe ("Inspect configuration/auth blocker: " ^ reason)
       ; message ("Resolve configuration/auth blocker: " ^ reason)
       ]
-    else if attention.cra_fiber_stop_requested
-    then
+    | Inspect_stop ->
       [ probe ("Inspect stop-requested keeper shutdown: " ^ reason)
       ; message ("Confirm keeper shutdown or supervisor reap: " ^ reason)
       ]
-    else if idle_attention
-    then
+    | Inspect_idle ->
       [ probe ("Inspect idle composite: " ^ reason)
       ; message ("Diagnose idle composite trigger gap: " ^ reason)
       ]
-    else
+    | Inspect_stall ->
       [ probe ("Refresh stale runtime evidence: " ^ reason)
       ; recover ("Controlled keeper recovery for runtime stall: " ^ reason)
       ]

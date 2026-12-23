@@ -88,6 +88,21 @@ let runtime_keepalive_started_at (config : Workspace_utils.config) (meta : keepe
 
 include Keeper_status_bridge_blocker
 
+(* Some live failures establish a person's next action before a receipt
+   exists. Keep the cause and the intervention in a single projection. *)
+let failure_observation (failure : Keeper_registry.failure_reason)
+  : string * Keeper_execution_receipt.intervention option =
+  match failure with
+  | Turn_consecutive_failures _ -> "turn", None
+  | Provider_runtime_error _ -> "provider", None
+  | Turn_effect_review { reason; _ } ->
+    Keeper_turn_disposition.effect_review_kind, Some (Review_effect reason)
+  | Turn_configuration_error _ -> "configuration", Some Repair_configuration
+  | Fiber_unresolved _ -> "fiber", None
+  | Exception _ -> "exception", None
+  | Operator_interrupt -> "operator_interrupt", None
+;;
+
 
 type runtime_blocker_observation =
   { surface : runtime_blocker_surface

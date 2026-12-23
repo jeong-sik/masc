@@ -7,6 +7,12 @@ let negb = function
 
 
 
+(** val hd_error : 'a1 list -> 'a1 option **)
+
+let hd_error = function
+| [] -> None
+| x :: _ -> Some x
+
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let existsb f =
@@ -124,4 +130,75 @@ module Snapshot =
   let exact equal_fields clocks same finite left right =
     (&&) ((&&) (finite left) (finite right))
       (retained equal_fields clocks same left right)
+ end
+
+module Fifo =
+ struct
+  type 'a t = { front : 'a list; back_rev : 'a list; size : int }
+
+  (** val front : 'a1 t -> 'a1 list **)
+
+  let front t0 =
+    t0.front
+
+  (** val back_rev : 'a1 t -> 'a1 list **)
+
+  let back_rev t0 =
+    t0.back_rev
+
+  (** val size : 'a1 t -> int **)
+
+  let size t0 =
+    t0.size
+
+  (** val of_list : 'a1 list -> 'a1 t **)
+
+  let of_list items =
+    { front = items; back_rev = []; size = (Stdlib.List.length items) }
+
+  (** val view : 'a1 t -> 'a1 list **)
+
+  let view q =
+    match q.back_rev with
+    | [] -> q.front
+    | _ :: _ ->
+      Stdlib.List.append q.front (Stdlib.List.rev_append q.back_rev [])
+
+  (** val normalize : 'a1 list -> 'a1 list -> int -> 'a1 t **)
+
+  let normalize xs back n =
+    match xs with
+    | [] ->
+      { front = (Stdlib.List.rev_append back []); back_rev = []; size = n }
+    | _ :: _ -> { front = xs; back_rev = back; size = n }
+
+  (** val enqueue : 'a1 t -> 'a1 -> 'a1 t **)
+
+  let enqueue q item =
+    match q.front with
+    | [] ->
+      { front = (item :: []); back_rev = []; size = (Stdlib.Int.succ 0) }
+    | _ :: _ ->
+      { front = q.front; back_rev = (item :: q.back_rev); size =
+        (Stdlib.Int.succ q.size) }
+
+  (** val peek : 'a1 t -> 'a1 option **)
+
+  let peek q =
+    hd_error q.front
+
+  (** val dequeue : 'a1 t -> ('a1 * 'a1 t) option **)
+
+  let dequeue q =
+    match q.front with
+    | [] -> None
+    | x :: xs ->
+      Some (x,
+        (match xs with
+         | [] ->
+           { front = (Stdlib.List.rev_append q.back_rev []); back_rev = [];
+             size = ((fun n -> if n = 0 then 0 else n - 1) q.size) }
+         | _ :: _ ->
+           { front = xs; back_rev = q.back_rev; size =
+             ((fun n -> if n = 0 then 0 else n - 1) q.size) }))
  end

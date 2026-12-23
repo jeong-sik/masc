@@ -3,6 +3,8 @@ val negb : bool -> bool
 
 
 
+val hd_error : 'a1 list -> 'a1 option
+
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 type issuer =
@@ -47,4 +49,27 @@ module Snapshot :
   val exact :
     ('a1 -> 'a1 -> bool) -> ('a1 -> 'a2 list) -> ('a2 -> 'a2 -> bool) -> ('a1
     -> bool) -> 'a1 -> 'a1 -> bool
+ end
+
+module Fifo :
+ sig
+  type 'a t = { front : 'a list; back_rev : 'a list; size : int }
+
+  val front : 'a1 t -> 'a1 list
+
+  val back_rev : 'a1 t -> 'a1 list
+
+  val size : 'a1 t -> int
+
+  val of_list : 'a1 list -> 'a1 t
+
+  val view : 'a1 t -> 'a1 list
+
+  val normalize : 'a1 list -> 'a1 list -> int -> 'a1 t
+
+  val enqueue : 'a1 t -> 'a1 -> 'a1 t
+
+  val peek : 'a1 t -> 'a1 option
+
+  val dequeue : 'a1 t -> ('a1 * 'a1 t) option
  end

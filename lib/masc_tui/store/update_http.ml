@@ -2645,6 +2645,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~en:"Runtime overview fetch" err
   | Msg.Reply_model_settings result -> Update_models.arrived ~now result m
   | Msg.Reply_models result -> Update_models.answered ~now result m
+  | Msg.Reply_model_connections result -> Update_models.connections ~now result m
+  | Msg.Reply_model_account_key { attempt; result } ->
+      Update_models.key_replaced ~now ~attempt result m
+  | Msg.Reply_model_login { attempt; request; result } ->
+      Update_models.login_took ~now ~attempt request result m
+  | Msg.Reply_model_login_removal { attempt; service; result } ->
+      Update_models.login_removed ~now ~attempt ~service result m
+  | Msg.Reply_model_listing { account; result } ->
+      Update_models.listed ~now ~account result m
   | Msg.Reply_runtime_config_raw (Ok meta) ->
       ( {
           m with

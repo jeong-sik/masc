@@ -48,10 +48,15 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
       | (Change _ | Take_back), (Overtaken | File_changed) -> or_not "s" ~ko:"저장" ~en:"Save"
       | (Change _ | Take_back), (Not_saved _ | Unknown { since = As_before | Moved_on; _ })
         ->
-          or_not "s" ~ko:"다시 저장" ~en:"Save again")
+          or_not "s" ~ko:"다시 저장" ~en:"Save again"
+      (* The window it was sent from is where it is sent again. *)
+      | Connect _, _ -> [ close ])
   | Quiet when Option.is_some (Wire_models.unread settings) ->
       [ on "r" ~ko:"다시 읽기" ~en:"Read again" (Models_store.ask Read_file) ]
   | Quiet | Sending _ | Rereading _ | Settling _ -> []
+
+let connect =
+  on "a" ~ko:"계정 연결" ~en:"Connect an account" Models_connect_keys.look
 
 let anywhere (store : Models_store.t) (settings : Wire_models.t) =
   let keepers =
@@ -73,27 +78,24 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
         (Tab, quiet (Models_store.jump 1)); (Back_tab, quiet (Models_store.jump (-1)));
       ]
   in
-  undo store @ (new_order :: keepers) @ [ part ]
+  undo store @ (connect :: new_order :: keepers) @ [ part ]
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 
 let all (store : Models_store.t) =
   match Models_store.over store, Observed.to_option store.settings with
   | Some (settings, panel), _ ->
-      { on_line = Models_panel_keys.bindings settings panel; on_screen = [] }
+      { on_line = Models_panel_keys.bindings store settings panel; on_screen = [] }
   | None, None -> { on_line = []; on_screen = [] }
-  | None, Some { services = []; _ } ->
-      { on_line = [ pair "@" ~ko:"계정 연결" ~en:"Connect an account" [] ]; on_screen = [] }
+  | None, Some ({ services = []; _ } as settings) ->
+      { on_line = stopped store settings @ [ connect ]; on_screen = undo store }
   | None, Some settings ->
       let line =
         match store.place.row with
         | Some row -> Models_line_keys.bindings store settings row
         | None -> Models_line_keys.nothing_chosen
       in
-      {
-        on_line = stopped store settings @ line;
-        on_screen = anywhere store settings;
-      }
+      { on_line = stopped store settings @ line; on_screen = anywhere store settings }
 
 type hints = { here : (string * Say.t) list; anywhere : (string * Say.t) list }
 
@@ -125,22 +127,29 @@ let distance ~page ~letters (event : Keymap.Input.key_event) =
     | Function _ ->
         None
 
+let bound store event =
+  let { on_line; on_screen } = all store in
+  Option.bind (read event) (find (on_line @ on_screen))
+
+(* What is open takes every key but the ones with Ctrl or Alt held: a letter
+   that is no key there is not one of the list under it either. *)
 let in_panel ~page event panel settings (store : Models_store.t) =
   let writes = Models_store.types_text store in
   let event = if writes then event else Keymap.replay_ime_event event in
-  let shown panel = Some (Models_store.show panel store, []) in
-  match distance ~page ~letters:(not writes) event, read event with
-  | Some by, _ -> shown (Models_panel_keys.move settings by panel)
-  | None, Some key -> (
-      match find (Models_panel_keys.bindings settings panel) key, key with
-      | Some act, _ -> Some (act store)
-      | None, Letter text when writes ->
-          shown (Models_panel_keys.type_text settings text panel)
-      | None, (Letter _ | Enter | Escape | Tab | Back_tab | Left | Right) -> Some (store, []))
-  | None, None -> (
+  let changed panel = Some (Models_store.change panel store, []) in
+  match bound store event, distance ~page ~letters:(not writes) event, read event with
+  | Some act, _, _ -> Some (act store)
+  | None, Some by, _ -> changed (Models_panel_keys.move settings by panel)
+  | None, None, Some (Letter text) when writes ->
+      changed (Models_panel_keys.type_text settings text panel)
+  | ( None
+    , None
+    , Some (Letter _ | Enter | Escape | Tab | Back_tab | Left | Right | Up | Down) ) ->
+      Some (store, [])
+  | None, None, (Some Delete | None) -> (
       match event.key with
       | Backspace when writes && not (event.mods.ctrl || event.mods.alt) ->
-          shown (Models_panel_keys.backspace settings panel)
+          changed (Models_panel_keys.backspace settings panel)
       | Backspace | Char _ | Enter | Tab | Escape | Delete | Insert | Up | Down | Left
       | Right | Home | End | Page_up | Page_down | Function _ ->
           None)
@@ -149,11 +158,7 @@ let on_lines ~page event (store : Models_store.t) =
   let event = Keymap.replay_ime_event event in
   match distance ~page ~letters:true event with
   | Some by -> Some (Models_store.move by store, [])
-  | None ->
-      let { on_line; on_screen } = all store in
-      Option.map
-        (fun act -> act store)
-        (Option.bind (read event) (find (on_line @ on_screen)))
+  | None -> Option.map (fun act -> act store) (bound store event)
 
 let press ~page event (store : Models_store.t) =
   let quiet = Models_store.hush store in
@@ -165,7 +170,7 @@ let press ~page event (store : Models_store.t) =
 let scroll by (store : Models_store.t) =
   match Models_store.over store with
   | Some (settings, panel) ->
-      Models_store.show (Models_panel_keys.move settings by panel) store
+      Models_store.change (Models_panel_keys.move settings by panel) store
   | None -> Models_store.move by store
 
 type pasted = Nothing_open | Taken of Models_store.t | Not_taken
@@ -176,6 +181,7 @@ let paste text (store : Models_store.t) =
   | Some (settings, panel) when Models_store.types_text store ->
       (* A line break in what was copied is not part of a name or a number. *)
       let line = String.map (function '\n' | '\r' | '\t' -> ' ' | c -> c) text in
-      let panel = Models_panel_keys.type_text settings (String.trim line) panel in
-      Taken (Models_store.show panel store)
+      let text = String.trim line in
+      if String.equal text "" then Taken store
+      else Taken (Models_store.change (Models_panel_keys.paste settings text panel) store)
   | Some _ -> Not_taken

@@ -4,7 +4,14 @@ open Wire_models_write
 
 type at = { owner : owner; step : int; was : spec }
 type direction = Earlier | Later
-type description = { max_context : int; tools_support : bool option }
+
+type description = {
+  max_context : int;
+  tools_support : bool option;
+  efforts : effort list option;
+  images_support : bool option;
+}
+
 type call = { spec : spec; describe : description option }
 
 type t =
@@ -199,8 +206,12 @@ let on_account settings ~service ~account edit =
 
 let describing ~service ~model = function
   | None -> []
-  | Some { max_context; tools_support } ->
-      [ Setting (Describe_model { service; model; max_context; tools_support }) ]
+  | Some { max_context; tools_support; efforts; images_support } ->
+      [
+        Setting
+          (Describe_model
+             { service; model; max_context; tools_support; efforts; images_support });
+      ]
 
 let ordering settings name =
   match service_named settings name with
@@ -301,6 +312,12 @@ let new_order settings name spec =
   Set_order { order = name; steps = [ spec ]; max_context = None }
   ::
   (if answers_everybody settings then [ Setting (Set_default { order = name }) ] else [])
+
+let plain ~service ({ model; effort } : Wire_model_connections.suggestion) : spec =
+  { service; model; effort; thinking = None; accounts = None; request = [] }
+
+let begun_with settings spec =
+  if answers_everybody settings then new_order settings first_order spec else []
 
 let put_keepers settings keepers order =
   let moves_default = moves_default settings keepers in
@@ -413,3 +430,17 @@ let passing_over settings unable = function
   | Replace_model _ | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _
   | Follow_default _ ->
       None
+
+let afresh = function
+  | Leave_default { job; without = _ } -> Leave_default { job; without = [] }
+  | Set (Disconnect_account { account; with_steps = _ }) ->
+      Set (Disconnect_account { account; with_steps = false })
+  | ( Set
+        ( Rename_order _ | Set_default _ | Set_spare _ | Set_context_cap _
+        | Describe_model _ | Forget_model _ | Enable_account _ | Label_account _
+        | Limit_account _ | Enable_job _ | Limit_job _ )
+    | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
+    | Limit_order _ | Remove_order _ | Put_keepers _ | For_everybody _ | Replace_model _
+    | Move_account _ | Keep_aside _ | Put_in_order _ | Start_from _ | Follow_default _ ) as
+    edit ->
+      edit

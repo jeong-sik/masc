@@ -177,6 +177,17 @@ let setting settings = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 계정이 한 번에 부르는 수를 지웠습니다." label)
         ~en:(Printf.sprintf "“%s” says no number of calls at once any more." label)
+  | Disconnect_account { account; with_steps } ->
+      let label = Models_words.account settings account in
+      if with_steps then
+        Say.make
+          ~ko:(Printf.sprintf "「%s」 계정을 뺐습니다. 이 계정만 부르던 칸도 지웠습니다." label)
+          ~en:
+            (Printf.sprintf "Disconnected “%s”. The steps only it answered are gone too." label)
+      else
+        Say.make
+          ~ko:(Printf.sprintf "「%s」 계정을 뺐습니다." label)
+          ~en:(Printf.sprintf "Disconnected “%s”." label)
   | Enable_job { job; enabled } ->
       let job = owner (In_job job) in
       if enabled then
@@ -295,3 +306,6 @@ let saved settings : Models_edit.t -> Say.t = function
       Say.make
         ~ko:(job.ko ^ "은 이제 기본 순서를 따릅니다.")
         ~en:(job.en ^ " now follows the default order.")
+
+let connected label =
+  Say.make ~ko:(label ^ " 계정을 연결했습니다.") ~en:(Printf.sprintf "Connected %s." label)

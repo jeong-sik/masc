@@ -4,18 +4,24 @@ open Models_sentence
 
 let on_its_way = function
   | Change _ -> calm ~ko:"저장하는 중입니다." ~en:"Saving."
+  | Connect { label; _ } ->
+      calm ~ko:(label ^ " 계정을 연결하는 중입니다.") ~en:(Printf.sprintf "Connecting %s." label)
   | Take_back -> calm ~ko:"되돌리는 중입니다." ~en:"Taking it back."
   | Read_file -> calm ~ko:"바뀐 설정 파일을 읽는 중입니다." ~en:"Reading the changed settings file."
 
 let not_done = function
   | Change _ -> Say.make ~ko:"저장하지 못했습니다." ~en:"Could not save."
+  | Connect { label; _ } ->
+      Say.make
+        ~ko:(label ^ " 계정을 연결하지 못했습니다.")
+        ~en:(Printf.sprintf "Could not connect %s." label)
   | Take_back -> Say.make ~ko:"되돌리지 못했습니다." ~en:"Could not take it back."
   | Read_file ->
       Say.make ~ko:"바뀐 설정 파일을 쓸 수 없습니다. 파일을 고친 뒤 다시 읽으세요."
         ~en:"The changed settings file cannot be used. Correct it, then read it again."
 
 let overtaken = function
-  | Change _ | Read_file ->
+  | Change _ | Connect _ | Read_file ->
       urgent ~ko:"그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 바꿀까요?"
         ~en:"Somebody changed this meanwhile. Change it anyway?"
   | Take_back ->
@@ -23,6 +29,10 @@ let overtaken = function
         ~en:"The settings changed meanwhile. Take it back anyway?"
 
 let not_yet = Say.make ~ko:"아직 저장하지 않았습니다." ~en:"Not saved yet."
+
+(* The account can be there already, so this does not say "not yet". *)
+let could_not_connect =
+  Say.make ~ko:"연결하지 못했습니다." ~en:"Could not connect it."
 
 (* Each reason once, with every place it holds for. *)
 let reasons settings ~is_plain refusals =
@@ -59,7 +69,8 @@ let refused settings ~is_plain ~says refusals =
 let no_answer ~could_not_read action since =
   let was_done =
     match action with
-    | Change _ | Take_back -> Say.make ~ko:"저장됐는지" ~en:"whether it was saved"
+    | Change _ | Connect _ | Take_back ->
+        Say.make ~ko:"저장됐는지" ~en:"whether it was saved"
     | Read_file -> Say.make ~ko:"파일을 읽었는지" ~en:"whether the file was read"
   in
   match since, action with
@@ -73,7 +84,7 @@ let no_answer ~could_not_read action since =
   | Not_read, _ ->
       Say.make ~ko:(was_done.ko ^ " 확인하는 중입니다.")
         ~en:(Printf.sprintf "Looking %s." was_done.en)
-  | As_before, (Change _ | Take_back) ->
+  | As_before, (Change _ | Connect _ | Take_back) ->
       Say.make ~ko:"저장되지 않았습니다." ~en:"It was not saved."
   | As_before, Read_file ->
       Say.make ~ko:"파일은 아직 읽지 않았습니다." ~en:"The file is not read yet."
@@ -84,7 +95,10 @@ let no_answer ~could_not_read action since =
 let stopped (store : Models_store.t) settings action = function
   | Refused { refusals; on = _ } ->
       let says =
-        match action with Change _ | Take_back -> not_yet | Read_file -> not_done action
+        match action with
+        | Change _ | Take_back -> not_yet
+        | Connect _ -> could_not_connect
+        | Read_file -> not_done action
       in
       refused settings ~is_plain:nothing_is_plain ~says refusals
   | Overtaken -> [ overtaken action ]
@@ -222,25 +236,61 @@ let is_about settings (panel : Models_panel.t)
       Option.fold ~none:false
         ~some:(fun owner -> Result.is_error (Models_edit.steps settings owner))
         owner
-  | Model { purpose = Everywhere _ | Describe _; _ } | Keepers _ | Orders _ | Menu _ | Value _
-    ->
+  | Model { purpose = Everywhere _ | Describe _; _ }
+  | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _
+  | Disconnect _ | Remove_login _ ->
       false
 
+(* The same login, key or address makes no second account, so asking for it once more
+   does no harm. The server says which account has it. *)
+let no_answer_about_an_account ~is_earlier (why : Say.t) =
+  if is_earlier then
+    urgent
+      ~ko:(Printf.sprintf "앞서 고른 계정을 연결했는지 답을 받지 못했습니다(%s)." why.ko)
+      ~en:
+        (Printf.sprintf "No answer came about the account you chose before this (%s)." why.en)
+  else
+    urgent
+      ~ko:
+        (Printf.sprintf
+           "답을 받지 못했습니다(%s). 다시 연결해 보세요. 이미 연결됐으면 그 계정을 알려 줍니다."
+           why.ko)
+      ~en:
+        (Printf.sprintf
+           "No answer came (%s). Connect it again. If it is connected already, you are told \
+            which account it is."
+           why.en)
+
+let setback settings (store : Models_store.t) ({ what; is_earlier } : Models_store.setback) =
+  let is_plain place =
+    (not is_earlier)
+    && Option.fold ~none:false ~some:(fun panel -> is_about settings panel place) store.panel
+  in
+  let not_the_change =
+    if is_earlier then
+      Say.make ~ko:"앞서 바꾼 것은 저장하지 못했습니다."
+        ~en:"The change before this one was not saved."
+    else not_yet
+  in
+  let not_the_account =
+    if is_earlier then
+      Say.make ~ko:"앞서 고른 계정은 연결하지 못했습니다."
+        ~en:"The account you chose before this was not connected."
+    else could_not_connect
+  in
+  match what with
+  | Change { refusals; on = _ } -> refused settings ~is_plain ~says:not_the_change refusals
+  | Account (Refused { refusals; on = _ }) ->
+      refused settings ~is_plain ~says:not_the_account refusals
+  | Account (Not_saved why) ->
+      let says = Say.concat ~sep:" " (not_the_account :: Option.to_list why) in
+      [ { urgent = true; says } ]
+  | Account (No_answer why) -> [ no_answer_about_an_account ~is_earlier why ]
+
 let of_change settings (store : Models_store.t) =
-  match store.told, store.refused, store.save.progress with
+  match store.told, store.setback, store.save.progress with
   | Some told, _, _ -> [ { urgent = true; says = told } ]
-  | None, Some { refusals; is_earlier }, _ ->
-      let says =
-        if is_earlier then
-          Say.make ~ko:"앞서 바꾼 것은 저장하지 못했습니다."
-            ~en:"The change before this one was not saved."
-        else not_yet
-      in
-      let is_plain place =
-        (not is_earlier)
-        && Option.fold ~none:false ~some:(fun panel -> is_about settings panel place) store.panel
-      in
-      refused settings ~is_plain ~says refusals
+  | None, Some what, _ -> setback settings store what
   | ( None
     , None
     , Stopped
@@ -253,3 +303,23 @@ let of_change settings (store : Models_store.t) =
       []
 
 let in_panel settings store = of_choice settings store @ of_change settings store
+
+let joining (store : Models_store.t) joining =
+  let connecting = calm ~ko:"연결하는 중입니다." ~en:"Connecting it." in
+  match store.save.progress with
+  | Sending { action; _ } | Rereading { action; _ } | Settling { action; _ } ->
+      if action = Connect joining then [ connecting ]
+      else
+        [
+          on_its_way action;
+          calm ~ko:"그다음에 이 계정을 연결합니다." ~en:"This account is connected after that.";
+        ]
+  | Stopped _ ->
+      [
+        urgent
+          ~ko:"앞에서 바꾼 것이 저장되지 않아 기다리고 있습니다. 이 창을 닫고 먼저 정하세요."
+          ~en:
+            "It waits for a change that was not saved. Close this window and settle that \
+             first.";
+      ]
+  | Quiet -> [ connecting ]

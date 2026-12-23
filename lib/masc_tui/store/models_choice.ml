@@ -2,6 +2,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Wire_models
 open Wire_models_write
+open Models_items
 
 type purpose =
   | Change of Models_edit.at
@@ -10,12 +11,8 @@ type purpose =
   | Everywhere of { service : string; model : string }
   | Describe of { service : string; model : string }
 
-type line =
-  | Offered of { service : service; offer : offer }
-  | Written of { service : service; model : string }
-
 type manner = As_each_step_says | Up_to_service | Reasons of effort | Thinks of bool
-type question = { window : string; tools : bool option }
+type question = { window : string; tools : bool option; images : bool option }
 
 type t = {
   purpose : purpose;
@@ -25,35 +22,26 @@ type t = {
   accounts : string list option;
   drops_values : bool;
   question : question option;
+  listings : listings;
+  leads : string option;
 }
-
-let service_of = function Offered { service; _ } | Written { service; _ } -> service
-let model_of = function Offered { offer; _ } -> offer.model | Written { model; _ } -> model
 
 (* {1 The list} *)
 
-(* What a model has to do where it is put. For an internal job nothing is asked
-   of it. *)
-type need = Tools | Images of media_seat
-
+(* For an internal job nothing is asked of the model. *)
 let needs_of = function
   | In_order _ -> [ Tools ]
   | In_job _ -> []
   | In_seat seat -> [ Images seat ]
 
-let needs settings = function
+let needs settings t =
+  match t.purpose with
   | First_of _ -> [ Tools ]
   | Change { owner; _ } | Add owner -> needs_of owner
   | Everywhere { service; model } | Describe { service; model } ->
       List.concat_map
         (fun (at : Models_edit.at) -> needs_of at.owner)
         (Models_edit.steps_calling settings ~service ~model)
-
-(* Of images the catalog does not always know, and those models stay. *)
-let meets (offer : offer) = function
-  | Tools -> offer.takes_tools
-  | Images Reads_images -> offer.takes_images <> Some false
-  | Images Makes_images -> offer.makes_images <> Some false
 
 (* What is called now, which stays in the list whatever it can do, and also when
    its service offers it no more. *)
@@ -69,66 +57,39 @@ let is_present t line =
     (present t.purpose)
     (Some ((service_of line).name, model_of line))
 
-let fits ~needs t line offer =
-  match t.purpose with
-  | Describe _ -> is_present t line
-  | Change _ | Add _ | First_of _ | Everywhere _ ->
-      is_present t line || List.for_all (meets offer) needs
-
-(* An order that calls the model asks it of the model wherever else it is put. *)
-let needs_tools settings t line =
+(* What calls the model already asks the same of it wherever else it is put. *)
+let has_to settings t line need =
   let called =
     Models_edit.steps_calling settings ~service:(service_of line).name ~model:(model_of line)
   in
-  List.mem Tools
-    (needs settings t.purpose
-    @ List.concat_map (fun (at : Models_edit.at) -> needs_of at.owner) called)
+  List.mem need
+    (needs settings t @ List.concat_map (fun (at : Models_edit.at) -> needs_of at.owner) called)
 
-let offers (service : service) model =
-  List.exists (fun (offer : offer) -> String.equal offer.model model) service.offers
+let wanted settings t =
+  match t.purpose with
+  | Describe { service; model } -> Only { service; model }
+  | Change _ | Add _ | First_of _ | Everywhere _ ->
+      Any { needs = needs settings t; now = present t.purpose; leads = t.leads }
 
-let lines (settings : Wire_models.t) t =
-  let needs = needs settings t.purpose in
-  let is_wanted (service : service) model =
-    Models_words.matches ~query:t.query [ service.label; service.name; model ]
-  in
-  let no_more_offered (service : service) =
-    match present t.purpose with
-    | Some (name, model)
-      when String.equal name service.name
-           && (not (offers service model))
-           && is_wanted service model ->
-        [ Written { service; model } ]
-    | Some _ | None -> []
-  in
-  let of_service (service : service) =
-    let offered (offer : offer) =
-      let line = Offered { service; offer } in
-      if fits ~needs t line offer && is_wanted service offer.model then Some line
-      else None
-    in
-    no_more_offered service @ List.filter_map offered service.offers
-  in
-  let offered = List.concat_map of_service settings.services in
-  let written =
-    match String.trim t.query with
-    | "" -> []
-    | model when String.contains model ' ' -> []
-    | model ->
-        List.filter_map
-          (fun (service : service) ->
-            let line = Written { service; model } in
-            if offers service model || is_present t line then None else Some line)
-          settings.services
-  in
-  offered @ written
+let items settings t =
+  Models_items.items settings (wanted settings t) t.listings ~query:t.query
+
+let unfit settings t =
+  Models_items.unfit settings (wanted settings t) t.listings ~query:t.query
 
 let clamp ~last value = Int.max 0 (Int.min last value)
 
-let current settings t =
-  let lines = lines settings t in
+let under_cursor settings t =
+  let items = items settings t in
   Option.bind t.cursor (fun cursor ->
-      List.nth_opt lines (clamp ~last:(List.length lines - 1) cursor))
+      List.nth_opt items (clamp ~last:(List.length items - 1) cursor))
+
+let current settings t =
+  match under_cursor settings t with
+  | Some (Line line) -> Some line
+  | Some (More _) | None -> None
+
+let listed_as t = said_of t.listings
 
 (* {1 How hard it reasons} *)
 
@@ -144,18 +105,28 @@ let own t line =
   | Change { was; _ } when is_present t line -> Some was
   | Change _ | Add _ | First_of _ | Everywhere _ | Describe _ -> None
 
+(* The efforts it takes, and whether its thinking can be turned off. *)
+let said_of_effort = function
+  | Offered { offer = { efforts; thinking_switch; _ }; _ }
+  | Listed { model = { efforts; thinking_switch; _ }; _ } ->
+      (efforts, thinking_switch)
+  | Written { service; _ } -> (service.unknown_model_efforts, false)
+
+let nobody_says line =
+  match (service_of line).kind, said_of_effort line with
+  | Api, (None, false) -> true
+  | Api, ((Some _ | None), true | Some _, false) | Client, _ -> false
+
 (* What the model takes, as far as somebody says. *)
 let taken_manners t line =
   let taken =
-    match line with
-    | Offered { offer = { efforts = Some efforts; _ }; _ } when efforts <> [] ->
+    match said_of_effort line with
+    | Some (_ :: _ as efforts), (true | false) ->
         List.map (fun effort -> Reasons effort) efforts
-    | Offered { offer = { thinking_switch = true; _ }; _ } ->
-        [ Thinks true; Thinks false ]
-    | Offered { offer = { efforts = Some _; _ }; _ } -> []
-    | Offered { offer = { efforts = None; _ }; _ } | Written _ ->
-        (* The service does not say, so a person who knows can. *)
-        List.map (fun effort -> Reasons effort) all_efforts
+    | (Some [] | None), true -> [ Thinks true; Thinks false ]
+    | Some [], false -> []
+    (* Nobody says, so a person who knows can. *)
+    | None, false -> List.map (fun effort -> Reasons effort) all_efforts
   in
   let plain = if taken = [] then [] else Up_to_service :: taken in
   match t.purpose with
@@ -163,10 +134,16 @@ let taken_manners t line =
   | Everywhere _ when plain <> [] -> As_each_step_says :: plain
   | Everywhere _ | Change _ | Add _ | First_of _ -> plain
 
+(* With an effort of [none] a step turns the thinking off, also of a model that
+   only has the switch for it. *)
+let among taken manner =
+  if manner = Reasons Effort_none && List.mem (Thinks false) taken then Thinks false
+  else manner
+
 let unlisted_manner t line =
-  match Option.map manner_of (own t line) with
-  | Some ((Reasons _ | Thinks _) as manner)
-    when not (List.mem manner (taken_manners t line)) ->
+  let taken = taken_manners t line in
+  match Option.map (fun was -> among taken (manner_of was)) (own t line) with
+  | Some ((Reasons _ | Thinks _) as manner) when not (List.mem manner taken) ->
       Some manner
   | Some (As_each_step_says | Up_to_service | Reasons _ | Thinks _) | None -> None
 
@@ -188,7 +165,39 @@ let manner t line =
   match manners t line with
   | [] -> None
   | first :: _ as taken ->
-      Some (if List.mem t.manner taken then t.manner else first)
+      let asked = among taken t.manner in
+      Some (if List.mem asked taken then asked else first)
+
+let keeps_manner t line was =
+  manner t line = Some (among (manners t line) (manner_of was))
+
+let sends_an_effort settings t line =
+  match manner t line, t.purpose with
+  | Some (Reasons _), _ -> true
+  | Some As_each_step_says, Everywhere { service; model } ->
+      List.exists
+        (fun (at : Models_edit.at) -> Option.is_some at.was.effort)
+        (Models_edit.steps_calling settings ~service ~model)
+  | Some As_each_step_says, (Change _ | Add _ | First_of _ | Describe _)
+  | (Some (Up_to_service | Thinks _) | None), _ ->
+      false
+
+(* All of them were offered. With only the chosen one written down, there would
+   be no other to choose the next time. *)
+let efforts_to_state settings t line =
+  if nobody_says line && sends_an_effort settings t line then Some all_efforts else None
+
+(* {1 Whether it reads images} *)
+
+let said_of_images = function
+  | Offered { offer; _ } -> offer.takes_images
+  | Listed { model; _ } -> model.takes_images
+  | Written _ -> None
+
+(* Nobody has to know it. What was said once can only be said otherwise. *)
+let images line =
+  let known = [ Some true; Some false ] in
+  match said_of_images line with None -> None :: known | Some _ -> known
 
 (* {1 Who answers} *)
 
@@ -252,17 +261,42 @@ let turn_values t = { t with drops_values = not t.drops_values }
 
 (* {1 Moving} *)
 
-let on_model settings ~service ~model t =
-  let same line =
-    String.equal (service_of line).name service && String.equal (model_of line) model
-  in
-  { t with cursor = List.find_index same (lines settings t) }
+let on settings is_it t = { t with cursor = List.find_index is_it (items settings t) }
+
+let is_model ~service ~model = function
+  | Line line ->
+      String.equal (service_of line).name service && String.equal (model_of line) model
+  | More _ -> false
+
+let is_account name = function
+  | More { account; _ } -> String.equal account.name name
+  | Line _ -> false
+
+let on_model settings ~service ~model = on settings (is_model ~service ~model)
+
+let on_same settings item =
+  match item with
+  | Line line -> on_model settings ~service:(service_of line).name ~model:(model_of line)
+  | More { account; _ } -> on settings (is_account account.name)
 
 let follow ~before ~after t =
-  match current before t with
-  | None -> t
-  | Some line ->
-      on_model after ~service:(service_of line).name ~model:(model_of line) t
+  Option.fold ~none:t ~some:(fun item -> on_same after item t) (under_cursor before t)
+
+let nothing_said = { window = ""; tools = None; images = None }
+
+let said_so_far t line =
+  let so_far window tools images =
+    { window = Option.fold ~none:"" ~some:string_of_int window; tools; images }
+  in
+  match line, listed_as t line with
+  | Offered { offer; _ }, None ->
+      so_far offer.window (Some offer.takes_tools) offer.takes_images
+  | (Offered _ | Written _), Some model | Listed { model; _ }, (Some _ | None) ->
+      so_far model.window model.takes_tools model.takes_images
+  | Written _, None -> nothing_said
+
+let ask ?(said = nothing_said) t =
+  match t.question with Some _ -> t | None -> { t with question = Some said }
 
 let start settings purpose =
   let t =
@@ -274,6 +308,8 @@ let start settings purpose =
       accounts = None;
       drops_values = false;
       question = None;
+      listings = [];
+      leads = None;
     }
   in
   match purpose with
@@ -283,10 +319,19 @@ let start settings purpose =
   | Everywhere { service; model } ->
       on_model settings ~service ~model { t with manner = As_each_step_says }
   | Add _ | First_of _ -> t
-  | Describe _ -> { t with question = Some { window = ""; tools = None } }
+  | Describe _ ->
+      Option.fold ~none:t
+        ~some:(fun line -> ask ~said:(said_so_far t line) t)
+        (current settings t)
+
+let suggest settings ~service ({ model; effort } : Wire_model_connections.suggestion) t =
+  let manner =
+    Option.fold ~none:t.manner ~some:(fun effort -> Reasons effort) effort
+  in
+  on_model settings ~service ~model { t with manner }
 
 let move settings by t =
-  let last = List.length (lines settings t) - 1 in
+  let last = List.length (items settings t) - 1 in
   let there = match t.cursor with None -> 0 | Some cursor -> cursor + by in
   { t with cursor = Some (clamp ~last there) }
 
@@ -334,9 +379,53 @@ let turn_tools t =
       let tools = match question.tools with None | Some false -> true | Some true -> false in
       { t with question = Some { question with tools = Some tools } }
 
-let ask t =
-  match t.question with
-  | Some _ -> t
-  | None -> { t with question = Some { window = ""; tools = None } }
+let turn_images settings by t =
+  match t.question, current settings t with
+  | None, _ | Some _, None -> t
+  | Some question, Some line -> (
+      match turn by question.images (images line) with
+      | None -> t
+      | Some images -> { t with question = Some { question with images } })
 
 let stop_asking t = { t with question = None }
+
+(* {1 Models the catalog does not know} *)
+
+(* Stays on the line it is on: what was listed before is above the account. *)
+let with_listing settings ~account listing t =
+  let now = under_cursor settings t in
+  let t = { t with listings = (account, listing) :: List.remove_assoc account t.listings } in
+  Option.fold ~none:t ~some:(fun item -> on_same settings item t) now
+
+let ask_account settings ~account = with_listing settings ~account Asked
+
+let look_at settings ~service ~account t =
+  ask_account settings ~account { t with leads = Some service }
+  |> on settings (is_account account)
+
+let heard settings ~account result t =
+  match List.assoc_opt account t.listings with
+  | Some (Answered _ | Not_answered _) | None -> t
+  | Some Asked -> (
+      let waits =
+        Option.fold ~none:false ~some:(is_account account) (under_cursor settings t)
+      in
+      let listing =
+        match result with Ok models -> Answered models | Error why -> Not_answered why
+      in
+      let t = with_listing settings ~account listing t in
+      let is_its = function
+        | Line (Listed { service; _ }) ->
+            List.exists (fun (a : account) -> String.equal a.name account) service.accounts
+        | Line (Offered _ | Written _) | More _ -> false
+      in
+      match List.find_index is_its (items settings t) with
+      | Some _ as cursor when waits -> { t with cursor }
+      | Some _ | None -> t)
+
+let lost ~reason t =
+  let after = function
+    | account, Asked -> (account, Not_answered reason)
+    | (_, (Answered _ | Not_answered _)) as listing -> listing
+  in
+  { t with listings = List.map after t.listings }

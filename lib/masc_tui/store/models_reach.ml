@@ -181,7 +181,7 @@ let replaced settings ~service ~model line =
     fusion
       (List.filter (fun (o : order) -> List.mem (In_order o.name) owners) settings.orders)
   in
-  let line_service = Models_choice.service_of line in
+  let line_service = Models_items.service_of line in
   let accounts =
     if String.equal line_service.name service then
       Say.make ~ko:"계정은 그대로 둡니다." ~en:"The accounts stay as they are."
@@ -221,7 +221,7 @@ let left_behind settings choice line =
 
 (* What is written down of a model is one for all that call it. *)
 let shared_facts settings (choice : Models_choice.t) line =
-  let service = (Models_choice.service_of line).name and model = Models_choice.model_of line in
+  let service = (Models_items.service_of line).name and model = Models_items.model_of line in
   let is_here (at : Models_edit.at) =
     match choice.purpose with
     | Change here -> at.owner = here.owner && Models_edit.place settings here = Some at.step
@@ -232,7 +232,7 @@ let shared_facts settings (choice : Models_choice.t) line =
     |> List.filter (fun at -> not (is_here at))
     |> List.map (fun (at : Models_edit.at) -> Models_words.step_of at.owner at.step)
   in
-  if elsewhere = [] || not (Models_decision.says_facts choice) then []
+  if elsewhere = [] || not (Models_decision.says_facts settings choice line) then []
   else
     let places = Models_words.places elsewhere in
     [
@@ -304,7 +304,8 @@ let along (settings : Wire_models.t) edit =
   | Put_keepers _
   | Set
       ( Rename_order _ | Set_spare _ | Set_context_cap _ | Describe_model _ | Forget_model _
-      | Enable_account _ | Label_account _ | Limit_account _ | Enable_job _ | Limit_job _ )
+      | Enable_account _ | Label_account _ | Limit_account _ | Disconnect_account _
+      | Enable_job _ | Limit_job _ )
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
   | Limit_order _ | Remove_order _ | Replace_model _ | Move_account _ | Keep_aside _
   | Put_in_order _ | Start_from _ | Leave_default _ | Follow_default _ ->
@@ -315,7 +316,7 @@ let choice settings (choice : Models_choice.t) line =
     match choice.purpose, Models_choice.caller choice line with
     | Describe _, _ | _, Some _ -> []
     | (Change _ | Add _ | First_of _ | Everywhere _), None ->
-        settles (Models_choice.service_of line)
+        settles (Models_items.service_of line)
   in
   let shared = shared_facts settings choice line in
   let step = step settings ~elsewhere:(shared <> []) in

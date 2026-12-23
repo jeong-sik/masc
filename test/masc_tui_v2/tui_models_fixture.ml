@@ -53,8 +53,8 @@ let used ?(resets_at = at_1505) five_hour week =
     window ~resets_at Five_hour five_hour; window ~resets_at:next_week Seven_day week;
   ]
 
-let account ?place ?(enabled = true) ?(billing = Subscription) ?refused_at ?(usage = [])
-    ?max_concurrent name label standing : account =
+let account ?place ?(enabled = true) ?(billing = Subscription) ?login_command ?refused_at
+    ?(usage = []) ?max_concurrent ?(lists_models = false) name label standing : account =
   {
     name;
     label;
@@ -62,11 +62,13 @@ let account ?place ?(enabled = true) ?(billing = Subscription) ?refused_at ?(usa
     enabled;
     billing;
     login = None;
+    login_command;
     same_login_as = [];
     standing = (if enabled then Some standing else None);
     refused_at;
     usage;
     max_concurrent;
+    lists_models;
   }
 
 let offer ?window ?efforts ?(thinking_switch = false) ?(takes_tools = true) ?takes_images
@@ -106,6 +108,7 @@ let claude_code : service =
       List.map
         (offer ~window:1_000_000 ~efforts:to_max ~takes_images:true ~makes_images:false)
         [ "claude-opus-5-6"; "claude-sonnet-5-6"; "claude-haiku-5-5"; "claude-opus-5-5" ];
+    unknown_model_efforts = Some to_max;
   }
 
 let codex : service =
@@ -117,7 +120,7 @@ let codex : service =
     undecided = false;
     accounts =
       [
-        account "codex-home" "개인" (rests at_1420) ~place:0
+        account "codex-home" "개인" (rests at_1420) ~place:0 ~login_command:"codex login"
           ~usage:(used ~resets_at:at_1420 1.0 0.64);
         account "codex-team-a" "팀 A" (rests at_1505) ~place:1 ~usage:(used 1.0 0.81);
         account "codex-team-b" "팀 B" (rests at_1630) ~place:2
@@ -129,6 +132,7 @@ let codex : service =
           ~takes_images:true;
         offer "gpt-6.3-astra" ~window:272_000 ~efforts:to_high ~takes_images:true;
       ];
+    unknown_model_efforts = None;
   }
 
 let muse_code : service =
@@ -140,10 +144,13 @@ let muse_code : service =
     undecided = false;
     accounts =
       [
-        account "muse-home" "개인" ready ~place:0 ~usage:(used 0.20 0.11);
-        account "muse-team-a" "팀 A" signed_out ~place:1 ~refused_at:(now -. (6.0 *. minute));
+        account "muse-home" "개인" ready ~place:0 ~login_command:"muse login"
+          ~usage:(used 0.20 0.11);
+        account "muse-team-a" "팀 A" signed_out ~place:1 ~login_command:"muse login"
+          ~refused_at:(now -. (6.0 *. minute));
       ];
     offers = [ offer "muse-ember-1.1" ~window:400_000 ~efforts:to_high ];
+    unknown_model_efforts = None;
   }
 
 let glm : service =
@@ -161,6 +168,7 @@ let glm : service =
           ~takes_images:false;
         offer "glm-5.4-preview" ~window:262_144 ~described:true;
       ];
+    unknown_model_efforts = None;
   }
 
 let openrouter : service =
@@ -173,7 +181,7 @@ let openrouter : service =
     accounts =
       [
         account "openrouter-home" "개인" ready ~place:0 ~billing:Api_key
-          ~usage:[ balance 41.2 ] ~max_concurrent:8;
+          ~usage:[ balance 41.2 ] ~max_concurrent:8 ~lists_models:true;
       ];
     offers =
       [
@@ -183,6 +191,7 @@ let openrouter : service =
         offer "x-ai/grok-4.7" ~window:500_000 ~efforts:to_max ~takes_images:true;
         offer "x-ai/grok-image-2" ~efforts:[] ~takes_tools:false ~makes_images:true;
       ];
+    unknown_model_efforts = Some to_high;
   }
 
 let workshop : service =
@@ -192,8 +201,10 @@ let workshop : service =
     kind = Api;
     start = First;
     undecided = false;
-    accounts = [ account "workshop" "작업실" failed ~place:0 ~billing:Local ];
-    offers = [ offer "inkling-2-mini" ~window:262_144 ~efforts:[] ];
+    accounts =
+      [ account "workshop" "작업실" failed ~place:0 ~billing:Local ~lists_models:true ];
+    offers = [ offer "inkling-2-mini" ~window:262_144 ~described:true ];
+    unknown_model_efforts = None;
   }
 
 let deepseek : service =
@@ -206,6 +217,7 @@ let deepseek : service =
     accounts =
       [ account "deepseek-old" "예전 키" ready ~place:0 ~enabled:false ~billing:Api_key ];
     offers = [ offer "deepseek-v4.1" ~window:1_048_576 ~efforts:to_high ];
+    unknown_model_efforts = None;
   }
 
 let kimi_code : service =
@@ -218,6 +230,7 @@ let kimi_code : service =
     accounts =
       [ account "kimi-home" "개인" ready; account "kimi-team-a" "팀 A" ready ];
     offers = [ offer "kimi-for-coding" ~window:1_048_576 ~efforts:[] ];
+    unknown_model_efforts = None;
   }
 
 let services = [ claude_code; codex; muse_code; glm; openrouter; workshop; deepseek ]
@@ -430,4 +443,89 @@ let blank : Wire_models.t =
     keepers = [];
     jobs = [];
     media = [ { seat = Reads_images; step = None }; { seat = Makes_images; step = None } ];
+  }
+
+(* {1 Connecting an account} *)
+
+module Connections = Wire_model_connections
+
+let found ?login ?(same_login_as = []) service label source : Connections.found =
+  { service; label; source; login; same_login_as }
+
+let connectable ?installed ?page ?suggested ?effort ?(offers = []) ~billing name label way :
+    Connections.connectable =
+  let accounts (s : service) = if String.equal s.name name then s.accounts else [] in
+  Service
+    {
+      name;
+      label;
+      billing;
+      way;
+      installed;
+      page;
+      connected = List.length (List.concat_map accounts services);
+      takes_another = true;
+      suggested =
+        Option.map (fun model : Connections.suggestion -> { model; effort }) suggested;
+      offers;
+    }
+
+let keys = "https://example.test/settings/api-keys"
+
+let connections : Connections.t =
+  {
+    found =
+      [
+        found "codex" "Codex" (Kept_login "codex-2") ~login:"second@example.test";
+        found "claude-code" "Claude Code" Own_login ~login:"me@example.test"
+          ~same_login_as:[ "claude-home" ];
+        found "deepseek" "DeepSeek" (Environment "DEEPSEEK_API_KEY");
+        found "ollama" "Ollama" Local_server;
+      ];
+    connectable =
+      [
+        connectable "claude-code" "Claude Code" Login ~billing:Subscription ~installed:true
+          ~suggested:"claude-opus-5-6" ~effort:Effort_high ~offers:claude_code.offers;
+        connectable "codex" "Codex" Login ~billing:Subscription ~installed:true
+          ~suggested:"gpt-6.2-sol" ~effort:Effort_medium ~offers:codex.offers;
+        connectable "kimi_code" "Kimi Code" Login ~billing:Subscription ~installed:true
+          ~suggested:"kimi-for-coding" ~offers:kimi_code.offers;
+        connectable "muse_code" "Muse Code" (Terminal "muse login") ~billing:Subscription
+          ~installed:true ~suggested:"muse-ember-1.1" ~effort:Effort_high
+          ~offers:muse_code.offers;
+        connectable "grok_build" "Grok Build" (Terminal "grok login") ~billing:Subscription
+          ~installed:false ~page:"https://example.test/install" ~suggested:"grok-4.7";
+        connectable "glm-coding" "GLM Coding Plan" Key ~billing:Subscription ~page:keys
+          ~suggested:"glm-5.4" ~offers:glm.offers;
+        connectable "openrouter" "OpenRouter" Key ~billing:Api_key ~page:keys
+          ~suggested:"x-ai/grok-4.7" ~offers:openrouter.offers;
+        connectable "deepseek" "DeepSeek" Key ~billing:Api_key ~page:keys
+          ~suggested:"deepseek-v4.1" ~effort:Effort_high ~offers:deepseek.offers;
+        connectable "ollama" "Ollama" Open ~billing:Local;
+        Own_server { connected = 1 };
+      ];
+  }
+
+let with_account ~service name (settings : Wire_models.t) =
+  let call =
+    { account = name; runtime_id = name ^ ".model"; enabled = true; standing = Some ready }
+  in
+  let calls_it (step : step) =
+    if String.equal step.spec.service service && Option.is_none step.spec.accounts then
+      { step with calls = step.calls @ [ call ] }
+    else step
+  in
+  let order (order : order) = { order with steps = List.map calls_it order.steps } in
+  let has_it (s : service) =
+    if String.equal s.name service then
+      { s with
+        accounts = s.accounts @ [ account name name ready ~place:(List.length s.accounts) ]
+      }
+    else s
+  in
+  {
+    settings with
+    revision = "r2";
+    orders = List.map order settings.orders;
+    services = List.map has_it settings.services;
   }

@@ -135,20 +135,19 @@ let step ~clock settings owner index =
 
 (* {1 An account} *)
 
-(* Accounts of one login share an allowance. *)
+let shares_a_login others =
+  Say.make
+    ~ko:
+      (Printf.sprintf "%s 계정과 같은 로그인이라 한도를 나눠 씁니다."
+         (Models_words.joined others))
+    ~en:
+      (Printf.sprintf "Same login as %s, so they share one allowance."
+         (String.concat ", " others))
+
 let shared settings (account : account) =
   match List.map (Models_words.account settings) account.same_login_as with
   | [] -> []
-  | _ :: _ as others ->
-      [
-        Say.make
-          ~ko:
-            (Printf.sprintf "%s 계정과 같은 로그인이라 한도를 나눠 씁니다."
-               (Models_words.joined others))
-          ~en:
-            (Printf.sprintf "Same login as %s, so they share one allowance."
-               (String.concat ", " others));
-      ]
+  | _ :: _ as others -> [ shares_a_login others ]
 
 let account ~clock settings ~service ~account:name =
   let of_service (s : service) =
@@ -183,6 +182,31 @@ let account ~clock settings ~service ~account:name =
                ]);
         ]
 
+(* An official client sees to both by itself. *)
+let abilities (settings : Wire_models.t) ~service ~model =
+  let offers =
+    List.concat_map
+      (fun (s : service) ->
+        match s.kind with
+        | Api when String.equal s.name service -> s.offers
+        | Api | Client -> [])
+      settings.services
+  in
+  match List.find_opt (fun (o : offer) -> String.equal o.model model) offers with
+  | None -> []
+  | Some { takes_tools; takes_images; _ } ->
+      let tools =
+        if takes_tools then Say.make ~ko:"도구를 씁니다." ~en:"It uses tools."
+        else Say.make ~ko:"도구를 못 씁니다." ~en:"It uses no tools."
+      in
+      let images =
+        match takes_images with
+        | None -> []
+        | Some true -> [ Say.make ~ko:"그림을 읽습니다." ~en:"It reads images." ]
+        | Some false -> [ Say.make ~ko:"그림을 못 읽습니다." ~en:"It reads no images." ]
+      in
+      tools :: images
+
 let described settings ~service ~model =
   let { Models_reach.owners; _ } = Models_reach.places settings ~service ~model in
   let written = Say.make ~ko:"직접 적은 모델입니다." ~en:"You wrote this model down." in
@@ -194,7 +218,7 @@ let described settings ~service ~model =
         Say.make ~ko:(Printf.sprintf "부르는 곳: %s." names.ko)
           ~en:(Printf.sprintf "Called by %s." names.en)
   in
-  [ written; used ]
+  (written :: abilities settings ~service ~model) @ [ used ]
 
 let service settings name =
   match List.find_opt (fun (s : service) -> String.equal s.name name) settings.services with

@@ -22,6 +22,8 @@ type direction =
 type description = {
   max_context : int;
   tools_support : bool option;
+  efforts : effort list option;
+  images_support : bool option;
 }
 (** What a person says of a model the catalog does not know. *)
 
@@ -88,6 +90,13 @@ val first_order : string
 val moves_default : Wire_models.t -> string list -> bool
 (** Whether putting these Keepers on an order makes that the default too. *)
 
+val plain : service:string -> Wire_model_connections.suggestion -> spec
+(** A step that says no more than which model and how hard it reasons. *)
+
+val begun_with : Wire_models.t -> spec -> change list
+(** Makes the first order of this step, for every Keeper. Nothing unless it
+    {!answers_everybody}: an account is only connected then. *)
+
 val changes : Wire_models.t -> t -> (change list, obstacle) result
 (** Every key of a step that the change does not name goes back as it was
     read. [Ok []] when there is nothing to save, such as moving the first step
@@ -110,6 +119,11 @@ val left_out :
   (string * Yojson.Safe.t) list
 (** What the steps of the default order send along and a job that leaves it does not
     take. *)
+
+val afresh : t -> t
+(** The change as it is first asked for, without what came of an answer of the
+    server: the models a job passes over, and that the steps the person was
+    shown go with an account. That holds for the settings of then. *)
 
 val own_steps : job -> step list
 (** Those of a job that follows the default order are the order's, not its

@@ -75,7 +75,7 @@ let change (m : Model.t) =
 let undo = Wire_models_write.undo_of_answer [ `Assoc [ ("change", `String "set_service") ] ]
 
 let saved revision =
-  reply (Msg.Reply_models (Ok (Saved { revision; undo = Some undo; warnings = [] })))
+  reply (Msg.Reply_models (Ok (Saved { revision; undo = Some undo; warnings = []; connected = None })))
 
 let test_opening_reads_the_settings () =
   let asked auth_session =
@@ -141,7 +141,7 @@ let listed (m : Model.t) =
       List.map
         (fun (k : Wire_models.keeper) -> k.name)
         (Models_panel.keepers settings finder)
-  | Some (_, (Model _ | Orders _ | Menu _ | Value _)) | None -> []
+  | Some _ | None -> []
 
 let test_from_a_keeper () =
   let at_a_keeper =
@@ -180,7 +180,7 @@ let test_text_and_keys () =
   Alcotest.(check bool) "a digit and a paste are text here" true
     (match typing.runtime.models.panel with
      | Some (Model { query = "6-astra"; _ }) -> true
-     | Some (Model _ | Keepers _ | Orders _ | Menu _ | Value _) | None -> false);
+     | Some _ | None -> false);
   Alcotest.(check bool) "and the app does not act on them" true
     (Nav.equal_workspace typing.nav.workspace Nav.Runtime);
   let list, _ = press Keymap.Input.Escape typing in
@@ -188,25 +188,88 @@ let test_text_and_keys () =
   Alcotest.(check bool) "on the list a digit is the app's again" true
     (Nav.equal_workspace elsewhere.nav.workspace Nav.Pulse)
 
+let paste m = fst (step (Msg.Paste_text "copied") m)
+let message (m : Model.t) = (Drafts.current_draft m.drafts).text
+
+let over panel (m : Model.t) =
+  { m with runtime = { m.runtime with models = Models_store.show panel m.runtime.models } }
+
 (* What was copied can be a key, and the message field would send it. *)
+let goes_nowhere what m =
+  let m = paste m in
+  Alcotest.(check string) what "" (message m);
+  Alcotest.(check bool) "and the screen says so" true
+    (Option.is_some m.runtime.models.told)
+
 let test_a_paste_stays_out_of_the_message () =
-  let paste m = fst (step (Msg.Paste_text "copied") m) in
-  let message (m : Model.t) = (Drafts.current_draft m.drafts).text in
-  let over panel (m : Model.t) =
-    { m with runtime = { m.runtime with models = Models_store.show panel m.runtime.models } }
-  in
-  let goes_nowhere what m =
-    let m = paste m in
-    Alcotest.(check string) what "" (message m);
-    Alcotest.(check bool) "and the screen says so" true
-      (Option.is_some m.runtime.models.told)
-  in
   let m = opened () in
   goes_nowhere "a menu takes no text" (over (Models_panel.open_menu Fixture.settings (Order "main")) m);
   let search = over (Models_panel.find_keeper "") m in
   goes_nowhere "a search takes none while the keys go to the sidebar"
     { search with nav = { search.nav with sidebar_open = Some true; sidebar_focused = true } };
   Alcotest.(check string) "over the list it is a message" "copied" (message (paste m))
+
+(* Whoever copied a key pastes it before the field for it opens, or after it has
+   gone out. *)
+let test_a_paste_beside_the_field_of_a_key () =
+  let m = opened () in
+  let get_in entry : Models_panel.t = Get_in { entry; behind = None } in
+  let key = Models_entry.key ~page:None (Again "openrouter-home") in
+  let list = Models_connect.read Fixture.connections in
+  let kept =
+    let first = Models_connect.current Fixture.connections { query = ""; cursor = 0 } in
+    Option.get (Option.bind first Models_connect.kept)
+  in
+  let joining : Models_save.joining =
+    {
+      connection = { target = Of_service { service = "codex"; way_in = Own_login }; call = None };
+      label = "Codex";
+      suggested = None;
+    }
+  in
+  let why = Say.literal "no answer" in
+  let asked = Models_check.start ~attempt:1 Got_into (Account "openrouter-home") [] in
+  let without_a_field : (string * Models_panel.t) list =
+    [
+      ("while what can be connected is read", Connect Reading);
+      ("when that could not be read", Connect (Unread why));
+      ("when the key was sent", get_in (Models_entry.sent (Some 1) key));
+      ("before a login begins", get_in (Models_entry.login ~attempt:1 (Again "claude-home")));
+      ("beside a command", get_in (Models_entry.command "muse login" (Again "muse-team-a")));
+      ("while an account is being connected", Joining joining);
+      ("while the account is asked", Check asked);
+      ("before one is taken out", Disconnect { account = "glm-home"; cost = Not_asked });
+      ("before a login is removed", Remove_login { kept; behind = list; attempt = None });
+    ]
+  in
+  List.iter (fun (what, panel) -> goes_nowhere what (over panel m)) without_a_field;
+  let written = paste (over (get_in key) m) in
+  Alcotest.(check bool) "it is written in the field" true
+    (written.runtime.models.panel = Some (get_in (Models_entry.type_text "copied" key)));
+  Alcotest.(check string) "and nowhere else" "" (message written);
+  let writing (m : Model.t) = { m with drafts = Drafts.set_focus true m.drafts } in
+  Alcotest.(check string) "a message that is being written takes it" "copied"
+    (message (paste (writing (over (get_in key) m))))
+
+let login_told told (m : Model.t) =
+  step (Msg.Models_told { epoch = m.epoch; attempt = 1; news = Login_told told }) m
+
+(* The field of a login is open whether or not its client asks for something. *)
+let test_a_login_ends () =
+  let m, _ = press Keymap.Input.Tab (opened ()) in
+  let m, _ = press Keymap.Input.Down m in
+  let m, _ = letter "l" m in
+  let m, _ = reply (Msg.Reply_model_connections (Ok Fixture.connections)) m in
+  let m, _ = login_told (Begun { login = "l1" }) m in
+  let holds_a_letter m =
+    let m, _ = login_told (Signed_in { login = "l1" }) m in
+    Update.holds_input ~now m
+      (Msg.Key_event { key = Char "t"; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "the next letter is a key again" false (holds_a_letter m);
+  let writing, _ = letter "a" m in
+  Alcotest.(check bool) "but not when a code was being written" true
+    (holds_a_letter writing)
 
 let () =
   let case name test = Alcotest.test_case name `Quick test in
@@ -229,5 +292,7 @@ let () =
         [
           case "text, and the app's own" test_text_and_keys;
           case "a paste" test_a_paste_stays_out_of_the_message;
+          case "a paste beside a key" test_a_paste_beside_the_field_of_a_key;
+          case "when a login ends" test_a_login_ends;
         ] );
     ]

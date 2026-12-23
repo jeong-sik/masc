@@ -32,10 +32,12 @@ function KeeperPanel({ keeper, onNewOrder, onClose }: {
   readonly onNewOrder: (keeper: string) => void
   readonly onClose: () => void
 }) {
-  const { shown, mayChange, canChange } = useModels()
+  const { stored, shown, mayChange, canChange } = useModels()
   const moveKeeper = useMoveKeeper()
   const others = shown.orders.filter((order) => order.name !== keeper.order)
   const panel = useInSight<HTMLDivElement>()
+  // The server takes no order before there is a default one, and the first is everybody's.
+  const canStandAlone = typeof stored.defaultOrder === 'string'
   return html`
     <div ref=${panel} className="mdl-why" role="group" aria-label=${keeper.name} data-testid="models-keeper-reason">
       <div className="mdl-why-head">
@@ -43,7 +45,7 @@ function KeeperPanel({ keeper, onNewOrder, onClose }: {
         <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${onClose}><${ShellIcon} name="x" size=${13} /></button>
       </div>
       <${KeeperReason} name=${keeper.name} />
-      ${mayChange && html`
+      ${mayChange && (others.length > 0 || canStandAlone) && html`
         <div className="mdl-why-move">
           ${others.length > 0 && html`<span>${say('다른 순서로 옮기기', 'Move to another order')}</span>`}
           <div className="mdl-toggles">
@@ -53,9 +55,11 @@ function KeeperPanel({ keeper, onNewOrder, onClose }: {
                 onClick=${() => moveKeeper(keeper.name, order.name, true)}
               >${order.name}</button>
             `)}
-            <button type="button" className="mdl-toggle" onClick=${() => onNewOrder(keeper.name)}>
-              <${ShellIcon} name="plus" size=${12} />${say('새 순서로 따로 정하기', 'Give it an order of its own')}
-            </button>
+            ${canStandAlone && html`
+              <button type="button" className="mdl-toggle" aria-disabled=${!canChange} onClick=${() => { if (canChange) onNewOrder(keeper.name) }}>
+                <${ShellIcon} name="plus" size=${12} />${say('새 순서로 따로 정하기', 'Give it an order of its own')}
+              </button>
+            `}
           </div>
         </div>
       `}

@@ -9,6 +9,7 @@ import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
+import { AlsoChanged } from './also-changed'
 import { ContextDrops } from './context-drop'
 import type { Edit } from './edit'
 import { ModelPicker } from './model-picker'
@@ -17,7 +18,7 @@ import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
 import { alsoChanged, isUnfinished, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft } from './step-draft'
-import { AlsoChanged, StepFields } from './step-fields'
+import { StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
 import { leftBehindWords, modelWords, say } from './words'
 
@@ -154,7 +155,7 @@ export function StepEditor(props: StepEditorProps) {
             ${leftBehind.length > 0 && html`<p className="mdl-hint">${leftBehindWords(leftBehind)}</p>`}
             ${props.foot}
           <//>
-          ${readyDraft && html`<${AlsoChanged} draft=${readyDraft} here=${props.caller} />`}
+          ${readyDraft && html`<${AlsoChanged} edit=${edit} model=${readyDraft} here=${props.caller} />`}
           <${ContextDrops} edit=${edit} />
           ${reach && html`<p className="mdl-reach">${reach}</p>`}
           <${FormNote} saving=${saving} />

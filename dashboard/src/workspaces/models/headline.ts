@@ -47,7 +47,7 @@ function oneAccount(settings: ModelSettings, account: string): BilingualCopy {
 function waitingWords(renewal: Renewal, { ko, en }: BilingualCopy): string {
   switch (renewal) {
     case 'login':
-      return say(`${ko}에 다시 로그인하세요.`, `Sign in again to ${en}.`)
+      return say(`${ko}에 로그인이 필요합니다.`, `You need to sign in to ${en}.`)
     case 'key':
       return say(`${ko}에 맞는 키를 넣으세요.`, `Give ${en} a key that works.`)
     case 'elsewhere':

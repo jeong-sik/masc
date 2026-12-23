@@ -4,10 +4,12 @@ import { html } from '../../lib/html'
 import type { Edit } from './edit'
 import { offerOf, orderNamed, type ModelOrder, type ModelSettings, type ModelStep } from './model-types'
 import { useModels } from './models-view'
-import { chainWords, say, tokenWords } from './words'
+import { chainWords, say, tokenWords, toTokens } from './words'
 
 export interface ContextDrop {
   readonly order: string
+  /** The one Keeper the order is made for: what is lost is against the order it leaves. */
+  readonly keeper: string | null
   readonly from: number
   readonly to: number
 }
@@ -22,9 +24,17 @@ function newSizes(before: ModelSettings, drawn: ModelSettings, was: ModelOrder |
   })
 }
 
+/** The Keeper a new order is for, by itself. */
+function onlyKeeper(before: ModelSettings, drawn: ModelSettings, { name }: ModelOrder): { readonly name: string; readonly window: number | null } | null {
+  const [keeper, ...more] = drawn.keepers.filter(({ order, followsDefault }) => order === name && !followsDefault)
+  if (!keeper || more.length > 0) return null
+  const left = before.keepers.find((entry) => entry.name === keeper.name)?.order
+  return { name: keeper.name, window: (typeof left === 'string' && orderNamed(before, left)?.window) || null }
+}
+
 /**
- * How large the context of an order is now, the server has said: every limit is in that. A new order has the first
- * model a person put in it to compare with, as far as its limit lets that one read.
+ * How large the context of an order is now, the server has said: every limit is in that. A new order is compared with
+ * the one its Keeper leaves, or else with the first model a person put in it, as far as its limit lets that one read.
  */
 export function contextDrops(before: ModelSettings, edit: Edit | null): readonly ContextDrop[] {
   const drawn = edit?.draw(before)
@@ -34,25 +44,37 @@ export function contextDrops(before: ModelSettings, edit: Edit | null): readonly
     const limit = order.contextLimit ?? drawn.contextCap ?? Infinity
     const [first, ...rest] = newSizes(before, drawn, was, order).map((size) => Math.min(size, limit))
     if (first === undefined) return []
-    const from = was ? was.window : first
+    const keeper = was ? null : onlyKeeper(before, drawn, order)
+    const from = was ? was.window : keeper?.window ?? first
     const to = Math.min(first, ...rest)
-    return typeof from === 'number' && to < from && tokenWords(to) !== tokenWords(from) ? [{ order: order.name, from, to }] : []
+    return typeof from === 'number' && to < from && tokenWords(to) !== tokenWords(from)
+      ? [{ order: order.name, keeper: typeof keeper?.window === 'number' ? keeper.name : null, from, to }]
+      : []
   })
 }
 
+/** `isHere` is said of the order that is being changed: it has its name on it. */
+function dropWords({ order, keeper, from, to }: ContextDrop, isHere: boolean): string {
+  const [was, en] = [tokenWords(from), `from ${tokenWords(from)} to ${tokenWords(to)} of context`]
+  if (keeper !== null) return say(`${keeper} Keeper의 컨텍스트가 ${was}에서 ${toTokens(to)} 줄어듭니다.`, `${keeper} drops ${en}.`)
+  if (isHere) return say(`순서 전체의 컨텍스트가 ${was}에서 ${toTokens(to)} 줄어듭니다.`, `The whole order drops ${en}.`)
+  const name = chainWords({ kind: 'order', name: order })
+  return say(`${name.ko}의 컨텍스트가 ${was}에서 ${toTokens(to)} 줄어듭니다.`, `${name.en} drops ${en}.`)
+}
+
+const manyWords = (drops: readonly ContextDrop[]): string => say(
+  `순서 ${drops.length}개의 컨텍스트가 줄어듭니다: ${drops.map(({ order, from, to }) => `「${order}」 ${tokenWords(from)}에서 ${toTokens(to)}`).join(', ')}.`,
+  `${drops.length} orders drop in context: ${drops.map(({ order, from, to }) => `“${order}” from ${tokenWords(from)} to ${tokenWords(to)}`).join(', ')}.`,
+)
+
 export function ContextDrops({ edit }: { readonly edit: Edit | null }) {
   const { stored } = useModels()
-  return contextDrops(stored, edit).map(({ order, from, to }) => {
-    const isIt = edit?.target.kind === 'order' && edit.target.order === order
-    const { ko, en } = chainWords({ kind: 'order', name: order })
-    return html`<p key=${order} className="mdl-reach" data-tone="rest" data-testid="models-context-drop">${isIt
-      ? say(
-          `순서 전체의 컨텍스트가 ${tokenWords(from)}에서 ${tokenWords(to)}로 줄어듭니다.`,
-          `The whole order drops from ${tokenWords(from)} to ${tokenWords(to)} of context.`,
-        )
-      : say(
-          `${ko} 전체의 컨텍스트가 ${tokenWords(from)}에서 ${tokenWords(to)}로 줄어듭니다.`,
-          `The whole of ${en} drops from ${tokenWords(from)} to ${tokenWords(to)} of context.`,
-        )}</p>`
-  })
+  const drops = contextDrops(stored, edit)
+  const isHere = ({ order }: ContextDrop) => edit?.target.kind === 'order' && edit.target.order === order
+  const others = drops.filter((drop) => !isHere(drop))
+  const lines = [
+    ...drops.filter(isHere).map((drop) => dropWords(drop, true)),
+    ...(others.length > 1 ? [manyWords(others)] : others.map((drop) => dropWords(drop, false))),
+  ]
+  return lines.map((line) => html`<p key=${line} className="mdl-reach" data-tone="rest" data-testid="models-context-drop">${line}</p>`)
 }

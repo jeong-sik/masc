@@ -128,7 +128,7 @@ let test_bad_line_is_unrecorded () =
   write_raw session_dir "{\"kind\":\"entered\",\"writers\":[{\"kind\":\"stranger\"}]}\n";
   unrecorded "a line that does not decode was skipped" session_dir;
   append session_dir Record.Started;
-  check (list string) "an emptied conversation starts again" [] (recorded session_dir)
+  unrecorded "a later start mended the record" session_dir
 ;;
 
 let test_torn_tail_is_no_line () =
@@ -185,8 +185,6 @@ let test_continuation_starts_midway () =
     | Ok () -> ()
     | Error detail -> fail detail
   in
-  Unix.mkdir session_dir 0o700;
-  write_raw session_dir "{\"kind\":\"started\"}";
   continue_with [];
   check
     (list string)

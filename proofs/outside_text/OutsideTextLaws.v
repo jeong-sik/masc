@@ -885,13 +885,16 @@ Section Model.
       missing. *)
   Theorem midway_start_asks_where_unknown_is_named :
     forall k rs fact pr e,
-      decide k (Rules_read rs) (Recorded (carried Unrecorded)) fact pr e = Ask
+      decide k (Rules_read rs)
+        (Recorded (session_run [] [Entered (carried Unrecorded)])) fact pr e = Ask
       <->
       outward e = true /\
       exists r, In r rs /\ rule_keeper r = k /\
         In Unknown (rule_writers r) /\ In e (rule_ask r).
   Proof.
-    intros k rs fact pr e. rewrite unrecorded_carries_unknown.
+    intros k rs fact pr e.
+    change (session_run [] [Entered (carried Unrecorded)])
+      with [@Unknown_writer P S].
     assert (standings fact pr [Unknown_writer] = [Unknown]) as Es by reflexivity.
     split.
     - intro H. apply ask_has_a_reason in H. destruct H as [Ho H].

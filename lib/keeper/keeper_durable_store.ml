@@ -682,9 +682,9 @@ let turn_fragment_store =
 let session_record_store =
   { store = "keeper session records"
   ; on_refusal =
-      "a session record that does not decode reads as not recorded until its \
-       conversation is cleared: every outward call of that session is judged \
-       without knowing who wrote what it read"
+      "a session record that does not decode reads as not recorded: every \
+       outward call of that session is judged without knowing who wrote what \
+       it read"
   ; scan =
       (fun ~base_path ->
          let root = Keeper_fs.session_store_path_for_base_path base_path in

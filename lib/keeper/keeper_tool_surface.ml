@@ -634,7 +634,14 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                       | Emptied {kept_message_count=0;cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, true
                       | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, true ->
                         (match Keeper_session_record.append ~session_dir:session.session_dir Keeper_session_record.Started with
-                         | Ok () -> true
+                         | Ok () ->
+                           (* A start does not mend a record with a line that does not decode. *)
+                           (match Keeper_session_record.record ~session_dir:session.session_dir with
+                            | Outside_text_laws.Recorded (_ : Outside_text_writer.identity list) -> true
+                            | Outside_text_laws.Unrecorded ->
+                              Log.Keeper.warn ~keeper_name:name
+                                "session record still does not read after the clear";
+                              false)
                          | Error detail ->
                            Log.Keeper.warn ~keeper_name:name
                              "session record keeps its writers after the clear: %s" detail;

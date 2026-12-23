@@ -296,6 +296,8 @@ let test_undecodable_checkpoint_is_removed () =
     (match Keeper_session_record.read_lines ~session_dir with
      | Ok [ (1, Ok Keeper_session_record.Started) ] -> true
      | _ -> false);
+  check bool "the answer says the record started" true
+    Yojson.Safe.Util.(Tool_result.data result |> member "session_record_started" |> to_bool);
   check bool "a removed checkpoint counts as found" true
     Yojson.Safe.Util.(Tool_result.data result |> member "checkpoint_found" |> to_bool);
   (* No message was counted and no system prompt was kept, so neither is
@@ -531,6 +533,26 @@ let test_absent_checkpoint_is_a_noop () =
     (Yojson.Safe.Util.member "cleared_message_count" data |> Yojson.Safe.Util.to_int);
   check bool "absence does not create a checkpoint" false (Sys.file_exists path);
   check_official_session_cleared official_session
+;;
+
+(* The clear's start line cannot mend a writer record with a line that does
+   not decode, so the answer does not say the record started. *)
+let test_a_damaged_writer_record_is_not_called_started () =
+  with_keeper ~paused:false ~install_owner:true
+  @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session:_ ~restart:_ ->
+  Unix.unlink (checkpoint_path config meta);
+  let session_dir = session_dir_of config meta in
+  Keeper_session_record.append ~session_dir Keeper_session_record.Started |> require_ok;
+  Out_channel.with_open_gen
+    [ Open_append; Open_binary ]
+    0o600
+    (Keeper_session_record.path ~session_dir)
+    (fun channel -> Out_channel.output_string channel "not a record line\n");
+  let result = clear () in
+  check bool (Tool_result.message result) true (Tool_result.is_success result);
+  check bool "a record that does not read did not start" false
+    Yojson.Safe.Util.(
+      Tool_result.data result |> member "session_record_started" |> to_bool)
 ;;
 
 let test_superseded_checkpoint_clears_like_an_absent_one () =
@@ -959,6 +981,8 @@ let () =
                    test_clear_reports_a_delete_that_did_not_happen
                ; test_case "absent checkpoint clears only the official session" `Quick
                    test_absent_checkpoint_is_a_noop
+               ; test_case "a damaged writer record is not called started" `Quick
+                   test_a_damaged_writer_record_is_not_called_started
                ; test_case "superseded checkpoint clears like an absent one" `Quick
                    test_superseded_checkpoint_clears_like_an_absent_one
                ; test_case "paused stale epoch clears without resume" `Quick

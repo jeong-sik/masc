@@ -29,10 +29,6 @@ module Key = struct
   let recovering_count = "recovering_keeper_fiber_count"
   let turn_configuration_error_count = "turn_configuration_error_keeper_count"
 
-  let official_client_recovery_required_count =
-    "official_client_recovery_required_keeper_count"
-  ;;
-
   let paused_count = "paused_keeper_count"
   let target_reaction_capacity = "target_reaction_capacity_count"
   let reaction_capacity_shortfall = "reaction_capacity_shortfall_count"
@@ -40,10 +36,6 @@ module Key = struct
   let running_names = "running_keeper_names"
   let executable_names = "executable_keeper_names"
   let turn_configuration_error_names = "turn_configuration_error_keeper_names"
-
-  let official_client_recovery_required_names =
-    "official_client_recovery_required_keeper_names"
-  ;;
 
   let active_task_owner_without_fiber_count =
     "active_task_owner_without_executable_fiber_count"
@@ -132,9 +124,6 @@ let fleet_of_section section : (Fleet_stream.fleet, error) result =
   let* fs_turn_configuration_error_count =
     count_field section Key.turn_configuration_error_count
   in
-  let* fs_official_client_recovery_required_count =
-    count_field section Key.official_client_recovery_required_count
-  in
   let* fs_paused_count = count_field section Key.paused_count in
   let* fs_target_reaction_capacity = count_field section Key.target_reaction_capacity in
   let* fs_reaction_capacity_shortfall =
@@ -145,9 +134,6 @@ let fleet_of_section section : (Fleet_stream.fleet, error) result =
   let* fs_executable_names = names_field section Key.executable_names in
   let* fs_turn_configuration_error_names =
     names_field section Key.turn_configuration_error_names
-  in
-  let* fs_official_client_recovery_required_names =
-    names_field section Key.official_client_recovery_required_names
   in
   let* fs_active_task_owner_without_fiber_count =
     count_field section Key.active_task_owner_without_fiber_count
@@ -171,7 +157,6 @@ let fleet_of_section section : (Fleet_stream.fleet, error) result =
     ; fs_failing_count
     ; fs_recovering_count
     ; fs_turn_configuration_error_count
-    ; fs_official_client_recovery_required_count
     ; fs_paused_count
     ; fs_target_reaction_capacity
     ; fs_reaction_capacity_shortfall
@@ -179,7 +164,6 @@ let fleet_of_section section : (Fleet_stream.fleet, error) result =
     ; fs_running_names
     ; fs_executable_names
     ; fs_turn_configuration_error_names
-    ; fs_official_client_recovery_required_names
     ; fs_active_task_owner_without_fiber_count
     ; fs_completion_authority_pending_count
     ; fs_active_task_owner_scan_error_count

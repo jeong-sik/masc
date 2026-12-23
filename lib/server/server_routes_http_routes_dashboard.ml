@@ -11,7 +11,6 @@ open Server_routes_http_keeper_stream
 
 include Server_routes_http_routes_dashboard_setup
 
-module Official_client_session = Server_dashboard_official_client_session
 module Official_client_probe = Server_dashboard_official_client_probe
 module Keeper_api_types = Server_dashboard_http_keeper_api_types
 
@@ -40,28 +39,6 @@ let respond_dashboard_ok ?request reqd =
   Http.Response.json_value ?request ~compress:true
     (`Assoc [ ("ok", `Bool true) ])
     reqd
-
-let respond_official_client_session_result request reqd = function
-  | Ok json -> Http.Response.json_value ~compress:true ~request json reqd
-  | Error
-      ({ Official_client_session.kind; code; message } :
-        Official_client_session.error) ->
-    let status =
-      match kind with
-      | Bad_request -> `Bad_request
-      | Conflict -> `Conflict
-      | Service_unavailable -> `Service_unavailable
-    in
-    Http.Response.json_value
-      ~status
-      ~request
-      (`Assoc
-        [ "schema", `String "masc.dashboard.official-client-session.error.v1"
-        ; "ok", `Bool false
-        ; "error_code", `String code
-        ; "error", `String message
-        ])
-      reqd
 
 let respond_official_client_probe_result request reqd = function
   | Ok json -> Http.Response.json_value ~compress:true ~request json reqd
@@ -484,17 +461,6 @@ let add_routes ~sw ~clock router =
            Http.Response.json_value ~status ~request:req
              (`Assoc [ Server_refusal.code_field code; "error", `String "observer generation unavailable" ])
              reqd)
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/sessions/official-client" (fun state _agent_name req reqd ->
-           let keeper_name =
-             Option.value
-               (Server_utils.query_param req "keeper_name")
-               ~default:""
-           in
-           let base_path = (Mcp_server.workspace_config state).base_path in
-           respond_official_client_session_result
-             req
-             reqd
-             (Official_client_session.snapshot ~base_path ~keeper_name))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/official-client/probe" (fun state _agent_name req reqd ->
            Http.Request.read_body_async reqd (fun body ->
              let base_path = (Mcp_server.workspace_config state).base_path in
@@ -502,15 +468,6 @@ let add_routes ~sw ~clock router =
                req
                reqd
                (Official_client_probe.probe_body ~base_path ~body)))
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/sessions/official-client/resolve" (fun state agent_name req reqd ->
-           Http.Request.read_body_async reqd (fun body ->
-             respond_official_client_session_result
-               req
-               reqd
-               (Official_client_session.resolve_body
-                  ~config:(Mcp_server.workspace_config state)
-                  ~actor:agent_name
-                  ~body)))
   |> Server_routes_http_routes_skills.add_routes
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/async-requests" (fun state _agent_name req reqd ->
            Http.Response.json_value

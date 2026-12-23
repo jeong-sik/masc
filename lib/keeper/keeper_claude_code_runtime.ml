@@ -808,12 +808,10 @@ let recovery_failure_of_client_error = function
    resume prompt, and no fresh start may carry the continuation. Retained
    receipts in the resume prompt can be what overflows instead; that case is
    recorded the same way (RFC retained-results-carrier-shrinks-to-an-address
-   §5.4). That is not an input rejection an operator can retry --
-   [Retry_previous] would send into the same full session -- so it is
-   recorded [Vendor_session_full]: the continuation
-   ends for good ({!Keeper_direct_gate_continuation.failed_run_end} reads it) and
-   the next ordinary turn supersedes it with a fresh session. Whether a
-   response or tool effect was observed first is kept in the record. *)
+   §5.4). It is recorded [Vendor_session_full]: the continuation ends for good
+   ({!Keeper_direct_gate_continuation.failed_run_end} reads it) and the next
+   ordinary turn supersedes it with a fresh session. Whether a response or tool
+   effect was observed first is kept in the record. *)
 let recovery_failure_of_attempt ~session_mode ~gate_continuation error =
   match session_mode, gate_continuation, error with
   | ( Runtime_claude_code.Resume _

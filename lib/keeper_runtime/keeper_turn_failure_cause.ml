@@ -173,7 +173,6 @@ let of_provider_refusal : Keeper_provider_refusal.t -> t = function
 ;;
 
 let rec of_masc_internal_error : Keeper_internal_error.masc_internal_error -> t = function
-  | Keeper_internal_error.Official_client_recovery_required _ -> Session_refused
   | Keeper_internal_error.Runtime_exhausted _
   | Keeper_internal_error.Provider_paths_waiting _ -> Runtime_exhausted
   | Keeper_internal_error.Resumable_cli_session _

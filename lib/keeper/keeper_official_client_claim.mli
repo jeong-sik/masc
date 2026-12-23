@@ -128,8 +128,8 @@ val restart_after_size_refusal :
 (** For a smaller retry in the same run. The attempt that was refused for its
     size left a recovery. A Codex or Claude Code turn that finds one starts
     over with the least it can send
-    ({!Store.Superseding_bootstrap_floor_exceeded}). Resolving it as
-    [Restart_fresh] first lets the retry start over with the range it was cut
-    to. When that cannot be written, the retry sends the least. A refusal
+    ({!Store.Superseding_bootstrap_floor_exceeded}). {!Store.restart_fresh}
+    first lets the retry start over with the range it was cut to. When that
+    cannot be written, the retry sends the least. A refusal
     after a tool effect ([Effect_fenced]) is not retried in the same run and
     is left as it is. *)

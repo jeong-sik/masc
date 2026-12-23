@@ -95,7 +95,7 @@ run(runtime 호출 하나. 한 후보에게 보내는 provider 시도 전부)은
 **3. receipt는 받아들여진 `Completed`만 지운다.**
 
 - `settle_after_turn`은 `Completed`일 때만 `acknowledge`한다(`keeper_client_tool_outbox.ml:376-391`).
-- `resolve_recovery`는 `session.json`만 쓴다. `restart_fresh` 뒤의 run은 같은 묶음을 다시 싣는다.
+- `restart_fresh`는 `session.json`만 쓴다. 그 뒤의 run은 같은 묶음을 다시 싣는다.
 - floor가 거절되면 `plan_claim`이 같은 runtime을 막는다(`keeper_official_client_session_store.ml:1493-1503`).
 
 셋이 겹치면, 창을 한 번 넘은 Keeper는 사람 없이 못 빠져나온다. bounded-restart RFC는 floor가 거절되면 운영자가 고정부를 줄이라고 한다(§8). 이 RFC 전에는 그 RFC의 floor 목록(§5)에 receipt 묶음이 없었다. 11-07에 운영자가 손으로 한 일이 그것이다.

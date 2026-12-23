@@ -463,7 +463,6 @@ type keeper_phase_snapshot =
   ; running_names : string list
   ; recovering_names : string list
   ; configuration_blocked_names : string list
-  ; official_client_recovery_required_names : string list
   }
 
 (* The fleet counts a Keeper the way its health reads: a Running keeper is
@@ -511,23 +510,6 @@ let keeper_phase_snapshot ?base_path () =
                   | Keeper_registry.Operator_interrupt
                   | Keeper_registry.Turn_consecutive_failures _
                   | Keeper_registry.Provider_runtime_error _
-                  | Keeper_registry.Official_client_recovery_required _
-                  | Keeper_registry.Fiber_unresolved _
-                  | Keeper_registry.Exception _ ) )
-            | Fleet_health_failing, None
-            | (Fleet_health_running | Fleet_health_not_running), _ -> false
-          in
-          let requires_session_recovery =
-            match health, entry.last_failure_reason with
-            | Fleet_health_failing, Some (Keeper_registry.Official_client_recovery_required _)
-              when capacity_eligible -> true
-            | ( Fleet_health_failing
-              , Some
-                  ( Keeper_registry.Official_client_recovery_required _
-                  | Keeper_registry.Operator_interrupt
-                  | Keeper_registry.Turn_consecutive_failures _
-                  | Keeper_registry.Provider_runtime_error _
-                  | Keeper_registry.Turn_configuration_error _
                   | Keeper_registry.Fiber_unresolved _
                   | Keeper_registry.Exception _ ) )
             | Fleet_health_failing, None
@@ -535,16 +517,15 @@ let keeper_phase_snapshot ?base_path () =
           in
           (* Phase inventory is not execution truth. Executability is projected
              separately through the shared closed owner-execution ADT. A
-             configuration or session recovery cause is failing but not
-             recovering: another turn with the same configuration/session
-             cannot resolve that cause. A failing entry with no reason falls
+             configuration cause is failing but not recovering: another turn
+             with the same configuration cannot resolve it. A failing entry
+             with no reason falls
              through to recovering, so producers must not drop an actionable
              cause when its backing store is unreadable. *)
           let is_recovering =
             match health with
             | Fleet_health_failing ->
-              capacity_eligible && (not is_configuration_blocked)
-              && not requires_session_recovery
+              capacity_eligible && not is_configuration_blocked
             | Fleet_health_running | Fleet_health_not_running -> false
           in
           let recovering =
@@ -559,11 +540,6 @@ let keeper_phase_snapshot ?base_path () =
             then entry.name :: acc.configuration_blocked_names
             else acc.configuration_blocked_names
           in
-          let official_client_recovery_required_names =
-            if requires_session_recovery
-            then entry.name :: acc.official_client_recovery_required_names
-            else acc.official_client_recovery_required_names
-          in
           match health with
           | Fleet_health_running when capacity_eligible ->
             {
@@ -571,7 +547,6 @@ let keeper_phase_snapshot ?base_path () =
               running_names = entry.name :: acc.running_names;
               recovering_names;
               configuration_blocked_names;
-              official_client_recovery_required_names;
             }
           | Fleet_health_running ->
             acc
@@ -582,7 +557,6 @@ let keeper_phase_snapshot ?base_path () =
                 { counts with failing = counts.failing + 1; recovering };
               recovering_names;
               configuration_blocked_names;
-              official_client_recovery_required_names;
             }
           | Fleet_health_failing ->
             acc
@@ -593,7 +567,6 @@ let keeper_phase_snapshot ?base_path () =
          running_names = [];
          recovering_names = [];
          configuration_blocked_names = [];
-         official_client_recovery_required_names = [];
        }
   |> fun snapshot ->
   {
@@ -602,8 +575,6 @@ let keeper_phase_snapshot ?base_path () =
     recovering_names = sorted_unique_strings snapshot.recovering_names;
     configuration_blocked_names =
       sorted_unique_strings snapshot.configuration_blocked_names;
-    official_client_recovery_required_names =
-      sorted_unique_strings snapshot.official_client_recovery_required_names;
   }
 
 type keeper_execution_owner =
@@ -1356,41 +1327,15 @@ let keeper_fleet_safety_health_json
      a configuration-blocked keeper outside it (manual activation, booted on
      request) is invisible there while still counting in failing. This pair
      names every failing keeper whose reason is Turn_configuration_error,
-     which with recovering and official-client session recovery partitions
-     the failing count exactly. *)
+     which with recovering partitions the failing count exactly. *)
   let turn_configuration_error_names =
     match phase_snapshot with
     | Some snapshot -> snapshot.configuration_blocked_names
     | None -> []
   in
   let turn_configuration_error_count = List.length turn_configuration_error_names in
-  let official_client_recovery_required_names =
-    match phase_snapshot with
-    | Some snapshot -> snapshot.official_client_recovery_required_names
-    | None -> []
-  in
-  let official_client_recovery_required_count =
-    List.length official_client_recovery_required_names
-  in
-  let target_official_client_recovery_required_names =
-    List.filter is_autoboot_target official_client_recovery_required_names
-  in
   let all_target_keepers_configuration_blocked =
     target_count > 0 && configuration_blocked_count >= target_count
-  in
-  (* The public recovery count is deliberately unscoped so that it partitions
-     [phase_counts.failing] with the other two failure classes and also reports
-     manual Keepers. Fleet admission is an autoboot question, however. Use the
-     target-scoped subset here and combine both non-retryable causes: a fleet
-     split between configuration errors and held session recovery is just as
-     blocked as a fleet whose targets all share either one cause. *)
-  let operator_blocked_target_count =
-    sorted_unique_strings
-      (configuration_blocked_names @ target_official_client_recovery_required_names)
-    |> List.length
-  in
-  let all_target_keepers_operator_blocked =
-    target_count > 0 && operator_blocked_target_count >= target_count
   in
   let active_task_owner_scan =
     match meta_reading with
@@ -1452,10 +1397,8 @@ let keeper_fleet_safety_health_json
   in
   let status =
     if no_executable_keeper_fibers then Keeper_fleet_grade.Fleet_blocked
-    else if all_target_keepers_operator_blocked then Keeper_fleet_grade.Fleet_blocked
+    else if all_target_keepers_configuration_blocked then Keeper_fleet_grade.Fleet_blocked
     else if turn_configuration_error_count > 0 then Keeper_fleet_grade.Fleet_degraded
-    else if official_client_recovery_required_count > 0
-    then Keeper_fleet_grade.Fleet_degraded
     else if reaction_capacity_below_target then Keeper_fleet_grade.Fleet_degraded
     else if active_task_owner_without_executable_fiber
     then Keeper_fleet_grade.Fleet_degraded
@@ -1471,8 +1414,6 @@ let keeper_fleet_safety_health_json
     then Some Keeper_fleet_blocker.No_executable_keeper_fibers
     else if turn_configuration_error_count > 0
     then Some Keeper_fleet_blocker.Turn_configuration_error
-    else if official_client_recovery_required_count > 0
-    then Some Keeper_fleet_blocker.Official_client_recovery_required
     else if reaction_capacity_below_target
     then Some Keeper_fleet_blocker.Reaction_capacity_below_target
     else if active_task_owner_without_executable_fiber
@@ -1516,9 +1457,6 @@ let keeper_fleet_safety_health_json
     ; "recovering_keeper_fiber_count", `Int phase_counts.recovering
     ; ( "recovering_keeper_names"
       , `List (List.map (fun name -> `String name) recovering_names) )
-    ; "official_client_recovery_required_keeper_count", `Int official_client_recovery_required_count
-    ; ( "official_client_recovery_required_keeper_names"
-      , `List (List.map (fun name -> `String name) official_client_recovery_required_names) )
     ; "configuration_blocked_keeper_count", `Int configuration_blocked_count
     ; ( "configuration_blocked_keeper_names"
       , `List (List.map (fun name -> `String name) configuration_blocked_names) )
@@ -1614,7 +1552,6 @@ let keeper_fleet_safety_health_json
       , `Bool
           (no_executable_keeper_fibers
            || turn_configuration_error_count > 0
-           || official_client_recovery_required_count > 0
            || reaction_capacity_below_target
            || keeper_bootstrap_blocked
            || active_task_owner_without_executable_fiber

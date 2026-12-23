@@ -33,7 +33,6 @@ let sample_fleet : F.fleet =
   ; fs_failing_count = 14
   ; fs_recovering_count = 15
   ; fs_turn_configuration_error_count = 16
-  ; fs_official_client_recovery_required_count = 17
   ; fs_paused_count = 18
   ; fs_target_reaction_capacity = 19
   ; fs_reaction_capacity_shortfall = 20
@@ -41,7 +40,6 @@ let sample_fleet : F.fleet =
   ; fs_running_names = names [ "alpha"; "beta" ]
   ; fs_executable_names = names [ "beta"; "gamma" ]
   ; fs_turn_configuration_error_names = names [ "delta" ]
-  ; fs_official_client_recovery_required_names = names [ "epsilon"; "zeta" ]
   ; fs_active_task_owner_without_fiber_count = 21
   ; fs_completion_authority_pending_count = 22
   ; fs_active_task_owner_scan_error_count = 23
@@ -165,7 +163,7 @@ let test_a_decoded_event_encodes_to_the_same_json () =
    the names are fixed here. *)
 let test_the_wire_names_are_fixed () =
   check string "unavailable snapshot"
-    {|{"event":"unavailable_snapshot","schema":1,"revision":1,"since":1793162400.0,"reason":"scan_failed"}|}
+    {|{"event":"unavailable_snapshot","schema":2,"revision":1,"since":1793162400.0,"reason":"scan_failed"}|}
     (Yojson.Safe.to_string (F.encode unavailable));
   check string "degraded"
     {|{"event":"degraded","revision":9,"since":1793162400.0,"reason":"scan_timed_out"}|}
@@ -198,8 +196,6 @@ let test_the_wire_names_are_fixed () =
          ; "executable_count"
          ; "executable_names"
          ; "failing_count"
-         ; "official_client_recovery_required_count"
-         ; "official_client_recovery_required_names"
          ; "operator_action_required"
          ; "paused_count"
          ; "proactive_interval_sec"

@@ -247,7 +247,6 @@ let keeper_failure_cause = function
   | Keeper_registry.Turn_consecutive_failures _ -> "turn"
   | Keeper_registry.Provider_runtime_error _ -> "provider"
   | Keeper_registry.Turn_configuration_error _ -> "configuration"
-  | Keeper_registry.Official_client_recovery_required _ -> "client_recovery"
   | Keeper_registry.Fiber_unresolved _ -> "fiber"
   | Keeper_registry.Exception _ -> "exception"
   | Keeper_registry.Operator_interrupt -> "operator_interrupt"

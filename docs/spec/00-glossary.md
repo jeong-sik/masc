@@ -974,11 +974,10 @@ status: reference
 
 **Keeper Fleet Blocker (Keeper fleet 차단 사유)**
 : Keeper fleet가 설정된 만큼 돌지 못하는 첫 번째 까닭. fleet scan이 `blocker`로 보고한다.
-  `Keeper_fleet_blocker.t`가 닫힌 일곱 이름을 소유한다 — `Keeper_bootstrap_disabled`(Keeper
+  `Keeper_fleet_blocker.t`가 닫힌 여섯 이름을 소유한다 — `Keeper_bootstrap_disabled`(Keeper
   boot가 꺼져 아무 Keeper도 turn을 못 잡음), `No_executable_keeper_fibers`(turn을 돌릴
   Keeper fiber가 없음), `Turn_configuration_error`(Keeper의 turn 설정이 무효라 재시도해도
-  안 바뀜), `Official_client_recovery_required`(공식 클라이언트 Keeper 세션이 명시적 복구를
-  기다림), `Reaction_capacity_below_target`(fleet가 설정된 수보다 적은 Keeper가 반응함),
+  안 바뀜), `Reaction_capacity_below_target`(fleet가 설정된 수보다 적은 Keeper가 반응함),
   `Active_task_owner_without_executable_fiber`(활성 task를 쥔 Keeper에 그 task를 돌릴 fiber가
   없음), `Durable_paused_autoboot_enabled`(스스로 boot하도록 둔 Keeper가 durable pause에
   걸림). scan은 이 타입의 순서대로 검사해 처음 성립하는 하나만 이름 붙인다 — 여럿이 동시에
@@ -1393,23 +1392,20 @@ status: reference
   → [Runtime_candidate_standing.order](../../lib/runtime/runtime_candidate_standing.mli)
 
 **Official-client Session Recovery**
-: 공식 클라이언트 세션에 기록된 `Input_rejected` 때문에 같은 runtime의 새 실행
-  요청을 거절하는 상태. `bootstrap_floor_exceeded`는 줄일 수 있는 이력을 제거한
-  입력도 용량을 넘은 경우이고, `effect_fenced`는 앞선 응답이나 도구 실행이 관측되어
-  입력을 줄여 재실행할 수 없는 경우다. 현재 거절은 provider 호출 전에 일어나며, 앞선
-  시도가 남긴 효과와는 별개다. 상태 표시는 원인·runtime ID·recovery ID를
-  기존 session에서 전달하며, 복구 승인이나 fence 해제를 수행하지 않는다.
-  Fleet는 일시정지되지 않은 `Failing` Keeper의 이 원인을 `recovering`과 구분해
-  `official_client_recovery_required_keeper_count/names`로 표시한다. 이는 운영자
-  조치가 필요한 fleet health 저하 사유이며, 다른 차단 사유가 없으면 `degraded`로
-  표시한다. 실행 fiber의 생존·실행 가능 여부를 바꾸거나 세션 복구를 승인하지 않는다.
-  경계: `vendor_session_full_no_activity`·`vendor_session_full_after_activity`는 이
-  상태가 아니다. Gate 이어가기가 원래 세션을 resume 했는데 세션이 가득 찼다고 거절된
-  기록이고, 뒤쪽은 거절 전에 응답이나 도구 실행이 관측된 경우다. 그 Gate는 다른
-  세션에서 이어갈 수 없어서 operation이 `Gate_session_full` 원인으로 실패하고, 다음
-  일반 턴은 이 기록을 넘기고 새 세션을 연다. `Retry_previous`는 같은 세션에 다시
-  보내게 되므로 쓸 수 없다. Codex는 도구 실행 뒤 넘친 경우에만 이 기록을 쓴다.
-  도구 실행 전이면 같은 thread에서 줄여 다시 보내는 재시도가 아직 가능하다.
+: 공식 클라이언트 세션의 턴이 끝맺지 못했다는 기록(`Recovery_required`). 세션이 무엇을
+  쥐고 있는지 보증할 수 없거나 같은 요청이 또 실패하므로, 다음 실행은 그 세션을 이어받지
+  않고 새 세션을 연다. 사람이 할 일은 없다. 기록에는 실패 종류, recovery ID, 그 전에
+  정산된 턴이 남는다.
+  입력이 크기로 거절된 두 경우는 다음 실행이 시작 입력을 줄이는 근거가 된다.
+  `input_rejected_bootstrap_floor_exceeded`는 줄일 수 있는 이력을 모두 뺀 입력도 용량을
+  넘은 경우이고, `input_rejected_effect_fenced`는 응답이나 도구 실행이 먼저 관측되어
+  그 턴 안에서 줄여 다시 보낼 수 없던 경우다.
+  `vendor_session_full_no_activity`·`vendor_session_full_after_activity`는 Gate 이어가기가
+  원래 세션을 resume 했는데 세션이 가득 찼다고 거절된 기록이고, 뒤쪽은 거절 전에
+  응답이나 도구 실행이 관측된 경우다. 그 Gate는 다른 세션에서 이어갈 수 없어서
+  operation이 `Gate_session_full` 원인으로 실패하고, 다음 일반 턴은 이 기록을 넘기고
+  새 세션을 연다. Codex는 도구 실행 뒤 넘친 경우에만 이 기록을 쓴다. 도구 실행
+  전이면 같은 thread에서 줄여 다시 보내는 재시도가 아직 가능하다.
   Gate 이어가기가 다른 이유로 실패해도 다시 걸 수 없다. 실패한 실행은
   checkpoint를 남기지 않고, 세션도 `Settled`가 아니다. 그래서 operation은 그
   실패 원인 그대로 실패한다.
@@ -1424,8 +1420,7 @@ status: reference
   않은 `Failing` Keeper의 이 원인을 `turn_configuration_error_keeper_count/names`로
   표시하고, 다른 차단 사유가 없으면 `degraded`로 표시하며 `operator_action_required`를
   참으로 만든다. autoboot 대상만 세는 `configuration_blocked_*`와 달리 이 값은 autoboot
-  집합 밖의 수동 Keeper도 포함한다. `recovering`·`official_client_recovery_required`와
-  함께 `Failing` 수를 정확히 분할한다.
+  집합 밖의 수동 Keeper도 포함한다. `recovering`과 함께 `Failing` 수를 정확히 분할한다.
   → [Keeper_registry.failure_reason](../../lib/keeper/keeper_registry_types_failure.mli),
   [blocker](../../lib/keeper/keeper_status_bridge_blocker.ml)
 

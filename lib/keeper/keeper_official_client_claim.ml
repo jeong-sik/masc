@@ -262,19 +262,15 @@ let restart_after_size_refusal ~base_path ~keeper_name ~client_kind ~runtime_id 
   match Store.load_for_runtime ~base_path ~keeper_name ~client_kind ~runtime_id with
   | Error _ | Ok None -> ()
   | Ok (Some stored as expected) ->
-    (match
-       Store.superseded_input_rejection ~expected ~client_kind ~runtime_id, stored.phase
-     with
-     | Superseding_bootstrap_floor_exceeded, Recovery_required { recovery_id; _ } ->
-       ignore
-         (Store.resolve_recovery ~base_path ~keeper_name ~expected:stored ~recovery_id
-            ~resolution:Restart_fresh ~resolved_by:"context-overflow-shrink-retry"
-            ~resolved_at:(Time_compat.now ())
-          : (Store.t * Store.recovery_resolution_application, Store.recovery_resolution_error)
-              result)
-     | ( Superseding_bootstrap_floor_exceeded
-       , (Ready | Start _ | Active _ | Turn_inflight _ | Settled _) )
-     | ( (Superseding_effect_fenced | Not_superseding_input_rejection)
-       , ( Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ | Settled _ ) )
-       -> ())
+    (match Store.superseded_input_rejection ~expected ~client_kind ~runtime_id with
+     | Superseding_effect_fenced | Not_superseding_input_rejection -> ()
+     | Superseding_bootstrap_floor_exceeded ->
+       (match
+          Store.restart_fresh ~base_path ~keeper_name ~expected:stored
+            ~resolved_by:"context-overflow-shrink-retry" ~resolved_at:(Time_compat.now ())
+        with
+        | Ok (_ : Store.t) -> ()
+        | Error detail ->
+          Log.Keeper.warn ~keeper_name
+            "the smaller retry on %s sends the least a start can: %s" runtime_id detail))
 ;;

@@ -1101,30 +1101,6 @@ let test_model_absent_classifier () =
        (Agent_core.Error.Api (Llm_provider.Retry.PaymentRequired
            { status = 402; retry_after = None; message = "402" })))
 
-(* P0-4: Official_client_recovery_required rotates to backup candidates when
-   the lane has them, and exhausts visible-alive only on the last candidate. *)
-let test_official_client_recovery_required_failover_vs_last_candidate () =
-  let err =
-    internal_err
-      (Keeper_internal_error.Official_client_recovery_required
-         { runtime_id = "codex.default"
-         ; recovery_id = "rec-1"
-         ; reason = Keeper_internal_error.Effect_fenced
-         })
-  in
-  List.iter
-    (fun (label, boundary) ->
-       Alcotest.check route
-         (label ^ ": with backup candidates -> Rotate_now Admission")
-         (KFR.Rotate_now { rotate = KFR.Admission })
-         (KFR.route_of_error ~has_backup_candidates:true ~boundary err);
-       Alcotest.check route
-         (label ^ ": last candidate -> Exhausted_visible_alive Session_claim_refused")
-         (KFR.Exhausted_visible_alive { terminal = KFR.Session_claim_refused })
-         (KFR.route_of_error ~has_backup_candidates:false ~boundary err))
-    [ "agent_core", KFR.Agent_core_execution; "masc", KFR.Masc_execution ]
-;;
-
 (* No request goes out without the key, and the next candidate has an account of
    its own. *)
 let test_missing_key_failover_vs_last_candidate () =
@@ -1234,10 +1210,6 @@ let () =
         ] )
     ; ( "immortal_circulation_f1"
       , [ Alcotest.test_case
-            "P0-4 official_client_recovery_required rotates only with backup candidates"
-            `Quick
-            test_official_client_recovery_required_failover_vs_last_candidate
-        ; Alcotest.test_case
             "a missing key rotates only with backup candidates"
             `Quick
             test_missing_key_failover_vs_last_candidate

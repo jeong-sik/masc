@@ -40,7 +40,6 @@ let is_transient_internal_runner_error (err : Agent_core.Error.t) : bool =
       | Keeper_turn_driver.Internal_contract_rejected _
       | Keeper_turn_driver.Incomplete_tool_transcript _
       | Keeper_turn_driver.Terminal_effect_failed _
-      | Keeper_turn_driver.Official_client_recovery_required _
       | Keeper_turn_driver.Provider_attempt_effect_fenced _
       | Keeper_turn_driver.Tool_correction_lost _
       | Keeper_turn_driver.Host_stopped_turn _
@@ -241,7 +240,7 @@ let is_server_rejected_parse_error (err : Agent_core.Error.t) : bool =
 let is_receipt_lost_error (err : Agent_core.Error.t) : bool =
   match Keeper_turn_driver.classify_masc_internal_error err with
   | Some (Keeper_turn_driver.Receipt_persistence_failed _) -> true
-  | Some (Keeper_internal_error.Official_client_recovery_required _) | None
+  | None
   | Some (Keeper_internal_error.Runtime_exhausted _)
   | Some (Keeper_internal_error.Resumable_cli_session _)
   | Some (Keeper_internal_error.Accept_rejected _)
@@ -285,7 +284,6 @@ let is_auto_recoverable_runtime_exhausted_error (err : Agent_core.Error.t) : boo
   | Some (Keeper_turn_driver.Internal_contract_rejected _)
   | Some (Keeper_turn_driver.Incomplete_tool_transcript _)
   | Some (Keeper_turn_driver.Terminal_effect_failed _)
-  | Some (Keeper_turn_driver.Official_client_recovery_required _)
   | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _)
   | Some (Keeper_turn_driver.Tool_correction_lost _)
   | Some (Keeper_turn_driver.Host_stopped_turn _)
@@ -314,7 +312,6 @@ let is_accept_no_usable_progress_error (err : Agent_core.Error.t) : bool =
       | Keeper_turn_driver.Internal_contract_rejected _
       | Keeper_turn_driver.Incomplete_tool_transcript _
       | Keeper_turn_driver.Terminal_effect_failed _
-      | Keeper_turn_driver.Official_client_recovery_required _
       | Keeper_turn_driver.Provider_attempt_effect_fenced _
       | Keeper_turn_driver.Tool_correction_lost _
       | Keeper_turn_driver.Host_stopped_turn _
@@ -415,7 +412,6 @@ let recoverable_runtime_failure_reason ?deferred_to (err : Agent_core.Error.t) =
     | Some (Keeper_turn_driver.Internal_contract_rejected _)
     | Some (Keeper_turn_driver.Incomplete_tool_transcript _)
     | Some (Keeper_turn_driver.Terminal_effect_failed _)
-    | Some (Keeper_turn_driver.Official_client_recovery_required _)
     | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _)
     | Some (Keeper_turn_driver.Tool_correction_lost _)
     (* The host stopped the turn; a second runtime would re-run what was
@@ -588,7 +584,6 @@ let should_warn_keeper_cycle_failed (err : Agent_core.Error.t) : bool =
   | Some (Keeper_turn_driver.Internal_contract_rejected _)
   | Some (Keeper_turn_driver.Incomplete_tool_transcript _)
   | Some (Keeper_turn_driver.Terminal_effect_failed _)
-  | Some (Keeper_turn_driver.Official_client_recovery_required _)
   | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _)
   | Some (Keeper_turn_driver.Tool_correction_lost _)
   | Some (Keeper_turn_driver.Host_stopped_turn _)
@@ -633,7 +628,6 @@ let is_runtime_exhausted_error (err : Agent_core.Error.t) : bool =
   | Some (Keeper_turn_driver.Internal_contract_rejected _)
   | Some (Keeper_turn_driver.Incomplete_tool_transcript _)
   | Some (Keeper_turn_driver.Terminal_effect_failed _)
-  | Some (Keeper_turn_driver.Official_client_recovery_required _)
   | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _)
   | Some (Keeper_turn_driver.Tool_correction_lost _)
   | Some (Keeper_turn_driver.Host_stopped_turn _)

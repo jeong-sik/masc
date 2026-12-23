@@ -872,7 +872,7 @@ let test_cause_unknown_spawn_is_recorded_not_released () =
        | Error _ -> fail "the recorded recovery did not read back"))
 ;;
 
-let test_exact_recovery_restart () =
+let test_a_restart_ends_one_recorded_recovery () =
   with_workspace "masc-official-client-store-resolution-" (fun base_path ->
     let keeper_name = "resolution" in
     let claimed =
@@ -900,64 +900,25 @@ let test_exact_recovery_restart () =
       | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
         fail "ambiguous failure did not require recovery"
     in
-    (match
-       resolve_recovery
-         ~base_path
-         ~keeper_name
-         ~expected:recovery
-         ~recovery_id:"33333333-3333-4333-8333-333333333333"
-         ~resolution:Restart_fresh
-         ~resolved_by:"operator"
-         ~resolved_at:3.0
-     with
-     | Error _ -> ()
-     | Ok _ -> fail "wrong recovery fence was accepted");
-    let restarted, application =
-      resolve_recovery
-        ~base_path
-        ~keeper_name
-        ~expected:recovery
-        ~recovery_id
-        ~resolution:Restart_fresh
-        ~resolved_by:"operator"
+    let restart expected =
+      restart_fresh ~base_path ~keeper_name ~expected ~resolved_by:"size-retry"
         ~resolved_at:4.0
-      |> Result.get_ok
     in
-    check bool "recovery applied" true (application = Applied);
+    check bool "an open claim waits for no recovery" true
+      (Result.is_error (restart claimed));
+    let restarted = restart recovery |> Result.get_ok in
     check int "restart drops incomplete turn" 0 restarted.turn_count;
     (match restarted.phase with
      | Ready -> ()
      | Settled _ | Start _ | Active _ | Turn_inflight _ | Recovery_required _ ->
        fail "fresh restart did not return the binding to Ready");
-    let replayed, replay_application =
-      resolve_recovery
-        ~base_path
-        ~keeper_name
-        ~expected:recovery
-        ~recovery_id
-        ~resolution:Restart_fresh
-        ~resolved_by:"operator-retry"
-        ~resolved_at:5.0
-      |> Result.get_ok
-    in
-    check bool "recovery replayed" true (replay_application = Replayed);
-    check bool "replay returns committed binding" true (restarted = replayed);
-    (match
-       resolve_recovery
-         ~base_path
-         ~keeper_name
-         ~expected:recovery
-         ~recovery_id
-         ~resolution:Retry_previous
-         ~resolved_by:"operator"
-         ~resolved_at:6.0
-     with
-     | Error Resolution_conflict -> ()
-     | Error _ -> fail "different replay decision returned the wrong conflict"
-     | Ok _ -> fail "different replay decision replaced committed recovery");
+    check bool "the restart is what the store holds" true
+      (load ~base_path ~keeper_name = Ok (Some restarted));
+    check bool "a recovery that has ended does not restart again" true
+      (Result.is_error (restart recovery));
     match restarted.last_recovery_resolution with
     | Some record ->
-      check string "durable actor" "operator" record.resolved_by;
+      check string "durable actor" "size-retry" record.resolved_by;
       check string "recovery fence" recovery_id record.recovery_id
     | None -> fail "recovery resolution evidence was not persisted")
 ;;
@@ -1009,25 +970,22 @@ let test_vendor_session_full_ends_the_continuation_and_frees_the_session () =
         ~owner_epoch ~runtime_id ~tool_surface_sha256:empty_surface ~updated_at:6.0
       |> Result.get_ok
     in
-    let full =
-      require_recovery ~base_path ~keeper_name ~expected:resumed_claim
-        ~failure:(Vendor_session_full No_activity_observed)
-        ~detail:"the resumed session is full"
-        ~required_at:7.0
-      |> Result.get_ok
-    in
+    ignore
+      (require_recovery ~base_path ~keeper_name ~expected:resumed_claim
+         ~failure:(Vendor_session_full No_activity_observed)
+         ~detail:"the resumed session is full"
+         ~required_at:7.0
+       |> Result.get_ok
+       : t);
     let reloaded =
       match load ~base_path ~keeper_name with
       | Ok (Some state) -> state
       | Ok None | Error _ -> fail "the full-session record did not load back"
     in
-    let recovery_id =
-      match reloaded.phase with
-      | Recovery_required
-          { failure = Vendor_session_full No_activity_observed; recovery_id; _ } -> recovery_id
-      | Recovery_required _ | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
-        fail "the full-session record did not keep its failure"
-    in
+    (match reloaded.phase with
+     | Recovery_required { failure = Vendor_session_full No_activity_observed; _ } -> ()
+     | Recovery_required _ | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
+       fail "the full-session record did not keep its failure");
     check bool "the record ends this Gate" true
       (Option.is_some
          (Keeper_direct_gate_continuation.session_full_cause ~checkpoint
@@ -1041,12 +999,6 @@ let test_vendor_session_full_ends_the_continuation_and_frees_the_session () =
       (Result.is_error
          (validate_continuation ~checkpoint ~expected:(Some reloaded)
             ~client_kind:Claude_code ~runtime_id ~tool_surface_sha256:empty_surface));
-    (match
-       resolve_recovery ~base_path ~keeper_name ~expected:full ~recovery_id
-         ~resolution:Retry_previous ~resolved_by:"operator" ~resolved_at:8.0
-     with
-     | Error Retry_previous_unavailable -> ()
-     | Error _ | Ok _ -> fail "a full session offered to resend the same resume");
     let plan =
       plan_claim ~expected:(Some reloaded) ~client_kind:Claude_code ~runtime_id
       |> Result.get_ok
@@ -1065,7 +1017,7 @@ let test_vendor_session_full_ends_the_continuation_and_frees_the_session () =
       fail "the claim after a full session was not a fresh start")
 ;;
 
-let test_retry_previous_restores_exact_settlement () =
+let test_a_claim_after_a_recovery_opens_a_new_session () =
   with_workspace "masc-official-client-store-retry-" (fun base_path ->
     let keeper_name = "retry" in
     let claimed =
@@ -1138,18 +1090,15 @@ let test_retry_previous_restores_exact_settlement () =
         ~required_at:7.0
       |> Result.get_ok
     in
-    let recovery_id =
-      match recovery.phase with
-      | Recovery_required required ->
-        check bool
-          "retry retains exact previous settlement"
-          true
-          (required.previous_settlement
-           = Some { session_id = "session-1"; turn_id = "turn-1" });
-        required.recovery_id
-      | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
-        fail "resumed claim did not enter recovery"
-    in
+    (match recovery.phase with
+     | Recovery_required required ->
+       check bool
+         "the record keeps the turn the session had settled"
+         true
+         (required.previous_settlement
+          = Some { session_id = "session-1"; turn_id = "turn-1" })
+     | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
+       fail "resumed claim did not enter recovery");
     let automatic_plan =
       plan_claim
         ~expected:(Some recovery)
@@ -1167,47 +1116,7 @@ let test_retry_previous_restores_exact_settlement () =
       bool
       "automatic recovery does not resume an ambiguous provider conversation"
       true
-      (Option.is_none automatic_plan.previous_settlement);
-    let restored, application =
-      resolve_recovery
-        ~base_path
-        ~keeper_name
-        ~expected:recovery
-        ~recovery_id
-        ~resolution:Retry_previous
-        ~resolved_by:"operator"
-        ~resolved_at:8.0
-      |> Result.get_ok
-    in
-    check bool "retry decision applied" true (application = Applied);
-    check int "failed retry does not count" 1 restored.turn_count;
-    (match restored.phase with
-     | Settled { session_id; turn_id } ->
-       check string "restored session" "session-1" session_id;
-       check string "restored turn" "turn-1" turn_id
-     | Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ ->
-       fail "retry_previous did not restore the exact settlement");
-    let next_claim =
-      claim
-        ~base_path
-        ~keeper_name
-        ~expected:(Some restored)
-        ~client_kind:Codex
-        ~owner_epoch
-        ~runtime_id:"codex.default"
-        ~tool_surface_sha256:empty_surface
-        ~updated_at:9.0
-      |> Result.get_ok
-    in
-    match next_claim.phase with
-    | Start { previous_settlement; _ } ->
-      check bool
-        "next claim resumes restored session"
-        true
-        (previous_settlement
-         = Some { session_id = "session-1"; turn_id = "turn-1" })
-    | Ready | Active _ | Turn_inflight _ | Recovery_required _ | Settled _ ->
-      fail "restored settlement did not drive the next resume claim")
+      (Option.is_none automatic_plan.previous_settlement))
 ;;
 
 (* The sibling restart case starts at turn_count = 1, where [turn_count - 1] and
@@ -1288,24 +1197,15 @@ let test_restart_fresh_lets_the_next_fresh_turn_start () =
         ~required_at:7.0
       |> Result.get_ok
     in
-    let recovery_id =
-      match recovery.phase with
-      | Recovery_required required -> required.recovery_id
-      | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
-        fail "second turn did not enter recovery"
-    in
-    let restarted, application =
-      resolve_recovery
+    let restarted =
+      restart_fresh
         ~base_path
         ~keeper_name
         ~expected:recovery
-        ~recovery_id
-        ~resolution:Restart_fresh
-        ~resolved_by:"operator"
+        ~resolved_by:"size-retry"
         ~resolved_at:8.0
       |> Result.get_ok
     in
-    check bool "restart applied" true (application = Applied);
     check int "restart resets the ordinal" 0 restarted.turn_count;
     (match restarted.phase with
      | Ready -> ()
@@ -1363,10 +1263,9 @@ let test_restart_fresh_lets_the_next_fresh_turn_start () =
       fail ("a fresh conversation after restart was rejected: " ^ detail))
 ;;
 
-(* Claim admission rules: a typed input rejection must not be auto-superseded
-   by the next claim on the same runtime, while every other recovery keeps the
-   supersede and the operator resolution path stays the only way back in. *)
-let test_input_rejected_recovery_is_not_auto_superseded () =
+(* The next claim supersedes a refused input like any other recovery, and reads
+   which refusal it superseded. *)
+let test_a_claim_supersedes_a_refused_input () =
   with_workspace "masc-official-client-store-input-rejected-" (fun base_path ->
     let keeper_name = "input-rejected" in
     check string
@@ -1413,15 +1312,8 @@ let test_input_rejected_recovery_is_not_auto_superseded () =
      | Ok None | Ok (Some { phase = Ready | Start _ | Active _ | Turn_inflight _ | Settled _; _ })
      | Error _ ->
        fail "input-rejected recovery did not survive the durable round-trip");
-    let recovery_id =
-      match recovery.phase with
-      | Recovery_required required -> required.recovery_id
-      | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
-        fail "input rejection did not enter recovery"
-    in
-    (* Same runtime: next turn auto-supersedes Input_rejected Effect_fenced into
-       a fresh start (no same-turn duplicate-effect hazard) while the typed
-       recovery payload remains preserved for callers and failure routing. *)
+    (* Same runtime: the next turn starts fresh, so no effect of the refused
+       turn can run twice. *)
     check bool "superseded_input_rejection identifies Effect_fenced" true
       (superseded_input_rejection
          ~expected:(Some recovery)
@@ -1437,14 +1329,6 @@ let test_input_rejected_recovery_is_not_auto_superseded () =
          (Option.is_none plan.required_tool_surface_sha256)
      | Error error ->
        fail ("same-runtime claim refused auto-supersede on next turn: " ^ claim_error_to_string error));
-    let payload : Keeper_internal_error.official_client_recovery =
-      { runtime_id = recovery.runtime_id; recovery_id; reason = Effect_fenced }
-    in
-    (match Keeper_internal_error.classify_masc_internal_error
-             (core_error_of_claim_error (Input_recovery_required payload)) with
-     | Some (Keeper_internal_error.Official_client_recovery_required carried) ->
-       check bool "core carrier preserves exact recovery payload" true (carried = payload)
-     | _ -> fail "input refusal became a generic core error");
     (* A different runtime is an operator-driven change and still starts fresh. *)
     (match
        plan_claim
@@ -1482,27 +1366,30 @@ let test_input_rejected_recovery_is_not_auto_superseded () =
      with
      | Ok _ -> ()
      | Error detail -> fail ("generic rejection lost its automatic supersede: " ^ claim_error_to_string detail));
-    (* The only way back on the same runtime is the operator resolution. *)
-    let restarted, application =
-      resolve_recovery
+    (* A restart clears the refusal, so the next claim supersedes none. *)
+    let restarted =
+      restart_fresh
         ~base_path
         ~keeper_name
         ~expected:recovery
-        ~recovery_id
-        ~resolution:Restart_fresh
-        ~resolved_by:"operator"
+        ~resolved_by:"size-retry"
         ~resolved_at:3.0
       |> Result.get_ok
     in
-    check bool "restart applied" true (application = Applied);
-    (match
-       plan_claim
+    check bool "no refusal is left to supersede" true
+      (superseded_input_rejection
          ~expected:(Some restarted)
          ~client_kind:Claude_code
          ~runtime_id:"claude_code.claude-sonnet-5"
-     with
-     | Ok plan -> check int "resolved session claims ordinal one" 1 plan.turn_count
-     | Error detail -> fail ("resolved session was still fenced: " ^ claim_error_to_string detail)))
+       = Not_superseding_input_rejection);
+    match
+      plan_claim
+        ~expected:(Some restarted)
+        ~client_kind:Claude_code
+        ~runtime_id:"claude_code.claude-sonnet-5"
+    with
+    | Ok plan -> check int "restarted session claims ordinal one" 1 plan.turn_count
+    | Error detail -> fail ("restarted session was refused: " ^ claim_error_to_string detail))
 ;;
 
 let test_other_claim_refusals_remain_configuration_errors () =
@@ -1518,7 +1405,7 @@ let test_other_claim_refusals_remain_configuration_errors () =
          | Agent_core.Error.Config (Agent_core.Error.InvalidConfig { field; detail }) ->
            check string "existing claim field" "official_client_session.claim" field;
            check string "canonical refusal detail" (claim_error_to_string error) detail
-         | _ -> fail "ordinary claim refusal became a recovery carrier") in
+         | _ -> fail "a claim refusal was not a configuration error") in
     check_refusal Invalid_runtime_id
       (plan_claim ~expected:None ~client_kind:Codex ~runtime_id:"  ");
     List.iter (fun (expected, binding) ->
@@ -2322,121 +2209,36 @@ let test_unchanged_canonical_source_still_resumes () =
     | Ok _ -> fail "unchanged source did not resume the vendor session"
     | Error detail -> fail ("unchanged source was refused: " ^ detail))
 
-type failed_resume =
-  { claim_again : updated_at:float -> (t, string) result
-  ; recovery : t
-  ; recovery_id : string
-  ; settlement : settlement
-  ; snapshot_sha256 : string
-  }
-
-(* Settle one turn, claim a resume of it, and fail that resume into recovery.
-   [fail_from] names the phase the failure is raised from. *)
-type failure_phase = From_start | From_turn_inflight
-
-let failed_resume ~base_path ~keeper_name ~delivery ~fail_from =
-  let runtime_id = "antigravity.default" in
-  let snapshot_sha256 = String.make 64 'c' in
-  let frontier = Some { message_count = 2; delivery;
-    acknowledged_turn = None; held_context = [] } in
-  let claim_again ~expected ~updated_at =
-    claim_with_context_frontier ~context_frontier:frontier ~base_path ~keeper_name
-      ~expected ~client_kind:Antigravity ~owner_epoch ~runtime_id
-      ~tool_surface_sha256:empty_surface ~updated_at in
-  let settlement = { session_id = "conversation-1"; turn_id = "turn-1" } in
-  let run_turn ~claimed ~turn_id ~at =
-    let active = mark_active ~base_path ~keeper_name ~expected:claimed
-      ~session_id:settlement.session_id ~updated_at:at |> Result.get_ok in
-    let starting = mark_turn_starting ~base_path ~keeper_name ~expected:active
-      ~session_id:settlement.session_id ~updated_at:(at +. 1.) |> Result.get_ok in
-    mark_turn_started ~base_path ~keeper_name ~expected:starting
-      ~session_id:settlement.session_id ~turn_id
-      ~turn_count:starting.turn_count ~updated_at:(at +. 2.) |> Result.get_ok in
-  let first = claim_again ~expected:None ~updated_at:1. |> Result.get_ok in
-  let started = run_turn ~claimed:first ~turn_id:settlement.turn_id ~at:2. in
-  let settled = settle ~base_path ~keeper_name ~expected:started
-    ~session_id:settlement.session_id ~turn_id:settlement.turn_id ~updated_at:5.
-    |> Result.get_ok in
-  let resumed = claim_again ~expected:(Some settled) ~updated_at:6. |> Result.get_ok in
-  let failing = match fail_from with
-    | From_start -> resumed
-    | From_turn_inflight -> run_turn ~claimed:resumed ~turn_id:"turn-2" ~at:7. in
-  let recovery = require_recovery ~base_path ~keeper_name ~expected:failing
-    ~failure:Transport_interrupted ~detail:"transport closed mid-turn"
-    ~required_at:10. |> Result.get_ok in
-  let recovery_id = match recovery.phase with
-    | Recovery_required required -> required.recovery_id
-    | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
-      fail "resumed claim did not enter recovery" in
-  (* The next claim reads the binding as it is after the resolution. *)
-  { claim_again = (fun ~updated_at ->
-      claim_again ~expected:(load ~base_path ~keeper_name |> Result.get_ok) ~updated_at)
-  ; recovery; recovery_id; settlement; snapshot_sha256 }
-
-let resolve ~base_path ~keeper_name failed resolution =
-  let resolved, _ = resolve_recovery ~base_path ~keeper_name ~expected:failed.recovery
-    ~recovery_id:failed.recovery_id ~resolution ~resolved_by:"operator"
-    ~resolved_at:11. |> Result.get_ok in
-  check bool "resolved binding survives reopen" true
-    (load ~base_path ~keeper_name = Ok (Some resolved));
-  resolved
-
-let check_retry_resumes ~base_path ~keeper_name ~fail_from =
-  let failed = failed_resume ~base_path ~keeper_name
-      ~delivery:(Canonical_source_guard {snapshot_sha256=String.make 64 'c'}) ~fail_from in
-  let retried = resolve ~base_path ~keeper_name failed Retry_previous in
-  check bool "retry restores the acknowledged source" true
-    (validate_unchanged_context ~expected:(Some retried)
-       ~snapshot_sha256:failed.snapshot_sha256 = Ok ());
-  match failed.claim_again ~updated_at:12. with
-  | Ok { phase = Start { previous_settlement = Some resumed_from; _ }; _ } ->
-    check bool "retry resumes the settled conversation" true
-      (resumed_from = failed.settlement)
-  | Ok _ -> fail "Retry_previous became a fresh conversation"
-  | Error detail -> fail ("claim after Retry_previous was refused: " ^ detail)
-
-(* Retry_previous promises the same conversation. A claim clears the frontier
-   acknowledgement and only [settle] sets it, so a recovery resolved back to
-   the settlement has to restore it. Without it the next guarded claim cannot
-   show what the conversation settled against and opens a fresh one, and the
-   operator's retry quietly becomes a restart. *)
-let test_retry_previous_keeps_the_guarded_conversation () =
-  with_workspace "masc-retry-guarded-" (fun base_path ->
-    check_retry_resumes ~base_path ~keeper_name:"retry-guarded" ~fail_from:From_start)
-;;
-
-(* The same retry when the failure came from a started vendor turn. *)
-let test_retry_previous_from_an_inflight_turn_keeps_the_conversation () =
-  with_workspace "masc-retry-inflight-" (fun base_path ->
-    check_retry_resumes ~base_path ~keeper_name:"retry-inflight"
-      ~fail_from:From_turn_inflight)
-;;
-
-(* Restart_fresh abandons the conversation, so nothing is acknowledged. *)
+(* A restart gives the conversation up, so its frontier acknowledges nothing. *)
 let test_restart_fresh_leaves_the_frontier_unacknowledged () =
   with_workspace "masc-restart-guarded-" (fun base_path ->
     let keeper_name = "restart-guarded" in
-    let failed = failed_resume ~base_path ~keeper_name
-        ~delivery:(Canonical_source_guard {snapshot_sha256=String.make 64 'c'}) ~fail_from:From_start in
-    let restarted = resolve ~base_path ~keeper_name failed Restart_fresh in
+    let session_id = "conversation-1" in
+    let context_frontier = Some { message_count = 2;
+      delivery = Canonical_source_guard {snapshot_sha256=String.make 64 'c'};
+      acknowledged_turn = None; held_context = [] } in
+    let claim ~expected ~updated_at =
+      claim_with_context_frontier ~context_frontier ~base_path ~keeper_name ~expected
+        ~client_kind:Antigravity ~owner_epoch ~runtime_id:"antigravity.default"
+        ~tool_surface_sha256:empty_surface ~updated_at |> Result.get_ok in
+    let active = mark_active ~base_path ~keeper_name
+      ~expected:(claim ~expected:None ~updated_at:1.) ~session_id ~updated_at:2. |> Result.get_ok in
+    let starting = mark_turn_starting ~base_path ~keeper_name ~expected:active
+      ~session_id ~updated_at:3. |> Result.get_ok in
+    let started = mark_turn_started ~base_path ~keeper_name ~expected:starting ~session_id
+      ~turn_id:"turn-1" ~turn_count:starting.turn_count ~updated_at:4. |> Result.get_ok in
+    let settled = settle ~base_path ~keeper_name ~expected:started ~session_id
+      ~turn_id:"turn-1" ~updated_at:5. |> Result.get_ok in
+    let recovery = require_recovery ~base_path ~keeper_name
+      ~expected:(claim ~expected:(Some settled) ~updated_at:6.) ~failure:Transport_interrupted
+      ~detail:"transport closed mid-turn" ~required_at:7. |> Result.get_ok in
+    let restarted = restart_fresh ~base_path ~keeper_name ~expected:recovery
+      ~resolved_by:"size-retry" ~resolved_at:8. |> Result.get_ok in
     check bool "restart is ready" true (restarted.phase = Ready);
     match restarted.context_frontier with
     | Some { acknowledged_turn = None; _ } -> ()
     | Some { acknowledged_turn = Some _; _ } -> fail "restart acknowledged a settlement"
     | None -> fail "restart dropped the frontier")
-;;
-
-(* Only a guarded frontier is re-acknowledged; a session-held one is kept. *)
-let test_retry_previous_keeps_a_vendor_held_frontier () =
-  with_workspace "masc-retry-held-" (fun base_path ->
-    let keeper_name = "retry-held" in
-    let failed = failed_resume ~base_path ~keeper_name
-        ~delivery:Held_by_vendor_session ~fail_from:From_start in
-    let retried = resolve ~base_path ~keeper_name failed Retry_previous in
-    check bool "retry returns to the settlement" true
-      (retried.phase = Settled failed.settlement);
-    check bool "held frontier is unchanged" true
-      (retried.context_frontier = failed.recovery.context_frontier))
 ;;
 
 let test_retryable_terminal_requires_acknowledged_identity () =
@@ -2670,14 +2472,8 @@ let () =
             test_frontier_without_held_context_does_not_load
         ; test_case "a held section no layer names refuses load and preflight" `Quick
             test_a_held_section_no_layer_names_refuses_load_and_preflight
-        ; test_case "retry previous keeps the guarded conversation" `Quick
-            test_retry_previous_keeps_the_guarded_conversation
-        ; test_case "retry previous from an in-flight turn keeps the conversation" `Quick
-            test_retry_previous_from_an_inflight_turn_keeps_the_conversation
         ; test_case "restart fresh leaves the frontier unacknowledged" `Quick
             test_restart_fresh_leaves_the_frontier_unacknowledged
-        ; test_case "retry previous keeps a vendor-held frontier" `Quick
-            test_retry_previous_keeps_a_vendor_held_frontier
         ; test_case "changed canonical source claims a fresh session" `Quick
             test_changed_canonical_source_claims_a_fresh_session
         ; test_case "unchanged canonical source still resumes" `Quick
@@ -2723,21 +2519,18 @@ let () =
             test_spawn_refusal_recovery_failures
         ; test_case "a spawn whose cause is unknown is recorded, not released" `Quick
             test_cause_unknown_spawn_is_recorded_not_released
-        ; test_case "exact recovery restart" `Quick test_exact_recovery_restart
+        ; test_case "a restart ends one recorded recovery" `Quick
+            test_a_restart_ends_one_recorded_recovery
         ; test_case "vendor session full ends the continuation and frees the session" `Quick
             test_vendor_session_full_ends_the_continuation_and_frees_the_session
-        ; test_case
-            "retry previous restores exact settlement"
-            `Quick
-            test_retry_previous_restores_exact_settlement
+        ; test_case "a claim after a recovery opens a new session" `Quick
+            test_a_claim_after_a_recovery_opens_a_new_session
         ; test_case
             "restart fresh lets the next fresh turn start"
             `Quick
             test_restart_fresh_lets_the_next_fresh_turn_start
-        ; test_case
-            "input-rejected recovery is not auto-superseded"
-            `Quick
-            test_input_rejected_recovery_is_not_auto_superseded
+        ; test_case "a claim supersedes a refused input" `Quick
+            test_a_claim_supersedes_a_refused_input
         ; test_case "other claim refusals remain configuration errors" `Quick
             test_other_claim_refusals_remain_configuration_errors
         ; test_case "input rejection codec preserves exact wire domain" `Quick

@@ -192,8 +192,6 @@ let registry_reason_of_internal_reason
 ;;
 
 let registry_failure_reason_of_internal_error ~detail = function
-  | Keeper_internal_error.Official_client_recovery_required recovery ->
-    Some (Keeper_registry.Official_client_recovery_required recovery)
   | Keeper_internal_error.Runtime_exhausted { reason; runtime_id } ->
     Some
       (Keeper_registry.Provider_runtime_error

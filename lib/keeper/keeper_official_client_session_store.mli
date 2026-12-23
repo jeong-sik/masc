@@ -16,11 +16,11 @@ type settlement =
   ; turn_id : string
   }
 
-(* Why input-capacity recovery remains held for the same client/runtime:
-   the minimum bootstrap input was rejected, or observed response/tool
-   activity prevented a retry. [Effect_fenced] does not imply a floor
-   rejection. [resolve_recovery] explicitly reopens the same identity. *)
-type input_rejection_reason = Keeper_internal_error.official_client_input_rejection =
+(** Why a turn refused for its size was not sent again with less.
+    [Bootstrap_floor_exceeded]: the provider refused even the least input a
+    start can send. [Effect_fenced]: the client had already answered or run a
+    tool, so nothing says the least input would have been refused. *)
+type input_rejection_reason =
   | Bootstrap_floor_exceeded
   | Effect_fenced
 
@@ -58,9 +58,8 @@ type recovery_failure =
           refused it as full; the argument says whether a response or tool
           effect was observed first. Only that
           session may carry the continuation, so the continuation is over:
-          {!validate_continuation} refuses it, [Retry_previous] is
-          unavailable, and, like every failure other than [Input_rejected],
-          the next claim supersedes it with a fresh session. *)
+          {!validate_continuation} refuses it, and the next claim opens a
+          fresh session, as after every other failure here. *)
 
 type failure_disposition =
   | Transient
@@ -106,28 +105,7 @@ type phase =
   | Recovery_required of recovery_required
   | Settled of settlement
 
-type recovery_resolution =
-  | Retry_previous
-  | Restart_fresh
-
-type recovery_resolution_application =
-  | Applied
-  | Replayed
-
-type recovery_commit =
-  | Committed
-  | Recovery_already_resolved
-
-type recovery_resolution_error =
-  | Invalid_resolved_by
-  | Invalid_resolved_at
-  | Session_missing
-  | Session_changed
-  | Recovery_id_changed
-  | Recovery_not_required
-  | Retry_previous_unavailable
-  | Resolution_conflict
-  | Store_unavailable of string
+type recovery_resolution = Restart_fresh
 
 type recovery_resolution_record =
   { recovery_id : string
@@ -237,7 +215,6 @@ type claim_plan =
 
 type claim_error =
   | Invalid_runtime_id
-  | Input_recovery_required of Keeper_internal_error.official_client_recovery
   | Turn_count_exhausted
   | Start_incomplete
   | Active_unsettled
@@ -363,24 +340,6 @@ module For_testing : sig
     (unit -> 'a) ->
     ('a, string) result
 end
-
-val commit_if_input_recovery_current :
-  base_path:string ->
-  keeper_name:string ->
-  expected:Keeper_internal_error.official_client_recovery ->
-  commit:(unit -> unit) ->
-  (recovery_commit, string) result
-(** Run [commit] under the durable session lock only while the same runtime,
-    recovery id, and typed input-rejection reason are still current.
-    [Recovery_already_resolved] means recovery was resolved or replaced before
-    the commit. The callback must not suspend or re-enter this session store.
-    It runs while the file lock is held. The registry-publication callback used
-    by [Keeper_unified_turn_failure] then acquires
-    [Keeper_lifecycle_reservation.with_key_lock], establishing the order
-    session-store lock before lifecycle-reservation lock. Callers must not hold
-    the lifecycle-reservation lock before entering this function. The callback
-    stays inside the lock so recovery cannot change between the current-state
-    check and its publication. *)
 
 val claim_error_to_string : claim_error -> string
 val core_error_of_claim_error : claim_error -> Agent_core.Error.t
@@ -660,24 +619,17 @@ val load_reconciled_for_runtime :
     crashed claim belonged to a different runtime, reloads the target runtime's
     retained binding after marking the crashed runtime for recovery. *)
 
-val resolve_recovery :
+val restart_fresh :
   base_path:string ->
   keeper_name:string ->
   expected:t ->
-  recovery_id:string ->
-  resolution:recovery_resolution ->
   resolved_by:string ->
   resolved_at:float ->
-  ((t * recovery_resolution_application), recovery_resolution_error) result
-(** Resolve one exact recovery claim with compare-and-swap authority.
-    [Retry_previous] restores the last settled session and drops only the turn
-    that failed, so the next claim re-attempts the same ordinal against it.
-    A [Vendor_session_full] recovery has no [Retry_previous]: the same
-    resume would be refused again.
-    [Restart_fresh] abandons the conversation, so the ordinal restarts with it
-    and the next claim asks for ordinal 1 -- the same reset an automatic
-    supersede performs. Repeating the same recovery id and decision returns the
-    already committed binding as [Replayed]; a different decision for the same
-    recovery id is a conflict. *)
+  (t, string) result
+(** Ends the recovery [expected] waits for: the session is given up, and the
+    next claim opens a new one at ordinal 1 with no refusal to supersede. An
+    [Error] when [expected] waits for no recovery or is no longer the stored
+    record. *)
+
 (** Every phase change is a process-safe durable compare-and-swap followed by
     exact read-back. Any incomplete phase blocks a later automatic claim. *)

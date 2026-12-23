@@ -3,7 +3,7 @@ type request =
   ; query : string
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let ( let*? ) = Option.bind
 
 let route_scope = function

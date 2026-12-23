@@ -40,7 +40,7 @@ type t =
 
 open Wire_common
 open Json_decode_fields
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let path target =
   "/api/v1/keepers/" ^ percent_encode target.keeper ^ "/items?expected_workspace="

@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t =
   | Google of { sub : string }

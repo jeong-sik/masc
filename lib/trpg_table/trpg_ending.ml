@@ -1,7 +1,7 @@
 module Laws = Trpg_campaigns_laws
 module Rules = Trpg_rules_laws
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t = Laws.ending
 

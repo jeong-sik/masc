@@ -148,7 +148,7 @@ module World_balance = struct
   module Window = Memory_balance_laws.Window
   module Facts = Map.Make (String)
 
-  let ( let* ) = Option.bind
+  open Option.Syntax
   let require valid = if valid then Some () else None
 
   let visibility (version : T.fact_version) : Public.visibility =
@@ -351,7 +351,7 @@ module Keeper_balance = struct
   module Hour = Memory_balance_laws.Hour
   module Stock = Memory_balance_laws.Stock
 
-  let ( let* ) = Option.bind
+  open Option.Syntax
   let require condition = if condition then Some () else None
 
   let at_cut range (history : History.t) (first : Change.t) boundary entries =

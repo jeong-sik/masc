@@ -5,7 +5,7 @@ let max_candidates = 8
 let max_gallery_bytes = min Attachment_store.default_max_bytes Tool_blob_store.max_served_bytes
 
 let prepare ~remaining (image : Keeper_mcp_content.shared_image) =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* declared = Attachment_store.mime_of_string image.media_type in
   if Attachment_store.media_kind_of_mime declared <> Attachment_store.Image
      || String.length image.encoded > ((remaining + 2) / 3) * 4

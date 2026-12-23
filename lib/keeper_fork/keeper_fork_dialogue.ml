@@ -28,7 +28,7 @@ type t =
   ; source : Yojson.Safe.t
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let text x = `String x
 let option = function None -> `Null | Some x -> text x
 let hash value = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string value)))

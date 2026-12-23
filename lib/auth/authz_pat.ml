@@ -4,7 +4,7 @@ open Authz_types
 open Authz_records
 module Token = Authz_credential_token.Pat
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type error =
   | Id_not_drawn of Authz_id.error

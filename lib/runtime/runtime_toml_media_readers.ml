@@ -2,7 +2,7 @@ open Runtime_toml_base
 
 module Names = Set.Make (String)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let duplicate_keys ~path entries =
   let _, errors =

@@ -9,7 +9,7 @@ module Flow = Slack_link_flow
 module Failure = Slack_link_failure
 module Page = Slack_link_page
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type slack =
   { clients : Slack_link_flow.clients

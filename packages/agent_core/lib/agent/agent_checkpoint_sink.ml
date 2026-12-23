@@ -33,7 +33,7 @@ let persist_for_state ?(purpose=Authority.Pipeline) agent stage ~pending_input s
   | Memory -> Ok ()
   | Caller sink -> persist_caller_owned sink stage (checkpoint ())
   | Durable scope ->
-    let open Result_syntax in
+    let open Result.Syntax in
     let* fact = Checkpoint_snapshot.create ~stage (checkpoint ())
       |> Result.map_error (fun error ->
         Error.Internal (Checkpoint_snapshot.error_to_string error)) in

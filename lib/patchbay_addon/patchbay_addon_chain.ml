@@ -1,6 +1,6 @@
 module FC = Patchbay_first_class
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let schema_version = 3
 let request_id_prefix = "patchbay:"

@@ -141,7 +141,7 @@ type place =
    substitute a fresh installation for the one the owner authorized. Keep
    checking the reservation during an unlink, before inspecting any code. *)
 let installed_workspace (trusted : Authz_zone.trusted) ~keeper =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
   let* bot, _ = Slack_apps.open_keeper_bot ~keeper_name:keeper in
   let state = (trusted :> Authz_zone.snapshot).state in
@@ -200,7 +200,7 @@ let judge trusted ~keeper ~sender_team_id ~sender_user_id =
 (* Return the registration that authorized the message, without reading a
    second snapshot or publishing the record reference to the conversation. *)
 let owner_registration (trusted : Authz_zone.trusted) ~keeper =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
   let* binding, _ = Authz_state.slack_owner (trusted :> Authz_zone.snapshot).state engine in
   Some (Authz_record.Hash.to_hex binding.owner_link)
@@ -284,7 +284,7 @@ type givers =
 
 (* Mention only the account that actually registered this Keeper. *)
 let guest_code_givers environment ~keeper ~team_id =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let owner =
     let* zone =
       match environment with
@@ -461,7 +461,7 @@ let current_guest_of_reviewer environment ~keeper ~app_workspace ~reviewer route
   match environment, (route : Keeper_continuation_channel.t) with
   | Runtime_account_access.Multi_account_zone zone,
     Slack { user_id; sender_team_id; team_id; direct_messages_team_id; registration; _ } ->
-    let ( let* ) = Option.bind in
+    let open Option.Syntax in
     let current =
       let* trusted = Result.to_option (Authz_zone.read zone) in
       let* workspace = installed_workspace trusted ~keeper in
@@ -496,7 +496,7 @@ let observation_current trusted ~keeper (route : Keeper_continuation_channel.t) 
   match route with
   | Slack { team_id = Some received; direct_messages_team_id = None
           ; sender_team_id = None; user_id; registration; _ } ->
-    let ( let* ) = Option.bind in
+    let open Option.Syntax in
     let allowed =
       let* workspace = installed_workspace trusted ~keeper in
       let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
@@ -552,7 +552,7 @@ let authorize_action = authorize may_act_from_turn
    A page, all its user lookups and the result share one verification
    deadline. A failed check ends this read even if the app reopens. *)
 let with_verified_read ~keeper ~clock route read =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let deadline = Option.map (fun clock ->
     clock, Eio.Time.now clock +. Slack_rest_client.default_http_timeout_sec) clock in
   let current_app () =

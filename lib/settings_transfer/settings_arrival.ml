@@ -12,7 +12,7 @@ type t =
   ; changes : change list
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* [one_password] is read by its own leaf and is not a namespace table. *)
 let is_one_password name =

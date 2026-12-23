@@ -34,7 +34,7 @@ let to_fields = function
 let of_json (json : Yojson.Safe.t) =
   match json with
   | `Assoc fields ->
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let invalid key expected =
       Error (Printf.sprintf "cost row field %s must be %s" key expected)
     in

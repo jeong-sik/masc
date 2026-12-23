@@ -1,6 +1,6 @@
 open Masc_tui_core
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let default_dir ~base_path =
   Filename.concat

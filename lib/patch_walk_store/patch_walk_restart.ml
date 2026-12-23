@@ -7,7 +7,7 @@ module K = Patch_walk_key
 module L = Patch_walk_laws
 module Lock = Patch_walk_store_lock
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type scan =
   { receipts : R.t list

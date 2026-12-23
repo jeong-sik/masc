@@ -7,7 +7,7 @@ module Ks = Authz_keeper_state
 module Rs = Authz_runtime_state
 module Ps = Authz_principal_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let requested = Effect_request.make Effect.Invoke_model [ Effect.Use_tool ]
 
 type refusal =

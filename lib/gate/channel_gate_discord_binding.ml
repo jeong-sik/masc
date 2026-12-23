@@ -75,7 +75,7 @@ let channel_bindings rows =
 
 (* ── File format ─────────────────────────────────────────────── *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let exact_fields ~allowed fields =
   let rec check seen = function

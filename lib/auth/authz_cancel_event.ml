@@ -3,7 +3,7 @@
 open Authz_types
 open Authz_records
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t =
   { aborted : Authz_record.Hash.t

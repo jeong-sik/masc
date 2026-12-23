@@ -349,7 +349,7 @@ let to_json (reading : reading) : Yojson.Safe.t =
     ]
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let invalid key expected =
   Error (Printf.sprintf "cache outcome field %s must be %s" key expected)

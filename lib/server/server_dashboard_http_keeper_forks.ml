@@ -13,7 +13,7 @@ let route path =
 ;;
 
 let query uri =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let unique key = match List.filter (fun (k,_) -> String.equal k key) (Uri.query uri) with
     | [] -> Ok None
     | [_,[v]] -> Ok (Some v)

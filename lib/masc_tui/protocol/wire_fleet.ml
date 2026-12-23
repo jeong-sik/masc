@@ -2,7 +2,7 @@ open Masc_tui_core
 open Json_decode_fields
 open Wire_common
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let dashboard_shell_path = Dashboard_shell_graphql_query.get_path
 let dashboard_keepers_path =

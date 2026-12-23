@@ -3,7 +3,7 @@ module Facts = Repository_pulls
 module Watch = Schedule_run_watch
 module Checks = Schedule_checks_watch
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let path_of_target (target : Watch.target) =
   let attempt =

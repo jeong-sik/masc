@@ -2,7 +2,7 @@ open Radio_clock_laws
 
 type request = { served : int; world : world }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Each type restates the model's own, so the compiler refuses this file
    when the Rocq model adds or drops a constructor, and the derived list

@@ -2,7 +2,7 @@ open Masc_tui_core
 
 open Json_decode_fields
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type origin = {
   guild_id : string option;

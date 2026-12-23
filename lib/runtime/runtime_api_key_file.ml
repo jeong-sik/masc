@@ -2,7 +2,7 @@
 
 module Layout = Runtime_account_home_layout
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* ---- a key ---- *)
 

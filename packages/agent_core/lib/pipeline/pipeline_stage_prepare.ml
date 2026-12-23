@@ -1,7 +1,7 @@
 open Types
 open Agent_types
 open Agent_trace
-open Result_syntax
+open Result.Syntax
 
 (** Stage 1/2 helpers extracted from [Pipeline].
 

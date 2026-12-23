@@ -20,7 +20,7 @@ type t =
       offset : int;
     }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let kind = function
   | Read_records _ -> Kind.Read_records

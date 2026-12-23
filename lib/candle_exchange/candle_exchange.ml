@@ -1,6 +1,6 @@
 (* See candle_exchange.mli. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type account_id =
   | Central_mint

@@ -173,7 +173,7 @@ let checked_add field current delta =
   else Ok (current + delta)
 ;;
 
-let ( let* ) result f = Result.bind result f
+open Result.Syntax
 
 let nonnegative_difference field before after =
   if after < before

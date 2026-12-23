@@ -7,7 +7,7 @@ type t = {
 }
 
 module Wire = Connector_choice.Wire
-let ( let* ) = Option.bind
+open Option.Syntax
 
 let parent_channel_id t = t.parent_channel_id
 

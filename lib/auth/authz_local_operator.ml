@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let key_bytes = 32
 let key_hex_length = 2 * key_bytes

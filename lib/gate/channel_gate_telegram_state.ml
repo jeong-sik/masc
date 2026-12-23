@@ -7,7 +7,7 @@ let binding_store_path = Env_config_telegram.binding_store_path
 let binding_audit_path = Env_config_telegram.binding_audit_path
 let store=Store.create ~connector_id ~binding_store_path ~binding_store_read_path:binding_store_path
   ~binding_audit_path ~binding_audit_read_path:binding_audit_path ~guild_id_field:Store.Include_empty
-let ( let* )=Result.bind
+open Result.Syntax
 
 type poll_state = Not_configured | Starting | Polling of {bot_user_id:int64;next_offset:int64 option} | Degraded of string
 let state=Atomic.make Starting

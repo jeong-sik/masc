@@ -137,7 +137,7 @@ let to_json change : Yojson.Safe.t =
 ;;
 
 let of_json (json : Yojson.Safe.t) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match json with
   | `Assoc fields ->
     let invalid key expected =

@@ -2,7 +2,7 @@ module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module By_id = Set_util.StringMap
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type authorized =
   { config : Workspace.config

@@ -282,7 +282,7 @@ let validate_trigger_policy = function
   | User_only _ | Mention_only | Mention_or_thread | All -> Ok ()
 
 let parse_trigger_policy s =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* policy = parse_stored_trigger_policy s in
   let* () = validate_trigger_policy policy in
   Ok policy

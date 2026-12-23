@@ -606,7 +606,7 @@ let all_some values =
    for a turn boundary that names none on the target, and [None] when the
    ledger cannot be rewritten. *)
 let map_positions ~identity ~lower_bound ~boundary (t : t) =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let request (r : request) =
     let* first_atom = identity r.first_atom in
     let* atom_count = identity r.atom_count in

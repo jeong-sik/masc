@@ -1,6 +1,6 @@
 module Http = Masc_http_client
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type transport =
   { resolve : Uri.t -> (Eio.Net.Ipaddr.v4v6 list, Outbound_address.host_refusal) result

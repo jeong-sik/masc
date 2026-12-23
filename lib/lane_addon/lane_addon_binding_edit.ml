@@ -50,7 +50,7 @@ type refusal =
 
 type request = { source_text : string; change : change }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let id_key = "source_id"
 
 (* The two arrays of tables under [binding] this edits. An entry of either is

@@ -93,7 +93,7 @@ missing model, and missing credential are all errors:
 ```ocaml
 open Agent_core
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let credential_for_binding ~env_name (binding : Provider_runtime_binding.t) =
   match binding.auth with

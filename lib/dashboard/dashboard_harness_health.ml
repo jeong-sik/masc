@@ -22,7 +22,7 @@ let parse_label_body body =
       | Some _ -> Error (Printf.sprintf "field %S must be a string" name)
       | None -> Error (Printf.sprintf "missing field %S" name)
     in
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* label_notes_hash = string_of "notes_hash" in
     let* () =
       if

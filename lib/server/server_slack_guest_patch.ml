@@ -4,7 +4,7 @@ module Routes = Slack_guest_routes
 module Store = Patchbay_patch_store
 module T = Patchbay_toml
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let template_id = "connector-path"
 
 (* The seat the template gives the Keeper that takes the guests. *)

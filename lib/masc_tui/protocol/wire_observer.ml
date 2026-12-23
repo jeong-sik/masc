@@ -1,7 +1,7 @@
 open Json_decode_fields
 open Wire_common
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let observer_stream_path = "/api/v1/auth/events"
 

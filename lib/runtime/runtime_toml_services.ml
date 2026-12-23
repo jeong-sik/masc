@@ -2,7 +2,7 @@ open Runtime_toml_base
 module Schema = Runtime_schema
 module Number = Runtime_number_key
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let services_key = "services"
 let accounts_key = "accounts"
 let start_key = "start"

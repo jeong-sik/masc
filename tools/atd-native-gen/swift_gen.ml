@@ -2,6 +2,7 @@
    JSON values carried by CUSTOM and future frames. *)
 
 open Native_ir
+open Result.Syntax
 
 let scalar = function
   | String -> "String"

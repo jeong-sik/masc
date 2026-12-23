@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 
 type stage =
   | After_input_wait_changed

@@ -16,7 +16,7 @@ type t = { request : Request.t; delivery : delivery }
 
 let answer read = match read.delivery with Whole { answer; _ } -> Some answer | In_pieces { result; _ } -> result
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let cursor_reads = [ Request.Kind.Read_records ]
 
 let rec last = function [] -> None | [ only ] -> Some only | _ :: rest -> last rest

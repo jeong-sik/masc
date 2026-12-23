@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } from 'jsonc-parser'
-import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
+import { isSecretJsonKey, isSecretJsonValue, maskSecretTokens } from '../../components/primitives/structured-payload'
 
 /** Capture the raw input token before the ordinary row decoder reads numbers. */
 export function readGatePayload(text: unknown): unknown {
@@ -132,7 +132,7 @@ function maskedTruncatedHeader(value: string, token: string): string | undefined
 
 /** Mask secret values in place so an approval displays the submitted number
  * tokens, duplicate keys, escaping, and whitespace exactly as received. */
-export function maskedApprovalInput(source: string): string {
+function maskedApprovalInput(source: string): string {
   const first = source.trimStart()[0]
   if (first !== '{' && first !== '[' && first !== '"') {
     const masked = maskSpans(source, headerValueSpans(source))
@@ -181,6 +181,16 @@ export function maskedApprovalInput(source: string): string {
   return parts.length ? parts.join('') + source.slice(start) : source
 }
 
+const QUOTED_FIELD = /"([^"\\]+)"(\s*:\s*)"(?:[^"\\]|\\.)*"/g
+
+/** Mask the secrets in a sentence written about a request. The rest of the sentence stays: a person decides by it. */
+export function maskedProse(text: string): string {
+  const fields = text.replace(QUOTED_FIELD, (field, key: string, colon: string) => (
+    isSecretJsonKey(key) ? `"${key}"${colon}"${REDACTED}"` : field
+  ))
+  return maskSecretTokens(maskSpans(fields, headerValueSpans(fields)))
+}
+
 export function ApprovalInputPreview({ source, label, testId, formatMasked, drawRaw }: {
   readonly source: string
   readonly label: string
@@ -195,7 +205,8 @@ export function ApprovalInputPreview({ source, label, testId, formatMasked, draw
   const revealed = revealedSource === source
   const formatted = useMemo(() => formatMasked?.(masked), [formatMasked, masked])
   const rawText = revealed ? source : masked
-  const raw = html`<pre className="wk-code-preview">${drawRaw ? drawRaw(rawText) : rawText}</pre>`
+  const drawn = useMemo(() => (drawRaw ? drawRaw(rawText) : rawText), [drawRaw, rawText])
+  const raw = html`<pre className="wk-code-preview">${drawn}</pre>`
   return html`
     <section aria-label=${label} data-testid=${testId}>
       <span className="kp-block-sublabel">${label}</span>

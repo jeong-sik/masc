@@ -24,6 +24,7 @@ import { TargetLockedAction, type TargetLockState } from '../../components/primi
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
+import { SERVER_BOOTING_CODE } from '../../core/server-boot'
 import { apiMutate, type ApiError } from '../../core/transport'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration } from '../../lib/format-time'
@@ -45,7 +46,7 @@ import {
 } from '../../shell/shell-state'
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
 import { drawnText, formatCallArguments } from './argument-fields'
-import { ApprovalInputPreview, maskedApprovalInput } from '../work/approval-input-preview'
+import { ApprovalInputPreview, maskedProse } from '../work/approval-input-preview'
 import { outsideTextQuestion } from '../work/outside-text-question'
 
 // ── The composer commands ────────────────────────────────────────────────
@@ -160,9 +161,17 @@ type Decision =
   | { readonly kind: 'approve' }
   | { readonly kind: 'deny'; readonly reason: string }
 
-/** No readable answer came back, so the server may have taken the decision. */
+/** Whether the decision may stand although it was not confirmed: no readable answer came back, or the server failed
+ *  after it had saved the decision (`Delivery_failed` in keeper_approval_queue_resolve.ml). A server that is still
+ *  starting has taken nothing. */
 const leavesOutcomeOpen = (error: ApiError): boolean =>
   error.kind === 'network' || error.kind === 'timeout' || error.kind === 'decode'
+  || (error.kind === 'server' && error.code !== SERVER_BOOTING_CODE)
+
+const failureText = (label: string, message: string, error: ApiError | undefined): string =>
+  error && leavesOutcomeOpen(error)
+    ? `${label} 결과를 확인하지 못했습니다. 카드가 남아 있으면 다시 결정하세요: ${message}`
+    : `${label} 실패: ${message}`
 
 async function decideGate(item: PendingGateItem, tool: string, decision: Decision): Promise<boolean> {
   const epoch = currentSessionEpoch()
@@ -187,9 +196,7 @@ async function decideGate(item: PendingGateItem, tool: string, decision: Decisio
       unrecorded || decision.kind === 'deny' ? 'warning' : 'success',
     )
   } else {
-    pushShellToast(leavesOutcomeOpen(res.error)
-      ? `${label} 결과를 확인하지 못했습니다. 카드가 남아 있으면 다시 결정하세요: ${res.error.message}`
-      : `${label} 실패: ${res.error.message}`, 'error')
+    pushShellToast(failureText(label, res.error.message, res.error), 'error')
   }
   // A refusal can mean that someone else answered first, so the list is read again either way.
   void refreshPendingHitl(undefined, { sources: ['gate'] })
@@ -198,7 +205,7 @@ async function decideGate(item: PendingGateItem, tool: string, decision: Decisio
 
 async function decideTool(item: PendingApprovalItem, decision: Decision): Promise<boolean> {
   const res = await submitFastToolApproval(item, decision.kind)
-  if (!res.ok) pushShellToast(`${decision.kind === 'approve' ? '승인' : '거절'} 실패: ${res.message}`, 'error')
+  if (!res.ok) pushShellToast(failureText(decision.kind === 'approve' ? '승인' : '거절', res.message, res.error), 'error')
   return res.ok
 }
 
@@ -210,7 +217,8 @@ export interface KeeperChatApprovalsHandle {
 }
 
 // A card that is answered here or elsewhere lets the next one move up under the pointer, and a request that has
-// just been read makes its card taller. A click this soon after was aimed at what stood there before.
+// just been read makes its card taller, as does the line for a reason, which can open with an old reason in it. A
+// click this soon after was aimed at what stood there before.
 const SETTLE_MS = 500
 
 function WaitedFor({ askedAt }: { readonly askedAt: number }) {
@@ -284,7 +292,10 @@ export function KeeperChatApprovals(props: {
   // The card a command would answer now, for the hint on its buttons. `/help` and `/btw` are not on their way to one.
   const answers = OTHER_COMMAND.test(props.draft) ? null : typing ? target : top
 
-  const layout = rows.map((row) => `${row.id}:${revisionOf(row)}:${requests?.get(row.id)?.phase}`).join(' ')
+  const layout = [
+    reasonFor,
+    ...rows.map((row) => `${row.id}:${revisionOf(row)}:${requests?.get(row.id)?.phase}`),
+  ].join(' ')
   const movedAt = useRef(0)
   useLayoutEffect(() => {
     movedAt.current = performance.now()
@@ -477,7 +488,7 @@ export function KeeperChatApprovals(props: {
                     </div>
                   `
                 : html`<div className="kp-block-status" role="status">${request ? '판정 결과를' : '요청 내용을'} 읽는 중…</div>`)}
-              ${notes.map((note, i) => note && html`<div key=${i} className="kp-approval-note">${drawnText(maskedApprovalInput(note))}</div>`)}
+              ${notes.map((note, i) => note && html`<div key=${i} className="kp-approval-note">${drawnText(maskedProse(note))}</div>`)}
               ${request && request.sources.length > 0 && html`
                 <div className="kp-block-status">이 대화에서 읽은 글: ${request.sources.join(' · ')}</div>
               `}

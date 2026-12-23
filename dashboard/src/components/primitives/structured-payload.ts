@@ -92,8 +92,9 @@ const SECRET_KEY_NEEDLES = [
  * shell commands or auth headers) are redacted while ordinary IDs (`task-1234`, `ASIAN`,
  * `ASIA/SEOUL`) are preserved.
  */
+const PRIVATE_KEY_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/i
 const SECRET_VALUE_TOKEN_RES: readonly RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
+  PRIVATE_KEY_RE,
   /:\/\/[A-Za-z0-9\-._~%!$&'()*+,;=]*:[A-Za-z0-9\-._~%!$&'()*+,;=:@]+@/,
   /\bsk-[A-Za-z0-9-]+/,
   /\b(?:sk_live_|sk_test_|rk_live_)[A-Za-z0-9_]+/,
@@ -130,6 +131,16 @@ export function isSecretJsonValue(raw: string): boolean {
   const s = raw.trim()
   if (s.length < 8) return false
   return SECRET_VALUE_TOKEN_RES.some((re) => re.test(s))
+}
+
+const EVERY_SECRET_TOKEN_RES = SECRET_VALUE_TOKEN_RES.map((re) => new RegExp(re.source, `g${re.flags}`))
+
+/** Prose with only its secrets replaced, where `isSecretJsonValue` would judge the whole of it. A private key has
+ *  no end to look for, so everything from its first line on goes. */
+export function maskSecretTokens(text: string): string {
+  const key = text.search(PRIVATE_KEY_RE)
+  const known = key < 0 ? text : `${text.slice(0, key)}[REDACTED]`
+  return EVERY_SECRET_TOKEN_RES.reduce((masked, re) => masked.replace(re, '[REDACTED]'), known)
 }
 
 export function formatJsonPath(parentPath: string, key: string | number): string {

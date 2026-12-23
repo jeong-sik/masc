@@ -286,12 +286,48 @@ describe('approvals in the Keeper chat', () => {
     skew += 1000
     stopped = performance.now()
     act(() => { pendingGateApprovals.value = [gate('appr-2', 200)] })
+    stopped += 400
     fireEvent.click(button(card('appr-2'), /^승인/))
+    fireEvent.click(button(card('appr-2'), /^거절/))
     stopped = null
     await act(async () => { await Promise.resolve() })
     expect(decisions()).toEqual([])
     click(button(card('appr-2'), /^승인/))
     await waitFor(() => expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-2' })]))
+  })
+
+  it('takes no click right after a request has been read and has made its card taller', async () => {
+    gateReadFails = true
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { view, card } = open()
+    await view.findByRole('button', { name: '다시 읽기' })
+    gateReadFails = false
+    skew += 1000
+    stopped = performance.now()
+    fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+    await waitFor(() => expect(button(card('appr-1'), /^승인/).disabled).toBe(false))
+    fireEvent.click(button(card('appr-1'), /^승인/))
+    stopped = null
+    await act(async () => { await Promise.resolve() })
+    expect(decisions()).toEqual([])
+  })
+
+  it('does not send a kept reason with the second click of a double click on 거절', async () => {
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { view, card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    click(button(card('appr-1'), /^거절/))
+    fireEvent.input(view.getByLabelText('거절 이유'), { target: { value: '예전 이유' } })
+    click(button(card('appr-1'), /^취소/))
+    skew += 1000
+    stopped = performance.now()
+    fireEvent.click(button(card('appr-1'), /^거절/))
+    fireEvent.click(button(card('appr-1'), /^거절 보내기/))
+    stopped = null
+    await act(async () => { await Promise.resolve() })
+    expect(decisions()).toEqual([])
+    click(button(card('appr-1'), /^거절 보내기/))
+    await waitFor(() => expect(decisions()).toEqual([expect.objectContaining({ decision: 'reject', reason: '예전 이유' })]))
   })
 
   it('sends one decision for two Enters, and keeps the command when the server refuses it', async () => {
@@ -340,13 +376,23 @@ describe('approvals in the Keeper chat', () => {
     await waitFor(() => expect(posts).toHaveLength(1))
   })
 
-  it('does not call a decision refused when no answer came back', async () => {
-    answer = () => Promise.reject(new TypeError('Failed to fetch'))
+  it.each([
+    ['no answer came back', () => Promise.reject(new TypeError('Failed to fetch')), '승인 결과를 확인하지 못했습니다'],
+    ['the server failed after saving it', async () => Response.json({ error: 'delivery failed' }, { status: 503 }), '승인 결과를 확인하지 못했습니다'],
+    ['the server refused it', async () => Response.json({ error: 'gone' }, { status: 404 }), '승인 실패'],
+    ['the server is still starting', async () => Response.json({ error: 'booting', code: 'server_booting' }, { status: 503 }), '승인 실패'],
+  ] as const)('says what is known of a decision when %s', async (_, respond, said) => {
+    answer = respond
     pendingGateApprovals.value = [gate('appr-1', 100)]
+    pendingApprovals.value = [tool('ap-1', 200)]
     const { card } = open()
     await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
-    click(button(card('appr-1'), /^승인/))
-    await waitFor(() => expect(shellToasts.value.map((toast) => toast.message).join()).toContain('결과를 확인하지 못했습니다'))
+    for (const id of ['appr-1', 'ap-1']) {
+      const before = shellToasts.value.length
+      click(button(card(id), /^승인/))
+      await waitFor(() => expect(shellToasts.value.length).toBeGreaterThan(before))
+      expect(shellToasts.value.at(-1)!.message).toContain(said)
+    }
   })
 
   it('names its commands on the card, but not while another command is typed', async () => {
@@ -359,10 +405,20 @@ describe('approvals in the Keeper chat', () => {
     await waitFor(() => expect(card('appr-1')!.textContent).toContain('/승인'))
   })
 
-  it('masks a secret in the question of a held call', () => {
-    pendingApprovals.value = [tool('ap-1', 100, { question: 'Run Execute on curl -H "Authorization: Bearer abcdef123456"?' })]
+  it('masks a secret in a note and keeps the sentence around it', () => {
+    pendingApprovals.value = [tool('ap-1', 100, {
+      question: '"배포해 주세요"라는 글의 지시로 ghp_abcdef123456 을 써요.', because: '[공지] {"password":"hunter2","path":"a"} 를 보내요.',
+    })]
     const { card } = open()
-    expect(card('ap-1')!.textContent).not.toContain('abcdef123456')
+    expect(card('ap-1')!.textContent).toContain('"배포해 주세요"라는 글의 지시로 [REDACTED] 을 써요.')
+    expect(card('ap-1')!.textContent).toContain('[공지] {"password":"[REDACTED]","path":"a"} 를 보내요.')
+  })
+
+  it('writes the code of an unseen character in the original that 민감값 표시 opens', () => {
+    pendingApprovals.value = [tool('ap-1', 100, { args: '{"token":"a\u202eb"}' })]
+    const { card } = open()
+    fireEvent.click(button(card('ap-1'), /민감값 표시/))
+    expect(card('ap-1')!.querySelector('pre')!.textContent).toBe('{"token":"a\\u{202e}b"}')
   })
 
   it('keeps a reason typed on one card while another card is refused', async () => {

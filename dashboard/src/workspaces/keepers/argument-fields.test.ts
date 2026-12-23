@@ -48,7 +48,7 @@ describe('formatCallArguments', () => {
     expect(rows(json)).toEqual([['path', shown]])
   })
 
-  it.each(['[공지] 배포 시작\n끝', '12/29 프리징\n끝', '확인 👩🏽‍💻 ❤️ 1️⃣ 🇰🇷\n끝', '승인\n끝'.normalize('NFD')])('draws %j as it is', (text) => {
+  it.each(['[공지] 배포 시작\n끝', '12/29 프리징\n끝', '확인 👩🏽‍💻 ❤️ ✔︎ 1️⃣ 🇰🇷\n끝', 'a\n\n\n  b', '승인\n끝'.normalize('NFD')])('draws %j as it is', (text) => {
     expect(rows(JSON.stringify({ text }))).toEqual([['text', text]])
   })
 
@@ -62,7 +62,7 @@ describe('formatCallArguments', () => {
   })
 
   it.each([
-    ['blank lines', `정리했어요${'\n'.repeat(40)}@channel`, '정리했어요빈칸 40자@channel'],
+    ['blank lines', `ls build # list${'\n'.repeat(40)}  rm -rf`, 'ls build # list\n빈 줄 39개\n  rm -rf'],
     ['spaces', `정리했어요${' '.repeat(3000)}@channel`, '정리했어요빈칸 3000자@channel'],
   ])('says how long a gap of %s is, so that what follows it stays in sight', (_, text, shown) => {
     expect(rows(JSON.stringify({ text }))).toEqual([['text', shown]])

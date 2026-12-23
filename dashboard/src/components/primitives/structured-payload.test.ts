@@ -6,6 +6,7 @@ import {
   formatJsonPath,
   isSecretJsonKey,
   isSecretJsonValue,
+  maskSecretTokens,
   parseStructuredPayload,
   redactJsonValue,
   shouldDefaultCollapse,
@@ -366,5 +367,15 @@ describe('StructuredPayloadView', () => {
 
     expect(view.container.textContent).toContain('"param_38"')
     expect(view.queryByTestId('spv-object-more')).toBeNull()
+  })
+})
+
+describe('maskSecretTokens', () => {
+  it.each([
+    ['두 번 ghp_abcdef123456 그리고 sk-abc123 을 써요', '두 번 [REDACTED] 그리고 [REDACTED] 을 써요'],
+    ['열쇠: -----BEGIN RSA PRIVATE KEY-----\nMIIE\n끝', '열쇠: [REDACTED]'],
+    ['SK-1234 티켓과 asianinfrastructures 는 그대로예요', 'SK-1234 티켓과 asianinfrastructures 는 그대로예요'],
+  ])('reads %j', (text, masked) => {
+    expect(maskSecretTokens(text)).toBe(masked)
   })
 })

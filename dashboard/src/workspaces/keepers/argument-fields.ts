@@ -43,7 +43,7 @@ export function argumentToken(source: string, node: Node): string {
   return node.type === 'string' && !looksLikeAnother(node.value) && raw.slice(1, -1) === node.value ? node.value : raw
 }
 
-const PICTURE = String.raw`(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})[\ufe0f\u{1f3fb}-\u{1f3ff}]?`
+const PICTURE = String.raw`(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})[\ufe0e\ufe0f\u{1f3fb}-\u{1f3ff}]?`
 const EMOJI = String.raw`${PICTURE}(?:\u200d${PICTURE})*|[0-9#*]\ufe0f\u20e3`
 // A character that takes no ink or turns the text around. The line breaks and tabs of a message are not among them.
 const UNSEEN = String.raw`[^\P{C}\n\t]|[\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]`
@@ -54,15 +54,24 @@ const EMOJI_OR_UNSEEN = new RegExp(`(${EMOJI})|(?:${UNSEEN})`, 'gu')
 const withCodes = (text: string): string =>
   text.replace(EMOJI_OR_UNSEEN, (char, emoji?: string) => emoji ?? `\\u{${char.codePointAt(0)!.toString(16)}}`)
 
-// Blank enough to push what follows it out of the card: over three blank lines, or forty spaces.
-const LONG_GAP = /((?:[^\S\n]*\n){4,}[^\S\n]*|[^\S\n]{40,})/
+// Blank enough to push what follows it out of the card: three blank lines, or forty spaces. The indentation of the
+// line after a gap is not part of it.
+const LONG_GAP = /((?:[^\S\n]*\n){4,}|[^\S\n]{40,})/
+
+/** A gap's length. What follows blank lines still starts a line: after `# comment` it would read as part of it. */
+function gapNote(gap: string, key: number): ReactNode {
+  const lineBreaks = gap.split('\n').length - 1
+  return lineBreaks === 0
+    ? html`<em key=${key} className="kp-call-gap">빈칸 ${gap.length}자</em>`
+    : html`<em key=${key} className="kp-call-gap">${'\n'}빈 줄 ${lineBreaks - 1}개${'\n'}</em>`
+}
 
 /** Text of a request as a person can check it: nothing in it is unseen, and a long gap says how long it is. */
 export function drawnText(text: string): ReactNode {
   const parts = withCodes(text).split(LONG_GAP)
   if (parts.length === 1) return parts[0]
   // `split` puts what the group matched at the odd places.
-  return parts.map((part, i) => (i % 2 === 0 ? part : html`<em key=${i} className="kp-call-gap">빈칸 ${part.length}자</em>`))
+  return parts.map((part, i) => (i % 2 === 0 ? part : gapNote(part, i)))
 }
 
 /** Whether a string, drawn without its quotes, could be taken for another value: padded, empty, quoted, or JSON. */
@@ -80,7 +89,7 @@ function readsAsAnother(text: string): boolean {
  *  A string that reads as another value, or holds an unseen character, stays JSON too. */
 function readableValue(source: string, node: Node): string {
   if (node.type === 'string') {
-    const text = (node.value as string).replace(/\n+$/, '')
+    const text = (node.value as string).replace(/(?<!\n)\n+$/, '')
     if (!readsAsAnother(text) && withCodes(text) === text) return text
   }
   return source.slice(node.offset, node.offset + node.length)

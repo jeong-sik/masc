@@ -345,7 +345,7 @@ let test_an_isolated_host_folder_goes_with_the_host host_switch () =
       let cwd = read_file cwd_marker in
       check string "the eviction" "closed" (outcome_label outcome);
       check bool "the host ran in a folder made for it" true
-        (String.starts_with ~prefix:"masc-acp-iso-keeper-" (Filename.basename cwd));
+        (Option.is_some (Runtime_process_folder.owner (Filename.basename cwd)));
       check bool "that folder is gone" false (exists cwd)))
 ;;
 

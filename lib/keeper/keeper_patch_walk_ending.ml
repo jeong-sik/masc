@@ -94,7 +94,8 @@ let verdict error =
        | Some
            { runtime_id = _
            ; reason =
-               Native_tools_cannot_be_disabled | Model_tools_disabled | Binding_tools_unsupported
+               ( Native_tools_cannot_be_disabled | Installed_client_keeps_native_tools _
+               | Model_tools_disabled | Binding_tools_unsupported )
            } -> Refusal
        | Some { runtime_id = _; reason = No_tools_supplied } | None -> session_verdict error))
 ;;

@@ -509,7 +509,7 @@ let acp_execution_of_driver driver =
   Runtime_execution.Acp config
 ;;
 
-let test_muse_profile_and_native_none () =
+let test_muse_profile () =
   let muse = Runtime_acp_client.profile_of_driver Runtime_acp_client.Muse_code in
   check string "muse command" "muse" muse.default_command;
   check (list string) "muse default args" [ "acp" ] muse.default_args;
@@ -523,15 +523,7 @@ let test_muse_profile_and_native_none () =
     [ "onRequest"; "onRequest"; "allowAll" ]
     [ muse.mode_for_native_none; muse.mode_for_native_read; muse.mode_for_native_full ];
   check bool "muse takes effort when its process starts" true
-    (muse.effort_channel = Runtime_acp_client.Effort_at_start);
-  List.iter
-    (fun driver ->
-       check bool
-         (Runtime_acp_client.driver_to_string driver ^ " can enforce native none")
-         true
-         (Runtime_execution.own_tools_closed
-            (Runtime_execution.own_tools ~measured:None (acp_execution_of_driver driver))))
-    Runtime_acp_client.all_drivers
+    (muse.effort_channel = Runtime_acp_client.Effort_at_start)
 ;;
 
 let test_muse_refuses_unsupported_config_before_spawn () =
@@ -3481,9 +3473,9 @@ for line in sys.stdin:
         in
         let gdir = String.trim (read_file_text gemini_dir_file) in
         let parent_pid = String.trim (read_file_text parent_pid_file) in
-        let expected_prefix = Printf.sprintf "masc-agy-acp-%s-" parent_pid in
-        check bool "PID-tagged --gemini-dir prefix (#239 interlock)" true
-          (String.starts_with ~prefix:expected_prefix (Filename.basename gdir));
+        check (option int) "the startup sweep reads whose --gemini-dir it is (#239 interlock)"
+          (int_of_string_opt parent_pid)
+          (Runtime_process_folder.owner (Filename.basename gdir));
         check bool "--gemini-dir exists while client is alive" true (Sys.file_exists gdir);
         let session =
           match Runtime_acp_client.new_session client ~cwd:tmp () with
@@ -10197,8 +10189,7 @@ let () =
   run "runtime_acp_client"
     [ ( "profiles"
       , [ test_case "closed driver profiles" `Quick test_driver_profiles
-        ; test_case "muse profile and native-none support" `Quick
-            test_muse_profile_and_native_none
+        ; test_case "muse profile" `Quick test_muse_profile
         ; test_case "muse rejects unsupported config before spawn" `Quick
             test_muse_refuses_unsupported_config_before_spawn
         ; test_case "Muse session effort is the one the host started with" `Quick

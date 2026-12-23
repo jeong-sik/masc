@@ -163,7 +163,7 @@ module For_testing : sig
       errors; rotation class per constructor is pinned by
       [test_keeper_codex_error_carriage]. *)
   val codex_error_to_core_error :
-    Runtime_codex_app_server.error -> Agent_core.Error.t
+    runtime_id:string -> Runtime_codex_app_server.error -> Agent_core.Error.t
 
   (** Typed map from a Codex app-server client error to the failure the
       session record keeps. A typed context overflow becomes [Input_rejected] so the

@@ -1527,7 +1527,7 @@ let verify_runtime_execution runtime timeout_s =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     (* macOS TMPDIR sits under the /var -> /private/var symlink, and an
        Antigravity runtime root must be its own realpath. *)
-    let private_path = Filename.temp_dir "masc-runtime-verify-" "" |> Unix.realpath in
+    let private_path = Runtime_process_folder.create ~purpose:"runtime-verify" |> Unix.realpath in
     Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree private_path);
     (* The env and clock a provider request reads are installed inside; the
        verification's own bound is the command's [timeout_s]. *)

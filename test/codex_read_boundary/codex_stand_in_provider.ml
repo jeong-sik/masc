@@ -1,8 +1,7 @@
-(* A model provider on loopback for the Codex walk measurement
-   (RFC-a-walk-runs-on-a-runtime-that-asks-first §4.4). It speaks the part of
-   the Responses API Codex needs for one turn: a POST to the responses path
-   is one model request, answered with the output items the measurement
-   chose for it. No model is called. *)
+(* A model provider on loopback for the suites that run a real Codex. It
+   speaks the part of the Responses API Codex needs for one turn: a POST to
+   the responses path is one model request, answered with the output items the
+   test chose for it. No model is called. *)
 
 type output =
   | Custom_call of
@@ -16,17 +15,37 @@ type output =
       ; namespace : string option
       ; arguments : Yojson.Safe.t
       }
-  | Hosted_search of { item_id : string }
   | Message of string
 
 type t =
   { port : int
-  ; fetched : string list ref (* newest first *)
-  ; failures : string list ref
+  ; failures : string list ref (* newest first *)
   }
 
 let api_root = "/v1"
 let responses_path = api_root ^ "/responses"
+
+(* The account a made-up ChatGPT login names. *)
+let account_id = "made-up-account"
+
+(* Codex asks the service of a ChatGPT login where the account's workspace is
+   served, and reads no account without an answer. It takes an https origin
+   only, so this one names a port where nothing listens. Model requests still
+   go to [openai_base_url]. *)
+let accounts_check_path = "/wham/accounts/check"
+
+let accounts_check =
+  `Assoc
+    [ ( "accounts"
+      , `List
+          [ `Assoc
+              [ "id", `String account_id
+              ; "workspace_backend_origin", `String "https://127.0.0.1:9"
+              ; "account_routing_override", `String "NO_CONSTRAINT"
+              ]
+          ] )
+    ]
+;;
 
 let item_json ~index = function
   | Custom_call { call_id; name; input } ->
@@ -47,13 +66,6 @@ let item_json ~index = function
        match namespace with
        | None -> []
        | Some namespace -> [ "namespace", `String namespace ])
-  | Hosted_search { item_id } ->
-    `Assoc
-      [ "type", `String "web_search_call"
-      ; "id", `String item_id
-      ; "status", `String "completed"
-      ; "action", `Assoc [ "type", `String "search"; "query", `String "probe" ]
-      ]
   | Message text ->
     `Assoc
       [ "type", `String "message"
@@ -91,7 +103,6 @@ let stream ~index outputs =
    earlier calls left behind. *)
 let serve ~sw ~net ~answer =
   let model_requests = ref 0 in
-  let fetched = ref [] in
   let failures = ref [] in
   let failed detail =
     failures := detail :: !failures;
@@ -113,10 +124,15 @@ let serve ~sw ~net ~answer =
            ~status:`OK
            ~body:(stream ~index (answer ~index json))
            ())
-    | `POST -> failed (Printf.sprintf "a POST to %s, which is not a model request" resource)
-    | `GET | `HEAD | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `PATCH | `Other _ ->
-      (* Anything a script inside Codex made it ask for. *)
-      fetched := resource :: !fetched;
+    | `GET when String.equal resource responses_path ->
+      (* Codex tries a WebSocket first. This status sends it to the POST at
+         once; any other makes it try five times more. *)
+      Cohttp_eio.Server.respond_string ~status:`Upgrade_required ~body:"" ()
+    | `GET when String.ends_with ~suffix:accounts_check_path resource ->
+      Cohttp_eio.Server.respond_string ~status:`OK ~body:(Yojson.Safe.to_string accounts_check) ()
+    | `POST | `GET | `HEAD | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `PATCH | `Other _ ->
+      (* What else a ChatGPT login makes Codex ask its account's service. A
+         turn needs none of it. *)
       Cohttp_eio.Server.respond_string ~status:`Not_found ~body:"" ()
   in
   let socket =
@@ -130,12 +146,10 @@ let serve ~sw ~net ~answer =
         socket
         (Cohttp_eio.Server.make ~callback:handler ())
         ~on_error:(fun exn -> failures := Printexc.to_string exn :: !failures));
-    Ok { port; fetched; failures }
+    Ok { port; failures }
 ;;
 
-let port t = t.port
 let base_url t = Printf.sprintf "http://127.0.0.1:%d%s" t.port api_root
 
 (* Oldest first. *)
-let fetched t = List.rev !(t.fetched)
 let failures t = List.rev !(t.failures)

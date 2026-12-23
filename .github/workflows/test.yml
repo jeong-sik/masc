@@ -130,11 +130,11 @@ jobs:
           echo "::error::apt-get install did not finish in 3 attempts"
           exit 1
 
-      # The Codex suites run a real Codex CLI against a stand-in model
+      # test_codex_read_boundary runs a real Codex CLI against a stand-in model
       # provider on the loopback address, so no login and no model call leave
-      # the runner. Each starts the `codex` MASC would start (PATH first)
+      # the runner. It starts the `codex` MASC would start (PATH first)
       # and skips its cases unless it prints the version in
-      # test/codex_asks_first/codex-cli-version. This step installs that
+      # test/codex_read_boundary/codex-cli-version. This step installs that
       # version and fails unless `codex --version` prints it.
       # The package has no install script, and its only dependencies are the
       # per-platform binaries pinned to the same version. Under MASC's
@@ -155,7 +155,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          version="$(cat test/codex_asks_first/codex-cli-version)"
+          version="$(cat test/codex_read_boundary/codex-cli-version)"
           sudo apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
           sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict \
             /etc/apparmor.d/bwrap-userns-restrict

@@ -995,19 +995,6 @@ let image_mime_of_format_opt fmt =
   | _ -> None
 ;;
 
-let sniff_image_mime_of_bytes bytes =
-  let len = String.length bytes in
-  if len >= 8 && String.sub bytes 0 8 = "\x89PNG\r\n\x1a\n"
-  then Some "image/png"
-  else if len >= 3 && bytes.[0] = '\xff' && bytes.[1] = '\xd8' && bytes.[2] = '\xff'
-  then Some "image/jpeg"
-  else if len >= 12 && String.sub bytes 0 4 = "RIFF" && String.sub bytes 8 4 = "WEBP"
-  then Some "image/webp"
-  else if len >= 6 && (String.sub bytes 0 6 = "GIF87a" || String.sub bytes 0 6 = "GIF89a")
-  then Some "image/gif"
-  else None
-;;
-
 let sniff_image_mime_of_base64 b64 =
   (* 16 base64 characters decode to 12 raw bytes, covering PNG (8B), JPEG (3B),
      WebP (12B), and GIF (6B) magic headers without copying the full image. *)
@@ -1030,7 +1017,7 @@ let sniff_image_mime_of_base64 b64 =
   then None
   else (
     match Base64.decode ~pad:false (String.sub prefix 0 usable) with
-    | Ok decoded -> sniff_image_mime_of_bytes decoded
+    | Ok decoded -> Option.map Image_format.wire_mime (Image_format.of_bytes decoded)
     | Error _ -> None)
 ;;
 

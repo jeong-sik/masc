@@ -9,23 +9,7 @@ type media_output =
   ; tool_call_id : string option
   }
 
-let sniff_image_mime_opt (bytes : string) : string option =
-  let len = String.length bytes in
-  if len >= 8
-     && bytes.[0] = '\x89' && bytes.[1] = 'P' && bytes.[2] = 'N' && bytes.[3] = 'G'
-     && bytes.[4] = '\r' && bytes.[5] = '\n' && bytes.[6] = '\x1a' && bytes.[7] = '\n'
-  then Some "image/png"
-  else if len >= 3 && bytes.[0] = '\xff' && bytes.[1] = '\xd8' && bytes.[2] = '\xff'
-  then Some "image/jpeg"
-  else if len >= 12
-          && String.sub bytes 0 4 = "RIFF"
-          && String.sub bytes 8 4 = "WEBP"
-  then Some "image/webp"
-  else if len >= 6
-          && (String.sub bytes 0 6 = "GIF87a" || String.sub bytes 0 6 = "GIF89a")
-  then Some "image/gif"
-  else None
-;;
+let sniff_image_mime_opt bytes = Option.map Image_format.wire_mime (Image_format.of_bytes bytes)
 
 let decode_image_payload ~declared_mime raw_data : (string * string) option =
   let trimmed = String.trim raw_data in

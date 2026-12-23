@@ -107,16 +107,24 @@ let test_detect_dimensions_webp () =
 let test_media_type_round_trip () =
   List.iter
     (fun media_type ->
-      let name = Vd.media_type_to_string media_type in
-      match Vd.media_type_of_string name with
+      let name = Image_format.wire_mime media_type in
+      match Image_format.of_wire_mime name with
       | Some parsed -> check bool ("round trip " ^ name) true (parsed = media_type)
       | None -> failf "%s did not parse back" name)
-    Vd.all_media_types;
-  check int "four formats and no more" 4 (List.length Vd.all_media_types);
+    Image_format.all;
+  check int "four formats and no more" 4 (List.length Image_format.all);
   check bool "bmp is outside the closed set" true
-    (Option.is_none (Vd.media_type_of_string "image/bmp"));
+    (Option.is_none (Image_format.of_wire_mime "image/bmp"));
   check bool "an empty string is outside the closed set" true
-    (Option.is_none (Vd.media_type_of_string ""))
+    (Option.is_none (Image_format.of_wire_mime ""))
+;;
+
+let test_a_format_needs_its_whole_signature () =
+  let format bytes = Option.map Image_format.wire_mime (Image_format.of_bytes bytes) in
+  check (option string) "png" (Some "image/png") (format "\x89PNG\r\n\x1a\nrest");
+  check (option string) "gif" (Some "image/gif") (format "GIF89arest");
+  check (option string) "a png name with other bytes behind it" None (format "\x89PNG rest of a text");
+  check (option string) "gif of no version" None (format "GIF8xxrest")
 ;;
 
 (* {1 Scaler plans} *)
@@ -127,7 +135,7 @@ let test_scaler_plans_shape () =
   in
   let scalers media_type = List.map (fun (p : Vd.scaler_plan) -> p.scaler) (plans media_type) in
   check (list string) "sips, then magick, then convert" [ "sips"; "magick"; "convert" ]
-    (List.map Vd.scaler_to_string (scalers Vd.Png));
+    (List.map Vd.scaler_to_string (scalers Image_format.Png));
   List.iter
     (fun (plan : Vd.scaler_plan) ->
       match plan.argv with
@@ -135,16 +143,16 @@ let test_scaler_plans_shape () =
         check string "argv[0] is the bare program name for the spawner to resolve"
           (Vd.scaler_to_string plan.scaler) program
       | [] -> fail "a plan with an empty argv")
-    (plans Vd.Png);
-  (match plans Vd.Webp with
+    (plans Image_format.Png);
+  (match plans Image_format.Webp with
    | (sips : Vd.scaler_plan) :: _ ->
-     check bool "sips turns webp into png" true (sips.output_media_type = Vd.Png);
+     check bool "sips turns webp into png" true (sips.output_media_type = Image_format.Png);
      check bool "the sips argv asks for png output" true
        (List.mem "format" sips.argv && List.mem "png" sips.argv)
    | [] -> fail "no plans for webp");
-  (match plans Vd.Jpeg with
+  (match plans Image_format.Jpeg with
    | (sips : Vd.scaler_plan) :: _ ->
-     check bool "sips keeps jpeg as jpeg" true (sips.output_media_type = Vd.Jpeg)
+     check bool "sips keeps jpeg as jpeg" true (sips.output_media_type = Image_format.Jpeg)
    | [] -> fail "no plans for jpeg")
 ;;
 
@@ -232,25 +240,25 @@ let refused_stderr = "scaler-refused-fixture"
 let refusing scaler : Vd.scaler_plan =
   { scaler
   ; argv = [ "/bin/sh"; "-c"; Printf.sprintf "echo %s >&2; exit 2" refused_stderr ]
-  ; output_media_type = Vd.Png
+  ; output_media_type = Image_format.Png
   }
 ;;
 
 (* Copies [fixture] to the output file, as a scaler that produced [fixture]. *)
 let copying scaler ~fixture ~out_file : Vd.scaler_plan =
-  { scaler; argv = [ "/bin/cp"; fixture; out_file ]; output_media_type = Vd.Png }
+  { scaler; argv = [ "/bin/cp"; fixture; out_file ]; output_media_type = Image_format.Png }
 ;;
 
 (* Exits 0 and writes nothing. *)
 let silent scaler : Vd.scaler_plan =
-  { scaler; argv = [ "/bin/sh"; "-c"; "exit 0" ]; output_media_type = Vd.Png }
+  { scaler; argv = [ "/bin/sh"; "-c"; "exit 0" ]; output_media_type = Image_format.Png }
 ;;
 
 (* A program that is on no PATH. *)
 let missing_program = Printf.sprintf "masc-no-such-scaler-%d" (Unix.getpid ())
 
 let missing scaler ~in_file ~out_file : Vd.scaler_plan =
-  { scaler; argv = [ missing_program; in_file; out_file ]; output_media_type = Vd.Png }
+  { scaler; argv = [ missing_program; in_file; out_file ]; output_media_type = Image_format.Png }
 ;;
 
 let oversized_input = png_header 2000 1000
@@ -442,7 +450,7 @@ let test_closed_sum_printers () =
   check string "exception to string" "exception:test"
     (Vd.failure_reason_to_string (Vd.Scaler_exception "test"));
   let attempt : Vd.attempt =
-    { attempted = { scaler = Vd.Magick; argv = [ "magick"; "a"; "b" ]; output_media_type = Vd.Png }
+    { attempted = { scaler = Vd.Magick; argv = [ "magick"; "a"; "b" ]; output_media_type = Image_format.Png }
     ; failure = Vd.Exited_nonzero { code = 1; output = { stdout = ""; stderr = "boom\n" } }
     }
   in
@@ -464,6 +472,8 @@ let () =
         ] )
     ; ( "decision"
       , [ test_case "media type closed set round trip" `Quick test_media_type_round_trip
+        ; test_case "a format needs its whole signature" `Quick
+            test_a_format_needs_its_whole_signature
         ; test_case "scaler plans shape" `Quick test_scaler_plans_shape
         ] )
     ; ( "downscale"

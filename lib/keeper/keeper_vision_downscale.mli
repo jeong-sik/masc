@@ -13,25 +13,6 @@ type dimensions =
   ; height : int
   }
 
-(** {1 Media types} *)
-
-(** Exactly the formats {!detect_dimensions} reads. *)
-type media_type =
-  | Png
-  | Jpeg
-  | Gif
-  | Webp
-
-val all_media_types : media_type list
-(** Every constructor of {!media_type}, in the order the vision tool lists
-    them to a caller. *)
-
-val media_type_to_string : media_type -> string
-(** The IANA media type string, e.g. ["image/png"]. *)
-
-val media_type_of_string : string -> media_type option
-(** Inverse of {!media_type_to_string}; [None] for anything else. *)
-
 (** {1 Scalers and attempts} *)
 
 type scaler =
@@ -45,7 +26,7 @@ val scaler_to_string : scaler -> string
 type scaler_plan =
   { scaler : scaler
   ; argv : string list
-  ; output_media_type : media_type
+  ; output_media_type : Image_format.t
       (** What the output file holds when the plan succeeds; sips turns WebP
           into PNG because it cannot write WebP. *)
   }
@@ -54,7 +35,7 @@ val scaler_plans
   :  max_dim:int
   -> in_file:string
   -> out_file:string
-  -> media_type
+  -> Image_format.t
   -> scaler_plan list
 (** The chain tried in order: sips, then magick, then convert. Whether a
     program exists is not decided here; the spawner answers that per attempt. *)
@@ -131,7 +112,7 @@ val detect_dimensions : string -> dimensions option
 
 val downscale_with_status
   :  ?max_dimension:int
-  -> ?plans:(max_dim:int -> in_file:string -> out_file:string -> media_type -> scaler_plan list)
+  -> ?plans:(max_dim:int -> in_file:string -> out_file:string -> Image_format.t -> scaler_plan list)
   -> media_type:string
   -> bytes:string
   -> unit

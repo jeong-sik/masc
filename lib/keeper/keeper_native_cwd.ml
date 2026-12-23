@@ -51,7 +51,7 @@ type client =
   | Claude_code
   | Acp
 
-let official_clients_dirname = "official-clients"
+let official_clients_dirname = Runtime_account_home_layout.clients_dir
 
 let private_workspaces = function
   | Codex_app_server -> "codex-workspaces"

@@ -43,8 +43,7 @@ type phase =
   | Subdivided of refusal * Lane_addon_request_progress.successor
 
 (* The run codecs live here so layer 3's Run_ended/Owner_exited evidence and
-   the worker's request encoding share one schema and one error surface. The
-   scope keeps the worker's existing "goal-proof-reviews" field errors. *)
+   the worker's request encoding share one schema and one error surface. *)
 let scope = "goal-proof-reviews"
 let text key fields = Json_util.require_field_string ~surface:scope key fields
 let run_end_label = function

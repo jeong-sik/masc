@@ -1,0 +1,13 @@
+; Patchbay_receipt_files — where the receipts of one kind of Patchbay request
+; are, and what their request ids look like. The add-on chain and the Fusion
+; receipts keep one file per request under the same rules.
+
+(include_subdirs no)
+
+(library
+ (name masc_patchbay_receipt)
+ (public_name masc.patchbay_receipt)
+ (wrapped false)
+ (flags
+  (:standard -w +4 -w +27 -w +32 -w +33 -w +37 -w +69))
+ (libraries fs_compat masc.string_util))

@@ -24,14 +24,8 @@ let equal a b =
   && FC.equal_slug a.walk_id b.walk_id
   && String.equal a.event_id b.event_id
 
-let len_prefixed parts =
-  let buf = Buffer.create 96 in
-  List.iter
-    (fun part -> Printf.bprintf buf "%d:%s" (String.length part) part)
-    parts;
-  Buffer.contents buf
-
-let digest_fields parts = Agent_core_sha256.hex (len_prefixed parts)
+let digest_fields parts =
+  Agent_core_sha256.hex (String_util.length_prefixed parts)
 
 let hex key =
   digest_fields
@@ -46,24 +40,20 @@ let output_event_id key = "pb-walk-" ^ hex key
 
 let hex_length = 64
 
-let is_hex s =
-  String.length s = hex_length
-  && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) s
-
 let hex_of_receipt_id id =
   let prefix = String.length receipt_id_prefix in
   if String.length id = prefix + hex_length
      && String.equal (String.sub id 0 prefix) receipt_id_prefix
   then
     let hex = String.sub id prefix hex_length in
-    if is_hex hex then Some hex else None
+    if String_util.is_lowercase_sha256_hex hex then Some hex else None
   else None
 
 let hex_json_stems names =
   List.filter_map
     (fun name ->
       match Filename.chop_suffix_opt ~suffix:".json" name with
-      | Some stem when is_hex stem -> Some stem
+      | Some stem when String_util.is_lowercase_sha256_hex stem -> Some stem
       | Some _ | None -> None)
     names
 

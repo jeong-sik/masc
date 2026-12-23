@@ -47,7 +47,7 @@ let encode r = Yojson.Safe.to_string (R.to_yojson r) ^ "\n"
 
 let read_hex ~masc_dir hex =
   let path = R.path_of_hex ~masc_dir hex in
-  if not (K.is_hex hex)
+  if not (String_util.is_lowercase_sha256_hex hex)
   then Error (E.Bad_input (Printf.sprintf "%S is not a receipt hex" hex))
   else
     E.guard_io ~path (fun () ->

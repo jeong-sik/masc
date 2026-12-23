@@ -6894,6 +6894,55 @@ let file_peek_display_lines ~width ~wrapped (content : string) :
       raw_lines;
     List.rev !acc
 
+let preset_restored_lines (rep : Wire_runtime.preset_restore_report) =
+  let runtime, comments =
+    match rep.runtime_outcome with
+    | Wire_runtime.Preset_runtime_unchanged ->
+        (Say.make ~ko:"그대로" ~en:"unchanged", [])
+    | Wire_runtime.Preset_runtime_committed { comments_lost } ->
+        ( Say.make ~ko:"바뀜" ~en:"changed"
+        , if comments_lost then
+            [
+              ( Line_warn
+              , Say.make
+                  ~ko:
+                    "다시 쓴 설정 안의 주석은 파일에서 사라졌습니다. 되돌려도 \
+                     돌아오지 않습니다."
+                  ~en:
+                    "Comments inside the settings that were rewritten are gone \
+                     from the file. Taking the restore back does not bring them \
+                     back." );
+            ]
+          else [] )
+  in
+  let applied =
+    Say.make
+      ~ko:
+        (Printf.sprintf "복원했습니다: 오버라이드 %d · 지침 %d · runtime.toml %s · 백업 %s"
+           rep.overrides_applied_count rep.instructions_applied_count
+           runtime.Say.ko rep.autosave)
+      ~en:
+        (Printf.sprintf
+           "Restored: %d overrides · %d instructions · runtime.toml %s · backup \
+            %s"
+           rep.overrides_applied_count rep.instructions_applied_count
+           runtime.Say.en rep.autosave)
+  in
+  let skipped =
+    match rep.skipped with
+    | [] -> []
+    | _ :: _ as skipped ->
+        (Line_warn, Say.make ~ko:"건너뛴 것:" ~en:"Skipped:")
+        :: List.map
+             (fun (key, reason) ->
+               ( Line_warn
+               , Say.literal
+                   (Printf.sprintf "  %s: %s" key
+                      (Chat_transcript.scrub_secrets_in_text reason)) ))
+             skipped
+  in
+  ((Line_ok, applied) :: comments) @ skipped
+
 let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
   let w = max 1 width in
   let rt = m.runtime in
@@ -6981,7 +7030,76 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                   "Overrides: %d · Keepers: %d · Assignments: %d · Lanes: %d"
                   pm.override_count (List.length pm.keepers) pm.assignment_count
                   pm.lane_count));
-          match Runtime_store.preset_detail_for ~name:pm.name rt with
+          let detail = Runtime_store.preset_detail_for ~name:pm.name rt in
+          (match rt.preset_restore with
+          | Some (name, restore) when String.equal name pm.name ->
+              List.iter
+                (fun (tone, say) ->
+                  push_all ~tone (wrap_lines ~width:w (Say.resolve lang say)))
+                (match restore with
+                | Runtime_store.Restore_asked when Option.is_none detail -> []
+                | Runtime_store.Restore_asked ->
+                    [
+                      ( Line_warn
+                      , Say.make
+                          ~ko:"[a] 를 한 번 더 누르면 복원합니다 · [Esc] 취소"
+                          ~en:"Press [a] again to restore · [Esc] to cancel" );
+                    ]
+                | Runtime_store.Restore_sent ->
+                    [
+                      ( Line_plain
+                      , Say.make
+                          ~ko:"복원하는 중입니다. 서버의 답을 기다립니다"
+                          ~en:"Restoring. Waiting for the server to answer" );
+                    ]
+                | Runtime_store.Restore_failed reason ->
+                    [
+                      ( Line_error
+                      , Say.make
+                          ~ko:("복원하지 못했습니다: " ^ reason)
+                          ~en:("The restore failed: " ^ reason) );
+                    ]
+                | Runtime_store.Restore_unknown reason ->
+                    [
+                      ( Line_warn
+                      , Say.make
+                          ~ko:("복원됐는지 알 수 없습니다: " ^ reason)
+                          ~en:("Whether it was restored is not known: " ^ reason) );
+                      ( Line_plain
+                      , Say.make
+                          ~ko:
+                            ("서버가 아직 복원하는 중일 수 있습니다. [r] 로 다시 \
+                              읽으세요. 아래 saved_settings 가 matches 면 \
+                              복원됐습니다. differs 여도 복원됐을 수 있습니다. \
+                              목록의 _autosave 가 「state before restoring "
+                            ^ pm.name
+                            ^ "」이고 방금 만들어졌으면 복원은 이미 시작됐습니다. \
+                               그때 또 복원하면 복원 전 상태가 없어집니다")
+                          ~en:
+                            ("The server may still be at work. Press [r] to read \
+                              again. It is restored when saved_settings below \
+                              says matches, and may be when it says differs. If \
+                              _autosave in the list was made just now and is the \
+                              state before restoring "
+                            ^ pm.name
+                            ^ ", the restore has begun, and another one would \
+                               leave nothing of the state from before") );
+                    ]
+                | Runtime_store.Restore_unread reason ->
+                    [
+                      ( Line_warn
+                      , Say.make
+                          ~ko:
+                            ("복원했습니다. 답을 읽지 못해서 무엇을 건너뛰었는지는 \
+                              알 수 없습니다: " ^ reason)
+                          ~en:
+                            ("Restored. What it skipped is not known, since the \
+                              answer could not be read: " ^ reason) );
+                    ]
+                | Runtime_store.Restore_done report ->
+                    preset_restored_lines report)
+          | Some _ | None -> ());
+          match detail with
           | None -> (
               push "";
               match rt.preset_detail with
@@ -7033,6 +7151,63 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                 (wrap_lines ~width:w
                    (if d.lane_ids = [] then "  none"
                     else "  " ^ String.concat ", " d.lane_ids));
+              (match d.jobs_back_to_default with
+              | Some [] -> ()
+              | Some (_ :: _ as jobs) ->
+                  push_all
+                    (wrap_lines ~width:w
+                       (Say.resolve lang
+                          (Say.make
+                             ~ko:"  복원하면 이 프리셋에 없는 작업의 설정을 지웁니다:"
+                             ~en:"  a restore takes out the settings of the jobs the preset does not hold:")));
+                  List.iter
+                    (fun ({ job; on_now; lacks } :
+                           Wire_runtime.preset_job_back_to_default) ->
+                      let tone, words =
+                        match (lacks, on_now) with
+                        | None, true ->
+                            ( Line_plain
+                            , Say.make ~ko:"기본 순서를 따릅니다"
+                                ~en:"follows the default order" )
+                        | None, false ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:"지금 꺼져 있고, 복원하면 다시 켜집니다"
+                                ~en:"is off now and runs again" )
+                        | Some Wire_runtime.Lacks_output_limit, (true | false) ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:"답 길이 한도가 없어 돌지 않습니다"
+                                ~en:"has no output limit then, so it does not run" )
+                        | Some Wire_runtime.Lacks_model, (true | false) ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:"따를 기본 순서가 없어 돌지 않습니다"
+                                ~en:
+                                  "has no default order to follow, so it does \
+                                   not run" )
+                        | Some Wire_runtime.Lacks_able_account, (true | false) ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:
+                                  "기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 \
+                                   않습니다"
+                                ~en:
+                                  "does not run, since no account of the \
+                                   default order can do it" )
+                      in
+                      push_all ~tone
+                        (wrap_lines ~width:w
+                           (Printf.sprintf "    %s: %s" job
+                              (Say.resolve lang words))))
+                    jobs
+              | None ->
+                  push_all
+                    (wrap_lines ~width:w
+                       (Say.resolve lang
+                          (Say.make
+                             ~ko:"  지금 runtime.toml 로는, 복원하면 기본으로 돌아갈 작업을 알 수 없습니다"
+                             ~en:"  the jobs a restore sends back to the default cannot be told from runtime.toml as it is"))));
               List.iter
                 (fun (k, r) ->
                   push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))

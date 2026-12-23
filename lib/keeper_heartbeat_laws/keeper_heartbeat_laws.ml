@@ -143,6 +143,25 @@ let stimulus_wake_policy_of ik sk =
 let task_verdict_wake_policy ik auth =
   stimulus_wake_policy_of ik (sender_of_authority auth)
 
+type canceller =
+| Canceller_operator
+| Canceller_agent of bool
+| Canceller_system
+
+(** val sender_of_canceller : canceller -> sender_kind **)
+
+let sender_of_canceller = function
+| Canceller_operator -> Sk_human
+| Canceller_agent names_a_keeper ->
+  if names_a_keeper then Sk_keeper else Sk_human
+| Canceller_system -> Sk_system
+
+(** val cancellation_wake_policy : canceller -> stimulus_wake_policy **)
+
+let cancellation_wake_policy c =
+  stimulus_wake_policy_of Ik_task_cancelled_or_rejected
+    (sender_of_canceller c)
+
 type idle_backoff_stage =
 | Stage_30m
 | Stage_1h

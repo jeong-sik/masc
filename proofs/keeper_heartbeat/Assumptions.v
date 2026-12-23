@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascKeeperHeartbeat Require Import KeeperHeartbeatLaws.
+From MascKeeperHeartbeat Require Composition.
 
 Print Assumptions all_enumerations_complete_and_nodup.
 Print Assumptions ambient_and_approved_always_carry_iff.
@@ -10,6 +11,7 @@ Print Assumptions human_and_connector_never_coalesce_at_tick.
 Print Assumptions keeper_peer_inputs_coalesce_at_tick_iff.
 Print Assumptions immediate_now_wake_exact_iff.
 Print Assumptions task_verdict_wake_policy_laws.
+Print Assumptions a_cancellation_wakes_at_once_iff_a_person_cancelled.
 Print Assumptions effective_idle_stage_reaction_override_iff.
 Print Assumptions self_wake_backoff_progression_and_fixed_point.
 Print Assumptions self_wake_reaction_resets_to_30m_iff.
@@ -22,3 +24,4 @@ Print Assumptions keq_safety_invariants_unbounded.
 Print Assumptions bug_missed_directed_wake_violates_routable.
 Print Assumptions ktsf_single_flight_and_conservation_unbounded.
 Print Assumptions bug_bypass_lane_violates_single_flight.
+Print Assumptions Composition.the_committed_cancellation_decides_the_wake.

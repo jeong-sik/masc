@@ -1092,6 +1092,225 @@ Qed.
 End Roster.
 End Recipients.
 
+(** The due occurrence of a schedule that cables join to its Keeper. The
+    scheduler can queue it as a row of its own, which keeps where the result
+    of the schedule goes. A cable can queue it as its row, which keeps the
+    vouched flag. A person's Keeper opens a turn only for the second. *)
+Module Tick.
+Import Recipients.
+
+(** What a turn on a person's Runtime reads of a queued row. *)
+Inductive row := First_start | Cable_row (vouched : bool) | Other_row.
+
+Definition opens_on_a_persons_runtime (queued : row) : bool :=
+  match queued with
+  | First_start => true
+  | Cable_row vouched => vouched
+  | Other_row => false
+  end.
+
+Section Writer.
+Context {U W : Type}.
+
+Inductive writer :=
+| Scheduler_writes (wake : W)
+| Cable_writes
+| Owner_not_read
+| Reply_needs_a_waking_cable
+| Reply_has_no_row.
+
+(** [waking] is the wake of the cables that wake the Keeper for the tick, if
+    there is one. [needs_reply] says that the schedule names where its result
+    goes. *)
+Definition writer_of (waking : option W) (needs_reply : bool) (r : receiver U) : writer :=
+  match r with
+  | Open =>
+      match waking with
+      | Some wake => Scheduler_writes wake
+      | None => if needs_reply then Reply_needs_a_waking_cable else Cable_writes
+      end
+  | Person _ | Disabled => if needs_reply then Reply_has_no_row else Cable_writes
+  | Unread =>
+      match waking with
+      | Some _ => Owner_not_read
+      | None => if needs_reply then Owner_not_read else Cable_writes
+      end
+  end.
+
+Definition written (w : writer) (vouched : bool) : option row :=
+  match w with
+  | Scheduler_writes _ => Some Other_row
+  | Cable_writes => Some (Cable_row vouched)
+  | Owner_not_read | Reply_needs_a_waking_cable | Reply_has_no_row => None
+  end.
+
+(** Whether a turn of the Keeper takes the row. No turn of it is admitted
+    while its owner is disabled or cannot be read. *)
+Definition taken (actual : receiver U) (queued : row) : bool :=
+  match actual with
+  | Open => true
+  | Person _ => opens_on_a_persons_runtime queued
+  | Disabled | Unread => false
+  end.
+
+(** Whose Keeper it is when a turn of it is admitted: a disabled owner is
+    active again by then. *)
+Inductive admitted_later : receiver U -> receiver U -> Prop :=
+| Open_stays : admitted_later Open Open
+| Person_stays v : admitted_later (Person v) (Person v)
+| Owner_active_again v : admitted_later Disabled (Person v).
+
+Context (same : U -> U -> bool) (standing_of : U -> standing).
+Hypothesis identity : forall x y, same x y = true <-> x = y.
+
+(** Every row that an admitted tick leaves is one its Keeper takes, whether
+    the pass read whose Keeper it is or could not. The row waits while the
+    owner is disabled. When the schedule names where its result goes, the row
+    is the scheduler's own. *)
+Theorem a_row_of_a_tick_is_taken a r actual later waking needs_reply vouched queued :
+  r tt = actual \/ r tt = Unread -> admitted_later actual later ->
+  admission same standing_of a r = Allow vouched ->
+  written (writer_of waking needs_reply (r tt)) vouched = Some queued ->
+  taken later queued = true /\ (needs_reply = true -> queued = Other_row).
+Proof.
+  intros Read Later Allowed Row.
+  apply (allow_iff same standing_of identity) in Allowed.
+  assert (Vouched : r tt <> Open -> vouched = true).
+  { intro Owned_by_someone. destruct Allowed as [[_ V]|[[Bad _]|[u [_ [_ [_ V]]]]]];
+      [exact V|contradiction|exact V]. }
+  destruct (r tt) as [|v| |]; destruct Read as [Same|Same]; try discriminate Same;
+    try subst actual; inversion Later; subst;
+    try (assert (vouched = true) as -> by (apply Vouched; discriminate));
+    destruct waking, needs_reply; simpl in Row; try discriminate Row;
+    injection Row as <-; split; try reflexivity; discriminate.
+Qed.
+
+(** An occurrence is refused for good only where no cable can help: the
+    schedule names where its result goes, and the Keeper belongs to a
+    person. *)
+Theorem a_final_refusal_is_the_same_for_every_cable waking needs_reply r :
+  writer_of waking needs_reply r = Reply_has_no_row <->
+  needs_reply = true /\ ((exists v, r = Person v) \/ r = Disabled).
+Proof.
+  destruct r as [|v| |], waking, needs_reply; simpl; split; try discriminate;
+    try (intros [Bad _]; discriminate Bad);
+    try (intros [_ [[v' Bad]|Bad]]; discriminate Bad);
+    intros _; split; eauto.
+Qed.
+End Writer.
+Arguments writer : clear implicits.
+
+(** The rows of one schedule in its Keeper's queue. The scheduler's row names
+    its schedule. A cable's row names only the event it carried, so the events
+    of the schedule's own occurrences, [ticks], tell whether it is one. *)
+Section Waiting.
+Context {E : Type} (same : E -> E -> bool).
+
+Inductive origin := Scheduled (own : bool) | Carried (event : E) | Unrelated.
+
+Definition of_schedule (ticks : list E) (from : origin) : bool :=
+  match from with
+  | Scheduled own => own
+  | Carried event => existsb (same event) ticks
+  | Unrelated => false
+  end.
+
+(** What an occurrence that is due leaves in the queue. A schedule that keeps
+    pace with its Keeper ([paced]) holds it back while a row of an earlier one
+    waits there. The row of any other schedule takes the place of the earlier
+    ones. *)
+Definition fire (paced : bool) (ticks : list E) (new : origin) (queue : list origin) :=
+  if paced && existsb (of_schedule ticks) queue then queue
+  else filter (fun row => negb (of_schedule ticks row)) queue ++ [new].
+
+(** The queues that can come about. An edit can change whether the schedule
+    keeps pace, so each firing says it. The Keeper reads one row or many, one
+    after another, in any order and at any time, or never. *)
+Inductive comes_about (ticks : list E) : list origin -> Prop :=
+| Nothing_queued : comes_about ticks []
+| Schedule_fires paced new queue :
+    comes_about ticks queue -> of_schedule ticks new = true ->
+    comes_about ticks (fire paced ticks new queue)
+| Another_arrives other queue :
+    comes_about ticks queue -> of_schedule ticks other = false ->
+    comes_about ticks (queue ++ [other])
+| Keeper_reads before row after :
+    comes_about ticks (before ++ row :: after) -> comes_about ticks (before ++ after).
+
+Lemma none_left ticks queue :
+  filter (of_schedule ticks)
+    (filter (fun row => negb (of_schedule ticks row)) queue) = [].
+Proof.
+  induction queue as [|row queue IH]; [reflexivity|]. simpl.
+  destruct (of_schedule ticks row) eqn:Own; simpl; [exact IH|]. now rewrite Own.
+Qed.
+
+Lemma others_kept ticks queue :
+  filter (fun row => negb (of_schedule ticks row))
+    (filter (fun row => negb (of_schedule ticks row)) queue) =
+  filter (fun row => negb (of_schedule ticks row)) queue.
+Proof.
+  induction queue as [|row queue IH]; [reflexivity|]. simpl.
+  destruct (of_schedule ticks row) eqn:Own; simpl; [exact IH|]. now rewrite Own, IH.
+Qed.
+
+(** However often the schedule fires while nobody reads, at most one row of it
+    waits. *)
+Theorem one_row_of_a_schedule_waits ticks queue :
+  comes_about ticks queue -> length (filter (of_schedule ticks) queue) <= 1.
+Proof.
+  intro History. induction History as
+    [| paced new queue _ IH Own | other queue _ IH Other | before row after _ IH].
+  - simpl. lia.
+  - unfold fire. destruct (paced && existsb (of_schedule ticks) queue); [exact IH|].
+    rewrite filter_app, none_left. simpl. rewrite Own. simpl. lia.
+  - rewrite filter_app. simpl. rewrite Other, app_nil_r. exact IH.
+  - rewrite filter_app, length_app in IH |- *. simpl in IH.
+    destruct (of_schedule ticks row); simpl in IH; lia.
+Qed.
+
+(** A row of the schedule is there after each firing, the new one unless an
+    earlier one holds it back. No row of anything else is touched. *)
+Theorem a_firing_leaves_a_row paced ticks new queue :
+  of_schedule ticks new = true ->
+  existsb (of_schedule ticks) (fire paced ticks new queue) = true /\
+  (In new (fire paced ticks new queue) \/
+   paced = true /\ existsb (of_schedule ticks) queue = true) /\
+  filter (fun row => negb (of_schedule ticks row)) (fire paced ticks new queue) =
+    filter (fun row => negb (of_schedule ticks row)) queue.
+Proof.
+  intro Own. unfold fire.
+  destruct (paced && existsb (of_schedule ticks) queue) eqn:Held.
+  - apply andb_true_iff in Held as [Paced Waits].
+    split; [exact Waits|]. split; [right; now split|reflexivity].
+  - rewrite existsb_app, filter_app, others_kept. simpl. rewrite Own. simpl.
+    split; [apply orb_true_r|]. split; [left; apply in_or_app; right; now left|].
+    apply app_nil_r.
+Qed.
+End Waiting.
+
+(** Person 3 joins a schedule to their own Keeper with a cable that wakes.
+    The scheduler's row opens no turn there. The cable's row opens one. *)
+Example the_schedulers_row_opens_no_turn :
+  admission Nat.eqb (fun _ => Active) (Owned 3) (fun _ => Person 3) = Allow true /\
+  written (Scheduler_writes tt) true = Some Other_row /\
+  taken (Person 3) Other_row = false /\
+  writer_of (Some tt) false (Person 3) = Cable_writes /\
+  taken (Person 3) (Cable_row true) = true.
+Proof. repeat split. Qed.
+
+(** Occurrences 1 and 2 of a schedule that keeps pace are carried by a cable
+    and nobody reads. The first waits alone. If only the scheduler's own rows
+    counted as the schedule's, both would wait. *)
+Example an_unread_tick_holds_the_next :
+  let twice ticks :=
+    fire Nat.eqb true ticks (Carried 2) (fire Nat.eqb true ticks (Carried 1) []) in
+  twice [1; 2] = [Carried 1] /\ twice [] = [Carried 1; Carried 2] /\
+  fire Nat.eqb false [1; 2] (Carried 2) [Unrelated; Carried 1] =
+    [Unrelated; Carried 2].
+Proof. repeat split. Qed.
+End Tick.
+
 (** A producer retains one submission across an entire pass. Keep
     the first retryable failure, or the first settled refusal when
     there was no retryable failure. A settled refusal can block a
@@ -1388,6 +1607,249 @@ Proof.
   unfold idle, possible, hidden. rewrite (singleton_short sender 0 Refl). reflexivity.
 Qed.
 
+(** What a Keeper does now. No wake reaches a stopped one: it is not idle, and
+    it holds no group back. *)
+Inductive member_status := Member_idle | Member_busy | Member_stopped.
+Definition resting status :=
+  match status with Member_idle => true | Member_busy | Member_stopped => false end.
+Definition working status :=
+  match status with Member_busy => true | Member_idle | Member_stopped => false end.
+
+(** A group has nothing in progress: somebody is idle and nobody is busy. *)
+Definition at_rest (group : list member_status) :=
+  In Member_idle group /\ ~ In Member_busy group.
+
+(** Whether the group's signal goes out when a turn ends. [members] are the
+    Keepers known to be in the group. [unplaced] are the [hidden] ones, whose
+    declaration could not be read: any of them may be a member. *)
+Definition all_idle (scan : roster) (members unplaced : list member_status) :=
+  match scan with
+  | Absent => Cable.Gate_shuts
+  | Unlisted | Pending _ => Cable.Gate_unread
+  | Listed =>
+      if existsb working members then Cable.Gate_shuts
+      else if existsb resting members
+      then if existsb working unplaced then Cable.Gate_unread else Cable.Gate_opens
+      else if existsb resting unplaced then Cable.Gate_unread else Cable.Gate_shuts
+  end.
+
+(** The end of [k]'s turn asks for the group that [k] is known to be in, and
+    for each group whose signal is [held] back. A turn can end without this
+    question, or its Keeper can be placed elsewhere by then, so whose turn it
+    was does not matter for a held signal. *)
+Definition end_asks k (members : list K) (held : bool) := mem K same k members || held.
+
+Lemma busy_in statuses :
+  existsb working statuses = true <-> In Member_busy statuses.
+Proof.
+  rewrite existsb_exists. split; [|eauto].
+  intros [status [Inside Busy]]. destruct status; (assumption || discriminate).
+Qed.
+
+Lemma idle_in statuses :
+  existsb resting statuses = true <-> In Member_idle statuses.
+Proof.
+  rewrite existsb_exists. split; [|eauto].
+  intros [status [Inside Idle]]. destruct status; (assumption || discriminate).
+Qed.
+
+Lemma nobody_busy statuses :
+  existsb working statuses = false <-> ~ In Member_busy statuses.
+Proof. rewrite <- busy_in, not_true_iff_false. reflexivity. Qed.
+
+Lemma nobody_idle statuses :
+  existsb resting statuses = false <-> ~ In Member_idle statuses.
+Proof. rewrite <- idle_in, not_true_iff_false. reflexivity. Qed.
+
+(** The signal goes out exactly when it is true whichever of the unplaced
+    Keepers are in the group. *)
+Theorem all_idle_is_said_only_when_true scan members unplaced :
+  all_idle scan members unplaced = Cable.Gate_opens <->
+  scan = Listed /\ forall joined, incl joined unplaced -> at_rest (members ++ joined).
+Proof.
+  unfold all_idle, at_rest. split.
+  - destruct scan; try discriminate. split; [reflexivity|].
+    destruct (existsb working members) eqn:Busy; [discriminate|].
+    destruct (existsb resting members) eqn:Idle;
+      [|destruct (existsb resting unplaced); discriminate].
+    destruct (existsb working unplaced) eqn:Hidden; [discriminate|].
+    apply nobody_busy in Busy, Hidden. apply idle_in in Idle.
+    intros joined Within. rewrite !in_app_iff.
+    split; [now left|]. intros [Known|Joined]; [tauto|]. apply Hidden, Within, Joined.
+  - intros [-> True].
+    destruct (True [] (incl_nil_l _)) as [Idle Busy]. rewrite app_nil_r in Idle, Busy.
+    destruct (True unplaced (incl_refl _)) as [_ Hidden]. rewrite in_app_iff in Hidden.
+    apply nobody_busy in Busy. apply idle_in in Idle. rewrite Busy, Idle.
+    assert (Free : existsb working unplaced = false) by (apply nobody_busy; tauto).
+    rewrite Free. reflexivity.
+Qed.
+
+(** It is refused for good only when it is false whichever of them are. *)
+Theorem all_idle_is_denied_only_when_false members unplaced :
+  all_idle Listed members unplaced = Cable.Gate_shuts <->
+  forall joined, incl joined unplaced -> ~ at_rest (members ++ joined).
+Proof.
+  unfold all_idle, at_rest. split.
+  - destruct (existsb working members) eqn:Busy.
+    + intros _ joined _ [_ Free]. apply Free, in_or_app. left. now apply busy_in.
+    + destruct (existsb resting members) eqn:Idle;
+        [destruct (existsb working unplaced); discriminate|].
+      destruct (existsb resting unplaced) eqn:Hidden; [discriminate|].
+      apply nobody_idle in Idle, Hidden. intros _ joined Within [Someone _].
+      apply in_app_iff in Someone as [Known|Joined]; [tauto|].
+      apply Hidden, Within, Joined.
+  - intros False.
+    destruct (existsb working members) eqn:Busy; [reflexivity|].
+    apply nobody_busy in Busy.
+    destruct (existsb resting members) eqn:Idle.
+    + apply idle_in in Idle. exfalso. apply (False [] (incl_nil_l _)).
+      rewrite app_nil_r. tauto.
+    + destruct (existsb resting unplaced) eqn:Hidden; [|reflexivity].
+      apply idle_in in Hidden. exfalso. apply (False [Member_idle]).
+      * intros status [<-|[]]. exact Hidden.
+      * rewrite !in_app_iff. split; [right; now left|].
+        intros [Known|[Bad|[]]]; [tauto|discriminate].
+Qed.
+
+(** The end of a turn as the host reads it for one group: whose turn it was,
+    the roster, the members, the Keepers that could not be placed, and what
+    each Keeper does then. *)
+Record turn_end := {
+  ended : K; read : roster; known : list K; lost : list K; doing : K -> member_status
+}.
+
+Definition answer (e : turn_end) :=
+  all_idle (read e) (map (doing e) (known e)) (map (doing e) (lost e)).
+
+Definition asked (held : bool) (e : turn_end) : option Cable.gate :=
+  if end_asks (ended e) (known e) held then Some (answer e) else None.
+
+(** An unread answer holds the signal back, and only sending it lets it go. *)
+Definition held_after (held : bool) (e : turn_end) : bool :=
+  match asked held e with
+  | Some Cable.Gate_unread => true
+  | Some Cable.Gate_opens => false
+  | Some Cable.Gate_shuts | None => held
+  end.
+
+(** A signal held back goes out at the first end of a turn that finds it
+    true, whoever's turn that was. *)
+Theorem a_held_signal_goes_out_when_it_is_true first between last :
+  asked false first = Some Cable.Gate_unread ->
+  (forall e, In e between -> answer e <> Cable.Gate_opens) ->
+  answer last = Cable.Gate_opens ->
+  asked (fold_left held_after (first :: between) false) last = Some Cable.Gate_opens.
+Proof.
+  intros First Untrue Opens. cbn [fold_left].
+  assert (Start : held_after false first = true) by (unfold held_after; now rewrite First).
+  rewrite Start.
+  assert (Waits : fold_left held_after between true = true).
+  { induction between as [|e between IH]; [reflexivity|]. cbn [fold_left].
+    replace (held_after true e) with true.
+    - apply IH. intros e' Later. apply Untrue. now right.
+    - unfold held_after, asked, end_asks. rewrite orb_true_r.
+      generalize (Untrue e (or_introl eq_refl)).
+      destruct (answer e); intro Here; [now destruct Here|reflexivity|reflexivity]. }
+  rewrite Waits. unfold asked, end_asks. now rewrite orb_true_r, Opens.
+Qed.
+
+Section Ends.
+Hypothesis identity : forall x y, same x y = true <-> x = y.
+Variable status : K -> member_status.
+
+(** The last turn to end in a group brings its signal: the end of a known
+    member's turn asks, and so does any end once the signal was held back. *)
+Theorem the_last_end_in_a_group_is_heard k held members unplaced :
+  In k members \/ held = true ->
+  (exists free, In free members /\ status free = Member_idle) ->
+  (forall x, In x (members ++ unplaced) -> status x <> Member_busy) ->
+  end_asks k members held = true /\
+  all_idle Listed (map status members) (map status unplaced) = Cable.Gate_opens.
+Proof.
+  intros Asks [free [Known Idle]] Ended. split.
+  - unfold end_asks. apply orb_true_iff. now rewrite (mem_In K same identity).
+  - assert (Nobody : forall xs, incl xs (members ++ unplaced) ->
+      existsb working (map status xs) = false).
+    { intros xs Some_of. apply nobody_busy. intro Busy.
+      apply in_map_iff in Busy as [x [Works X]]. exact (Ended x (Some_of x X) Works). }
+    unfold all_idle.
+    rewrite (Nobody members (incl_appl _ (incl_refl _))).
+    rewrite (Nobody unplaced (incl_appr _ (incl_refl _))).
+    assert (Someone : existsb resting (map status members) = true).
+    { apply idle_in. rewrite <- Idle. now apply in_map. }
+    rewrite Someone. reflexivity.
+Qed.
+
+(** The host ranks the idle ones first. *)
+Definition idle_first ranked :=
+  forall before k after, ranked = before ++ k :: after ->
+  status k <> Member_idle -> forall later, In later after -> status later <> Member_idle.
+
+(** Work that a cable hands to one member on this signal goes to an idle one.
+    [eligible] are the members that the cable's patch may wake. When none of
+    them is idle the work waits at a stopped one. It never goes to one that
+    works. The signal and the choice use one reading of what each member does:
+    a member that starts a turn between two readings can be chosen, and the
+    work then waits in its queue. *)
+Theorem work_on_the_signal_goes_to_a_free_member lookup members unplaced eligible
+    possible aliases rank chosen :
+  all_idle Listed (map status members) (map status unplaced) = Cable.Gate_opens ->
+  incl eligible members ->
+  (forall k, In k eligible -> lookup k <> Recipients.Receipt_found) ->
+  Permutation eligible (rank tt) -> idle_first (rank tt) ->
+  Recipients.allocate same lookup 1 eligible possible aliases rank =
+    Recipients.Assigned chosen ->
+  exists k, chosen = [k] /\ In k eligible /\ status k <> Member_busy /\
+    ((exists free, In free eligible /\ status free = Member_idle) ->
+     status k = Member_idle).
+Proof.
+  intros Opens Within Fresh Order First Assigned.
+  apply Recipients.assigned_iff in Assigned as [Enough [Seat _]].
+  assert (None_found : fst (Recipients.survey lookup eligible) = []).
+  { rewrite (proj1 (Recipients.surveyed lookup eligible)).
+    destruct (filter (Recipients.found lookup) eligible) as [|x rest] eqn:Found; [reflexivity|].
+    assert (X : In x (filter (Recipients.found lookup) eligible)) by (rewrite Found; now left).
+    apply filter_In in X as [X Receipt]. unfold Recipients.found in Receipt.
+    specialize (Fresh x X). destruct (lookup x); congruence. }
+  unfold Recipients.assign in Seat.
+  destruct (Recipients.survey lookup eligible) as [owners gap].
+  cbn [fst] in None_found. subst owners. cbn [length Nat.leb] in Seat.
+  destruct gap; [discriminate|].
+  assert (All : Recipients.remaining same [] (rank tt) = rank tt).
+  { unfold Recipients.remaining. apply forallb_filter_id, forallb_forall.
+    reflexivity. }
+  rewrite All in Seat. cbn [app Nat.sub] in Seat.
+  destruct (rank tt) as [|k after] eqn:Ranked.
+  { apply Permutation_length in Order. simpl in Order. lia. }
+  cbn [firstn] in Seat. injection Seat as <-.
+  assert (Eligible : In k eligible)
+    by (apply (Permutation_in k (Permutation_sym Order)); now left).
+  exists k. split; [reflexivity|]. split; [exact Eligible|]. split.
+  - intro Works. apply all_idle_is_said_only_when_true in Opens as [_ True].
+    destruct (True [] (incl_nil_l _)) as [_ Free]. rewrite app_nil_r in Free.
+    apply Free. rewrite <- Works. now apply in_map, Within.
+  - intros [free [Free Idle]].
+    apply (Permutation_in free Order) in Free as [->|Later]; [exact Idle|].
+    destruct (status k) eqn:Standing; [reflexivity| |];
+      exfalso; apply (First [] k after eq_refl) with (later := free);
+      congruence || assumption.
+Qed.
+End Ends.
+
+(** A member is idle and a Keeper that could not be placed works. Without that
+    Keeper the answer would be the signal, and it may be false. *)
+Example a_working_unread_keeper_holds_the_signal :
+  all_idle Listed [Member_idle] [Member_busy] = Cable.Gate_unread /\
+  all_idle Listed [Member_idle] [] = Cable.Gate_opens /\
+  ~ at_rest ([Member_idle] ++ [Member_busy]).
+Proof. repeat split. intros [_ Free]. apply Free. right. now left. Qed.
+
+(** One that does not work holds nothing back. *)
+Example an_unread_keeper_at_rest_holds_nothing :
+  all_idle Listed [Member_idle; Member_stopped] [Member_stopped; Member_idle] =
+    Cable.Gate_opens.
+Proof. reflexivity. Qed.
+
 Inductive target :=
 | Named (k : K) | Restricted (k : K) | Unresolved | By_rank.
 Definition owner (subject : option K) (eligible denied missing : K -> bool) (seat : bool) :=
@@ -1428,6 +1890,24 @@ Theorem fallback k eligible denied missing seat unknown :
   t = By_rank /\ viable unknown seat t = seat.
 Proof. intros Without Allowed Absent. unfold owner. rewrite Without, Allowed, Absent. auto. Qed.
 End Names.
+
+(** Keeper 9 cannot be placed. The end of its turn asks for no group but those
+    whose signal is held back. *)
+Example an_unplaced_keeper_asks_only_for_held_signals :
+  end_asks Nat.eqb 9 [1; 2] false = false /\ end_asks Nat.eqb 9 [1; 2] true = true.
+Proof. split; reflexivity. Qed.
+
+(** Keeper 1 ends its turn while Keeper 9 works. Then 9 is stopped and asks
+    nothing. Keeper 5, of another group, ends a turn and brings the signal. *)
+Example a_stopped_turn_does_not_lose_the_signal :
+  let ends who nine := {|
+    ended := who; read := Listed; known := [1; 2]; lost := [9];
+    doing := fun k => if Nat.eqb k 9 then nine else Member_idle |} in
+  let first := ends 1 Member_busy in
+  asked Nat.eqb false first = Some Cable.Gate_unread /\
+  asked Nat.eqb (held_after Nat.eqb false first) (ends 5 Member_stopped) =
+    Some Cable.Gate_opens.
+Proof. split; reflexivity. Qed.
 End Roles.
 
 (** A file lookup can settle absence only inside a known directory.

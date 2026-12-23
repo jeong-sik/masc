@@ -29,6 +29,17 @@ val producer_keeper :
     carries the producer's name, [Producer_identity_lookup_failed] when a meta
     file sits at the name but this binary cannot read it. *)
 
+val notify_and_wake :
+  wake_policy:Keeper_keepalive_signal.stimulus_wake_policy ->
+  notify:(unit -> unit) ->
+  base_path:string ->
+  keeper_name:string ->
+  delivery
+(** Wake the Keeper for a row its queue already holds: run [notify], then
+    signal at once ([Now]), register the next tick ([At_tick]) or do neither
+    ([Carry]). The row is durable, so an exception is [Durable_wake_failed] and
+    no wake is a failed delivery. *)
+
 val wake_producer_keeper :
   wake_policy:Keeper_keepalive_signal.stimulus_wake_policy ->
   publication:Keeper_registry_event_queue.verdict_publication ->

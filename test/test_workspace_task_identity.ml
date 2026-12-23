@@ -135,15 +135,22 @@ let test_alias_and_predecessor () =
     Alcotest.(check bool) "alias preserved" true (read_backlog config = before))
 ;;
 
+(* A stored backlog around one Task row. *)
+let decode_backlog task =
+  D.backlog_of_yojson
+    (`Assoc
+       [ "tasks", `List [task]; "version", `Int 1; "last_updated", `String now
+       ; "pending_completion_rejections", `List []
+       ; "delivered_completion_rejections", `List [] ])
+;;
+
 let test_wire_identity () =
   let decode ids =
     let row = D.task_to_yojson (make_task ~id:"task-1" ~status:D.Todo) in
     let fields = match row with
       | `Assoc fields -> List.remove_assoc "id" fields
       | _ -> Alcotest.fail "expected a stored Task object" in
-    let task = `Assoc (List.map (fun id -> "id", id) ids @ fields) in
-    D.backlog_of_yojson
-      (`Assoc ["tasks", `List [task]; "version", `Int 1; "last_updated", `String now])
+    decode_backlog (`Assoc (List.map (fun id -> "id", id) ids @ fields))
   in
   Alcotest.(check bool) "unique identity" true (Result.is_ok (decode [`String "task-1"]));
   List.iter (fun ids ->
@@ -154,16 +161,13 @@ let test_wire_identity () =
 ;;
 
 let test_wire_lifecycle () =
-  let decode task =
-    D.backlog_of_yojson
-      (`Assoc ["tasks", `List [task]; "version", `Int 1; "last_updated", `String now]) in
   List.iter (fun status ->
     let row = D.task_to_yojson (make_task ~id:"task-1" ~status) |> Yojson.Safe.Util.to_assoc in
-    Alcotest.(check bool) "canonical task accepted" true (Result.is_ok (decode (`Assoc row)));
+    Alcotest.(check bool) "canonical task accepted" true (Result.is_ok (decode_backlog (`Assoc row)));
     Task_status_observation.to_yojson status |> Yojson.Safe.Util.to_assoc
     |> List.iter (fun ((name, _) as field) ->
       Alcotest.(check bool) ("duplicate " ^ name) true
-        (Result.is_error (decode (`Assoc (field :: row))))))
+        (Result.is_error (decode_backlog (`Assoc (field :: row))))))
     [ D.Todo; D.Claimed {assignee = owner; claimed_at = now};
       D.InProgress {assignee = owner; started_at = now};
       D.AwaitingVerification {assignee = owner; started_at = now; submitted_at = now; verification_id = "v"};

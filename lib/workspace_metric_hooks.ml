@@ -525,9 +525,9 @@ let install () =
         ; degraded_detail = Printf.sprintf "author=%s: %s" author detail
         }
     | Keeper_task_cancellation_wake.Canceller_lookup_failed { agent_name; detail } ->
-      (* Degraded rather than silent: nothing was enqueued because the
-         self-cancellation check could not be decided, and the ambiguous
-         identity behind it needs repair. *)
+      (* Degraded rather than silent: nothing was enqueued because who
+         cancelled could not be decided, and the record behind that name
+         needs repair. *)
       Some
         { degraded_kind = "cancellation_canceller_lookup_failed"
         ; degraded_detail = Printf.sprintf "canceller=%s: %s" agent_name detail

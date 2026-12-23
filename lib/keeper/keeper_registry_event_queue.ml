@@ -887,10 +887,11 @@ let commit_and_project_accepted_cancellation ~base_path name ~applied_at cancell
     |> Result.map (fun () -> Fold_cancelled)
 ;;
 
-let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~reason =
+let cancel_scheduled_wakes_result ?except ~base_path name ~applied_at ~schedule_ids ~reason =
   (* Cancel propagation (task-370): a cancelled schedule's already-enqueued
      utterances must leave the durable queue at the cancel boundary, not ride
-     the wake path of an owner who will never be woken for them again. Each
+     the wake path of an owner who will never be woken for them again. A cable
+     may have queued them: the schedule's own events tell its rows. Each
      removal goes through the exact accepted-cancellation transition, so the
      WAL records it with a distinct operation id and the pending projection
      republishes when the owner lane is live. Reads the durable state through
@@ -900,21 +901,11 @@ let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~rea
      An entry a running turn was given is withdrawn like any other; that
      turn's terminal then answers [Turn_selection_withdrawn] instead of
      committing a receipt. *)
-  let schedule_ids = Array.of_list schedule_ids in
-  let matching (stimulus : Keeper_event_queue.stimulus) =
-    match stimulus.payload with
-    | Schedule_due wake ->
-      Array.exists
-        (fun schedule_id -> String.equal wake.schedule_id schedule_id)
-        schedule_ids
-    | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-    | Keeper_event_queue.Board_attention _
-    | Keeper_event_queue.Connector_attention _ | Keeper_event_queue.Hitl_resolved _
-    | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
-    | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-    | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
-    | Keeper_event_queue.Fork_completed _
-    | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> false
+  let open Result.Syntax in
+  let* matching =
+    Keeper_schedule_row.left_by ?except (Workspace.default_config base_path)
+      ~covers:(fun ~schedule_instance_id:(_ : string) ~schedule_id ->
+        List.exists (String.equal schedule_id) schedule_ids)
   in
   let module P = Keeper_event_queue_persistence in
   match P.delivery_view_result ~base_path ~keeper_name:name ~order:`Queue with
@@ -923,7 +914,6 @@ let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~rea
     (* A known dispute must stop this request before any of its other
        occurrences are withdrawn. Each later write still checks the
        selected revision under its own transaction lock. *)
-    let open Result.Syntax in
     let* () = match List.find_opt (fun ((s : Keeper_event_queue_state.pending_selection), _) ->
         matching s.source) view.held with
       | Some (_, detail) -> Error detail

@@ -752,7 +752,7 @@ let keeper_receipt_payload_of receipt_key =
 let keeper_receipt_key = "schedule-receipt:consumer-test-1"
 let keeper_receipt_payload = keeper_receipt_payload_of keeper_receipt_key
 
-let patchbay_clock ?(wake="now") ?channel
+let patchbay_clock ?(wake="now") ?(authority="") ?channel
     ?(recurrence=Schedule_domain.One_shot) config =
   let base_path = config.Workspace_utils.base_path in
   let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
@@ -763,6 +763,7 @@ let patchbay_clock ?(wake="now") ?channel
     (Printf.sprintf {|[patch]
 name = "Radio"
 enabled = true
+%s
 
 [[cables]]
 id = "prepare"
@@ -777,7 +778,7 @@ from = "schedule:radio-clock.out.tick"
 to = "keeper:clock-owner.in.inbox"
 wake = "now"
 when = "any"
-|} wake);
+|} authority wake);
   let keeper_name = "schedule-keeper" in
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let payload =
@@ -894,6 +895,99 @@ let test_patchbay_next_tick ~cancel () =
     ignore (tick_ok config ~now:boundary : Schedule_runner.tick_result);
     check int "only a live schedule fires at the boundary" (if cancel then 0 else 1)
       (List.length (queued_radio_wakes config)))
+;;
+
+(* A person owns the Keeper of the clock. [run] gets the lines that make the
+   clock's patch the operator's, and that person's own. *)
+let with_a_persons_radio_keeper config run =
+  Masc_test_rbac_fixture.with_fixture ~base_path:config.Workspace_utils.base_path
+    (fun (people : Masc_test_rbac_fixture.t) ->
+       Masc_test_rbac_fixture.create_person_keeper people ~owner:people.worker_user_id
+         ~keeper_id:"listener" ~engine_name:"schedule-keeper";
+       run ~operators:"operator_authority = true"
+         ~owners:
+           (Printf.sprintf "owner = %S"
+              (Authz_types.User_id.to_string people.worker_user_id)))
+;;
+
+let queued_for_radio_keeper config =
+  Keeper_registry_event_queue.snapshot ~base_path:config.Workspace_utils.base_path "schedule-keeper"
+  |> Keeper_event_queue.to_list
+;;
+
+(* The scheduler's own row says nothing of the patch that wired it, and a
+   person's Keeper opens no turn for it. The row the cable writes opens one,
+   and wakes as the cable says. *)
+let test_a_clock_opens_a_turn_of_a_persons_keeper ~wake ~urgency () =
+  List.iter
+    (fun patch ->
+       with_workspace @@ fun config ->
+       with_a_persons_radio_keeper config @@ fun ~operators ~owners ->
+       let authority = match patch with `Operators -> operators | `Owners -> owners in
+       ignore (patchbay_clock ~wake ~authority config : Schedule_domain.schedule_request * string);
+       let result = tick_ok config ~now:201.0 in
+       check (list string) "the occurrence is handed over" [ "succeeded" ]
+         (List.map
+            (fun (dispatch : Schedule_runner.dispatch_result) ->
+               Schedule_runner.dispatch_status_to_string dispatch.status)
+            result.dispatches);
+       match queued_for_radio_keeper config with
+       | [ row ] ->
+         check bool "its turn opens for the row" true
+           (Keeper_person_wake.opens_a_turn ~keeper_name:"schedule-keeper" row);
+         check bool "the row wakes as the cable says" true (row.urgency = urgency)
+       | rows -> failf "expected one row, got %d" (List.length rows))
+    [ `Operators; `Owners ]
+;;
+
+(* An operator's patch is admitted without asking whose Keeper it is. While
+   that cannot be read, no row is known to open a turn, so the occurrence
+   stays with the scheduler. *)
+let test_a_clock_waits_while_the_owner_is_unread () =
+  with_workspace @@ fun config ->
+  with_a_persons_radio_keeper config @@ fun ~operators ~owners:(_ : string) ->
+  ignore (patchbay_clock ~authority:operators config : Schedule_domain.schedule_request * string);
+  let statuses (result : Schedule_runner.tick_result) =
+    List.map
+      (fun (dispatch : Schedule_runner.dispatch_result) ->
+         Schedule_runner.dispatch_status_to_string dispatch.status)
+      result.dispatches
+  in
+  check (list string) "the occurrence is not handed over" [ "failed" ]
+    (Masc_test_rbac_fixture.with_unreadable_zone (fun () ->
+       statuses (tick_ok config ~now:201.0)));
+  check int "and leaves no row" 0 (List.length (queued_for_radio_keeper config));
+  check (list string) "the same occurrence is handed over later" [ "succeeded" ]
+    (statuses (tick_ok config ~now:202.0));
+  check (list bool) "as a row its turn opens for" [ true ]
+    (List.map
+       (Keeper_person_wake.opens_a_turn ~keeper_name:"schedule-keeper")
+       (queued_for_radio_keeper config))
+;;
+
+(* Only the scheduler's row keeps where the result of a schedule goes. No
+   patch can make a person's Keeper open a turn for it, so the occurrence ends
+   with its reason and the schedule goes on to the next. *)
+let test_a_clock_that_replies_ends_at_a_persons_keeper () =
+  with_workspace @@ fun config ->
+  with_a_persons_radio_keeper config @@ fun ~operators:(_ : string) ~owners ->
+  let request, (_ : string) =
+    patchbay_clock ~authority:owners ~channel:(radio_channel ())
+      ~recurrence:(Schedule_domain.Interval { interval_sec = 60 }) config
+  in
+  (match (tick_ok config ~now:201.0).dispatches with
+   | [ { status = Schedule_runner.Dispatch_failed; error = Some detail; _ } ] ->
+     check string "the failure is the patchbay's refusal"
+       (Patchbay_runtime.schedule_tick_refusal_to_string Patchbay_runtime.Reply_has_no_row)
+       detail
+   | _ -> fail "the occurrence was not refused");
+  check int "no row is left for the Keeper" 0 (List.length (queued_for_radio_keeper config));
+  match Schedule_store.get_schedule config ~schedule_id:request.schedule_id with
+  | None -> fail "schedule missing"
+  | Some stored ->
+    check string "the schedule goes on" "scheduled"
+      (Schedule_domain.schedule_status_to_string stored.status);
+    check (float 0.001) "to its next occurrence" 260.0 stored.due_at
 ;;
 let rec queue_holds_schedule_wake queue =
   match Keeper_event_queue.dequeue queue with
@@ -1627,6 +1721,75 @@ let test_supersede_withdraws_the_wake_a_failed_turn_left_pending () =
   check int "the current occurrence's ACK empties the queue" 0
     (Keeper_registry_event_queue.snapshot ~base_path keeper_name
      |> Keeper_event_queue.length)
+;;
+
+let queued_radio_ticks config =
+  List.filter_map
+    (fun (row : Keeper_event_queue.stimulus) ->
+       Option.map
+         (fun (event : Keeper_event_queue.patchbay_event) -> event.pe_event_id)
+         (Keeper_event_queue.patchbay_event row))
+    (queued_for_radio_keeper config)
+;;
+
+let radio_tick occurrence_id = Patchbay_producer.schedule_tick_event_id ~occurrence_id
+
+(* The row a cable brings is a row of the schedule. While nobody reads it, an
+   interval keeps its next occurrence back, and cancelling the clock takes the
+   row out. *)
+let test_an_unread_tick_holds_the_next () =
+  with_workspace @@ fun config ->
+  with_a_persons_radio_keeper config @@ fun ~operators:(_ : string) ~owners ->
+  let base_path = config.Workspace_utils.base_path in
+  let keeper_name = "schedule-keeper" in
+  ignore
+    (patchbay_clock ~authority:owners
+       ~recurrence:(Schedule_domain.Interval { interval_sec = 60 }) config
+     : Schedule_domain.schedule_request * string);
+  let first = single_occurrence_id (tick_ok config ~now:201.0) in
+  (match (tick_ok config ~now:261.0).held with
+   | [ { reason = Schedule_runner.Previous_occurrence_unconsumed; _ } ] -> ()
+   | _ -> fail "the next occurrence did not wait for the unread row");
+  check (list string) "one row waits" [ radio_tick first ] (queued_radio_ticks config);
+  pending_selection_exn ~base_path ~keeper_name
+  |> complete_turn ~base_path ~keeper_name ~applied_at:262.0
+  |> check_turn_acked "the Keeper reads the row";
+  let second = single_occurrence_id (tick_ok config ~now:263.0) in
+  check bool "the occurrence that waited is another one" false (String.equal first second);
+  check (list string) "and it is handed over then" [ radio_tick second ]
+    (queued_radio_ticks config);
+  cancel_radio_clock config;
+  check (list string) "cancelling the clock withdraws its row" [] (queued_radio_ticks config)
+;;
+
+(* Any other clock fires on each due. Its new row takes the place of the unread
+   one. A firing that no cable carries leaves the last row where it is. *)
+let test_a_daily_tick_replaces_the_unread_one () =
+  with_workspace @@ fun config ->
+  with_a_persons_radio_keeper config @@ fun ~operators:(_ : string) ~owners ->
+  let recurrence =
+    Schedule_domain.Daily { hour = 0; minute = 3; second = 20; timezone = "UTC" }
+  in
+  let (_ : Schedule_domain.schedule_request), patch =
+    patchbay_clock ~authority:owners ~recurrence config
+  in
+  let day = 86_400.0 in
+  let first = single_occurrence_id (tick_ok config ~now:201.0) in
+  check (list string) "the first day's row waits" [ radio_tick first ]
+    (queued_radio_ticks config);
+  let second = single_occurrence_id (tick_ok config ~now:(day +. 201.0)) in
+  check (list string) "only the second day's row waits" [ radio_tick second ]
+    (queued_radio_ticks config);
+  Keeper_event_queue_persistence.For_testing.reset_snapshot_cache_for_testing ();
+  check bool "the queue on disk reads back with the withdrawal" true
+    (Result.is_ok
+       (Keeper_event_queue_persistence.load_state_result
+          ~base_path:config.Workspace_utils.base_path ~keeper_name:"schedule-keeper"));
+  Sys.remove patch;
+  let third = single_occurrence_id (tick_ok config ~now:((2.0 *. day) +. 201.0)) in
+  check bool "the clock went on without its cable" false (String.equal second third);
+  check (list string) "and its last row is still there" [ radio_tick second ]
+    (queued_radio_ticks config)
 ;;
 
 let test_one_call_cancels_every_pending_occurrence_of_a_schedule () =
@@ -6456,6 +6619,20 @@ let () =
             (test_patchbay_next_tick ~cancel:false)
         ; test_case "cancellation before the Keeper tick suppresses admission" `Quick
             (test_patchbay_next_tick ~cancel:true)
+        ; test_case "a clock wakes a person's Keeper" `Quick
+            (test_a_clock_opens_a_turn_of_a_persons_keeper ~wake:"now"
+               ~urgency:Keeper_event_queue.Immediate)
+        ; test_case "a clock wakes a person's Keeper at its tick" `Quick
+            (test_a_clock_opens_a_turn_of_a_persons_keeper ~wake:"at_tick"
+               ~urgency:Keeper_event_queue.Normal)
+        ; test_case "a clock waits while whose Keeper it is cannot be read" `Quick
+            test_a_clock_waits_while_the_owner_is_unread
+        ; test_case "a clock that replies ends at a person's Keeper" `Quick
+            test_a_clock_that_replies_ends_at_a_persons_keeper
+        ; test_case "a cable's unread tick holds the next one" `Quick
+            test_an_unread_tick_holds_the_next
+        ; test_case "a daily tick replaces the unread one" `Quick
+            test_a_daily_tick_replaces_the_unread_one
         ; test_case "keeper wake with receipt delivery writes a receipt and no wake message"
             `Quick
             test_keeper_wake_with_receipt_delivery_writes_a_receipt_and_no_wake_message

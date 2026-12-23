@@ -9,11 +9,14 @@
     make its Keeper look busy to a group.
 
     A message and a due schedule are also read outside the queue, and there they
-    start no cycle either ([Keeper_world_observation.keeper_cycle_decision]). *)
+    start no cycle either ([Keeper_world_observation.keeper_cycle_decision]).
+    A schedule that a cable joins to the Keeper arrives as that cable's row
+    ({!Patchbay_runtime.schedule_tick}). *)
 
 val row_opens_a_turn : Keeper_event_queue.stimulus_payload -> bool
 (** The first start does, and a Patchbay row whose patch had authority at the
-    Keeper: an operator patch, or the owner's own. No other row does. *)
+    Keeper: an operator patch, or the owner's own. No other row does
+    ({!Patchbay_loop_laws.Tick.opens_on_a_persons_runtime}). *)
 
 val owned_by_a_person : keeper_name:string -> bool
 (** Whether the authorization log names a person as the owner. [false] while the

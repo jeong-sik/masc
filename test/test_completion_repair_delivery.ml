@@ -1617,23 +1617,26 @@ let test_corrupt_primary_blocks_wake_without_changing_queue () =
     reconcile config ~delivered:1 ~retained:0;
     check_rejection config ~verification_id ~authority:system)
 
-let test_backlog_without_delivered_observations_lists_and_claims () =
-  with_workspace (fun config ->
-    let path = Workspace_backlog.backlog_path config in
-    let fields = Yojson.Safe.from_file path |> Yojson.Safe.Util.to_assoc in
-    let document = `Assoc (List.remove_assoc "delivered_completion_rejections" fields) in
-    Yojson.Safe.to_file path document;
-    let loaded = ok (Workspace_backlog.read_backlog_r config) in
-    Alcotest.(check int) "Task inventory remains readable" 1 (List.length loaded.tasks);
-    Alcotest.(check int) "absent relation supplies no delivered observation" 0
-      (List.length loaded.delivered_completion_rejections);
-    Alcotest.(check bool) "Task list still contains the actual Task" true
-      (Astring.String.is_infix ~affix:task_id (W.list_tasks config));
-    ignore (workspace_ok (W.claim_task_r config ~agent_name:producer ~task_id ()));
-    match only_task config with
-    | {task_status=D.Claimed {assignee; _}; _} ->
-      Alcotest.(check string) "claim commits under the same available backlog" producer assignee
-    | _ -> Alcotest.fail "the readable unclaimed Task must remain claimable")
+(* A Task without a relation has no rejection left to answer. A lost list
+   would say that of every Task, so the backlog is not read without it. *)
+let test_a_backlog_that_lost_a_rejection_list_is_not_read () =
+  List.iter (fun lost ->
+    with_workspace (fun config ->
+      let verification_id = "vrf-lost-list" in
+      prepare_submission config verification_id;
+      commit config ~authority:system ~verification_id (D.Verdict_rejected { reason; flaws = None });
+      let path = Workspace_backlog.backlog_path config in
+      let fields = Yojson.Safe.from_file path |> Yojson.Safe.Util.to_assoc in
+      Yojson.Safe.to_file path (`Assoc (List.remove_assoc lost fields));
+      let bytes () = In_channel.with_open_text path In_channel.input_all in
+      let before = bytes () in
+      Alcotest.(check bool) (lost ^ ": the rejection is not called obsolete") true
+        (Result.is_error (standing config ~verification_id ~authority:system));
+      Alcotest.(check bool) (lost ^ ": no step commits over it") true
+        (Result.is_error (W.transition_task_r config ~agent_name:producer ~task_id
+          ~action:D.Release ()));
+      Alcotest.(check string) (lost ^ ": the file keeps its bytes") before (bytes ())))
+    [ "pending_completion_rejections"; "delivered_completion_rejections" ]
 
 let test_corrupt_explicit_outbox_is_not_empty () =
   with_workspace (fun config ->
@@ -1963,7 +1966,7 @@ let () =
       ; Alcotest.test_case "competing authority rejection on same verification_id is obsolete" `Quick test_competing_authority_rejection_is_obsolete
       ; Alcotest.test_case "old release cannot retire a newer rejection" `Quick test_old_unroutable_snapshot_cannot_release_new_rejection
       ; Alcotest.test_case "corrupt primary preserves queue and pending rejection" `Quick test_corrupt_primary_blocks_wake_without_changing_queue
-      ; Alcotest.test_case "absent delivered observations preserve Task list and claim" `Quick test_backlog_without_delivered_observations_lists_and_claims
+      ; Alcotest.test_case "a backlog that lost a rejection list is not read" `Quick test_a_backlog_that_lost_a_rejection_list_is_not_read
       ; Alcotest.test_case "corrupt outbox fails closed" `Quick test_corrupt_explicit_outbox_is_not_empty
       ; Alcotest.test_case "the reader carries a rejection until the producer answers" `Quick
           test_the_reader_carries_a_rejection_until_the_producer_answers

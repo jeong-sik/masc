@@ -24,13 +24,12 @@ val standing_in_backlog :
   task_id:string -> verification_id:string -> producer:string -> reason:string ->
   authority:Masc_domain.completion_authority -> (standing, string) result
 (** Classify an exact payload against the current typed relation and Task
-    owner in one authoritative snapshot. A replaced relation is obsolete.
-    With no relation, InProgress under the same producer cannot establish which
-    rejection is current and returns an error so intake preserves its source.
-    A missing Task or another owner/state positively makes that source obsolete.
-    An exact relation requires a unique Task. Conflicting payloads or
-    inconsistent Task state are errors. A superseded relation is obsolete
-    before the Task lookup. *)
+    owner in one authoritative snapshot. An absent or replaced relation is
+    obsolete whatever the Task's state: the write that ends a rejection drops
+    its relation, and a backlog without either list does not decode. The
+    current relation requires a unique Task in progress under its producer.
+    Conflicting payloads or an inconsistent Task are errors, so the intake
+    keeps its source. *)
 
 val standing :
   Workspace_utils_backend_setup.config ->

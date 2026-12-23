@@ -28,47 +28,39 @@ let competing (backlog : D.backlog) task_id =
     backlog.pending_completion_approvals in
   deleted, approved
 
+let undecided_to_string = function
+  | Rejection.Several_relations -> "multiple current completion rejection relations"
+  | Rejection.Relation_of_an_alias -> "completion rejection aliases the requested Task"
+  | Rejection.Payload_differs -> "completion rejection payload conflicts with the current relation"
+  | Rejection.Not_its_owner ->
+    "current completion rejection conflicts with its Task owner, state or verdict"
+  | Rejection.Task_unread detail -> detail
+
 let standing_in_backlog (backlog : Masc_domain.backlog)
       ~task_id ~verification_id ~producer ~reason ~authority =
-  let relations = Lifecycle.locate (for_task task_id)
-    (backlog.pending_completion_rejections @ backlog.delivered_completion_rejections)
-  in
-  let read_target () =
-    Workspace_task_lifecycle.find_for_update ~task_id backlog.tasks
-    |> Result.map_error Masc_domain.masc_error_to_string
-  in
   if not (String.equal task_id (String.trim task_id))
   then Error "completion rejection has a noncanonical Task id"
-  else match relations with
-  | Lifecycle.Missing ->
-    let* target = read_target () in
-    (match target with
-     | Some {task_status=Masc_domain.InProgress {assignee; _}; _}
-       when String.equal assignee producer ->
-       Error "completion rejection relation is unavailable for its active producer"
-     | Some {task_status=(Masc_domain.Todo | Masc_domain.Claimed _
-         | Masc_domain.InProgress _ | Masc_domain.AwaitingVerification _
-         | Masc_domain.Done _ | Masc_domain.Cancelled _); _}
-     | None -> Ok Obsolete)
-  | Lifecycle.Ambiguous -> Error "multiple current completion rejection relations"
-  | Lifecycle.Unique item ->
-    if not (String.equal item.task_id task_id)
-    then Error "completion rejection aliases the requested Task"
-    else if not (String.equal item.verification_id verification_id) then Ok Obsolete
-    else if item.authority <> authority then Ok Obsolete
-    else if not (String.equal item.producer producer
-                 && String.equal item.reason reason)
-    then Error "completion rejection payload conflicts with the current relation"
-    else
-      let* target = read_target () in
-      let running = match target with
-        | Some {task_status = D.InProgress {assignee; _}; _} -> Some assignee
-        | Some {task_status = (D.Todo | D.Claimed _ | D.AwaitingVerification _
-                              | D.Done _ | D.Cancelled _); _} | None -> None in
-      let deleted, approved = competing backlog task_id in
-      if Rejection.active String.equal producer deleted approved running
-      then Ok Current
-      else Error "current completion rejection conflicts with its Task owner, state or verdict"
+  else
+    let relation = Lifecycle.locate (for_task task_id)
+      (backlog.pending_completion_rejections @ backlog.delivered_completion_rejections) in
+    let owned = match Workspace_task_lifecycle.find_for_update ~task_id backlog.tasks with
+      | Error error -> Lifecycle.Err_out (Masc_domain.masc_error_to_string error)
+      | Ok target ->
+        let running = match target with
+          | Some {task_status = D.InProgress {assignee; _}; _} -> Some assignee
+          | Some {task_status = (D.Todo | D.Claimed _ | D.AwaitingVerification _
+                                | D.Done _ | D.Cancelled _); _} | None -> None in
+        let deleted, approved = competing backlog task_id in
+        Lifecycle.Ok_out (Rejection.active String.equal producer deleted approved running) in
+    let exact (item : D.pending_completion_rejection) = String.equal item.task_id task_id in
+    let same_submission (item : D.pending_completion_rejection) =
+      String.equal item.verification_id verification_id && item.authority = authority in
+    let same_payload (item : D.pending_completion_rejection) =
+      String.equal item.producer producer && String.equal item.reason reason in
+    match Rejection.recheck exact same_submission same_payload relation owned with
+    | Rejection.Current -> Ok Current
+    | Rejection.Obsolete -> Ok Obsolete
+    | Rejection.Undecided why -> Error (undecided_to_string why)
 
 let standing config ~task_id ~verification_id ~producer ~reason ~authority =
   Result.bind (Workspace_backlog.read_backlog_r config)

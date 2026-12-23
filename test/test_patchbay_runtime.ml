@@ -1873,6 +1873,25 @@ let test_an_approvals_moments_reach_the_cables () =
             "a request from a name no Keeper has is told to no one" 0
             (List.length (heard "alpha"))))
 
+(* The group [reviewers] of rev-a and rev-b, and a cable that tells the
+   coordinator when the group is idle. *)
+let write_idle_watch ~base_path ~config_root =
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw (Filename.concat groups_dir "reviewers.toml")
+    "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  write_raw (Filename.concat keepers_dir "rev-a.toml")
+    "[keeper]\nname = \"rev-a\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
+  write_raw (Filename.concat keepers_dir "rev-b.toml")
+    "[keeper]\nname = \"rev-b\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "idle-watch.toml")
+    "[patch]\nname = \"Group All Idle\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-all-idle\"\nfrom = \"group:reviewers.out.all_idle\"\n\
+     to = \"keeper:coordinator.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+
 let test_boot_nonce_event_ids_and_group_all_idle () =
   let is_lower_hex16 s =
     String.length s = 16
@@ -1889,21 +1908,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
   Alcotest.(check bool) "fresh nonce 2 is 16-hex" true (is_lower_hex16 n2);
   Alcotest.(check bool) "fresh nonces differ" false (String.equal n1 n2);
   with_workspace @@ fun ~base_path ~config_root ~config ->
-  let groups_dir = Filename.concat config_root "groups" in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  write_raw (Filename.concat groups_dir "reviewers.toml")
-    "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
-  write_raw (Filename.concat keepers_dir "rev-a.toml")
-    "[keeper]\nname = \"rev-a\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
-  write_raw (Filename.concat keepers_dir "rev-b.toml")
-    "[keeper]\nname = \"rev-b\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
-  write_raw
-    (Filename.concat (Filename.concat config_root "patches") "idle-watch.toml")
-    "[patch]\nname = \"Group All Idle\"\ndescription = \"\"\nenabled = true\n\
-     operator_authority = false\n\n\
-     [[cables]]\nid = \"c-all-idle\"\nfrom = \"group:reviewers.out.all_idle\"\n\
-     to = \"keeper:coordinator.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
-     exclude_actor = false\n";
+  write_idle_watch ~base_path ~config_root;
   let coordinator_rows () = queued_events ~config "coordinator" in
   let now = 1_700_000_900.0 in
   Fun.protect
@@ -2020,6 +2025,69 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       Alcotest.(check int)
         "a row waiting to open a turn keeps the group at work" 4
         (List.length (coordinator_rows ())))
+
+(* A Keeper whose declaration does not load may be in any group. Its open turn
+   holds the signal of each group back. The end of any turn asks again for a
+   signal held back, and the end of this Keeper's turn for nothing else. *)
+let test_an_unread_member_in_a_turn_holds_the_idle_signal () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_idle_watch ~base_path ~config_root;
+  let signals () = List.length (queued_events ~config "coordinator") in
+  let now = 1_700_000_900.0 in
+  Fun.protect
+    ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear ())
+    (fun () ->
+      List.iter (register_running ~config) [ "rev-a"; "rev-b" ];
+      let registered name =
+        match Masc.Keeper_registry.get ~base_path:config.base_path name with
+        | Some entry -> entry
+        | None -> Alcotest.failf "%s is not registered" name
+      in
+      let rev_a = registered "rev-a" in
+      let rev_b = registered "rev-b" in
+      Atomic.set rev_b.waiting_for_inference true;
+      write_raw
+        (Filename.concat
+           (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+           "rev-b.toml")
+        "[keeper\n";
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
+      Alcotest.(check int)
+        "rev-b may be in the group and is in a turn" 0 (signals ());
+      Atomic.set rev_b.waiting_for_inference false;
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-b" ();
+      Alcotest.(check int) "the end of its turn brings the signal" 1 (signals ());
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-b" ();
+      Alcotest.(check int)
+        "its next turn ends with no signal held back" 1 (signals ());
+      (* A turn that its owner stops ends without this question. *)
+      Atomic.set rev_b.waiting_for_inference true;
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
+      Atomic.set rev_b.waiting_for_inference false;
+      Alcotest.(check int) "the signal is held back again" 1 (signals ());
+      Atomic.set rev_a.waiting_for_inference true;
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"coordinator" ();
+      Atomic.set rev_a.waiting_for_inference false;
+      Alcotest.(check int) "a member at work keeps it back" 1 (signals ());
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"coordinator" ();
+      Alcotest.(check int)
+        "the end of any other turn brings it" 2 (signals ());
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"coordinator" ();
+      Alcotest.(check int) "and it goes out once" 2 (signals ());
+      (* No turn opens for this row before rev-b's declaration loads. *)
+      (match
+         Patchbay_runtime.deliver_to_keeper ~config ~now ~keeper_name:"rev-b"
+           ~wake:Patchbay_first_class.Wake_now ~cable_id:"c-into-rev-b"
+           ~operator_authority:false
+           (task_submitted ~event_id:"ev-waits" ~task_id:"task-idle")
+       with
+      | Patchbay_passage.Delivered _ -> ()
+      | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+      | Patchbay_passage.Not_delivered _ ->
+          Alcotest.fail "rev-b's queue did not take the row");
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
+      Alcotest.(check int)
+        "a row that opens no turn holds nothing back" 3 (signals ()))
 
 (* The passage record: one line for what the patchbay did with an event on a
    cable. *)
@@ -3083,7 +3151,9 @@ let test_a_cable_that_wakes_leaves_the_tick_to_the_scheduler () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   tick_patch ~config_root ~wake:"now";
   match morning_tick ~config ~needs_reply:true with
-  | Error detail -> Alcotest.failf "the tick was not decided: %s" detail
+  | Error refusal ->
+      Alcotest.failf "the tick was not decided: %s"
+        (Patchbay_runtime.schedule_tick_refusal_to_string refusal)
   | Ok (Patchbay_runtime.Tick_only _) ->
       Alcotest.fail "a cable that wakes hands the tick to the scheduler"
   | Ok (Patchbay_runtime.Scheduler_wakes { wake_at; settle }) -> (
@@ -3130,7 +3200,8 @@ let test_a_tick_the_queue_refuses_stays_with_the_scheduler () =
     | Ok (Patchbay_runtime.Tick_only { deliver }) -> deliver ()
     | Ok (Patchbay_runtime.Scheduler_wakes _) ->
         Alcotest.fail "a carry cable does not hand the tick to the scheduler"
-    | Error _ as undecided -> undecided
+    | Error refusal ->
+        Error (Patchbay_runtime.schedule_tick_refusal_to_string refusal)
   in
   let queued () =
     match Masc.Keeper_registry_event_queue.snapshot_result ~base_path "lead" with
@@ -3169,10 +3240,11 @@ let test_a_tick_the_queue_refuses_stays_with_the_scheduler () =
    | lines ->
        Alcotest.failf "expected one line for the refused pass, got %d"
          (List.length lines));
-  Alcotest.(check bool) "the occurrence handed over again is delivered" true
-    (Result.is_ok (tick ()));
-  Alcotest.(check bool) "handing it over once more is accepted" true
-    (Result.is_ok (tick ()));
+  let has_the_row = Alcotest.(result bool string) in
+  Alcotest.check has_the_row "the occurrence handed over again is delivered"
+    (Ok true) (tick ());
+  Alcotest.check has_the_row "handing it over once more finds its row"
+    (Ok true) (tick ());
   Alcotest.(check int) "and the Keeper holds it once" 1 (queued ())
 
 (* A folder in a patch file's place is a patch that was read and refused, so
@@ -3837,6 +3909,9 @@ let () =
         ; Alcotest.test_case
             "16-hex boot_nonce event_ids and group out.all_idle emission"
             `Quick test_boot_nonce_event_ids_and_group_all_idle
+        ; Alcotest.test_case
+            "an unread member in a turn holds the idle signal" `Quick
+            test_an_unread_member_in_a_turn_holds_the_idle_signal
         ] )
     ; ( "task creation"
       , [ Alcotest.test_case "a Task is created with no patchbay" `Quick

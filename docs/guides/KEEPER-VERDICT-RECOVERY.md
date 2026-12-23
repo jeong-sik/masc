@@ -13,7 +13,7 @@
 
 | 확인할 대상 | 위치와 확인할 값 |
 |---|---|
-| 작업과 판정 | `tasks/backlog.json`의 버전, 작업 상태, `pending_completion_approvals`, `pending_completion_rejections`, `delivered_completion_rejections` 및 삭제 영수증. 보관 작업은 `tasks-archive.json`에서도 확인한다. |
+| 작업과 판정 | `tasks/backlog.json`의 버전, 작업 상태, `pending_completion_approvals`, `pending_completion_rejections`, `delivered_completion_rejections` 및 삭제 영수증. 두 거절 목록은 비어 있어도 파일에 있어야 한다. 하나라도 없으면 서버는 백로그를 읽지 않는다. 보관 작업은 `tasks-archive.json`에서도 확인한다. |
 | 복구용 사본 | `tasks/backlog.json.last-good`. 원본을 읽지 못할 때 사본만으로 발송, 반환, ACK를 진행할 수 없다. |
 | 큐와 쓰기 전 로그(WAL) | `keepers/<이름>/event-queue-v19.json` 내부의 `keeper.event_queue.state.v24`와 같은 디렉터리의 `event-queue-transitions-v13.jsonl`. 파일명과 내부 스키마의 숫자는 서로 다를 수 있다. |
 | 처리 기록 | 같은 디렉터리의 `reaction-ledger/v10/`과 `task-verdict-<해시>.sha256`, 이관 복귀 시 `task-verdict-return-<해시>.sha256`. 해시만으로 원문이나 도착 시각을 복원할 수 없다. |
@@ -63,8 +63,9 @@
 
 - 정기 복구에서 현재 대기 행만 처리되고 다른 검증의 행은 유지된다.
   전달 수에 이미 처리된 행이 다시 더해지지 않는다.
-- 거절을 받은 작업은 원래 담당자의 진행 상태이며 재제출한 뒤에는 이전
-  거절이 턴, 도구 결과 미리보기, 저장 문맥에서 다시 지시로 쓰이지 않는다.
+- 거절을 받은 작업은 원래 담당자의 진행 상태이며 재제출하거나 반환한
+  뒤에는 이전 거절이 턴, 도구 결과 미리보기, 저장 문맥에서 다시 지시로
+  쓰이지 않는다.
   권한을 판독하지 못한 경우에는 원본을 남긴다.
 - 수신 증거가 하나로 일치한다. 수신자가 이미 처리한 알림은 재시작 뒤에도
   다시 대기하지 않는다. 안전하게 보류된 행과 전달 완료한 행을 따로 센다.

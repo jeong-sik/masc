@@ -496,4 +496,46 @@ module Rejection =
              | VerdictConfirmation.No_keeper -> Some (rest, delivered)
              | VerdictConfirmation.Retry -> None)
           | None -> None)
+
+  type 'detail conflict =
+  | Several_relations
+  | Relation_of_an_alias
+  | Payload_differs
+  | Not_its_owner
+  | Task_unread of 'detail
+
+  type 'detail standing =
+  | Current
+  | Obsolete
+  | Undecided of 'detail conflict
+
+  (** val recheck :
+      ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> bool) -> 'a1 selection ->
+      (bool, 'a2) outcome -> 'a2 standing **)
+
+  let recheck exact same_submission same_payload relation owned =
+    match relation with
+    | Missing -> Obsolete
+    | Unique found ->
+      if negb (exact found)
+      then Undecided Relation_of_an_alias
+      else if negb (same_submission found)
+           then Obsolete
+           else if negb (same_payload found)
+                then Undecided Payload_differs
+                else (match owned with
+                      | Ok_out v ->
+                        if v then Current else Undecided Not_its_owner
+                      | Err_out why -> Undecided (Task_unread why))
+    | Ambiguous -> Undecided Several_relations
+
+  (** val retired_by : action -> bool **)
+
+  let retired_by = function
+  | Claim -> false
+  | Start -> false
+  | Done_action -> true
+  | Cancel -> true
+  | Release -> true
+  | Submit_for_verification -> true
  end

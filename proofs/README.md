@@ -87,7 +87,7 @@ the product.
 | [`turn_log`](turn_log/) | `lib/keeper/keeper_turn_log_writer.ml` |
 | [`turn_phase`](turn_phase/) | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` |
 | [`chat_operation_reducer`](chat_operation_reducer/) | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` |
-| [`keeper_heartbeat`](keeper_heartbeat/) | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` |
+| [`keeper_heartbeat`](keeper_heartbeat/) | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml`, `lib/keeper/keeper_task_cancellation_wake.ml` |
 | [`keeper_cycle`](keeper_cycle/) | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` |
 | [`server_state_product`](server_state_product/) | `lib/server_state_product.ml` |
 | [`tool_dispatch`](tool_dispatch/) | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml`, `packages/agent_core/lib/llm_provider/stop_reason_wire.ml` |
@@ -102,7 +102,7 @@ the product.
 | [`patchbay_heard_at`](patchbay_heard_at/) | `lib/patchbay/patchbay_signal.ml` and `lib/patchbay/patchbay_engine.ml` |
 | [`turn_delivery`](turn_delivery/) | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` |
 | [`librarian_bottom`](librarian_bottom/) | `lib/librarian/librarian_bottom.ml` and `librarian_machine.ml` |
-| [`patchbay_loop`](patchbay_loop/) | `lib/patchbay/patchbay_loop.ml` |
+| [`patchbay_loop`](patchbay_loop/) | `lib/patchbay/patchbay_loop.ml`; `lib/patchbay_runtime.ml` asks when a group's idle signal goes out and who queues the row of a due schedule; `lib/keeper/keeper_person_wake.ml` asks which rows open a turn on a person's Runtime; `lib/keeper/keeper_schedule_row.ml` asks which rows a schedule left |
 | [`board_attention`](board_attention/) | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` |
 | [`event_queue_transition`](event_queue_transition/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` |
 | [`writer_observation`](writer_observation/) | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` |
@@ -1044,6 +1044,30 @@ retain the conservative graph with every possible member.
 `delivered_cannot_return` assumes that later edges belong to the same
 graph. Changes in membership, authority or patches can change that graph.
 
+`Tick.writer_of` decides who queues the row of a due schedule that a cable
+joins to its Keeper. The scheduler's own row keeps where the result of the
+schedule goes. A cable's row keeps the vouched flag.
+`Tick.a_row_of_a_tick_is_taken` shows that every row of an admitted tick is
+one its Keeper opens a turn for once a turn of it is admitted, also when the
+pass could not read whose Keeper it is. While the owner is disabled no turn
+is, and the row waits. `Tick.a_final_refusal_is_the_same_for_every_cable`
+shows that an occurrence ends without a row only where no patch can help. The
+turn's own admission asks the same `Tick.opens_on_a_persons_runtime`.
+
+`Tick.of_schedule` tells which rows of a Keeper's queue a schedule left
+there, whoever queued them. `Tick.fire` is what a due occurrence leaves. An
+interval that names no place for its result holds the occurrence back while an
+earlier row waits, and the row of any other schedule replaces it.
+`Tick.one_row_of_a_schedule_waits` shows that no more than one row waits
+however often the schedule fires while nobody reads.
+`Tick.a_firing_leaves_a_row` shows that a row is there after each firing and
+that no other row is touched. A cable's row names only the event it carried.
+`Keeper_schedule_row` supplies the events of the schedule's occurrences from
+its wake records, which name every attempt to hand one over. The store drops
+old records and keeps the newest
+(`Schedule_store.terminal_wakes_retained_per_schedule`). The row of an
+occurrence whose record is gone is not known as the schedule's.
+
 The adapter supplies faithful slug equality and membership, filters,
 target and patch/cable identity, dense node indexing and the traversal
 cache. The graph can include idle paths or group choices that the current
@@ -1126,6 +1150,26 @@ A separate unread file can still supply an idle member. If the group
 definition is unread, `Roles.hidden` admits only its own declarations
 and unread files as possible members. A failed Keeper directory listing
 leaves their number unknown.
+
+The end of a turn asks `Roles.all_idle` whether the group's idle signal
+goes out. A Keeper whose declaration was not read may be in any group.
+`all_idle_is_said_only_when_true` shows that the signal goes out exactly
+when it is true whichever of those Keepers are members. The host remembers a
+signal held back for one of them, and `Roles.end_asks` asks for it again at
+each end of a turn, whoever's it is. A turn that the Owner stops asks nothing,
+and the next end does. `a_held_signal_goes_out_when_it_is_true` shows that the
+first of these ends that finds the signal true sends it. For any other group
+the end asks only when its Keeper is a known member. So a Keeper whose file
+broke in the last turn of its group brings no signal if none was held: the
+next end of a known member's turn does. Held signals live in memory, and a
+restart forgets them.
+
+`work_on_the_signal_goes_to_a_free_member` follows the signal into
+`Recipients.allocate`. A `dispatch_one` cable hands the work to an idle member
+if its patch may wake one, and never to one that works. This holds for one
+reading of what each member does. The host reads it once for the signal and
+again for the choice. A member that starts a turn between the two can be
+chosen when no other is idle, and the work then waits in its queue.
 
 [Listening.lost_directory](patchbay_loop/Composition.v) distinguishes a
 missing file from a missing directory. `Declaration.classify` checks the
@@ -1842,7 +1886,8 @@ once the readable partition covers those live sources again.
 
 [Readership.receipt_move](keeper_working_context/Composition.v) follows
 the queue receipt through the move from pending to delivered. The
-outbox uses the extracted Task selector on their concatenation.
+outbox uses the extracted Task selector on their concatenation, and
+`Rejection.recheck` reads what it finds, here as in the server.
 `Projection.resubmission` feeds the new Task status into the owner
 check. A retained rejection cannot keep a mixed pocket visible, even
 if the verification identifier is reused. A live sibling in that
@@ -2453,6 +2498,19 @@ A successful notification is neither required nor sufficient for a
 delivery receipt. The proofs assume verified observation of both lists
 and hold for a serialized decision. They do not guarantee that a worker
 will wake or that expired evidence can be reconstructed.
+
+`Rejection.recheck` decides what a rejection is worth when it is read again
+from the producer's queue. `Rejection.related` writes both lists with each
+step of a Task. A rejection replaces the relation. An approval, an
+operator's stop, a recovery and the actions of `Rejection.retired_by` drop
+it, and the commit of an action asks that same function.
+`the_lists_hold_the_unanswered_rejection` shows that a relation exists
+exactly while its rejection is unanswered. A queued row without one is
+dropped in every state of the Task. `released_and_taken_again` is a producer
+that gave the Task back and took it again before it read the row. The lists
+must be complete for this, so `Masc_domain.backlog_of_yojson` refuses a
+backlog that lacks one of them. A deletion, and an unusable row that no Task
+can own, are outside this history.
 
 Both claim paths use the extracted start decision. The observation pair for a
 fresh auto-start represents one locked write. The proofs assume faithful

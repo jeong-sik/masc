@@ -1378,13 +1378,43 @@ let test_an_answer_commits_its_pointer_with_it () =
      check string "the pointer is keyed by the question" ("keeper-ask:" ^ ask.ask_id) source.post_id;
      check string "the pointer names the ask" ask.ask_id payload.Keeper_event_queue.ask_id;
      check bool "the pointer keeps the ask's continuation" true
-       (Keeper_continuation_channel.same_conversation payload.channel ask.continuation)
+       (Keeper_continuation_channel.same_conversation payload.channel ask.continuation);
+     check string "a person's answer wakes the Keeper now" "immediate"
+       (Keeper_event_queue.urgency_to_string source.urgency)
    | _ -> fail "the recorded answer has no single pointer");
   match Keeper_ask_store.settled ~base_path ~keeper_name:"alpha" ~ask_id:ask.ask_id with
   | Some (Keeper_ask.Answered_by { answered_at; _ }) ->
     check (float 0.) "the answer is recorded" 200. answered_at
   | Some (Keeper_ask.Open | Keeper_ask.Withdrawn_because _) | None ->
     fail "the answer was not recorded"
+;;
+
+(* An answer that could not be recorded leaves its pointer queued, and the
+   operator can change that pointer's urgency. The next answer is recorded
+   with the pointer that is there. *)
+let test_a_pointer_left_queued_serves_the_next_answer () =
+  with_persistence @@ fun config ensure_keeper ->
+  let base_path = config.Workspace.base_path in
+  ensure_keeper "alpha";
+  let ask = record_open_ask ~base_path ~keeper_name:"alpha" ~ask_id:"left-pointer" () in
+  let payload = { Keeper_event_queue.ask_id = ask.ask_id; channel = ask.continuation } in
+  let left =
+    { Keeper_event_queue.post_id = Keeper_event_queue.ask_answered_post_id payload
+    ; urgency = Keeper_event_queue.Normal
+    ; arrived_at = 150.
+    ; payload = Keeper_event_queue.Ask_answered payload
+    }
+  in
+  (match Queue.enqueue_stimulus_durable_result ~base_path "alpha" left with
+   | Queue.Stimulus_enqueued -> ()
+   | Queue.Stimulus_already_present | Queue.Stimulus_shutdown_reserved _ ->
+     fail "the pointer was not left queued"
+   | Queue.Stimulus_storage_error detail -> fail detail);
+  (match answer_as_the_route ~base_path ~keeper_name:"alpha" ~ask_id:ask.ask_id ~now:200. with
+   | Ok _ -> ()
+   | Error failure -> fail (refusal_text failure));
+  check int "the question keeps one pointer" 1
+    (List.length (pending_asks ~base_path ~keeper_name:"alpha"))
 ;;
 
 let test_a_shutdown_hold_records_no_answer () =
@@ -1784,6 +1814,8 @@ let () =
             test_a_recorded_answer_is_a_success
         ; test_case "an answer commits its pointer with it" `Quick
             test_an_answer_commits_its_pointer_with_it
+        ; test_case "a pointer left queued serves the next answer" `Quick
+            test_a_pointer_left_queued_serves_the_next_answer
         ; test_case "Slack answer is bound to the actor and posted message" `Quick
             test_slack_answer_requires_the_original_post
         ; test_case "an answer returns to the Slack conversation that asked" `Quick

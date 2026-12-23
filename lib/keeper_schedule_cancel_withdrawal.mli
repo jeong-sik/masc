@@ -1,5 +1,6 @@
 (** Explicit composition adapter that removes the Keeper wakes a schedule
-    already queued when the schedule is cancelled. It carries no
+    already queued, by itself or through a cable, when the schedule is
+    cancelled ({!Keeper_schedule_row.left_by}). It carries no
     process-global hook; callers pass this authority into
     [Tool_schedule.context], and [Schedule_store.cancel_request] calls it
     under the ledger lock. Discovery and authoritative queue reads cover all

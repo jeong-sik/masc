@@ -122,6 +122,11 @@ val decide_verdict
 val can_stage_verdict :
   task_id:string -> verdict_decision -> Masc_domain.pending_completion_approval list -> bool
 
+(** Whether the action ends what the producer still had to answer. Its write
+    then drops the Task's rejection relations, pending and delivered: a queued
+    rejection without a relation is read as obsolete. *)
+val retires_rejection : Masc_domain.task_action -> bool
+
 (** The task the producer keeps as [current_task] once a rejection returns
     [rejected_task] to them. The rejected task takes the focus unless
     [current_task] names a different task in [tasks] that [producer] still

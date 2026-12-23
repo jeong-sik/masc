@@ -9,7 +9,8 @@
 
     Both verdict deliveries resolve the assignee here:
     {!Completion_authority_wakeup} for a rejection and
-    {!Keeper_task_outcome_wake} for an approval. *)
+    {!Keeper_task_outcome_wake} for an approval. A cancellation asks it about
+    the Task's author and the canceller ({!Keeper_task_cancellation_wake}). *)
 
 type t =
   | Keeper of string
@@ -19,8 +20,22 @@ type t =
       (** No live registry entry, and either the producer cannot name a
           Keeper or its metadata is absent. *)
 
+type failure =
+  | Undecodable_record of
+      { keeper_name : string
+      ; detail : string
+      }
+      (** A record is there under this exact name, and this binary does not
+          decode it: an earlier schema wrote it, or it is damaged. The name is
+          still a Keeper's, which reads its queue once it starts again. *)
+  | Unresolved of { detail : string }
+      (** The record could not be read or names another Keeper, or the spelling
+          is padded. Whether the name is a Keeper's is not known. *)
+
+val failure_to_string : failure -> string
+
 val resolve :
-  config:Workspace_utils_backend_setup.config -> string -> (t, string) result
+  config:Workspace_utils_backend_setup.config -> string -> (t, failure) result
 (** A registered Keeper in this workspace wins. Only an exact Keeper name
     authorize delivery. A padded legacy spelling gives [Error] if the
     trimmed destination exists or is unreadable. It never grants a route.

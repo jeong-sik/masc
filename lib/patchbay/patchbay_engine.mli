@@ -8,7 +8,7 @@
     The engine keeps nothing between events: each answer comes from the
     patches, the rosters and the event it is given. *)
 
-type member_status =
+type member_status = Patchbay_loop_laws.Roles.member_status =
   | Member_idle
       (** Running, with no open turn and no row waiting in its queue that
           opens one. *)

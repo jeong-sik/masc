@@ -21,28 +21,28 @@ let producer_keeper
       ~task_id
   =
   match Keeper_producer_route.resolve ~config producer with
-  | Error detail ->
+  | Error failure ->
+    let detail = Keeper_producer_route.failure_to_string failure in
     Error (Producer_identity_lookup_failed { producer; task_id; detail })
   | Ok Keeper_producer_route.No_keeper ->
     Error (Unroutable_producer { producer; task_id })
   | Ok (Keeper_producer_route.Keeper keeper_name) -> Ok keeper_name
 ;;
 
-let notify_and_wake ~wake_policy ~notify ~(config : Workspace_utils_backend_setup.config)
-      ~keeper_name =
+let notify_and_wake ~wake_policy ~notify ~base_path ~keeper_name =
   try
     notify ();
     match wake_policy with
     | Keeper_keepalive_signal.Carry -> Queued_for_later { keeper_name }
     | Keeper_keepalive_signal.At_tick ->
-      if Keeper_registry.is_registered ~base_path:config.base_path keeper_name then (
+      if Keeper_registry.is_registered ~base_path keeper_name then (
         Keeper_keepalive_signal.notify_at_tick_pending
-          ~base_path:config.base_path ~keeper_name ~now:(Time_compat.now ()) ();
+          ~base_path ~keeper_name ~now:(Time_compat.now ()) ();
         Queued_for_later { keeper_name })
       else Durable_deferred { keeper_name; wakeup = Keeper_registry.Deferred_unregistered }
     | Keeper_keepalive_signal.Now ->
       (match Keeper_registry.wakeup_running
-               ~intent:Keeper_registry.Reactive_signal ~base_path:config.base_path keeper_name with
+               ~intent:Keeper_registry.Reactive_signal ~base_path keeper_name with
        | Keeper_registry.Signaled -> Signaled { keeper_name }
        | (Keeper_registry.Deferred_unregistered | Keeper_registry.Deferred_not_running _
          | Keeper_registry.Deferred_lifecycle _) as wakeup ->
@@ -52,11 +52,16 @@ let notify_and_wake ~wake_policy ~notify ~(config : Workspace_utils_backend_setu
   | exn -> Durable_wake_failed { keeper_name; detail = Printexc.to_string exn }
 ;;
 
-let wake_producer_keeper ~wake_policy ~publication ~config ~keeper_name =
+let wake_producer_keeper
+      ~wake_policy
+      ~publication
+      ~(config : Workspace_utils_backend_setup.config)
+      ~keeper_name
+  =
   match publication with
   | Keeper_registry_event_queue.Settled_verdict -> Previously_settled { keeper_name }
   | Keeper_registry_event_queue.Pending_verdict notify ->
-    notify_and_wake ~wake_policy ~notify ~config ~keeper_name
+    notify_and_wake ~wake_policy ~notify ~base_path:config.base_path ~keeper_name
 ;;
 
 type approval_outcome = Approval_delivery of delivery | Approval_superseded

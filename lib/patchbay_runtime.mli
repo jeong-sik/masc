@@ -311,24 +311,45 @@ type schedule_tick =
       wake_at : float;
       settle : Patchbay_passage.outcome -> unit;
     }
-      (** A cable with [wake = now] or [at_tick] joins the schedule to its
-          Keeper's inbox. The scheduler queues the occurrence itself, as it
-          does for a schedule no patch routes: that row keeps the schedule's
-          reply destination, and the next occurrence waits while the Keeper
-          still holds this one. No row is added here. [wake_at] is when the
-          cable lets the turn open: the time the occurrence was due for
-          [now], and the Keeper's first tick boundary after it for
-          [at_tick]. [settle] writes what the scheduler's queueing came to
-          as the line of each cable that carried the tick, and the lines of
-          the cables that withheld it. *)
-  | Tick_only of { deliver : unit -> (unit, string) result }
-      (** No cable wakes the Keeper for the tick. [deliver] routes it as any
-          other event: a [carry] cable adds a row the Keeper reads at its
-          next turn, and a Keeper takes an event id once, looked for from
-          the day the occurrence was due. [Error] when the routing raised,
-          when the Keeper's queue refused the row, and while the server
-          shuts down; the refusal is a line of the passage record each
-          time. *)
+      (** A cable with [wake = now], [steer] or [at_tick] joins the schedule
+          to the inbox of an operator's Keeper. The scheduler queues the
+          occurrence itself, as it does for a schedule no patch routes: that
+          row keeps the schedule's reply destination, and the next occurrence
+          waits while the Keeper still holds this one. No row is added here.
+          [wake_at] is when the cable lets the turn open: the time the
+          occurrence was due, and for [at_tick] the Keeper's first tick
+          boundary after it. [settle] writes what the scheduler's queueing
+          came to as the line of each cable that carried the tick, and the
+          lines of the cables that withheld it. *)
+  | Tick_only of { deliver : unit -> (bool, string) result }
+      (** No cable wakes the Keeper for the tick, or a person owns the
+          Keeper. [deliver] routes the tick as any other event: the cable adds
+          a row that wakes as the cable says and carries the verdict on its
+          patch, the only row a person's Keeper opens a turn for. A Keeper
+          takes an event id once, looked for from the day the occurrence was
+          due. [Ok true] when the Keeper has the row, from now or from an
+          earlier hand-over, and [Ok false] when no cable brought one. The
+          scheduler keeps at most one unread row of a schedule, this one or
+          its own. [Error] when the routing raised, when the Keeper's queue
+          refused the row, and while the server shuts down; the refusal is a
+          line of the passage record each time. *)
+
+(** Why an occurrence is not handed over. *)
+type schedule_tick_refusal =
+  | Tick_not_decided of string
+      (** The patches or the record of who owns the Keeper could not be read,
+          the pass raised, or the server shuts down. A later pass can
+          answer. *)
+  | Reply_needs_a_waking_cable
+      (** The schedule names where its result goes, which only the
+          scheduler's row keeps, and no cable wakes the Keeper. A change to
+          the patches can answer it. *)
+  | Reply_has_no_row
+      (** The schedule names where its result goes and a person owns the
+          Keeper. No change to the patches gives such a Keeper a row that
+          keeps the place and opens a turn, so the occurrence ends here. *)
+
+val schedule_tick_refusal_to_string : schedule_tick_refusal -> string
 
 val schedule_tick :
   config:Workspace.config ->
@@ -339,16 +360,16 @@ val schedule_tick :
   keeper_name:string ->
   message:string ->
   needs_reply:bool ->
-  (schedule_tick, string) result
+  (schedule_tick, schedule_tick_refusal) result
 (** Decides how a due occurrence of a schedule reaches [keeper_name] from
     [schedule:<schedule_id>.out.tick], as the patches stand now. It only
     reads, so the scheduler asks before it claims an occurrence and again
     when it does; nothing of an earlier answer is kept.
 
-    [needs_reply] says the schedule names where its result goes. Only the
-    row the scheduler queues carries that, so with no cable that wakes the
-    answer is [Error] and the occurrence stays with the scheduler. [Error]
-    also when reading the patches raised and while the server shuts down. *)
+    [needs_reply] says the schedule names where its result goes. Who queues
+    the row is decided by {!Patchbay_loop_laws.Tick.writer_of}, from the wake
+    of the cables, [needs_reply] and whose Keeper [keeper_name] is, read
+    together with the patches' verdicts. *)
 
 val on_keeper_idle :
   config:Workspace.config -> ?now:float -> keeper_name:string -> unit -> unit
@@ -357,7 +378,20 @@ val on_keeper_idle :
     [Member_busy] ({!keeper_status}). A member about to open a turn for a
     row in its queue is busy, so the event waits for the turn that takes the
     row.
-    Nothing is emitted for a Keeper the engine does not start now.
+
+    A Keeper whose declaration could not be read may be in any group. While
+    one is in a turn no group's event is emitted. The end of any Keeper's turn
+    asks again for an event held back so, until one finds the group at rest and
+    emits it. Held events live in memory: a restart forgets them. A row that
+    waits in the unread Keeper's queue does not count: no turn opens for it
+    before the declaration reads.
+
+    The end of a turn of a Keeper whose own declaration does not read, or
+    that the engine does not start now, asks for the held events alone: its
+    group is not known. If it was the last to work in its group and nothing was
+    held, the group's event is not emitted before the next end of a known
+    member's turn. While the authorization records cannot be read nothing is
+    emitted, and what is held stays held.
     Non-fatal on error (logs a warning).
 
     The queue must already show what [keeper_name]'s last turn left of the

@@ -1708,4 +1708,363 @@ Proof.
 Qed.
 
 End Settlement.
+
+(** The producer's queue keeps a rejection until the producer takes it. The
+    queued row is then checked against the relations of its Task. [relation]
+    is what both lists together hold for the Task. [owned] is [active] over
+    the Task row, or why that row could not be read. *)
+Inductive conflict (detail : Type) :=
+| Several_relations
+| Relation_of_an_alias
+| Payload_differs
+| Not_its_owner
+| Task_unread (why : detail).
+Arguments Several_relations {detail}.
+Arguments Relation_of_an_alias {detail}.
+Arguments Payload_differs {detail}.
+Arguments Not_its_owner {detail}.
+Arguments Task_unread {detail} _.
+
+Inductive standing (detail : Type) :=
+| Current
+| Obsolete
+| Undecided (why : conflict detail).
+Arguments Current {detail}.
+Arguments Obsolete {detail}.
+Arguments Undecided {detail} _.
+
+Definition recheck {row detail : Type} (exact same_submission same_payload : row -> bool)
+    (relation : selection row) (owned : outcome bool detail) : standing detail :=
+  match relation with
+  | Missing => Obsolete
+  | Ambiguous => Undecided Several_relations
+  | Unique found =>
+      if negb (exact found) then Undecided Relation_of_an_alias
+      else if negb (same_submission found) then Obsolete
+      else if negb (same_payload found) then Undecided Payload_differs
+      else match owned with
+           | Ok_out true => Current
+           | Ok_out false => Undecided Not_its_owner
+           | Err_out why => Undecided (Task_unread why)
+           end
+  end.
+
+(** The steps that end what the producer has to answer. The write of such a
+    step drops the relation of the Task from both lists. *)
+Definition retired_by (act : action) : bool :=
+  match act with
+  | Claim | Start => false
+  | Done_action | Cancel | Release | Submit_for_verification => true
+  end.
+
+Section Relations.
+Variables actor task_id timestamp vrf_id text : Type.
+Variable actor_eqb : actor -> actor -> bool.
+Variable id_eqb : task_id -> task_id -> bool.
+Variable vrf_eqb : vrf_id -> vrf_id -> bool.
+Variable key : task_id -> task_id.
+Hypothesis ids : forall x y, id_eqb x y = true <-> x = y.
+
+Local Abbreviation state := (status actor timestamp vrf_id text).
+Local Abbreviation entry := (audit actor vrf_id).
+Local Abbreviation find := (lookup actor task_id timestamp vrf_id text id_eqb key).
+
+(** The Task and the submission that was rejected. *)
+Definition relation := (task_id * vrf_id)%type.
+Definition names (tid : task_id) (r : relation) := id_eqb (key (fst r)) (key tid).
+
+Definition retires (e : entry) : bool :=
+  match e with
+  | By_worker _ _ _ act => retired_by act
+  | Submitted _ _ _ _ => retired_by Submit_for_verification
+  | Stopped _ _ _ => retired_by Cancel
+  | Answered _ _ _ _ | Recovered _ _ _ => true
+  | Interrupted _ _ _ => false
+  end.
+
+Definition rejects (e : entry) : option vrf_id :=
+  match e with
+  | Answered _ _ id (Verdict_rejected _) => Some id
+  | Answered _ _ _ Verdict_approved
+  | By_worker _ _ _ _ | Submitted _ _ _ _ | Interrupted _ _ _
+  | Stopped _ _ _ | Recovered _ _ _ => None
+  end.
+
+Definition drop tid e (rows : list relation) :=
+  if retires e then filter (fun r => negb (id_eqb (fst r) tid)) rows else rows.
+Definition add tid e (rows : list relation) :=
+  match rejects e with Some id => (tid, id) :: rows | None => rows end.
+
+(** The two lists beside the Task rows and the log of [execution]. One write
+    commits the step and the lists. The confirmed delivery of a rejection
+    moves its relation from the first list to the second. *)
+Inductive related :
+  list (task_id * state) -> (task_id -> list entry) ->
+  list relation -> list relation -> Prop :=
+| Unasked rows :
+    (forall tid s, In (tid, s) rows -> s = Todo) ->
+    related rows (fun _ => []) [] []
+| Written rows logs pending delivered tid before e next :
+    related rows logs pending delivered ->
+    find tid rows = Unique (tid, before) ->
+    accepted actor task_id timestamp vrf_id text actor_eqb vrf_eqb tid before e next ->
+    related (install actor task_id timestamp vrf_id text id_eqb key tid next rows)
+            (note actor task_id vrf_id id_eqb key tid e logs)
+            (add tid e (drop tid e pending)) (drop tid e delivered)
+| Delivered rows logs pending delivered item same_submission equal eligible rest receipts :
+    related rows logs pending delivered ->
+    (forall x y, equal x y = true <-> x = y) ->
+    finish relation (names (fst item)) same_submission equal item eligible
+      Queue_committed pending delivered = Some (rest, receipts) ->
+    related rows logs rest receipts.
+
+(** The rejection that no later step ended, newest entry first. *)
+Fixpoint unanswered (log : list entry) : option vrf_id :=
+  match log with
+  | [] => None
+  | e :: older =>
+      match rejects e with
+      | Some id => Some id
+      | None => if retires e then None else unanswered older
+      end
+  end.
+
+Lemma same_task tid r : names tid r = true <-> key (fst r) = key tid.
+Proof. apply ids. Qed.
+
+Lemma same_rows tid other rows :
+  key tid = key other -> find tid rows = find other rows.
+Proof. intro Same. unfold lookup, hit. rewrite Same. reflexivity. Qed.
+
+Lemma relation_names_its_row rows logs pending delivered :
+  related rows logs pending delivered ->
+  forall r, In r (pending ++ delivered) -> exists s, find (fst r) rows = Unique (fst r, s).
+Proof.
+  induction 1 as [rows Init|rows logs pending delivered tid before e next Prior IH Target Step
+                 |rows logs pending delivered item same equal eligible rest receipts Prior IH Eq Moved];
+    intros r Member.
+  - contradiction.
+  - assert (Old : In r (pending ++ delivered) \/ fst r = tid).
+    { unfold add, drop in Member. apply in_app_or in Member.
+      destruct (rejects e) as [id|], (retires e);
+        repeat match goal with
+        | H : _ \/ _ |- _ => destruct H as [H|H]
+        | H : In _ (_ :: _) |- _ => destruct H as [H|H]
+        | H : In _ (filter _ _) |- _ => apply filter_In in H as [H _]
+        end; subst; auto using in_or_app. }
+    destruct (id_eqb (key tid) (key (fst r))) eqn:Same.
+    + apply ids in Same.
+      assert (fst r = tid) as ->.
+      { destruct Old as [Old|]; [|assumption]. destruct (IH _ Old) as [s Found].
+        rewrite <- (same_rows _ _ rows Same), Target in Found. congruence. }
+      exists next. now apply (commit_one _ _ _ _ _ _ _ ids _ _ before).
+    + assert (Diff : key tid <> key (fst r)).
+      { intro E. apply ids in E. congruence. }
+      destruct Old as [Old|<-]; [|contradiction]. destruct (IH _ Old) as [s Found].
+      exists s. rewrite (commit_frame _ _ _ _ _ _ _ ids) by exact Diff. exact Found.
+  - apply (delivered_iff _ _ _ _ _ Eq) in Moved as (_ & Only & _ & _ & -> & ->).
+    apply IH. apply in_app_or in Member as [Member|[<-|Member]].
+    + apply filter_In in Member as [Member _]. auto using in_or_app.
+    + assert (In item (filter (names (fst item)) pending)) as Found by (rewrite Only; now left).
+      apply filter_In in Found as [Found _]. auto using in_or_app.
+    + auto using in_or_app.
+Qed.
+
+Lemma kept_for_others tid other e rows :
+  key tid <> key other -> filter (names other) (drop tid e rows) = filter (names other) rows.
+Proof.
+  intro Diff. unfold drop. destruct (retires e); [|reflexivity].
+  induction rows as [|r rows IH]; simpl; [reflexivity|].
+  destruct (id_eqb (fst r) tid) eqn:Own; simpl; [|now rewrite IH].
+  apply ids in Own. rewrite IH. destruct (names other r) eqn:Hit; [|reflexivity].
+  apply same_task in Hit. congruence.
+Qed.
+
+Lemma none_left tid rows :
+  (forall r, In r rows -> names tid r = true -> fst r = tid) ->
+  filter (names tid) (filter (fun r => negb (id_eqb (fst r) tid)) rows) = [].
+Proof.
+  intro Own. induction rows as [|r rows IH]; simpl; [reflexivity|].
+  assert (Rest := IH (fun r' Member => Own r' (or_intror Member))).
+  destruct (id_eqb (fst r) tid) eqn:Same; simpl; [exact Rest|].
+  destruct (names tid r) eqn:Hit; [|exact Rest].
+  rewrite (Own r (or_introl eq_refl) Hit), (proj2 (ids _ _) eq_refl) in Same. discriminate.
+Qed.
+
+Lemma lists_follow_the_log rows logs pending delivered :
+  related rows logs pending delivered ->
+  forall tid s, find tid rows = Unique (tid, s) ->
+  filter (names tid) (pending ++ delivered) =
+    match unanswered (logs tid) with Some id => [(tid, id)] | None => [] end.
+Proof.
+  intro Run.
+  induction Run as [rows Init|rows logs pending delivered t before e next Prior IH Target Step
+                   |rows logs pending delivered item same equal eligible rest receipts Prior IH Eq Moved];
+    intros tid s Read; [reflexivity| |].
+  - unfold note. destruct (id_eqb (key t) (key tid)) eqn:Same.
+    + apply ids in Same. rewrite <- (same_rows _ _ _ Same) in Read.
+      rewrite (commit_one _ _ _ _ _ _ _ ids _ _ before next Target) in Read.
+      inversion Read; subst tid s; clear Read Same.
+      assert (Own : forall r, In r (pending ++ delivered) -> names t r = true -> fst r = t).
+      { intros r Member Hit. apply same_task in Hit.
+        destruct (relation_names_its_row _ _ _ _ Prior _ Member) as [s Found].
+        rewrite (same_rows _ _ rows Hit), Target in Found. congruence. }
+      simpl unanswered. unfold add, drop.
+      destruct (retires e) eqn:Ends.
+      * assert (Before := none_left t pending (fun r M => Own r (in_or_app _ _ _ (or_introl M)))).
+        assert (After := none_left t delivered (fun r M => Own r (in_or_app _ _ _ (or_intror M)))).
+        destruct (rejects e) as [id|]; rewrite filter_app; simpl;
+          [unfold names at 1; simpl; rewrite (proj2 (ids _ _) eq_refl)|];
+          rewrite ?Before, ?After; simpl; rewrite ?Before; reflexivity.
+      * assert (rejects e = None) as -> by (destruct e as [| |? []| | |]; simpl in Ends |- *; congruence).
+        exact (IH _ _ Target).
+    + assert (Diff : key t <> key tid) by (intro E; apply ids in E; congruence).
+      rewrite (commit_frame _ _ _ _ _ _ _ ids) in Read by exact Diff.
+      rewrite <- (IH _ _ Read), !filter_app, (kept_for_others _ _ _ _ Diff). f_equal.
+      unfold add. destruct (rejects e); simpl; [|apply kept_for_others, Diff].
+      destruct (names tid (t, v)) eqn:Hit; [apply same_task in Hit; contradiction|].
+      apply kept_for_others, Diff.
+  - rewrite <- (IH _ _ Read).
+    apply (delivered_iff _ _ _ _ _ Eq) in Moved as (Fresh & Only & _ & _ & -> & ->).
+    rewrite !filter_app. cbn [filter].
+    destruct (names tid item) eqn:Hit.
+    + apply same_task in Hit.
+      assert (Same : names tid = names (fst item)) by (unfold names; now rewrite Hit).
+      rewrite has_target in Fresh.
+      rewrite Same, Only. destruct (filter (names (fst item)) delivered); [|discriminate].
+      replace (filter _ (filter _ pending)) with (@nil relation); [reflexivity|].
+      symmetry. clear. induction pending as [|r rows IH]; simpl; [reflexivity|].
+      destruct (names (fst item) r) eqn:Own; simpl; rewrite ?Own; exact IH.
+    + f_equal. clear - ids Hit. induction pending as [|r rows IH]; simpl; [reflexivity|].
+      destruct (names (fst item) r) eqn:Own; simpl; rewrite IH; [|reflexivity].
+      assert (names tid r = false) as ->; [|reflexivity].
+      apply same_task in Own. unfold names in Hit |- *. now rewrite Own.
+Qed.
+
+(** The lists hold a relation for a Task exactly while its rejection is
+    unanswered, and never two. *)
+Theorem the_lists_hold_the_unanswered_rejection rows logs pending delivered tid s :
+  related rows logs pending delivered -> find tid rows = Unique (tid, s) ->
+  locate relation (names tid) (pending ++ delivered) =
+    match unanswered (logs tid) with Some id => Unique (tid, id) | None => Missing end.
+Proof.
+  intros Run Read. rewrite locate_exact, (lists_follow_the_log _ _ _ _ Run _ _ Read).
+  destruct (unanswered (logs tid)); reflexivity.
+Qed.
+
+(** So an absent relation is no lost rejection. Each rejection in the log is
+    followed by a step that ended it. *)
+Theorem a_missing_relation_was_answered rows logs pending delivered tid s later id reason earlier :
+  related rows logs pending delivered -> find tid rows = Unique (tid, s) ->
+  locate relation (names tid) (pending ++ delivered) = Missing ->
+  logs tid = later ++ Answered _ _ id (Verdict_rejected reason) :: earlier ->
+  exists e, In e later /\ retires e = true.
+Proof.
+  intros Run Read Absent Log.
+  rewrite (the_lists_hold_the_unanswered_rejection _ _ _ _ _ _ Run Read), Log in Absent. clear - Absent.
+  induction later as [|e later IH]; simpl in Absent; [discriminate|].
+  destruct (rejects e); [discriminate|]. destruct (retires e) eqn:Ends; [exists e; simpl; auto|].
+  destruct (IH Absent) as (e' & Member & Ends'). exists e'. simpl. auto.
+Qed.
+
+Hypothesis vrfs : forall x y, vrf_eqb x y = true <-> x = y.
+
+(** The queued row for submission [id] is dropped exactly when that rejection
+    is no longer the one to answer. Otherwise it reaches the producer who
+    holds the Task. The state of the Task alone never keeps the row waiting. *)
+Theorem a_queued_rejection_is_dropped_iff_it_was_answered {detail}
+    rows logs pending delivered tid s id payload (owned : outcome bool detail) :
+  related rows logs pending delivered -> find tid rows = Unique (tid, s) ->
+  let answer := recheck (fun r => id_eqb (fst r) tid) (fun r => vrf_eqb (snd r) id) payload
+    (locate relation (names tid) (pending ++ delivered)) owned in
+  (answer = Obsolete <-> unanswered (logs tid) <> Some id) /\
+  (answer = Current <->
+    unanswered (logs tid) = Some id /\ payload (tid, id) = true /\ owned = Ok_out true).
+Proof.
+  intros Run Read answer. unfold answer, recheck.
+  rewrite (the_lists_hold_the_unanswered_rejection _ _ _ _ _ _ Run Read).
+  destruct (unanswered (logs tid)) as [open|]; [|split; split; intuition congruence].
+  simpl. rewrite (proj2 (ids tid tid) eq_refl). simpl.
+  destruct (vrf_eqb open id) eqn:Same; simpl.
+  - apply vrfs in Same. subst open.
+    destruct (payload (tid, id)), owned as [[]|]; simpl; split; split; intuition congruence.
+  - assert (open <> id) by (intro E; apply vrfs in E; congruence).
+    split; split; intuition congruence.
+Qed.
+
+(** Until the producer answers, the Task stays in progress under it. So
+    [active] fails for the row of a Task only by a deletion, an approval or
+    another producer, never by the steps of the Task. *)
+Theorem an_unanswered_rejection_keeps_its_task_in_progress rows logs pending delivered :
+  related rows logs pending delivered ->
+  forall tid s id, find tid rows = Unique (tid, s) -> unanswered (logs tid) = Some id ->
+  exists producer start, s = InProgress producer start.
+Proof.
+  intro Run.
+  induction Run as [rows Init|rows logs pending delivered t before e next Prior IH Target Step
+                   |rows logs pending delivered item same equal eligible rest receipts Prior IH Eq Moved];
+    intros tid s id Read Open; [discriminate| |exact (IH _ _ _ Read Open)].
+  unfold note in Open. destruct (id_eqb (key t) (key tid)) eqn:Same.
+  - apply ids in Same. rewrite <- (same_rows _ _ _ Same) in Read.
+    rewrite (commit_one _ _ _ _ _ _ _ ids _ _ before next Target) in Read.
+    inversion Read; subst tid s; clear Read Same. simpl in Open.
+    destruct Step as [allocate who act now reason s d D|op now reason s d D
+                     |auth v vid now notes s vd D|a at_time sub vid|a at_time|a at_time];
+      simpl in Open; try discriminate.
+    + destruct act; simpl in Open; try discriminate;
+        destruct (IH _ _ _ Target Open) as (producer & start & ->); simpl in D;
+        destruct (actor_eqb who producer); inversion D; simpl; eauto.
+    + destruct v as [|valid]; [discriminate|].
+      destruct s; simpl in D; try discriminate.
+      destruct (vrf_eqb _ _), valid, auth; try discriminate. inversion D; simpl; eauto.
+    + destruct (IH _ _ _ Target Open) as (producer & start & Bad). discriminate.
+  - assert (Diff : key t <> key tid) by (intro E; apply ids in E; congruence).
+    rewrite (commit_frame _ _ _ _ _ _ _ ids) in Read by exact Diff. exact (IH _ _ _ Read Open).
+Qed.
+End Relations.
+
+(** A producer gives a rejected Task back and takes it again before it reads
+    the rejection. The Task is in progress under it once more, no relation is
+    left, and the queued row is dropped. *)
+Example released_and_taken_again :
+  let find tid := lookup nat nat nat nat nat Nat.eqb (fun t => t) tid in
+  let steps := By_worker nat nat 1 Start :: By_worker nat nat 1 Claim :: By_worker nat nat 1 Release
+    :: Answered nat nat 5 (Verdict_rejected true) :: Submitted nat nat 1 5
+    :: By_worker nat nat 1 Start :: By_worker nat nat 1 Claim :: [] in
+  exists rows logs,
+    related nat nat nat nat nat Nat.eqb Nat.eqb Nat.eqb (fun t => t) rows logs [] [] /\
+    find 7 rows = Unique (7, InProgress 1 2) /\ logs 7 = steps /\
+    recheck (fun r => fst r =? 7) (fun r => snd r =? 5) (fun _ => true)
+      (locate (nat * nat) (names nat nat Nat.eqb (fun t => t) 7) ([] ++ []))
+      (Ok_out (E := nat) (active Nat.eqb 1 false false (Some 1))) = Obsolete.
+Proof.
+  pose (Holds := related nat nat nat nat nat Nat.eqb Nat.eqb Nat.eqb (fun t => t)).
+  pose (Accepts := accepted nat nat nat nat nat Nat.eqb Nat.eqb 7).
+  assert (Go : forall s logs pending delivered e next,
+    Holds [(7, s)] logs pending delivered -> Accepts s e next ->
+    Holds [(7, next)] (note nat nat nat Nat.eqb (fun t => t) 7 e logs)
+      (add nat nat nat 7 e (drop nat nat nat Nat.eqb 7 e pending))
+      (drop nat nat nat Nat.eqb 7 e delivered)).
+  { intros s logs pending delivered e next Run Ok.
+    exact (Written _ _ _ _ _ _ _ _ _ [(7, s)] logs pending delivered 7 s e next Run eq_refl Ok). }
+  assert (Work : forall s act next focus,
+    decide nat nat nat nat nat (fun _ => 5) (Nat.eqb 1) 1 7 s act 2 None =
+      Ok_out (Build_decision next focus) ->
+    Accepts s (record_action nat nat 1 act (fun _ => 5)) next).
+  { intros s act next focus D. exact (Worker _ _ _ _ _ _ _ 7 (fun _ => 5) 1 act 2 None s _ D). }
+  assert (Reject : Accepts (AwaitingVerification 1 2 2 5)
+    (Answered nat nat 5 (Verdict_rejected true)) (InProgress 1 2)).
+  { exact (Authority nat nat nat nat nat Nat.eqb Nat.eqb 7 true (Verdict_rejected true) 5 2 None
+      (AwaitingVerification 1 2 2 5) _ eq_refl). }
+  assert (Begin : Holds [(7, Todo)] (fun _ => []) [] []).
+  { apply Unasked. intros tid s [E|[]]. now inversion E. }
+  pose proof (Go _ _ _ _ _ _ Begin (Work Todo Claim _ _ eq_refl)) as S1.
+  pose proof (Go _ _ _ _ _ _ S1 (Work (Claimed 1 2) Start _ _ eq_refl)) as S2.
+  pose proof (Go _ _ _ _ _ _ S2 (Work (InProgress 1 2) Submit_for_verification _ _ eq_refl)) as S3.
+  pose proof (Go _ _ _ _ _ _ S3 Reject) as S4.
+  pose proof (Go _ _ _ _ _ _ S4 (Work (InProgress 1 2) Release _ _ eq_refl)) as S5.
+  pose proof (Go _ _ _ _ _ _ S5 (Work Todo Claim _ _ eq_refl)) as S6.
+  pose proof (Go _ _ _ _ _ _ S6 (Work (Claimed 1 2) Start _ _ eq_refl)) as S7.
+  eexists _, _. split; [exact S7|]. repeat split.
+Qed.
 End Rejection.

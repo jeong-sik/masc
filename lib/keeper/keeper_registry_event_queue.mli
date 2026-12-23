@@ -130,14 +130,17 @@ val cancel_pending_accepted_result :
     pending projection when the owner currently has a live registry lane. *)
 
 val cancel_scheduled_wakes_result :
+  ?except:string ->
   base_path:string ->
   string ->
   applied_at:float ->
   schedule_ids:string list ->
   reason:string ->
   (int, string) result
-(** Cancel every pending [Schedule_due] stimulus whose [schedule_id] is in the
-    given set, through the exact accepted-cancellation transition. Each
+(** Cancel every pending row that a schedule in the given set left, the
+    scheduler's [Schedule_due] row and the row of a cable alike
+    ({!Keeper_schedule_row.left_by}), through the exact accepted-cancellation
+    transition. The rows of the occurrence [except] stay. Each
     receipt is projected to the reaction ledger right after its commit, so the
     outbox is empty when the call returns: the next entry of the same call and
     the keeper's next turn ack are not refused. Returns the number of pending

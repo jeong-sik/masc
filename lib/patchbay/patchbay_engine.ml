@@ -1,4 +1,4 @@
-type member_status =
+type member_status = Patchbay_loop_laws.Roles.member_status =
   | Member_idle
   | Member_busy
   | Member_stopped

@@ -9,7 +9,8 @@ Inductive issuer := Operator | Scheduled | Turn.
 Inductive action := Cancel | Transfer | Acknowledge | Complete.
 
 (** The adapter compares the automatic address with the current source
-    digest and admission. A withdrawal also requires a scheduled wake.
+    digest and admission. A withdrawal also requires a row that a schedule can
+    leave: the scheduler's own, or a cable's.
     A typed completion and a human acknowledgement share a wire prefix. *)
 Definition accepts (who : issuer) (what : action) (address : bool) :=
   match who, what with

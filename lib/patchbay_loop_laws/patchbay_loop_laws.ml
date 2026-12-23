@@ -575,6 +575,59 @@ module Recipients =
          else Insufficient
  end
 
+module Tick =
+ struct
+  type row =
+  | First_start
+  | Cable_row of bool
+  | Other_row
+
+  (** val opens_on_a_persons_runtime : row -> bool **)
+
+  let opens_on_a_persons_runtime = function
+  | First_start -> true
+  | Cable_row vouched -> vouched
+  | Other_row -> false
+
+  type 'w writer =
+  | Scheduler_writes of 'w
+  | Cable_writes
+  | Owner_not_read
+  | Reply_needs_a_waking_cable
+  | Reply_has_no_row
+
+  (** val writer_of :
+      'a2 option -> bool -> 'a1 Recipients.receiver -> 'a2 writer **)
+
+  let writer_of waking needs_reply = function
+  | Recipients.Open ->
+    (match waking with
+     | Some wake -> Scheduler_writes wake
+     | None ->
+       if needs_reply then Reply_needs_a_waking_cable else Cable_writes)
+  | Recipients.Person _ ->
+    if needs_reply then Reply_has_no_row else Cable_writes
+  | Recipients.Disabled ->
+    if needs_reply then Reply_has_no_row else Cable_writes
+  | Recipients.Unread ->
+    (match waking with
+     | Some _ -> Owner_not_read
+     | None -> if needs_reply then Owner_not_read else Cable_writes)
+
+  type 'e origin =
+  | Scheduled of bool
+  | Carried of 'e
+  | Unrelated
+
+  (** val of_schedule :
+      ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 origin -> bool **)
+
+  let of_schedule same ticks = function
+  | Scheduled own -> own
+  | Carried event -> existsb (same event) ticks
+  | Unrelated -> false
+ end
+
 module Source =
  struct
   type policy =
@@ -779,6 +832,50 @@ module Roles =
                 (hidden scan unread))
          then Cable.Gate_unread
          else Cable.Gate_shuts
+
+  type member_status =
+  | Member_idle
+  | Member_busy
+  | Member_stopped
+
+  (** val resting : member_status -> bool **)
+
+  let resting = function
+  | Member_idle -> true
+  | Member_busy -> false
+  | Member_stopped -> false
+
+  (** val working : member_status -> bool **)
+
+  let working = function
+  | Member_idle -> false
+  | Member_busy -> true
+  | Member_stopped -> false
+
+  (** val all_idle :
+      'a1 roster -> member_status list -> member_status list -> Cable.gate **)
+
+  let all_idle scan members unplaced =
+    match scan with
+    | Absent -> Cable.Gate_shuts
+    | Listed ->
+      if existsb working members
+      then Cable.Gate_shuts
+      else if existsb resting members
+           then if existsb working unplaced
+                then Cable.Gate_unread
+                else Cable.Gate_opens
+           else if existsb resting unplaced
+                then Cable.Gate_unread
+                else Cable.Gate_shuts
+    | Pending _ -> Cable.Gate_unread
+    | Unlisted -> Cable.Gate_unread
+
+  (** val end_asks :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool -> bool **)
+
+  let end_asks same k members held =
+    (||) (mem same k members) held
 
   type 'k target =
   | Named of 'k

@@ -81,6 +81,7 @@ let release_failure_is_permanent (error : Masc_domain.masc_error) =
 
 let still_unroutable ~config producer () =
   Keeper_producer_route.resolve ~config producer
+  |> Result.map_error Keeper_producer_route.failure_to_string
   |> Result.map (function
     | Keeper_producer_route.No_keeper -> true
     | Keeper_producer_route.Keeper _ -> false)

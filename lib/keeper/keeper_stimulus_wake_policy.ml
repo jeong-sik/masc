@@ -116,6 +116,10 @@ let task_verdict_wake_policy ~input_kind authority =
   |> policy_of_laws
 ;;
 
+let cancellation_wake_policy canceller =
+  Laws.cancellation_wake_policy canceller |> policy_of_laws
+;;
+
 let urgency_of_stimulus_wake_policy = function
   | Now -> Keeper_event_queue.Immediate
   | At_tick -> Keeper_event_queue.Normal

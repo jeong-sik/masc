@@ -258,6 +258,39 @@ let retryable_dispatch_failure detail =
   Error (Schedule_runner.Retryable_dispatch_failure detail)
 ;;
 
+(* A recurring schedule advances as soon as its wake is enqueued
+   ([Schedule_store.accept_running]), so while the keeper's autonomous lane
+   does not run, one pending occurrence per period accumulates for one schedule
+   -- 31 on 2026-09-14 -- and the turn that finally runs reads them all as one
+   batch. The occurrence firing now is the current one; the earlier pending ones
+   are superseded by it and are cancelled with that reason, so the queue holds
+   at most one pending occurrence per schedule and every skipped firing is a
+   durable cancellation rather than a silent drop. [except] keeps the row the
+   current occurrence already has. *)
+let supersede_earlier ~except ~base_path ~keeper_name ~now ~schedule_id ~occurrence_id =
+  match
+    Keeper_registry_event_queue.cancel_scheduled_wakes_result
+      ?except
+      ~base_path
+      keeper_name
+      ~applied_at:now
+      ~schedule_ids:[ schedule_id ]
+      ~reason:(Printf.sprintf "superseded by occurrence %s of the same schedule" occurrence_id)
+  with
+  | Ok 0 -> Ok ()
+  | Ok superseded ->
+    Log.Keeper.info
+      "schedule wake superseded %d pending occurrence(s) schedule_id=%s keeper=%s occurrence=%s"
+      superseded
+      schedule_id
+      keeper_name
+      occurrence_id;
+    Ok ()
+  | Error detail ->
+    retryable_dispatch_failure
+      ("scheduled keeper wake could not supersede earlier occurrences: " ^ detail)
+;;
+
 let accept_with_recorded_stimulus
       ~base_path
       ~keeper_name
@@ -524,42 +557,12 @@ let accept_keeper_wake_with_source
        occurrence validate both clocks before withdrawing anything. *)
     retryable_dispatch_failure "scheduled keeper wake timestamps must be finite"
   | Ok (Absent_at _) ->
-    (* A recurring schedule advances as soon as its wake is enqueued
-       ([Schedule_store.accept_running]), so while the keeper's autonomous
-       lane does not run, one pending occurrence per period accumulates for
-       one schedule -- 31 for msx-retro-mania on 2026-09-14 -- and the turn
-       that finally runs reads them all as one batch. The occurrence firing
-       now is the current one; the earlier pending ones are superseded by it
-       and are cancelled with that reason before it is enqueued, so the queue
-       holds at most one pending occurrence per schedule and every skipped
-       firing is a durable cancellation rather than a silent drop. Cancel
-       first, then enqueue: if the enqueue fails, the dispatch is retried and
-       the current occurrence lands then; the earlier ones were superseded by
-       its firing either way. *)
+    (* Cancel first, then enqueue: if the enqueue fails, the dispatch is
+       retried and the current occurrence lands then; the earlier ones were
+       superseded by its firing either way. *)
     let* () =
-      match
-        Keeper_registry_event_queue.cancel_scheduled_wakes_result
-          ~base_path
-          keeper_name
-          ~applied_at:now
-          ~schedule_ids:[ wake.schedule_id ]
-          ~reason:
-            (Printf.sprintf
-               "superseded by occurrence %s of the same schedule"
-               wake.occurrence_id)
-      with
-      | Ok 0 -> Ok ()
-      | Ok superseded ->
-        Log.Keeper.info
-          "schedule wake superseded %d pending occurrence(s) schedule_id=%s keeper=%s occurrence=%s"
-          superseded
-          wake.schedule_id
-          keeper_name
-          wake.occurrence_id;
-        Ok ()
-      | Error detail ->
-        retryable_dispatch_failure
-          ("scheduled keeper wake could not supersede earlier occurrences: " ^ detail)
+      supersede_earlier ~except:None ~base_path ~keeper_name ~now
+        ~schedule_id:wake.schedule_id ~occurrence_id:wake.occurrence_id
     in
     (match
        Keeper_registry_event_queue.enqueue_stimulus_durable_result
@@ -898,18 +901,39 @@ let dispatch_keeper_receipt config (request : Schedule_domain.schedule_request)
   Ok (Schedule_runner.Work_accepted { detail; acceptance_commit })
 ;;
 
+(* What a tick the patchbay did not hand over means for its occurrence. One a
+   later pass or another patch can answer stays due. One that no patch can
+   answer ends, and a recurring schedule goes on to its next. *)
+let patchbay_tick_error refusal =
+  let detail = Patchbay_runtime.schedule_tick_refusal_to_string refusal in
+  match refusal with
+  | Patchbay_runtime.Tick_not_decided (_ : string)
+  | Patchbay_runtime.Reply_needs_a_waking_cable ->
+    Schedule_runner.Retryable_dispatch_failure detail
+  | Patchbay_runtime.Reply_has_no_row ->
+    Schedule_runner.Occurrence_dispatch_rejection detail
+;;
+
 (* How a due occurrence of a [delivery = "patchbay"] schedule reaches its
    Keeper as the patches stand now. Nothing is delivered here, so the due
    scan and the claim both ask. *)
 let patchbay_tick config ~now ~occurrence_id
       (request : Schedule_domain.schedule_request) payload
   =
-  let* keeper_name = body_keeper_name payload in
-  let* message = Schedule_payload_projection.body_required_string payload "message" in
-  let* result_delivery = Schedule_payload_projection.body_result_delivery payload in
+  let body field =
+    Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail) field
+  in
+  let* keeper_name = body (body_keeper_name payload) in
+  let* message =
+    body (Schedule_payload_projection.body_required_string payload "message")
+  in
+  let* result_delivery =
+    body (Schedule_payload_projection.body_result_delivery payload)
+  in
   Patchbay_runtime.schedule_tick ~config ~now ~due_at:request.due_at
     ~schedule_id:request.schedule_id ~occurrence_id ~keeper_name ~message
     ~needs_reply:(Option.is_some result_delivery)
+  |> Result.map_error patchbay_tick_error
 ;;
 
 let dispatch_error_detail = function
@@ -922,10 +946,7 @@ let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
       (request : Schedule_domain.schedule_request) ~commit_acceptance payload =
   let schedule_id = request.schedule_id in
   let occurrence_id = Schedule_occurrence_id.to_string signal.occurrence_id in
-  let* tick =
-    patchbay_tick config ~now ~occurrence_id request payload
-    |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
-  in
+  let* tick = patchbay_tick config ~now ~occurrence_id request payload in
   match tick with
   | Patchbay_runtime.Scheduler_wakes { wake_at; settle } ->
       if wake_at > now then
@@ -951,9 +972,21 @@ let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
             settle (Patchbay_passage.Refused { detail = dispatch_error_detail error });
             Error error)
   | Patchbay_runtime.Tick_only { deliver } ->
+      let retryable result =
+        Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail) result
+      in
+      let* keeper_name = retryable (body_keeper_name payload) in
+      let* queued = retryable (deliver ()) in
+      (* Deliver first: a pass can leave no row, and the earlier one then stays
+         the schedule's last word. If the cancellation fails, the tick is
+         handed over again and finds its own row there. *)
       let* () =
-        deliver ()
-        |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
+        if queued
+        then
+          supersede_earlier ~except:(Some occurrence_id)
+            ~base_path:config.Workspace_utils.base_path ~keeper_name ~now ~schedule_id
+            ~occurrence_id
+        else Ok ()
       in
       let detail =
         dispatch_receipt_to_yojson
@@ -1044,15 +1077,16 @@ let cancel_keeper_schedules config ~keeper_name =
    2026-09-14). Holding the schedule at its current due until the keeper drains
    the pending occurrence makes emission track consumption: at most one pending
    occurrence per instance, and [next_due_after ~now] then skips missed ticks to
-   a single catch-up rather than backfilling them.
+   a single catch-up rather than backfilling them. The row of a cable that
+   carried an occurrence counts like the scheduler's own.
 
    Only heartbeat interval schedules self-clock. A schedule that delivers a
    result, and every non-interval kind, keeps firing on each due; each new
    firing supersedes the earlier pending occurrence of the same schedule
-   ([accept_keeper_wake_occurrence]). The pending
+   ([supersede_earlier]). The pending
    check reads the keeper's own event queue (the authoritative unconsumed
-   signal), so it does not depend on the reaction-ledger ack transition. A queue
-   read failure is fail-open (fire as before) so a transient read never starves
+   signal), so it does not depend on the reaction-ledger ack transition. A read
+   failure is fail-open (fire as before) so a transient read never starves
    the schedule. *)
 let self_clock_holds config ~occurrence_id (request : Schedule_domain.schedule_request) =
   match request.Schedule_domain.recurrence with
@@ -1064,24 +1098,21 @@ let self_clock_holds config ~occurrence_id (request : Schedule_domain.schedule_r
         | Some keeper_name ->
           let base_path = config.Workspace_utils.base_path in
           let module Queue = Keeper_event_queue_persistence in
-          (match Queue.delivery_view_result ~base_path ~keeper_name ~order:`Queue with
-           | Error _ -> false
-           | Ok view ->
+          (* Enqueue can commit before activation or the schedule's acceptance
+             fails. Retrying that exact occurrence repairs the remaining work;
+             only an earlier occurrence holds a new wake back. *)
+          let earlier =
+            Keeper_schedule_row.left_by config
+              ~except:(Schedule_occurrence_id.to_string occurrence_id)
+              ~covers:(fun ~schedule_instance_id ~schedule_id:(_ : string) ->
+                String.equal schedule_instance_id request.schedule_instance_id)
+          in
+          (match earlier, Queue.delivery_view_result ~base_path ~keeper_name ~order:`Queue with
+           | Error _, _ | _, Error _ -> false
+           | Ok earlier, Ok view ->
              List.exists
                (fun (selection : Keeper_event_queue_state.pending_selection) ->
-                  let stimulus = selection.source in
-                  match Keeper_event_queue.scheduled_wake stimulus with
-                  | Some wake ->
-                    String.equal
-                      wake.Keeper_event_queue.schedule_instance_id
-                      request.Schedule_domain.schedule_instance_id
-                    (* Enqueue can commit before activation or the schedule's
-                       acceptance fails. Retrying that exact occurrence repairs
-                       the remaining work; only an earlier occurrence holds a
-                       new wake back. *)
-                    && not (String.equal stimulus.post_id
-                              (Schedule_occurrence_id.to_string occurrence_id))
-                  | None -> false)
+                  earlier selection.source)
                (Queue.outstanding view)))
      | Ok (Some _) | Error _ -> false)
   | Schedule_domain.One_shot | Schedule_domain.Daily _ | Schedule_domain.Cron _ -> false

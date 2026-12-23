@@ -14,6 +14,8 @@ module D = Masc_domain
 module Workspace = Masc.Workspace
 module Keeper_meta_store = Masc.Keeper_meta_store
 module Wake = Masc.Keeper_task_cancellation_wake
+module Registry = Masc.Keeper_registry
+module Signal = Masc.Keeper_keepalive_signal
 module Event_queue = Keeper_event_queue
 
 let now = "2026-08-04T00:00:00Z"
@@ -310,6 +312,126 @@ let test_repeat_delivery_dedups_on_task_identity () =
       (List.length (queued_cancellations ~base_path:config.base_path ~keeper_name:"alpha")))
 ;;
 
+(* Whether a name is a Keeper's can change between two deliveries of one
+   cancellation. The first row stays, with its wake. *)
+let test_repeat_delivery_keeps_the_first_wake () =
+  with_workspace (fun config ->
+    ensure_keeper config ~keeper_name:"alpha";
+    ensure_keeper config ~keeper_name:"beta";
+    seed_task config ~task_id:"task-162" ~created_by:(Some "alpha")
+      ~status:(cancelled ~by:"beta" ~reason:(Some "blocked"));
+    let deliver () =
+      Wake.outcome_label
+        (Wake.notify_author ~config
+           ~actor:(Workspace_hooks.Task_terminal_agent "beta")
+           ~task:(committed_task config "task-162"))
+    in
+    check string "first delivers" "delivered" (deliver ());
+    Unix.unlink (Masc.Keeper_types_profile.keeper_meta_path config "beta");
+    check string "the same cancellation is recognised" "already_present" (deliver ());
+    check (list string) "one row, with the first wake" [ "normal" ]
+      (load_queue ~base_path:config.base_path ~keeper_name:"alpha"
+       |> Event_queue.to_list
+       |> List.map (fun (row : Event_queue.stimulus) ->
+         Event_queue.urgency_to_string row.urgency)))
+;;
+
+let register_running config ~keeper_name =
+  match
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc
+          [ "name", `String keeper_name
+          ; "trace_id", `String ("trace-" ^ keeper_name)
+          ])
+  with
+  | Error detail -> fail ("keeper meta fixture failed: " ^ detail)
+  | Ok meta ->
+    let (_ : Registry.registry_entry) =
+      Registry.For_testing.register ~base_path:config.Workspace.base_path keeper_name meta
+    in
+    ()
+;;
+
+(* A person's cancellation wakes a running author at once. Another Keeper's
+   waits for the author's tick. The queued row records the same choice. *)
+let test_who_cancelled_decides_the_wake ~actor ~by ~urgency ~woken_now () =
+  with_workspace (fun config ->
+    Fun.protect
+      ~finally:(fun () ->
+        Signal.clear_at_tick_pending ~base_path:config.base_path ~keeper_name:"alpha";
+        Registry.For_testing.clear ())
+      (fun () ->
+        List.iter
+          (fun keeper_name -> register_running config ~keeper_name)
+          [ "alpha"; "beta" ];
+        seed_task config ~task_id:"task-181" ~created_by:(Some "alpha")
+          ~status:(cancelled ~by ~reason:(Some "no longer needed"));
+        check string "delivered" "delivered"
+          (Wake.outcome_label
+             (Wake.notify_author ~config ~actor ~task:(committed_task config "task-181")));
+        check (list string) "the row records the wake" [ urgency ]
+          (load_queue ~base_path:config.base_path ~keeper_name:"alpha"
+           |> Event_queue.to_list
+           |> List.map (fun (row : Event_queue.stimulus) ->
+             Event_queue.urgency_to_string row.urgency));
+        (match Registry.get ~base_path:config.base_path "alpha" with
+         | None -> fail "the author is not registered"
+         | Some entry ->
+           check bool "woken at once" woken_now
+             (Masc.Keeper_wake_flag.get entry.fiber_wakeup));
+        check bool "told of its next tick" (not woken_now)
+          (Option.is_some
+             (Signal.at_tick_deadline_opt ~base_path:config.base_path
+                ~keeper_name:"alpha"))))
+;;
+
+(* A record that does not decode still names its Keeper. The row waits in the
+   author's queue, and the canceller is a Keeper: the author is told at its next
+   tick. *)
+let test_an_undecodable_record_names_a_keeper ~undecodable ~contents () =
+  with_workspace (fun config ->
+    ensure_keeper config ~keeper_name:"alpha";
+    ensure_keeper config ~keeper_name:"beta";
+    Out_channel.with_open_text
+      (Masc.Keeper_types_profile.keeper_meta_path config undecodable)
+      (fun out -> output_string out contents);
+    seed_task config ~task_id:"task-183" ~created_by:(Some "alpha")
+      ~status:(cancelled ~by:"beta" ~reason:(Some "blocked"));
+    let notify agent_name =
+      Wake.outcome_label
+        (Wake.notify_author ~config
+           ~actor:(Workspace_hooks.Task_terminal_agent agent_name)
+           ~task:(committed_task config "task-183"))
+    in
+    check string "the author's own cancellation tells nobody" "self_cancelled"
+      (notify "alpha");
+    check string "another Keeper's is delivered" "delivered" (notify "beta");
+    check (list string) "one row, with the wake of a Keeper's cancellation" [ "normal" ]
+      (load_queue ~base_path:config.base_path ~keeper_name:"alpha"
+       |> Event_queue.to_list
+       |> List.map (fun (row : Event_queue.stimulus) ->
+         Event_queue.urgency_to_string row.urgency)))
+;;
+
+(* A record that cannot be read is no proof that no Keeper has the name. *)
+let test_unreadable_record_is_reported ~unreadable ~expected () =
+  with_workspace (fun config ->
+    ensure_keeper config ~keeper_name:"alpha";
+    ensure_keeper config ~keeper_name:"beta";
+    let record = Masc.Keeper_types_profile.keeper_meta_path config unreadable in
+    Unix.unlink record;
+    Unix.symlink "unavailable.json" record;
+    seed_task config ~task_id:"task-182" ~created_by:(Some "alpha")
+      ~status:(cancelled ~by:"beta" ~reason:(Some "blocked"));
+    check string "the failed lookup is the outcome" expected
+      (Wake.outcome_label
+         (Wake.notify_author ~config
+            ~actor:(Workspace_hooks.Task_terminal_agent "beta")
+            ~task:(committed_task config "task-182")));
+    check int "nothing queued" 0
+      (List.length (queued_cancellations ~base_path:config.base_path ~keeper_name:"alpha")))
+;;
+
 let test_terminal_delivery_releases_backlog_and_keeps_committed_task () =
   with_workspace (fun config ->
     ensure_keeper config ~keeper_name:"alpha";
@@ -462,6 +584,26 @@ let () =
                 (Workspace_hooks.Task_terminal_system "alpha"))
         ; test_case "repeat delivery dedups on task identity" `Quick
             test_repeat_delivery_dedups_on_task_identity
+        ; test_case "repeat delivery keeps the first wake" `Quick
+            test_repeat_delivery_keeps_the_first_wake
+        ; test_case "an operator's cancellation wakes at once" `Quick
+            (test_who_cancelled_decides_the_wake
+               ~actor:(Workspace_hooks.Task_terminal_operator "operator")
+               ~by:"operator" ~urgency:"immediate" ~woken_now:true)
+        ; test_case "a cancellation by an agent that is no Keeper wakes at once" `Quick
+            (test_who_cancelled_decides_the_wake
+               ~actor:(Workspace_hooks.Task_terminal_agent "some-mcp-client")
+               ~by:"some-mcp-client" ~urgency:"immediate" ~woken_now:true)
+        ; test_case "another Keeper's cancellation waits for the tick" `Quick
+            (test_who_cancelled_decides_the_wake
+               ~actor:(Workspace_hooks.Task_terminal_agent "beta")
+               ~by:"beta" ~urgency:"normal" ~woken_now:false)
+        ; test_case "the author's record has another schema" `Quick
+            (test_an_undecodable_record_names_a_keeper ~undecodable:"alpha"
+               ~contents:"{}")
+        ; test_case "the canceller's record is damaged" `Quick
+            (test_an_undecodable_record_names_a_keeper ~undecodable:"beta"
+               ~contents:"{")
         ; test_case "terminal delivery releases backlog and keeps the committed Task" `Quick
             test_terminal_delivery_releases_backlog_and_keeps_committed_task
         ] )
@@ -473,6 +615,12 @@ let () =
         ; test_case "task without author" `Quick test_task_without_author_has_no_addressee
         ; test_case "completion is not a cancellation" `Quick
             test_completion_is_not_a_cancellation
+        ; test_case "the author's record cannot be read" `Quick
+            (test_unreadable_record_is_reported ~unreadable:"alpha"
+               ~expected:"author_lookup_failed")
+        ; test_case "the canceller's record cannot be read" `Quick
+            (test_unreadable_record_is_reported ~unreadable:"beta"
+               ~expected:"canceller_lookup_failed")
         ] )
     ; ( "durability"
       , [ test_case "stimulus round trips including absent reason" `Quick

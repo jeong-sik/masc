@@ -283,12 +283,13 @@ path = "{root / "keys" / "studio-box"}"
 def written_for_0_88(root: Path, port: int) -> str:
     """The models as the file of 0.88.0 has them: a table for each model, one for each account that takes it, and a lane.
 
-    One Keeper goes by the default, which is one model of one account, and one by the lane. The accounts are those this
-    computer is signed in to, as in the file that came with 0.88.0, and so are the names of the tables.
+    One Keeper goes by the default, which is one model of one account, and one by the lane. The first three accounts
+    stand as in the file that came with 0.88.0, and the server of our own as the setup of 0.88.0 wrote one: a model the
+    catalog does not name has to have a table of capabilities, or the server takes none of the settings.
     """
     jobs = "".join(f"""
 [runtime.exact_output_lanes.{name}]
-slots = ["studio-box.inkling-2-base"]
+slots = ["glm-coding.glm-5-4"]
 max_output_tokens = 8192
 """ for name in ("librarian_exact", "librarian_memory", "hitl_auto_judge", "board_attention_exact", "verifier_exact"))
     return f"""
@@ -334,6 +335,32 @@ streaming = true
 [codex_subscription.codex-gpt-6-2-sol]
 wizard-default = true
 
+[providers.glm-coding]
+display-name = "GLM Coding Plan"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:{port}/glm-a/api/coding/paas/v4"
+connect-timeout-s = 1200.0
+exact-body-timeout-s = 1200.0
+admission-priority-run-limit = 3
+
+[providers.glm-coding.credentials]
+type = "file"
+path = "{root / "keys" / "glm-a"}"
+
+[models.glm-5-4]
+api-name = "glm-5.4"
+tools-support = true
+thinking-support = true
+preserve-thinking = true
+streaming = true
+
+[models.glm-5-4.capabilities]
+supports-image-input = true
+
+[glm-coding.glm-5-4]
+max-concurrent = 4
+wizard-default = true
+
 [providers.studio-box]
 display-name = "Studio box"
 protocol = "openai-compatible-http"
@@ -346,11 +373,15 @@ path = "{root / "keys" / "studio-box"}"
 
 [models.inkling-2-base]
 api-name = "Inkling-2-Base"
-max-context = 1000000
 tools-support = true
 streaming = true
+max-context = 1000000
+
+[models.inkling-2-base.capabilities]
+reasoning-streaming-format = "none"
 
 [studio-box.inkling-2-base]
+max-context = 1000000
 """
 
 

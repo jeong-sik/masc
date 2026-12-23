@@ -274,13 +274,7 @@ let redact_value_secrets (text : string) : string =
 ;;
 
 let parse_target ~target ~keeper =
-  let trim_opt = function
-    | None -> None
-    | Some s ->
-      let t = String.trim s in
-      if String.equal t "" then None else Some t
-  in
-  match trim_opt target, trim_opt keeper with
+  match String_util.option_trim target, String_util.option_trim keeper with
   | None, _ ->
     Error
       ( "target"
@@ -1146,7 +1140,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               })
          ~default:(Code_default (Val_float 2.0)) ~reload:Hot_reload
          ~description:
-           "iMessage chat.db poll interval in seconds (0.5 to 300.0, default 2.0)." ();
+           "iMessage chat.db poll interval in seconds (0.5 to 300.0)." ();
        push_explicit_runtime_field ~env_knob:Env_setting.String_opt_knob.Imessage_chat_db_path
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"chat_db_path"
          ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload

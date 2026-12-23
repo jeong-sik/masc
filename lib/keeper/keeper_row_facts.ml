@@ -96,30 +96,34 @@ let decision_line line =
   | exception Yojson.Json_error detail -> Not_json detail
 ;;
 
-(* The log is append ordered. A tool call can advance Goal activity but
-   its position within a run is never a Keeper turn. Stop at the first
-   turn. Both readers share this scan and the writer's invalidations. *)
+(* The two observations have independent stopping points. An untimed
+   turn still supplies the verdict. Only the row with the clock can
+   supply the turn ID of that activity. *)
 let observe_lines ~on_invalid lines =
-  let rec scan last activity = function
-    | [] -> { turn = None; activity }
+  let rec scan last observed = function
+    | [] -> observed
     | line :: rest ->
-      match decision_line line with
-      | Decision_row json ->
-        (match activity with
-         | None -> of_turn json
-         | Some _ -> { turn = Some json; activity })
-      | Tool_call ts ->
-        let activity = match activity with None -> Some (ts, None) | Some _ -> activity in
-        scan false activity rest
-      | Other_event -> scan false activity rest
-      | Not_json detail ->
-        on_invalid ~last (Some detail);
-        scan false activity rest
-      | Not_an_object ->
-        on_invalid ~last None;
-        scan false activity rest
+      let next =
+        match decision_line line with
+        | Decision_row json ->
+          let row = of_turn json in
+          let first a b = match a with Some _ -> a | None -> b in
+          { turn = first observed.turn row.turn; activity = first observed.activity row.activity }
+        | Tool_call ts ->
+          if Option.is_some observed.activity then observed
+          else { observed with activity = Some (ts, None) }
+        | Other_event -> observed
+        | Not_json detail ->
+          on_invalid ~last (Some detail);
+          observed
+        | Not_an_object ->
+          on_invalid ~last None;
+          observed
+      in
+      if Option.is_some next.turn && Option.is_some next.activity then next
+      else scan false next rest
   in
-  scan true None (List.rev lines)
+  scan true empty (List.rev lines)
 ;;
 
 (* One cell for each decision record, under the name the file system gives
@@ -148,15 +152,20 @@ type appended =
   | To_the_file_there
   | After_a_rotation
 
-(* The value after [row] was appended, whatever it was before: the row is the
-   record's last line. [None] when the row is not one a read is sure to
-   answer with. *)
-let decision_after row =
+(* A new turn without a clock may displace the last activity beyond
+   either tail boundary. Re-read in that case. With no prior activity,
+   or on a fresh file, the turn is sufficient to answer both questions. *)
+let decision_after appended row previous =
   if not (fits_tail row)
   then None
   else (
     match decision_line row with
-    | Decision_row json -> Some (of_turn json)
+    | Decision_row json ->
+      let current = of_turn json in
+      (match appended, current.activity, previous.activity with
+       | To_the_file_there, None, Some _ -> None
+       | To_the_file_there, Some _, _ | To_the_file_there, None, None
+       | After_a_rotation, _, _ -> Some current)
     | Tool_call _ | Other_event | Not_json _ | Not_an_object -> None)
 
 let appending_decision ~path ~row append =
@@ -181,7 +190,7 @@ let appending_decision ~path ~row append =
     (match appended with
      | After_a_rotation -> File_system_named.removed cells
      | To_the_file_there -> ());
-    Fact_cell.settle cell seen ~step:(fun _ -> decision_after row);
+    Fact_cell.settle cell seen ~step:(decision_after appended row);
     (match cell_the_file_has_now () with
      | None -> ()
      | Some now ->

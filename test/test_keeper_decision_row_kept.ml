@@ -189,6 +189,75 @@ let test_activity_and_turn () =
     check string "the same held turn answers without the file" "turn 8" (shown config))
 ;;
 
+let test_untimed_turn () =
+  with_workspace (fun config ->
+    let last () = Trust.latest_activity ~config ~keeper_name in
+    let activity = check (option (pair (float 0.) (option int))) in
+    let tool = `Assoc [ "event", `String "tool_exec"; "ts_unix", `Int 100 ] in
+    append config tool;
+    activity "prime the mixed record" (Some (100., None)) (last ());
+    append config (row 8);
+    activity "missing time leaves the tool's own clock" (Some (100., None)) (last ());
+    check string "the untimed turn decides" "turn 8" (shown config);
+    append config (`Assoc [ "turn_id", `Int 9; "ts_unix", `Int 110; "ts_unix", `Int 111 ]);
+    check string "a repeated clock still allows a turn" "turn 9" (shown config);
+    activity "no synthetic identity on a previous tool" (Some (100., None)) (last ());
+    for _ = 1 to Keeper_row_facts.decision_window_lines - 2 do append config (row 10) done;
+    activity "activity expires at the same line boundary" None (last ());
+    append config (`Assoc [ "turn_id", `Int 11; "ts_unix", `Int 200 ]);
+    append config (row 12);
+    activity "the previous time keeps its original turn" (Some (200., Some 11)) (last ());
+    with_max_bytes "1" (fun () -> append config (row 13));
+    activity "rotation discards the previous activity" None (last ()))
+;;
+
+let steps = 300
+
+let test_mixed_record_steps () =
+  with_workspace (fun config ->
+    let random = Random.State.make [| 61_996 |] in
+    let activity = check (option (pair (float 0.) (option int))) in
+    let rec run n history =
+      if n <= steps then (
+        let ts = float_of_int n in
+        let json, turn, clock =
+          match Random.State.int random 5 with
+          | 0 -> row n, Some n, None
+          | 1 ->
+            `Assoc [ "event", `String "tool_exec"; "turn", `Int n; "ts_unix", `Float ts ],
+            None, Some (ts, None)
+          | 2 ->
+            `Assoc [ "event", `String "turn"; "turn_id", `Int n; "ts_unix", `Float ts ],
+            Some n, Some (ts, Some n)
+          | 3 ->
+            `Assoc [ "turn_id", `Int n; "ts_unix", `Float ts; "ts_unix", `Null ],
+            Some n, None
+          | _ -> `Assoc [ "event", `String "memory_search"; "ts_unix", `Float ts ], None, None
+        in
+        (* These small records can only reach the line bound. Keep the
+           expected observations directly from the generated facts. *)
+        let rotate = Random.State.bool random && Random.State.int random 17 = 0 in
+        if rotate then with_max_bytes "1" (fun () -> append config json) else append config json;
+        let history =
+          List.take Keeper_row_facts.decision_window_lines
+            ((turn, clock) :: if rotate then [] else history)
+        in
+        let expected_turn = List.find_map fst history in
+        let expected_activity = List.find_map snd history in
+        let verify label =
+          activity label expected_activity (Trust.latest_activity ~config ~keeper_name);
+          check (option int) label expected_turn
+            (Option.bind (Trust.latest_decision_json ~config ~keeper_name)
+               (Keeper_row_facts.turn_number "turn_id"))
+        in
+        verify (Printf.sprintf "writer step %d" n);
+        Keeper_row_facts.decision_records_removed ();
+        verify (Printf.sprintf "file step %d" n);
+        run (n + 1) history)
+    in
+    run 1 [])
+;;
+
 let test_after_side_events () =
   with_workspace (fun config ->
     append config (row 1);
@@ -553,7 +622,6 @@ let test_a_writer_that_another_writer_overtook () =
     check string "the first writer leaves nothing kept" "nothing kept" (kept_at record))
 ;;
 
-let steps = 300
 
 (* Rows of every kind, rotations, and changes made by hand and told, in a
    random order. After each step: a kept row is the row the file gives, and
@@ -605,6 +673,8 @@ let () =
     "keeper_decision_row_kept"
     [ ( "the newest decision row is kept by its writer"
       , [ test_case "turn identity and Goal activity share the bounded read" `Quick test_activity_and_turn
+        ; test_case "mixed record facts agree before and after cache eviction" `Quick test_mixed_record_steps
+        ; test_case "an untimed turn preserves the last activity" `Quick test_untimed_turn
         ; test_case
             "a kept row is read without the file"
             `Quick

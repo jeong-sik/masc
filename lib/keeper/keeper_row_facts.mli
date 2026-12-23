@@ -74,8 +74,9 @@ val appending_decision : path:string -> row:string -> (unit -> appended) -> unit
     The cell is seen before [append] runs and settled after it. A filled
     cell takes the row when the row is a turn decision that, with its newline,
     is at least one byte shorter than the reader's window: that is the
-    newest row a read then finds. For any other row the cell is forgotten and the next reader reads
-    the file. Blank rows and literal line breaks raise [Invalid_argument]
+    newest row a read then finds. If the turn lacks a clock and could evict
+    an earlier activity, or the row is not a turn, the next read fills
+    both observations from the file. Blank rows and literal line breaks raise [Invalid_argument]
     before [append] can rotate or change the file.
     The cell is also forgotten when another append of the record
     settled first, when the file came to exist under another name than the

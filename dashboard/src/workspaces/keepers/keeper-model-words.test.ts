@@ -11,7 +11,9 @@ import { resetShellStateForTests } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { makeAccount, makeExample, makeKeeper, makeService } from '../../test-support/model-settings'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
-import { callNames, callWords, loadCallNames } from '../runtime/model-names'
+import { callWords } from '../runtime/call-words'
+import { callNames, loadCallNames } from '../runtime/model-names'
+import { runtimeAttemptLabel } from './chat-stream-notices'
 import { KeeperHeader } from './keeper-header'
 import { assignedWords, nextAccount } from './keeper-model-words'
 import { KeeperRoster } from './keeper-roster'
@@ -91,6 +93,7 @@ it('names the model and account of a call, the order of a Keeper that is not in 
   serve()
   await loadCallNames('mount')
   expect(callWords(callNames.value, CALL)).toBe('sol high · Codex 「work」')
+  expect(runtimeAttemptLabel({ runtimeId: CALL, attemptIndex: 2 }, callNames.value)).toBe('sol high · Codex 「work」 · 다시 시도 #2')
   expect(rowOf(keeper('planner'))).toContain('「main」 순서')
   expect(rowOf(keeper('reviewer', { active_turn: inTurn }))).toContain('sol high · Codex 「work」')
   expect(rowOf(mine)).toContain('sol high · Codex 「work」')

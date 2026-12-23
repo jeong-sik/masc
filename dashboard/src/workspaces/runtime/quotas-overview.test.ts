@@ -764,7 +764,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     expect(gaugeText(paymentGatedRow)).not.toContain('차단 여부 미확인')
     expect(gaugeText(paymentGatedRow)).not.toContain('한도 수치 미보고')
 
-    // (2) no_runtime pool (runtime_ids: [], standing: null) preserves '런타임 없음'
+    // (2) no_runtime pool (runtime_ids: [], standing: null) preserves '쓰는 모델 없음'
     const noRuntimeScopes: ProviderUsageScope[] = [{
       scope: 'account:no-rt',
       scope_id: 'no-rt-1',
@@ -801,7 +801,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       `, { container: host })
     })
     const noRuntimeRow = host.querySelector('[data-testid="qo-limit-row"]')!
-    expect(gaugeText(noRuntimeRow)).toBe('런타임 없음')
+    expect(gaugeText(noRuntimeRow)).toBe('쓰는 모델 없음')
     expect(gaugeText(noRuntimeRow)).not.toContain('한도 수치 미보고')
 
     // (3) Flat table toggle keeps raw wire identifier in parens when humanized

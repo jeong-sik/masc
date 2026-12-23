@@ -350,7 +350,7 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(seeds[0]).toMatchObject({
       id: 'runtime:open:inst-1:account:scope-a\u0000assignment:lane-a',
       kind: 'runtime',
-      title: '런타임 알림 2건',
+      title: '모델 알림 2건',
     })
     expect(read(differ, 'inst-1', [account, assignment])).toEqual([])
   })
@@ -432,11 +432,11 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(raised).toHaveLength(1)
     expect(raised[0]).toMatchObject({
       id: `runtime:raised:inst-1:verifier_lane:verifier_exact:${OBSERVED + 1}`,
-      title: '판정 레인 막힘 · verifier_exact',
+      title: '내부 작업 막힘 · 일 검증',
       href: '/models',
     })
     expect(raised[0]!.body).toContain('claude.a, openai.b')
-    expect(raised[0]!.body).toContain('자격·한도')
+    expect(raised[0]!.body).toContain('계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요')
     const withRelease: RuntimeAlertRow = {
       ...blocked,
       releaseAt: Date.parse('2026-12-22T09:00:00Z'),
@@ -444,8 +444,8 @@ describe('NotificationDiffer · runtime alerts', () => {
     }
     expect(read(differ, 'inst-1', [withRelease], OBSERVED + 2)).toEqual([])
     const openWithRelease = read(differ, 'inst-2', [withRelease], OBSERVED + 3)
-    expect(openWithRelease[0]!.body).toContain('먼저 풀리는 후보: claude.a')
+    expect(openWithRelease[0]!.body).toContain('먼저 풀리는 모델: claude.a')
     const cleared = read(differ, 'inst-2', [], OBSERVED + 4)
-    expect(cleared.map((seed) => seed.title)).toEqual(['판정 레인 알림 풀림 · verifier_exact'])
+    expect(cleared.map((seed) => seed.title)).toEqual(['내부 작업 알림 풀림 · 일 검증'])
   })
 })

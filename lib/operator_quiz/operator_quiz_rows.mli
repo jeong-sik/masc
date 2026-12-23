@@ -9,9 +9,6 @@ type error = Addon_records.Errors.log_error
 
 type attempt_state = Open | Verdict of Grading.verdict
 
-val graded : Grading.verdict -> bool
-(** [Correct], [Incorrect] and [Skipped]: the verdicts that count as graded. *)
-
 val verdicts :
   Session.t -> Event.Answer_received.t ->
   ((Event.Posed.t * Operator_quiz_parts.Response.t * Grading.verdict) list, [> error ]) result

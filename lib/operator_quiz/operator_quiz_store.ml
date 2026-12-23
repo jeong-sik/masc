@@ -205,8 +205,9 @@ let request_grade store session (posed : Event.Posed.t) response ~dispute =
   let request_id = Bodies.grade_request_id session posed in
   let requested = { Event.Grade_requested.ask_id = posed.ask_id; question_id = posed.question_id; request_id;
                     digest = key } in
-  if store.fits body then Ok [ Event.Grading (Event.Grade_requested requested) ]
-  else
+  match Quiz_grade_laws.once_asked (store.fits body) with
+  | It_waits -> Ok [ Event.Grading (Event.Grade_requested requested) ]
+  | It_failed ->
     Ok [ Event.Grading (Event.Grade_requested requested);
          Event.Grading (Event.Grade_failed { ask_id = posed.ask_id; question_id = posed.question_id; request_id;
                                              kind = Grade_failure.Request_exceeds_frame; detail = None }) ]

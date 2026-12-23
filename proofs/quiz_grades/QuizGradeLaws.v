@@ -246,8 +246,8 @@ Definition is_request {request : Type} (same : request -> request -> bool) (whic
   match one with Asked_for this => same this which | Judged _ _ | Could_not _ | Objected => false end.
 Definition is_result {request : Type} (same : request -> request -> bool) (which : request) (one : line request) : bool :=
   match one with Judged this _ | Could_not this => same this which | Asked_for _ | Objected => false end.
-Definition how_many {request : Type} (is : line request -> bool) (lines : list (line request)) : nat :=
-  length (filter is lines).
+Definition how_many {request : Type} (chosen : line request -> bool) (lines : list (line request)) : nat :=
+  length (filter chosen lines).
 Definition may_follow {request : Type} (same : request -> request -> bool) (lines : list (line request))
     (next : line request) : Prop :=
   match next with

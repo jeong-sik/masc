@@ -5,11 +5,12 @@
     for a judgment, which the grade output brings; until then it is
     [Awaiting_judgment]. The latest judgment of a question decides its
     verdict, over the key too, and a void one takes the question out of the
-    attempts. A skip is a miss. *)
+    attempts. A skip is a miss. All of this is decided by the functions
+    extracted from [proofs/quiz_grades/QuizGradeLaws.v]. *)
 
 module Event = Operator_quiz_event
 
-type verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
+type verdict = Quiz_grade_laws.verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
 
 val verdict_name : verdict -> string
 (** ["correct"], ["incorrect"], ["skipped"], ["awaiting_judgment"], ["void"]. *)
@@ -19,6 +20,9 @@ val equal_verdict : verdict -> verdict -> bool
 val is_miss : verdict -> bool
 (** [Incorrect] and [Skipped]. *)
 
+val is_graded : verdict -> bool
+(** [Correct], [Incorrect] and [Skipped]: the verdicts that count in a score. *)
+
 val by_key : Event.Posed.t -> Operator_quiz_parts.Response.t -> (verdict, [> Addon_records.Errors.log_error ]) result
 (** The verdict before any judgment: chosen ids against the key's as sets,
     a skip, or a written answer awaiting judgment. A choice on a question
@@ -26,16 +30,22 @@ val by_key : Event.Posed.t -> Operator_quiz_parts.Response.t -> (verdict, [> Add
     choose"]); the fold never yields one. *)
 
 val verdict :
-  Event.Posed.t -> Operator_quiz_parts.Response.t -> Event.Judged.t list ->
+  Operator_quiz_session.t -> Event.Posed.t -> Operator_quiz_parts.Response.t ->
   (verdict, [> Addon_records.Errors.log_error ]) result
-(** The last judgment's verdict, or {!by_key} when there is none. *)
+(** The last judgment's verdict in that session, or {!by_key} when there is
+    none. *)
 
 val changed_verdicts :
-  Event.Posed.t -> Operator_quiz_parts.Response.t -> Event.Judged.t list ->
+  Operator_quiz_session.t -> Event.Posed.t -> Operator_quiz_parts.Response.t ->
   (int, [> Addon_records.Errors.log_error ]) result
 (** How many judgments changed a verdict the question already had, from its
     key or an earlier judgment. A first judgment of a written answer
     replaces no verdict. *)
+
+val wants_a_grade : Operator_quiz_session.t -> string -> Operator_quiz_parts.Response.t -> bool
+(** Whether this answer's grade is asked for now, by
+    {!Quiz_grade_laws.wants_a_grade}: a written answer that has no grading
+    yet, or a grade that failed. *)
 
 val response_to : Event.Answer_received.t -> string -> Operator_quiz_parts.Response.t option
 (** The response the answer gives a question: the last that names it. *)

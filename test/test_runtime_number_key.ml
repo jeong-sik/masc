@@ -1,4 +1,4 @@
-(* A provider, model or binding number is declared once in Runtime_number_key:
+(* A number of an account, a model or a step is declared once in Runtime_number_key:
    the parsers read it by that name, and the settings screen shows the kind
    declared there. These tests hold the two sides to one declaration. *)
 
@@ -9,9 +9,9 @@ let table_name : Key.table -> string = function
   | Provider -> "[providers.p]"
   | Provider_usage_read -> "[providers.p.usage-read]"
   | Provider_shared_dispatch -> "[providers.p.shared-dispatch]"
-  | Model -> "[models.m]"
-  | Model_capabilities -> "[models.m.capabilities]"
-  | Binding -> "[p.m]"
+  | Service_model -> "[runtime.services.p.models.m]"
+  | Service_model_capabilities -> "[runtime.services.p.models.m.capabilities]"
+  | Step -> "a step"
 ;;
 
 let test_every_number_reads_back_by_its_name () =
@@ -28,7 +28,7 @@ let test_every_number_reads_back_by_its_name () =
 ;;
 
 (* A runtime.toml that parses, with [key = value] written into [table]. The
-   provider speaks Ollama, whose bindings take repeat-penalty and
+   account speaks Ollama, whose steps take repeat-penalty and
    repeat-last-n; a usage read needs an HTTP key provider, and a shared
    dispatcher needs an admission account. *)
 let document number (table : Key.table) value =
@@ -59,26 +59,33 @@ let document number (table : Key.table) value =
       ; {|state-dir = "/private/worker/state"|}
       ; line
       ]
-    | Provider | Model | Model_capabilities | Binding ->
+    | Provider | Service_model | Service_model_capabilities | Step ->
       [ {|protocol = "ollama-http"|}; {|endpoint = "http://localhost:11434"|} ] @ at Provider
   in
   String.concat
     "\n"
     ([ "[providers.p]" ]
+     (* A run limit orders the queue of an account that declares max-concurrent. *)
+     @ (if Key.equal number Max_concurrent then [] else [ "max-concurrent = 1" ])
      @ provider
-     @ [ "[models.m]"; {|api-name = "m-model"|} ]
-     @ (if Key.equal number Max_context && Key.equal_table table Model
+     @ [ "[runtime.services.p.models.m]"; "tools-support = true" ]
+     @ (if Key.equal number Max_context && Key.equal_table table Service_model
         then []
         else [ "max-context = 8192" ])
-     @ at Model
-     @ [ "[models.m.capabilities]"; "supports-top-k = true"; "supports-min-p = true" ]
-     @ at Model_capabilities
-     @ [ "[p.m]" ]
-     (* A run limit orders the queue of bindings that declare max-concurrent.
-        An account and its binding do not state two numbers. *)
-     @ (if Key.equal number Max_concurrent then [] else [ "max-concurrent = 1" ])
-     @ at Binding
-     @ [ "[runtime]"; {|default = "p.m"|}; "" ])
+     @ at Service_model
+     @ [ "[runtime.services.p.models.m.capabilities]"
+       ; "supports-top-k = true"
+       ; "supports-min-p = true"
+       ]
+     @ at Service_model_capabilities
+     @ [ "[runtime]"
+       ; {|default = "main"|}
+       ; "[runtime.orders.main]"
+       ; Printf.sprintf
+           "steps = [{ %s }]"
+           (String.concat ", " ([ {|service = "p"|}; {|model = "m"|} ] @ at Step))
+       ; ""
+       ])
 ;;
 
 (* Where the parser names a refused value. *)
@@ -90,9 +97,9 @@ let refusal_paths (table : Key.table) key =
      a value its settings refuse. *)
   | Provider_shared_dispatch ->
     [ "providers.p.shared-dispatch." ^ key; "providers.p.shared-dispatch" ]
-  | Model -> [ "models.m." ^ key ]
-  | Model_capabilities -> [ "models.m.capabilities." ^ key ]
-  | Binding -> [ "p.m." ^ key ]
+  | Service_model -> [ "runtime.services.p.models.m." ^ key ]
+  | Service_model_capabilities -> [ "runtime.services.p.models.m.capabilities." ^ key ]
+  | Step -> [ "runtime.orders.main.steps.1." ^ key ]
 ;;
 
 let takes_effect number table value =
@@ -102,16 +109,19 @@ let takes_effect number table value =
     (match table with
      (* max-output-tokens, the one number a capabilities table holds, is
         ignored with a warning when it is not positive. *)
-     | Model_capabilities ->
+     | Service_model_capabilities ->
        List.exists
-         (fun (model : Runtime_schema.model_spec) ->
-            Option.is_some
-              (Option.bind
-                 model.capabilities
-                 (fun (capabilities : Runtime_schema.model_capabilities) ->
-                    capabilities.max_output_tokens)))
-         config.models
-     | Provider | Provider_usage_read | Provider_shared_dispatch | Model | Binding -> true)
+         (fun (service : Runtime_schema.service) ->
+            List.exists
+              (fun (model : Runtime_schema.service_model) ->
+                 Option.is_some
+                   (Option.bind
+                      model.spec.capabilities
+                      (fun (capabilities : Runtime_schema.model_capabilities) ->
+                         capabilities.max_output_tokens)))
+              service.models)
+         config.orders.services
+     | Provider | Provider_usage_read | Provider_shared_dispatch | Service_model | Step -> true)
   | Error errors ->
     if
       List.exists
@@ -272,7 +282,7 @@ let test_a_price_is_a_finite_number () =
             Alcotest.(check bool)
               (Printf.sprintf "%s = %s" (Key.name number) value)
               false
-              (takes_effect number Key.Binding value))
+              (takes_effect number Key.Service_model value))
          [ "inf"; "-inf"; "nan" ])
     [ Key.Price_input; Key.Price_output ]
 ;;

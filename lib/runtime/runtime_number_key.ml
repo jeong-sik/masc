@@ -9,9 +9,9 @@ type table =
   | Provider
   | Provider_usage_read
   | Provider_shared_dispatch
-  | Model
-  | Model_capabilities
-  | Binding
+  | Service_model
+  | Service_model_capabilities
+  | Step
 [@@deriving eq]
 
 type t =
@@ -67,11 +67,14 @@ let name = function
 ;;
 
 let tables = function
-  | Max_context -> [ Provider; Model; Binding ]
-  | Explicit_context_cache_ttl_s -> [ Provider; Model ]
-  | Connect_timeout_s | Exact_body_timeout_s | Admission_priority_run_limit -> [ Provider ]
+  | Max_context -> [ Provider; Service_model ]
+  | Explicit_context_cache_ttl_s -> [ Provider; Step ]
+  | Connect_timeout_s | Exact_body_timeout_s | Admission_priority_run_limit | Max_concurrent ->
+    [ Provider ]
   | Usage_read_refresh_s -> [ Provider_usage_read ]
   | Shared_dispatch_timeout_s -> [ Provider_shared_dispatch ]
+  | Price_input | Price_output -> [ Service_model ]
+  | Max_output_tokens -> [ Service_model_capabilities ]
   | Temperature
   | Top_p
   | Top_k
@@ -79,15 +82,11 @@ let tables = function
   | Context_rollover_threshold
   | Tail_window_messages
   | Compaction_keep_ratio
-  | Agent_compaction_threshold -> [ Model ]
-  | Max_output_tokens -> [ Model_capabilities ]
-  | Max_concurrent -> [ Provider; Binding ]
+  | Agent_compaction_threshold
   | Max_tokens
-  | Price_input
-  | Price_output
   | Num_ctx
   | Repeat_penalty
-  | Repeat_last_n -> [ Binding ]
+  | Repeat_last_n -> [ Step ]
 ;;
 
 type closed_range =

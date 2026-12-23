@@ -139,8 +139,7 @@ let request_value ~path : Otoml.t -> (Schema.request_value, parse_error list) re
 
 let as_taken ~key (value : Schema.request_value) : Schema.request_value =
   let literal =
-    List.find_map (fun table -> Number.in_table table key) [ Number.Model; Binding ]
-    |> Option.map Number.literal
+    Number.in_table Step key |> Option.map Number.literal
   in
   match value, literal with
   | Whole number, Some (Fractional_literal | Either_literal) -> Fraction (Float.of_int number)

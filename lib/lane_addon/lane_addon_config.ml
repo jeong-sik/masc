@@ -199,18 +199,21 @@ type specification = {
   package_source : package_source;
 }
 
-let specification ~manifest_scope ~source_path fields =
-  let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
-    "max_exact_in_flight"; "operator_authority"; "webhooks"] in
-  let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
-    | None -> Ok () | Some (key, _) -> Error ("unknown declaration field: " ^ key) in
-  let* enabled = match List.assoc_opt "enabled" fields with
+let enabled_of_fields fields =
+  match List.assoc_opt "enabled" fields with
     | None -> Ok true (* Accepting deployment stage; existing declarations still run. *)
     | Some (Otoml.TomlBoolean enabled) -> Ok enabled
     | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
     | Some (Otoml.TomlOffsetDateTime _) | Some (Otoml.TomlLocalDateTime _)
     | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _)
-    | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "enabled requires a boolean" in
+    | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "enabled requires a boolean"
+
+let specification ~manifest_scope ~source_path fields =
+  let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
+    "max_exact_in_flight"; "operator_authority"; "webhooks"] in
+  let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
+    | None -> Ok () | Some (key, _) -> Error ("unknown declaration field: " ^ key) in
+  let* enabled = enabled_of_fields fields in
   let* max_exact_in_flight =
     let refused = Error "max_exact_in_flight requires an integer of 1 or more" in
     match List.assoc_opt "max_exact_in_flight" fields with
@@ -462,6 +465,7 @@ let load ~packages ~workspace ~directory =
   | None -> load_inventory ~packages ~workspace ~directory ~scope
 
 let source_authority source_text = Result.bind (toml_table source_text) authority_of_fields
+let source_enabled source_text = Result.bind (toml_table source_text) enabled_of_fields
 
 type package_references = {
   carried : Lane_addon_carried.id list;

@@ -2,6 +2,29 @@
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
 
+type lane =
+  | Workspace_calls
+  | External_services
+
+type gate_mode_recovery =
+  | Recovery_completed of Keeper_gate.operator_recovery_report
+  | Recovery_failed of string
+  | Recovery_not_requested
+
+type mode_refusal =
+  | Auto_judge_unavailable of string
+  | Mode_not_saved of string
+
+val save_mode :
+  config:Workspace.config ->
+  actor:string ->
+  lane ->
+  Keeper_gate_mode.t ->
+  (Keeper_gate_mode.change * gate_mode_recovery, mode_refusal) result
+(** What the approval screen's save does: the Auto Judge has to be available
+    for its mode, open dashboards hear of the change, and calls that waited for
+    the judge are started again. *)
+
 module For_testing : sig
   type gate_mode_recovery =
     | Recovery_completed of Keeper_gate.operator_recovery_report

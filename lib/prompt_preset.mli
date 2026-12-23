@@ -143,6 +143,11 @@ type load_detail =
   | Preset_unavailable of { name : string; reason : string }
 
 val load : base_path:string -> string -> (snapshot, string) result
+
+val snapshot_of_files : name:string -> (string * string) list -> (snapshot, string) result
+(** The snapshot a preset folder of these files holds, by path below the
+    folder. Reads nothing. *)
+
 val load_detail : base_path:string -> string -> load_detail
 (** Stat-validated cached load for detail surfaces (GraphQL [Query.preset]).
     Separates an invalid name, an absent preset directory ([Preset_not_found]),

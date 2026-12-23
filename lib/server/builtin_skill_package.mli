@@ -173,6 +173,18 @@ val replace_reviewed :
     or retirement of the package, including a routine {!install}, replaces the
     backup, so operator changes kept only there are deleted then. *)
 
+val publish_operators :
+  on_wait:(string -> unit) ->
+  base_path:string ->
+  installed_revision:string option ->
+  package ->
+  (string option, error) result
+(** Put a package the operator brought into [.masc/skills]. The whole folder
+    is replaced at once, and the one it replaces moves to the backup entry,
+    whose path is the answer. No receipt is written, so the folder is the
+    operator's from then on. [Revision_conflict] unless the folder there now
+    has [installed_revision] ([None]: there is none). *)
+
 val error_message : error -> string
 val report_to_string : report -> string
 (** One line naming the package, what happened, and the next step when the

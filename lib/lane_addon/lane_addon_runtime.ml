@@ -5164,7 +5164,7 @@ let read_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
     Ok (Lane_addon_declaration.document_to_json document)))
 
 let declaration_writer_key = Eio.Fiber.create_key ()
-let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json = Eio_context.run_on_owner_domain (fun () ->
+let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~config json = Eio_context.run_on_owner_domain (fun () ->
   let write = Option.value ~default:Lane_addon_declaration.write
     (Eio.Fiber.get declaration_writer_key) in
   let* request = Lane_addon_declaration.write_request json in
@@ -5233,7 +5233,10 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
         |> Result.map_error ownership_error) in
     let* () = authorize_document m ~workspace:config.Workspace.base_path ~access receipt.document in
     m.configuration_nudge ();
-    Ok (Lane_addon_declaration.receipt_to_json receipt)))
+    Ok receipt))
+
+let save_declaration ?access ~config json =
+  save_declaration_receipt ?access ~config json |> Result.map Lane_addon_declaration.receipt_to_json
 
 (* Explicit removal edits the desired configuration. Otherwise the next
    reconciliation would legitimately create the just-detached observer again. *)

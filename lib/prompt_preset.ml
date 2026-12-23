@@ -942,6 +942,45 @@ let load_tracked ~base_path name =
         , tracked ))
 ;;
 
+let snapshot_of_files ~name files =
+  let file path = List.assoc_opt path files |> Option.to_result ~none:(path ^ " missing") in
+  let json path = Result.bind (file path) json_of_string in
+  if not (is_valid_name name)
+  then Error ("invalid preset name: " ^ name)
+  else
+    let* manifest = Result.bind (json manifest_file) stored_manifest_of_json in
+    let* () =
+      if String.equal manifest.stored_name name
+      then Ok ()
+      else Error (Printf.sprintf "manifest names preset %S, but its folder is %S" manifest.stored_name name)
+    in
+    let* overrides = file Override.filename in
+    let* prompt_overrides =
+      Override.of_string overrides |> Result.map_error preset_overrides_error_to_string
+    in
+    let* assignments, lanes = Result.bind (json runtime_file) runtime_of_json in
+    let* instructions =
+      List.fold_left
+        (fun rows keeper ->
+          let* rows = rows in
+          let* text = file (instruction_file "" keeper) in
+          Ok ((keeper, text) :: rows))
+        (Ok [])
+        manifest.stored_keepers
+      |> Result.map List.rev
+    in
+    Ok
+      { name
+      ; description = manifest.stored_description
+      ; created_at = manifest.stored_created_at
+      ; default_revisions = manifest.stored_default_revisions
+      ; prompt_overrides
+      ; instructions
+      ; assignments
+      ; lanes
+      }
+;;
+
 type load_detail =
   | Preset_loaded of snapshot
   | Preset_invalid_name of string

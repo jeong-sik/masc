@@ -101,12 +101,16 @@ let standing ~keeper_name ~chat_writer route : Patchbay_runtime.connector_standi
 ;;
 
 (* The outbound text and a description of each block and file. *)
-let draft_of_reply ({ text; blocks; files; stage = _ } : Keeper_chat_slack.outgoing_reply) =
+let draft_of_reply ({ text; blocks; files; unavailable_files; stage = _ } : Keeper_chat_slack.outgoing_reply) =
   let file ({ filename; title; content_type; size_bytes; stand_in } : Keeper_chat_slack.outgoing_file) =
     Keeper_chat_review.File
       { name = Some filename; title; media_type = content_type; bytes = size_bytes; stand_in }
   in
-  let parts = List.map file files @ List.map (fun block -> Keeper_chat_review.Block block) blocks in
+  let parts =
+    List.map file files
+    @ List.init unavailable_files (fun _ -> Keeper_chat_review.Unavailable)
+    @ List.map (fun block -> Keeper_chat_review.Block block) blocks
+  in
   Keeper_chat_review.draft ~private_refs:[] ~text ~parts
 ;;
 

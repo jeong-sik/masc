@@ -1,0 +1,28 @@
+(** The operator quiz calls these. Counts are small, so [nat] extracts to OCaml
+    [int]. The history of one answer is only for the proofs and stays out of the
+    extracted module. Disabling Extraction Optimize keeps every constructor
+    named in each match. *)
+
+From Stdlib Require Import ExtrOcamlBasic.
+From MascQuizGrades Require Import QuizGradeLaws.
+
+Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
+  "(fun z s n -> if n <= 0 then z () else s (n - 1))".
+Unset Extraction Optimize.
+Set Extraction Output Directory ".".
+Extraction Language OCaml.
+Extraction "quiz_grade_laws.ml"
+  by_key
+  judged
+  worth_of
+  standing_of
+  may_follow
+  wants_a_grade
+  once_asked
+  object_to
+  replaced
+  missed
+  graded
+  is_a_try
+  owed
+  streak.

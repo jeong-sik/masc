@@ -1,12 +1,9 @@
 /**
- * Cross-surface Bilingual UI Copy SSOT (`ko` | `en`) paired with TUI `Say.t`
- * (`lib/masc_tui/core/say.ml`) and `dashboard/design-system/SPEC.md` §7.
+ * Words the dashboard says in more than one place, in Korean and English: navigation, common
+ * actions, reload scopes, what a running turn does and Task states. The TUI has its own words
+ * (`Say.make` at each screen).
  *
- * - Closed language union (`'ko' | 'en'`).
- * - Strict language parser (`parseUiLang` returns `null` for unknown codes).
- * - Closed key tables for workspaces, settings categories, common actions,
- *   feedback states, reload scopes, diff statuses, running-turn activities,
- *   Task states, and the 16 closed `Prompt_block_id` labels.
+ * `parseUiLang` returns `null` for a language code it does not know.
  */
 
 import { signal } from '@preact/signals-react'
@@ -55,19 +52,6 @@ export function currentUiLang(): UiLang {
 export function resolveCopy(entry: BilingualCopy, lang: UiLang = currentUiLang()): string {
   return lang === 'en' ? entry.en : entry.ko
 }
-
-export const WORKSPACE_COPY = Object.freeze({
-  pulse: { ko: '펄스', en: 'Pulse' },
-  work: { ko: '작업', en: 'Work' },
-  knowledge: { ko: '지식', en: 'Knowledge' },
-  keepers: { ko: '키퍼', en: 'Keepers' },
-  runtime: { ko: '런타임', en: 'Runtime' },
-  infra: { ko: '인프라', en: 'Infra' },
-  settings: { ko: '설정', en: 'Settings' },
-  account: { ko: '계정', en: 'Account' },
-} as const satisfies Record<string, BilingualCopy>)
-
-export type WorkspaceCopyKey = keyof typeof WORKSPACE_COPY
 
 /**
  * Dashboard L0 trunk & footer anchor labels (`ko` | `en`).
@@ -240,15 +224,6 @@ export const COMMON_COPY = Object.freeze({
 
 export type CommonCopyKey = keyof typeof COMMON_COPY
 
-export const DIFF_STATUS_COPY = Object.freeze({
-  added: { ko: '추가됨', en: 'Added' },
-  removed: { ko: '제거됨', en: 'Removed' },
-  changed: { ko: '변경됨', en: 'Changed' },
-  unchanged: { ko: '동일', en: 'Unchanged' },
-} as const satisfies Record<string, BilingualCopy>)
-
-export type DiffStatusKey = keyof typeof DIFF_STATUS_COPY
-
 /** What a running turn is doing. The Keeper chat, the roster line and
  *  Quotas · 지금 say the same state with the same word. Those lines are
  *  written in Korean, so they read `.ko` and stay in one language whatever
@@ -301,40 +276,6 @@ export const RELOAD_SCOPE_COPY = Object.freeze({
   },
 })
 
-/** Closed 16 `Prompt_block_id` labels matching `prompt-capture-wire.ts` and `SPEC.md` §7.3. */
-export const PROMPT_BLOCK_COPY = Object.freeze({
-  keeper_instructions: { ko: '키퍼 지침', en: 'Keeper Instructions' },
-  dynamic_context: { ko: '동적 컨텍스트', en: 'Dynamic Context' },
-  active_goals: { ko: '활성 목표', en: 'Active Goals' },
-  direct_input_source: { ko: '직접 입력 출처', en: 'Direct Input Source' },
-  completion_authority: { ko: '완료 판정 권한', en: 'Completion Authority' },
-  goals_awaiting_proof: { ko: '증명 대기 목표', en: 'Goals Awaiting Proof' },
-  constitution_amendments: { ko: '헌법 개정 사항', en: 'Constitution Amendments' },
-  temporal_summary: { ko: '시간 경과 요약', en: 'Temporal Summary' },
-  memory_os_recall: { ko: '메모리 OS 회상', en: 'Memory OS Recall' },
-  librarian_working_context: { ko: '사서 작업 컨텍스트', en: 'Librarian Working Context' },
-  recalled_memory: { ko: '회상된 기억', en: 'Recalled Memory' },
-  recalled_memory_status: { ko: '기억 회상 상태', en: 'Recalled Memory Status' },
-  operator_note: { ko: '운영자 메모', en: 'Operator Note' },
-  skill_compositions: { ko: '스킬 조합', en: 'Skill Compositions' },
-  arrived_stimuli: { ko: '도착한 자극', en: 'Arrived Stimuli' },
-  meter: { ko: '계기판', en: 'Meter' },
-} as const satisfies Record<string, BilingualCopy>)
-
-export type PromptBlockCopyKey = keyof typeof PROMPT_BLOCK_COPY
-
 export function tCommon(key: CommonCopyKey, lang?: UiLang): string {
   return resolveCopy(COMMON_COPY[key], lang)
-}
-
-export function tWorkspace(key: WorkspaceCopyKey, lang?: UiLang): string {
-  return resolveCopy(WORKSPACE_COPY[key], lang)
-}
-
-export function tDiffStatus(key: DiffStatusKey, lang?: UiLang): string {
-  return resolveCopy(DIFF_STATUS_COPY[key], lang)
-}
-
-export function tPromptBlock(key: PromptBlockCopyKey, lang?: UiLang): string {
-  return resolveCopy(PROMPT_BLOCK_COPY[key], lang)
 }

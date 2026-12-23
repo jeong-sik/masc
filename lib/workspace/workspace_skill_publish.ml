@@ -36,6 +36,11 @@ type audit_observation =
   | Audit_call_returned
   | Audit_unconfirmed
 
+let audit_observation_to_string = function
+  | Audit_call_returned -> "audit_call_returned"
+  | Audit_unconfirmed -> "unconfirmed"
+;;
+
 type skill_kind = Instruction_skill_kind
 
 let skill_kind_to_string = function

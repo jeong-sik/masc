@@ -96,16 +96,11 @@ let skill_editor_error_status = function
    ("audit_call_returned" | "unconfirmed", matching [Workspace_skill_publish]),
    whereas the audit entry's own [status] field ("write_outcome_unknown", etc.)
    records the skill package disk-write outcome. *)
-let skill_audit_status_to_string = function
-  | Workspace_skill_publish.Audit_call_returned -> "audit_call_returned"
-  | Workspace_skill_publish.Audit_unconfirmed -> "unconfirmed"
-;;
-
 let with_skill_audit_status audit json =
   match audit, json with
   | None, json -> json
   | Some audit, `Assoc fields ->
-    `Assoc (fields @ [ "audit_status", `String (skill_audit_status_to_string audit) ])
+    `Assoc (fields @ [ "audit_status", `String (Workspace_skill_publish.audit_observation_to_string audit) ])
   | Some _, json -> json
 ;;
 

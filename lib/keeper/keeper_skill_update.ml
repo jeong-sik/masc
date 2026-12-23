@@ -44,15 +44,6 @@ let field_names =
   ]
 ;;
 
-let evidence_strings items =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | `String value :: rest -> loop (value :: acc) rest
-    | _ :: _ -> Error (Malformed "evidence entries must be strings")
-  in
-  loop [] items
-;;
-
 let string_field fields name =
   match List.assoc_opt name fields with
   | Some (`String value) -> Ok value
@@ -86,7 +77,10 @@ let request ~config ~capability_surface ~keeper_name =
       in
       match List.assoc_opt "evidence" fields with
       | Some (`List items) ->
-        let* strings = evidence_strings items in
+        let* strings =
+          Keeper_skill_tool.evidence_strings items
+          |> Result.map_error (fun message -> Malformed message)
+        in
         let* evidence =
           Update.evidence_of_list strings
           |> Result.map_error (fun error -> Invalid_evidence error)
@@ -105,26 +99,11 @@ let request ~config ~capability_surface ~keeper_name =
   | _ -> Error (Malformed "Expected an object of Skill update arguments")
 ;;
 
-let failure ~class_ ~effect_disposition ~code ~message fields =
-  Keeper_tool_execution.failure_data
-    ~class_
-    ~effect_disposition
-    ~message
-    (`Assoc
-       ([ "ok", `Bool false; "error", `String code; "message", `String message ]
-        @ fields))
-;;
-
 let refusal_class_and_effect = function
   | Update.Request_refused -> Tool_result.Policy_rejection, Tool_result.Proven_pre_effect
   | Update.Reference_stale -> Tool_result.Policy_rejection, Tool_result.Proven_pre_effect
   | Update.Source_unavailable -> Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect
   | Update.Write_outcome_unknown -> Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
-;;
-
-let audit_fields = function
-  | Update.Audit_call_returned -> [ "audit_status", `String "audit_call_returned" ]
-  | Update.Audit_unconfirmed -> [ "audit_status", `String "unconfirmed" ]
 ;;
 
 let previous_fields = function
@@ -146,7 +125,7 @@ let current_fields = function
 let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
   match request ~config ~capability_surface ~keeper_name args with
   | Error error ->
-    failure
+    Keeper_skill_tool.failure
       ~class_:Tool_result.Policy_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect
       ~code:(request_error_code error)
@@ -203,7 +182,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
     | Ok { Update.update = Updated_and_published { reference; snapshot_revision; kind; diagnostics }; audit; previous } ->
       Keeper_tool_execution.success_data
         (`Assoc
-            (identity @ audit_fields audit @ previous_fields previous
+            (identity @ Keeper_skill_tool.audit_fields audit @ previous_fields previous
              @ [ "ok", `Bool true
                ; "status", `String "updated_and_published"
                ; "reference", Skill_reference.to_yojson reference
@@ -217,7 +196,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
          the edit is already in place instead of hunting a failure. *)
       Keeper_tool_execution.success_data
         (`Assoc
-            (identity @ audit_fields audit
+            (identity @ Keeper_skill_tool.audit_fields audit
              @ [ "ok", `Bool true
                ; "status", `String "unchanged"
                ; "reference", Skill_reference.to_yojson reference
@@ -229,12 +208,12 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
                      "The file already held exactly this text, so no write happened." )
                ]))
     | Ok { Update.update = Updated_but_unpublished { reference; reason; kind; diagnostics }; audit; previous } ->
-      failure
+      Keeper_skill_tool.failure
         ~class_:Tool_result.Runtime_failure
         ~effect_disposition:Tool_result.Proven_post_effect
         ~code:"updated_but_unpublished"
         ~message:reason
-        (identity @ audit_fields audit @ previous_fields previous
+        (identity @ Keeper_skill_tool.audit_fields audit @ previous_fields previous
          @ [ "status", `String "updated_but_unpublished"
            ; "reference", Skill_reference.to_yojson reference
            ; "reason", `String reason
@@ -242,7 +221,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
            ; "diagnostics", `List (List.map (fun value -> `String value) diagnostics)
            ])
     | Error Update.Not_installed ->
-      failure
+      Keeper_skill_tool.failure
         ~class_:Tool_result.Dependency_unavailable
         ~effect_disposition:Tool_result.Proven_pre_effect
         ~code:"skill_update_not_installed"
@@ -250,7 +229,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
         identity
     | Error (Update.Refused { code; message; cause; audit; current; previous }) ->
       let class_, effect_disposition = refusal_class_and_effect cause in
-      let audit_fields = match audit with None -> [] | Some value -> audit_fields value in
-      failure ~class_ ~effect_disposition ~code ~message
+      let audit_fields = match audit with None -> [] | Some value -> Keeper_skill_tool.audit_fields value in
+      Keeper_skill_tool.failure ~class_ ~effect_disposition ~code ~message
         (identity @ audit_fields @ current_fields current @ previous_fields previous)
 ;;

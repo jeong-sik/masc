@@ -27,19 +27,6 @@ let resolve_source ~draft_context ~config ~package_id =
     |> Result.map_error (fun error -> Artifact_fetch_failed error)
 ;;
 
-let failure ~class_ ~code ~message fields =
-  Keeper_tool_execution.failure_data
-    ~class_
-    ~effect_disposition:Tool_result.Proven_pre_effect
-    ~message
-    (`Assoc
-       ([ "ok", `Bool false
-        ; "error", `String code
-        ; "message", `String message
-        ]
-        @ fields))
-;;
-
 (* The verdict names the exact bytes it judged by a digest computed here from
    the bytes [Keeper_peer_artifact.fetch] returned, never by the caller's
    reference metadata and never as a normalized artifact reference. A
@@ -128,7 +115,8 @@ end
 let handle ~descriptors ~draft_context ~config ~args =
   match request args with
   | Error message ->
-    failure ~class_:Tool_result.Policy_rejection ~code:"invalid_skill_validation_request"
+    Keeper_skill_tool.failure ~effect_disposition:Tool_result.Proven_pre_effect
+      ~class_:Tool_result.Policy_rejection ~code:"invalid_skill_validation_request"
       ~message []
   | Ok (source, package_id) ->
     (match resolve_source ~draft_context ~config ~package_id source with
@@ -136,7 +124,8 @@ let handle ~descriptors ~draft_context ~config ~args =
         let code = match error with
           | Keeper_peer_artifact.Absent _ -> "artifact_not_found"
           | Keeper_peer_artifact.Unreadable _ -> "artifact_read_failed" in
-        failure ~class_:(Keeper_peer_artifact.fetch_error_class error) ~code
+        Keeper_skill_tool.failure ~effect_disposition:Tool_result.Proven_pre_effect
+          ~class_:(Keeper_peer_artifact.fetch_error_class error) ~code
           ~message:(Keeper_peer_artifact.fetch_error_to_string error) []
       | Ok source_text ->
         let directory = Skill_reference.package_id_to_string package_id in
@@ -195,7 +184,8 @@ let handle ~descriptors ~draft_context ~config ~args =
              | true -> ("cached", `Bool true) :: fields
              | false -> fields
            in
-           failure ~class_ ~code ~message fields
+           Keeper_skill_tool.failure ~effect_disposition:Tool_result.Proven_pre_effect
+             ~class_ ~code ~message fields
        in
        (match Repeat_cache.find key descriptors with
         | Some cached -> emit ~cached:true cached

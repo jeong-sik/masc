@@ -17,12 +17,6 @@ let order_to_string = function
   | Spread_by_keeper -> "spread_by_keeper"
 ;;
 
-let order_of_string = function
-  | "fixed" -> Some Fixed
-  | "spread_by_keeper" -> Some Spread_by_keeper
-  | _ -> None
-;;
-
 type step =
   { runtime_ids : string list
   ; order : order

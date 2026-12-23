@@ -1686,7 +1686,7 @@ status: reference
   `Exact-output route`이고, Keeper turn이 runtime 후보를 시도하는 순서
   (`Runtime Candidate Order`)와 다른 층이다.
   경계: 코드와 문서가 lane이라는 말을 네 곳에 더 쓴다. 뜻이 모두 다르다.
-  `[runtime.lanes.<이름>]` 표와 `Runtime_lane.t`는 **Runtime Candidate Order**다.
+  `[runtime.orders.<이름>]` 표를 읽은 `Runtime_lane.t`는 **Runtime Candidate Order**다.
   공식 클라이언트가 turn을 도는 경로는 **Official Client Lane**이다.
   `Keeper_memory_lane`은 Keeper 하나의 Librarian 작업을 줄 세우는 **Memory queue**다.
   `Keeper_lane.t`는 Keeper 하나가 turn을 도는 fiber다. 넷 다 이름만 같고 이 항목의
@@ -1750,12 +1750,11 @@ status: reference
 
 **Runtime Candidate Order (런타임 후보 순서)**
 : Keeper turn이 배정된 runtime이 실패했을 때 시도할 runtime 후보의 순서 있는 목록.
-  `[runtime.lanes.<이름>]` 표가 이름을 붙이고 `Runtime_lane.t`(`{id; candidates}`)가
-  그 값이다. TUI 화면은 "runtime candidate order"로 읽는다. Keeper를
-  특정 lane에 배정할 수 있고, 배정된 Keeper는 그 lane의 후보 순서를 따른다.
-  Dashboard Settings는 선언된 후보 순서를 편집하며, 저장 전에 읽은 source revision이
-  바뀌었으면 충돌로 거절해 새 순서를 덮어쓰지 않는다. 빈 후보 목록은 lane 제거와
-  다른 편집이므로 거절되고, lane 제거는 별도 동작이다.
+  `[runtime.orders.<이름>]` 표가 이름을 붙이고 서비스와 모델을 칸으로 적는다. 칸마다 그
+  서비스의 계정들이 답하고, 펼친 값이 `Runtime_lane.t`다. Keeper는 순서에 배정되고
+  그 순서를 따른다. 모델 화면은 저장 전에 읽은 source revision이 바뀌었으면 충돌로
+  거절해 새 순서를 덮어쓰지 않는다. 칸이 없는 순서는 거절하고, 순서를 없애는 것은
+  별도 동작이다.
   `[runtime.media].vision_reader`(또는 자동 파생되는 vision runtimes)와
   exact-output lane의 slot 우선순위 failover(`docs/spec/05-keeper-agent.md`의
   "8.x Keeper별 exact-output lane 우선순위")는
@@ -2851,13 +2850,10 @@ status: reference
   → [Fusion_judge_parse](../../lib/fusion_core/fusion_judge_parse.mli)
 
 **Fusion Route (경로 이름)**
-: Fusion 자리에 적히는 값. Keeper 배정과 같은 규칙(`Runtime.resolve_assignment`)으로
-  푼다 — `[runtime.lanes.<이름>]`이 있으면 그 lane 의 후보 목록, 없고 런타임 id 이면 그
-  런타임 하나짜리 후보 목록. 한 자리는 후보를 적힌 순서로 시도하고 처음 쓸 수 있는
-  답에서 멈춘다(panel 은 비어 있지 않은 글, judge 는 파싱을 통과한 종합). 적힌 이름이
-  로드된 lane 도 런타임도 아니면 `Unknown_route`, 런타임의 카탈로그 행이 없으면
-  `Route_unavailable` typed 실패다. 배포 preset 의 자리 이름은 같은 파일이 선언한 lane
-  이나 `[provider.model]` 바인딩이어야 하며, 아니면 첫 실행이 아니라 빌드에서 잡힌다.
+: Fusion 자리에 적히는 값. `[runtime.orders]` 의 순서 이름이다. 한 자리는 그 순서의
+  후보를 적힌 순서로 시도하고 처음 쓸 수 있는 답에서 멈춘다(panel 은 비어 있지 않은 글, judge 는 파싱을 통과한 종합). 적힌 이름이
+  순서가 아니면 `Unknown_route` typed 실패다. 배포 preset 의 자리 이름은 같은 파일이
+  선언한 순서여야 하며, 아니면 첫 실행이 아니라 빌드에서 잡힌다.
   용어집 `Exact-output route`(Librarian 같은 단독 모델 작업의 목적별 실행 경로)와 다른
   층이다 — 이쪽은 Fusion 자리의 runtime 후보 순서를 지목한다.
   → [Fusion_seat](../../lib/fusion/fusion_seat.mli)

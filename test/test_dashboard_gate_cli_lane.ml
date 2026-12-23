@@ -53,7 +53,7 @@ let lane slot_ids : Runtime_schema.exact_output_lane_decl =
   ; enabled = true
   ; steps = Own []
   ; slot_ids
-  ; max_output_tokens = Some 4_096; thinking = None
+  ; max_output_tokens = Some 4_096
   }
 
 let assert_slots expected json =

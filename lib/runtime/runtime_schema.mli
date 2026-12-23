@@ -35,8 +35,7 @@ type exact_slot_kind =
 
 val exact_slot_kind_of_api_format : api_format -> exact_slot_kind
 (** How an exact-output lane calls a slot that names a runtime of this format.
-    One [slots] list holds both kinds in walk order; the kind is read from the
-    runtime the id names, never from where the id is written. *)
+    A job walks both kinds in the order of its steps. *)
 
 val exact_slot_kind_key : exact_slot_kind -> string
 (** ["http"] or ["cli"]: the wire name of the kind. *)
@@ -553,9 +552,8 @@ type binding =
 
 (** {1 Lanes}
 
-    Ordered failover candidate lists declared in [runtime.lanes.<id>].
-    Declarations carry opaque runtime ids; [Runtime] resolves them to
-    materialized runtimes at load time. *)
+    What a walk calls, in order. Declarations carry opaque runtime ids;
+    [Runtime] resolves them to materialized runtimes at load time. *)
 
 type lane_decl =
   { id : string
@@ -735,10 +733,6 @@ val exact_lane_table_name : exact_lane_owner -> string
     {!Toml_line_editor.render_key}, so a declaration id that is not a bare key
     is quoted. *)
 
-val exact_lane_slots_key : string
-(** ["slots"]: the one key of an exact lane table that lists its slots, in
-    walk order (RFC exact-lane-walks-one-slot-list). *)
-
 (** What [\[runtime.media\]] names a model for. *)
 type media_seat =
   | Reads_images
@@ -761,8 +755,8 @@ type step_place =
 (** Whose steps a job goes by. *)
 type job_steps =
   | Own of answered_step list
-        (** [steps] of its table, as an order lists its own. Empty when the
-            table lists [slots]. *)
+        (** [steps] of its table, as an order lists its own. Empty for a table
+            that is off and lists none, in a file without a default order. *)
   | Follows_default of order
         (** The table names no model, or MASC has a job the file has no table
             for: it goes by the order [\[runtime\].default] names. *)
@@ -776,7 +770,7 @@ type exact_output_lane_decl =
             already acquired immutable run snapshots are unaffected. *)
   ; steps : job_steps
   ; slot_ids : string list
-        (** [slots], or the calls of [steps] — the ids the lane walks, in walk
+        (** The calls of [steps] — the ids the lane walks, in walk
             order. An id names a runtime of either kind
             ({!exact_slot_kind_of_api_format}). A call to an account that is off
             or takes no job is left out when nobody named the account for the
@@ -789,12 +783,6 @@ type exact_output_lane_decl =
             provider's default applies (or, on a wire that requires the
             field, the catalog maximum). The catalog's [max_output_tokens]
             is a validation bound and is never sent in its place. *)
-  ; thinking : bool option
-        (** [thinking] — [Some flag] sends [enable_thinking = flag] on every
-            HTTP slot of the lane. [None] leaves each slot's catalog default
-            (the model's [thinking-support]). Every slot of an enabled lane must be
-            able to carry the setting; registry publication refuses the lane
-            and names the slot otherwise ([Lane_thinking_not_encodable]). *)
   }
 [@@deriving show, eq]
 
@@ -802,17 +790,11 @@ val unstated_job : Standalone_lane.t -> exact_output_lane_decl
 (** A job of MASC as a file without a word on it leaves it: on, and with no
     model named. *)
 
-(** What the file names to answer a job or a media seat. Steps come to runtime
-    ids as well, so the ids alone do not say which of the two it lists. *)
-type named_models =
-  | Steps of answered_step list
-  | Runtime_ids of string list
-  | No_model
+val steps_of_job : exact_output_lane_decl -> answered_step list
+(** Its own, or those of the default order it follows ({!follows_default}). *)
 
-val models_of_job : exact_output_lane_decl -> named_models
-(** [Steps] are its own, or those of the default order it follows
-    ({!follows_default}). What a job without a step comes to is decided here
-    alone: [No_model], and the job does not run. *)
+val names_no_model : exact_output_lane_decl -> bool
+(** Whether nothing names a model for the job, which then does not run. *)
 
 val follows_default : exact_output_lane_decl -> bool
 
@@ -886,19 +868,18 @@ type media_overrides =
   { vision_reader : string option
   ; image_generator : string option
   ; steps : (media_seat * answered_step) list
-    (** The seats written as a step. The field of such a seat holds the runtime
-        of the first account of the step that is on. *)
+    (** The step of each seat. The field of the seat holds the runtime of the
+        first account of the step that is on. *)
   }
 [@@deriving show, eq]
 
 val empty_media_overrides : media_overrides
 
 val runtime_of_seat : media_overrides -> media_seat -> string option
-(** The runtime the seat calls: the one it names, or the first of its step. *)
+(** The runtime the seat calls: the first of its step. *)
 
-val models_of_seat : media_overrides -> media_seat -> named_models
-(** One step or one runtime id. MASC finds a model for a seat of [No_model] by
-    itself. *)
+val step_of_seat : media_overrides -> media_seat -> answered_step option
+(** MASC finds a model for a seat without one by itself. *)
 
 type config =
   { providers : provider list
@@ -906,31 +887,27 @@ type config =
   ; bindings : binding list
   ; default_runtime_id : string option
   ; spare_lane_id : string option
-    (** [\[runtime\].spare] — a declared [\[runtime.lanes\]] lane whose
-        candidates an operator Keeper turn walks after its own assignment's.
-        Absent, no turn walks past its assignment. An id no conversation lane
-        has is rejected at load. *)
+    (** [\[runtime\].spare] — the order an operator Keeper turn walks after its
+        own. Absent, no turn walks past its assignment. A name no order has is
+        rejected at load. *)
   ; keeper_assignments : (string * string) list
-    (** [\[runtime.assignments\]] — keeper name → runtime id ["provider.model"].
-        Sole SSOT for keeper-to-runtime assignment. A
-        keeper absent from this table routes to the default runtime; an
-        assignment to an unknown id is rejected at load. The id is an opaque
-        binding key (only the AGENT_CORE adapter parses it into provider/model/spec). *)
+    (** [\[runtime.assignments\]] — keeper name → the name of its order.
+        Sole SSOT for keeper-to-runtime assignment. A keeper absent from this
+        table goes by the default order; a name no order has is rejected at
+        load. *)
   ; media : media_overrides
     (** Optional [\[runtime.media\]] overrides ([vision_reader], [image_generator]).
-        Each present id must resolve to a configured runtime at load. *)
+        Each holds a step. *)
   ; media_readers : media_reader_decl list
     (** [\[\[media_readers\]\]] — complete declarations in source order.
         Absence and an explicit empty list both mean no declared readers. *)
   ; orders : orders
   ; lane_decls : lane_decl list
-    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists — and the
-        lane each order of [orders] walks as.
-        Declarations are resolved against materialized runtimes at load time;
-        an unknown candidate id is rejected like [\[runtime\].default]. *)
+    (** The lane each order of [orders] walks as. *)
   ; exact_output_lane_decls : exact_output_lane_decl list
-    (** Raw ordered AGENT_CORE target references from
-        [\[runtime.exact_output_lanes.<id>\]]. *)
+    (** The internal jobs: [\[runtime.exact_output_lanes.<id>\]] and
+        [\[runtime.addon_exact_lanes\]], and the jobs of MASC the file says
+        nothing of. *)
   ; exec_ssh_endpoints : Exec_ssh_endpoint.t list
     (** [\[exec.ssh.endpoints.<name>\]] — SSH remote execution endpoint
         registry (Phase 1 SSH lane, spec §4.2). Keeper TOML [remote_endpoint]
@@ -972,8 +949,8 @@ val same_question : order_step -> order_step -> bool
     states say who answers it, not what it asks. *)
 
 val steps_by_place : config -> (step_place * answered_step list) list
-(** Every step of the file, by the place that lists it. A job that lists
-    [slots] or follows the default order has none of its own. *)
+(** Every step of the file, by the place that lists it. A job that follows the
+    default order has none of its own. *)
 
 val is_job_turned_off : exact_output_lane_decl list -> step_place -> bool
 (** Whether the place is a job that is off. It calls nobody, so a step of it that
@@ -996,5 +973,6 @@ val exec_ssh_endpoint_note : config -> string -> string option
 val binding_key : binding -> string
 
 val alone : config -> provider -> binding -> config
-(** The settings with one account and its one runtime, which is the default,
-    and without the orders, the lanes and every other route. *)
+(** The settings with one account and its one runtime. The default is a lane of
+    that runtime alone, called by its id. No file states an order for it, so
+    [orders] is empty, and no other route is left. *)

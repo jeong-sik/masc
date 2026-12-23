@@ -1,16 +1,13 @@
 (** Pure validation of declared references and materialized runtime capacity. *)
 
-type reference_domain = Runtime_only | Lane_then_runtime
-
 type runtime_reference =
   { site : string
   ; shape : Runtime_config_error.reference_shape
   ; id : string
-  ; domain : reference_domain
   }
 
 val find_declared_lane : Runtime_lane.t list -> string -> Runtime_lane.t option
-(** [None] means no declared lane has this exact id. *)
+(** [None] means no order has this exact name. *)
 
 val validate_no_dangling_bindings :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
@@ -24,9 +21,13 @@ val walked_past :
 
 val validate_runtime_references :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
-  Runtime_instance.t list -> Runtime_lane.t list -> runtime_reference list ->
+  Runtime_instance.t list -> runtime_reference list ->
   (unit, Runtime_config_error.load_failure) result
-val assignment_references : (string * string) list -> runtime_reference list
+
+val validate_order_names :
+  Runtime_schema.config -> (unit, Runtime_config_error.load_failure) result
+(** The default, the spare and each assignment name an order of the file. *)
+
 val media_override_references :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
   Runtime_schema.media_overrides ->

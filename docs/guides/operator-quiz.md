@@ -84,17 +84,17 @@ masc carried-addon-setup --declared
 
 이 명령이 `<base-path>/.masc/packages/operator-quiz-<revision>-<digest>/` 폴더를 쓴다. `--declared` 는 선언이 `package` 로 부르는 패키지와 `masc-addon-worker` 가 도는 패키지를 쓴다. operator-quiz 는 뒤쪽이라 선언이 없어도 쓴다. 릴리스 설치는 설치할 때마다 이 명령을 부른다. 폴더가 없으면 선언은 `masc carried-addon-setup writes it` 이 든 문구로 거절된다.
 
-### 3. `author` 와 `grade` slot 묶기
+### 3. `author` 와 `grade` 모델 정하기
 
 `runtime.toml` 에 설치 선언 id 로 출력마다 표를 둔다. 표의 키와 규칙은 [Lane Add-on TOML](lane-addon-toml.md)의 "패키지가 선언하는 exact output" 과 같다.
 
 ```toml
 [runtime.addon_exact_lanes.operator-quiz.author]
-slots = ["glm-coding.glm-5-3"]
+steps = [{ service = "glm-coding", model = "glm-5.3" }]
 max_output_tokens = 8192
 
 [runtime.addon_exact_lanes.operator-quiz.grade]
-slots = ["glm-coding.glm-5-3"]
+steps = [{ service = "glm-coding", model = "glm-5.3" }]
 max_output_tokens = 2048
 ```
 

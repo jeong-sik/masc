@@ -5,33 +5,14 @@ open Runtime_config_error
 open Runtime_instance
 open Result.Syntax
 
-let assignments_table = Runtime_toml_namespace.(path Runtime) "assignments"
-
-(* Route ids resolve with lane precedence ([resolve_assignment] prefers a lane
-   over a same-named runtime), so route validation must judge the same target
-   the consumer will actually get: lane first, runtime second. *)
 let find_declared_lane (lanes : Runtime_lane.t list) (id : string) =
   List.find_opt (fun lane -> String.equal (Runtime_lane.id lane) id) lanes
 ;;
-
-(* Each [runtime] reference is validated under its field's admission contract:
-   - [Runtime_only] requires a declared runtime id. [runtime.media] overrides
-     ([vision_reader], [image_generator]) and [verifier_exact] slots are on it:
-     each slot names a direct runtime and dispatches that id alone. No lane
-     expands underneath either.
-   - [Lane_then_runtime] admits a declared lane name or a runtime id. Keeper
-     assignments and route ids are on it, so validation judges the same target
-     [resolve_assignment] hands the consumer: lane first, runtime second.
-   Unknown ids are rejected while loading the configuration. *)
-type reference_domain =
-  | Runtime_only
-  | Lane_then_runtime
 
 type runtime_reference =
   { site : string (* the config path as the operator wrote it *)
   ; shape : reference_shape
   ; id : string
-  ; domain : reference_domain
   }
 
 (* The list is carried out whole rather than counted here: the caller decides
@@ -47,26 +28,19 @@ let validate_no_dangling_bindings
   | dangling -> Error (Undeclared_bindings dangling)
 ;;
 
+(* The step of a job or a seat makes the runtime it calls, so one that is not
+   here could not be built. *)
 let validate_runtime_references
     ~(dropped_bindings : (string * drop_reason) list) (runtimes : t list)
-    (lanes : Runtime_lane.t list) (references : runtime_reference list)
+    (references : runtime_reference list)
   : (unit, load_failure) result
   =
-  let resolves_as_runtime id =
-    List.exists (fun (r : t) -> String.equal r.id id) runtimes
-  in
   let resolves (reference : runtime_reference) =
-    match reference.domain with
-    | Runtime_only -> resolves_as_runtime reference.id
-    | Lane_then_runtime ->
-      (* [validate_lanes] already guaranteed every candidate id of a declared
-         lane resolves, so naming the lane is enough. *)
-      Option.is_some (find_declared_lane lanes reference.id)
-      || resolves_as_runtime reference.id
+    List.exists (fun (r : t) -> String.equal r.id reference.id) runtimes
   in
   match List.find_opt (fun reference -> not (resolves reference)) references with
   | None -> Ok ()
-  | Some { site; shape; id; domain = _ } ->
+  | Some { site; shape; id } ->
     Error
       (Reference_unresolved
          { site
@@ -76,17 +50,22 @@ let validate_runtime_references
          })
 ;;
 
-(* Reference constructors keep each site string next to the field it names, so a
-   renamed config key cannot drift away from its diagnostic. *)
-let assignment_references (assignments : (string * string) list) =
-  List.map
-    (fun (keeper_name, runtime_id) ->
-      { site = Printf.sprintf "[%s].%s" assignments_table keeper_name
-      ; shape = Scalar
-      ; id = runtime_id
-      ; domain = Lane_then_runtime
-      })
-    assignments
+(* Whatever names an order names one of this file. *)
+let validate_order_names (config : Runtime_schema.config) : (unit, load_failure) result =
+  let orders = List.map (fun (order : Runtime_schema.lane_decl) -> order.id) config.lane_decls in
+  let runtime = Runtime_toml_namespace.(key Runtime) in
+  let named field name = Option.map (fun name -> Printf.sprintf "[%s].%s" runtime field, name) name in
+  let assigned (keeper_name, name) =
+    Printf.sprintf "[%s.assignments].%s" runtime keeper_name, name
+  in
+  let sites =
+    Option.to_list (named "default" config.default_runtime_id)
+    @ Option.to_list (named "spare" config.spare_lane_id)
+    @ List.map assigned config.keeper_assignments
+  in
+  match List.find_opt (fun ((_ : string), name) -> not (List.mem name orders)) sites with
+  | None -> Ok ()
+  | Some (site, name) -> Error (Order_not_declared { site; name; orders })
 ;;
 
 let media_override_references ~dropped_bindings (media : Runtime_schema.media_overrides) =
@@ -101,7 +80,6 @@ let media_override_references ~dropped_bindings (media : Runtime_schema.media_ov
       [ { site = "[runtime.media]." ^ key
         ; shape = Scalar
         ; id
-        ; domain = Runtime_only
         }
       ]
   in
@@ -123,11 +101,9 @@ let walked_past ~(dropped_bindings : (string * drop_reason) list) id =
   | None -> false
 ;;
 
-(* [runtime.lanes.<id>] candidate ids must resolve to configured runtimes.
-   Empty candidate lists are rejected at parse time; here we reject unknown ids
-   as operator typos (mirrors [runtime].default validation). A candidate a walk
-   goes past is left out; a lane left with no candidate is refused, naming its
-   first candidate. *)
+(* The runtimes the steps of an order call must exist. A candidate a walk goes
+   past is left out; an order left with no candidate is refused, naming its
+   first. *)
 let validate_lanes
     ~(dropped_bindings : (string * drop_reason) list) (runtimes : t list)
     (lane_decls : Runtime_schema.lane_decl list)

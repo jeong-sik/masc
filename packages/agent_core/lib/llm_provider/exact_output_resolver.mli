@@ -172,13 +172,6 @@ val admitted_target_with_max_tokens : admitted_target -> int -> admitted_target
     own budget; the catalog's [max_output_tokens] is a validation bound and
     must not be sent as the request budget. *)
 
-val admitted_target_with_enable_thinking : admitted_target -> bool -> admitted_target
-(** Rebuild an admitted target with its request [enable_thinking] set to the
-    lane's choice. The target identity still names the slot's declared
-    binding, including its catalog [enable_thinking]; the lane's choice lives
-    in the request body and therefore in the plan fingerprint. The flag reaches
-    the wire only where the model's thinking control can carry it. *)
-
 val selected_target_with_admission_class
   :  selected_target
   -> Admission_class.t

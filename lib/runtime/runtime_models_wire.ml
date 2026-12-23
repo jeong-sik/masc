@@ -256,7 +256,7 @@ let job_of_yojson json : (job, string) result =
   let+ max_output_tokens =
     stated_or_null fields json "max_output_tokens" Fields.required_int_field
   in
-  { owner; enabled; max_output_tokens; steps; names_runtimes = false }
+  { owner; enabled; max_output_tokens; steps }
 ;;
 
 let changes_of_yojson json =

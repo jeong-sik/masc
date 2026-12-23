@@ -2,18 +2,18 @@
 
 Each `[runtime.exact_output_lanes.<id>]` table accepts `enabled`. Omitting the
 key means `true`. Set it to `false` to refuse new implicit work while retaining
-`slots`, its order, `thinking` and `max_output_tokens`.
+`steps`, their order and `max_output_tokens`.
 
 ```toml
 [runtime.exact_output_lanes.librarian_exact]
 enabled = false
-slots = ["provider.model", "official.client"]
+steps = [{ service = "claude-code", model = "claude-haiku-5-5" }]
 ```
 
-The IDs above are examples; keep the candidates already declared for your
-deployment. An optional lane may be off with an empty `slots`. Enabling it
-requires at least one candidate and the usual admission checks. Malformed or
-duplicate candidates remain configuration errors even when off.
+The step above is an example; keep the ones already declared for your
+deployment. A lane without `steps` follows the order `[runtime].default` names.
+Enabling a lane runs the usual admission checks. A malformed step remains a
+configuration error even when the lane is off.
 
 The existing Required lanes, Board Attention and HITL auto-judge, cannot be
 disabled. Loading or saving such a declaration is refused. Librarian, Librarian

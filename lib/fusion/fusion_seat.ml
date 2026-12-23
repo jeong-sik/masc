@@ -1,8 +1,6 @@
 (* Fusion 자리 (구현). 계약: fusion_seat.mli *)
 
-type route_failure =
-  | Unknown_route of string
-  | Route_unavailable of string
+type route_failure = Unknown_route of string
 
 type candidates =
   { first : string
@@ -10,16 +8,15 @@ type candidates =
   }
 
 let resolve route =
-  match Runtime.resolve_assignment (String.trim route) with
-  | `Lane lane ->
-    (match Runtime_lane.ordered_candidates lane with
-     | first :: rest -> Ok { first; rest }
-     (* 설정 로드가 후보 없는 lane 을 거절한다. 그래도 이 갈래가 닿으면 적힌 이름으로
-        실패를 남긴다 — 기본 런타임으로 대신하지 않는다. *)
-     | [] -> Error (Unknown_route route))
-  | `Unavailable missing ->
-    Error (Route_unavailable (Runtime.missing_catalog_model_to_string missing))
-  | `Missing -> Error (Unknown_route route)
+  let name = String.trim route in
+  let order =
+    List.find_opt (fun lane -> String.equal (Runtime_lane.id lane) name) (Runtime.lanes ())
+  in
+  match Option.map Runtime_lane.ordered_candidates order with
+  | Some (first :: rest) -> Ok { first; rest }
+  (* 설정 로드가 부를 런타임이 없는 순서를 거절한다. 그래도 이 갈래가 닿으면 적힌
+     이름으로 실패를 남긴다 — 기본 런타임으로 대신하지 않는다. *)
+  | Some [] | None -> Error (Unknown_route route)
 ;;
 
 type ('answer, 'failure) walk =

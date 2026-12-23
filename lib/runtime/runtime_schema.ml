@@ -638,9 +638,9 @@ type binding =
 
 (** {1 Lanes}
 
-    Lanes are ordered failover candidate lists declared in [runtime.lanes.<id>].
-    The declaration carries opaque runtime ids; resolution to materialized
-    runtimes happens in [Runtime] so this module stays dependency-free. *)
+    What a walk calls, in order. The declaration carries opaque runtime ids;
+    resolution to materialized runtimes happens in [Runtime] so this module
+    stays dependency-free. *)
 
 type lane_decl =
   { id : string
@@ -847,8 +847,6 @@ let exact_lane_table_path = function
 let exact_lane_table_name owner =
   String.concat "." (List.map Toml_line_editor.render_key (exact_lane_table_path owner))
 
-let exact_lane_slots_key = "slots"
-
 (** What [\[runtime.media\]] names a model for. *)
 type media_seat =
   | Reads_images
@@ -880,9 +878,6 @@ type exact_output_lane_decl =
   ; steps : job_steps
   ; slot_ids : string list
   ; max_output_tokens : int option
-  ; thinking : bool option
-    (* [Some flag] sends [enable_thinking = flag] on every HTTP slot of this
-       lane; [None] keeps each slot's own catalog default. *)
   }
 [@@deriving show, eq]
 
@@ -892,20 +887,16 @@ let unstated_job lane =
   ; steps = Own []
   ; slot_ids = []
   ; max_output_tokens = None
-  ; thinking = None
   }
 ;;
 
-type named_models =
-  | Steps of answered_step list
-  | Runtime_ids of string list
-  | No_model
+let steps_of_job (job : exact_output_lane_decl) =
+  match job.steps with
+  | Own steps | Follows_default { steps; _ } -> steps
+;;
 
-let models_of_job (job : exact_output_lane_decl) =
-  match job.steps, job.slot_ids with
-  | (Own (_ :: _ as steps) | Follows_default { steps; _ }), _ -> Steps steps
-  | Own [], (_ :: _ as ids) -> Runtime_ids ids
-  | Own [], [] -> No_model
+let names_no_model (job : exact_output_lane_decl) =
+  List.is_empty (steps_of_job job) && List.is_empty job.slot_ids
 ;;
 
 let follows_default (job : exact_output_lane_decl) =
@@ -992,16 +983,10 @@ let runtime_of_seat (media : media_overrides) = function
   | Makes_images -> media.image_generator
 ;;
 
-let models_of_seat (media : media_overrides) seat =
-  let step =
-    List.find_map
-      (fun (known, step) -> if equal_media_seat known seat then Some step else None)
-      media.steps
-  in
-  match step, runtime_of_seat media seat with
-  | Some step, (Some _ | None) -> Steps [ step ]
-  | None, Some id -> Runtime_ids [ id ]
-  | None, None -> No_model
+let step_of_seat (media : media_overrides) seat =
+  List.find_map
+    (fun (known, step) -> if equal_media_seat known seat then Some step else None)
+    media.steps
 ;;
 
 type config =
@@ -1011,29 +996,22 @@ type config =
   ; default_runtime_id : string option
   ; spare_lane_id : string option
   ; keeper_assignments : (string * string) list
-    (** [\[runtime.assignments\]] — keeper name → a declared [\[runtime.lanes\]]
-        name or a runtime id ["provider.model"]. A lane name is resolved first,
-        so a lane whose name is also a runtime id still wins.
+    (** [\[runtime.assignments\]] — keeper name → the name of its order.
         runtime.toml is the sole SSOT for keeper-to-runtime assignment; keeper
-        TOML does not carry a runtime selector. A keeper absent from this table routes to the default
-        runtime; an assignment naming neither a lane nor a runtime is rejected at
-        load ({!Runtime.load_list}), mirroring [\[runtime\].default] validation. The
-        id is an opaque binding key here — only the AGENT_CORE adapter parses it into
-        provider/model/spec. *)
+        TOML does not carry a runtime selector. A keeper absent from this table
+        goes by the default order; a name no order has is rejected at load
+        ({!Runtime.load_list}), as in [\[runtime\].default]. *)
   ; media : media_overrides
     (** Optional [\[runtime.media\]] overrides ([vision_reader], [image_generator]).
-        Each present id must resolve to a configured runtime at load. *)
+        Each holds a step. *)
   ; media_readers : media_reader_decl list
   ; orders : orders
   ; lane_decls : lane_decl list
-    (** [\[runtime.lanes.<id>\]] — ordered failover candidate lists — and the
-        lane each order of [orders] walks as.
-        Declarations are resolved against materialized runtimes at load time;
-        an unknown candidate id is rejected like [\[runtime\].default]. *)
+    (** The lane each order of [orders] walks as. *)
   ; exact_output_lane_decls : exact_output_lane_decl list
-    (** Raw ordered AGENT_CORE target references from
-        [\[runtime.exact_output_lanes.<id>\]]. MASC does not interpret them as
-        provider/model runtime bindings. *)
+    (** The internal jobs: [\[runtime.exact_output_lanes.<id>\]] and
+        [\[runtime.addon_exact_lanes\]], and the jobs of MASC the file says
+        nothing of. *)
   ; exec_ssh_endpoints : Exec_ssh_endpoint.t list
     (** [\[exec.ssh.endpoints.<name>\]] — SSH remote execution endpoint
         registry (Phase 1 SSH lane, spec §4.2). Keeper TOML [remote_endpoint]
@@ -1127,15 +1105,20 @@ let binding_key (b : binding) : string =
 ;;
 
 let alone (config : config) provider binding : config =
+  let runtime_id = binding_key binding in
   { config with
     providers = [ provider ]
   ; bindings = [ binding ]
-  ; default_runtime_id = Some (binding_key binding)
+  ; default_runtime_id = Some runtime_id
   ; spare_lane_id = None
   ; keeper_assignments = []
   ; media = empty_media_overrides
   ; orders = no_orders
-  ; lane_decls = []
+  ; lane_decls =
+      [ { id = runtime_id
+        ; steps = [ { Runtime_lane.runtime_ids = [ runtime_id ]; order = Runtime_lane.Fixed } ]
+        }
+      ]
   ; exact_output_lane_decls = []
   }
 ;;

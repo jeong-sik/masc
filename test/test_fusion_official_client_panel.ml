@@ -868,7 +868,7 @@ let test_panel_lane_walks_candidates_in_order () =
         (String.concat "; " (List.map Fusion_types.show_seat_route other)))
 ;;
 
-(* A route that names neither a lane nor a runtime fails the seat without an
+(* A seat on a name no order has fails without an
    attempt, and says so in the typed reason rather than as a build error. *)
 let test_unknown_route_fails_without_an_attempt () =
   with_classification_runtime (fun () ->

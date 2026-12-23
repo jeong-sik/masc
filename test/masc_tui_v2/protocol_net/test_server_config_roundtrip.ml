@@ -76,13 +76,13 @@ let test_config_schema_server_to_tui_roundtrip () =
       runtime_toml_path
       (Printf.sprintf
          "[runtime]\n\
-          default = \"lane.primary\"\n\
+          default = \"primary\"\n\
           [runtime.media]\n\
           vision_reader = { service = \"vision\", model = \"a\" }\n\
           [runtime.assignments]\n\
-          code_reviewer = \"lane.review\"\n\
-          [runtime.lanes.primary]\n\
-          members = [\"local.sample\"]\n\
+          code_reviewer = \"review\"\n\
+          [runtime.orders.primary]\n\
+          max-context = 64000\n\
           [fusion.presets.main]\n\
           seats = [\"local.sample\"]\n\
           [graphql_hive]\n\
@@ -186,7 +186,7 @@ let test_config_schema_server_to_tui_roundtrip () =
                 (List.mem expected_key routing_keys))
            [ "runtime.default"
            ; "runtime.assignments.code_reviewer"
-           ; "runtime.lanes.primary.members"
+           ; "runtime.orders.primary.max-context"
            ; "fusion.presets.main.seats"
            ];
          let obs_sec =

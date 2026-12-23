@@ -356,7 +356,6 @@ let test_formation_uses_only_the_captured_generation () =
     { prompt = "fixture"
     ; answer_schemas = { range = `Null; item_alone = `Null; room = `Null }
     ; max_output_tokens = 1024
-    ; thinking = None
     }
   in
   let memory = Store.memory store in

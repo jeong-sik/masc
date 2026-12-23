@@ -847,20 +847,6 @@ let official_runtime_id ~model ~effort =
   String.concat "-" (("fixture." ^ model) :: Option.to_list effort)
 ;;
 
-(* Claude Code has no flag for [minimal] or [ultra], so a step cannot ask for
-   them. Only a [models] table can. *)
-let official_model_table ~model ~effort =
-  Printf.sprintf {|[models.%s-%s]
-api-name = %S
-max-context = 272000
-tools-support = true
-reasoning-effort = %S
-[fixture.%s-%s]
-[runtime]
-default = %S
-|} model effort model effort model effort (official_runtime_id ~model ~effort:(Some effort))
-;;
-
 let official_order ~service ~model ~effort =
   Printf.sprintf {|[runtime]
 default = "main"
@@ -905,10 +891,8 @@ let official_probes_preserve_selected_effort ~colliding_model ~stages cases () =
       Unix.chmod script 0o700;
       let runtime_path = Filename.concat directory "runtime.toml" in
       let load_config ~protocol ~model ~effort =
-        let settings = match protocol, effort with
-          | "claude-code", Some (("minimal" | "ultra") as effort) -> official_model_table ~model ~effort
-          | "claude-code", (Some _ | None) -> official_order ~service:"claude-code" ~model ~effort
-          | _, (Some _ | None) -> official_order ~service:"codex" ~model ~effort in
+        let service = if String.equal protocol "claude-code" then "claude-code" else "codex" in
+        let settings = official_order ~service ~model ~effort in
         Out_channel.with_open_bin runtime_path (fun out ->
           Printf.fprintf out {|
 [providers.fixture]
@@ -987,7 +971,6 @@ let test_official_probes_preserve_selected_effort () =
         ; "codex-app-server", "gpt-future-fixture", Some "ultra", Some "ultra"
         ; "codex-app-server", "gpt-6.1-sol", None, None
         ; "claude-code", "claude-sonnet-5-5", Some "high", Some "high"
-        ; "claude-code", "claude-sonnet-5-5", Some "minimal", Some "low"
         ] ()
 ;;
 
@@ -1515,13 +1498,9 @@ let () =
           ["capability omission ignores a colliding HTTP ladder", `Capability, None, None;
            "capability explicit none ignores a colliding HTTP ladder", `Capability, Some Llm_provider.Reasoning_effort.None_, None;
            "capability high ignores a colliding HTTP ladder", `Capability, Some High, Some "high";
-           "capability minimal keeps native low admission", `Capability, Some Minimal, Some "low";
-           "capability ultra keeps native max admission", `Capability, Some Ultra, Some "max";
            "readiness omission ignores a colliding HTTP ladder", `Readiness, None, None;
            "readiness explicit none ignores a colliding HTTP ladder", `Readiness, Some None_, None;
-           "readiness high ignores a colliding HTTP ladder", `Readiness, Some High, Some "high";
-           "readiness minimal keeps native low admission", `Readiness, Some Minimal, Some "low";
-           "readiness ultra keeps native max admission", `Readiness, Some Ultra, Some "max"])
+           "readiness high ignores a colliding HTTP ladder", `Readiness, Some High, Some "high"])
     ; ( "readiness"
       , [ test_case "Vertex native runtime binding" `Quick test_vertex_native_binding
         ; test_case "Google ADC refresh boundary" `Quick test_google_adc_refresh_boundary

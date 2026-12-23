@@ -24,7 +24,6 @@ let lane ?(unadmitted = []) cli : Lane.t =
           ; room = `Assoc [ "type", `String "object" ]
           }
       ; max_output_tokens = 4096
-      ; thinking = None
       }
   ; slots = cli
   ; unadmitted

@@ -57,14 +57,11 @@ let replacement_target = "replacement-only-target"
 let replacement_secondary_target = "replacement-secondary-target"
 
 (* The slots the runtime.toml fixtures come to. The registry builds its targets
-   from the bindings, so each one names a binding. [unlisted_slot]'s provider has
-   no row in the model catalog: the file loads and the registry leaves the slot
-   out. *)
+   from the bindings, so each one names a binding. *)
 let binding_slot = "openai-responses.gpt-5.6-luna"
 let secondary_binding_slot = "openai-responses.gpt-5.6-terra"
-let unlisted_slot = "unlisted.unlisted-model"
 
-(* What a lane names: models [openai-responses] answers with, or runtime ids. *)
+(* What a lane names: models [openai-responses] answers with. *)
 let steps models =
   Printf.sprintf
     "steps = [%s]"
@@ -73,10 +70,6 @@ let steps models =
        (List.map
           (Printf.sprintf "{ service = \"openai-responses\", model = %S }")
           models))
-;;
-
-let slots ids =
-  Printf.sprintf "slots = [%s]" (String.concat ", " (List.map (Printf.sprintf "%S") ids))
 ;;
 
 let binding_step = steps [ "gpt-5.6-luna" ]
@@ -181,15 +174,7 @@ let replacement_catalog =
 
 (* A job without a table follows the default when that names an order. The
    others name [models], unless [hitl] or [librarian] says otherwise. *)
-let runtime_toml
-      ?(default = "primary")
-      ?hitl
-      ?librarian
-      ?(include_verifiers_order = false)
-      ?(include_board_attention = true)
-      ?(include_hitl_auto_judge = true)
-      models
-  =
+let runtime_toml ?hitl ?(include_verifiers_order = false) models =
   (* The order alone is what this fixture exercises; no [runtime] scalar key
      points at it. *)
   let verifiers_order =
@@ -204,49 +189,21 @@ steps = [
 |}
     else ""
   in
-  let board_attention_lane =
-    if include_board_attention then lane_table "board_attention_exact" models else ""
-  in
-  let hitl_auto_judge_lane =
-    if include_hitl_auto_judge
-    then lane_table "hitl_auto_judge" (Option.value ~default:models hitl)
-    else ""
-  in
-  let base =
-    openai_provider_toml
-    ^ (Printf.sprintf
-       {|
-[providers.unlisted]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9/v1"
-exact-body-timeout-s = 120.0
-
+  openai_provider_toml
+  ^ {|
 [runtime]
-default = %S
+default = "primary"
 
 [runtime.orders.primary]
 steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
 
 [runtime.orders.secondary]
 steps = [{ service = "openai-responses", model = "gpt-5.6-terra" }]
-
-[runtime.orders.unlisted]
-steps = [{ service = "unlisted", model = "unlisted-model" }]
-
-[runtime.services.unlisted.models.unlisted-model]
-max-context = 8192
-tools-support = false
-
-[runtime.services.unlisted.models.unlisted-model.capabilities]
-supports-response-format-json = true
 |}
-       default)
-    ^ lane_table "librarian_exact" (Option.value ~default:models librarian)
-    ^ board_attention_lane
-    ^ verifiers_order
-    ^ hitl_auto_judge_lane
-  in
-  base
+  ^ lane_table "librarian_exact" models
+  ^ lane_table "board_attention_exact" models
+  ^ verifiers_order
+  ^ lane_table "hitl_auto_judge" (Option.value ~default:models hitl)
 ;;
 
 let failed_runtime_toml =
@@ -316,7 +273,7 @@ let transaction_lanes lane_id : Runtime_schema.exact_output_lane_decl list =
     ; enabled = true
     ; steps = Own []
     ; slot_ids = [ replacement_target ]
-    ; max_output_tokens = Some 4_096; thinking = None
+    ; max_output_tokens = Some 4_096
     }
   ]
 ;;

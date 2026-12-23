@@ -320,7 +320,6 @@ let parse_orders ~providers toml =
 
 (* --- Internal jobs and media seats --- *)
 
-(* A job that lists [slots] states no step. *)
 let parse_job ~providers toml (job : Schema.exact_output_lane_decl) =
   match Otoml.find_opt toml Fun.id (Schema.exact_lane_table_path job.owner) with
   | Some table when Option.is_some (Otoml.find_opt table Fun.id [ steps_key ]) ->
@@ -328,20 +327,12 @@ let parse_job ~providers toml (job : Schema.exact_output_lane_decl) =
   | Some _ | None -> Ok (job, [])
 ;;
 
-(* A seat may name a runtime instead. *)
 let parse_seat ~providers toml seat =
-  match
-    Otoml.find_opt toml Fun.id (Schema.media_table_path @ [ Schema.media_seat_key seat ])
-  with
-  | Some ((TomlTable _ | TomlInlineTable _) as step) ->
-    Some
-      (Result.map
-         (fun step -> seat, step)
-         (parse_step ~providers ~path:(place_path (Seat seat)) (Seat seat) step))
-  | Some
-      ( TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _
-      | TomlLocalDateTime _ | TomlLocalDate _ | TomlLocalTime _ | TomlArray _ | TomlTableArray _ )
-  | None -> None
+  Otoml.find_opt toml Fun.id (Schema.media_table_path @ [ Schema.media_seat_key seat ])
+  |> Option.map (fun step ->
+    Result.map
+      (fun step -> seat, step)
+      (parse_step ~providers ~path:(place_path (Seat seat)) (Seat seat) step))
 ;;
 
 (* --- Runtimes --- *)
@@ -641,19 +632,10 @@ let job_calls ~providers (answered : Schema.answered_step) =
 (* Nobody chose the accounts of the default order for this job, so the ones that
    take none are left out of it and not refused. *)
 let follow ~providers (job : Schema.exact_output_lane_decl) (order : Schema.order) =
-  match job.thinking with
-  | Some (_ : bool) when job.enabled ->
-    Error
-      (error
-         (dotted [ place_path (Job job.owner); thinking_key ])
-         "the table names no model, and a step of the default order says itself how its model \
-          thinks; remove thinking")
-  | Some (_ : bool) | None ->
-    Ok
-      { job with
-        steps = Follows_default order
-      ; slot_ids = runtime_ids (List.filter (takes_jobs ~providers) (calls_of order.steps))
-      }
+  { job with
+    steps = Follows_default order
+  ; slot_ids = runtime_ids (List.filter (takes_jobs ~providers) (calls_of order.steps))
+  }
 ;;
 
 let expand_job
@@ -663,20 +645,19 @@ let expand_job
       made
       ((job : Schema.exact_output_lane_decl), steps)
   =
-  match steps, job.slot_ids, default_order with
-  | _ :: _, _, _ ->
+  match steps, default_order with
+  | _ :: _, _ ->
     let* made, steps = expand_steps ~window:None made steps in
     let slot_ids = runtime_ids (List.concat_map (job_calls ~providers) steps) in
     Ok (made, { job with steps = Own steps; slot_ids })
-  | [], _ :: _, _ -> Ok (made, job)
-  | [], [], Some order -> Result.map (fun job -> made, job) (follow ~providers job order)
-  | [], [], None when job.enabled ->
+  | [], Some order -> Ok (made, follow ~providers job order)
+  | [], None when job.enabled ->
     Error
       (error
          (place_path (Job job.owner))
-         "exact-output lane must list steps or at least one slot, unless [runtime].default names \
-          an order for it to follow")
-  | [], [], None -> Ok (made, job)
+         "exact-output lane must list steps, unless [runtime].default names an order for it to \
+          follow")
+  | [], None -> Ok (made, job)
 ;;
 
 (* The jobs of MASC the file says nothing of. One that has to state an output
@@ -713,7 +694,7 @@ type expansion =
   ; bindings : Schema.binding list
   }
 
-let expand ~providers ~declared_bindings ~default ~jobs ~media toml =
+let expand ~providers ~declared_bindings ~default ~jobs toml =
   let orders = parse_orders ~providers toml in
   let jobs = partition_results (List.map (parse_job ~providers toml) jobs) in
   let seats =
@@ -781,7 +762,7 @@ let expand ~providers ~declared_bindings ~default ~jobs ~media toml =
   Ok
     { orders = { declared; services; context_cap }
     ; jobs
-    ; media = List.fold_left with_seat media seats
+    ; media = List.fold_left with_seat Schema.empty_media_overrides seats
     ; bindings = List.rev made.rev_bindings
     }
 ;;

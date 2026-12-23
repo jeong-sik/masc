@@ -72,7 +72,6 @@ let resolve_lane_execution () =
        | Blank_lane_slot _
        | Duplicate_lane_slot _
        | Invalid_lane_slot _
-       | Lane_thinking_not_encodable _
        | Required_lane_unavailable _
        | Required_lane_disabled _
        | Resolver_snapshot_rejected _

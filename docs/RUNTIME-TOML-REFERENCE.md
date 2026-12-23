@@ -628,9 +628,9 @@ verify the configured model and wire before enabling it.
 
 ## 4. `[<provider>.<model>]` — bindings
 
-A binding is the runtime unit: `<provider>.<model>` is the runtime id used by
-`[runtime] default`, lane candidates, exact-output slots, and keeper
-assignments. Unknown keys are load errors.
+A binding is the runtime unit: `<provider>.<model>` is the runtime id a status
+answer and a log line give. No key takes one: a setting names an order, or a
+step names a service and a model (§5). Unknown keys are load errors.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
@@ -646,8 +646,8 @@ assignments. Unknown keys are load errors.
 
 | Key | Meaning |
 | --- | --- |
-| `default` | the runtime binding id used when nothing more specific applies. May name a lane or a runtime — lanes resolve first, and a lane name enters on the lane's head (`lib/runtime/runtime.ml`) |
-| `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a fork or patch walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
+| `default` | the order a turn walks when nothing more specific applies |
+| `spare` | optional. The name of an order. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a fork or patch walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
 | `max-context` | optional. The widest context window a step may use, in an order, in an internal job (§7) or in a media seat. An order's own `max-context` takes its place. Refused in a file without steps |
 
 ### `[runtime.orders.<name>]` — which model answers first
@@ -655,7 +655,7 @@ assignments. Unknown keys are load errors.
 An order lists steps. A step names a service and a model, and the accounts of
 that service answer it one after another before the next step is called. A
 model is written once, however many accounts call it. `default`, `spare` and
-`[runtime.assignments]` name an order the way they name a lane.
+`[runtime.assignments]` name an order, and so does a Fusion seat.
 
 ```toml
 [runtime]
@@ -746,8 +746,7 @@ derived automatically from each configured binding's model catalog row,
 transport contract, live ACP probe, and explicit `[models.<id>.capabilities]`
 overrides. (`[runtime].media_failover` was removed and is rejected at load.)
 
-Either key may hold one step (the keys of an order's step, above) instead of a
-runtime binding id, as in
+Either key holds one step (the keys of an order's step, above), as in
 `vision_reader = { service = "gemini", model = "gemini-3.5-flash" }`. The seat
 then calls the first account of that step that is on, and a file with none on is
 refused. A save refuses a model that nothing says reads images (`vision_reader`)
@@ -759,23 +758,17 @@ images are made by the next model MASC finds.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `vision_reader` | runtime binding id | optional explicit vision fallback binding for text-only runtimes (`keeper_analyze_image` and text-only attempt projection). When explicitly set, delegated vision fallback is **strictly pinned** to this binding so calls never spill over to unchosen paid providers. When omitted, MASC auto-discovers configured healthy vision-capable runtimes. |
-| `image_generator` | runtime binding id | optional preferred image-generation binding for `keeper_generate_image`. When omitted, MASC resolves from the active runtime, other configured image-output bindings, and sibling image models: for a credentialed HTTP binding, each `packages/agent_core/models.toml` provider row on the same HTTPS origin that the binding's wire kind reaches (`kind` or `identity_kinds`) and whose `default_model` is an image-generation model. A Vertex Gemini binding matches no catalog row; declare an image-output binding and name it here. The tool is offered while the file declares any of these, also when nothing can call the account: its answer then names the account and why. |
+| `vision_reader` | step | optional model that reads images for text-only runtimes (`keeper_analyze_image` and text-only attempt projection). When explicitly set, delegated vision fallback is **strictly pinned** to it so calls never spill over to unchosen paid providers. When omitted, MASC auto-discovers configured healthy vision-capable runtimes. |
+| `image_generator` | step | optional preferred model for `keeper_generate_image`. When omitted, MASC resolves from the active runtime, other configured image-output bindings, and sibling image models: for a credentialed HTTP binding, each `packages/agent_core/models.toml` provider row on the same HTTPS origin that the binding's wire kind reaches (`kind` or `identity_kinds`) and whose `default_model` is an image-generation model. A Vertex Gemini binding matches no catalog row; declare an image-output binding and name it here. The tool is offered while the file declares any of these, also when nothing can call the account: its answer then names the account and why. |
 
-## 6. `[runtime.lanes.<name>]` — keeper lanes
+## 6. `[runtime.assignments]` — the order of a Keeper
 
-| Key | Meaning |
-| --- | --- |
-| `candidates` | ordered binding ids; later entries are failover targets |
-| `order` | optional `"fixed"` (default) or `"spread_by_keeper"`. `"fixed"` starts every Keeper at `candidates[0]`. `"spread_by_keeper"` deterministically rotates the starting candidate per Keeper name (cyclic left-rotation), distributing concurrent Keepers across distinct primary candidates while keeping each Keeper sticky to its own primary and preserving full failover and quota/backpressure demotion |
+Keeper name → the name of an order. A Keeper without a line walks the order
+`[runtime].default` names.
 
-Lane behavior to plan around: after a turn breaks on repeated output, the lane
-skips candidates whose `api-name` equals the one that repeated; the lane's turn
-budget is bounded by the **smallest** window among its candidates, so one
-narrow candidate shrinks the whole lane.
-
-Keeper assignments (`[runtime.assignments]`, keeper name → binding id) may
-name a lane instead of a single runtime.
+After a turn breaks on repeated output, the walk skips candidates whose model is
+the one that repeated. The turn budget is bounded by the **smallest** window
+among the candidates of the order, so one narrow step shrinks it for all.
 
 ## 7. `[runtime.exact_output_lanes.<name>]` — exact-output slots
 
@@ -783,9 +776,7 @@ name a lane instead of a single runtime.
 | --- | --- |
 | `enabled` | bool, default `true` (a required lane cannot be disabled) |
 | `steps` | services and models, asked in the order written, with the keys of an order's step (§5). The walk calls every account of a step before the next step. A step without `accounts` goes to the accounts of its service that take jobs |
-| `slots` | runtime ids, walked in the order written. HTTP and official-client ids share this one list. Refused beside `steps` |
 | `max_output_tokens` | positive int output budget |
-| `thinking` | bool thinking control. Refused beside `steps`, and in a lane that follows the default order: a step says itself how its model thinks |
 
 ```toml
 [runtime.exact_output_lanes.librarian_exact]
@@ -799,9 +790,7 @@ max_output_tokens = 8000
 A lane that names no model follows the order `[runtime].default` names, and so
 does a built-in lane the file has no table for. `librarian_memory` is the
 exception: it runs only once its table states `max_output_tokens`. Turn a lane
-off with `enabled = false`. In a file whose default is not an order a built-in
-lane without a table does not run, and an enabled table that names no model is
-refused at load.
+off with `enabled = false`.
 
 An account takes jobs when a client states `max-concurrent`, or an HTTP account
 `exact-body-timeout-s`. A lane that follows the order calls only the accounts of
@@ -832,30 +821,13 @@ does not have it:
   client. A review goes out like a turn of a Keeper, so an HTTP step of
   `verifier_exact` takes them all.
 
-A table may list runtime ids instead:
+**Slot kind.** Each account that answers a step is a slot:
 
-```toml
-[runtime.exact_output_lanes.librarian_exact]
-slots = [
-  "glm-coding.glm-5.3-flash",        # HTTP slot
-  "claude_code_a.claude-haiku-5-5",  # CLI slot
-  "openai-responses.gpt-5-6-luna",   # HTTP slot
-]
-```
-
-An empty `slots` names no model. `cli_slots` is not a key of this table: a lane
-table that has it is refused at load, and the error names the table and the key.
-Move its entries to the end of `slots` to keep the order the lane walked before.
-
-**Slot kind.** Load looks each id up in the runtime table, not in the target
-list:
-
-| What the id names | Slot |
+| What answers | Slot |
 | --- | --- |
 | an official-client runtime (`claude-code`, `codex-app-server`, `acp`) | CLI slot: one client run per call |
 | an Agent Core runtime (Messages, Chat Completions, Ollama, Gemini, Vertex) | HTTP slot. One whose provider declares no `exact-body-timeout-s` stays degraded (Deadline rule below) |
-| a declared binding or provider switched off with `enabled = false` | not admitted, whatever its kind: the projection lists it in `dropped_slots` and boot logs it as turned off. Neither boot nor the install preflight refuses it |
-| nothing | load error naming the id |
+| an account switched off with `enabled = false` | none: the walk goes past it |
 
 An ACP client (`protocol = "acp"`) has no output-schema channel. It is a CLI
 slot like the other official clients: the runner puts the answer's JSON
@@ -863,8 +835,7 @@ Schema in the prompt and parses the reply strictly, and a reply that is not
 the asked JSON fails that slot, so the lane moves to the next one.
 
 **Walk order.** The walk calls slots in the order written, whatever their
-kind: `["claude_code_a.claude-haiku-5-5", "glm-coding.glm-5.3-flash"]` calls
-the CLI slot first. Before every step it moves the slots MASC rests (a used-up
+kind. Before every call it moves the slots MASC rests (a used-up
 quota window, a 429 inside the rest window) behind the others, keeping the
 written order inside each group. A slot whose provider stated a reset time is
 not called before that time. A slot whose seats are full is passed, whatever
@@ -873,17 +844,17 @@ that frees.
 
 **Seats rule** (#53025): an enabled lane that walks an official client whose
 account declares no `max-concurrent` is refused at load, built-in and add-on
-lanes alike, whether `slots` or `steps` name it. The refusal is
+lanes alike. The refusal is
 `Exact_lane_cli_slot_seats_undeclared`
 (`lib/runtime/runtime_config_error.ml`); it names the lane table and the key to
 add, `[providers.<account>].max-concurrent`. A raw-config save is refused the
-same way. A lane with `enabled = false` is not checked, nor is a slot whose
-binding or provider is switched off. See
+same way. A lane with `enabled = false` is not checked, nor is an account that is
+switched off. See
 [lane add-on TOML](guides/lane-addon-toml.md) and
 [provider admission fairness](guides/provider-admission-fairness.md).
 
-**Deadline rule**: a `slots` entry that newly adds an HTTP runtime whose
-provider declares no `exact-body-timeout-s` is refused at save time
+**Deadline rule**: a step that newly calls an HTTP account that
+declares no `exact-body-timeout-s` is refused at save time
 (rule 3, #38779); gaps the file already has are grandfathered — unrelated
 saves stay allowed and boot keeps them degraded. Plan admission requires
 the body deadline specifically (`Missing_deadline`, #36979, #38573):
@@ -925,7 +896,7 @@ Notes on what is deliberately absent:
 - No `request-path` — the catalog row's `/v1/messages` is used.
 - No `max-context` — the catalog's `claude-*` row answers (1M).
 - No `exact-body-timeout-s` — this provider serves no exact-output slot; a
-  `slots` entry naming it is refused at save until the key is added
+  lane's step naming it is refused at save until the key is added
   (rule 3, #38779).
 
 An uncatalogued Anthropic-dialect endpoint instead states `kind =
@@ -951,12 +922,10 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `reasoning-effort` + `reasoning-uncontrolled` together | two contradictory requests |
 | `max-concurrent` ≤ 0, `max-tokens` ≤ 0, non-positive `max-context` | meaningless values are rejected, not downgraded |
 | `admission-priority-run-limit` on an official-client provider, or with no `max-concurrent` on the provider or a binding | nothing waits in the permit queue it would order |
-| exact-output lane with an empty `slots` and no `steps`, while enabled, in a file whose `[runtime].default` is not an order | nothing to run, and no order to follow (§7) |
-| `cli_slots` key in an exact-output lane table | every slot goes in the one `slots` list; move the entries to the end of `slots` (§7) |
-| `[runtime].spare` naming no declared `[runtime.lanes]` table | `Spare_lane_refused` (`Spare_names_exact_lane`, `Spare_names_runtime`, `Spare_not_declared`): the spare is a conversation lane |
-| `[runtime].spare` that is not a string, a `[runtime.spare]` table included | the key holds one lane id |
+| a table or a key of `[runtime]` this page does not list | nobody reads it |
+| `[runtime].default`, `[runtime].spare`, a line of `[runtime.assignments]` or a Fusion seat that names no order | `Order_not_declared`: the refusal lists the orders of the file |
+| `[runtime].spare` that is not a string, a `[runtime.spare]` table included | the key holds the name of one order |
 | official client an enabled exact-output lane walks whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
-| `slots` or `thinking` beside `steps` in an exact-output lane table | a step names its model and says how it thinks (§7) |
 | the step of a media seat that no account that is on answers | nobody to call |
 | `steps` of an enabled exact-output lane that no account that is on answers | nobody to call. A save refuses a change that comes to this, and a server that comes up goes on without the lane (§7) |
 | `catalog-provider` naming no catalog row, beside the provider's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked only for an enabled provider named by an enabled binding |
@@ -968,7 +937,7 @@ it — nothing has said a key is unnecessary.
 Runtime (not load-time): an exact-output slot whose provider lacks
 `exact-body-timeout-s` is refused at plan admission with `Missing_deadline`
 (#36979, #38573) — `connect-timeout-s` alone never qualifies — and a
-`slots` entry that newly adds such a gap is refused already at save time
+lane's step that newly adds such a gap is refused already at save time
 (rule 3, #38779); gaps the file already has are grandfathered.
 
 ## 10. `[[media_readers]]` — external reader declarations

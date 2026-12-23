@@ -140,7 +140,7 @@ let publish_lane ?(official_clients = []) ?(max_output_tokens = Some 4_096) ?run
           ; enabled = true
           ; steps = Own []
           ; slot_ids = slot_ids @ official_clients
-          ; max_output_tokens; thinking = None
+          ; max_output_tokens
           }
         ]
       snapshot

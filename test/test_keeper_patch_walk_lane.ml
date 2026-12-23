@@ -102,27 +102,11 @@ streaming = false
     account
 ;;
 
-(* No order can call a client that takes no tools, so this lane is written as
-   the older tables are. *)
-let client_without_tools_toml =
-  {|[models.no_tools]
-api-name = "tool-fixture"
-max-context = 200000
-tools-support = false
-[claude.no_tools]
-[runtime.lanes.client_without_tools]
-candidates = ["claude.no_tools"]
-|}
-;;
-
 let runtime_toml ~servers ~client =
   String.concat "" (List.map server_toml servers)
   ^ Printf.sprintf
       {|[providers.codex]
 protocol = "codex-app-server"
-command = %S
-[providers.claude]
-protocol = "claude-code"
 command = %S
 [runtime]
 default = "answers"
@@ -154,8 +138,6 @@ steps = [
 max-context = 200000
 |}
       client
-      client
-  ^ client_without_tools_toml
 ;;
 
 let model_row provider =
@@ -325,13 +307,6 @@ let test_a_lane_that_refuses_throughout_is_refused () =
     check bool "no client started" false (lanes.client_started ()))
 ;;
 
-let test_a_client_whose_model_takes_no_tools_is_refused () =
-  with_lanes (fun lanes ->
-    check string "its model cannot take the search" "failed runtime_refused"
-      (lanes.outcome_on "client_without_tools");
-    check bool "the client did not start" false (lanes.client_started ()))
-;;
-
 (* The last candidate refuses in both, and its error is the one the lane
    returns. *)
 let test_a_busy_or_waiting_candidate_is_not_a_refusal () =
@@ -379,8 +354,6 @@ let () =
             test_the_declared_search_reaches_the_model_that_answers
         ; test_case "a lane that refuses throughout is refused" `Quick
             test_a_lane_that_refuses_throughout_is_refused
-        ; test_case "a client whose model takes no tools is refused" `Quick
-            test_a_client_whose_model_takes_no_tools_is_refused
         ; test_case "a busy or waiting candidate is not a refusal" `Quick
             test_a_busy_or_waiting_candidate_is_not_a_refusal
         ] )

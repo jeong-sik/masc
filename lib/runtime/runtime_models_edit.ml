@@ -18,9 +18,6 @@ type job =
   ; enabled : bool
   ; max_output_tokens : int option
   ; steps : Schema.order_step list option
-  ; names_runtimes : bool
-    (* It lists runtime ids, or says how all of them think. No change writes
-       either. *)
   }
 [@@deriving eq]
 
@@ -147,9 +144,8 @@ type plan =
   ; order_names : (string * string) list
   }
 
-(* A media seat the file fills. [None] for one that names a runtime id, which
-   no change writes. *)
-type seat = Schema.media_seat * Schema.order_step option [@@deriving eq]
+(* A media seat the file fills. *)
+type seat = Schema.media_seat * Schema.order_step [@@deriving eq]
 
 (* A job of MASC with nothing in its table is what it is without one, unless its
    table has to state a limit. A job of an add-on is there by its table, whatever
@@ -162,14 +158,13 @@ let says_nothing (job : job) =
     && job.enabled
     && Option.is_none job.steps
     && Option.is_none job.max_output_tokens
-    && not job.names_runtimes
 ;;
 
 let that_say_something = List.filter (fun job -> not (says_nothing job))
 
 (* What the changes made so far come to. [config] holds the accounts, the
-   services and the routes as they stand, and the lanes the file writes by
-   hand; the steps are kept apart, as the file states them. [known] are the
+   services and the routes as they stand; the steps are kept apart, as the file
+   states them. [known] are the
    steps the file already had, with the place each stood in: they may wait for
    an account, and one the request writes may not. [names] are the orders the
    file already had and that are still there, each with its name then and now. *)
@@ -239,15 +234,7 @@ let existing_order state id =
   Option.to_result ~none:[ Order_absent id ] (find_order state id)
 ;;
 
-let is_walked state name =
-  Option.is_some (find_order state name) || Text.lane_is_declared state.config name
-;;
-
-let is_runtime state name =
-  List.exists
-    (fun binding -> String.equal (Schema.binding_key binding) name)
-    state.config.bindings
-;;
+let is_order state name = Option.is_some (find_order state name)
 
 (* Every place that names the order, with the document they were read from. *)
 let references state order =
@@ -259,18 +246,8 @@ let references state order =
   toml, Text.lane_references state.config seats ~lane_id:order
 ;;
 
-(* A route finds an order before a runtime of the same name. An order that
-   takes the name of a runtime some route calls would answer in its place. *)
 let name_is_free state name =
-  if is_walked state name
-  then Error [ Order_exists name ]
-  else if not (is_runtime state name)
-  then Ok ()
-  else (
-    let* _, references = references state name in
-    match references with
-    | [] -> Ok ()
-    | _ :: _ -> Error [ Order_exists name ])
+  if is_order state name then Error [ Order_exists name ] else Ok ()
 ;;
 
 (* --- Routes --- *)
@@ -299,17 +276,10 @@ let route_config name (config : Schema.config) : Text.route_reference -> Schema.
   | Fusion_seat _ -> config
 ;;
 
-(* As the loader resolves it: the spare has to be walked, and the other routes
-   may call one runtime by its id. *)
-let leads_somewhere state name : Text.route_reference -> bool = function
-  | Default_runtime | Keeper_assignment _ -> is_walked state name || is_runtime state name
-  | Spare_lane | Fusion_seat _ -> is_walked state name
-;;
-
 let set_routes routes name state =
   let* () =
     match name with
-    | Some id when not (List.for_all (leads_somewhere state id) routes) -> Error [ Order_absent id ]
+    | Some id when not (is_order state id) -> Error [ Order_absent id ]
     | Some _ | None -> Ok ()
   in
   let value = Option.map (fun id -> Editor.String id) name in
@@ -464,10 +434,6 @@ let write_job text ~path ~steps ~enabled ~max_output_tokens =
     match steps with
     | None -> set Orders.steps_key None text
     | Some steps ->
-      (* Steps take the place of the runtime ids, and of the job's word on how
-         those think. *)
-      let* text = set Schema.exact_lane_slots_key None text in
-      let* text = set "thinking" None text in
       Editor.edit_table_rows
         text
         ~path
@@ -502,7 +468,6 @@ let set_job ~job ~steps ~enabled ~max_output_tokens state =
         ; enabled = true
         ; max_output_tokens = None
         ; steps = None
-        ; names_runtimes = false
         }
   in
   let steps = changed (Option.equal (List.equal Schema.equal_order_step)) known.steps steps in
@@ -510,13 +475,11 @@ let set_job ~job ~steps ~enabled ~max_output_tokens state =
   let max_output_tokens =
     changed (Option.equal Int.equal) known.max_output_tokens max_output_tokens
   in
-  let gives_steps = Option.is_some (Option.join steps) in
   let after =
     { known with
       enabled = Option.value enabled ~default:known.enabled
     ; max_output_tokens = Option.value max_output_tokens ~default:known.max_output_tokens
     ; steps = Option.value steps ~default:known.steps
-    ; names_runtimes = known.names_runtimes && not gives_steps
     }
   in
   if Option.is_none steps && Option.is_none enabled && Option.is_none max_output_tokens
@@ -530,7 +493,6 @@ let set_job ~job ~steps ~enabled ~max_output_tokens state =
     ( { state with text; jobs = other_jobs state job @ that_say_something [ after ] }
     , match before with
       | None -> Some [ Forget_job job ]
-      | Some { names_runtimes = true; _ } when gives_steps -> None
       | Some before ->
         Some
           [ Set_job
@@ -542,7 +504,7 @@ let set_job ~job ~steps ~enabled ~max_output_tokens state =
           ] ))
 ;;
 
-let stating ({ owner; enabled; max_output_tokens; steps; names_runtimes = _ } : job) =
+let stating ({ owner; enabled; max_output_tokens; steps } : job) =
   Set_job
     { job = owner
     ; steps = Some steps
@@ -557,14 +519,14 @@ let forget_job job state =
   | Some known ->
     let+ text = remove_section state.text ~path:(Orders.place_path (Job job)) in
     ( { state with text; jobs = other_jobs state job }
-    , if known.names_runtimes then None else Some [ stating known ] )
+    , Some [ stating known ] )
 ;;
 
 let set_media ~seat ~step state =
   let is_seat (known, _) = Schema.equal_media_seat known seat in
   let before = Option.map snd (List.find_opt is_seat state.seats) in
   let table = Editor.render_path Schema.media_table_path in
-  if Option.equal (Option.equal Schema.equal_order_step) before (Option.map Option.some step)
+  if Option.equal Schema.equal_order_step before step
   then Ok (state, Some [])
   else if (not (List.is_empty state.seats)) && not (Editor.has_table state.text ~path:table)
   then Error (no_section table "changed")
@@ -579,12 +541,9 @@ let set_media ~seat ~step state =
            ~row:(Option.map Orders.row_of_step step))
     in
     let others = List.filter (fun known -> not (is_seat known)) state.seats in
-    let filled = Option.map (fun step -> seat, Some step) step in
+    let filled = Option.map (fun step -> seat, step) step in
     ( { state with text; seats = others @ Option.to_list filled }
-    , match before with
-      | Some None -> None
-      | Some (Some _ as before) -> Some [ Set_media { seat; step = before } ]
-      | None -> Some [ Set_media { seat; step = None } ] )
+    , Some [ Set_media { seat; step = before } ] )
 ;;
 
 (* --- Models --- *)
@@ -595,9 +554,7 @@ let steps_by_place state =
   @ List.filter_map
       (fun (job : job) -> Option.map (fun steps -> Schema.Job job.owner, steps) job.steps)
       state.jobs
-  @ List.filter_map
-      (fun (seat, step) -> Option.map (fun step -> Schema.Seat seat, [ step ]) step)
-      state.seats
+  @ List.map (fun (seat, step) -> Schema.Seat seat, [ step ]) state.seats
 ;;
 
 let calls ~service ~model (step : Schema.order_step) =
@@ -648,7 +605,7 @@ let rewritten anew state =
       state.jobs
   @ List.filter_map
       (fun (seat, step) ->
-         Option.bind step (fun step -> anew [ step ])
+         anew [ step ]
          |> Option.map (fun steps -> Set_media { seat; step = List.nth_opt steps 0 }))
       state.seats
 ;;
@@ -1389,17 +1346,15 @@ let stated_order (order : Schema.order) : order =
 ;;
 
 let stated_job (job : Schema.exact_output_lane_decl) : job =
-  let steps, lists_ids =
-    match job.steps, job.slot_ids with
-    | Own (_ :: _ as steps), _ -> Some (stated_steps steps), false
-    | Own [], _ :: _ -> None, true
-    | Own [], [] | Follows_default _, _ -> None, false
+  let steps =
+    match job.steps with
+    | Own (_ :: _ as steps) -> Some (stated_steps steps)
+    | Own [] | Follows_default _ -> None
   in
   { owner = job.owner
   ; enabled = job.enabled
   ; max_output_tokens = job.max_output_tokens
   ; steps
-  ; names_runtimes = lists_ids || Option.is_some job.thinking
   }
 ;;
 
@@ -1408,28 +1363,14 @@ let stated_jobs (config : Schema.config) =
 ;;
 
 let stated_seat media seat : seat option =
-  match Schema.models_of_seat media seat with
-  | Steps steps ->
-    List.nth_opt (stated_steps steps) 0 |> Option.map (fun step -> seat, Some step)
-  | Runtime_ids _ -> Some (seat, None)
-  | No_model -> None
-;;
-
-(* The loader counts an order among the lanes. Which orders there are by now is
-   [state.orders] to say. *)
-let without_order_lanes (config : Schema.config) =
-  let is_order (lane : Schema.lane_decl) =
-    List.exists
-      (fun (order : Schema.order) -> String.equal order.id lane.id)
-      config.orders.declared
-  in
-  { config with lane_decls = List.filter (fun lane -> not (is_order lane)) config.lane_decls }
+  Option.map (fun (answered : Schema.answered_step) -> seat, answered.step)
+    (Schema.step_of_seat media seat)
 ;;
 
 let state_of ~text (config : Schema.config) =
   let state =
     { text
-    ; config = without_order_lanes config
+    ; config
     ; orders = List.map stated_order config.orders.declared
     ; jobs = stated_jobs config
     ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
@@ -1499,7 +1440,7 @@ let plan ~content config changes =
 let trial ~content config (step : Schema.order_step) =
   let before = state_of ~text:content config in
   let rec unused name =
-    if is_walked before name || is_runtime before name then unused (name ^ "_") else name
+    if is_order before name then unused (name ^ "_") else name
   in
   let id = unused "trial" in
   let* made = make_all before [ Set_order { id; steps = [ step ]; max_context = None } ] in

@@ -103,8 +103,7 @@ should describe behavior and boundaries without copying a tool catalog.
 
 An official Codex subscription runtime declares a CLI transport and no
 credentials. The Codex CLI owns ChatGPT login; MASC removes API-key variables
-from the child environment and refuses non-subscription accounts. Model IDs
-containing dots must be quoted as TOML table keys.
+from the child environment and refuses non-subscription accounts.
 
 ```toml
 [providers.codex_subscription]
@@ -112,26 +111,18 @@ display-name = "Codex ChatGPT Subscription"
 protocol = "codex-app-server"
 command = "codex"
 
-[models."gpt-5.3-codex-spark"]
-api-name = "gpt-5.3-codex-spark"
-max-context = 131072
-tools-support = true
-
-[codex_subscription."gpt-5.3-codex-spark"]
-
-# A Keeper assignment must still name a materialized runtime. To add an ordered
-# candidate order, give the lane the same ID; runtime resolution prefers the lane.
-[runtime.lanes."codex_subscription.gpt-5.3-codex-spark"]
-candidates = [
-  "codex_subscription.gpt-5.3-codex-spark",
-  "glm-coding.glm-5-turbo",
+# An assignment names an order. Its steps are called one after another.
+[runtime.orders.coding]
+steps = [
+  { service = "codex", model = "gpt-5.3-codex-spark" },
+  { service = "glm-coding", model = "glm-5-turbo" },
 ]
 
 [runtime.assignments]
-sangsu = "codex_subscription.gpt-5.3-codex-spark"
+sangsu = "coding"
 ```
 
-The fallback candidate must already be a valid binding in the same file, and any keyed HTTP provider referenced in `runtime.toml` (such as `glm-coding`) must declare an explicit `[providers.<id>.credentials]` block.
+The service of a step needs an account in the same file, and any keyed HTTP provider (such as `glm-coding`) must declare an explicit `[providers.<id>.credentials]` block.
 There is intentionally no `[providers.codex_subscription.credentials]` table because `codex-app-server` uses the Codex CLI subscription login.
 An unspecified reasoning effort is omitted from the app-server request so the
 official client can choose a value supported by the selected model. MASC does

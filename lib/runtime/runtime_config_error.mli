@@ -54,7 +54,7 @@ type exact_slot_body_deadline_gap =
   ; slot_id : string
   ; provider_id : string
   }
-(** One [\[runtime.exact_output_lanes.<lane>\]] [slots] entry that names an
+(** One slot of a [\[runtime.exact_output_lanes.<lane>\]] table that is an
     HTTP runtime whose provider declares no [exact-body-timeout-s] (rule 3,
     #38779). *)
 
@@ -86,10 +86,10 @@ type exact_lane_cli_slot_seats_undeclared =
   ; slot_id : string
   ; provider_id : string
   }
-(** One runtime an exact lane walks, from its [slots] or its [steps], that is
-    an official client whose account declares no [max-concurrent]. Each call
-    starts a client process on this machine and no provider stops an
-    overflow, so an Exact lane walks a CLI slot only by its declared seats.
+(** One runtime an exact lane walks that is an official client whose account
+    declares no [max-concurrent]. Each call starts a client process on this
+    machine and no provider stops an overflow, so an Exact lane walks a CLI slot
+    only by its declared seats.
     An id that resolves to nothing is {!Reference_unresolved}, not this. *)
 
 val error_of_undeclared_seats :
@@ -98,18 +98,6 @@ val error_of_undeclared_seats :
 
 val error_of_absent_deadline : exact_slot_body_deadline_gap -> Runtime_toml.parse_error
 (** The gap at the key to add: the account's own [exact-body-timeout-s]. *)
-
-(** Why [\[runtime\].spare] names nothing an operator Keeper turn can walk.
-    The spare is looked up among the declared [\[runtime.lanes\]] first, so
-    each case below is an id no conversation lane has. *)
-type spare_lane_refusal =
-  | Spare_not_declared
-  | Spare_names_exact_lane
-      (** An exact-output lane's id. Those lanes serve one-shot exact walks,
-          never a Keeper turn. *)
-  | Spare_names_runtime
-      (** A runtime's id. Unlike [\[runtime\].default], the spare names a lane,
-          so its candidates and their order are written in one place. *)
 
 (** What the work of an internal job or a media seat needs, and the model of
     its step does not give. An order needs none of it. *)
@@ -173,10 +161,10 @@ type load_failure =
   | Undeclared_bindings of (string * drop_reason) list
   | Orders_refused of order_refusal list
   | Default_runtime_absent
-  | Default_runtime_unresolved of resolution_failure
-  | Spare_lane_refused of
-      { lane_id : string
-      ; refusal : spare_lane_refusal
+  | Order_not_declared of
+      { site : string  (** The place in the file that names it. *)
+      ; name : string
+      ; orders : string list  (** Those of the file. *)
       }
   | Reference_unresolved of
       { site : string
@@ -248,6 +236,9 @@ val to_operator_text : config_path:string -> load_failure -> string
 val dangling_reference_reason : drop_reason -> string option
 (** [None] for disabled bindings/providers and adapter capability limits;
     [Some detail] for a provider or model reference that was never declared. *)
+
+val no_order : orders:string list -> string -> string
+(** Why a name that no order of the file has is refused, with those there are. *)
 
 val resolution_of :
   dropped_bindings:(string * drop_reason) list -> runtime_count:int ->

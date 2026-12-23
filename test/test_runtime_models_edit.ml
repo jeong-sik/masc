@@ -78,35 +78,15 @@ keeper-b = "main"
 |}
 ;;
 
-(* The same file, with a model table of its own and a Keeper that calls the
-   runtime of it by its id. *)
-let file_with_a_runtime =
-  file
-  ^ {|keeper-z = "own.qwen"
-
-[models.qwen]
-api-name = "qwen"
-max-context = 32768
-tools-support = true
-streaming = true
-
-[models.qwen.capabilities]
-supports-tool-choice = true
-
-[own.qwen]
-|}
-;;
-
 let with_part part by text =
   match Astring.String.cut ~sep:part text with
   | Some (before, after) -> before ^ by ^ after
   | None -> failf "the file has no %s" part
 ;;
 
-(* The same with internal jobs and media seats, a job and a seat of them still
-   written by runtime id. *)
+(* The same with internal jobs and a media seat. *)
 let file_with_jobs =
-  file_with_a_runtime
+  file
   ^ {|
 # Reads what was said, after every turn.
 [runtime.exact_output_lanes.librarian_exact]
@@ -123,12 +103,12 @@ steps = [
 enabled = false
 
 [runtime.exact_output_lanes.board_attention_exact]
-slots = ["own.qwen"]
-thinking = false
+steps = [
+  { service = "own", model = "small" },
+]
 
 [runtime.media]
 vision_reader = { service = "own", model = "big/model:1" }
-image_generator = "own.qwen"
 |}
 ;;
 
@@ -440,11 +420,6 @@ let test_a_change_is_taken_back () =
   in
   List.iter (made_and_taken_back file) one_of_each;
   List.iter
-    (made_and_taken_back file_with_a_runtime)
-    [ "a Keeper that called one runtime", [ assign [ "keeper-z" ] (Some "main") ]
-    ; "a default that calls one runtime", [ Set_default "own.qwen" ]
-    ];
-  List.iter
     (made_and_taken_back file_with_jobs)
     [ "a job that follows the default again", [ set_job "librarian_exact" ~steps:None ]
     ; ( "one that leaves nothing to say"
@@ -517,20 +492,7 @@ let test_a_job_keeps_what_it_cannot_run_without () =
   needs_its_limit
     "giving it a model before a limit"
     file
-    (set_job memory ~steps:(Some [ step "own" "small" ]));
-  let label = "turning a job on where there is no order to follow" in
-  match
-    refusals
-      label
-      (with_table
-         "librarian_exact"
-         "enabled = false"
-         (with_part {|default = "main"|} {|default = "own.qwen"|} file_with_a_runtime))
-      (set_job "librarian_exact" ~enabled:true)
-  with
-  | [ Invalid { path; message = (_ : string) } ] ->
-    check string label "runtime.exact_output_lanes.librarian_exact" path
-  | others -> failf "%s: refused otherwise: %s" label (refusals_text others)
+    (set_job memory ~steps:(Some [ step "own" "small" ]))
 ;;
 
 let test_a_job_and_a_seat_go_back_to_the_same_text () =
@@ -555,29 +517,6 @@ let test_a_job_and_a_seat_go_back_to_the_same_text () =
       , Replace_model { service = own; model = "big/model:1"; effort = None; by = give "own" "small" }
       )
     ]
-;;
-
-(* No change writes a runtime id, so one that takes it out of the file has
-   nothing to take it back. *)
-let test_steps_take_the_place_of_runtime_ids () =
-  let made =
-    planned
-      ~text:file_with_jobs
-      [ set_job "board_attention_exact" ~steps:(Some [ step "own" "small" ]) ]
-  in
-  let calls =
-    List.concat_map
-      (fun (job : Schema.exact_output_lane_decl) ->
-         match job.owner with
-         | Builtin Board_attention -> job.slot_ids
-         | Builtin _ | Addon _ -> [])
-      (loaded made.text).exact_output_lane_decls
-  in
-  check (list string) "the job calls its steps" [ "own.small" ] calls;
-  check bool "and does not go back" true (Option.is_none made.undo);
-  let made = planned ~text:file_with_jobs [ Set_media { seat = Makes_images; step = None } ] in
-  check (option string) "the seat is left open" None (loaded made.text).media.image_generator;
-  check bool "and does not go back either" true (Option.is_none made.undo)
 ;;
 
 (* Both screens send the JSON, and a save answers with it. *)
@@ -853,20 +792,9 @@ let test_what_cannot_stand_is_refused () =
     [ Rename_order { order = "main"; name = "daily" }; assign [ "keeper-c" ] (Some "main") ]
     [ Order_absent "main" ];
   refused
-    "a spare that is one runtime"
-    ~text:file_with_a_runtime
-    [ Set_spare (Some "own.qwen") ]
-    [ Order_absent "own.qwen" ];
-  refused
-    "an order called as the runtime a Keeper calls"
-    ~text:file_with_a_runtime
-    [ Rename_order { order = "main"; name = "own.qwen" } ]
-    [ Order_exists "own.qwen" ];
-  refused
-    "a new order called so"
-    ~text:file_with_a_runtime
-    [ Set_order { id = "own.qwen"; steps = [ step "own" "small" ]; max_context = None } ]
-    [ Order_exists "own.qwen" ];
+    "a default that is one runtime"
+    [ Set_default "own.small" ]
+    [ Order_absent "own.small" ];
   refused "a name that is taken" [ Rename_order { order = "main"; name = "spare" } ] [ Order_exists "spare" ];
   refused
     "an order in use"
@@ -923,9 +851,10 @@ let test_a_refusal_names_the_job_or_the_seat () =
     [ set_job "verifier_exact" ~steps:(Some [ codex ]) ~enabled:true ]
     [ Nobody_answers { place = Job (Builtin Verifier); step = None } ];
   refused
-    "an account that is all an order and a seat have"
+    "an account that is all an order, a job and a seat have"
     [ turned "own" false ]
     [ Nobody_answers { place = Order "spare"; step = None }
+    ; Nobody_answers { place = Job (Builtin Board_attention); step = None }
     ; Nobody_answers { place = Seat Reads_images; step = None }
     ];
   (* The librarian's first step waits by now, and only the copy is new. *)
@@ -1362,7 +1291,7 @@ let test_an_account_leaves_the_jobs_and_the_seats () =
    | Some (Follows_default order) -> check string "one without a step follows the default" "main" order.id
    | Some (Own _) | None -> fail "the job calls an account that is gone");
   check bool "and MASC fills the seat" true
-    (Schema.models_of_seat left.media Reads_images = No_model)
+    (Option.is_none (Schema.step_of_seat left.media Reads_images))
 ;;
 
 (* One request can give an order another name and write a new order where it
@@ -1529,30 +1458,7 @@ let test_a_refusal_says_where () =
     in
     check string "an account nobody has" "runtime.orders.main.steps.2.accounts"
       (at "an account nobody has" [ small; step "claude-code" "claude-opus-5-6" ~accounts:[ "third" ] ]);
-    check string "an order without a step" "runtime.orders.main.steps" (at "an order without a step" []));
-  (* A job may still name a runtime by its id, and this one is made by a step. *)
-  let text =
-    (planned
-       [ Set_order
-           { id = "main"; steps = [ step "claude-code" "claude-opus-5-6"; small ]; max_context = None }
-       ; Set_order
-           { id = "spare"; steps = [ step "claude-code" "claude-opus-5-6" ]; max_context = None }
-       ])
-      .text
-    ^ {|
-[runtime.exact_output_lanes.librarian_exact]
-slots = ["own.small"]
-max_output_tokens = 8192
-|}
-  in
-  with_file text (fun ~path ~write:_ ~read ->
-    match refusals ~path ~read "an account a job calls" [ turned "own" false ] with
-    | [ Invalid { path = ""; message } ] ->
-      check bool ("the refusal names what is gone: " ^ message) true
-        (String_util.contains_substring message "own.small");
-      check bool "and not where the file is" false
-        (String_util.contains_substring message (Filename.dirname path))
-    | refusals -> failf "an account a job calls: %s" (refusals_text refusals))
+    check string "an order without a step" "runtime.orders.main.steps" (at "an order without a step" []))
 ;;
 
 let test_a_save_is_on_the_revision_it_was_made_on () =
@@ -2162,10 +2068,6 @@ let () =
             "a job keeps what it cannot run without"
             `Quick
             test_a_job_keeps_what_it_cannot_run_without
-        ; test_case
-            "steps take the place of runtime ids"
-            `Quick
-            test_steps_take_the_place_of_runtime_ids
         ; test_case "a change is the same in JSON" `Quick test_a_change_is_the_same_in_json
         ; test_case "a key nobody knows is refused" `Quick test_a_key_nobody_knows_is_refused
         ; test_case

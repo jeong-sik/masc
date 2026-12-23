@@ -63,7 +63,7 @@ let test_cancel ?(observer_checks = true) ?(closed_pool = false) ~base_path ~reg
                ; enabled = true
                ; steps = Own []
                ; slot_ids = [ "cancel-librarian-fixture" ]
-               ; max_output_tokens = Some 4_096; thinking = None
+               ; max_output_tokens = Some 4_096
                } ] resolver with
    | Ok _ -> ()
    | Error error -> Alcotest.fail

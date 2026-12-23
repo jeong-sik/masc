@@ -142,7 +142,6 @@ let fixture_lane slot_ids : Runtime_schema.exact_output_lane_decl =
   ; steps = Own []
   ; slot_ids
   ; max_output_tokens = Some 4_096
-  ; thinking = None
   }
 ;;
 

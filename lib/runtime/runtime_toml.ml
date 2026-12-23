@@ -38,12 +38,11 @@ let extract_after_all_errors_guard ~label = function
          label)
 ;;
 
-(* [[runtime.assignments]] — keeper name → runtime id ["provider.model"]. The
-   sole SSOT for keeper-to-runtime assignment. Each
-   value must be a TOML string (an opaque runtime id resolved later against the
-   binding list at {!Runtime.load_list}). A non-string value is a parse error,
-   not a silent drop — an operator typo (e.g. an inline table) must fail loud
-   rather than route the keeper to the default. *)
+(* [[runtime.assignments]] — keeper name → the name of its order. The sole SSOT
+   for keeper-to-runtime assignment. Each value must be a TOML string, which
+   {!Runtime.load_list} looks up among the orders of the file. A non-string value
+   is a parse error, not a silent drop — an operator typo (e.g. an inline table)
+   must fail loud rather than route the keeper to the default. *)
 let parse_keeper_assignments (toml : Otoml.t)
   : ((string * string) list, parse_error list) result
   =
@@ -54,13 +53,13 @@ let parse_keeper_assignments (toml : Otoml.t)
       List.partition_map
         (fun (keeper_name, value) ->
           match value with
-          | Otoml.TomlString runtime_id -> Left (keeper_name, runtime_id)
+          | Otoml.TomlString order -> Left (keeper_name, order)
           | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
           | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
           | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _
           | Otoml.TomlTableArray _ -> Right
               { path = Ns.(path Runtime) ("assignments." ^ keeper_name)
-              ; message = "keeper runtime assignment must be a string runtime id"
+              ; message = "a Keeper is put on an order by its name, a string"
               })
         entries
     in
@@ -71,7 +70,7 @@ let parse_keeper_assignments (toml : Otoml.t)
   | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) ->
     Error
       [ { path = Ns.(path Runtime) "assignments"
-        ; message = "[runtime.assignments] must be a table of keeper = runtime-id"
+        ; message = "[runtime.assignments] must be a table of keeper = order"
         }
       ]
 ;;
@@ -79,57 +78,29 @@ let parse_keeper_assignments (toml : Otoml.t)
 type runtime_section =
   { default_runtime_id : string option
   ; spare_lane_id : string option
-  ; media : Runtime_schema.media_overrides
   }
 
-let empty_runtime_section =
-  { default_runtime_id = None
-  ; spare_lane_id = None
-  ; media = Runtime_schema.empty_media_overrides
-  }
-;;
+let empty_runtime_section = { default_runtime_id = None; spare_lane_id = None }
 
-let parse_runtime_string_leaf ~path ~key ~names value =
+let parse_order_name ~path ~key value =
   match value with
   | Otoml.TomlString value -> Ok value
   | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
   | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
   | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ->
-    Error (error path (Printf.sprintf "%s must be a string %s" key names))
+    Error (error path (Printf.sprintf "%s must be the name of an order, a string" key))
 ;;
 
-(* A seat written as a table is a step, and [Runtime_toml_orders.expand] reads
-   it. *)
-let media_seat_runtime ~path tbl key =
-  match Otoml.find_opt tbl Fun.id [ key ] with
-  | Some (Otoml.TomlTable _ | Otoml.TomlInlineTable _) -> Ok None
-  | Some
-      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ )
-  | None -> exact_non_empty_string_opt_field ~path tbl key
-;;
-
-let parse_runtime_media_table ~path tbl
-  : (Runtime_schema.media_overrides, parse_error list) result
-  =
-  let allowed_keys = [ "vision_reader"; "image_generator" ] in
-  match tbl with
+let media_table_errors ~path = function
   | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-    let unknown = unknown_table_keys ~path ~expected:allowed_keys entries in
-    let vision_reader_res = media_seat_runtime ~path tbl "vision_reader" in
-    let image_generator_res = media_seat_runtime ~path tbl "image_generator" in
-    (match unknown, vision_reader_res, image_generator_res with
-     | [], Ok vision_reader, Ok image_generator ->
-       Ok { Runtime_schema.vision_reader; image_generator; steps = [] }
-     | (_ :: _ as unknown_errs), Ok _, Ok _ -> Error unknown_errs
-     | unknown_errs, Error e1, Ok _ -> Error (unknown_errs @ e1)
-     | unknown_errs, Ok _, Error e2 -> Error (unknown_errs @ e2)
-     | unknown_errs, Error e1, Error e2 -> Error (unknown_errs @ e1 @ e2))
+    unknown_table_keys
+      ~path
+      ~expected:(List.map Runtime_schema.media_seat_key Runtime_schema.all_of_media_seat)
+      entries
   | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
   | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
   | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ->
-    Error (error path "[runtime.media] must be a TOML table with optional vision_reader and image_generator keys")
+    error path "[runtime.media] must be a TOML table with optional vision_reader and image_generator keys"
 ;;
 
 let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list) result =
@@ -141,18 +112,12 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
         (fun (section, errs) (key, value) ->
            match key with
            | "default" ->
-             (match
-                parse_runtime_string_leaf ~path:(Ns.(key Runtime) ^ ".default") ~key
-                  ~names:"runtime id" value
-              with
+             (match parse_order_name ~path:(Ns.(key Runtime) ^ ".default") ~key value with
               | Ok default_runtime_id ->
                 { section with default_runtime_id = Some default_runtime_id }, errs
               | Error e -> section, errs @ e)
            | "spare" ->
-             (match
-                parse_runtime_string_leaf ~path:(Ns.(key Runtime) ^ ".spare") ~key
-                  ~names:"lane id" value
-              with
+             (match parse_order_name ~path:(Ns.(key Runtime) ^ ".spare") ~key value with
               | Ok spare_lane_id -> { section with spare_lane_id = Some spare_lane_id }, errs
               | Error e -> section, errs @ e)
            | "media_failover" ->
@@ -165,16 +130,12 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
                     Remove media_failover from [runtime]; use optional [runtime.media] \
                     (vision_reader / image_generator) only to pin a non-default fallback runtime." )
            | "media" ->
-             (match parse_runtime_media_table ~path:(Ns.(key Runtime) ^ ".media") value with
-              | Ok media -> { section with media }, errs
-              | Error e -> section, errs @ e)
+             (* [Runtime_toml_orders.expand] reads the step of each seat. *)
+             section, errs @ media_table_errors ~path:(Ns.(key Runtime) ^ ".media") value
            | "assignments" ->
              (* Parsed by [parse_keeper_assignments], including table-shape
                 validation. It is still recognized here so a malformed scalar
                 does not get reported as an unknown key first. *)
-             section, errs
-           | "lanes" ->
-             (* Parsed by [parse_lanes] after the runtime section is shaped. *)
              section, errs
            | _
              when List.exists
@@ -186,11 +147,6 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
              (* Parsed by [Runtime_toml_orders.expand], which needs the providers. *)
              section, errs
            | "exact_output_lanes" | "addon_exact_lanes" ->
-             (* Parsed separately as raw AGENT_CORE target references. *)
-             section, errs
-           | _ when is_toml_table value ->
-             (* [runtime.<profile>] tables are reserved for runtime profiles and
-                intentionally ignored by this parser layer. *)
              section, errs
            | _ ->
              ( section
@@ -199,10 +155,9 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
                    (Ns.(path Runtime) key)
                    (Printf.sprintf
                       "unknown [runtime] key %S; expected default, spare, max-context, \
-                       [runtime.orders], [runtime.services], \
-                       [runtime.media], [runtime.lanes], \
-                       [runtime.exact_output_lanes], [runtime.addon_exact_lanes], \
-                       [runtime.assignments], or a table-valued [runtime.<profile>]"
+                       [runtime.orders], [runtime.services], [runtime.assignments], \
+                       [runtime.media], [runtime.exact_output_lanes] or \
+                       [runtime.addon_exact_lanes]"
                       key) )
         )
         (empty_runtime_section, [])
@@ -215,274 +170,43 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
   | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) -> Error (error (Ns.(key Runtime)) "[runtime] must be a TOML table")
 ;;
 
-(* [\[runtime.lanes.<id>\]] — ordered failover candidate lists. Each lane is a
-   table with [candidates] (required array of runtime ids) and optional [order]
-   (["fixed"] default or ["spread_by_keeper"]). Candidate ids are resolved
-   against materialized runtimes at load time, not here, so the parser returns
-   declarations only.
+let output_limit_key = "max_output_tokens"
 
-   Unknown keys (such as the legacy [strategy] key dropped by the routing
-   rebirth) fail the load instead of being silently ignored, matching the
-   strict parsing contract of [parse_exact_output_lane] below. *)
-let parse_lane ~(id : string) (tbl : Otoml.t)
-  : (Runtime_schema.lane_decl, parse_error list) result
-  =
-  let path = Ns.(path Runtime) ("lanes." ^ id) in
-  let unknown_key_errors =
-    match tbl with
-    | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-      List.concat_map
-        (fun (key, _) ->
-           if String.equal key "candidates" || String.equal key "order"
-           then []
-           else
-             error
-               (path ^ "." ^ key)
-               (Printf.sprintf
-                  "unknown lane key %S; expected candidates or order \
-                   (\"fixed\" | \"spread_by_keeper\")"
-                  key))
-        entries
-    | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-    | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-    | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ -> []
-  in
-  let candidate_ids_result =
-    match Otoml.find_opt tbl Fun.id [ "candidates" ] with
-    | None -> Error (error (path ^ ".candidates") "lane candidates is required")
-    | Some value ->
-      (try Ok (Otoml.get_array Otoml.get_string value) with
-       | Otoml.Type_error msg ->
-         Error
-           (error
-              (path ^ ".candidates")
-              (Printf.sprintf
-                 "lane candidates must be an array of string runtime ids; got %s"
-                 msg)))
-  in
-  let order_result =
-    match Otoml.find_opt tbl Fun.id [ "order" ] with
-    | None -> Ok Runtime_lane.Fixed
-    | Some value ->
-      (try
-         let raw = Otoml.get_string value in
-         match Runtime_lane.order_of_string raw with
-         | Some order -> Ok order
-         | None ->
-           Error
-             (error
-                (path ^ ".order")
-                (Printf.sprintf
-                   "unknown lane order %S; expected \"fixed\" or \"spread_by_keeper\""
-                   raw))
-       with
-       | Otoml.Type_error msg ->
-         Error
-           (error
-              (path ^ ".order")
-              (Printf.sprintf
-                 "lane order must be a string (\"fixed\" or \"spread_by_keeper\"); got %s"
-                 msg)))
-  in
-  match unknown_key_errors, candidate_ids_result, order_result with
-  | [], Ok [], Ok _ -> Error (error path "lane must have at least one candidate")
-  | [], Ok (_ :: _ as runtime_ids), Ok order ->
-    Ok { Runtime_schema.id; steps = [ { Runtime_lane.runtime_ids; order } ] }
-  | ([] | _ :: _), (Ok _ | Error _), (Ok _ | Error _) ->
-    let candidate_errors =
-      match candidate_ids_result with
-      | Error e -> e
-      | Ok [] -> error path "lane must have at least one candidate"
-      | Ok (_ :: _) -> []
-    in
-    let order_errors =
-      match order_result with
-      | Error e -> e
-      | Ok _ -> []
-    in
-    Error (unknown_key_errors @ candidate_errors @ order_errors)
-;;
-
-let parse_lanes (toml : Otoml.t) : (Runtime_schema.lane_decl list, parse_error list) result =
-  match Otoml.find_opt toml Fun.id [ Ns.(key Runtime); "lanes" ] with
-  | None -> Ok []
-  | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
-    partition_results
-      (List.map
-         (fun (id, value) ->
-            match value with
-            | Otoml.TomlTable _ | Otoml.TomlInlineTable _ -> parse_lane ~id value
-            | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-            | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-            | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ -> Error
-                (error
-                   (Ns.(path Runtime) ("lanes." ^ id))
-                   "lane must be a table"))
-         entries)
-  | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
-  | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
-  | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _)
-  | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) ->
-    Error (error (Ns.(path Runtime) "lanes") "[runtime.lanes] must be a table of lane tables")
-;;
-
+(* [Runtime_toml_orders.expand] reads the steps, and says what a table without
+   one comes to. *)
 let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Otoml.t)
   : (Runtime_schema.exact_output_lane_decl, parse_error list) result
   =
   let ( let* ) = Result.bind in
   let path = Runtime_schema.exact_lane_table_name owner in
-  let unknown_key_errors =
-    match tbl with
-    | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-      List.concat_map
-        (fun (key, _) ->
-           if
-             String.equal key "enabled"
-             || String.equal key Runtime_toml_orders.steps_key
-             || String.equal key Runtime_schema.exact_lane_slots_key
-             || String.equal key "max_output_tokens"
-             || String.equal key "thinking"
-           then []
-           else
-             error
-               (path ^ "." ^ key)
-               (Printf.sprintf
-                  "unknown exact-output lane key %S; expected enabled, steps, slots, \
-                   max_output_tokens or thinking"
-                  key))
-        entries
-    | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-    | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-    | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ -> []
+  let refuse key = error (path ^ "." ^ key) in
+  let limit_errors = function
+    | Some limit when limit <= 0 ->
+      refuse output_limit_key (Printf.sprintf "must be a positive integer; got %d" limit)
+    | Some _ | None -> []
   in
-  (* A step names its model and says how it thinks, so a table that lists steps
-     says neither beside them. [Runtime_toml_orders.expand] reads the steps. *)
-  let has key = Option.is_some (Otoml.find_opt tbl Fun.id [ key ]) in
-  let lists_steps = has Runtime_toml_orders.steps_key in
-  let beside_steps key reason =
-    if lists_steps && has key then error (path ^ "." ^ key) reason else []
-  in
-  let key_errors =
-    unknown_key_errors
-    @ beside_steps Runtime_schema.exact_lane_slots_key "the table lists steps; remove slots"
-    @ beside_steps "thinking" "a step says itself how its model thinks; remove thinking"
-  in
-  let enabled_result = typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean ~default:true in
-  let slots_result =
-    match Otoml.find_opt tbl Fun.id [ Runtime_schema.exact_lane_slots_key ] with
-    (* Absent reads as empty. [Runtime_toml_orders.expand] says what a table
-       that names no model comes to. *)
-    | None -> Ok []
-    | Some value ->
-      (try Ok (Otoml.get_array Otoml.get_string value) with
-       | Otoml.Type_error msg ->
-         Error
-           (error
-              (path ^ ".slots")
-              (Printf.sprintf
-                 "exact-output lane slots must be an array of opaque strings; got %s"
-                 msg)))
-  in
-  let max_output_tokens_result =
-    match Otoml.find_opt tbl Fun.id [ "max_output_tokens" ] with
-    | None -> Ok None
-    | Some value ->
-      (try
-         let n = Otoml.get_integer value in
-         if n <= 0
-         then
-           Error
-             (error
-                (path ^ ".max_output_tokens")
-                (Printf.sprintf
-                   "exact-output lane max_output_tokens must be a positive \
-                    integer; got %d"
-                   n))
-         else Ok (Some n)
-       with Otoml.Type_error msg ->
-         Error
-           (error
-              (path ^ ".max_output_tokens")
-              (Printf.sprintf
-                 "exact-output lane max_output_tokens must be an integer; got %s"
-                 msg)))
-  in
-  let thinking_result =
-    match Otoml.find_opt tbl Fun.id [ "thinking" ] with
-    | None -> Ok None
-    | Some value ->
-      (try Ok (Some (Otoml.get_boolean value)) with
-       | Otoml.Type_error msg ->
-         Error
-           (error
-              (path ^ ".thinking")
-              (Printf.sprintf
-                 "exact-output lane thinking must be true or false; got %s"
-                 msg)))
-  in
-  let slots_result =
-    match slots_result, max_output_tokens_result, thinking_result with
-    | Error slot_errors, _, _ -> Error slot_errors
-    | Ok _, Error budget_errors, _ -> Error budget_errors
-    | Ok _, Ok _, Error thinking_errors -> Error thinking_errors
-    | Ok slots, Ok max_output_tokens, Ok thinking -> Ok (slots, max_output_tokens, thinking)
-  in
-  let* enabled = enabled_result in
-  let* () =
+  let obligation_errors ~enabled ~max_output_tokens =
     match owner with
-    | Runtime_schema.Builtin lane
-      when not enabled && Standalone_lane.obligation lane = Standalone_lane.Required ->
-      Error (error (path ^ ".enabled") "required exact-output lane cannot be disabled")
+    | Builtin lane when (not enabled) && Standalone_lane.obligation lane = Standalone_lane.Required ->
+      refuse "enabled" "required exact-output lane cannot be disabled"
+    | Builtin lane
+      when enabled && Option.is_none max_output_tokens && Standalone_lane.states_output_limit lane
+      ->
+      refuse
+        output_limit_key
+        (Printf.sprintf
+           "%s must declare max_output_tokens: each slot's size fact holds for that output \
+            reserve"
+           (Standalone_lane.to_id lane))
     (* An add-on lane is always Optional: no server start depends on it. *)
-    | Runtime_schema.Builtin _ | Runtime_schema.Addon _ -> Ok ()
+    | Builtin _ | Addon _ -> []
   in
-  let* () =
-    match owner, max_output_tokens_result with
-    | Runtime_schema.Builtin lane, Ok None
-      when enabled && Standalone_lane.states_output_limit lane ->
-      Error
-        (error
-           (path ^ ".max_output_tokens")
-           (Printf.sprintf
-              "%s must declare max_output_tokens: each slot's size fact holds for \
-               that output reserve"
-              (Standalone_lane.to_id lane)))
-    | (Runtime_schema.Builtin _ | Runtime_schema.Addon _), (Ok _ | Error _) -> Ok ()
-  in
-  match key_errors, slots_result with
-  | _ :: _, Error slot_errors -> Error (slot_errors @ key_errors)
-  | _ :: _, Ok _ -> Error key_errors
-  | [], (Error _ as error) -> error
-  | [], Ok (slot_ids, max_output_tokens, thinking) ->
-    let rec validate position seen = function
-      | [] ->
-        Ok
-          { Runtime_schema.owner
-          ; enabled
-          ; steps = Own []
-          ; slot_ids
-          ; max_output_tokens
-          ; thinking
-          }
-      | slot_id :: rest ->
-        if String.equal (String.trim slot_id) ""
-        then
-          Error
-            (error
-               (path ^ ".slots")
-               (Printf.sprintf "exact-output slot %d must not be blank" position))
-        else if List.exists (String.equal slot_id) seen
-        then
-          Error
-            (error
-               (path ^ ".slots")
-               (Printf.sprintf
-                  "exact-output slot %d duplicates %S"
-                  position
-                  slot_id))
-        else validate (position + 1) (slot_id :: seen) rest
-    in
-    validate 1 [] slot_ids
+  let* fields = table_fields ~path ~what:"an exact-output lane" tbl in
+  let* () = only_keys ~path [ "enabled"; Runtime_toml_orders.steps_key; output_limit_key ] fields in
+  let* enabled = typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean ~default:true in
+  let* max_output_tokens = typed_find "an integer" path tbl output_limit_key Otoml.get_integer in
+  let* () = no_errors (limit_errors max_output_tokens @ obligation_errors ~enabled ~max_output_tokens) in
+  Ok { Runtime_schema.owner; enabled; steps = Own []; slot_ids = []; max_output_tokens }
 ;;
 
 let parse_exact_output_lanes (toml : Otoml.t)
@@ -948,22 +672,6 @@ let shipped_typesafeai () =
     (parse_typesafeai_entries ~path)
 ;;
 
-(* An order walks as a lane does, so the two share one set of names: an
-   assignment that names it has to mean one of them. *)
-let with_order_lanes lanes (orders : Runtime_schema.orders) =
-  let taken (order : Runtime_schema.order) =
-    if List.exists (fun (lane : Runtime_schema.lane_decl) -> String.equal lane.id order.id) lanes
-    then
-      error
-        (Ns.(path Runtime) (Runtime_toml_orders.orders_key ^ "." ^ order.id))
-        "a lane of [runtime.lanes] has this name"
-    else []
-  in
-  match List.concat_map taken orders.declared with
-  | [] -> Ok (lanes @ List.map Runtime_schema.lane_of_order orders.declared)
-  | errors -> Error errors
-;;
-
 let provider_of_binding providers (binding : Runtime_schema.binding) =
   List.find_opt
     (fun (provider : Runtime_schema.provider) -> String.equal provider.id binding.provider_id)
@@ -1039,7 +747,6 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     | Error _ -> []
   in
   let bindings_result = parse_bindings ~declared_models toml in
-  let lanes_result = parse_lanes toml in
   let exact_output_lanes_result =
     match parse_exact_output_lanes toml, parse_addon_exact_output_lanes toml with
     | Ok builtin, Ok addon -> Ok (builtin @ addon)
@@ -1065,7 +772,6 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     @ errs runtime_section_result
     @ errs assignments_result
     @ errs bindings_result
-    @ errs lanes_result
     @ errs exact_output_lanes_result
     @ errs exec_ssh_endpoints_result
     @ errs egress_allowlists_result
@@ -1093,9 +799,6 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     in
     let runtime_section =
       extract_after_all_errors_guard ~label:(Ns.(key Runtime)) runtime_section_result
-    in
-    let lane_decls =
-      extract_after_all_errors_guard ~label:"lanes" lanes_result
     in
     let exact_output_lane_decls =
       extract_after_all_errors_guard
@@ -1133,10 +836,8 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
         ~declared_bindings:bindings
         ~default:runtime_section.default_runtime_id
         ~jobs:exact_output_lane_decls
-        ~media:runtime_section.media
         toml
     in
-    let* lane_decls = with_order_lanes lane_decls made.orders in
     let* () = no_errors (account_limit_refusals providers ~made:made.bindings bindings) in
     let* bindings =
       bindings @ made.bindings
@@ -1156,7 +857,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       ; media = made.media
       ; media_readers
       ; orders = made.orders
-      ; lane_decls
+      ; lane_decls = List.map Runtime_schema.lane_of_order made.orders.declared
       ; exact_output_lane_decls = made.jobs
       ; exec_ssh_endpoints
       ; exec_ssh_endpoint_notes

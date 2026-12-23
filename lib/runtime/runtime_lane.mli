@@ -1,13 +1,11 @@
 (** Runtime lane — ordered candidate list for keeper turn failover.
 
-    [id] is the lane's own name, the [\[runtime.orders.<name>\]] or
-    [\[runtime.lanes.<name>\]] table key. It is chosen by the operator and
-    carries no structure; a keeper assignment or a route id names it to walk
-    the lane. A lane is a list of steps, and a step is the runtime ids
+    [id] is the [\[runtime.orders.<name>\]] table key. It is chosen by the
+    operator and carries no structure; a keeper assignment names it to walk the
+    lane. A lane is a list of steps, and a step is the runtime ids
     ("provider.model" binding keys) that answer with one model, one per
-    account. A lane of [\[runtime.lanes\]] is a single step.  The [Runtime]
-    module resolves ids to materialized runtimes, keeping this module free of
-    the [Runtime] dependency cycle. *)
+    account. The [Runtime] module resolves ids to materialized runtimes, keeping
+    this module free of the [Runtime] dependency cycle. *)
 
 (** Where a walk enters one step.
 
@@ -24,7 +22,6 @@ type order =
 [@@deriving show, eq]
 
 val order_to_string : order -> string
-val order_of_string : string -> order option
 
 type step =
   { runtime_ids : string list

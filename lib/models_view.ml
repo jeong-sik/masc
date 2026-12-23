@@ -360,15 +360,6 @@ let is_required : Runtime_schema.exact_lane_owner -> bool = function
   | Addon _ -> false
 ;;
 
-(* A job or a seat that lists runtime ids is left out. A change writes steps
-   alone, so a screen that changed one could not put the ids back. *)
-let steps_shown (models : Runtime_schema.named_models) =
-  match models with
-  | Steps steps -> Some steps
-  | No_model -> Some []
-  | Runtime_ids _ -> None
-;;
-
 let waits_for_a_limit (job : Runtime_schema.exact_output_lane_decl) =
   match job.owner with
   | Builtin lane -> Standalone_lane.states_output_limit lane && Option.is_none job.max_output_tokens
@@ -435,11 +426,10 @@ let jobs_of (settings : Runtime_schema.config) =
 ;;
 
 let job_lacks settings ~called =
-  List.filter_map
+  List.map
     (fun (job : Runtime_schema.exact_output_lane_decl) ->
        let called = List.assoc_opt (Runtime_schema.exact_lane_key job.owner) called in
-       steps_shown (Runtime_schema.models_of_job job)
-       |> Option.map (fun steps -> job, lack_of job ~steps ~called))
+       job, lack_of job ~steps:(Runtime_schema.steps_of_job job) ~called)
     (jobs_of settings)
 ;;
 
@@ -452,10 +442,8 @@ let job_views ~now ~step_of readings settings =
     | Ok called -> called
     | Error (_ : string) -> []
   in
-  List.filter_map
-    (fun job ->
-       steps_shown (Runtime_schema.models_of_job job)
-       |> Option.map (job_view ~now ~step_of ~called readings job))
+  List.map
+    (fun job -> job_view ~now ~step_of ~called readings job (Runtime_schema.steps_of_job job))
     (jobs_of settings)
 ;;
 
@@ -469,15 +457,14 @@ let without_uncalled runtime_id (step : step) =
 ;;
 
 let seat_views ~step_of (media : Runtime_schema.media_overrides) =
-  List.filter_map
+  List.map
     (fun seat ->
-       steps_shown (Runtime_schema.models_of_seat media seat)
-       |> Option.map (fun steps ->
-         { seat
-         ; step =
-             List.nth_opt (List.mapi (step_of ~place:(Runtime_schema.Seat seat)) steps) 0
-             |> Option.map (without_uncalled (Runtime_schema.runtime_of_seat media seat))
-         }))
+       { seat
+       ; step =
+           Runtime_schema.step_of_seat media seat
+           |> Option.map (step_of ~place:(Runtime_schema.Seat seat) 0)
+           |> Option.map (without_uncalled (Runtime_schema.runtime_of_seat media seat))
+       })
     Runtime_schema.all_of_media_seat
 ;;
 

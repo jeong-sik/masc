@@ -73,11 +73,10 @@ val expand :
   declared_bindings:Runtime_schema.binding list ->
   default:string option ->
   jobs:Runtime_schema.exact_output_lane_decl list ->
-  media:Runtime_schema.media_overrides ->
   Otoml.t ->
   (expansion, parse_error list) result
-(** Read the steps of the document. [jobs] and [media] come back with the steps
-    of each job and seat that lists them, and the rest as given. A step whose
+(** Read the steps of the document. [jobs] come back with the steps of each that
+    lists them, and the rest as given. A step whose
     service has no account yet keeps its place with no runtime. An order or a
     media seat is refused when no account that is on answers any of its steps.
     A job is not: a save refuses it afterwards, and a server that comes up goes

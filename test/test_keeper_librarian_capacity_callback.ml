@@ -45,7 +45,7 @@ let test_callback ?(cli_errors = []) ?expected_limit ~base_path ~registry ~keepe
         slot_ids =
           List.map (fun (target : Fixture.target_fixture) -> target.id) targets
           @ List.map fst cli_errors;
-        max_output_tokens = Some 4_096; thinking = None}] resolver with
+        max_output_tokens = Some 4_096}] resolver with
    | Ok _ -> ()
    | Error error -> Alcotest.fail (Runtime_exact_output_registry.publication_error_to_string error));
   let input : Keeper_librarian.input =

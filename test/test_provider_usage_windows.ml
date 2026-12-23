@@ -2729,64 +2729,6 @@ let test_acp_model_admission () =
   permitted "no remaining dated refusal" (check_model ~at:reset claude)
 ;;
 
-(* Only a binding table can say which group a model belongs to that the build
-   does not know. It speaks for every binding of that model name. *)
-let test_an_operator_declares_a_model_group () =
-  with_temp_file ~suffix:".json"
-    (Masc_test_deps.antigravity_oauth_fixture "usage-pool-operator")
-  @@ fun oauth_file ->
-  let toml pool =
-    Printf.sprintf
-      {|[providers.usage_pool]
-protocol = "acp"
-driver = "antigravity"
-command = "/usr/bin/true"
-credentials = { type = "file", path = %S }
-
-[models.narrow]
-api-name = "operator-model"
-max-context = 8000
-
-[models.wide]
-api-name = "operator-model"
-max-context = 128000
-
-[usage_pool.narrow]
-[usage_pool.wide]
-antigravity-quota-pool = %S
-
-[runtime]
-default = "usage_pool.wide"
-|}
-      oauth_file pool
-  in
-  with_runtimes ~toml:(toml "3p") @@ fun () ->
-  let now = room_now and reset = 1790581227. in
-  let check_model id = Runtime_acp_admission.check_quota ~now (require_runtime id) in
-  Usage.record ~scope:(scope_of "usage_pool.wide") ~observed_at:now
-    (decode_ok
-       (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response)));
-  refused "explicit custom model" "usage_pool.wide" reset (check_model "usage_pool.wide");
-  let alias = require_runtime "usage_pool.narrow" in
-  refused "alias before its declaration" alias.id reset
-    (Runtime_acp_admission.check_quota ~now alias);
-  let module Pressure = Runtime_candidate_backpressure in
-  let noted_at = Unix.gettimeofday () in
-  Pressure.note_rate_limit_at ~candidate:alias.candidate_backpressure ~noted_at
-    ~retry_after:(Some 600.);
-  let waits (rt : Runtime_instance.t) =
-    Pressure.rate_limits ~now:noted_at ~candidate:rt.candidate_backpressure
-  in
-  let before = waits alias in
-  check bool "the host's independent wait is active" true (before <> []);
-  with_runtimes ~toml:(toml "gemini") (fun () ->
-    check bool "changing the pool retains the host's wait" true
-      (waits (require_runtime alias.id) = before);
-    permitted "the new binding uses the new pool" (check_model "usage_pool.narrow");
-    refused "an earlier attempt keeps the captured model" alias.id reset
-      (Runtime_acp_admission.check_quota ~now alias))
-;;
-
 (* A usage read races with the selected candidate's preflight. It can
    hold this model, but is neither a sent message nor a second, independent
    refusal that should survive the next read. *)
@@ -3125,83 +3067,6 @@ pool-wait = "pool_lane"
   | Ok Keep_retry_wait | Error _ -> fail "a fresh report released the direct retry"
 ;;
 
-let test_acp_pool_declaration () =
-  let declarations ?(driver = "antigravity") ?(model = "gemini-4-neon-medium")
-      ?(second = "") first =
-    Printf.sprintf
-      {|[providers.host]
-protocol = "acp"
-driver = %S
-command = "/usr/bin/true"
-[models.a]
-api-name = %S
-[models.b]
-api-name = %S
-[host.a]
-antigravity-quota-pool = %s
-[host.b]
-%s
-|} driver model model first second
-  in
-  let reject ~id text =
-    let expected = "host." ^ id ^ ".antigravity-quota-pool" in
-    match Runtime_toml.parse_string text with
-    | Ok _ -> failf "invalid pool at %s was accepted" expected
-    | Error errors ->
-      check bool "refusal identifies the pool declaration" true
-        (List.exists (fun (e : Runtime_toml.parse_error) -> String.equal e.path expected) errors)
-  in
-  List.iter (fun raw -> reject ~id:"a" (declarations raw))
-    [ "false"; {|""|}; {|"future"|}; {|"3p "|} ];
-  reject ~id:"a" (declarations ~model:"DEFAULT" {|"3p"|});
-  reject ~id:"a" (declarations ~driver:"muse_code" {|"3p"|});
-  reject ~id:"b"
-    (declarations ~second:{|antigravity-quota-pool = "3p"|} {|"gemini"|});
-  match Runtime_toml.parse_string (declarations {|"3p"|}) with
-  | Error _ -> fail "the workspace may update a bundled model's pool"
-  | Ok config ->
-    let alias = List.find (fun (b : Runtime_schema.binding) -> b.model_id = "b") config.bindings in
-    check bool "workspace pool wins for the other alias" true
-      (alias.antigravity_quota_pool = Some Third_party)
-;;
-
-let test_pool_preserves_wait provider () =
-  let toml =
-    Printf.sprintf
-      {|[runtime]
-default = "primary.one"
-[providers.primary]
-%s
-[models.one]
-api-name = "shared-api"
-max-context = 128000
-[primary.one]
-|} provider
-  in
-  let changed =
-    toml ^ {|[providers.another]
-protocol = "acp"
-driver = "antigravity"
-command = "/usr/bin/true"
-[models.other]
-api-name = "shared-api"
-max-context = 8192
-[another.other]
-antigravity-quota-pool = "3p"
-|}
-  in
-  with_runtimes ~toml @@ fun () ->
-  let candidate () = (require_runtime "primary.one").candidate_backpressure in
-  let now = Unix.gettimeofday () in
-  let module Pressure = Runtime_candidate_backpressure in
-  Pressure.note_rate_limit_at ~candidate:(candidate ()) ~noted_at:now ~retry_after:(Some 600.);
-  let before = Pressure.rate_limits ~now ~candidate:(candidate ()) in
-  check bool "provider wait recorded" true (before <> []);
-  with_runtimes ~toml:changed (fun () ->
-    check bool "unrelated declaration preserves provider wait on reload" true
-      (Pressure.rate_limits ~now ~candidate:(candidate ()) = before))
-;;
-
 let test_record_rests_a_scope_by_its_source () =
   Runtime_quota_window.reset_for_testing ();
   Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
@@ -3422,13 +3287,6 @@ let () =
       , [ test_case "antigravity-usage" `Quick test_antigravity_usage
         ; test_case "complete model groups" `Quick test_model_group_coverage
         ; test_case "interleaved refused limits" `Quick test_interleaved_refused_limits
-        ; test_case "pool edits preserve HTTP waits" `Quick
-            (test_pool_preserves_wait {|protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"|})
-        ; test_case "pool edits preserve waits without an ACP account" `Quick
-            (test_pool_preserves_wait {|protocol = "acp"
-driver = "antigravity"
-command = "/usr/bin/true"|})
         ; test_case "a new group reading supersedes a preflight wait" `Quick
             test_model_group_preflight
         ; test_case "pool changes the selected path" `Quick test_pool_changes_the_selected_path
@@ -3438,10 +3296,7 @@ command = "/usr/bin/true"|})
             (test_model_wait_recovery ~preflight:true)
         ; test_case "an extended account wait yields to the other model" `Quick
             (test_model_wait_recovery ~preflight:false ~account:true)
-        ; test_case "ACP quota pool declarations" `Quick test_acp_pool_declaration
         ; test_case "ACP refuses only the spent model group" `Quick test_acp_model_admission
-        ; test_case "an operator declares the group of a model" `Quick
-            test_an_operator_declares_a_model_group
         ; test_case "model groups survive restart" `Quick test_antigravity_history_groups
         ; test_case "version" `Quick test_antigravity_version
         ]

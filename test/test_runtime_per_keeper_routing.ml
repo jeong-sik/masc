@@ -226,81 +226,6 @@ budgettest = "gpt"
   ^ model_tables
 ;;
 
-(* The same runtimes as binding tables. *)
-let binding_tables =
-  {|
-[providers.runpod_mtp]
-display-name = "RunPod"
-protocol = "openai-compatible-http"
-endpoint = "https://runpod.example/v1"
-exact-body-timeout-s = 120.0
-
-[providers.openai]
-display-name = "OpenAI"
-protocol = "openai-compatible-http"
-endpoint = "https://api.openai.example/v1"
-exact-body-timeout-s = 120.0
-
-[models.qwen]
-api-name = "qwen"
-max-context = 128000
-tools-support = true
-streaming = true
-
-[models.gpt]
-api-name = "gpt"
-max-context = 64000
-tools-support = true
-streaming = true
-
-[models.small]
-api-name = "small"
-max-context = 32000
-tools-support = true
-streaming = true
-
-[models.gpt.capabilities]
-max-output-tokens = 32000
-supports-tool-choice = true
-supports-required-tool-choice = true
-supports-named-tool-choice = true
-supports-parallel-tool-calls = true
-supports-response-format-json = true
-supports-structured-output = true
-supports-audio-input = true
-supports-video-input = true
-supports-system-prompt = true
-supports-prompt-caching = true
-supports-top-k = true
-supports-min-p = true
-supports-seed = true
-emits-usage-tokens = true
-
-[runpod_mtp.qwen]
-is-default = true
-max-concurrent = 4
-
-[openai.gpt]
-is-default = true
-max-concurrent = 1
-
-[openai.small]
-max-concurrent = 1
-|}
-;;
-
-let binding_table_config =
-  {|
-[runtime]
-default = "runpod_mtp.qwen"
-
-[runtime.assignments]
-routingtest = "openai.gpt"
-budgettest = "openai.gpt"
-|}
-  ^ binding_tables
-;;
-
 let runtime_config_openai_default =
   {|
 [runtime]
@@ -400,8 +325,6 @@ let with_runtime_text content f =
 ;;
 
 let with_runtime_file f = with_runtime_text runtime_config f
-let with_binding_table_file f = with_runtime_text binding_table_config f
-
 (* The runtime a route calls first. *)
 let entry_runtime route =
   match Runtime.entry_runtime_id_of_route route with
@@ -872,142 +795,6 @@ let test_step_whose_thinking_request_admission_refuses_is_refused_at_load () =
       "refused for another reason: %s"
       (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
   | Ok _ -> Alcotest.fail "a step whose thinking request admission refuses loaded"
-;;
-
-(* The old tables: a model row decides by what it says of the model. One that
-   thinks is asked to and one that does not is told not to, unless the row says
-   its thinking is not MASC's to control. *)
-let model_row_thinking_runtime_config =
-  {|
-[runtime]
-default = "openai.asks"
-
-[providers.openai]
-display-name = "OpenAI"
-protocol = "openai-compatible-http"
-endpoint = "https://api.openai.example/v1"
-exact-body-timeout-s = 120.0
-
-[models.asks]
-api-name = "gpt"
-max-context = 64000
-tools-support = true
-thinking-support = true
-
-[models.asks.capabilities]
-thinking-control-format = "reasoning-enabled"
-
-[models.free]
-api-name = "small"
-max-context = 32000
-tools-support = true
-thinking-support = true
-reasoning-uncontrolled = true
-
-[models.plain]
-api-name = "plain"
-max-context = 32000
-tools-support = true
-thinking-support = false
-
-[openai.asks]
-is-default = true
-max-concurrent = 1
-
-[openai.free]
-max-concurrent = 1
-
-[openai.plain]
-max-concurrent = 1
-|}
-;;
-
-let test_uncontrolled_row_sends_no_thinking_request () =
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
-    (fun () ->
-       with_model_catalog_content runtime_route_model_catalog @@ fun () ->
-       with_temp_dir "runtime-uncontrolled-thinking" @@ fun dir ->
-       let path = Filename.concat dir "runtime.toml" in
-       write_file path model_row_thinking_runtime_config;
-       match Runtime.init_default ~config_path:path with
-       | Error msg -> Alcotest.failf "uncontrolled runtime init failed: %s" msg
-       | Ok () ->
-         let seed name = (Runtime_inference.for_runtime ~name).Runtime_thinking_seed.thinking_enabled in
-         let model name = match Runtime.get_runtime_by_id name with
-           | Some runtime -> runtime.Runtime_instance.model
-           | None -> Alcotest.failf "runtime %s is not materialized" name in
-         let request name = Runtime_schema.thinking_request (model name) in
-         Alcotest.(check (option bool))
-           "a row with thinking-support asks for thinking" (Some true) (seed "openai.asks");
-         Alcotest.(check (option bool))
-           "the shared rule agrees for that row" (Some true) (request "openai.asks");
-         Alcotest.(check (option bool))
-           "a row whose model does not think turns it off" (Some false) (seed "openai.plain");
-         Alcotest.(check (option bool))
-           "a reasoning-uncontrolled row asks for nothing" None (seed "openai.free");
-         Alcotest.(check (option bool))
-           "the shared rule agrees for the uncontrolled row" None (request "openai.free");
-         Alcotest.(check (option bool))
-           "the uncontrolled row still says the model thinks" (Some true)
-           (model "openai.free").Runtime_schema.thinking_support)
-;;
-
-(* A row's request that admission refuses is refused at load as well, under a
-   refusal of its own. *)
-let unencodable_model_row_runtime_config =
-  {|
-[runtime]
-default = "openai.plain"
-
-[providers.openai]
-display-name = "OpenAI"
-protocol = "openai-compatible-http"
-endpoint = "https://api.openai.example/v1"
-exact-body-timeout-s = 120.0
-
-[models.plain]
-api-name = "small"
-max-context = 32000
-tools-support = true
-
-[models.effortless]
-api-name = "effortless-thinker"
-max-context = 32000
-tools-support = true
-thinking-support = true
-
-[models.effortless.capabilities]
-thinking-control-format = "reasoning-effort"
-
-[openai.plain]
-is-default = true
-max-concurrent = 1
-
-[openai.effortless]
-max-concurrent = 1
-|}
-;;
-
-let test_row_whose_thinking_request_admission_refuses_is_refused_at_load () =
-  with_model_catalog_content runtime_route_model_catalog @@ fun () ->
-  with_temp_dir "runtime-unencodable-thinking" @@ fun dir ->
-  let path = Filename.concat dir "runtime.toml" in
-  write_file path unencodable_model_row_runtime_config;
-  match Runtime.load_list ~config_path:path with
-  | Error (Runtime_config_error.Thinking_requests_inadmissible refusals) ->
-    Alcotest.(check (list string))
-      "the refused runtimes"
-      [ "openai.effortless" ]
-      (List.map
-         (fun (refusal : Runtime_config_error.thinking_request_refusal) -> refusal.runtime_id)
-         refusals)
-  | Error failure ->
-    Alcotest.failf
-      "refused for another reason: %s"
-      (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-  | Ok _ -> Alcotest.fail "a row whose thinking request admission refuses loaded"
 ;;
 
 let test_runtime_inventory_surfaces_declared_model_capabilities () =
@@ -1650,65 +1437,6 @@ let test_missing_runtime_config_is_typed_without_fabricated_revision () =
        Alcotest.(check bool) "runtime.toml remains absent" false (Sys.file_exists path)
      | Runtime.Runtime_config_present _ ->
        Alcotest.fail "missing runtime config received a fabricated source revision")
-;;
-
-(* A provider the operator turned off ([enabled = false]) is left out of the
-   lanes that name it, and each lane walks the candidates that still run. A lane
-   left with none is refused, naming the provider, as a typo would be. *)
-let turned_off_provider_config ~lanes =
-  String.trim binding_table_config
-  ^ {|
-
-[providers.spare]
-enabled = false
-display-name = "Spare"
-protocol = "openai-compatible-http"
-endpoint = "https://spare.example/v1"
-exact-body-timeout-s = 120.0
-
-[spare.small]
-max-concurrent = 1
-|}
-  ^ lanes
-;;
-
-let load_turned_off_provider_config ~lanes f =
-  with_model_catalog_content runtime_route_model_catalog @@ fun () ->
-  with_temp_dir "runtime-turned-off-candidate" @@ fun dir ->
-  let path = Filename.concat dir "runtime.toml" in
-  write_file path (turned_off_provider_config ~lanes);
-  f path (Runtime.load_list ~config_path:path)
-;;
-
-let test_a_lane_walks_without_a_turned_off_candidate () =
-  load_turned_off_provider_config
-    ~lanes:"\n[runtime.lanes.coding]\ncandidates = [\"spare.small\", \"openai.gpt\"]\n"
-  @@ fun path -> function
-  | Ok (_, _, _, _, lanes) ->
-    (match
-       List.find_opt (fun (lane : Runtime_lane.t) -> String.equal lane.id "coding") lanes
-     with
-     | Some lane ->
-       Alcotest.(check (list string)) "the lane walks what still runs" [ "openai.gpt" ]
-         (Runtime_lane.ordered_candidates lane)
-     | None -> Alcotest.fail "the lane did not load")
-  | Error failure ->
-    Alcotest.failf "a lane naming a turned-off provider was refused: %s"
-      (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-;;
-
-let test_a_lane_of_turned_off_candidates_only_is_refused () =
-  load_turned_off_provider_config
-    ~lanes:"\n[runtime.lanes.solo]\ncandidates = [\"spare.small\"]\n"
-  @@ fun path -> function
-  | Error (Runtime_config_error.Lane_candidate_unresolved { lane_id; resolution }) ->
-    Alcotest.(check string) "the refused lane" "solo" lane_id;
-    Alcotest.(check bool) "the refusal names the turned-off provider" true
-      (resolution.Runtime_config_error.declared_drop = Some (Runtime_config_error.Provider_disabled "spare"))
-  | Error failure ->
-    Alcotest.failf "refused for another reason: %s"
-      (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-  | Ok _ -> Alcotest.fail "a lane with no candidate that runs loaded"
 ;;
 
 let official_client_tables =
@@ -2757,53 +2485,6 @@ supports-image-input = true
         [ "codex.gpt-5.6"; "kimi_acp.k3" ]))
 ;;
 
-(* Only a [models] table says that the model of an official client thinks. *)
-let test_runtime_inventory_shows_the_thinking_an_official_client_declares () =
-  with_runtime_text
-    {|
-[runtime]
-default = "codex.codex-vis"
-
-[providers.codex]
-protocol = "codex-app-server"
-command = "/usr/bin/true"
-
-[providers.kimi_acp]
-protocol = "acp"
-driver = "kimi_code"
-command = "/usr/bin/true"
-args = ["acp"]
-
-[models.codex-vis]
-api-name = "gpt-5.6"
-max-context = 400000
-thinking-support = true
-
-[models.acp-kimi-vis]
-api-name = "k3"
-max-context = 262144
-thinking-support = true
-
-[codex.codex-vis]
-[kimi_acp.acp-kimi-vis]
-|}
-    (fun _path ->
-       let rows =
-         Server_dashboard_http_runtime_info.runtime_inventory_json ()
-         |> J.member "providers"
-         |> J.to_list
-       in
-       Alcotest.(check (list (pair string bool)))
-         "thinking_support"
-         [ "codex.codex-vis", true; "kimi_acp.acp-kimi-vis", true ]
-         (List.map
-            (fun row ->
-               ( row |> J.member "runtime_id" |> J.to_string
-               , row |> J.member "thinking_support" |> J.to_bool ))
-            rows
-          |> List.sort compare))
-;;
-
 let test_runtime_inventory_surfaces_request_config () =
   with_runtime_thinking (fun () ->
     let json = Server_dashboard_http_runtime_info.runtime_inventory_json () in
@@ -3292,9 +2973,8 @@ let test_historical_qwen36_context_overflow_fixture_replays_provider_cap () =
    ... not found among N runtimes" — pointing the operator at a typo that does
    not exist — when the real cause is that the binding was defined but failed to
    materialize. Behavior is unchanged (the binding is still excluded,
-   fail-closed); only the diagnostic must name the materialize failure. A
-   genuine typo (an id that is not a defined binding at all) must still report
-   "not found among N runtimes". Registered providers such as Kimi keep using
+   fail-closed); only the diagnostic must name the materialize failure.
+   Registered providers such as Kimi keep using
    the provider registry SSOT to materialize their messages-compatible kind. *)
 
 (* [nu] is assigned the order [coding], which calls [local.kimi-for-coding]: its
@@ -3333,33 +3013,6 @@ streaming = true
 
 [runtime.services.local.models.kimi-for-coding]
 max-context = 128000
-tools-support = true
-streaming = true
-|}
-;;
-
-(* [nu] is assigned [bogus.binding], which names no order and no runtime at
-   all — the genuine operator-typo case whose "not found among N runtimes"
-   message must be preserved. *)
-let runtime_config_typo_assignment =
-  {|
-[runtime]
-default = "gpt"
-
-[runtime.assignments]
-nu = "bogus.binding"
-
-[runtime.orders.gpt]
-steps = [{ service = "openai", model = "gpt" }]
-
-[providers.openai]
-display-name = "OpenAI"
-protocol = "openai-compatible-http"
-endpoint = "https://api.openai.example/v1"
-max-concurrent = 1
-
-[runtime.services.openai.models.gpt]
-max-context = 64000
 tools-support = true
 streaming = true
 |}
@@ -3504,22 +3157,6 @@ streaming = true
     (string_contains msg "already fixes the dialect")
 ;;
 
-let test_assignment_typo_keeps_not_found () =
-  let msg = load_list_error runtime_config_typo_assignment in
-  Alcotest.(check bool)
-    "genuine typo names the unresolved id"
-    true
-    (string_contains msg "bogus.binding");
-  Alcotest.(check bool)
-    "genuine typo keeps the original not-found-among-runtimes wording"
-    true
-    (string_contains msg "not found among");
-  Alcotest.(check bool)
-    "genuine typo is not mislabeled as a materialize failure"
-    false
-    (string_contains msg "could not be materialized")
-;;
-
 (* ---- an order is reached by its name ----
 
    [[runtime.assignments]] admits the name of an order or a runtime id, and an
@@ -3567,21 +3204,6 @@ steps = [{ service = "openai", model = "gpt" }, { service = "runpod_mtp", model 
   ^ model_tables
 ;;
 
-(* The order the assignment names is not declared: the load must refuse instead
-   of walking [coding] as a runtime id or falling back to the default. *)
-let runtime_config_assignment_names_no_order =
-  {|
-[runtime]
-default = "main"
-
-[runtime.assignments]
-nu = "coding"
-|}
-  ^ order_tables
-  ^ account_tables
-  ^ model_tables
-;;
-
 (* An order may carry its head's runtime id: the order is looked up before the
    runtime. *)
 let runtime_config_order_named_after_its_head =
@@ -3617,57 +3239,6 @@ let candidates_of lanes name =
   match lane_named lanes name with
   | None -> Alcotest.failf "no lane named %S survived the load" name
   | Some lane -> Runtime_lane.ordered_candidates lane
-;;
-
-(* verifier_exact admits every slot through the direct-runtime admission, and
-   one unknown id fails the whole lane at every judgement, so the load
-   refuses a slot that names an order rather than a runtime. *)
-let test_a_verifier_slot_naming_a_lane_is_refused_at_load () =
-  let config =
-    String.trim runtime_config
-    ^ "\n\n[runtime.exact_output_lanes.verifier_exact]\n\
-       slots = [\"openai.gpt\", \"gpt\"]\n"
-  in
-  match load_lane_config config with
-  | Ok _ -> Alcotest.fail "a verifier slot naming an order loaded"
-  | Error msg ->
-    let needle = {|[runtime.exact_output_lanes.verifier_exact].slots entry "gpt"|} in
-    if not (string_contains msg needle)
-    then Alcotest.failf "the refusal %S does not name %S" msg needle
-;;
-
-(* RFC exact-lane-walks-one-slot-list section 3.2, row "names nothing": under
-   the runtime bindings a slot is admitted only as a runtime, so an id that
-   names none would be admitted nowhere. Every lane refuses it at load,
-   naming the lane, the key and the id (Q4). Regression for the 2026-09-24
-   typo that loaded and then failed 192 calls on [librarian_exact]. *)
-let test_a_slot_naming_nothing_is_refused_under_the_runtime_bindings () =
-  List.iter
-    (fun lane_id ->
-       let config =
-         String.trim runtime_config
-         ^ Printf.sprintf
-             "\n\n[runtime.exact_output_lanes.%s]\n\
-              slots = [\"openai.gpt\", \"codex_subscription.gpt-6-luna-xhigh\"]\n"
-             lane_id
-       in
-       match load_lane_config config with
-       | Ok _ -> Alcotest.failf "%s: a slot naming nothing loaded" lane_id
-       | Error msg ->
-         let needle =
-           Printf.sprintf
-             {|[runtime.exact_output_lanes.%s].slots entry "codex_subscription.gpt-6-luna-xhigh"|}
-             lane_id
-         in
-         Alcotest.(check bool)
-           (lane_id ^ ": the refusal names the lane, the key and the id")
-           true
-           (string_contains msg needle);
-         Alcotest.(check bool)
-           (lane_id ^ ": the refusal keeps the not-found-among-runtimes wording")
-           true
-           (string_contains msg "not found among"))
-    [ "librarian_exact"; "hitl_auto_judge"; "board_attention_exact" ]
 ;;
 
 (* An HTTP account the catalog describes; a job calls no other. *)
@@ -3736,27 +3307,6 @@ tools-support = true|}
   match load_lane_config config with
   | Error msg -> Alcotest.failf "a turned-off account must not refuse the file: %s" msg
   | Ok _ -> ()
-;;
-
-(* The one list is the only slot key: a [cli_slots] key is refused at load,
-   naming the table and the key, not read as an older spelling. *)
-let test_a_cli_slots_key_is_refused () =
-  let config =
-    String.concat
-      "\n\n"
-      [ String.trim runtime_config
-      ; String.trim official_client_tables
-      ; "[runtime.exact_output_lanes.librarian_exact]\n\
-         slots = [\"openai.gpt\"]\ncli_slots = [\"codex.codex\"]"
-      ]
-  in
-  match load_lane_config config with
-  | Ok _ -> Alcotest.fail "a cli_slots key loaded"
-  | Error msg ->
-    Alcotest.(check bool) "the refusal names the table" true
-      (string_contains msg "exact_output_lanes.librarian_exact");
-    Alcotest.(check bool) "the refusal names the key" true
-      (string_contains msg "\"cli_slots\"")
 ;;
 
 (* RFC exact-request-waits-only-for-a-seat section 3.2: a step at an official
@@ -3903,23 +3453,6 @@ let test_official_client_runtimes_of_one_account_declaring_one_number_load () =
   | Ok _ -> ()
 ;;
 
-(* [librarian_memory] reads each slot's window from its runtime, so a
-   id that names no runtime refuses to load there. *)
-let test_a_librarian_memory_slots_entry_must_name_a_runtime () =
-  let config =
-    String.trim runtime_config
-    ^ "\n\n[runtime.exact_output_lanes.librarian_memory]\n\
-       slots = [\"catalog.only\"]\n\
-       max_output_tokens = 4096\n"
-  in
-  match load_lane_config config with
-  | Ok _ -> Alcotest.fail "a catalog-only slots id on librarian_memory loaded"
-  | Error msg ->
-    Alcotest.(check bool) "the refusal names the lane's slots" true
-      (string_contains msg "[runtime.exact_output_lanes.librarian_memory].slots");
-    Alcotest.(check bool) "the refusal names the id" true (string_contains msg "catalog.only")
-;;
-
 (* The size fact of each runtime holds for the output reserve its requests
    carry, so an enabled [librarian_memory] table must declare one. *)
 let test_a_librarian_memory_table_must_declare_its_reserve () =
@@ -3969,20 +3502,6 @@ let test_two_orders_may_start_at_the_same_runtime () =
       (candidates_of lanes "careful")
 ;;
 
-let test_an_assignment_naming_no_order_is_refused () =
-  match load_lane_config runtime_config_assignment_names_no_order with
-  | Ok _ -> Alcotest.fail "an assignment naming neither an order nor a runtime must be refused"
-  | Error msg ->
-    Alcotest.(check bool)
-      "the refusal names the unresolved assignment target"
-      true
-      (string_contains msg "coding");
-    Alcotest.(check bool)
-      "the refusal keeps the not-found-among-runtimes wording"
-      true
-      (string_contains msg "not found among")
-;;
-
 let test_an_order_named_after_its_head_wins () =
   match load_lane_config runtime_config_order_named_after_its_head with
   | Error msg -> Alcotest.failf "an order named like its head must load: %s" msg
@@ -3993,46 +3512,45 @@ let test_an_order_named_after_its_head_wins () =
       (candidates_of lanes "openai.gpt")
 ;;
 
-(* [runtime].spare names the order an operator Keeper turn walks after its own
-   route. *)
-let runtime_config_with_spare spare =
-  Printf.sprintf
-    {|
-[runtime]
-default = "main"
-spare = %S
-
-[runtime.orders.reserve]
-steps = [{ service = "openai", model = "gpt" }, { service = "openai", model = "small" }]
-|}
-    spare
-  ^ order_tables
-  ^ account_tables
-  ^ model_tables
-;;
-
-(* A name no order has is refused when the file is read, and the refusal says
-   which kind of id it is. *)
-let test_a_spare_naming_no_lane_is_refused () =
+(* Whatever names an order names one of the file. The id of a runtime and the
+   name of a job are no order's. *)
+let test_a_name_no_order_has_is_refused () =
+  let file ?(default = "main") ?(spare = "reserve") ?(assigned = "gpt") () =
+    Printf.sprintf
+      "[runtime]\ndefault = %S\nspare = %S\n\n[runtime.assignments]\nnu = %S\n"
+      default
+      spare
+      assigned
+    ^ order_tables
+    ^ "\n[runtime.orders.reserve]\nsteps = [{ service = \"openai\", model = \"small\" }]\n"
+    ^ account_tables
+    ^ model_tables
+  in
+  (match load_lane_config (file ()) with
+   | Ok _ -> ()
+   | Error msg -> Alcotest.failf "the names of its orders are taken: %s" msg);
   List.iter
-    (fun (spare, expected) ->
-       with_temp_dir "runtime-spare-lane" @@ fun dir ->
-       let path = Filename.concat dir "runtime.toml" in
-       write_file path (runtime_config_with_spare spare);
-       match Runtime.load_list ~config_path:path with
-       | Error (Runtime_config_error.Spare_lane_refused { lane_id; refusal }) ->
-         Alcotest.(check string) "the refusal names the spare" spare lane_id;
-         if refusal <> expected
-         then Alcotest.failf "spare = %S was refused for another reason" spare
-       | Error failure ->
-         Alcotest.failf "spare = %S failed elsewhere: %s" spare
-           (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-       | Ok _ -> Alcotest.failf "spare = %S loaded" spare)
-    Runtime_config_error.
-      [ "nowhere", Spare_not_declared
-      ; "verifier_exact", Spare_names_exact_lane
-      ; "openai.gpt", Spare_names_runtime
-      ]
+    (fun name ->
+       List.iter
+         (fun (site, text) ->
+            with_temp_dir "runtime-order-names" @@ fun dir ->
+            let path = Filename.concat dir "runtime.toml" in
+            write_file path text;
+            match Runtime.load_list ~config_path:path with
+            | Error (Runtime_config_error.Order_not_declared refused) ->
+              Alcotest.(check (pair string string)) "the place and the name" (site, name)
+                (refused.site, refused.name);
+              Alcotest.(check bool) "with the orders there are" true
+                (List.mem "reserve" refused.orders)
+            | Error failure ->
+              Alcotest.failf "%s = %S failed elsewhere: %s" site name
+                (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+            | Ok _ -> Alcotest.failf "%s = %S loaded" site name)
+         [ "[runtime].default", file ~default:name ()
+         ; "[runtime].spare", file ~spare:name ()
+         ; "[runtime.assignments].nu", file ~assigned:name ()
+         ])
+    [ "nowhere"; "openai.gpt"; "verifier_exact" ]
 ;;
 
 let () =
@@ -4198,14 +3716,6 @@ let () =
             "a step whose thinking request admission refuses is refused at load"
             `Quick
             test_step_whose_thinking_request_admission_refuses_is_refused_at_load
-        ; Alcotest.test_case
-            "a reasoning-uncontrolled row sends no thinking request"
-            `Quick
-            test_uncontrolled_row_sends_no_thinking_request
-        ; Alcotest.test_case
-            "a row whose thinking request admission refuses is refused at load"
-            `Quick
-            test_row_whose_thinking_request_admission_refuses_is_refused_at_load
         ] )
     ; ( "per-model thinking gate"
       , [ Alcotest.test_case
@@ -4236,10 +3746,6 @@ let () =
             "runtime inventory single-sources vision and CLI/ACP capabilities"
             `Quick
             test_runtime_inventory_single_sources_vision_and_cli_capabilities
-        ; Alcotest.test_case
-            "runtime inventory shows the thinking an official client declares"
-            `Quick
-            test_runtime_inventory_shows_the_thinking_an_official_client_declares
         ; Alcotest.test_case
             "runtime inventory surfaces AGENT_CORE request config"
             `Quick
@@ -4285,14 +3791,6 @@ let () =
         ] )
     ; ( "lanes and accounts"
       , [ Alcotest.test_case
-            "a lane walks without a candidate the operator turned off"
-            `Quick
-            test_a_lane_walks_without_a_turned_off_candidate
-        ; Alcotest.test_case
-            "a lane of turned-off candidates only is refused"
-            `Quick
-            test_a_lane_of_turned_off_candidates_only_is_refused
-        ; Alcotest.test_case
             "the default names an order"
             `Quick
             test_the_default_names_an_order
@@ -4301,19 +3799,10 @@ let () =
             `Quick
             test_multiple_official_client_accounts_are_distinct_runtimes
         ; Alcotest.test_case
-            "a verifier slot naming a lane is refused at load"
-            `Quick
-            test_a_verifier_slot_naming_a_lane_is_refused_at_load
-        ; Alcotest.test_case
-            "a slot naming nothing is refused under the runtime bindings"
-            `Quick
-            test_a_slot_naming_nothing_is_refused_under_the_runtime_bindings
-        ; Alcotest.test_case
             "the kind of a step comes from its account" `Quick
             test_the_kind_of_a_step_comes_from_its_account
         ; Alcotest.test_case "a step of a turned-off account loads" `Quick
             test_a_step_of_a_turned_off_account_loads
-        ; Alcotest.test_case "a cli_slots key is refused" `Quick test_a_cli_slots_key_is_refused
         ; Alcotest.test_case
             "a client step whose account declares no seats is refused" `Quick
             test_a_client_step_whose_account_declares_no_seats_is_refused
@@ -4330,10 +3819,6 @@ let () =
         ; Alcotest.test_case
             "official client runtimes of one account declaring one number load" `Quick
             test_official_client_runtimes_of_one_account_declaring_one_number_load
-        ; Alcotest.test_case
-            "a librarian_memory slots entry must name a runtime"
-            `Quick
-            test_a_librarian_memory_slots_entry_must_name_a_runtime
         ; Alcotest.test_case
             "a librarian_memory table must declare its reserve"
             `Quick
@@ -4357,10 +3842,6 @@ let () =
             `Quick
             test_declared_kind_is_refused_where_the_protocol_fixes_it
 
-        ; Alcotest.test_case
-            "assignment typo keeps the not-found-among-runtimes message"
-            `Quick
-            test_assignment_typo_keeps_not_found
         ] )
     ; ( "order names"
       , [ Alcotest.test_case
@@ -4368,23 +3849,17 @@ let () =
             `Quick
             test_an_assignment_names_an_order_of_its_own_name
         ; Alcotest.test_case
+            "a name no order has is refused"
+            `Quick
+            test_a_name_no_order_has_is_refused
+        ; Alcotest.test_case
             "two orders may start at the same runtime"
             `Quick
             test_two_orders_may_start_at_the_same_runtime
         ; Alcotest.test_case
-            "an assignment naming no order and no runtime is refused"
-            `Quick
-            test_an_assignment_naming_no_order_is_refused
-        ; Alcotest.test_case
             "an order named after its head wins over that runtime"
             `Quick
             test_an_order_named_after_its_head_wins
-        ] )
-    ; ( "spare lane"
-      , [ Alcotest.test_case
-            "a spare naming no conversation lane is refused at load"
-            `Quick
-            test_a_spare_naming_no_lane_is_refused
         ] )
     ]
 ;;

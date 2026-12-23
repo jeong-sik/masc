@@ -345,12 +345,9 @@ val load_list :
 (** [load_list ~config_path] parses runtime.toml into [(runtimes, default,
     keeper_assignments, media_overrides, lanes)].
     Fails ([Error]) if
-    [\[runtime\].default] is missing / unresolved, if any
-    [\[runtime.assignments\]] target names neither a declared lane nor a
-    configured runtime, if any
-    [\[runtime.media\]] override does not resolve, or if any
-    [\[runtime.lanes.<id>\]] candidate does not resolve (mirrors default
-    validation — no silent fallback for a typo'd id). *)
+    [\[runtime\].default] is missing, if it, [\[runtime\].spare] or any
+    [\[runtime.assignments\]] target names no order, or if the runtime a step
+    calls could not be built (no silent fallback for a typo'd name). *)
 
 (** The runtimes of a typed configuration, materialized and validated as
     {!load_list} does those of a file. Nothing is published: the global
@@ -639,8 +636,8 @@ val declared_runtimes_and_media : unit -> t list * Runtime_schema.media_override
 val runtime_id_for_keeper : string -> string option
 (** [runtime_id_for_keeper keeper_name] is the route [keeper_name] is assigned.
     In single-user mode it reads [\[runtime.assignments\]] (runtime.toml SSOT) —
-    a declared lane name or a runtime id — or [None] when no explicit assignment
-    exists (caller falls back to {!get_default_route}).
+    the name of an order — or [None] when no explicit assignment exists (caller
+    falls back to {!get_default_route}).
     In multi-account mode it reads {!Authz_keeper_state.find_by_engine_name} for
     [keeper_name] and returns its explicitly assigned Runtime id, or [None] when
     the authorization zone is uncertain, no such Keeper exists, or the Keeper
@@ -652,16 +649,15 @@ val runtime_id_for_keeper : string -> string option
     assignment is not sourced from keeper TOML. *)
 
 val keeper_assignments : unit -> (string * string) list
-(** Snapshot of explicit [keeper_name -> runtime_id] assignments loaded from
-    [\[runtime.assignments\]]. The list is validated during {!init_default};
-    a catalog-unavailable assignment retains its exact configured runtime ID.
+(** Snapshot of explicit [keeper_name -> order] assignments loaded from
+    [\[runtime.assignments\]]. The list is validated during {!init_default}.
     Dashboard/operator surfaces use this to expose assignment blast radius
     without parsing TOML independently. *)
 
 type dashboard_runtime_resolved_snapshot =
   { rs_default_route : string option
   ; rs_spare_lane : Runtime_lane.t option
-      (** [\[runtime\].spare], resolved to the declared lane it names. *)
+      (** [\[runtime\].spare], resolved to the order it names. *)
   ; rs_default_runtime : t option
   ; rs_runtimes : t list
   ; rs_assignments : (string * string) list
@@ -728,16 +724,6 @@ val verifier_cli_slot_admission : runtime_id:string -> (unit, string) result
 (** Admit the exact official-client binding with required tool support, without
     expanding any same-named Keeper lane. Lane-only IDs, Agent Core runtimes,
     and clients without native-tool suppression are refused. *)
-
-val verifier_cli_slot_admission_in
-  :  runtimes:t list
-  -> lane_ids:string list
-  -> runtime_id:string
-  -> (unit, string) result
-(** {!verifier_cli_slot_admission} over an explicit runtime table, for the
-    runtime-file writer, which judges the table it just parsed rather than the
-    loaded one. Both entry points must reach the same verdict: a slot one
-    spelling admits and another refuses is what #37179 was. *)
 
 type verifier_slot_rejection =
   { position : int
@@ -808,8 +794,7 @@ val media_overrides : unit -> Runtime_schema.media_overrides
     configured runtimes' capabilities. *)
 
 val lanes : unit -> Runtime_lane.t list
-(** [\[runtime.lanes.<id>\]] ordered failover candidate lists. Each lane carries
-    an ordered list of runtime ids validated at load. *)
+(** The orders of the file, each as the runtimes it calls, validated at load. *)
 
 val browser_configuration : unit -> Browser_configuration.t option
 (** Published Browser configuration. [None] means the runtime configuration
@@ -860,10 +845,9 @@ val lsp_servers : unit -> Lsp_process_manager.language -> string * string list
 
 val resolve_assignment :
   string -> [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
-(** Resolve a keeper assignment to a lane. The id names a declared lane or a
-    runtime, and a lane of that name is taken first; an id naming a bare runtime
-    resolves to a lane holding that runtime alone. A lane walks exactly the
-    candidates it declares.
+(** Resolve the route of a turn to a lane: the name of an order, or the id of
+    the runtime that answers a turn already under way, which comes to a lane
+    holding that runtime alone. An order of that name is taken first.
     In multi-account mode, IDs registered as person runtimes resolve ONLY via
     the person side-table (never falling back to the host table); non-person
     IDs resolve via host lanes/runtimes. *)
@@ -916,9 +900,9 @@ val spill_of_keeper : keeper_name:string -> spill
 val lane_walk : ?keeper_name:string -> spill:spill -> Runtime_lane.t -> Runtime_lane.walk
 
 val entry_runtime_id_of_route : ?keeper_name:string -> string -> string option
-(** The concrete binding id a route opens first: the declared lane's entry
-    candidate, or the runtime itself when the route names one. [None] when the
-    route names neither. Callers needing a materialized runtime resolve the
+(** The concrete binding id a route opens first: the entry candidate of the
+    order, or the runtime itself for a route that is one's id. [None] when it is
+    neither. Callers needing a materialized runtime resolve the
     route here first — {!get_runtime_by_id} knows nothing about lanes and
     answers [None] for a lane name. *)
 
@@ -977,11 +961,10 @@ val pricing_of_runtime_id : string -> float option * float option
     absence rather than a fabricated Claude default. *)
 
 val get_default_route : unit -> string
-(** [\[runtime\].default] as the file writes it: a declared lane's id or a
-    runtime's. A keeper with no assignment is routed by this, resolved through
-    {!resolve_assignment} like any assignment, so the default walks a lane's
-    candidates whenever it names one. {!get_default_runtime_id} answers with
-    the runtime that route enters on. Raises when no runtime is loaded, like
+(** [\[runtime\].default] as the file writes it: the name of an order. A keeper
+    with no assignment is routed by this, resolved through
+    {!resolve_assignment} like any assignment. {!get_default_runtime_id} answers
+    with the runtime that order enters on. Raises when no runtime is loaded, like
     {!get_default_runtime_id}, or in multi-account mode where default-route
     fallback is disabled. *)
 
@@ -1033,13 +1016,11 @@ val save_config_text :
     The first text that loads ends the wait of a server whose boot had none it
     could use ({!enter_setup_required}).
 
-    Refused when the text leaves a Fusion preset seat, enabled or not, naming
-    a route a run cannot resolve in the text, unless that seat (same preset,
-    kind and trimmed route) already did not resolve in the file on disk: every
-    run of the preset would fail there, with [unknown_route] when no lane or
-    runtime has the name and [route_unavailable] when it names a runtime the
-    model catalog cannot serve. So removing or renaming an order here is
-    refused while a seat names it. *)
+    Refused when the text leaves a Fusion preset seat, enabled or not, on a
+    name no order of the text has, unless that seat (same preset, kind and
+    trimmed name) was already so in the file on disk: every run of the preset
+    would fail there with [unknown_route]. So removing or renaming an order here
+    is refused while a seat names it. *)
 
 val save_config_text_if_current :
   ?runtime_config_path:string ->

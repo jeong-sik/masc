@@ -91,7 +91,7 @@ Operational meaning:
 - Parsed TOML is materialized into the typed `Runtime_schema.config` by
   [`Runtime.materialize_runtime_config_text`](../lib/runtime/runtime.ml); the
   file path goes through `Runtime.load_list`.
-- A lane's ordered candidate runtime ids are read through
+- The candidates of an order are read through
   [`Runtime_lane.ordered_candidates`](../lib/runtime/runtime_lane.ml).
 - The materialized config is held in memory (`Runtime.loaded_state_ref`).
   It is replaced at boot and when a write commits through

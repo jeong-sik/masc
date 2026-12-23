@@ -134,7 +134,6 @@ let test_preset_detail_live_roundtrip () =
           ; enabled = true
           ; steps = None
           ; max_output_tokens = Some 2048
-          ; names_runtimes = false
           }
         ]
     }

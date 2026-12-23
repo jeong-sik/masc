@@ -13,9 +13,6 @@ type job =
   ; max_output_tokens : int option
   ; steps : Runtime_schema.order_step list option
     (** [None] follows the default order. *)
-  ; names_runtimes : bool
-    (** It lists runtime ids, or says how all of them think. No change writes
-        either. *)
   }
 
 val equal_job : job -> job -> bool
@@ -99,9 +96,8 @@ type change =
   | Set_job of
       { job : Runtime_schema.exact_lane_owner
       ; steps : Runtime_schema.order_step list option option
-        (** Steps take the place of the runtime ids the job lists, and of its
-            own word on how those think. [Some None] takes the steps out of
-            the file, and the job follows the default order. *)
+        (** [Some None] takes the steps out of the file, and the job follows
+            the default order. *)
       ; enabled : bool option
       ; max_output_tokens : int option option
       }
@@ -127,8 +123,7 @@ type change =
   | Set_context_cap of int option
 
 val stating : job -> change
-(** The [Set_job] that makes the file say this of the job. It does not write
-    what [names_runtimes] stands for. *)
+(** The [Set_job] that makes the file say this of the job. *)
 
 (** A step for the end of an order that is to call the new account. *)
 type call =
@@ -147,8 +142,7 @@ type refusal =
     (** The account of the file that gets in the same way. *)
   | Order_absent of string
   | Order_exists of string
-    (** The name is taken: by an order, by a lane, or by a runtime that a route
-        calls, which the order would answer in place of. *)
+    (** The name is taken. *)
   | Order_in_use of
       { order : string
       ; references : Runtime_config_text.route_reference list
@@ -201,8 +195,7 @@ type plan =
 val plan : content:string -> Runtime_schema.config -> change list -> (plan, refusal list) result
 (** [config] is [content] as the loader reads it. The new text parses and says
     what the changes come to. What the catalog says of its steps is not looked
-    at here. A route may name what the loader takes there: an order, a lane, or
-    one runtime by its id. *)
+    at here. *)
 
 val trial :
   content:string ->

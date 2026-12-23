@@ -62,11 +62,6 @@ let steps accounts =
     (String.concat ", " (List.map (fun (account : account) -> account.step) accounts))
 ;;
 
-(* The runtime ids a lane may list instead. *)
-let slots ids =
-  Printf.sprintf "slots = [%s]" (String.concat ", " (List.map (Printf.sprintf "%S") ids))
-;;
-
 let lane_table lane models =
   Printf.sprintf
     "[runtime.exact_output_lanes.%s]\n%s\nmax_output_tokens = 4096\n"
@@ -151,43 +146,6 @@ let test_accounts_of_a_catalog_row_are_exact_slots () =
        (Registry.rejected_slots registry))
 ;;
 
-(* What an operator writes for an account the catalog does not know: the
-   dialect by hand, and the model described in the service's table, or the
-   step is refused. *)
-let manual name key =
-  let written = account name key ~extra:"kind = \"anthropic\"\nrequest-path = \"/v1/messages\"" in
-  { written with
-    tables =
-      written.tables
-      ^ Printf.sprintf {|
-[runtime.services.%s.models.%s]
-max-context = 200000
-tools-support = false
-[runtime.services.%s.models.%s.capabilities]
-supports-system-prompt = true
-|} name haiku name haiku
-  }
-;;
-
-let test_accounts_without_the_key_are_not_exact_slots () =
-  with_fixture @@ fun ~path ->
-  let text =
-    runtime_toml ~a:(manual "claude_a" key_a) ~b:(manual "claude_b" key_b)
-      ~models:(slots [ slot_a; slot_b ]) ()
-  in
-  (* The runtimes load, so Keeper turns can use them, but the catalog has no
-     row for either account: every lane is left with no slot and the required
-     lanes refuse the registry. *)
-  match boot ~path text with
-  | () -> fail "the registry published with no slot the catalog can admit"
-  | exception Env_config_core.Config_error message ->
-    check bool "the runtimes loaded" true
-      (Option.is_some (Runtime.get_runtime_by_id slot_a)
-       && Option.is_some (Runtime.get_runtime_by_id slot_b));
-    check bool "a required lane has no admitted slot" true
-      (contains message "has no admitted target")
-;;
-
 (* Admission keeps one allowance per key. Two accounts of one catalog row may
    declare different seats, because each has its own key; two that sign in with
    one key may not. *)
@@ -252,12 +210,10 @@ let test_an_account_at_fault_costs_only_itself () =
   let slot_c = runtime_id "claude_c" in
   let settings ?key_file ?endpoint () =
     let seats count = Printf.sprintf "max-concurrent = %d" count in
-    runtime_toml
-      ~a:(account "claude_a" key_a ~speaks_as:"claude" ~extra:(seats 2) ?key_file)
-      ~b:(account "claude_b" key_b ~speaks_as:"claude" ~extra:(seats 3) ?key_file ?endpoint)
-      ~others:[ account "claude_c" key_c ~speaks_as:"claude" ]
-      ~lanes:[ lane_id, slots [ slot_a; slot_b; slot_c ] ]
-      ()
+    let a = account "claude_a" key_a ~speaks_as:"claude" ~extra:(seats 2) ?key_file
+    and b = account "claude_b" key_b ~speaks_as:"claude" ~extra:(seats 3) ?key_file ?endpoint
+    and c = account "claude_c" key_c ~speaks_as:"claude" in
+    runtime_toml ~a ~b ~others:[ c ] ~lanes:[ lane_id, steps [ a; b; c ] ] ()
   in
   List.iter
     (fun (label, at_fault, slots, named) ->
@@ -446,26 +402,6 @@ let init ~path text =
   | Error detail -> failf "runtime initialization: %s" detail
 ;;
 
-(* RFC §3.4: boot publishes without a slot the catalog cannot admit and keeps
-   serving; the install check refuses the same file and says which slot. *)
-let test_install_check_refuses_a_slot_boot_drops () =
-  with_fixture @@ fun ~path ->
-  let text =
-    runtime_toml ~b:(manual "claude_b" key_b) ~models:(slots [ slot_a; slot_b ]) ()
-  in
-  init ~path text;
-  (match Server_runtime_bootstrap.check_exact_output_registry () with
-   | () -> fail "the install check passed a lane that boot would shorten"
-   | exception Env_config_core.Config_error message ->
-     let named = Printf.sprintf "lane %S slot 2 (%S) ignored because the binding it names resolved to no AGENT_CORE catalog row" lane_id slot_b in
-     check bool ("names " ^ named) true (contains message named);
-     check bool "says what to write" true (contains message Runtime_schema.catalog_provider_key);
-     check bool "leaves the admitted account out" false (contains message (Printf.sprintf "(%S)" slot_a)));
-  boot ~path text;
-  let registry = Registry.current () |> require_ok "boot publishes without the slot" in
-  check (list string) "boot keeps the admitted account" [ slot_a ] (selected_slots registry lane_id)
-;;
-
 let test_install_check_passes_when_every_slot_is_admitted () =
   with_fixture @@ fun ~path ->
   init ~path (runtime_toml ());
@@ -497,25 +433,6 @@ let install_refusal ~path text =
 ;;
 
 let names message sentence = check bool ("names " ^ sentence) true (contains message sentence)
-
-let slot_in ?(lane = lane_id) position slot_id =
-  Printf.sprintf "lane %S slot %d (%S)" lane position slot_id
-;;
-
-(* RFC exact-lane-walks-one-slot-list Q4: under the runtime bindings a slot
-   that names no runtime would be admitted nowhere, so the file is refused at
-   load, naming the lane key and the id, before boot or the install check
-   reads it. *)
-let test_a_slot_no_binding_carries_is_refused_at_load () =
-  with_fixture @@ fun ~path ->
-  let typo = slot_a ^ "-typo" and removed = runtime_id "claude_c" in
-  Fs_compat.save_file path
-    (runtime_toml ~lanes:[ lane_id, slots [ slot_a; typo; removed ] ] ());
-  match Runtime.init_default ~config_path:path with
-  | Ok () -> fail "a file naming a slot no binding carries loaded"
-  | Error detail ->
-    names detail (Printf.sprintf "[runtime.exact_output_lanes.%s].slots entry %S" lane_id typo)
-;;
 
 let official ?(extra = "") () =
   { tables =
@@ -574,33 +491,6 @@ let test_install_check_passes_a_turned_off_official_client () =
        (Registry.rejected_slots registry))
 ;;
 
-let test_install_check_names_a_model_the_catalog_has_no_row_for () =
-  with_fixture @@ fun ~path ->
-  let model = "claude-mystery-9" in
-  let mystery = runtime_id ~model "claude_a" in
-  let calling_it =
-    { tables =
-        Printf.sprintf
-          "[runtime.services.claude.models.%s]\nmax-context = 200000\ntools-support = false\n"
-          model
-    ; step = step ~model ~service:"claude" "claude_a"
-    }
-  in
-  let message =
-    install_refusal ~path
-      (runtime_toml ~others:[ calling_it ] ~lanes:[ lane_id, slots [ slot_a; mystery ] ] ())
-  in
-  names
-    message
-    (slot_in 2 mystery
-     ^ Printf.sprintf
-         " ignored because model %S has no AGENT_CORE catalog row under provider %S and \
-          runtime.toml model %S states no "
-         model
-         "claude_a"
-         model)
-;;
-
 (* A slot rule 3 leaves out is named with the sentence the boot WARN logs for
    it. The deployment preflight refuses rule-3 gaps before this check, so
    this reaches the check directly. *)
@@ -635,8 +525,6 @@ let () =
     [ ( "exact"
       , [ test_case "accounts of a catalog row are exact slots" `Quick
             test_accounts_of_a_catalog_row_are_exact_slots
-        ; test_case "accounts without the key are not exact slots" `Quick
-            test_accounts_without_the_key_are_not_exact_slots
         ] )
     ; ( "accounts"
       , [ test_case "two accounts of one row admit apart" `Quick
@@ -651,18 +539,13 @@ let () =
             test_a_save_that_first_calls_an_account_at_fault_is_refused
         ] )
     ; ( "install check"
-      , [ test_case "refuses a slot boot drops" `Quick test_install_check_refuses_a_slot_boot_drops
-        ; test_case "passes when every slot is admitted" `Quick
+      , [ test_case "passes when every slot is admitted" `Quick
             test_install_check_passes_when_every_slot_is_admitted
-        ; test_case "a slot no binding carries is refused at load" `Quick
-            test_a_slot_no_binding_carries_is_refused_at_load
         ; test_case "passes a turned-off slot" `Quick test_install_check_passes_a_turned_off_slot
         ; test_case "passes an official client in a lane" `Quick
             test_install_check_passes_an_official_client_in_a_lane
         ; test_case "passes a turned-off official client" `Quick
             test_install_check_passes_a_turned_off_official_client
-        ; test_case "names a model the catalog has no row for" `Quick
-            test_install_check_names_a_model_the_catalog_has_no_row_for
         ; test_case "names a deadline gap as boot does" `Quick
             test_install_check_names_a_deadline_gap_as_boot_does
         ] )

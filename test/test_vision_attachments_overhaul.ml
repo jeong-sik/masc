@@ -506,13 +506,10 @@ supports-image-output = true
     let painter = Some [painter_id; "openai"; "gpt-image-2"] in
     check (option (list string)) "a configured image-output model is automatically available"
       painter (selection with_painter);
-    let pin seat = with_painter ^ "\n[runtime.media]\nimage_generator = " ^ seat ^ "\n" in
     check (option (list string)) "explicit image-output model" painter
-      (selection (pin {|{ service = "openai", model = "gpt-image-2" }|}));
-    (* Only a runtime id can pin this model: a step that makes no images is
-       refused. *)
-    check (option (list string)) "an input-only pin cannot spend on a sibling"
-      None (selection (pin (Printf.sprintf "%S" rt_openai.id))));
+      (selection
+         (with_painter
+          ^ "\n[runtime.media]\nimage_generator = { service = \"openai\", model = \"gpt-image-2\" }\n")));
   (* Execute end-to-end against mocked endpoint + mocked in-turn + empty candidates *)
   with_temp_dir "gen-image-" @@ fun base_dir ->
   Eio_main.run @@ fun env ->

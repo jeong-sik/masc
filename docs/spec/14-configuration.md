@@ -33,26 +33,26 @@ observable.
 | Configuration | Owner | Rule |
 |---|---|---|
 | provider/model catalog and call features | agent core | generic; imports no MASC concept |
-| runtime id and fallback membership | agent core config, referenced by MASC | MASC stores ids, not vendor branches |
+| the steps of an order | runtime.toml, `[runtime.orders]` | a service and a model, no vendor branches |
 | Keeper instructions/world/runtime | MASC Keeper config | one immutable snapshot per Keeper cycle |
 | Tool descriptors and schemas | registered tool modules | no parallel policy table |
 | Gate mode and judge runtime | MASC Gate config | generic, no product/tool cases |
 | Scheduler conditions | MASC Scheduler | explicit time/event expressions |
 | Connector bindings | Connector config | typed external space identity |
-| Fusion panel/Judge | Fusion config | explicit members and runtime ids |
+| Fusion panel/Judge | Fusion config | explicit members, each on an order |
 
 Checked-in constants are preferred when a value is an invariant rather than an
 operator choice. Configurability is not added speculatively.
 
 ## 3. Keeper runtime selection
 
-`.masc/config/runtime.toml` uses a five-table schema:
+`.masc/config/runtime.toml` says who answers in these tables:
 
 1. `[providers.<id>]` — transport protocol (`openai`, `anthropic`, `gemini`, `codex-app-server`, `claude-code`, `acp`, etc.), endpoint/command, and account or credential reference;
-2. `[models.<id>]` — `api-name`, `max-context`, and model capability declarations;
-3. `[<provider>.<model>]` — concrete runtime binding combining a provider and model (with optional binding-level overrides such as `max-context`);
-4. `[runtime.lanes]` and `[runtime.exact_output_lanes]` — ordered candidate lists of `<provider>.<model>` bindings for general turns and structured exact-output system tasks;
-5. `[runtime.assignments]` — maps a Keeper name (or `default`) to a declared lane id or single `<provider>.<model>` binding.
+2. `[runtime.services.<service>]` — the accounts of a service, where a walk starts among them, and the models the catalog does not describe;
+3. `[runtime.orders.<name>]` — the steps a Keeper turn calls one after another, each a service and a model;
+4. `[runtime.exact_output_lanes.<lane>]` — the steps of a structured exact-output system task that does not follow the default order;
+5. `[runtime]` `default` and `spare`, and `[runtime.assignments]` — the name of an order, for every Keeper and for one.
 
 The configurable builtin exact-output routes are `librarian_exact`,
 `hitl_auto_judge`, `board_attention_exact`, `verifier_exact`,
@@ -62,26 +62,20 @@ Required; the other builtin routes are Optional according to `Standalone_lane.ob
 `librarian_memory` is the lane the Librarian asks through for one Keeper's
 Memory changes. It is a separate table from `librarian_exact`: the two ask
 different questions with different output sizes. A new workspace states its
-`max_output_tokens` alone, so it asks the models of the default order. Like
-`verifier_exact`, every `slots` id must name a configured runtime, and an enabled
-table must declare `max_output_tokens`, or runtime.toml refuses to load. Each slot's
-window comes from its binding's `max-context` (then provider, then model, then
-the capability catalog), and a slot whose window cannot be resolved leaves the
-lane without a value. Its asks keep no per-ask run record.
+`max_output_tokens` alone, so it asks the models of the default order. An enabled
+table must declare `max_output_tokens`, or runtime.toml refuses to load. A model
+whose window cannot be resolved leaves the lane without a value. Its asks keep no
+per-ask run record.
 
 `workspace_memory_curator` is the lane the in-process World Memory curator
 asks through, for classification and for the briefing. A new workspace has it
-off. Without this table the curator asks the models of the default order, or
-none when `[runtime].default` names no order; declaring
-`librarian_memory` does not start it. Its asks
+off. Without this table the curator asks the models of the default order;
+declaring `librarian_memory` does not start it. Its asks
 keep no run record: what the curator committed is in the World Memory log and
 ledger. The curator does not read the Addon tables.
 
-A Keeper assignment (`[runtime.assignments]`, or a lane id in
-`[runtime.lanes]`) names a routing id, not a binding. `resolve_assignment`
-takes a declared lane first; an id naming a bare runtime resolves to a lane
-holding that runtime alone. A lane walks exactly the candidates it declares,
-in declaration order — an explicit ordered membership, not a health tier,
+A Keeper assignment (`[runtime.assignments]`) names an order. A walk calls
+exactly the accounts that answer its steps, in the order they are written — an explicit ordered membership, not a health tier,
 score, or vendor-specific branch. A candidate that failed on timeout, 5xx or
 network is deprioritized behind remaining healthy candidates until it answers
 (`#36935`, `#43375`). One refused for a rate limit or quota stays behind them

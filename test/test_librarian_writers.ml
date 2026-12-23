@@ -387,7 +387,6 @@ let declared : Machine.declared =
               ; room = `Assoc [ "type", `String "object" ]
               }
           ; max_output_tokens = 4096
-          ; thinking = None
           }
       ; slots = [ lane_slot ]
       ; unadmitted = []

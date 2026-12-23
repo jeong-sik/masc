@@ -89,7 +89,6 @@ let f_rows = "rows"
 let f_prompt = "prompt"
 let f_answer_schema = "answer_schema"
 let f_max_output_tokens = "max_output_tokens"
-let f_thinking = "thinking"
 (* Words two writers below share: a message item from either store, and a
    tool outcome from either the history or the fragment store. *)
 let kind_message = "message"
@@ -452,14 +451,13 @@ let personal_sources index (unit : Read_unit.t) =
 
 let declaration
       ~schema
-      ({ prompt; answer_schemas = (_ : Librarian_memory_lane.answer_schemas); max_output_tokens; thinking } :
+      ({ prompt; answer_schemas = (_ : Librarian_memory_lane.answer_schemas); max_output_tokens } :
         Librarian_memory_lane.question_side)
   =
   `Assoc
     [ f_prompt, `String prompt
     ; f_answer_schema, schema
     ; f_max_output_tokens, `Int max_output_tokens
-    ; f_thinking, Option.fold ~none:`Null ~some:(fun on -> `Bool on) thinking
     ]
 ;;
 

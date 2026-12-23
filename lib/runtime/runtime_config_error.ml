@@ -77,11 +77,6 @@ type exact_lane_cli_slot_seats_undeclared =
   ; provider_id : string
   }
 
-type spare_lane_refusal =
-  | Spare_not_declared
-  | Spare_names_exact_lane
-  | Spare_names_runtime
-
 type unfit =
   | Answer_form_unstated of string list
   | Service_does_no_jobs
@@ -125,10 +120,10 @@ type load_failure =
   | Undeclared_bindings of (string * drop_reason) list
   | Orders_refused of order_refusal list
   | Default_runtime_absent
-  | Default_runtime_unresolved of resolution_failure
-  | Spare_lane_refused of
-      { lane_id : string
-      ; refusal : spare_lane_refusal
+  | Order_not_declared of
+      { site : string
+      ; name : string
+      ; orders : string list
       }
   | Reference_unresolved of
       { site : string
@@ -196,6 +191,13 @@ let resolution_suffix (resolution : resolution_failure) : string =
       ": binding is defined but could not be materialized as a runtime — %s"
       (string_of_drop_reason reason)
   | None -> Printf.sprintf " not found among %d runtimes" resolution.runtime_count
+;;
+
+let no_order ~orders name =
+  match orders with
+  | [] -> Printf.sprintf "no order is called %S; the file declares none" name
+  | _ :: _ ->
+    Printf.sprintf "no order is called %S; the orders are %s" name (String.concat ", " orders)
 ;;
 
 (* What an account connected by its service is written with
@@ -423,32 +425,8 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       "%s: [runtime].default is required (no default runtime configured; \
        silent fallback removed)"
       config_path
-  | Default_runtime_unresolved resolution ->
-    (* The entry names a route: a declared lane or a runtime. The shared
-       suffix counts runtimes alone, so the lane half is said here rather than
-       leaving the reader to think only a runtime was ever allowed. *)
-    Printf.sprintf
-      "%s: [runtime].default = %S%s, and no [runtime.lanes] table declares it"
-      config_path
-      resolution.unresolved_id
-      (resolution_suffix resolution)
-  | Spare_lane_refused { lane_id; refusal = Spare_not_declared } ->
-    Printf.sprintf
-      "%s: [runtime].spare = %S, and no [runtime.lanes] table declares it"
-      config_path
-      lane_id
-  | Spare_lane_refused { lane_id; refusal = Spare_names_exact_lane } ->
-    Printf.sprintf
-      "%s: [runtime].spare = %S names an exact-output lane; operator Keeper \
-       turns walk the spare, so name a [runtime.lanes] lane"
-      config_path
-      lane_id
-  | Spare_lane_refused { lane_id; refusal = Spare_names_runtime } ->
-    Printf.sprintf
-      "%s: [runtime].spare = %S names a runtime, not a lane; declare a \
-       [runtime.lanes.<id>] table that lists it and name that lane"
-      config_path
-      lane_id
+  | Order_not_declared { site; name; orders } ->
+    Printf.sprintf "%s: %s: %s" config_path site (no_order ~orders name)
   | Reference_unresolved { site; shape; resolution } ->
     let named =
       match shape with
@@ -458,7 +436,7 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
     Printf.sprintf "%s: %s%s" config_path named (resolution_suffix resolution)
   | Lane_candidate_unresolved { lane_id; resolution } ->
     Printf.sprintf
-      "%s: [runtime.lanes.%s] candidate %S%s"
+      "%s: [runtime.orders.%s] calls %S%s"
       config_path
       lane_id
       resolution.unresolved_id
@@ -592,8 +570,7 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Undeclared_bindings _
   | Orders_refused _
   | Default_runtime_absent
-  | Default_runtime_unresolved _
-  | Spare_lane_refused _
+  | Order_not_declared _
   | Reference_unresolved _
   | Lane_candidate_unresolved _
   | Max_context_absent _

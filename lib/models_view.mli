@@ -122,8 +122,7 @@ type keeper =
   { name : string
   ; follows_default : bool
   ; start : turn_start option
-    (** [None] when it is given something that is not an order: a lane or one
-        runtime. It may well be answered; nothing is said of who does. *)
+    (** [None] while the server runs without the order it is on. *)
   ; last_answered : answer option
   }
 
@@ -140,9 +139,8 @@ type t =
   ; services : Models_account_view.t list
   ; keepers : keeper list
   ; jobs : job list
-    (** Every job of MASC and of its add-ons, but one that lists runtime ids. A
-        change writes steps alone, so it could not put the ids back. *)
-  ; media : seat list  (** Every seat, but one that names a runtime id. *)
+    (** Every job of MASC and of its add-ons. *)
+  ; media : seat list  (** Every seat, filled or not. *)
   }
 
 val job_lacks :

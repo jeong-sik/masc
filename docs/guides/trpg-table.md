@@ -82,11 +82,11 @@ python3 scripts/install-trpg-table.py --base-path <작업 공간> --write
 ### 2. 낭독 모델 정하기
 
 설치가 보여 준 표를 `runtime.toml` 에 넣습니다.
-`<runtime id>.<model id>` 자리에는 이 작업 공간의 runtime 과 모델 이름을 씁니다.
+`<service>` 와 `<model>` 자리에는 이 작업 공간의 서비스와 모델 이름을 씁니다.
 
 ```toml
 [runtime.addon_exact_lanes.trpg-table.narrate]
-slots = ["<runtime id>.<model id>"]
+steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 8192
 ```
 

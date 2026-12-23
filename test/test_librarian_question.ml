@@ -26,7 +26,6 @@ let lane : Lane.question_side =
       ; room = `Assoc [ "type", `String "object"; "title", `String "room" ]
       }
   ; max_output_tokens = 4096
-  ; thinking = Some false
   }
 ;;
 

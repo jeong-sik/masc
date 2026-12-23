@@ -371,20 +371,6 @@ let test_an_acp_step_waits_for_its_session () =
     (windows (grok ^ config [ {|service = "grok_build", model = "quick", effort = "max"|} ]))
 ;;
 
-(* A binding's own number stands under the same bound as a step's. *)
-let test_a_binding_keeps_to_the_client's_window () =
-  check
-    int
-    "a Codex row caps a wider number"
-    272000
-    (List.assoc
-       "codex-one.short"
-       (windows
-          (accounts
-           ^ "[models.short]\ntools-support = true\nmax-context = 1050000\n\n[codex-one.short]\n\n\
-              [runtime]\ndefault = \"codex-one.short\"\n")))
-;;
-
 (* The same faults, sent to the job and its step or to the seat. *)
 let test_a_fault_names_its_job_or_seat () =
   let librarian = "runtime.exact_output_lanes.librarian_exact" in
@@ -516,7 +502,10 @@ protocol = "claude-code"
 command = "claude"
 %s
 [runtime]
-default = "subscription.roomy"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ %s }]
 
 [runtime.services.claude-code]
 accounts = ["resting", "subscription"]
@@ -525,6 +514,7 @@ accounts = ["resting", "subscription"]
 steps = [{ %s }]
 |}
       seats
+      roomy
       roomy
   in
   (match load (text "") with
@@ -1331,7 +1321,6 @@ let () =
             test_an_account_without_a_request_has_no_say
         ; case "Claude Code has levels of its own" test_claude_code_has_levels_of_its_own
         ; case "an ACP step waits for its session" test_an_acp_step_waits_for_its_session
-        ; case "a binding keeps to the client's window" test_a_binding_keeps_to_the_client's_window
         ; case "a window the client does not take" test_a_window_the_client_does_not_take
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
         ; case "the health of a table nobody reads" test_the_health_of_a_table_nobody_reads

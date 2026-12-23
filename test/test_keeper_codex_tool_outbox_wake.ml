@@ -275,87 +275,6 @@ let test_shutdown_hold_waits_then_notifies () =
     check string "the first pass after the release notifies the original receipt"
       ("keeper-tool-result:" ^ receipt_id) (only_selection config).source.post_id)
 
-let test_route_change_preserves_unrelated_work_and_receipt ?(corrupt=false) () =
-  with_workspace (fun config meta env ->
-    let result = receipt "turn-route-change" in
-    retain config result;
-    notify config;
-    let original = only_selection config in
-    let receipt_id = match original.source.payload with
-      | Keeper_event_queue.Tool_result_ready { tr_receipt_id = id; _ } -> id
-      | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-      | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
-      | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-      | Delegate_completed _ | Composition_completed _ | Check_run_finished _ | Fork_completed _
-      | Task_outcome _ | Patchbay_event _ -> fail "expected original result pointer" in
-    let session_path = get (Keeper_official_client_session_store.path
-      ~base_path:config.Workspace.base_path ~keeper_name) in
-    let receipt_path = Filename.concat (Filename.concat (Filename.dirname session_path)
-      "undelivered-tools") (receipt_id ^ ".json") in
-    if corrupt then Fs_compat.save_file receipt_path "{unreadable";
-    let path = Filename.concat config.Workspace.base_path "runtime.toml" in
-    let codex_config = Fs_compat.load_file path in
-    let alternate_config = codex_config ^ {|[providers.http]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1"
-[models.http]
-api-name = "unavailable-result-fixture"
-max-context = 400000
-[http.http]
-[runtime.assignments]
-result-owner = "http.http"
-|} in
-    let catalog = get (Llm_provider.Model_catalog.of_toml_string ~source:"outbox-unavailable-route"
-      "[[models]]\nmodel_id = \"unrelated-fixture\"\nbase = \"openai_chat\"\nmax_context_tokens = 8192\n") in
-    (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
-    Fs_compat.save_file path alternate_config;
-    (match Runtime.init_default_degraded_report ~config_path:path with
-     | Ok (Runtime.Initialized_degraded _) -> ()
-     | Ok Runtime.Initialized -> fail "missing catalog binding must remain unavailable"
-     | Error error -> fail (Runtime.strict_init_error_to_string error));
-    (match Runtime.resolve_assignment "http.http" with
-     | `Unavailable _ -> ()
-     | `Missing | `Lane _ -> fail "fixture requires a real unavailable assignment");
-    check bool "every reachable client must consume the receipt" false
-      (Keeper_client_tool_outbox_wake.route_can_consume meta);
-    let unrelated : Keeper_event_queue.stimulus =
-      {post_id="independent-bootstrap";urgency=Normal;
-       arrived_at=Time_compat.now ();payload=Bootstrap} in
-    get (Keeper_registry_event_queue.enqueue_durable_result
-      ~base_path:config.base_path keeper_name unrelated);
-    let intake = Eio.Switch.run (fun sw ->
-      let ctx : _ Keeper_types_profile.context =
-        {config;agent_name="tool-result-route-test";sw;
-         clock=Eio.Stdenv.clock env;proc_mgr=None;net=None;
-         publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider} in
-      Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[]) in
-    check bool "unavailable receipt does not poison actual intake" true
-      (Option.is_none intake.event_queue_intake_error);
-    (match Keeper_heartbeat_source_batch.stimuli intake.source_batch with
-     | [source] -> check string "actual intake advances to unrelated work"
-         unrelated.post_id source.post_id
-     | _ -> fail "exactly the unrelated source must be admitted");
-    let next = only_selection config in
-    check string "unrelated work can be selected" unrelated.post_id next.source.post_id;
-    pulse config;
-    check int "unavailable client is not woken for unread Codex data" 1 (List.length (pending config));
-    if corrupt then
-      check string "unavailable route preserves unreadable evidence" "{unreadable"
-        (Fs_compat.load_file receipt_path)
-    else
-      check int "receipt still belongs to its durable owner" 1
-        (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config)));
-    get (Keeper_registry_event_queue.ack_pending_result
-      ~base_path:config.base_path keeper_name ~selection:next);
-    Fs_compat.save_file path codex_config;
-    get (Runtime.init_default ~config_path:path);
-    if corrupt then retain config result;
-    pulse config;
-    let resumed = only_selection config in
-    check bool "Codex return recovers the same original result" true
-      (Keeper_event_queue.stimulus_identity_equal original.source resumed.source))
-
 let test_multiple_codex_candidates_remain_recoverable () =
   with_workspace (fun config meta _ ->
     let path = Filename.concat config.Workspace.base_path "runtime.toml" in
@@ -590,10 +509,6 @@ let () =
       test_case "unreadable result remains pending until owner repair" `Quick test_unreadable_result_is_not_consumed;
       test_case "a shutdown hold waits and the first pass after its release notifies" `Quick
         test_shutdown_hold_waits_then_notifies;
-      test_case "route change preserves other work and later result recovery" `Quick
-        (test_route_change_preserves_unrelated_work_and_receipt ~corrupt:false);
-      test_case "corrupt receipt cannot block an unavailable route" `Quick
-        (test_route_change_preserves_unrelated_work_and_receipt ~corrupt:true);
       test_case "multiple Codex candidates remain recoverable" `Quick
         test_multiple_codex_candidates_remain_recoverable;
       test_case "quiet owner consumes result through actual heartbeat scheduling" `Quick

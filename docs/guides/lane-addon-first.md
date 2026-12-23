@@ -347,11 +347,14 @@ object schema여야 하고 host와 protocol 판이 같아야 합니다. Exact ou
 
 ```toml
 [runtime.addon_exact_lanes.first-addon.answer]
-slots = ["provider.model", "official.client"]
+steps = [
+  { service = "claude-code", model = "claude-haiku-5-5" },
+  { service = "glm-coding", model = "glm-5.3" },
+]
 max_output_tokens = 8192
 ```
 
-`slots`에는 HTTP id와 공식 클라이언트 id를 걷는 순서대로 함께 적습니다.
+`steps`에는 서비스와 모델을 걷는 순서대로 적습니다.
 
 표가 없으면 `Exact_lane_unconfigured`로 응답합니다. `enabled = false`는
 `Exact_lane_off`입니다. host는 유효한 선택이 있는 패키지에

@@ -248,7 +248,6 @@ let lane_decl ?(max_output_tokens = Some 8192) slot_ids
   ; steps = Own []
   ; slot_ids
   ; max_output_tokens
-  ; thinking = None
   }
 
 (* The same resolver snapshot under other declarations, with no runtime

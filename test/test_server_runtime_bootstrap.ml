@@ -727,41 +727,6 @@ default = "main"
 %s|}
        endpoint orders)
 
-(* The same two models in the tables that orders replace. What the server
-   leaves out of those is a runtime, and its health names it. *)
-let write_partial_catalog_bindings ~base_path ~endpoint =
-  let config_root = Filename.concat base_path ".masc/config" in
-  mkdir_p config_root;
-  write_file
-    (Filename.concat config_root "runtime.toml")
-    (Printf.sprintf
-       {|[providers.custom]
-protocol = "openai-compatible-http"
-endpoint = %S
-
-[models.stable]
-api-name = "startup-catalogued-fixture"
-max-context = 8192
-tools-support = true
-
-[models.stable.capabilities]
-max-output-tokens = 512
-thinking-control-format = "none"
-supports-system-prompt = true
-
-[models.uncatalogued]
-api-name = "startup-uncatalogued-fixture"
-max-context = 8192
-
-[custom.stable]
-
-[custom.uncatalogued]
-
-[runtime]
-default = "custom.stable"
-|}
-       endpoint)
-
 (* The wait must end even when SIGTERM cannot stop the child: an unbounded
    waitpid turned one stalled shutdown into a suite-wide hang that also
    swallowed the failure message that names the child's own log (task-3902).
@@ -6479,18 +6444,6 @@ steps = [
          Yojson.Safe.Util.(degradation |> member "steps_passed_over"
            |> to_list |> List.map (fun passed -> passed |> member "path" |> to_string)))
 
-let test_main_eio_partial_catalog_excludes_uncatalogued_binding () =
-  with_server_on_a_partial_catalog ~write:write_partial_catalog_bindings
-    (fun ~health ~model_runtime ~dashboard ~log:_ ->
-       check_only_the_catalogued_model_serves ~model_runtime ~dashboard "custom.stable";
-       let degradation = Yojson.Safe.Util.member "runtime_startup_degradation" health in
-       Alcotest.(check bool) "uncatalogued optional runtime is surfaced" true
-         Yojson.Safe.Util.(degradation |> member "degraded" |> to_bool);
-       Alcotest.(check (list string)) "only uncatalogued runtime is excluded"
-         [ "custom.uncatalogued" ]
-         Yojson.Safe.Util.(degradation |> member "disabled_runtime_ids"
-           |> to_list |> List.map to_string))
-
 let test_main_eio_uncatalogued_default_never_selects_catalogued_alternative () =
   with_temp_dir "startup-default-uncatalogued-runtime" (fun dir ->
       let exe = Masc_test_runtime.find_main_eio_exe () in
@@ -7346,10 +7299,6 @@ let () =
             "main_eio partial catalog excludes uncatalogued step"
             `Slow
             test_main_eio_partial_catalog_excludes_uncatalogued_step;
-          Alcotest.test_case
-            "main_eio partial catalog excludes uncatalogued binding"
-            `Slow
-            test_main_eio_partial_catalog_excludes_uncatalogued_binding;
           Alcotest.test_case
             "main_eio uncatalogued default never selects catalogued alternative"
             `Slow

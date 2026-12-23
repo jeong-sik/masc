@@ -27,20 +27,9 @@ let fault_of (runtime : Runtime_instance.t) : fault option =
 
 let same_account (left : provider) (right : provider) = String.equal left.id right.id
 
-(* An order is called whether or not a Keeper is on it. A route that names an
-   order names no runtime, also when a runtime has the same id. *)
-let called_ids ~fusion_seats (config : config) =
-  let is_order id =
-    List.exists (fun (lane : lane_decl) -> String.equal lane.id id) config.lane_decls
-  in
-  let routes =
-    List.map snd config.keeper_assignments
-    @ Option.to_list config.default_runtime_id
-    @ Option.to_list config.spare_lane_id
-    @ List.map (fun (_, _, route) -> String.trim route) fusion_seats
-  in
+(* An order is called whether or not a Keeper is on it. *)
+let called_ids (config : config) =
   List.concat_map lane_runtime_ids config.lane_decls
-  @ List.filter (fun route -> not (is_order route)) routes
   @ List.filter_map (runtime_of_seat config.media) all_of_media_seat
   @ List.concat_map
       (fun (job : exact_output_lane_decl) -> if job.enabled then job.slot_ids else [])
@@ -61,11 +50,11 @@ let first_faults runtimes =
   |> List.rev
 ;;
 
-let faults ~fusion_seats config runtimes =
+let faults config runtimes =
   match first_faults runtimes with
   | [] -> []
   | _ :: _ as found ->
-    let called_ids = called_ids ~fusion_seats:(fusion_seats ()) config in
+    let called_ids = called_ids config in
     let is_called provider =
       List.exists
         (fun (runtime : Runtime_instance.t) ->

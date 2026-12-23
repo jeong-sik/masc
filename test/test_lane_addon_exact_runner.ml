@@ -660,37 +660,7 @@ max-context = 8192
 max-context = 8192
 |}
 
-(* Only a binding table names a pool of its own, so only there can the pool of
-   a runtime change. *)
-let own_pools pool =
-  Printf.sprintf
-    {|[runtime]
-default = "official.custom"
-
-[models.custom]
-api-name = "operator-model"
-max-context = 8192
-
-[official.custom]
-antigravity-quota-pool = %S
-
-[models.companion]
-api-name = "companion"
-max-context = 8192
-
-[official.companion]
-antigravity-quota-pool = "gemini"
-
-[models.third]
-api-name = "second-account-third-party"
-max-context = 8192
-
-[secondary.third]
-antigravity-quota-pool = "3p"
-|}
-    pool
-
-let test_model_pool_wakes_exact ~edit_pool () =
+let test_model_pool_wakes_exact () =
   let module Usage = Runtime_provider_usage_window in
   let module Registry = Runtime_exact_output_registry in
   with_case (fun ~sw:_ ~net:_ ~clock:_ ~base_path ~store ->
@@ -702,20 +672,14 @@ let test_model_pool_wakes_exact ~edit_pool () =
     in
     let account = oauth "exact-usage" and second = oauth "exact-second" in
     let config_path = Filename.concat base_path "runtime.toml" in
-    let id, companion, third =
-      if edit_pool then "official.custom", "official.companion", "secondary.third"
-      else
-        ( "official.claude-sonnet-5-5-high"
-        , "official.gemini-3.8-flash-high"
-        , "secondary.claude-sonnet-5-5-high" )
-    in
-    let configure models =
-      Out_channel.with_open_bin config_path (fun oc ->
-        output_string oc (antigravity_accounts ~official:account ~secondary:second ^ models));
-      match Runtime.init_default ~config_path with
-      | Ok () -> ()
-      | Error detail -> fail detail
-    in
+    let id = "official.claude-sonnet-5-5-high"
+    and companion = "official.gemini-3.8-flash-high"
+    and third = "secondary.claude-sonnet-5-5-high" in
+    Out_channel.with_open_bin config_path (fun oc ->
+      output_string oc (antigravity_accounts ~official:account ~secondary:second ^ shipped_pools));
+    (match Runtime.init_default ~config_path with
+     | Ok () -> ()
+     | Error detail -> fail detail);
     let publish_lane () =
       let runtime_observations =
         Runtime.exact_output_runtime_observations (Runtime.get_runtimes ()) in
@@ -725,7 +689,7 @@ let test_model_pool_wakes_exact ~edit_pool () =
         ; steps = Own []
         ; slot_ids = [runtime]
         ; max_output_tokens = Some F.fixture_max_output_tokens
-        ; thinking = None }
+         }
       in
       let lanes =
         [lane lane_id id; lane "quiz/review" companion; lane "quiz/translate" third]
@@ -737,7 +701,6 @@ let test_model_pool_wakes_exact ~edit_pool () =
       | Ok _ -> ()
       | Error e -> fail (Registry.publication_error_to_string e)
     in
-    configure (if edit_pool then own_pools "3p" else shipped_pools);
     publish_lane ();
     let scope_of id = Runtime_instance.quota_scope_of_runtime (fixture_runtime id) in
     let scope = scope_of id in
@@ -783,8 +746,7 @@ let test_model_pool_wakes_exact ~edit_pool () =
       publish_lane ();
       Usage.record ~scope ~observed_at:(now +. 1.) report;
       check (list string) "same reset and binding preserve the suspension" [] !woken;
-      if edit_pool then (configure (own_pools "gemini"); publish_lane ())
-      else Usage.record ~scope ~observed_at:(now +. 2.) { report with windows = [] };
+      Usage.record ~scope ~observed_at:(now +. 2.) { report with windows = [] };
       check (list string) "wake only the matching lane, once" [lane_id] !woken;
       (match answered_by (run ()) with
        | Some (_, slot, _) -> check string "resumed with the original slot" id slot
@@ -1112,7 +1074,7 @@ let test_an_off_lane_sends_nothing () =
     let server = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
     let owner = Option.get (Runtime_schema.exact_lane_owner_of_key lane_id) in
     let lane : Runtime_schema.exact_output_lane_decl =
-      { owner; enabled = false; steps = Own []; slot_ids = [ "only" ]; max_output_tokens = None; thinking = None }
+      { owner; enabled = false; steps = Own []; slot_ids = [ "only" ]; max_output_tokens = None }
     in
     (match
        Runtime_exact_output_registry.publish ~cli_runtime_ids:[] ~lanes:[ lane ]
@@ -1743,9 +1705,7 @@ let () =
         ; test_case "a slot that may pass keeps the request open" `Quick test_a_slot_that_may_pass_keeps_the_request_open
         ; test_case "a lane whose every slot waits starts nothing" `Quick test_a_lane_whose_every_slot_waits_starts_nothing
         ; test_case "a changed usage report wakes its held exact slot" `Quick
-            (test_model_pool_wakes_exact ~edit_pool:false)
-        ; test_case "editing a pool wakes the same declared CLI slot" `Quick
-            (test_model_pool_wakes_exact ~edit_pool:true)
+            test_model_pool_wakes_exact
         ; test_case "no wake before the reset starts a call" `Quick test_no_wake_before_the_reset_starts_a_call
         ; test_case "a held slot keeps the request open without a call" `Quick
             test_a_held_slot_keeps_the_request_open_without_a_call

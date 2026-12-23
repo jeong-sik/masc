@@ -698,8 +698,6 @@ let human_leaf_label_en ~table ~key : string =
   | _, "temperature" -> "Temperature"
   | _, ("reasoning-effort" | "reasoning_effort") -> "Reasoning Effort"
   | "runtime", "default" -> "Default Runtime"
-  | "runtime.media", "vision_reader" -> "Vision Reader Override"
-  | "runtime.media", "image_generator" -> "Image Generator Override"
   | _, ("candidates" | "order" | "members") -> "Failover Order"
   | _, "host" -> "Host"
   | _, "port" -> "Port"
@@ -990,39 +988,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
             ~provenance:
               (if Option.is_some runtime_default_val then Prov_project else Prov_default)
             ~reload_scope:Hot_reload ~secret:false ~writable:true
-            ~description:"Default runtime or failover lane for unassigned Keepers" ());
-       let vision_reader_val = List.assoc_opt "runtime.media.vision_reader" doc in
-       push
-         Cat_routing_failover
-         (make_runtime_field ~table:"runtime.media" ~key:"vision_reader"
-            ~full_key:"runtime.media.vision_reader" ~kind:Config_field_kind.Line
-            ~current_value:
-              (match vision_reader_val with
-               | Some v -> toml_value_to_field_value ~secret:false v
-               | None -> Val_null)
-            ~default_value:Val_null
-            ~provenance:
-              (if Option.is_some vision_reader_val then Prov_project else Prov_default)
-            ~reload_scope:Hot_reload ~secret:false ~writable:true
-            ~description:
-              "Optional vision-reader runtime override when the active runtime cannot inspect images natively"
-            ());
-       let image_generator_val = List.assoc_opt "runtime.media.image_generator" doc in
-       push
-         Cat_routing_failover
-         (make_runtime_field ~table:"runtime.media" ~key:"image_generator"
-            ~full_key:"runtime.media.image_generator" ~kind:Config_field_kind.Line
-            ~current_value:
-              (match image_generator_val with
-               | Some v -> toml_value_to_field_value ~secret:false v
-               | None -> Val_null)
-            ~default_value:Val_null
-            ~provenance:
-              (if Option.is_some image_generator_val then Prov_project else Prov_default)
-            ~reload_scope:Hot_reload ~secret:false ~writable:true
-            ~description:
-              "Optional image-generator runtime override when the active runtime does not generate images natively"
-            ());
+            ~description:"The order of the Keepers with no order of their own" ());
        (* 1b. Explicit connector runtime fields in Cat_economy_connectors.
           [Shipped_default] reads the default from this build's
           config/runtime.toml, the file [value_state] compares a written value
@@ -1264,8 +1230,6 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        List.iter
          (fun k -> Hashtbl.replace known_keys k ())
          [ "runtime.default"
-         ; "runtime.media.vision_reader"
-         ; "runtime.media.image_generator"
          ; "slack.enabled"
          ; "slack.trigger_policy"
          ; "discord.enabled"

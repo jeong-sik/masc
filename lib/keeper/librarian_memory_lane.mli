@@ -7,7 +7,7 @@
     output sizes, and operators already declare different slots for them.
 
     The value is what decides whether an answer or a size fact still holds:
-    the question side (prompt, answer schemas, output reserve, thinking) and
+    the question side (prompt, answer schemas, output reserve) and
     every admitted slot resolved to its key. The order is the order the lane walks. A
     change of order, execution target or effective window changes the lane.
     Republishing the same bindings under new display names does not. *)
@@ -78,7 +78,6 @@ type question_side =
   { prompt : string  (** The first part of every question's text. *)
   ; answer_schemas : answer_schemas
   ; max_output_tokens : int  (** The lane's declared output reserve. *)
-  ; thinking : bool option  (** The lane's declared thinking setting. *)
   }
 [@@deriving eq, show]
 
@@ -123,8 +122,7 @@ val resolve
     resolution of the lane it was read from: a walk and {!lane_held} read
     that resolution, so the two come from one registry. The prompt and the
     answer schemas belong to the asking layer and are passed in; the reserve,
-    the thinking setting, the slots and the HTTP windows come from the
-    registry. CLI windows and model names come from the runtime table active
+    the slots and the HTTP windows come from the registry. CLI windows and model names come from the runtime table active
     when this is called, so a caller resolves again after every publication
     it acts on. *)
 

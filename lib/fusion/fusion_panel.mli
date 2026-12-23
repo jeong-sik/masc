@@ -9,16 +9,15 @@
 
 (** 패널 자리들을 동시에 실행해 결과를 [panel_outcome]으로 반환한다.
 
-    - 자리 하나 = 그룹의 [models] 한 항목. 항목 값은 경로 이름이다 (lane 이름 또는
-      런타임 id, {!Fusion_seat.resolve}). 정체성은 그룹 라벨 + 경로 이름이다.
+    - 자리 하나 = 그룹의 [models] 한 항목. 항목 값은 순서 이름이다
+      ({!Fusion_seat.resolve}). 정체성은 그룹 라벨 + 순서 이름이다.
     - 한 자리는 경로의 후보를 차례로 시도하고 처음 비어 있지 않은 답에서 멈춘다.
       Agent_core 후보는 그룹의 [system_prompt]/[web_tools]/출력 예산/[timeout_s]로
       에이전트를 빌드하고, 공식 클라이언트 후보는 한 턴짜리 CLI 실행으로 돈다.
       실패는 종류와 상관없이 다음 후보로 넘어간다.
     - 답한 자리의 usage 는 답한 시도와 그 전에 실패한 시도가 쓴 토큰의 합이다. 모든
       후보가 실패한 자리도 [panel_error.usage]에 모든 실패 시도의 보고된 사용량을 보존한다.
-    - 경로를 못 풀면 [Failed (Unknown_route _ | Route_unavailable _)]이고 후보를 시도하지
-      않는다.
+    - 그 이름의 순서가 없으면 [Failed (Unknown_route _)]이고 후보를 시도하지 않는다.
     - 패널 답변 계약은 free text다: 응답의 visible text 전체(trim)가 답변이 된다.
       JSON envelope를 요구하지 않는다 (구현부 주석 참조).
     - Fusion은 fan-out timeout을 합성하지 않는다. provider/runtime timeout은

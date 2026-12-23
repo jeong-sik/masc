@@ -53,7 +53,6 @@ let make_lane prompt : Lane.question_side =
       ; room = `Assoc [ "type", `String "object" ]
       }
   ; max_output_tokens = 4096
-  ; thinking = Some false
   }
 ;;
 

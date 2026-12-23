@@ -550,7 +550,6 @@ let test_a_cli_slot_written_first_answers_before_an_http_slot () =
            ; steps = Own []
            ; slot_ids = [ Fixture.cli_primary_runtime; http_id ]
            ; max_output_tokens = Some Fixture.fixture_max_output_tokens
-           ; thinking = None
            } ]
        (Fixture.resolver_snapshot ~source:"librarian cli written first"
           [ { Fixture.id = http_id; base_url = http.base_url } ])

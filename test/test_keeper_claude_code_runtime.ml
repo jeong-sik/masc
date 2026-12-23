@@ -354,31 +354,6 @@ let claude_model_id ?(model = "claude-fixture") reasoning_effort =
   | Some effort -> model ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort
 ;;
 
-(* Only a [models] table can turn a client's tools off or name an effort the
-   client has no flag for. *)
-let model_table_toml ~tools_support ~reasoning_effort ~model =
-  let model_id = claude_model_id ~model reasoning_effort in
-  Printf.sprintf
-    {|[models.%s]
-api-name = %S
-max-context = 200000
-tools-support = %b
-%s[claude.%s]
-[runtime]
-default = %S
-|}
-    model_id
-    model
-    tools_support
-    (match reasoning_effort with
-     | None -> ""
-     | Some effort ->
-       Printf.sprintf "reasoning-effort = %S\n"
-         (Llm_provider.Reasoning_effort.to_string effort))
-    model_id
-    ("claude." ^ model_id)
-;;
-
 let order_toml ~reasoning_effort ~model =
   Printf.sprintf
     {|[runtime]
@@ -405,22 +380,16 @@ accepted-reasoning-efforts = ["none", "low", "medium", "high", "xhigh", "max"]
      | None | Some (Minimal | Low | Medium | High | XHigh | Max | Ultra) -> "")
 ;;
 
-let runtime_toml ?(tools_support = true)
-    ?(reasoning_effort : Llm_provider.Reasoning_effort.t option = None)
+let runtime_toml ?(reasoning_effort : Llm_provider.Reasoning_effort.t option = None)
     ?(model = "claude-fixture") cli_path =
   Printf.sprintf "[providers.claude]\nprotocol = \"claude-code\"\ncommand = %S\n" cli_path
-  ^
-  match tools_support, reasoning_effort with
-  | false, (None | Some _) | true, Some (Minimal | Ultra) ->
-    model_table_toml ~tools_support ~reasoning_effort ~model
-  | true, (None | Some (None_ | Low | Medium | High | XHigh | Max)) ->
-    order_toml ~reasoning_effort ~model
+  ^ order_toml ~reasoning_effort ~model
 ;;
 
-let with_runtime_config ?tools_support ?reasoning_effort cli_path f =
+let with_runtime_config ?reasoning_effort cli_path f =
   let path = Filename.temp_file "masc-keeper-claude-runtime-" ".toml" in
   let output = open_out_bin path in
-  output_string output (runtime_toml ?tools_support ?reasoning_effort cli_path);
+  output_string output (runtime_toml ?reasoning_effort cli_path);
   close_out output;
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () -> f path)
 ;;
@@ -479,7 +448,7 @@ let content_of_wire_message raw =
    that history owner, including calls without an explicit test trace. *)
 let fixture_trace_with_no_completed_turn = "fixture-trace-no-completed-turn"
 
-let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = []) ?event_bus
+let run_keeper_turn ?(tools = []) ?(initial_messages = []) ?event_bus
     ?(reasoning_effort = None) ?hooks
     ?required_native_posture
     ?event_capture ?on_child_content_observation ?on_native_task_observation ?on_native_tool_progress ?on_native_tool_completion ?on_event ?agent_core_checkpoint ?runtime_manifest_context
@@ -508,7 +477,7 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
       Keeper_tool_call_log.reset_for_testing ();
       Runtime.For_testing.restore runtime_snapshot)
     (fun () ->
-       with_runtime_config ~tools_support ~reasoning_effort cli_path (fun runtime_path ->
+       with_runtime_config ~reasoning_effort cli_path (fun runtime_path ->
          Eio_main.run (fun env ->
            Eio.Switch.run (fun sw ->
              Eio_context.set_env env;
@@ -2136,69 +2105,6 @@ let test_turn_runs_in_the_keeper_folder_outside_the_base_path () =
              let base = Unix.realpath base_path in
              check bool "the Keeper folder lies outside the base path" false
                (String.equal cwd base || String.starts_with ~prefix:(base ^ "/") cwd)))
-;;
-
-let test_tools_support_false_passes_an_empty_strict_mcp_set () =
-  let base_path = temp_workspace () in
-  let argv_marker = Filename.concat base_path "no-mcp-argv.jsonl" in
-  let called = ref false in
-  let tool =
-    Agent_core.Tool.create
-      ~name:"masc_probe"
-      ~description:"Must not reach a tools-disabled Claude runtime"
-      ~parameters:[]
-      (fun _ ->
-        called := true;
-        Ok { Agent_core.Types.content = "unexpected"; content_blocks = None; _meta = None })
-  in
-  Fun.protect
-    ~finally:(fun () -> cleanup_tree base_path)
-    (fun () ->
-       with_fixture
-         ~argv_marker
-         [ Emit (assistant ~turn_id:"turn-no-mcp" "MASC_CLAUDE_NO_MCP")
-         ; Emit (result ~turn_id:"turn-no-mcp" "MASC_CLAUDE_NO_MCP")
-         ]
-         (fun cli_path ->
-           match
-             run_keeper_turn
-               ~tools:[ tool ]
-               ~tools_support:false
-               ~keeper_toml_tail:declared_figma_toml
-               ~base_path
-               ~cli_path
-               ~goal:"NO_MCP"
-               ()
-           with
-           | Error error -> fail (Agent_core.Error.to_string error)
-           | Ok turn ->
-             check bool "tool callback not installed" false !called;
-             check string
-               "response"
-               "MASC_CLAUDE_NO_MCP"
-               (keeper_response_text turn);
-             let argv =
-               match In_channel.with_open_bin argv_marker In_channel.input_lines with
-               | [ line ] ->
-                 Yojson.Safe.from_string line
-                 |> Yojson.Safe.Util.to_list
-                 |> List.map Yojson.Safe.Util.to_string
-               | lines -> failf "expected one turn launch, saw %d" (List.length lines)
-             in
-             let rec flag key = function
-               | name :: value :: _ when String.equal name key -> Some value
-               | _ :: rest -> flag key rest
-               | [] -> None
-             in
-             check bool "no tool is pre-approved" false (List.mem "--allowedTools" argv);
-             check bool "the MCP set is strict" true (List.mem "--strict-mcp-config" argv);
-             check bool "the MCP set names no server" true
-               (match flag "--mcp-config" argv with
-                | None -> false
-                | Some value ->
-                  Yojson.Safe.equal
-                    (`Assoc [])
-                    (Yojson.Safe.Util.member "mcpServers" (Yojson.Safe.from_string value)))))
 ;;
 
 (* A server the Keeper declares is launched next to masc's own, with its tools
@@ -8303,13 +8209,11 @@ let () =
                ~selected ~replacement:selected ~expected_effort ~expected_thinking))
           ["Keeper omission ignores a colliding HTTP ladder", None, None, None;
            "Keeper explicit none ignores a colliding HTTP ladder", Some None_, None, Some "disabled";
-           "Keeper minimal keeps native low admission", Some Minimal, Some "low", None;
            "Keeper low ignores a colliding HTTP ladder", Some Low, Some "low", None;
            "Keeper medium ignores a colliding HTTP ladder", Some Medium, Some "medium", None;
            "Keeper high ignores a colliding HTTP ladder", Some High, Some "high", None;
            "Keeper xhigh ignores a colliding HTTP ladder", Some XHigh, Some "xhigh", None;
-           "Keeper max ignores a colliding HTTP ladder", Some Max, Some "max", None;
-           "Keeper ultra keeps native max admission", Some Ultra, Some "max", None]
+           "Keeper max ignores a colliding HTTP ladder", Some Max, Some "max", None]
         @ [test_case "Keeper hook override ignores a colliding HTTP ladder" `Quick
              (test_selected_claude_inference_survives_catalog_reload ~http_accepted:[Low]
                 ~hook_effort:(Some Ultra) ~selected:(Some High) ~replacement:(Some High)
@@ -8339,13 +8243,7 @@ let () =
                ~selected:(Some High) ~replacement:(Some Low) ~expected_effort:(Some "max") ~expected_thinking:None);
           test_case "a hook clears the selected effort" `Quick
             (test_selected_claude_inference_survives_catalog_reload ~hook_effort:None
-               ~selected:(Some High) ~replacement:(Some Low) ~expected_effort:None ~expected_thinking:None);
-          test_case "native minimal is still admitted as low" `Quick
-            (test_selected_claude_inference_survives_catalog_reload
-               ~selected:(Some Minimal) ~replacement:(Some Minimal) ~expected_effort:(Some "low") ~expected_thinking:None);
-          test_case "native ultra is still admitted as max" `Quick
-            (test_selected_claude_inference_survives_catalog_reload
-               ~selected:(Some Ultra) ~replacement:(Some Ultra) ~expected_effort:(Some "max") ~expected_thinking:None)])
+               ~selected:(Some High) ~replacement:(Some Low) ~expected_effort:None ~expected_thinking:None)])
     ; ( "async result outbox",[test_case "original result is delivered on Start and Resume" `Quick
            test_original_outbox_result_is_delivered_on_start_and_resume;
          test_case "real Keeper acceptance rejection preserves loaded and new originals" `Quick
@@ -8451,10 +8349,6 @@ let () =
             "the turn runs in the Keeper folder outside the base path"
             `Quick
             test_turn_runs_in_the_keeper_folder_outside_the_base_path        ; test_case
-            "tools-support false passes an empty strict MCP set"
-            `Quick
-            test_tools_support_false_passes_an_empty_strict_mcp_set
-        ; test_case
             "a declared MCP server joins the launch"
             `Quick
             test_declared_mcp_server_joins_the_launch

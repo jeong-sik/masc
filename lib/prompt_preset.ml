@@ -474,23 +474,10 @@ let parse_error_line (e : Runtime_toml.parse_error) =
   e.Runtime_toml.path ^ ": " ^ e.Runtime_toml.message
 ;;
 
-(* A job that names runtimes has no steps to keep. Leaving it out would say
-   that the file has nothing on it. *)
 let settings_of_text text =
-  let* config =
-    Runtime_toml.parse_string text
-    |> Result.map_error (fun errors ->
-      "it does not parse: " ^ String.concat "; " (List.map parse_error_line errors))
-  in
-  match
-    List.filter (fun (job : Models.job) -> job.names_runtimes) (Models.stated_jobs config)
-  with
-  | [] -> Ok config
-  | _ :: _ as unkept ->
-    let table (job : Models.job) = Runtime_schema.exact_lane_table_name job.owner in
-    Error
-      ("a preset keeps the steps of a job, and these name runtimes: "
-       ^ String.concat ", " (List.map table unkept))
+  Runtime_toml.parse_string text
+  |> Result.map_error (fun errors ->
+    "it does not parse: " ^ String.concat "; " (List.map parse_error_line errors))
 ;;
 
 (* The part of the settings a preset holds. *)

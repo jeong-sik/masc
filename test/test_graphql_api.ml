@@ -1333,20 +1333,53 @@ let test_goal_names_the_keepers_that_hold_its_tasks () =
       | Ok _ -> ()
       | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err))
     [ "holder"; "visitor" ];
+  (* Decision rows of a later time than any Task or Goal here. The bystander's
+     is the newest and must not count. *)
+  List.iter
+    (fun (keeper, ts_unix, turn_id) ->
+      let path = Masc.Keeper_types_support.keeper_decision_log_path config keeper in
+      Fs_compat.mkdir_p (Filename.dirname path);
+      write_raw path
+        (Yojson.Safe.to_string
+           (`Assoc [ ("ts_unix", `Float ts_unix); ("turn_id", `Int turn_id) ])
+         ^ "\n"))
+    [ ("holder", 4_102_444_800.0, 7); ("bystander", 4_133_980_800.0, 9) ];
   let open Yojson.Safe.Util in
-  let row =
+  let read_goal () =
     exec_ok ~config
       {|{ goals { ... on GoalsSnapshot { goals {
             linkedKeeperNames linkedTaskSummary { total unassigned }
-            activity { __typename } } } } }|}
+            activity { __typename ... on GoalActivityObserved {
+              source lastActivityAt latestKeeperRef latestTurnRef } } } } } }|}
     |> member "data" |> member "goals" |> member "goals" |> to_list |> List.hd
   in
+  let row = read_goal () in
   Alcotest.(check (list string)) "only the Keeper that holds a task" [ "holder" ]
     (row |> member "linkedKeeperNames" |> to_list |> List.map to_string);
   Alcotest.(check int) "both tasks are linked" 2
     (row |> member "linkedTaskSummary" |> member "total" |> to_int);
   Alcotest.(check string) "activity is observed" "GoalActivityObserved"
-    (row |> member "activity" |> member "__typename" |> to_string)
+    (row |> member "activity" |> member "__typename" |> to_string);
+  let activity = row |> member "activity" in
+  Alcotest.(check (triple string string string))
+    "the last activity is the holder's newest decision"
+    ("RUNTIME", "2100-01-01T00:00:00Z", "holder")
+    ( activity |> member "source" |> to_string
+    , activity |> member "lastActivityAt" |> to_string
+    , activity |> member "latestKeeperRef" |> to_string );
+  Alcotest.(check int) "with the turn that decided" 7
+    (activity |> member "latestTurnRef" |> to_int);
+  (* A tool call's row counts too, but its [turn] is the place of the call in
+     the run and not a Keeper turn. *)
+  write_raw
+    (Masc.Keeper_types_support.keeper_decision_log_path config "holder")
+    {|{"event":"tool_exec","ts_unix":4102444860.0,"turn":2}
+|};
+  let activity = read_goal () |> member "activity" in
+  Alcotest.(check string) "a tool call is activity" "2100-01-01T00:01:00Z"
+    (activity |> member "lastActivityAt" |> to_string);
+  Alcotest.(check bool) "its turn is not given" true
+    (activity |> member "latestTurnRef" = `Null)
 
 (* 9. Corrupt primary goal_task_links.json yields GoalTaskLinksUnavailable while
       still returning core Goal rows in the same single GraphQL response. *)

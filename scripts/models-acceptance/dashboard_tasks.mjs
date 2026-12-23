@@ -289,7 +289,8 @@ const tasks = {
     await menu()
     await click(order(name).locator('.mdl-add'))
     await type(`${service} ${model}`)
-    return { options: await read(page.getByRole('option')), none: await read(page.locator('.mdl-options-none')) }
+    // The rows that ask an account for more models stand there whatever is typed, and offer none.
+    return { options: await read(page.locator('[role="option"]:not([data-more])')), none: await read(page.locator('.mdl-options-none')) }
   },
   'fault-account': async ({ order: name, account: id, model }) => {
     await menu()

@@ -227,7 +227,7 @@ def codex(args):
     home = codex_home()
     identity = read_identity(home)
     if "--version" in args:
-        print("codex-cli 0.170.0")
+        print("codex-cli 0.179.0")
         return 0
     if "login" in args:
         note(program="codex", asked="sign-in", home=str(home))
@@ -315,7 +315,7 @@ def codex_server(args, home, identity):
 
     def answer(method, params):
         if method == "initialize":
-            return {"userAgent": "stand-in/0.170.0", "codexHome": str(home),
+            return {"userAgent": "stand-in/0.179.0", "codexHome": str(home),
                     "platformFamily": "unix", "platformOs": "linux"}
         if method == "account/read":
             account = {"type": "chatgpt", "email": identity["email"], "planType": "pro"} \
@@ -335,7 +335,9 @@ def codex_server(args, home, identity):
             thread["id"] = params.get("threadId") or thread["id"]
             thread["model"] = params.get("model") or thread["model"] or CODEX_MODELS[0]
             thread["tools"] = [tool["name"] for tool in params.get("dynamicTools") or []]
-            return {"thread": {"id": thread["id"]}, "model": thread["model"]}
+            # A check and a job ask for a thread without the tools of Codex itself, and send nothing until this says it is one.
+            isolated = {"isolatedDynamicTools": True} if params.get("isolatedDynamicTools") else {}
+            return {"thread": {"id": thread["id"]}, "model": thread["model"], **isolated}
         if method in ("thread/delete", "thread/unsubscribe", "turn/interrupt"):
             return {}
         return None

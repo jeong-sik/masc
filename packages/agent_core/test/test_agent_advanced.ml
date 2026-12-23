@@ -665,7 +665,7 @@ let test_yield_after_context_checkpoint trace_mode () =
     "yield is not completion"
     [ "agent_started"; "agent_yielded" ]
     lifecycle_event_kinds;
-  (match Agent.lifecycle agent with
+  (match Agent.lifecycle_snapshot agent with
    | Some snapshot ->
      Alcotest.(check bool) "lifecycle ready" true (snapshot.status = Agent.Ready);
      Alcotest.(check (option string)) "no lifecycle error" None snapshot.last_error
@@ -747,7 +747,7 @@ let test_continue_reaches_terminal_completion () =
     (List.rev !lease_events);
   Alcotest.(check int) "provider call count" 2 !call_count;
   Alcotest.(check (list bool)) "terminal callback" [ true ] !completions;
-  (match Agent.lifecycle agent with
+  (match Agent.lifecycle_snapshot agent with
    | Some snapshot ->
      Alcotest.(check bool) "lifecycle completed" true (snapshot.status = Agent.Completed)
    | None -> Alcotest.fail "missing lifecycle snapshot");
@@ -828,7 +828,7 @@ let test_context_checkpoint_failure_prevents_boundary_and_resume () =
     "context checkpoint failure does not reacquire provider lease"
     [ "provider"; "yield"; "tool" ]
     (List.rev !lease_events);
-  (match Agent.lifecycle agent with
+  (match Agent.lifecycle_snapshot agent with
    | Some snapshot ->
      Alcotest.(check bool) "lifecycle failed" true (snapshot.status = Agent.Failed)
    | None -> Alcotest.fail "missing lifecycle snapshot");
@@ -961,7 +961,7 @@ let test_release_callback_failure_prevents_tool_execution trace_mode () =
   Alcotest.(check int) "boundary did not run" 0 !boundary_count;
   Alcotest.(check int) "lease was not reacquired" 0 !resume_count;
   Alcotest.(check (list bool)) "raised execution did not complete" [] !completions;
-  (match Agent.lifecycle agent with
+  (match Agent.lifecycle_snapshot agent with
    | Some snapshot ->
      Alcotest.(check bool) "lifecycle failed" true (snapshot.status = Agent.Failed)
    | None -> Alcotest.fail "missing lifecycle snapshot");

@@ -381,7 +381,7 @@ let test_on_run_complete_observes_pre_terminal_lifecycle () =
           observed
           := Option.map
                (fun (s : Agent.lifecycle_snapshot) -> s.status)
-               (Agent.lifecycle a)
+               (Agent.lifecycle_snapshot a)
         | None -> ())
       ()
   in
@@ -396,7 +396,7 @@ let test_on_run_complete_observes_pre_terminal_lifecycle () =
        false
        (Agent_lifecycle.is_terminal status)
    | None -> Alcotest.fail "on_run_complete did not observe a lifecycle snapshot");
-  match Agent.lifecycle agent with
+  match Agent.lifecycle_snapshot agent with
   | Some snap ->
     Alcotest.(check bool)
       "agent ends Completed after the callback"

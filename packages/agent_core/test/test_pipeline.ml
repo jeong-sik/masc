@@ -664,7 +664,7 @@ let test_effective_provider_config_drives_lifecycle_without_inferred_cost () =
    | Ok _ -> ()
    | Error error -> Alcotest.fail (Error.to_string error));
   Alcotest.(check (option string)) "wire model" (Some effective_model) !captured_model;
-  (match Agent.lifecycle agent with
+  (match Agent.lifecycle_snapshot agent with
    | Some snapshot ->
      Alcotest.(check (option string))
        "lifecycle resolved model"
@@ -2001,7 +2001,7 @@ let test_trace_finalization_preserves_committed_success diagnostic_fault () =
   Alcotest.(check int) "callback diagnostic only follows a callback failure"
     (match diagnostic_fault with Callback_diagnostic_failed -> 1
      | Diagnostic_ok | Diagnostic_failed | Diagnostic_reserved -> 0) !callback_diagnostics;
-  (match Agent.lifecycle agent with
+  (match Agent.lifecycle_snapshot agent with
    | Some snapshot -> Alcotest.(check bool) "lifecycle retains committed success" true
        (snapshot.status=Agent.Completed)
    | None -> Alcotest.fail "lifecycle missing");
@@ -2252,7 +2252,7 @@ let test_trace_write_failure_keeps_execution fault () =
        (Option.is_none (Agent.last_raw_trace_run agent))
    | Trace_fails_under_provider_response | Trace_fails_under_tool_effect
    | Trace_fails_under_allowing_hook | Trace_fails_under_blocking_hook -> ());
-  match Agent.lifecycle agent with
+  match Agent.lifecycle_snapshot agent with
   | Some snapshot ->
     Alcotest.(check bool) "lifecycle is completed" true (snapshot.status = Agent.Completed)
   | None -> Alcotest.fail "lifecycle missing"
@@ -2346,7 +2346,7 @@ let test_fmt_failure_keeps_durable_run fault () =
      | Fmt_start_closed -> break_trace ()
      | Fmt_provider_finished_closed | Fmt_tool_finished_closed -> ());
     let result = Agent.run ~sw ~execution_store:store agent "settle the effect" in
-    result, Agent.state agent, Agent.lifecycle agent)
+    result, Agent.state agent, Agent.lifecycle_snapshot agent)
   in
   (match result with
    | Ok response ->

@@ -221,7 +221,7 @@ let test_second_prompt ~wrong_first () =
   Alcotest.(check int) "only the two original provider calls" 2 !calls;
   Alcotest.(check bool) "restored the second completed turn" true
     ((Agent.state restored).messages = checkpoint.messages &&
-     match Agent.lifecycle restored with Some {status=Completed;_} -> true | _ -> false)
+     match Agent.lifecycle_snapshot restored with Some {status=Completed;_} -> true | _ -> false)
 ;;
 
 let () =

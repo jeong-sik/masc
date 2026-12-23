@@ -74,7 +74,7 @@ let test_agent_accessors () =
       ~config:(Types.default_config ~model:"test-model") ~net:env#net ~options ()
   in
   Alcotest.(check int) "no tools" 0 (Tool_set.size (Agent.tools agent));
-  Alcotest.(check bool) "no lifecycle" true (Option.is_none (Agent.lifecycle agent));
+  Alcotest.(check bool) "no lifecycle" true (Option.is_none (Agent.lifecycle_snapshot agent));
   let opts = Agent.options agent in
   Alcotest.(check bool) "no provider config" true (Option.is_none opts.provider_config);
   Alcotest.(check (option (float 0.0))) "configured body deadline" (Some 180.0)

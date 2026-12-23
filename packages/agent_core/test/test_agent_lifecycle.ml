@@ -291,7 +291,7 @@ let test_is_terminal () =
 
 let all_states = Agent_lifecycle.[ Accepted; Ready; Running; Completed; Failed ]
 
-let test_valid_transitions_exhaustive () =
+let test_transition_every_pair () =
   let open Agent_lifecycle in
   let expected = function
     | Accepted -> [ Ready; Failed ]
@@ -302,8 +302,6 @@ let test_valid_transitions_exhaustive () =
   List.iter
     (fun from ->
        let next = expected from in
-       Alcotest.(check bool) (show_lifecycle_status from) true
-         (valid_transitions from = next);
        List.iter
          (fun to_ ->
             let wanted =
@@ -460,9 +458,9 @@ let () =
             test_transition_terminal_self
         ; Alcotest.test_case "is_terminal" `Quick test_is_terminal
         ; Alcotest.test_case
-            "valid_transitions exhaustive"
+            "every pair of states"
             `Quick
-            test_valid_transitions_exhaustive
+            test_transition_every_pair
         ; Alcotest.test_case "error_to_string" `Quick test_transition_error_to_string
         ] )
     ; ( "yojson"

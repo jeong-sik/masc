@@ -6,6 +6,7 @@ import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { ShellIcon } from '../../shell/icons'
+import { AlsoChanged } from './also-changed'
 import { ContextDrops } from './context-drop'
 import { ModelPicker } from './model-picker'
 import {
@@ -19,8 +20,8 @@ import { Fields, SaveButton, useSaving } from './saving'
 import {
   ALL_EFFORTS, howItThinks, isDescribedByHand, isUnfinished, takesEffort, withKnownTools, withModel, type ModelRef, type StepDraft, type Thinks,
 } from './step-draft'
-import { AlsoChanged, DescribeField, FoundOn } from './step-fields'
-import { accountsLeftWords, chainWords, counted, effortWords, leftBehindWords, NO_EFFORT, say, seatWords } from './words'
+import { DescribeField, FoundOn } from './step-fields'
+import { accountsLeftWords, counted, effortWords, leftBehindWords, NO_EFFORT, placeWords, say, seatWords } from './words'
 
 interface UsedModel extends ModelRef {
   readonly places: readonly ModelPlace[]
@@ -35,9 +36,7 @@ function modelsInUse(settings: ModelSettings): readonly UsedModel[] {
 }
 
 const placeName = (place: ModelPlace): string =>
-  place.in.kind === 'seat'
-    ? resolveCopy(seatWords(place.in.seat).name)
-    : `${resolveCopy(chainWords(place.in))} ${say(`${place.in.step + 1}번`, `number ${place.in.step + 1}`)}`
+  resolveCopy(place.in.kind === 'seat' ? seatWords(place.in.seat).name : placeWords(place.in))
 
 /** The segment that leaves each step what it has, and the one that leaves the effort to the service. */
 const KEEP = 'keep'
@@ -217,7 +216,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
           ${isSame && html`<p className="ap-field-error" role="alert">${say('같은 모델입니다. 다른 모델을 고르세요.', 'That is the same model. Choose another one.')}</p>`}
         <//>
         ${draft && html`<${FoundOn} draft=${draft} picksAccounts=${false} />`}
-        ${draft && html`<${AlsoChanged} draft=${draft} here=${null} />`}
+        ${draft && html`<${AlsoChanged} edit=${edit} model=${draft} here=${null} />`}
         <${ContextDrops} edit=${edit} />
         <${FormNote} saving=${saving} />
         <div className="mdl-editor-acts">

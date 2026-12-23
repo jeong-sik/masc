@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest'
-import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeKeeper, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import { addSteps, putStep, stepAt } from './chain-edits'
 import { contextDrops } from './context-drop'
 import type { Edit } from './edit'
 import type { ModelOrder } from './model-types'
-import { newOrder } from './order-edits'
+import { newOrder, newOrderFor } from './order-edits'
 import { replaceModel } from './replace-edit'
 import { draftOf, withModel, type StepDraft } from './step-draft'
 
@@ -25,7 +25,7 @@ const draft = (model: string, window: number | null = null): StepDraft => {
 }
 const at = stepAt([wide], 0)
 if (!at) throw new Error('no step')
-const drop = { order: 'main', from: 400_000, to: 262_144 }
+const drop = { order: 'main', keeper: null, from: 400_000, to: 262_144 }
 
 it.each<[string, Edit, readonly unknown[]]>([
   ['a smaller model is added', addSteps(main, [draft('narrow')]), [drop]],
@@ -38,6 +38,13 @@ it.each<[string, Edit, readonly unknown[]]>([
   ['a new order is to read less than either', newOrder(before, { name: 'new', drafts: [draft('wide'), draft('narrow')], window: 200_000, everybody: false }), []],
 ])('says before the save what an order loses of its context when %s', (_, edit, drops) => {
   expect(contextDrops(before, edit)).toEqual(drops)
+})
+
+it('compares an order for one Keeper with the one that Keeper leaves', () => {
+  const held = { ...before, keepers: [makeKeeper('writer', 'main')] }
+  const alone = (...models: readonly string[]) => contextDrops(held, newOrderFor(held, { name: 'own', drafts: models.map((model) => draft(model)), window: null }, 'writer'))
+  expect(alone('narrow')).toEqual([{ ...drop, order: 'own', keeper: 'writer' }])
+  expect(alone('wide')).toEqual([])
 })
 
 it('says it of every order that calls a model whose size a person changes', () => {

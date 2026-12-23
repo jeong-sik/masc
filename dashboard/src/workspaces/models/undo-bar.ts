@@ -22,12 +22,12 @@ function shownFor({ outcome, warnings }: Undo): number | null {
   return outcome.kind === 'saved' ? (warnings.length > 0 ? OFFERED_MS : DONE_MS) : null
 }
 
-function sentenceOf(stored: ModelSettings, { says, outcome }: Undo): string {
+function sentenceOf(stored: ModelSettings, { says, deed, outcome }: Undo): string {
   switch (outcome?.kind) {
     case undefined:
       return resolveCopy(says)
     case 'saved':
-      return say(`되돌렸습니다: ${says.ko}`, `Taken back: ${says.en}`)
+      return say(`되돌렸습니다: ${deed.ko}`, `Taken back: ${deed.en}`)
     case 'overtaken':
       return say('그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?', 'The settings changed meanwhile. Take it back anyway?')
     case 'refused':

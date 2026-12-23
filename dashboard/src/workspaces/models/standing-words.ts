@@ -61,7 +61,7 @@ export function renewalIn(settings: ModelSettings, serviceName: string, accountN
 function refusedWords(renewal: Renewal): BilingualCopy {
   switch (renewal) {
     case 'login':
-      return { ko: '다시 로그인하세요', en: 'Sign in again' }
+      return { ko: '로그인이 필요합니다', en: 'You need to sign in' }
     case 'key':
       return { ko: '키를 바꾸세요', en: 'Replace its key' }
     case 'elsewhere':

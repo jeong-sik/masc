@@ -124,8 +124,6 @@ let add batch incoming =
     else
       record { batch with total_bytes = batch.total_bytes + size } id (File incoming)
 
-let local_media_url_prefix = "/api/v1/media/"
-
 type resolution = Ready of pending | Excluded | Unavailable of string
 
 let collect batch ~token resolution =
@@ -290,7 +288,7 @@ let extract_local_media_token_from_url ?base_url raw_url =
       | Some token when Result.is_ok (Attachment_store.parse_id token) ->
         Some token
       | Some _ | None ->
-        (match strip_exact_segment local_media_url_prefix with
+        (match strip_exact_segment Media_ref_scan.media_path_prefix with
          | Some token when Result.is_ok (Attachment_store.parse_id_or_sha256 token) ->
            Some token
          | Some _ | None -> None)

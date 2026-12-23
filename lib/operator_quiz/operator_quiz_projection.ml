@@ -14,7 +14,7 @@ let rec first_ok test = function
   | item :: rest -> let* found = test item in if found then Ok (Some item) else first_ok test rest
 
 let recovered (item : Grading.item) zone =
-  let graded = List.filter (fun (attempt : Grading.attempt) -> Rows.graded attempt.verdict) item.attempts in
+  let graded = List.filter (fun (attempt : Grading.attempt) -> Grading.is_graded attempt.verdict) item.attempts in
   let rec from = function
     | [] -> Ok None
     | (miss : Grading.attempt) :: later when Grading.is_miss miss.verdict ->
@@ -58,7 +58,7 @@ let scorecard_rows sessions zone =
     Masc_result_list.map (fun window ->
       let name, days, title = window_name window in
       let* inside = Masc_result_list.map (fun (posed, verdict, at) ->
-          if not (Rows.graded verdict) then Ok None
+          if not (Grading.is_graded verdict) then Ok None
           else match days with
             | None -> Ok (Some (posed, verdict))
             | Some days ->
@@ -98,10 +98,8 @@ let review_rows sessions (items : Grading.item list) =
   let* poses = Masc_result_list.map (fun ((session : Session.t), (answer : Event.Answer_received.t)) ->
       let* verdicts = Rows.verdicts session answer in
       Ok (List.filter_map (fun ((posed : Event.Posed.t), response, verdict) ->
-          match verdict with
-          | Grading.Void -> None
-          | Grading.Correct | Grading.Incorrect | Grading.Skipped | Grading.Awaiting_judgment ->
-            Some (posed.item_id, (session, answer, posed, response))) verdicts)) (answered_sessions sessions) in
+          if Quiz_grade_laws.is_a_try verdict then Some (posed.item_id, (session, answer, posed, response))
+          else None) verdicts)) (answered_sessions sessions) in
   (* Python's dict: a later pose of an item replaces the one before. *)
   let last_pose = Hashtbl.create 64 in
   List.iter (List.iter (fun (item_id, pose) -> Hashtbl.replace last_pose item_id pose)) poses;
@@ -134,13 +132,13 @@ let measures_row sessions (items : Grading.item list) zone observed_at evidence 
   let verdicts = List.concat_map (List.filter_map (function
       | _, Rows.Verdict verdict -> Some verdict
       | _, Rows.Open -> None)) states in
-  let graded = List.length (List.filter Rows.graded verdicts) in
+  let graded = List.length (List.filter Grading.is_graded verdicts) in
   let correct = List.length (List.filter (Grading.equal_verdict Grading.Correct) verdicts) in
   let* changed = Masc_result_list.map (fun (session : Session.t) ->
       match session.state with
       | Session.Answered answer ->
         let* changes = Masc_result_list.map (fun ((posed : Event.Posed.t), (given : Answer.t)) ->
-            Grading.changed_verdicts posed given.response (Session.judgments_of session posed.question_id))
+            Grading.changed_verdicts session posed given.response)
             (List.concat_map (fun (posed : Event.Posed.t) ->
                  List.filter_map (fun (given : Answer.t) ->
                    if String.equal given.question_id posed.question_id then Some (posed, given) else None)

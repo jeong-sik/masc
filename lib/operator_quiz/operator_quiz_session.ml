@@ -1,5 +1,6 @@
 module Event = Operator_quiz_event
 module Grant = Addon_records.Grant
+module Laws = Quiz_grade_laws
 module Parts = Operator_quiz_parts
 open Parts
 
@@ -60,14 +61,32 @@ let disputes_of session question_id =
     | Event.Disputed disputed -> Some disputed
     | Event.Grade_requested _ | Event.Grade_failed _ | Event.Judged _ -> None) (grading_of session question_id)
 
-(* The latest grading event of the question, from a list newest first, when
-   it is a request: a request waits until a later event for its question. *)
-let waiting newest_first question_id =
-  match List.find_opt (fun grading -> String.equal (Event.grading_question_id grading) question_id) newest_first with
-  | Some (Event.Grade_requested requested) -> Some requested
-  | Some (Event.Judged _ | Event.Grade_failed _ | Event.Disputed _) | None -> None
+(* A grading event as the proved rules read it. *)
+let line : Event.grading -> string Laws.line = function
+  | Event.Grade_requested { request_id; _ } -> Asked_for request_id
+  | Event.Judged { request_id; judgment; _ } ->
+    Judged (request_id, match judgment with
+      | Judgment.Correct -> Right
+      | Judgment.Incorrect -> Wrong
+      | Judgment.Void -> Not_counted)
+  | Event.Grade_failed { request_id; _ } -> Could_not request_id
+  | Event.Disputed _ -> Objected
 
-let outstanding_grade session question_id = waiting (List.rev session.grading) question_id
+(* The lines of one question, from a session's grading events newest first. *)
+let lines newest_first question_id =
+  List.filter_map (fun grading ->
+      if String.equal (Event.grading_question_id grading) question_id then Some (line grading) else None) newest_first
+
+let lines_of session question_id = lines (List.rev session.grading) question_id
+let standing_of session question_id = Laws.standing_of (lines_of session question_id)
+
+let outstanding_grade session question_id =
+  match standing_of session question_id with
+  | Laws.Waits_for request_id ->
+    List.find_map (function
+      | Event.Grade_requested requested when String.equal requested.request_id request_id -> Some requested
+      | Event.Grade_requested _ | Event.Judged _ | Event.Grade_failed _ | Event.Disputed _ -> None) session.grading
+  | Laws.Nothing_asked | Laws.Failed_for _ | Laws.Settled | Laws.Only_objected -> None
 
 type dispute_standing =
   | Disputable of { posed : Event.Posed.t; answer : Event.Answer_received.t }
@@ -76,12 +95,13 @@ type dispute_standing =
 
 let dispute_standing session question_id =
   let posed = List.find_opt (fun (posed : Event.Posed.t) -> String.equal posed.question_id question_id) session.posed in
-  match session.state, posed with
-  | Answered answer, Some posed ->
-    (match outstanding_grade session question_id with
-     | Some requested -> Grade_waiting requested.request_id
-     | None -> Disputable { posed; answer })
-  | (Writing | Asked | Failed _ | Superseded _), (Some _ | None) | Answered _, None -> Not_answered
+  let answered = match session.state, posed with
+    | Answered answer, Some posed -> Some (posed, answer)
+    | (Writing | Asked | Failed _ | Superseded _), (Some _ | None) | Answered _, None -> None in
+  match Laws.object_to (Option.is_some answered) (lines_of session question_id), answered with
+  | Laws.Take_it, Some (posed, answer) -> Disputable { posed; answer }
+  | Laws.After request_id, Some _ -> Grade_waiting request_id
+  | Laws.Not_answered, (Some _ | None) | (Laws.Take_it | Laws.After _), None -> Not_answered
 
 (* -- The fold. Each session's lists are kept newest first while folding. -- *)
 
@@ -203,12 +223,12 @@ let receive folding (event : Event.Answer_received.t) =
 let dispute folding (event : Event.Disputed.t) =
   let* session = answered_by_ask folding event.ask_id "disputed" in
   let* () = posed_it session event.question_id event.ask_id "disputed" in
-  let* () = match waiting session.grading event.question_id with
-    | Some requested -> refusef "disputed for %s/%s while %s waits" event.ask_id event.question_id requested.request_id
-    | None -> Ok () in
-  if Seen.mem event.action_request_id folding.disputes then
-    refusef "dispute action %s was written twice" event.action_request_id
-  else
+  let known = Seen.mem event.action_request_id folding.disputes in
+  match Laws.may_open known (lines session.grading event.question_id) with
+  | Laws.While_one_waits request_id ->
+    refusef "disputed for %s/%s while %s waits" event.ask_id event.question_id request_id
+  | Laws.Twice -> refusef "dispute action %s was written twice" event.action_request_id
+  | Laws.Open_it ->
     let folding = { folding with disputes = Seen.add event.action_request_id folding.disputes } in
     Ok (put folding { session with grading = Event.Disputed event :: session.grading })
 
@@ -218,17 +238,16 @@ let grade folding grading ~request_id =
   let ask_id = Event.grading_ask_id grading and question_id = Event.grading_question_id grading in
   let* session = answered_by_ask folding ask_id label in
   let* () = posed_it session question_id ask_id label in
-  let outstanding = waiting session.grading question_id in
-  let* folding = match grading, outstanding with
-    | Event.Grade_requested _, Some waiting ->
-      refusef "%s for %s/%s while %s waits" label ask_id question_id waiting.request_id
-    | Event.Grade_requested _, None when Seen.mem request_id folding.grade_requests ->
-      refusef "grade request %s was written twice" request_id
-    | Event.Grade_requested _, None -> Ok { folding with grade_requests = Seen.add request_id folding.grade_requests }
-    | (Event.Judged _ | Event.Grade_failed _ | Event.Disputed _), Some waiting
-      when String.equal waiting.request_id request_id -> Ok folding
-    | (Event.Judged _ | Event.Grade_failed _ | Event.Disputed _), (Some _ | None) ->
-      refusef "%s for %s, which is not the waiting grade request" label request_id in
+  let lines = lines session.grading question_id in
+  let* folding = match grading with
+    | Event.Grade_requested _ ->
+      (match Laws.may_open (Seen.mem request_id folding.grade_requests) lines with
+       | Laws.While_one_waits waiting -> refusef "%s for %s/%s while %s waits" label ask_id question_id waiting
+       | Laws.Twice -> refusef "grade request %s was written twice" request_id
+       | Laws.Open_it -> Ok { folding with grade_requests = Seen.add request_id folding.grade_requests })
+    | Event.Judged _ | Event.Grade_failed _ | Event.Disputed _ ->
+      if Laws.is_waited_for String.equal request_id lines then Ok folding
+      else refusef "%s for %s, which is not the waiting grade request" label request_id in
   Ok (put folding { session with grading = grading :: session.grading })
 
 let step folding = function

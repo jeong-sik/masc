@@ -163,8 +163,9 @@ let deliver_ask store (session : Session.t) ~ask_id fields status =
   | Results.Answered received ->
     let* grades = Masc_result_list.map (fun (posed : Event.Posed.t) ->
         match Grading.response_to received posed.question_id with
-        | Some (Response.Wrote _ as response) -> Store.request_grade store session posed response ~dispute:None
-        | Some (Response.Chose _ | Response.Skipped) | None -> Ok []) session.posed in
+        | Some response when Grading.wants_a_grade session posed.question_id response ->
+          Store.request_grade store session posed response ~dispute:None
+        | Some _ | None -> Ok []) session.posed in
     Store.append store (Event.Answer_received received :: List.concat grades)
 
 let deliver store ~request_id result =

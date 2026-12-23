@@ -32,14 +32,22 @@ val record :
   -> Goal_store.goal
   -> Goal_verification.verdict
   -> Goal_verification.confirmation
-  -> (unit, string) result
-(** [now] gives the Unix time the row is stamped with. *)
+  -> (bool, string) result
+(** Whether the step wrote the row. [now] gives the Unix time the row is
+    stamped with. *)
 
-val after_confirmation :
-  Workspace_utils_backend_setup.config
-  -> Goal_store.goal
-  -> Goal_verification.verdict
-  -> Goal_verification.confirmation
-  -> (unit, string) result
-(** {!record} with the wall clock, in the shape
-    {!Workspace_goals.confirm_completion} takes. *)
+val record_later_runs :
+  now:(unit -> float) -> Workspace_utils_backend_setup.config -> (unit, string) result
+(** Writes the row that a confirmation could not write because an earlier run of
+    the Goal still owed its payout. Once that payout was given up, the Goal owes
+    one for the run that completed it. The run is read from the Goal's proof
+    record, so a Goal that was reopened, dropped or edited since owes nothing,
+    and neither does a run that was itself given up
+    ({!Candle_payout.History.may_owe_another}). Nothing stored tells such a run
+    from one that was confirmed while Candle was Off: both get their row.
+
+    It takes no Goal lock. A Goal that is reopened in between was complete when
+    it was read, as if the reopen had come after the row.
+
+    Writes nothing unless Candle is on. An error names each Goal that could not
+    be asked about; the others have their rows, and the next call asks again. *)

@@ -216,7 +216,7 @@ let commit_goal_confirmation_json ~config ~operator_id json : (Yojson.Safe.t, co
                          Error (Confirmation_rejected (Workspace.expected_workspace_error_message error)) in
                    let* () = require_confirmation_backend ~config ~goal_id in
                    Workspace_goals.confirm_completion config
-                     ~after_confirmation:(Candle_payout_owed.after_confirmation config)
+                     ~after_confirmation:(Candle_payout_worker.after_confirmation config)
                      ~goal_id ~operator_id ~criterion_revision ~request_id ~verification_run_id
                    |> Result.map_error confirmation_error_of_write_error
                    |> Result.map (function

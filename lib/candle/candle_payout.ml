@@ -115,6 +115,19 @@ let may_owe ~goal_id ~request_id ~verification_run_id events =
   Laws.may_owe run_of same_run (payout_rows ~goal_id events) (request_id, verification_run_id)
 ;;
 
+(* Whether the event is the Snapshot of a run that the Goal may owe a payout
+   for. *)
+let may_owe_its_run ~goal_id events (event : Candle_event.t) =
+  match event.body with
+  | Candle_event.Snapshot { request_id; verification_run_id; _ } ->
+    may_owe ~goal_id ~request_id ~verification_run_id events
+  | Candle_event.Payout_owed _ | Candle_event.Candidates _ | Candle_event.Candidates_fenced _
+  | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _
+  | Candle_event.Unattributed _ | Candle_event.Paid _ | Candle_event.Payout_failed _
+  | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _
+  | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ -> false
+;;
+
 let owed_pass ~goal_id ~request_id ~verification_run_id ~passed_at events =
   if may_owe ~goal_id ~request_id ~verification_run_id events
   then Option.map fst (find_pass ~goal_id ~request_id ~verification_run_id ~passed_at events)
@@ -624,6 +637,12 @@ module History = struct
       match state ~goal_id rows with
       | Waiting obligation -> Some (f obligation rows)
       | No_obligation | Failed _ | Settled -> None)
+      (List.rev t.first_owed_rev)
+
+  let may_owe_another t =
+    List.filter (fun goal_id ->
+      let rows = events t ~goal_id in
+      List.exists (may_owe_its_run ~goal_id rows) rows)
       (List.rev t.first_owed_rev)
 
   let of_events events =

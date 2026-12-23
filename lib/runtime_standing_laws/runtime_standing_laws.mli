@@ -269,6 +269,8 @@ module Walk :
   val after_visit :
     ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) list -> 'a1 -> 'a1 list
     -> ('a3, 'a4, 'a5) visit_end -> ('a1, 'a3, 'a4, 'a5) after
+
+  val stays_open : ('a1 -> bool) -> 'a1 list -> bool
  end
 
 module ModelPool :

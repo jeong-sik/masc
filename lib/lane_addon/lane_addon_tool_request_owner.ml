@@ -407,7 +407,9 @@ let with_record_write_lock ~store ~scope ~request_id f =
   in
   File_lock_eio.with_mutex key f
 
-let retain ~store ~scope ~request_id ~installation_id ~package_id ~tool ~summary ~request =
+type holder = This_installation | Another_installation
+
+let hold ~store ~scope ~request_id ~installation_id ~package_id ~tool ~summary ~request =
   let* () = validate_identity ["scope", scope; "request_id", request_id;
     "installation_id", installation_id; "package_id", package_id; "tool", tool] in
   let* request, bytes, request_digest = named_body request
@@ -422,7 +424,10 @@ let retain ~store ~scope ~request_id ~installation_id ~package_id ~tool ~summary
     | Some previous ->
       (* Retaining the immutable input must not reset an already advancing tail. *)
       if same_record {previous with progress=Lane_addon_request_progress.captured} expected
-      then Ok () else Error Binding_conflict
+      then Ok This_installation
+      else if not (String.equal previous.installation_id installation_id)
+      then Ok Another_installation
+      else Error Binding_conflict
     | None ->
       (* The body is durable before any record names it. A retain interrupted
          between the two writes leaves a body no record names: retaining the same
@@ -430,7 +435,14 @@ let retain ~store ~scope ~request_id ~installation_id ~package_id ~tool ~summary
       let* () = Lane_addon_store.save_tool_request_body store ~scope ~request_digest:expected.request_digest bytes
         |> Result.map_error (fun detail -> Store_unavailable detail) in
       Lane_addon_store.save_tool_request_owner store ~scope ~request_id (to_json expected)
+        |> Result.map (fun () -> This_installation)
         |> Result.map_error (fun detail -> Store_unavailable detail))
+
+let retain ~store ~scope ~request_id ~installation_id ~package_id ~tool ~summary ~request =
+  match hold ~store ~scope ~request_id ~installation_id ~package_id ~tool ~summary ~request with
+  | Ok This_installation -> Ok ()
+  | Ok Another_installation -> Error Binding_conflict
+  | Error error -> Error error
 type update_error = Ownership_error of error | State_conflict | Invalid_transition of string
 type publication = Stored of retained | Already_stored of retained | Unconfirmed of string
 type record_publication = Record_stored of Record.t | Record_already_stored of Record.t

@@ -173,6 +173,14 @@ val retain : store:Lane_addon_store.t -> scope:string -> request_id:string ->
     A record whose body is missing is an error.
     Publication failure is not proof of absence: a retry strictly reads the
     original record again. *)
+type holder = This_installation | Another_installation
+val hold : store:Lane_addon_store.t -> scope:string -> request_id:string ->
+  installation_id:string -> package_id:string -> tool:string -> summary:Yojson.Safe.t ->
+  request:Yojson.Safe.t -> (holder, error) result
+(** {!retain} for a caller that goes on when another installation took the ID
+    first. The record of that installation stays as it was. A
+    [Binding_conflict] is then an ID that this installation bound to another
+    package, tool, summary or request. *)
 type update_error = Ownership_error of error | State_conflict | Invalid_transition of string
 type publication = Stored of retained | Already_stored of retained | Unconfirmed of string
 val advance_events : store:Lane_addon_store.t -> expected:retained ->

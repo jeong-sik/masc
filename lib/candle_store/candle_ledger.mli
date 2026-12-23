@@ -28,6 +28,9 @@ val pending : view -> (Candle_payout.waiting * Candle_event.t list) list
 (** Open obligations in first-owed order, each with its own records in file
     order. Shared only across reads of the same ledger contents. *)
 
+val may_owe_another : view -> string list
+(** {!Candle_payout.History.may_owe_another} of these rows. *)
+
 val goal_events : view -> goal_id:string -> Candle_event.t list
 (** The Goal's records from this view in file order, without balance events. *)
 

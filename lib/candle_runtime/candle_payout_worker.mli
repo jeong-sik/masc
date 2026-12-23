@@ -1,9 +1,10 @@
 (** The payout worker (RFC-goal-candle-ledger 3.2, step 3).
 
-    One daemon per server. It runs {!Candle_candidates.drain_once} once when it
-    starts and again each time it is woken. Nothing wakes it by a timer of its
-    own: the operator's confirmation wakes it, and so does the maintenance tick,
-    which is how source and transport failures are tried again. Each Goal has
+    One daemon per server. It runs {!Candle_payout_owed.record_later_runs} and
+    then {!Candle_candidates.drain_once} when it starts and again each time it is
+    woken. Nothing wakes it by a timer of its own: the operator's confirmation
+    and the end of a payout wake it, and so does the maintenance tick, which is
+    how source and transport failures are tried again. Each Goal has
     at most one in-flight appraisal fiber, so a slow provider does not block
     another Goal. A held candidate window is not appraised. A wake that arrives
     while a pass runs is kept, so no pass misses it.
@@ -27,6 +28,16 @@ val start : ?appraiser_declaration_changed:(unit -> bool) -> sw:Eio.Switch.t -> 
 val wake : unit -> unit
 (** Tells the running worker that something happened which can make an appraisal
     come out differently, and asks for a pass. Does nothing when none runs. *)
+
+val after_confirmation :
+  Workspace_utils_backend_setup.config
+  -> Goal_store.goal
+  -> Goal_verification.verdict
+  -> Goal_verification.confirmation
+  -> (unit, string) result
+(** {!Candle_payout_owed.record} with the wall clock, in the shape
+    {!Workspace_goals.confirm_completion} takes. A row that it wrote wakes the
+    worker, which does not need the Goal's lock. *)
 
 val pulse : unit -> unit
 (** Asks for a pass without an event. It retries source and transport failures,

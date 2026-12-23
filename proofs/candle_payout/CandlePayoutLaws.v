@@ -50,7 +50,8 @@ Qed.
 
 (** How an attempt stands. [Refused]: no model slot can take this input, so it
     cannot be taken another time either. [Lost]: it ended without a judgment
-    that can be used. [Unanswered]: no ending can be read yet. *)
+    that can be used, or nobody who answers now can tell how it ended.
+    [Unanswered]: no ending can be read yet. *)
 Inductive kept (answer refusal loss delay : Type) :=
   | Answered (its : answer)
   | Refused (why : refusal)

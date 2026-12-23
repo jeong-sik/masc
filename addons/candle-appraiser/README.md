@@ -84,21 +84,20 @@ move to a host process, so the installation gets another id and starts empty. It
 has to move together with the server: the server refuses a declaration whose
 `manifest_path` leads to a copy of this package.
 
-1. Wait until no payout is open: in the Candle ledger, a `paid`, `unattributed` or
-   `payout_failed` row follows the last `payout_owed` row of every goal. That the old
-   installation has no waiting request is not enough. Until a payout is written, the
-   server reads all its judgments again, also the ones it already has, and it takes
-   them only from the installation that it asked.
+1. To pay for each judgment once, wait until no payout is open: in the Candle ledger,
+   a `paid`, `unattributed` or `payout_failed` row follows the last `payout_owed` row
+   of every goal. That the old installation has no waiting request is not enough.
+   Until a payout is written, the server reads all its judgments again, also the ones
+   it already has, and it takes them only from the installation that it asked.
 2. Stop the server.
 3. In the declaration, write a new `id`, `operator_authority = true` and
    `package = "candle-appraiser"` in place of `manifest_path`. In `runtime.toml`,
    rename the three tables `[runtime.addon_exact_lanes.<old id>.…]` to the new id.
 4. Install the new masc and start it.
 
-A payout that was open stays open under the new id: the server refuses with
-`Original Add-on request is bound to another installation, tool or captured input`.
-It goes on once the earlier masc is back with the old declaration and tables. The
-same holds on the way back: wait until no payout is open that began under the new id.
+A payout that was open goes on under the new id. The server counts a question that
+the old installation took as lost, also an answered one, and asks it again as a
+further attempt when it starts. The same holds on the way back.
 
 The old volume stays, and what was paid stays in the Candle ledger. To go back,
 stop the server, restore the old declaration and tables, and install the earlier

@@ -3228,7 +3228,7 @@ let retain_tool_request_owner ~config ~access ~reserved ~(export : tool_export) 
       | Some owner -> Lane_addon_tool_request_owner.Configuration owner.id
       | None -> Lane_addon_tool_request_owner.Manual e.instance_id) in
     Eio.Mutex.use_ro m.action_mutex (fun () ->
-      offload (fun () -> Lane_addon_tool_request_owner.retain ~store:m.store ~scope ~request_id
+      offload (fun () -> Lane_addon_tool_request_owner.hold ~store:m.store ~scope ~request_id
         ~installation_id ~package_id:e.package.id ~tool:export.tool.name ~summary ~request)
       |> Result.map_error (function
         | Lane_addon_tool_request_owner.Store_unavailable detail -> Unavailable detail

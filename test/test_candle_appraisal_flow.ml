@@ -805,7 +805,7 @@ let addon_appraiser ?(slot_endings=(fun _ -> fail "only a refused question needs
   let asked ~request_id_at =
     Lane_addon_tool_request_owner.load_chain ~store ~scope:"candle-appraisals" ~request_id_at
     |> Result.map List.length |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
-  let retain ~request_id ~request = Lane_addon_tool_request_owner.retain ~store
+  let retain ~request_id ~request = Lane_addon_tool_request_owner.hold ~store
     ~scope:"candle-appraisals" ~request_id ~installation_id:"original-installation"
     ~package_id:"candle-appraiser" ~tool:"candle_appraise" ~summary:`Null ~request
     |> Result.map_error (fun error -> Lane_addon_runtime.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in

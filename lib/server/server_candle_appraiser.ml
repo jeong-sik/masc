@@ -93,14 +93,12 @@ let exact_request intent =
     "request_id",`String (Intent.request_id intent);"output",`String (A.stage (Intent.request intent));
     "messages",`List [`Assoc ["role",`String "user";"text",Yojson.Safe.Util.member "prompt" snapshot]];
     "schema",Yojson.Safe.Util.member "schema" snapshot])
-(* Hands one attempt over if the worker does not have it, and reads how it
-   stands. Once the attempt is retained, whatever keeps its ending from being
-   read leaves it [Unanswered]: the next call finds the same attempt. *)
-let look_at ~registry ~base_path ~retain ~call ~slot_endings ~observe_slots intent =
+(* Hands a retained attempt over if the worker does not have it, and reads how
+   it stands. Whatever keeps its ending from being read leaves it [Unanswered]:
+   the next call finds the same attempt. *)
+let look_at ~registry ~base_path ~call ~slot_endings ~observe_slots intent =
   let request = Intent.request intent in
   let run_id = Intent.request_id intent in
-  let* () = retain ~request_id:run_id ~request:(Intent.to_worker_request intent)
-    |> Result.map_error call_error in
   let started_at = match Runs.get registry ~run_id with
     | Some run -> run.started_at
     | None ->
@@ -219,7 +217,17 @@ let run_with ~registry ~base_path ~asked ~retain ~call ~slot_endings ?(observe_s
   let* asked = asked ~request_id_at:(fun number -> Intent.request_id (Intent.attempt question number))
     |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
   let look number learned =
-    let* stands = look_at ~registry ~base_path ~retain ~call ~slot_endings ~observe_slots (Intent.attempt question number) in
+    let intent = Intent.attempt question number in
+    let* holder = retain ~request_id:(Intent.request_id intent) ~request:(Intent.to_worker_request intent)
+      |> Result.map_error call_error in
+    let* stands = match holder with
+      | Lane_addon_tool_request_owner.This_installation ->
+        look_at ~registry ~base_path ~call ~slot_endings ~observe_slots intent
+      (* Only the worker of the installation that took the attempt can tell how
+         it ended, and that installation no longer provides the tool. *)
+      | Lane_addon_tool_request_owner.Another_installation ->
+        Ok (Laws.Lost (A.Execution_rejected
+          "Candle appraisal was taken by an Add-on installation that no longer provides the tool")) in
     learned stands in
   let learned asked_again = function
     | Laws.Answered answer -> Ok answer

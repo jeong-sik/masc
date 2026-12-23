@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascCandlePayout Require Import CandlePayoutLaws.
+From MascCandlePayout Require Composition.
 
 Print Assumptions a_request_id_names_one_attempt_of_one_question.
 Print Assumptions a_lost_judgment_is_asked_again_when_something_happens.
@@ -21,3 +22,8 @@ Print Assumptions a_full_split_hands_out_the_whole_total.
 Print Assumptions rounding_down_never_hands_out_more.
 Print Assumptions a_spare_milli_goes_to_the_larger_remainder.
 Print Assumptions every_payout_that_is_worked_out_has_no_flaw.
+Print Assumptions Composition.Confirmed_goal.a_goal_is_still_paid_once.
+Print Assumptions Composition.Confirmed_goal.a_completed_goal_has_its_payout.
+Print Assumptions Composition.Confirmed_goal.the_run_confirmed_last_is_owed_when_the_earlier_one_is_given_up.
+Print Assumptions Composition.Judged_question.a_question_is_closed_only_when_every_slot_refused_it.
+Print Assumptions Composition.Judged_question.a_slot_that_was_not_called_keeps_the_question_open.

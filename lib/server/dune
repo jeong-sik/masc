@@ -19,6 +19,9 @@
   cmarkit
   uucp
   masc.memory_balance_laws
+  ;; Server_lane_addon_exact asks the rule of a lane's walk whether a request
+  ;; stays open.
+  masc.runtime_standing_laws
   masc.keeper_event_queue_transition_laws
   masc.shared_types
   masc.lockfree_atomic

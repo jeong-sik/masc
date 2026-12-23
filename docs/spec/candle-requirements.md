@@ -117,7 +117,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | CND-GOAL-07 | 후보는 Snapshot 링크를 원본 backlog/archive에서 읽는다. 못 읽음을 삭제/빈 목록으로 대체하지 않고 후보 확정을 보류한다 | 구현 |
 | CND-GOAL-08 | 후보 Task는 Done이고 completed_at이 Goal 생성 뒤·확정 이하이다. 등록 Keeper 담당자를 당시 고정하고 지급 때 임의 수령자를 추가하지 않는다 | 구현. 링크 시각/조율 기여는 별도 한계 |
 | CND-GOAL-09 | 원장 장애 시 Goal 가용성과 의무 누락의 계약을 일관되게 정한다. 최초 복구 불가와 이후 append 실패를 각각 재현해야 한다 | 구현. 잘못된 설정, 최초 복구 실패, append 실패 모두 해당 전이를 거절하고 수리 뒤 다시 시도한다 |
-| CND-GOAL-10 | 후보 없음·모두 무관·관련 Keeper 없음은 무발행 Unattributed로 종결한다. 관련 후보가 있으나 due가 해석 불가이거나 모든 모델 슬롯이 판정 질문을 거절하면 PayoutFailed, 새 proof/확정으로 재시도한다 | 구현. 후보 없는 분기는 due 검사보다 먼저 종결 |
+| CND-GOAL-10 | 후보 없음·모두 무관·관련 Keeper 없음은 무발행 Unattributed로 종결한다. 관련 후보가 있으나 due가 해석 불가이거나 모든 모델 슬롯이 판정 질문을 거절하면 PayoutFailed, 새 proof/확정으로 재시도한다. 그 지급이 열려 있을 때 이미 확정된 나중 실행이 있으면 확정을 다시 기다리지 않는다 | 구현. 후보 없는 분기는 due 검사보다 먼저 종결 |
 | CND-GOAL-11 | set_task_goal은 끝난 Done/Cancelled Task의 사후 연결과 기존 Goal 연결의 덮어쓰기를 거절한다. due_date 입력 형식을 검증하고 기한·priority 변경을 기록한다 | 구현(`lib/task/task_goal_assignment.ml`, `lib/goal/goal_store.ml`). 연결 시각 자체를 기여 증거로 저장하는 것은 별도 한계 |
 
 ### 3.5 평가와 정산
@@ -234,7 +234,7 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화는 벽에 �
 | CND-OPS-02 | 지급·구매·선물·grant·거절 내역을 감사할 수 있어야 한다. 전용 경제 이력 화면을 일반 도구 기록과 구별한다 | 원장 감사 구현. 거래 내역은 `Query.candleLedger`와 TUI Work의 Candle 화면이 보여 준다. 거절은 원장 행이 아니라 이 내역에 없다 |
 | CND-OPS-03 | 서버 시작과 확인/선언·관련 event, maintenance pulse로 worker를 깨운다. wake가 실행 중 도착해도 잃지 않는다 | 구현 |
 | CND-OPS-04 | Goal별 in-flight 하나로 느린 평가가 다른 Goal을 막지 않는다. 중복 start를 거절하고 server switch 종료와 함께 daemon이 끝난다 | 구현. 현재 부하·다중 프로세스 실행은 미검증 |
-| CND-OPS-05 | transport/source 실패는 재시도, invalid output/실행 거절은 변화 event를 기다린다. 잃은 판정은 event 하나에 한 번만 다시 묻는다. 모든 모델 슬롯이 질문 자체를 거절하면 PayoutFailed로 끝낸다. 공급자 한도를 임의 지급 fallback으로 덮지 않는다 | 구현. 같은 slot의 credential/provider 변경만은 declaration probe가 감지하지 않을 수 있음 |
+| CND-OPS-05 | transport/source 실패는 재시도, invalid output/실행 거절은 변화 event를 기다린다. 잃은 판정은 event 하나에 한 번만 다시 묻는다. 예전 Add-on 설치가 받은 질문도 잃은 판정이다. 모든 모델 슬롯이 질문 자체를 거절하면 PayoutFailed로 끝낸다. 공급자 한도를 임의 지급 fallback으로 덮지 않는다 | 구현. 같은 slot의 credential/provider 변경만은 declaration probe가 감지하지 않을 수 있음 |
 | CND-OPS-06 | 재시작 후 durable 의무·후보에서 복구하고 정산 전 현재 의무·가용성·지갑을 재검증한다. 복구 사본만으로 돈을 쓰지 않는다 | 구현 |
 | CND-OPS-07 | 운영 binary/ledger schema/config/lane 변경을 맞추고 불일치를 배포 전에 확인한다. 이번 분석이 배포 검증을 대체하지 않는다 | 부분. 로컬 grant 버전 admission 없음 |
 | CND-OPS-08 | 활성화 전후 Goal·Task·기한 변경·분배/가격·도구 사용·협업 변화를 같은 정의로 비교한다. 인과·행동 개선을 자동 단정하지 않는다 | 주기 운영·행동 개선·장기 연속성 미검증 |
@@ -328,6 +328,7 @@ flowchart TD
   R -- invalid/실행 거절/판정 잃음 --> E[의무 유지: 변화 event 대기]
   E -- 잃은 판정은 새 요청으로 --> A
   R -- 모든 슬롯이 질문을 거절 --> F
+  F -- 이미 확정된 나중 실행이 있음 --> O
   R -- 관련 Keeper 없음 --> U
   R -- 유효 --> Q[동일 의무와 현재 가용성/지갑 CAS 검증]
   Q --> Paid[Paid: allocations 원자 credit]

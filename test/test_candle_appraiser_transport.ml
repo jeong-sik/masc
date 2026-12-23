@@ -35,7 +35,7 @@ let runner ?(installation_id="original-installation") ?(why=Candle_payout_laws.P
   let asked ~request_id_at =
     Lane_addon_tool_request_owner.load_chain ~store ~scope:"candle-appraisals" ~request_id_at
     |> Result.map List.length |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
-  let retain ~request_id ~request = Lane_addon_tool_request_owner.retain ~store
+  let retain ~request_id ~request = Lane_addon_tool_request_owner.hold ~store
     ~scope:"candle-appraisals" ~request_id ~installation_id ~package_id:"candle-appraiser" ~tool:"candle_appraise"
     ~summary:`Null ~request
     |> Result.map_error (function
@@ -463,6 +463,41 @@ let test_a_replacement_cannot_replay_an_unknown_original () =
    | Error (A.Execution_rejected _) -> ()
    | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) -> fail "original installation lost its retained terminal")
 
+(* The appraiser's declaration was replaced while a question was open. Only the
+   worker of the first one could tell how it ended. *)
+let test_a_question_that_another_installation_took_is_asked_again_for_an_event () =
+  with_workspace @@ fun base_path ->
+  let registry = Runs.create () in
+  let held = Hashtbl.create 2 and submitted = ref [] in
+  let call ~arguments =
+    let id = request_id arguments in
+    match operation arguments, Hashtbl.find_opt held id with
+    | "read", None -> reply id "absent" []
+    | "submit", None -> submitted := id :: !submitted; Hashtbl.add held id (); reply id "pending" []
+    | "read", Some () -> reply id "pending" []
+    | _ -> fail "a retained attempt must not be submitted again" in
+  let ask installation_id why = runner ~installation_id ~why ~registry ~base_path ~call grade in
+  let is_waiting what = function
+    | Error (A.Transport_unavailable _) -> ()
+    | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
+      fail what in
+  is_waiting "the first installation holds an open question" (ask "installation-a" Candle_payout_laws.Event);
+  let first = List.hd !submitted in
+  (match ask "installation-b" Candle_payout_laws.Pulse with
+   | Error (A.Execution_rejected _) -> ()
+   | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) ->
+     fail "a pulse must return the loss as it is");
+  check (list string) "a pulse asks nothing again" [first] !submitted;
+  (match ask "installation-b" Candle_payout_laws.Event with
+   | Error (A.Asked_again _) -> ()
+   | Ok _ | Error (A.Transport_unavailable _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
+     fail "an event must ask the present installation");
+  check bool "under a request ID of its own" false (String.equal first (List.hd !submitted));
+  List.iter (fun why ->
+    is_waiting "a question that the present installation holds is only read" (ask "installation-b" why))
+    [Candle_payout_laws.Event;Candle_payout_laws.Pulse];
+  check int "and is not asked beside" 2 (List.length !submitted)
+
 let test_domain_decode_rejects_incomplete_recipient_weights () =
   with_workspace @@ fun base_path ->
   let registry = Runs.create () in
@@ -546,6 +581,8 @@ let () = run "Candle Add-on consumer"
     test_case "failed unmeasured Running receipt retries without duration" `Quick test_unmeasured_running_receipt_append_retries_without_a_duration;
     test_case "missing terminal payload stays unavailable" `Quick test_missing_terminal_payload_is_not_silently_repaired_by_reread;
     test_case "replacement cannot replay an unknown original" `Quick test_a_replacement_cannot_replay_an_unknown_original;
+    test_case "a question that another installation took is asked again for an event" `Quick
+      test_a_question_that_another_installation_took_is_asked_again_for_an_event;
     test_case "full Candle decoding checks every recipient" `Quick test_domain_decode_rejects_incomplete_recipient_weights;
     test_case "pulses only read a pending original" `Quick test_pulses_only_read_a_pending_original;
     test_case "malformed state cannot authorize submit" `Quick test_malformed_worker_state_cannot_authorize_submission;

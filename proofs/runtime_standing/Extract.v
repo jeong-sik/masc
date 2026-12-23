@@ -46,5 +46,5 @@ Extraction "runtime_standing_laws.ml"
   Publication.eligible Publication.extend Publication.latest Publication.release Publication.floor_released
   Waits.add Waits.active Waits.clear Waits.project Waits.display
   Exact.stated Exact.place Exact.all_resting
-  Walk.offer Walk.after_visit
+  Walk.offer Walk.after_visit Walk.stays_open
   ModelPool.project ModelPool.next.

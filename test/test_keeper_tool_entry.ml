@@ -7,6 +7,7 @@
 open Alcotest
 module Runtime = Masc.Keeper_tool_runtime
 module Record = Masc.Keeper_session_record
+module Entry = Masc.Keeper_tool_entry
 module L = Outside_text_laws
 
 let trace = "tool-entry-trace"
@@ -255,7 +256,6 @@ let test_writers_a_handler_names_are_unknown_before_the_call () =
      = [ L.Workspace ])
 ;;
 
-module Entry = Masc.Keeper_tool_entry
 module E = Masc.Keeper_tool_effect
 
 (* A thread read's kind: its rows name their writers. *)

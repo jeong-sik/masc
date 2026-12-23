@@ -36,6 +36,16 @@
   alcotest))
 
 (test
+ (name test_models_told)
+ (modules test_models_told)
+ (libraries
+  tui_models_fixture
+  masc_tui_core
+  masc_tui_protocol
+  masc_tui_store
+  alcotest))
+
+(test
  (name test_models_save)
  (modules test_models_save)
  (libraries

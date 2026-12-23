@@ -30,8 +30,8 @@ let users ~keepers ~default ~spare ~fusion_seats =
          (match fusion_seats with
           | [] -> []
           | _ :: _ ->
-              let seats = "Fusion " ^ String.concat ", " fusion_seats in
-              [ Say.make ~ko:seats ~en:("by " ^ seats) ]);
+              let seats = Models_fusion.seats fusion_seats in
+              [ Say.make ~ko:seats.ko ~en:("by " ^ seats.en) ]);
        ])
 
 let refusal settings = function
@@ -73,7 +73,7 @@ let refusal settings = function
   | Count_missing { account = name } ->
       let account = Models_words.account_of settings name in
       Say.make
-        ~ko:(account.ko ^ " 계정의 「한 번에 부르는 수」를 먼저 정해 주세요.")
+        ~ko:(account.ko ^ " 계정의 「동시에 부르는 수」를 먼저 정해 주세요.")
         ~en:(Printf.sprintf "Set “Calls at once” of %s first." account.en)
   | Deadline_missing { account = name } ->
       let account = Models_words.account_of settings name in

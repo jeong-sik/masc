@@ -36,6 +36,16 @@ type behind = {
 val behind : keeper_position -> keeper_position list -> behind
 (** Of the next call and those the server lists after it. *)
 
+type last_resort = {
+  spare : string;
+  answers : bool;  (** Whether anybody there can be called now. *)
+}
+
+val last_resort :
+  Wire_models.t -> own:string -> keeper -> keeper_position -> last_resort option
+(** The order the turn goes on to when every step of its own fails. [None] while the
+    turn is there already, or comes to it with the next step. *)
+
 val is_ready : Wire_models.t -> keeper_position -> bool
 (** Whether the last call on that account answered, or it was not called yet. *)
 

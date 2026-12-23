@@ -47,7 +47,9 @@ const write = (line: string) => act(async () => {
   fireEvent.submit(input.form)
 })
 
-const lines = (say: { readonly mock: { readonly calls: readonly (readonly [string, LoginInput])[] } }) => say.mock.calls.map(([, input]) => (input.kind === 'text' ? input.text : input.key))
+const text = (line: string) => ['l1', { kind: 'text', text: line }]
+const key = (name: string) => ['l1', { kind: 'key', key: name }]
+const press = (name: string, more = {}) => act(async () => { fireEvent.keyDown(screen.getByText(/A made-up menu/), { key: name, ...more }) })
 
 afterEach(cleanup)
 
@@ -64,10 +66,10 @@ it('takes a line from the start of a login, the next one once that has reached t
 
   await write('made-up-code')
   await write('too-early')
-  expect(lines(say)).toEqual(['made-up-code'])
+  expect(say.mock.calls).toEqual([text('made-up-code')])
   await sends('input_ready', {})
   await write('another-code')
-  expect(lines(say)).toEqual(['made-up-code', 'another-code'])
+  expect(say.mock.calls).toEqual([text('made-up-code'), text('another-code')])
 
   await sends('device_code', { login_id: 'l1', code: 'WDJB-MJHT' })
   expect(field()).toBeNull()
@@ -85,6 +87,9 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
   await act(async () => { answers[0]?.('the server is busy') })
   expect(screen.getByRole('alert').textContent).toContain('the server is busy')
   expect(field()?.value).toBe('made-up-code')
+  // The answer was wrong, and it has arrived after all.
+  await sends('input_ready', {})
+  expect(field()?.value).toBe('')
 
   // The server can say that it has arrived before it answers the press, and that answer can be lost.
   await write('made-up-code')
@@ -92,5 +97,39 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
   expect(field()?.value).toBe('')
   await act(async () => { answers[1]?.('the connection was cut') })
   expect(screen.queryByRole('alert')).toBeNull()
+  close()
+})
+
+it('sends the keys of a menu to the login one after the other, as they were pressed', async () => {
+  const { say, sends, close } = begin()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
+  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false })
+  await sends('screen', { text: 'A made-up menu' })
+
+  await press('ArrowDown')
+  await press('ArrowDown')
+  // Held down while the first is on its way: it is not a press of its own.
+  await press('ArrowDown', { repeat: true })
+  await press('Enter')
+  expect(say.mock.calls).toEqual([key('down')])
+  for (let arrived = 0; arrived < 3; arrived += 1) await sends('input_ready', {})
+  expect(say.mock.calls).toEqual([key('down'), key('down'), key('enter')])
+  close()
+})
+
+it('lets go of the keys that wait once one was turned down', async () => {
+  const answers: ((why: string | null) => void)[] = []
+  const { say, sends, close } = begin()
+  say.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
+  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false })
+  await sends('screen', { text: 'A made-up menu' })
+
+  await press('ArrowDown')
+  await press('ArrowDown')
+  await press('Enter')
+  await act(async () => { answers[0]?.('The previous login input has not been consumed yet.') })
+  await sends('input_ready', {})
+  expect(say.mock.calls).toEqual([key('down')])
   close()
 })

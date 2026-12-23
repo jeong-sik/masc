@@ -226,7 +226,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const { phase } = stateOf(row)
       const attempt = attempts.get(row)
       if (phase.kind !== 'signing_in' || phase.login.id === null || !attempt) return
-      const sending: Sent = { kind: 'sending' }
+      const sending: Sent = { kind: 'sending', what: input.kind }
       attempt.put({ phase: { kind: 'signing_in', login: { ...phase.login, sent: sending } } })
       const why = await server.say(phase.login.id, input)
       const now = stateOf(row).phase

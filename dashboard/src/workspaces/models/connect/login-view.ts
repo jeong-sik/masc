@@ -1,11 +1,12 @@
 /** A login while it runs, as the row shows it. */
 
 import { stripAnsi } from '../../../core/setup-login-stream'
-import type { SignInEvent } from './sign-in'
+import type { LoginInput, SignInEvent } from './sign-in'
 
 /** What was sent last, a line or a key. The server takes the next once this has reached the program. */
 export type Sent =
-  | { readonly kind: 'none' | 'sending' | 'delivered' }
+  | { readonly kind: 'none' | 'delivered' }
+  | { readonly kind: 'sending'; readonly what: LoginInput['kind'] }
   | { readonly kind: 'not_sent'; readonly why: string }
 
 export interface LoginView {

@@ -40,13 +40,13 @@ interface LineProps {
 /** Sends a line to the program. The server does not say whether it waits for one, so the words say when to. */
 function LineForm({ login: { drawsScreen, sent }, onSay }: LineProps) {
   const field = useRef<HTMLInputElement>(null)
-  /** What of the field is on its way. It stays there until it has arrived, so that nobody has to look for it again. */
+  /** What of the field was sent. It stays there until it has arrived, so that nobody has to look for it again. */
   const out = useRef('')
   const id = useId()
   useEffect(() => {
-    if (sent.kind === 'sending') return
+    // It can arrive after the press was called a failure. What arrives after a key was sent is that key.
     if (sent.kind === 'delivered' && field.current?.value === out.current) field.current.value = ''
-    out.current = ''
+    if (sent.kind === 'delivered' || (sent.kind === 'sending' && sent.what === 'key')) out.current = ''
   }, [sent])
   const send = () => {
     if (sent.kind === 'sending' || !field.current) return
@@ -121,7 +121,8 @@ export function LoginProgress({ login, onSay, onStop }: LineProps & { readonly o
     const key = keyFor(event)
     if (key === null) return
     event.preventDefault()
-    press(key)
+    // What a held key adds while one is on its way would go on after it is let go, and move the line an Enter is meant for.
+    if (!event.repeat || login.sent.kind !== 'sending') press(key)
   }
   return html`
     <div ref=${holder} className="mdl-login" tabIndex=${-1} onKeyDown=${hasKeys ? onKeyDown : undefined}>

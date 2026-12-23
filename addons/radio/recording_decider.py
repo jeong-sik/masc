@@ -23,6 +23,7 @@ REFERENCE_KEYS: tuple[str, ...] = ("source", "artist", "title", "channel", "dura
 CANDIDATE_KEYS: tuple[str, ...] = (
     "id", "artist", "title", "raw_title", "channel", "duration_s", "isrc", "playable",
 )
+UPLOAD_KEYS: tuple[str, ...] = ("title", "uploader")
 _PLAN_KEYS: frozenset[str] = frozenset({
     "effective_artist", "effective_title", "channel_alias", "swapped_credit", "queries", "us_bridge_query",
 })
@@ -35,6 +36,7 @@ class Op(StrEnum):
     PLAN = "plan"
     SELECT = "select"
     PAIR = "pair"
+    SPLIT = "split"
 
 
 class Source(StrEnum):
@@ -44,17 +46,6 @@ class Source(StrEnum):
     SOUNDCLOUD = "soundcloud"
     LOCAL = "local"
     VAULT = "vault"
-
-
-class Edition(StrEnum):
-    LIVE = "live"
-    UNPLUGGED = "unplugged"
-    COVER = "cover"
-    KARAOKE = "karaoke"
-    REMIX = "remix"
-    ACOUSTIC = "acoustic"
-    INSTRUMENTAL = "instrumental"
-    TEMPO_SHIFTED = "tempo_shifted"
 
 
 class Tier(StrEnum):
@@ -111,8 +102,8 @@ def names() -> dict[str, list[str]]:
         "op": [m.value for m in Op],
         "reference": list(REFERENCE_KEYS),
         "candidate": list(CANDIDATE_KEYS),
+        "upload": list(UPLOAD_KEYS),
         "source": [m.value for m in Source],
-        "edition": [m.value for m in Edition],
         "tier": [m.value for m in Tier],
         "artist_evidence": [m.value for m in ArtistEvidence],
         "title_evidence": [m.value for m in TitleEvidence],
@@ -270,6 +261,27 @@ def decode_pair_response(line: str) -> Pair | None:
     return next((choice for choice in Pair if choice.value == parsed["pair"]), None)
 
 
+def decode_split_response(line: str) -> list[tuple[str, str]] | None:
+    parsed = _parse_json_object(line)
+    if parsed is None:
+        return None
+    if set(parsed) == {"error"}:
+        LOG.warning("masc-radio-recording refused split request.")
+        return None
+    splits = parsed["splits"] if set(parsed) == {"splits"} else None
+    if not isinstance(splits, list):
+        return None
+    credits: list[tuple[str, str]] = []
+    for split in splits:
+        if not isinstance(split, dict) or set(split) != {"artist", "title"}:
+            return None
+        artist, title = split["artist"], split["title"]
+        if not (isinstance(artist, str) and isinstance(title, str)):
+            return None
+        credits.append((artist, title))
+    return credits
+
+
 def _reference_wire(reference: dict) -> dict[str, object]:
     return {
         "source": reference["source"],
@@ -300,7 +312,7 @@ class RecordingDecider(StdioLineProcess[str]):
         program: str,
         *,
         greeting_timeout: float = 2.0,
-        call_timeout: float = 0.5,
+        call_timeout: float = 5.0,  # A busy computer can be late. Every caller waits seconds for the web too.
     ) -> None:
         super().__init__(
             program,
@@ -342,6 +354,15 @@ class RecordingDecider(StdioLineProcess[str]):
             "second": _candidate_wire(second),
         }
         return await self._ask(payload, decode_pair_response)
+
+    async def split(self, uploads: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
+        """The artist and the song of each upload, which is given as its title and its uploader."""
+        payload = {
+            "op": Op.SPLIT.value,
+            "uploads": [{"title": title, "uploader": uploader} for title, uploader in uploads],
+        }
+        credits = await self._ask(payload, decode_split_response)
+        return credits if credits is not None and len(credits) == len(uploads) else None
 
     async def _ask(self, payload: dict[str, object], decode: Callable[[str], AnswerT | None]) -> AnswerT | None:
         if self._closed or self._refused is not None:

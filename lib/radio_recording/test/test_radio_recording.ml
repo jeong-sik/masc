@@ -466,6 +466,33 @@ let test_topic_suffix_preserves_selection () =
     ; "Other  -  Topic", "apple:1"
     ]
 
+(* The artist and the song in a YouTube upload's title and channel. *)
+let test_split_upload () =
+  let mad = "\"Mad World\" (feat. Gary Jules) - Official Music Video" in
+  List.iter
+    (fun (title, uploader, want) ->
+      Alcotest.(check (pair string string)) (title ^ " | " ^ uploader) want (R.split_upload ~title ~uploader))
+    [ ("IU - Palette", "Fan Uploads", ("IU", "Palette"));
+      ("IU | Palette - Live", "Fan Uploads", ("IU | Palette", "Live"));
+      ("IU | Palette", "Fan Uploads", ("IU", "Palette"));
+      ("Palette", "IU - Topic", ("IU", "Palette"));
+      ("Palette", "IU Official", ("IU Official", "Palette"));
+      (* Only YouTube's own ending is taken off a channel. *)
+      ("Palette", "IU\194\160- Topic", ("IU\194\160- Topic", "Palette"));
+      ("Palette", "IU - Topics", ("IU - Topics", "Palette"));
+      (* Any blank parts, and two labels in a row are only labels. *)
+      ("IU\194\160- Palette", "Fan Uploads", ("IU", "Palette"));
+      ("Beach \226\128\148 2011 Remaster [M/V]", "Some Band VEVO", ("Some Band", "Beach"));
+      ("IU-Palette -", "", ("", "IU-Palette -"));
+      ("The Beatles - From Me to You", "ClassicRock", ("The Beatles", "From Me to You"));
+      (* The title only says what the video is: the song stands before it. *)
+      (mad, "Gary Jules Official", ("Gary Jules", "Mad World (feat. Gary Jules)"));
+      (mad, "Some Random Channel", ("Gary Jules", "Mad World (feat. Gary Jules)"));
+      (mad, "", ("Gary Jules", "Mad World (feat. Gary Jules)"));
+      ("Some Song - Official Music Video", "Some Band VEVO", ("Some Band", "Some Song"));
+      ("Some Song - Official Music Video", "", ("Some Song", "Official Music Video"));
+      ("Some Song - Remastered", "Spotify", ("Some Song", "Remastered")) ]
+
 let () =
   Alcotest.run "radio_recording"
     [
@@ -484,5 +511,6 @@ let () =
           Alcotest.test_case "two services with different codes" `Quick test_two_services_with_different_codes;
           Alcotest.test_case "artists joined in one credit" `Quick test_split_artist_tokens;
           Alcotest.test_case "a title that starts with its artist" `Quick test_strip_leading_artist;
+          Alcotest.test_case "an upload's artist and song" `Quick test_split_upload;
         ] );
     ]

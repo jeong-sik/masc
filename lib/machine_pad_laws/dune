@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for the shared machine's pad: who may move it and
+;; who holds it after a call (proofs/machine_pad/MachinePadLaws.v).
+
+(library
+ (name masc_machine_pad_laws)
+ (public_name masc.machine_pad_laws)
+ (wrapped false))

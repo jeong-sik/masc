@@ -44,10 +44,15 @@ let cache_identity ~config ~meta =
 ;;
 
 module Snapshot_cache = struct
-  type key = string * int
+  (* A cold read must finish pending approvals before sampling the
+     registry and receipt. Only a warm entry needs an early version
+     check. Do that check outside the cache mutex. *)
+  type key = string * string
 
   type entry =
-    { value : Yojson.Safe.t
+    { identity : string
+    ; approval_revision : int
+    ; value : Yojson.Safe.t
     ; expires_at : float
     }
 
@@ -56,19 +61,20 @@ module Snapshot_cache = struct
   let ttl_sec = 0.5
   let max_size = 256
 
-  let get ~now key =
+  let get ~now key ~approval_revision =
     Stdlib.Mutex.protect mu (fun () ->
         match Hashtbl.find_opt tbl key with
-        | Some entry when entry.expires_at > now -> Some entry.value
+        | Some entry when entry.expires_at > now && entry.approval_revision = approval_revision ->
+          Some entry
         | _ -> None)
 
-  let set ~now key value =
+  let set ~now key ~identity ~approval_revision value =
     Stdlib.Mutex.protect mu (fun () ->
         if Hashtbl.length tbl >= max_size && not (Hashtbl.mem tbl key) then (
           Hashtbl.filter_map_inplace
             (fun _ entry -> if entry.expires_at <= now then None else Some entry) tbl;
           if Hashtbl.length tbl >= max_size then Hashtbl.clear tbl);
-        Hashtbl.replace tbl key { value; expires_at = now +. ttl_sec })
+        Hashtbl.replace tbl key { identity; approval_revision; value; expires_at = now +. ttl_sec })
 end
 
 module Completion_contract_result = Keeper_completion_contract_result_label
@@ -902,7 +908,7 @@ let causal_timeline_json ~observed_at_unix ~tool_calls
   |> take timeline_limit
   |> fun items -> `List items
 
-let collect_raw_snapshot_with_pending_reader ~reading
+let collect_raw_snapshot_with_pending_reader
     ~(read_pending :
        base_path:string ->
        (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result)
@@ -921,7 +927,7 @@ let collect_raw_snapshot_with_pending_reader ~reading
   in
   let observations, recent_approval_audit_rows =
     collect_raw_observations
-      ~read_runtime:(fun () -> reading)
+      ~read_runtime:(fun () -> Keeper_status_bridge.observe_runtime config meta)
       ~read_pending:(pending_approval_projection_with_reader ~read_pending ~base_path:config.base_path)
       ~read_approval_audit:(read_approval_audit config ~n:8) ~config ~meta
   in
@@ -1017,24 +1023,23 @@ type status_observation =
   ; trust : Yojson.Safe.t
   }
 
-let snapshot_input ~config ~meta =
-  let meta = effective_meta_for_trust ~profile_snapshot:None ~config meta in
-  meta, Keeper_status_bridge.observe_runtime config meta
+let snapshot_meta ~config meta =
+  effective_meta_for_trust ~profile_snapshot:None ~config meta
 ;;
 
-let collect_snapshot ~reading ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let raw = collect_raw_snapshot_with_pending_reader ~reading ~read_pending ~config ~meta in
+let collect_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
+  let raw = collect_raw_snapshot_with_pending_reader ~read_pending ~config ~meta in
   let trust =
     snapshot_json_of_raw ~meta raw
     |> Keeper_status_bridge.with_read_diagnostics raw.observations.reading
   in
-  meta, raw, trust
+  raw, trust
 ;;
 
 let observe_status ~config ~meta =
-  let meta, reading = snapshot_input ~config ~meta in
-  let meta, raw, trust =
-    collect_snapshot ~reading ~config ~meta
+  let meta = snapshot_meta ~config meta in
+  let raw, trust =
+    collect_snapshot ~config ~meta
       ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace
   in
   let { reading; approvals; attention; _ } = raw.observations in
@@ -1046,38 +1051,40 @@ let observe_status ~config ~meta =
   { reading; attention_fields; runtime; trust }
 ;;
 
-let read_snapshot ~reading ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let _, raw, trust = collect_snapshot ~reading ~read_pending ~config ~meta in
+let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
+  let raw, trust = collect_snapshot ~read_pending ~config ~meta in
   let complete =
     not (Keeper_status_bridge.trace_changed raw.observations.reading)
     && Option.is_none raw.calls.unavailable
     && Option.is_none raw.observations.turn.issue
     && Option.is_none raw.observations.pending_approval_projection.error
   in
-  trust, complete
+  trust, (if complete then Some raw.observations.reading else None)
 ;;
 
 let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
   let approval_revision =
     Keeper_approval_queue.store_revision_for_workspace ~base_path:config.base_path
   in
-  let meta, reading = snapshot_input ~config ~meta in
-  let cache_key = identity ~config ~meta reading, approval_revision in
+  let meta = snapshot_meta ~config meta in
+  let key = config.base_path, meta.name in
   let now = Time_compat.now () in
-  match Snapshot_cache.get ~now cache_key with
-  | Some value -> value
-  | None ->
-    let value, complete =
-      read_snapshot ~reading ~config ~meta
+  match Snapshot_cache.get ~now key ~approval_revision with
+  | Some entry when String.equal entry.identity (cache_identity ~config ~meta) -> entry.value
+  | Some _ | None ->
+    let value, reading =
+      read_snapshot ~config ~meta
         ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace
     in
-    if complete then Snapshot_cache.set ~now cache_key value;
+    Option.iter (fun reading ->
+      Snapshot_cache.set ~now key ~identity:(identity ~config ~meta reading)
+        ~approval_revision value) reading;
     value
 ;;
 
 module For_testing = struct
   let snapshot_json_inner_with_pending_reader ~read_pending ~config ~meta =
-    let meta, reading = snapshot_input ~config ~meta in
-    fst (read_snapshot ~reading ~read_pending ~config ~meta)
+    let meta = snapshot_meta ~config meta in
+    fst (read_snapshot ~read_pending ~config ~meta)
   ;;
 end

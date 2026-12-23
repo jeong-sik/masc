@@ -16,11 +16,13 @@ import { RowResult } from './row-result'
 import { IDLE } from './row-state'
 import { wayBackIn } from './way-back-in'
 
-/** What a person has to do for the account. */
-export function waitingWords(settings: ModelSettings, account: string, asked: 'login' | 'key'): string {
-  const { ko, en } = accountName(settings, account)
-  return asked === 'login'
-    ? say(`${ko} 계정은 로그인이 풀렸습니다.`, `The ${en} is no longer signed in.`)
+/** Why the account waits for a person. */
+export function waitingWords(settings: ModelSettings, kind: ModelService['kind'], { name, standing }: ModelAccount, asked: 'login' | 'key'): string {
+  const { ko, en } = accountName(settings, name)
+  if (asked === 'login') return say(`${ko} 계정은 로그인이 필요합니다.`, `The ${en} needs you to sign in.`)
+  // What a program goes by instead of a login can also be a token, or the switch to a cloud provider.
+  return kind === 'CLIENT' && standing?.cause !== 'KEY_MISSING'
+    ? say(`${ko} 계정이 거절됐습니다.`, `The ${en} was refused.`)
     : say(`${ko} 계정에는 맞는 키가 없습니다.`, `The ${en} has no key that works.`)
 }
 
@@ -88,7 +90,7 @@ export function WaitingAccounts({ session, services, connectable }: {
     <ul className="mdl-waiting">${waiting.map(({ service, account, asked }) => html`
       <li key=${account.name}>
         ${!rows.get(accountRow(account.name))?.account && html`<p>${
-          asked === null ? resolveCopy(accountName(stored, account.name)) : waitingWords(stored, account.name, asked)
+          asked === null ? resolveCopy(accountName(stored, account.name)) : waitingWords(stored, service.kind, account, asked)
         }</p>`}
         <${AccountAgain} flow=${flow} service=${service} account=${account} connectable=${connectable} />
       </li>

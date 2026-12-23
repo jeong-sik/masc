@@ -120,11 +120,12 @@ export function callersIn({ orders, jobs, media }: ModelSettings, account: strin
 }
 
 const AFTER_OTHERS: BilingualCopy = { ko: '이 계정은 먼저 있던 계정 다음에 부릅니다.', en: 'This account is called after the ones already there.' }
-export const EACH_ITS_OWN: BilingualCopy = { ko: 'Keeper마다 다른 계정에서 시작합니다.', en: 'Each Keeper starts with a different account.' }
+/** Which one a Keeper starts with goes by its name, so two of them can start with the same. */
+export const SPREAD: BilingualCopy = { ko: 'Keeper를 이 계정들에 나눠 둡니다.', en: 'Keepers are spread over these accounts.' }
 
 /**
  * The number an account has among those its service is called through, `null` when none is called before it, and `spread`
- * where the Keepers start with different ones. `account` is `null` for a new one, which always comes last.
+ * where the Keepers are spread over them. `account` is `null` for a new one, which always comes last.
  */
 export function turnOf(settings: ModelSettings, service: string, account: string | null): number | 'spread' | null {
   const found = serviceNamed(settings, service)
@@ -187,7 +188,7 @@ export function turnWords(settings: ModelSettings, service: string, plan: CallPl
   if (turn === null) return null
   const isCalled = plan.kind === 'join' || plan.kind === 'begin' || (plan.kind === 'called' && plan.orders.length > 0)
   const says = [
-    ...(isCalled ? [turn === 'spread' ? EACH_ITS_OWN : AFTER_OTHERS] : []),
+    ...(isCalled ? [turn === 'spread' ? SPREAD : AFTER_OTHERS] : []),
     ...(serviceNamed(settings, service)?.undecided
       ? [{ ko: '계정은 파일에 적힌 차례로 부르게 됩니다.', en: 'The accounts will be called in the order the file has them.' }]
       : []),

@@ -61,7 +61,7 @@ function Rows({ session, connections, query }: { readonly session: ConnectSessio
   /** A row that is open, or has something going on, stays in sight whatever is searched for. */
   const isBusy = (row: string): boolean => {
     const state = rows.get(row)
-    return unfolded === row || (state !== undefined && (state.account !== null || state.phase.kind !== 'idle'))
+    return unfolded === row || (state !== undefined && (state.account !== null || state.phase.kind !== 'idle' || state.outcome?.kind === 'perhaps'))
   }
   const { ownServer } = connections
   const found = connections.found.filter((one) => isBusy(foundRow(one)) || findsFound(query, one))
@@ -125,7 +125,7 @@ export function ConnectPanel({ session, search }: { readonly session: ConnectSes
         ${trouble !== null && html`
           <div className="mdl-note" role="alert">
             <p className="mdl-note-text">${say('연결할 수 있는 것을 읽지 못했습니다.', 'Could not read what there is to connect.')} ${trouble}</p>
-            <div className="mdl-note-acts"><${Press} onPress=${() => { void session.lookAgain() }}>${say('다시 읽기', 'Read again')}<//></div>
+            <div className="mdl-note-acts"><${Press} onPress=${() => { void session.lookAgain() }}>${say('다시 찾기', 'Look again')}<//></div>
           </div>
         `}
         ${connections

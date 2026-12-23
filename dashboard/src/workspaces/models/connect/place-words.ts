@@ -4,7 +4,7 @@ import type { BilingualCopy } from '../../../lib/copy'
 import { serviceNamed, type ModelSettings } from '../model-types'
 import { jobWords, seatWords } from '../words'
 import { same } from './check-words'
-import { callersIn, EACH_ITS_OWN, FIRST_ORDER, isPut, quotedNames, turnOf, type Put } from './connect-plan'
+import { callersIn, FIRST_ORDER, isPut, quotedNames, SPREAD, turnOf, type Put } from './connect-plan'
 
 /** The number its step has on the card of the order. `null` when it is not after others there, as somebody has moved it since. */
 export function stepNumber({ orders }: ModelSettings, account: string, put: Put): number | null {
@@ -14,9 +14,11 @@ export function stepNumber({ orders }: ModelSettings, account: string, put: Put)
   return at > 0 ? at + 1 : null
 }
 
+/** `null` too where every step that calls it names its accounts: those are called in the order the step has them. */
 function rankWords(settings: ModelSettings, service: string, account: string): BilingualCopy | null {
+  if (!settings.orders.some(({ steps }) => steps.some((step) => !step.ownAccounts && step.calls.some((call) => call.account === account)))) return null
   const turn = turnOf(settings, service, account)
-  if (turn === null || turn === 'spread') return turn && EACH_ITS_OWN
+  if (turn === null || turn === 'spread') return turn && SPREAD
   const label = serviceNamed(settings, service)?.label ?? service
   return turn === 2
     ? { ko: `${label}의 2번 계정입니다. 1번 계정이 안 되면 씁니다.`, en: `This is account 2 of ${label}, used when account 1 cannot answer.` }
@@ -25,6 +27,9 @@ function rankWords(settings: ModelSettings, service: string, account: string): B
 
 /** Who calls the account now, and when. */
 export function placeWords(settings: ModelSettings, service: string, account: string, put: Put): readonly BilingualCopy[] {
+  if (serviceNamed(settings, service)?.accounts.some(({ name, enabled }) => name === account && !enabled)) {
+    return [{ ko: '이 계정은 꺼져 있습니다. 켜야 Keeper가 씁니다.', en: 'This account is off. Keepers use it once it is on.' }]
+  }
   const { orders, jobs, seats } = callersIn(settings, account)
   const rank = rankWords(settings, service, account)
   const names = quotedNames(orders.map(same))
@@ -41,7 +46,10 @@ export function placeWords(settings: ModelSettings, service: string, account: st
     }
     return number === null
       ? { ko: `${names.ko} 순서가 이 계정도 씁니다.`, en: `${names.en} ${orders.length === 1 ? 'uses' : 'use'} this account too.` }
-      : { ko: `${names.ko} 순서의 ${number}번입니다. 앞의 모델이 안 되면 부릅니다.`, en: `It is number ${number} in ${names.en}, called when the ones before it cannot answer.` }
+      : {
+          ko: `${names.ko} 순서의 ${number}번입니다. 앞의 모델이 ${number === 2 ? '' : '모두 '}안 되면 부릅니다.`,
+          en: `It is number ${number} in ${names.en}, called when ${number === 2 ? 'the one before it cannot' : 'none of those before it can'} answer.`,
+        }
   }
   return [
     called(),

@@ -39,7 +39,7 @@ it('gives an account the number it is called at, and none where no other comes b
   // One that is only used where it is named is not in the order a new account joins.
   expect([turn(two, 'named'), turn(makeService('glm', [makeAccount('a', null)]), null)]).toEqual([null, null])
   expect(turn(makeService('glm', [makeAccount('a', null), makeAccount('b', null)], { undecided: true }), null)).toBe(3)
-  // Where the Keepers start with different accounts, none of them comes after the others.
+  // Where the Keepers are spread over the accounts, none of them comes after the others.
   expect([turn(spread, 'a'), turn(spread, 'b'), turn(spread, null)]).toEqual(['spread', 'spread', 'spread'])
 })
 

@@ -47,9 +47,9 @@ export const NOT_HEARD: Verdict = {
   mayGetIn: false,
 }
 
-/** A program turned the account away. One that goes by a key, or by a variable, was never signed in. */
+/** A program turned the account away. The server does not say whether anybody was ever signed in to it. One can also go by a key or a variable. */
 const letInAgain = (credential: Credential): Verdict => noAnswer([credential === 'login'
-  ? { ko: '로그인이 풀렸습니다. 다시 로그인하세요.', en: 'It is no longer signed in. Sign in again.' }
+  ? { ko: '로그인이 필요합니다.', en: 'You need to sign in.' }
   : { ko: '이 계정이 거절됐습니다.', en: 'This account was refused.' }], true)
 
 /** Said as no answer, unless `over` says otherwise. */

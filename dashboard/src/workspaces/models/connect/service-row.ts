@@ -137,7 +137,7 @@ function OnlyOne({ session, service }: ServiceBodyProps) {
   return html`
     <p>${asked === null
       ? say('로그인은 하나만 둘 수 있습니다. 바꾸려면 그 계정에서 다시 로그인하세요.', 'It keeps one login. To change it, sign in again to that account.')
-      : waitingWords(stored, account.name, asked)}</p>
+      : waitingWords(stored, named.kind, account, asked)}</p>
     <${AccountAgain} flow=${session.flow} service=${named} account=${account} connectable=${service} />
   `
 }

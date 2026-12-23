@@ -31,7 +31,7 @@ function wayIn(way: FoundWay): WayIn {
 function foundWords({ way, login }: Found): string {
   switch (way.kind) {
     case 'own_login':
-      if (way.variable !== null) return say(`로그인 대신 환경 변수를 씁니다: ${way.variable}`, `Uses ${way.variable} instead of a login`)
+      if (way.variable !== null) return say(`로그인 대신 환경 변수를 씁니다: ${way.variable}`, `Uses the environment variable ${way.variable} instead of a login`)
       return login === null ? say('로그인돼 있습니다', 'Signed in') : say(`로그인돼 있습니다: ${login}`, `Signed in as ${login}`)
     case 'kept_login':
       return login === null ? say('전에 로그인해 두었습니다', 'Signed in here before') : say(`전에 로그인해 두었습니다: ${login}`, `Signed in here before as ${login}`)

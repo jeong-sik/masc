@@ -383,6 +383,20 @@ it('keeps the focus by the order that was removed', async () => {
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
 })
 
+it('says before it is pressed how many Keepers lose a choice of their own to an order for everybody', async () => {
+  open()
+  const everybody = async () => {
+    await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
+    return screen.getByRole('menuitem', { name: /^모든 Keeper가 쓰기/ })
+  }
+  expect((await everybody()).textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
+  expect(server.sent).toEqual([])
+  cleanup()
+  server.begin(at('r1', { spareOrder: 'review', keepers: [makeKeeper('planner', 'main', { followsDefault: true })] }))
+  open()
+  expect((await everybody()).textContent).not.toContain('배정이 풀립니다')
+})
+
 it('shows a Keeper once, on its order, when it may call something outside the orders too', () => {
   server.begin(at('r1', { keepers: [makeKeeper('planner', 'main', { outsideOrders: true })] }))
   open()

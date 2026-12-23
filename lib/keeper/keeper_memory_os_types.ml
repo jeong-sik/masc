@@ -306,14 +306,6 @@ type evidence =
   ; task_contexts : bool
   }
 
-let evidence ~conversation ~tools ~counterpart ~task_contexts =
-  { conversation = List.sort_uniq Int.compare conversation
-  ; tools = List.sort_uniq Int.compare tools
-  ; counterpart
-  ; task_contexts
-  }
-;;
-
 type revision =
   { superseded : string
   ; superseded_by : string

@@ -1,15 +1,5 @@
-let find_char_from = Keeper_sandbox_stderr_classifier.find_char_from
-
 let max_docker_mount_path_log_len =
   Keeper_sandbox_stderr_classifier.max_mount_path_log_len
-;;
-
-let docker_mount_failure_looks_daemon_originated =
-  Keeper_sandbox_stderr_classifier.looks_daemon_originated_mount_failure
-;;
-
-let extract_quoted_value_after =
-  Keeper_sandbox_stderr_classifier.extract_quoted_value_after
 ;;
 
 let docker_mount_failure_path output =

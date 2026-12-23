@@ -524,8 +524,3 @@ let record_turn_tool_event ~keeper_name tracker (evt : Agent_core.Event_bus.even
   | Agent_core.Event_bus.InferenceTelemetry _ | Agent_core.Event_bus.Custom (_, _) -> tracker, None
 ;;
 
-let record_turn_tool_events ~keeper_name tracker events =
-  List.fold_left
-    (fun state event -> fst (record_turn_tool_event ~keeper_name state event))
-    tracker events
-;;

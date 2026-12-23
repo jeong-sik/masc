@@ -8,8 +8,6 @@
 (* ── Bool / string parsing ──────────────────────────────────── *)
 
 
-val bool_of_string : string -> bool option
-
 (* ── Name validation ────────────────────────────────────────── *)
 
 val validate_name : string -> bool

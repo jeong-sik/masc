@@ -574,9 +574,6 @@ val compare_selection_urgency :
     bounds neither how long [Normal] and [Low] wait behind [Immediate] nor an
     item's wait behind others in its own lane. *)
 
-val summary : t -> string
-(** Short human-readable description for log lines. *)
-
 val payload_kind_label : stimulus_payload -> string
 (** Stable short label for logs/metrics. *)
 

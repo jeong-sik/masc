@@ -199,11 +199,6 @@ let run_for_workspace ~(workspace : Keeper_working_context_signal.workspace) ~ke
              ~working_context:captured.input))
 ;;
 
-let run ~base_path ~keeper_name ~keeper_id =
-  run_for_workspace ~workspace:(Keeper_working_context_signal.workspace_of_input base_path)
-    ~keeper_name ~keeper_id
-;;
-
 module Prompt_gate = struct
   type key =
     { workspace : Keeper_working_context_signal.workspace

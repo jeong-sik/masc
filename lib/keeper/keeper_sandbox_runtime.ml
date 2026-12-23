@@ -578,19 +578,6 @@ let ensure_keeper_sandbox_image_present_with_class ~image ~timeout_sec =
     ~image ~timeout_sec ()
 ;;
 
-let ensure_keeper_sandbox_image_present_optional ~image ?timeout_sec () =
-  match
-    ensure_keeper_sandbox_image_present_with_class_optional
-      ~image ?timeout_sec ()
-  with
-  | Ok () -> Ok ()
-  | Error classified -> Error classified.message
-;;
-
-let ensure_keeper_sandbox_image_present ~image ~timeout_sec =
-  ensure_keeper_sandbox_image_present_optional ~image ~timeout_sec ()
-;;
-
 let docker_image_preflight_error_code (failure : classified_error) =
   Keeper_sandbox_runtime_classify.docker_failure_class_to_string failure.failure_class
 ;;

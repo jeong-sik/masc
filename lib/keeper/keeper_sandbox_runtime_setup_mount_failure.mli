@@ -1,7 +1,4 @@
-val find_char_from : string -> Char.t -> int -> int option
 val max_docker_mount_path_log_len : int
-val docker_mount_failure_looks_daemon_originated : string -> bool
-val extract_quoted_value_after : string -> string -> string option
 val docker_mount_failure_path : string -> string option
 val docker_output_mentions_mount_failure : string -> bool
 val docker_failure_output_for_log : string -> string

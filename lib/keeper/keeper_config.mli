@@ -7,20 +7,12 @@
 
 (** {1 Core Constants} *)
 
-(** Default runtime id for keeper turns. *)
-val default_runtime_id : unit -> string
-
 (** Validate one persisted/requested context override value. This is a
     structural invariant only: positive integers are accepted verbatim and no
     provider/model policy is applied here. *)
 val validate_max_context_override_value : int -> (int, string) result
 
 (** {1 Boolean Parsing} *)
-
-(** Parse a raw string as a boolean.
-    Recognizes 1/true/yes/y/on and 0/false/no/n/off (case-insensitive).
-    Returns [None] for other values. *)
-val bool_of_string : string -> bool option
 
 (** {1 Name Validation} *)
 

@@ -69,11 +69,6 @@ let compare_selection_urgency ~last_non_immediate_served left right =
     (selection_urgency_rank ~last_non_immediate_served right)
 ;;
 
-let summary (queue : t) : string =
-  Printf.sprintf "%d stimulus%s pending"
-    (length queue)
-    (if length queue = 1 then "" else "es")
-
 let stimulus_to_yojson = Keeper_event_queue_wire.stimulus_to_yojson
 let stimulus_of_yojson = Keeper_event_queue_wire.stimulus_of_yojson
 

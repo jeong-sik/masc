@@ -67,5 +67,4 @@ val source : observation -> string option
     volume inspect itself failed. *)
 
 val observation_fields : observation -> (string * Yojson.Safe.t) list
-val observation_to_yojson : observation -> Yojson.Safe.t
 val failure_to_string : failure -> string

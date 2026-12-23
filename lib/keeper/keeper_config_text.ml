@@ -8,13 +8,6 @@
 
     @since God file decomposition *)
 
-(* ── Bool / string parsing ──────────────────────────────────── *)
-
-let bool_of_string raw =
-  let v = String.trim raw |> String.lowercase_ascii in
-  if v = "1" || v = "true" || v = "yes" || v = "y" || v = "on" then Some true
-  else if v = "0" || v = "false" || v = "no" || v = "n" || v = "off" then Some false
-  else None
 
 (* ── Name validation ────────────────────────────────────────── *)
 

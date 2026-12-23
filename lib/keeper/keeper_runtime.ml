@@ -1,7 +1,6 @@
 (** Keeper_runtime — keeper reconciliation and keepalive bootstrap.
     Runtime-only mutable state stays behind keeper runtime/execution modules. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_meta_store
 open Keeper_types_profile
@@ -261,18 +260,6 @@ let sandbox_image_required_boot_error ~keeper_name sandbox_profile defaults =
   | Some msg ->
     Log.Keeper.warn "%s" msg;
     Some (boot_meta_error Sandbox_image_required msg)
-
-let effective_declarative_runtime_id
-    (_defaults : Keeper_types_profile.keeper_profile_defaults)
-    (meta : keeper_meta) =
-  (* The keeper's runtime is assigned in runtime.toml,
-     not in [defaults].  Delegate to {!Keeper_meta_contract.runtime_id_of_meta}
-     (the dispatcher) so the declare/status view and the wire share ONE source
-     by construction — divergence is structurally impossible, not convention-
-     enforced (prevents the reconcile re-sync storm, cf. #10061).  [_defaults]
-     is retained in the signature for caller call-sites but no longer carries a
-     runtime selection. *)
-  runtime_id_of_meta meta
 
 let drift_if label changed =
   if changed then Some label else None

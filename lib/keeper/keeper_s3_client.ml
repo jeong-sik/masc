@@ -73,13 +73,6 @@ type probe_error =
   | Bucket_not_found
   | Connection_failed of string
 
-let probe_error_to_string = function
-  | Endpoint_refused detail -> "S3 endpoint address refused: " ^ detail
-  | Auth_failed -> "S3 authentication failed. Check access key ID, secret access key, region, and bucket permissions."
-  | Bucket_not_found -> "S3 bucket not found at this endpoint and region."
-  | Connection_failed detail -> "S3 connection failed: " ^ detail
-;;
-
 type transfer_error =
   | Not_found
   | Too_large

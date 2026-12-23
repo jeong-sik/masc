@@ -108,12 +108,6 @@ let operator_disposition_reason_to_string = function
   | Reason_unmapped_runtime_state -> "unmapped_runtime_state"
 ;;
 
-let operator_disposition_reason_of_string value =
-  List.find_opt
-    (fun reason -> String.equal (operator_disposition_reason_to_string reason) value)
-    all_of_operator_disposition_reason
-;;
-
 (* Both directions use the same finite correspondence. A reader can
    recover the operator decision without interpreting a tool ID or prose. *)
 type effect_review_reason = Keeper_terminal_reason.effect_review_reason =

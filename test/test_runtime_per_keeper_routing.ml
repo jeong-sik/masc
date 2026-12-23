@@ -6,12 +6,7 @@
    reaches the turn driver; an unassigned keeper falls through to
    [[runtime].default]; and the driver's [Runtime.get_runtime_by_id] returns
    [None] for an id that does not materialize, so dispatch fails fast (no silent
-   substitution).
-
-   This is the SAME runtime source as
-   [Keeper_runtime.effective_declarative_runtime_id] (declare/status), which
-   delegates to [runtime_id_of_meta], so there is one surface — the dispatcher
-   and the reconcile change-detector cannot disagree by construction. *)
+   substitution). *)
 
 open Alcotest
 open Masc

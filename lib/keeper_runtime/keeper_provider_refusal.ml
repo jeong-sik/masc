@@ -14,8 +14,6 @@ type t =
 
 type Agent_core.Error.carrier += Provider_refusal of t
 
-let equal left right = left = right
-
 let to_string = function
   | Key_refused { provider; _ } ->
     Printf.sprintf "Provider '%s' refused the API key for this account." provider

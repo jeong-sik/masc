@@ -22,8 +22,6 @@ type probe_error =
   | Bucket_not_found
   | Connection_failed of string
 
-val probe_error_to_string : probe_error -> string
-
 type transfer_error =
   | Not_found
   | Too_large

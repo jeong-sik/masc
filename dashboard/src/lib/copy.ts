@@ -122,7 +122,7 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
   quotas: { ko: '한도 · 실행', en: 'Limits & Live' },
   efficiency: { ko: '비용 · 캐시', en: 'Cost & Cache' },
   'model-lanes': { ko: '모델 라우팅', en: 'Model Routing' },
-  tools: { ko: '도구 · 연동', en: 'Tools & Integrations' },
+  tools: { ko: '도구', en: 'Tools' },
   prompts: { ko: '프롬프트', en: 'Prompts' },
   config: { ko: '설정 원문', en: 'Runtime Config' },
   sandboxes: { ko: '샌드박스', en: 'Sandboxes' },

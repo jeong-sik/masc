@@ -255,7 +255,6 @@ function sampleDiscordRow(overrides: Partial<GateConnectorRow> = {}): GateConnec
       gateway_state: 'connected',
       bot_token_present: true,
       trigger_policy: 'mention_or_thread',
-      last_ready_at: '2026-12-13T09:00:00Z',
       directory: {
         bot_user_name: 'masc-bot',
         guild_count: 2,
@@ -354,7 +353,6 @@ describe('DiscordConnectorSection', () => {
         gateway_state: 'connected',
         bot_token_present: true,
         trigger_policy: 'mention_only',
-        last_ready_at: '2026-12-13T09:00:00Z',
         directory: {
           bot_user_name: 'masc-bot',
           guild_count: 2,

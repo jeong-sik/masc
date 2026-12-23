@@ -95,7 +95,6 @@ export interface GateConnectorGateway {
   readonly gateway_state: GatewayState
   readonly trigger_policy: string
   readonly bot_token_present: boolean | null
-  readonly last_ready_at: string
   readonly directory: ServerDirectory | null
   readonly slackApps: SlackAppsStatus | null
 }
@@ -133,8 +132,4 @@ export interface GateConnectorRow {
   readonly targets: readonly GateConnectorTarget[] | null
   readonly gateway: GateConnectorGateway | null
   readonly imessage?: IMessageStatus | null
-}
-
-export interface GateConnectorsResponse {
-  readonly connectors: readonly GateConnectorRow[]
 }

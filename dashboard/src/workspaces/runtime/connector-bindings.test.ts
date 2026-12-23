@@ -2,18 +2,24 @@ import { describe, expect, it } from 'vitest'
 import {
   bindRequestBody,
   canSubmitBind,
-  emptyBindForm,
-  stanceLabel,
-  targetLabel,
   unbindRequestBody,
+  type BindForm,
 } from './connector-bindings'
 
-const discordForm = {
-  ...emptyBindForm({ connector_id: 'discord', targets: [] }),
+const discordForm: BindForm = {
+  connectorId: 'discord',
+  shape: 'discord',
+  targetKind: 'channel',
+  targetId: '',
   keeperName: ' luna ',
+  trigger: '',
+  triggerUserId: '',
+  unmentioned: 'passive',
 }
-const channelForm = {
-  ...emptyBindForm({ connector_id: 'telegram', targets: null }),
+const channelForm: BindForm = {
+  ...discordForm,
+  connectorId: 'telegram',
+  shape: 'channel_only',
   targetId: ' C1 ',
   keeperName: 'luna',
 }
@@ -94,15 +100,5 @@ describe('unbindRequestBody', () => {
     expect(
       unbindRequestBody({ target_kind: 'server', target_id: 'G1', keeper_name: 'beta', trigger: 'user_only:0', unmentioned: 'ignore' }),
     ).toEqual({ target_kind: 'server', target_id: 'G1', keeper_name: 'beta' })
-  })
-})
-
-describe('labels', () => {
-  it('tells a server from a channel and shows the stance', () => {
-    expect(targetLabel('server', '2002')).toBe('서버 2002')
-    expect(targetLabel('channel', '1001')).toBe('채널 1001')
-    expect(stanceLabel({ trigger: null, unmentioned: 'wake' })).toBe('트리거 커넥터 설정 · 멘션 없는 글도 Keeper에게 알림')
-    expect(stanceLabel({ trigger: 'all', unmentioned: 'ignore' })).toBe('트리거 all · 멘션 없는 글은 버림')
-    expect(stanceLabel({ trigger: null, unmentioned: 'passive' })).toBe('트리거 커넥터 설정 · 멘션 없는 글은 기록만')
   })
 })

@@ -1,5 +1,4 @@
-// One Slack app row as Settings → Connectors, Runtime → Tools and a Keeper's
-// config tab show it.
+// One Slack app row as Settings → Connectors and a Keeper's config tab show it.
 //
 // The workspace and bot: a name Slack gave (auth.test `team`, bots.info
 // `bot.name`) is shown with its id on hover for debugging; without a name, or

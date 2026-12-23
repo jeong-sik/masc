@@ -1,9 +1,8 @@
 /**
- * Runtime → Tools → 호출 품질
+ * Tools > 호출: which tools fail, how often, and why
  *
- * Reads `Query.toolQuality` via Relay GraphQL (lib/dashboard_http_tool_quality.ml)
- * and shows which tools fail, how often, and why. The TUI shows the same
- * summary on its Quality · Gate · Waiting tab; the dashboard had no view of it.
+ * Reads `Query.toolQuality` via Relay GraphQL (lib/dashboard_http_tool_quality.ml).
+ * The TUI shows the same summary on its Quality · Gate · Waiting tab.
  */
 
 import { html } from '../../lib/html'
@@ -296,11 +295,13 @@ const TOOL_COLUMNS: readonly DataTableColumn<ToolQualityToolRow>[] = [
   { id: 'truncated', header: '잘린 출력', accessor: (r) => r.output_truncated_count, numeric: true, sortable: true, width: '6rem' },
 ]
 
-const RATE_COLUMNS: readonly DataTableColumn<ToolQualityRate>[] = [
-  { id: 'name', header: '이름', accessor: (r) => r.name, width: '12rem' },
+const rateColumns = (name: string): readonly DataTableColumn<ToolQualityRate>[] => [
+  { id: 'name', header: name, accessor: (r) => r.name, width: '12rem' },
   { id: 'calls', header: '호출', accessor: (r) => r.calls, numeric: true, sortable: true, formatValue: (v) => formatCompactNumber(Number(v)), width: '6rem' },
   { id: 'success_pct', header: '성공률', accessor: (r) => r.success_pct, numeric: true, sortable: true, formatValue: (v) => formatPercent(Number(v)), width: '6rem' },
 ]
+const KEEPER_COLUMNS = rateColumns('Keeper')
+const RUNTIME_COLUMNS = rateColumns('런타임')
 
 const TOP_FAILURE_CATEGORIES = 8
 
@@ -378,7 +379,7 @@ export function ToolQualityBody(props: {
         <div style=${{ flex: '1 1 18rem', minWidth: 0 }}>
           <${DataTable}
             data=${data.by_keeper}
-            columns=${RATE_COLUMNS}
+            columns=${KEEPER_COLUMNS}
             getRowId=${(r: ToolQualityRate) => r.name}
             maxHeight=${240}
             caption="Keeper별 성공률"
@@ -389,7 +390,7 @@ export function ToolQualityBody(props: {
         <div style=${{ flex: '1 1 18rem', minWidth: 0 }}>
           <${DataTable}
             data=${data.by_runtime}
-            columns=${RATE_COLUMNS}
+            columns=${RUNTIME_COLUMNS}
             getRowId=${(r: ToolQualityRate) => r.name}
             maxHeight=${240}
             caption="런타임별 성공률"

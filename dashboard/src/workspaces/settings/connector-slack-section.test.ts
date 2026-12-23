@@ -65,7 +65,6 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
       gateway_state: 'connected',
       bot_token_present: null,
       trigger_policy: 'mention_or_thread',
-      last_ready_at: '',
       directory: null,
       slackApps: {
         apps: [

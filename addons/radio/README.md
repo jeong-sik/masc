@@ -2230,11 +2230,32 @@ before publishing. Adoption of an existing directory requires atomic name
 exchange on macOS or Linux. If this step fails, the new declaration is
 already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
 
+Two programs judge for the station, and the package carries a copy of each.
+Build them from the commit you publish. The installer compares the names they
+answer with the package, but it cannot tell which commit a program came from.
+GitHub Actions builds both for a Mac with Apple silicon:
+
+```bash
+commit=$(git rev-parse origin/main)
+gh workflow run lane-addon-images.yml --ref main -f mode=macos_radio -f source_sha="$commit"
+```
+
+The command prints the address of the run, which ends in the run's number.
+When the run has ended, download and unpack the programs:
+
+```bash
+run_id=12345678901  # the number at the end of the address
+gh run download "$run_id" --name "radio-programs-macos-$commit"
+tar -xzf radio-programs-macos.tar.gz
+```
+
 For a first installation, run the following command. Keep the options in the
 operator's private workspace for subsequent updates.
 
 ```bash
 set -- \
+  --decide "$PWD/radio-programs/masc-radio-decide" \
+  --recording "$PWD/radio-programs/masc-radio-recording" \
   --base-path /path/to/masc-workspace \
   --masc-port 8935 \
   --data-dir /path/to/radio-data \
@@ -2249,7 +2270,8 @@ set -- \
 python3 scripts/install-radio.py "$@"
 ```
 
-For an update, preview with the same options. Review the station, paths,
+For an update, build and download the programs of the new commit, then preview
+with the same options. Review the station, paths,
 package digest and `changed` result. Set the shell variable `publish_id`
 to the reviewed ID and apply it between DJ turns.
 

@@ -102,8 +102,12 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
       return { ko: '이 서비스는 내부 작업에 쓸 수 없습니다.', en: 'This service is not for internal jobs.' }
     case 'cannot_judge':
       return { ko: '이 모델은 이 일을 할 수 없습니다.', en: 'This model cannot do this job.' }
+    // The server refuses a model that nobody has said it of, too.
     case 'reads_no_images':
-      return { ko: '이 모델은 그림을 읽지 못합니다.', en: 'This model cannot read images.' }
+      return {
+        ko: '이 모델은 그림을 읽는다고 확인되지 않았습니다. 다른 모델을 고르세요.',
+        en: 'This model is not known to read images. Choose another model.',
+      }
     case 'makes_no_images':
       return { ko: '이 모델은 그림을 만들지 못합니다.', en: 'This model cannot make images.' }
     case 'limit_missing':

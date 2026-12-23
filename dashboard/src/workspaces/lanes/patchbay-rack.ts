@@ -4924,7 +4924,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       case 'unavailable':
         tripAiCoverQuotaCircuitBreaker()
         setAiQuotaExhausted(true)
-        setAiStatusNote(AI_COVER_EXHAUSTED_NOTE)
+        setAiStatusNote(`${AI_COVER_EXHAUSTED_NOTE}: ${res.value.reason}`)
         return
       case 'validation_failure':
         setAiStatusNote(res.value.reason)

@@ -76,59 +76,6 @@ let ensure_dir_recursive ?(mode = 0o700) path =
 
 let ensure_dir path = ensure_dir_recursive path
 
-(* Best-effort fsync. Some filesystems (tmpfs on some kernels, SMB)
-   reject fsync with EINVAL/EOPNOTSUPP; treat those as non-fatal. *)
-let fsync_fd_best_effort fd =
-  try Unix.fsync fd with
-  | Unix.Unix_error ((EINVAL | EOPNOTSUPP), _, _) -> ()
-;;
-
-let fsync_dir_best_effort dir =
-  try
-    let fd = Unix.openfile dir [ Unix.O_RDONLY ] 0 in
-    Fun.protect
-      ~finally:(fun () ->
-        try Unix.close fd with
-        | Unix.Unix_error _ -> ())
-      (fun () -> fsync_fd_best_effort fd)
-  with
-  | Unix.Unix_error _ -> ()
-;;
-
-let write_file path content =
-  try
-    let* () = ensure_dir_recursive (Filename.dirname path) in
-    let dir = Filename.dirname path in
-    let base = Filename.basename path in
-    (* Unique tmp per writer: [Filename.temp_file] uses PID + counter,
-       so concurrent [write_file] calls on the same target never share
-       a tmp path. This closes the [rename] race where writer A's
-       rename consumes the tmp before writer B's rename runs. *)
-    let tmp_path = Filename.temp_file ~temp_dir:dir (base ^ ".") ".tmp" in
-    let clean_tmp () =
-      try Sys.remove tmp_path with
-      | Sys_error _ | Unix.Unix_error _ -> ()
-    in
-    try
-      Out_channel.with_open_bin tmp_path (fun oc ->
-        Out_channel.output_string oc content;
-        Out_channel.flush oc;
-        (* Durability: data must reach disk before rename, else a
-            crash between [rename] and the kernel's write-back can
-            leave the target with stale or truncated bytes. *)
-        fsync_fd_best_effort (Unix.descr_of_out_channel oc));
-      Sys.rename tmp_path path;
-      fsync_dir_best_effort dir;
-      Ok ()
-    with
-    | exn ->
-      clean_tmp ();
-      raise exn
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn -> io_error_of_exn ~op:"write" ~path exn
-;;
-
 let append_file path content =
   try
     let* () = ensure_dir_recursive (Filename.dirname path) in

@@ -1482,34 +1482,6 @@ val tool_result_msg
   -> unit
   -> 'source message_with
 
-(** {1 Tool Result Validation}
-
-    Minimal structural validation for tool result payloads. *)
-
-type tool_result_validation_error =
-  | Expected_object of string
-  | Expected_array of string
-  | Expected_object_or_array of string
-  | Empty_content of string
-  | Json_parse_failed of string
-
-(** What shape a ToolResult's payload must have. One closed variant states
-    the four real contracts; two booleans could also state the impossible
-    "neither" and let "both" pass scalars. *)
-type tool_result_shape =
-  | Expect_any
-  | Expect_object
-  | Expect_array
-  | Expect_object_or_array
-
-(** Validate that a ToolResult's payload matches the expected shape.
-    Returns [Ok ()] when the result passes, or a descriptive error.
-    Foundation for P0's full JSON Schema validation loop. *)
-val validate_tool_result_shape
-  :  tool_result_shape
-  -> 'source content_block_with
-  -> (unit, tool_result_validation_error) result
-
 val text_of_content : 'source content_block_with list -> string
 val text_of_message : 'source message_with -> string
 val text_of_response : api_response -> string

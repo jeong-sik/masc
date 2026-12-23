@@ -29,31 +29,7 @@ let test_read_file_nonexistent () =
   | Ok _ -> Alcotest.fail "should fail"
 ;;
 
-(* ── write_file ───────────────────────────────────────── *)
-
-let test_write_file_success () =
-  let dir = Filename.get_temp_dir_name () in
-  let path =
-    Filename.concat
-      dir
-      (Printf.sprintf
-         "fs_write_test_%d.txt"
-         (int_of_float (Unix.gettimeofday () *. 1000.0)))
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      try Sys.remove path with
-      | _ -> ())
-    (fun () ->
-       match Fs_result.write_file path "test content" with
-       | Ok () ->
-         (match Fs_result.read_file path with
-          | Ok content -> check_string "written content" "test content" content
-          | Error _ -> Alcotest.fail "read back failed")
-       | Error _ -> Alcotest.fail "write should succeed")
-;;
-
-let test_write_file_creates_dirs () =
+let test_append_file_creates_dirs () =
   let base = Filename.get_temp_dir_name () in
   let nested =
     Filename.concat
@@ -72,12 +48,12 @@ let test_write_file_creates_dirs () =
       try Sys.rmdir (Filename.dirname nested) with
       | _ -> ())
     (fun () ->
-       match Fs_result.write_file path "nested content" with
+       match Fs_result.append_file path "nested content" with
        | Ok () -> check_bool "file exists" true (Fs_result.file_exists path)
-       | Error _ -> Alcotest.fail "write should create dirs")
+       | Error _ -> Alcotest.fail "append should create dirs")
 ;;
 
-let test_write_file_parent_is_file () =
+let test_append_file_parent_is_file () =
   let parent = Filename.temp_file "fs_parent_file_" ".txt" in
   let path = Filename.concat parent "child.txt" in
   Fun.protect
@@ -85,13 +61,13 @@ let test_write_file_parent_is_file () =
       try Sys.remove parent with
       | _ -> ())
     (fun () ->
-       match Fs_result.write_file path "content" with
+       match Fs_result.append_file path "content" with
        | Error (Error.Io (FileOpFailed { op; path = err_path; detail })) ->
          check_string "op" "mkdir_p" op;
          check_string "path" parent err_path;
          check_string "detail" "path exists and is not a directory" detail
        | Error _ -> Alcotest.fail "wrong error type"
-       | Ok () -> Alcotest.fail "write should reject file parent")
+       | Ok () -> Alcotest.fail "append should reject file parent")
 ;;
 
 (* ── append_file ──────────────────────────────────────── *)
@@ -103,7 +79,7 @@ let test_append_file () =
       try Sys.remove path with
       | _ -> ())
     (fun () ->
-       ignore (Fs_result.write_file path "line1\n");
+       ignore (Fs_result.append_file path "line1\n");
        ignore (Fs_result.append_file path "line2\n");
        match Fs_result.read_file path with
        | Ok content -> check_string "appended" "line1\nline2\n" content
@@ -208,12 +184,11 @@ let () =
       , [ Alcotest.test_case "success" `Quick test_read_file_success
         ; Alcotest.test_case "nonexistent" `Quick test_read_file_nonexistent
         ] )
-    ; ( "write_file"
-      , [ Alcotest.test_case "success" `Quick test_write_file_success
-        ; Alcotest.test_case "creates dirs" `Quick test_write_file_creates_dirs
-        ; Alcotest.test_case "parent is file" `Quick test_write_file_parent_is_file
+    ; ( "append_file"
+      , [ Alcotest.test_case "append" `Quick test_append_file
+        ; Alcotest.test_case "creates dirs" `Quick test_append_file_creates_dirs
+        ; Alcotest.test_case "parent is file" `Quick test_append_file_parent_is_file
         ] )
-    ; "append_file", [ Alcotest.test_case "append" `Quick test_append_file ]
     ; ( "ensure_dir"
       , [ Alcotest.test_case "existing" `Quick test_ensure_dir_existing
         ; Alcotest.test_case "new" `Quick test_ensure_dir_new

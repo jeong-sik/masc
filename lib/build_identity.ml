@@ -343,8 +343,8 @@ let runtime_repository_candidates =
   pick_repo_candidates ~exe_dir:resolved_executable_dir ~cwd:(runtime_cwd ())
 ;;
 
-(* Worktrees live under <repo>/.worktrees/ by workspace convention
-   (instructions/workflow-git.md); an executable resolved from inside one is
+(* Worktrees live under <repo>/.worktrees/ by workspace convention;
+   an executable resolved from inside one is
    a working tree's build serving live traffic, which operators repeatedly
    mistook for the root binary (2026-08-27: two restarts in one evening kept
    an old-generation worktree exe on the live port). Path convention is the

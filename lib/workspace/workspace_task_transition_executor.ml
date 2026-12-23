@@ -21,7 +21,7 @@ type transition_backlog_update =
    behind, and an absent argument there is a deliberate "nothing to say".
 
    Entry-class keeps what is already stored. The incoming owner does not author
-   a handoff — [Tool_task_args.parse] returns [Ok None] for an absent field and
+   a handoff — [Tool_task_args.parse_handoff_context] returns [Ok None] for an absent field and
    its comment calls that "the expected shape for entry-class actions" — so
    taking the argument here overwrites the previous owner's note with [None].
    That erased it at exactly the boundary it exists to cross: verified on the

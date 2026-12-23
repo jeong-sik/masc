@@ -44,8 +44,7 @@ and reset_step =
 (* {1 Wire names}
 
    The constructor name in lowercase snake case. These are the tokens the
-   wire envelope carries in [reason], [mirror.status] and [reset_step];
-   the TS union and [Tui_decode] variant parse them exactly. *)
+   wire envelope carries in [reason], [mirror.status] and [reset_step]. *)
 
 let reason_name = function
   | Missing_after_init -> "missing_after_init"

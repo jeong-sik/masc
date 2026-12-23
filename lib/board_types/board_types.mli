@@ -12,7 +12,7 @@
     - Atomic writes (no corruption)
     - Automatic sweeper (no manual cleanup)
 
-    @since 0.5.0 — replaces social.ml with hardened implementation *)
+    @since 0.5.0 *)
 
 (** {1 Error Types — No Silent Failures} *)
 
@@ -56,10 +56,7 @@ val board_error_of_read_error : board_read_error -> board_error
    [Post_id] and [Sub_board_id] apply it and hand back a parsed value; a
    caller holding the raw regex could validate without parsing, which is the
    split those modules exist to remove. [Comment_id] carries its own, stricter
-   shape.
-
-   The doc this replaces named [Board_id] and [Board_attachment_meta.Id], which
-   do not use it. *)
+   shape. *)
 
 module Post_id : sig
   type t

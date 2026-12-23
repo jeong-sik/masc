@@ -258,9 +258,9 @@ let init config ~agent_name =
           Log.Workspace.warn "init: workspace state committed but local mirror failed: %s" detail;
           "MASC workspace created; local state mirror failed: " ^ detail
     in
-    (* Auto-join if agent specified — uses Workspace_lifecycle.join via the caller *)
+    (* The caller joins the agent with [Workspace_lifecycle.bind_session]. *)
     match agent_name with
-    | Some _name -> result (* Caller is responsible for joining after init *)
+    | Some _name -> result
     | None -> result
 ;;
 

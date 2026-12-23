@@ -7,7 +7,7 @@
     names the heap it collects on, once, and nothing below that code
     changes it. Each process decides for its own domains: the server keeps
     every domain of its own work on {!Tuned}, and the TUI decides per domain
-    ([Masc_tui_domains]). *)
+    ([Masc_tui_net.Domains]). *)
 
 type t =
   | Runtime_default

@@ -42,5 +42,4 @@ val remaining
     The final integer may be one below the floor of the ideal real result;
     equality with that real floor is NOT the calculation contract. On the
     supported whole-second inputs results are nonincreasing with elapsed
-    time. Details and the monotonicity bound are in
-    [docs/design/candle-decay-arithmetic.md]. *)
+    time. *)

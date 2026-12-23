@@ -1,7 +1,7 @@
 module Native_workflow = Browser_native_workflow
 module Native_input = Browser_native_input_contract
 (** Browser_lane — the in-process state of the masc ↔ browser lanes
-    (docs/design/browser-lane.md, task-1382).
+    (task-1382).
 
     The live lane holds the connected browser clients. A polled client
     long-polls this process and posts results through the HTTP transport; a

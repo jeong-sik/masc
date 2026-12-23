@@ -113,6 +113,9 @@ export interface BoardPostItem {
   /** Audio and MIDI entries of the post's typed `meta.attachments`. */
   readonly typedMedia: readonly BoardTypedMedia[]
   readonly closed: BoardPostCloseState | null
+  /** The chain of closed posts and their successors this post is in, as the server names it. */
+  readonly successionChainRootId: string | null
+  readonly chainDepth: number
   readonly isSignal: boolean | null
 }
 
@@ -188,83 +191,45 @@ export interface FoldedBoardEntry {
 }
 
 /**
- * Folds Succession Chains: if post A is closed with `closed.successor_id === B.id`,
- * A is folded under the chain head B (walking transitively, guarding cycles).
+ * Folds the posts of one succession chain, as the server groups them, under the latest one shown:
+ * the deepest, and of two equally deep the newer. The server reads chains from the newest 2,000
+ * posts (`successionChainScope`), so a closed post older than those has no chain and goes under
+ * its successor.
  */
 export function foldSuccessionChains(posts: readonly BoardPostItem[]): readonly FoldedBoardEntry[] {
-  const byId = new Map<string, BoardPostItem>()
-  for (let i = 0; i < posts.length; i++) {
-    const p = posts[i]!
-    byId.set(p.id, p)
-  }
-
-  const headMemo = new Map<string, string>()
-
-  const resolveHeadId = (startId: string): string => {
-    const memoized = headMemo.get(startId)
-    if (memoized !== undefined) return memoized
-    const first = byId.get(startId)
-    const firstNext = first?.closed?.successorId
-    if (!firstNext || !byId.has(firstNext) || firstNext === startId) {
-      headMemo.set(startId, startId)
-      return startId
-    }
-    const visited = new Set<string>([startId])
-    const path: string[] = [startId]
-    let cur = firstNext
-    let hitCycle = false
-    while (true) {
-      const known = headMemo.get(cur)
-      if (known !== undefined) {
-        cur = known
-        break
-      }
-      visited.add(cur)
-      path.push(cur)
-      const post = byId.get(cur)
-      const next = post?.closed?.successorId
-      if (!next || !byId.has(next)) break
-      if (visited.has(next)) {
-        hitCycle = true
-        break
-      }
-      cur = next
-    }
-    if (!hitCycle) {
-      for (let i = 0; i < path.length; i++) {
-        headMemo.set(path[i]!, cur)
-      }
-    }
-    return cur
-  }
-
-  const predecessorsByHead = new Map<string, BoardPostItem[]>()
-  const foldedIds = new Set<string>()
-
-  for (let i = 0; i < posts.length; i++) {
-    const p = posts[i]!
-    const headId = resolveHeadId(p.id)
-    if (headId !== p.id) {
-      foldedIds.add(p.id)
-      let list = predecessorsByHead.get(headId)
-      if (!list) {
-        list = []
-        predecessorsByHead.set(headId, list)
-      }
-      list.push(p)
+  const headByRoot = new Map<string, BoardPostItem>()
+  for (const post of posts) {
+    const root = post.successionChainRootId
+    if (root === null) continue
+    const head = headByRoot.get(root)
+    if (!head || post.chainDepth > head.chainDepth
+        || (post.chainDepth === head.chainDepth && post.createdAt > head.createdAt)) {
+      headByRoot.set(root, post)
     }
   }
-
-  const out: FoldedBoardEntry[] = []
-  for (let i = 0; i < posts.length; i++) {
-    const p = posts[i]!
-    if (foldedIds.has(p.id)) continue
-    out.push({
-      head: p,
-      predecessors: predecessorsByHead.get(p.id) ?? [],
-    })
+  const byId = new Map(posts.map((post) => [post.id, post]))
+  const nextOf = (post: BoardPostItem): BoardPostItem | undefined => {
+    if (post.successionChainRootId !== null) return headByRoot.get(post.successionChainRootId)
+    const successorId = post.closed?.successorId
+    return successorId ? byId.get(successorId) : undefined
   }
-  return out
+  const headOf = (post: BoardPostItem): BoardPostItem => {
+    const seen = new Set([post])
+    let head = post
+    for (let next = nextOf(post); next && next !== head; next = nextOf(next)) {
+      if (seen.has(next)) return post // Posts that succeed each other in a ring have no latest one.
+      seen.add(next)
+      head = next
+    }
+    return head
+  }
+  const folded = posts.map((post) => ({ post, head: headOf(post) }))
+  return folded
+    .filter(({ post, head }) => post === head)
+    .map(({ head }) => ({
+      head,
+      predecessors: folded.filter((other) => other.head === head && other.post !== head).map((other) => other.post),
+    }))
 }
 
 export function decodeBoardAudience(raw: unknown): BoardAudience | null {
@@ -379,6 +344,8 @@ export function decodeBoardPost(raw: unknown): BoardPostItem | null {
     attachments: decodeBoardAttachments(raw),
     typedMedia: boardTypedMedia(normalizeBoardAttachments(isRecord(raw.meta) ? raw.meta.attachments : undefined)),
     closed,
+    successionChainRootId: null,
+    chainDepth: 0,
     isSignal: typeof raw.is_signal === 'boolean' ? raw.is_signal : null,
   }
 }

@@ -1,5 +1,7 @@
 (copy_files ../../lib/keeper/keeper_github_identity.ml)
 (copy_files ../../lib/keeper/keeper_github_identity.mli)
+(copy_files ../../lib/process/process_exit_text.ml)
+(copy_files ../../lib/process/process_exit_text.mli)
 
 (test
  (name test_keeper_github_identity)
@@ -9,6 +11,7 @@
   keeper_secret_projection
   keeper_secret_redaction
   process_eio
+  process_exit_text
   time_compat
   keeper_github_identity
   test_keeper_github_identity)

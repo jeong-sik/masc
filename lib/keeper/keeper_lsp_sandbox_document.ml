@@ -146,14 +146,8 @@ let run ?on_stdout_chunk ~(runner : Masc_exec.Sandbox_target.runner) argv =
     ~cwd:None
 ;;
 
-let describe_status = function
-  | Unix.WEXITED code -> Printf.sprintf "exit %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "stopped %d" signal
-;;
-
 let unexpected status stderr =
-  Printf.sprintf "%s: %s" (describe_status status) (String.trim stderr)
+  Printf.sprintf "%s: %s" (Process_exit_text.short status) (String.trim stderr)
 ;;
 
 (* [count] NUL-terminated fields and the byte offset after them. *)

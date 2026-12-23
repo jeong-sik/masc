@@ -19,3 +19,7 @@ val label : Unix.process_status -> string
 (** Compact diagnostics stored by Gates, jobs, inspections and sandboxes.
     Preserve the numeric OCaml signal in [signal=N] and [stopped=N] for
     existing records. Use {!of_status} for an operator-facing sentence. *)
+
+val short : Unix.process_status -> string
+(** ["exit N"], ["signal N"] or ["stopped N"], the words a failure message
+    puts before what the command wrote. [N] of a signal is OCaml's number. *)

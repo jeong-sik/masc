@@ -83,11 +83,7 @@ let error_message = function
   | Output_unavailable reason ->
     "full guest inventory unavailable: " ^ Process_output_capture.stdout_error_message reason
   | Command_failed status ->
-    let status = match status with
-      | Unix.WEXITED code -> Printf.sprintf "exit %d" code
-      | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
-      | Unix.WSTOPPED signal -> Printf.sprintf "stopped %d" signal in
-    "full guest inventory command failed: " ^ status
+    "full guest inventory command failed: " ^ Process_exit_text.short status
   | Invalid_inventory reason ->
     let reason = Json.invalid_inventory_message reason in
     "full guest inventory could not be read: " ^ reason

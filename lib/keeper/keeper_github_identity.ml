@@ -1093,12 +1093,6 @@ let login_env ~config ~keeper_name =
     Ok (overlay_config_env ~config_dir:keeper_config_dir (minimal_host_process_env ()))
 ;;
 
-let process_exit_text = function
-  | Unix.WEXITED code -> Printf.sprintf "exit %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "stopped by signal %d" signal
-;;
-
 let run_capture ~env = function
   | [] -> Unix.WEXITED 127, "", "GitHub CLI argv must not be empty"
   | argv ->
@@ -1164,7 +1158,7 @@ let auth_result_of_run ~redact (status, stdout, stderr) =
     { authenticated = true; login = Some login; scopes; error = None }
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
     let detail = String.trim (redact stderr) in
-    let detail = if String.equal detail "" then process_exit_text status else detail in
+    let detail = if String.equal detail "" then Process_exit_text.short status else detail in
     { authenticated = false; login = None; scopes = None; error = Some detail }
 ;;
 
@@ -1469,7 +1463,7 @@ let stream_login ~config ~keeper_name ~scopes ~make_lane ~is_closed ~send_event 
            String.trim (Keeper_secret_redaction.redact_text redaction stderr)
          in
          let detail =
-           if String.equal detail "" then process_exit_text failed else detail
+           if String.equal detail "" then Process_exit_text.short failed else detail
          in
          report_failure detail;
          Ok ()
@@ -1573,7 +1567,7 @@ let run_cli_login ~(lane : login_lane) ~scopes =
     | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
       (* The captured stderr is not repeated here: [on_stderr_chunk] already put
          every byte of it on this terminal as it arrived. *)
-      prerr_endline ("gh auth login failed: " ^ process_exit_text status);
+      prerr_endline ("gh auth login failed: " ^ Process_exit_text.short status);
       false
   in
   let observed =
@@ -1601,7 +1595,7 @@ let set_token ~(lane : login_lane) ~base_path ~keeper_name ~token =
       lane.observe_after_login ()
     | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
       let detail = String.trim (redact stderr) in
-      let msg = if String.equal detail "" then process_exit_text status else detail in
+      let msg = if String.equal detail "" then Process_exit_text.short status else detail in
       Error ("gh auth login --with-token failed: " ^ msg)
 ;;
 
@@ -1630,7 +1624,7 @@ let run_cli_logout ~config ~keeper_name ~hostname =
       match status with
       | Unix.WEXITED 0 -> true
       | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-        prerr_endline ("gh auth logout failed: " ^ process_exit_text status);
+        prerr_endline ("gh auth logout failed: " ^ Process_exit_text.short status);
         false
     in
     let observed = print_observation ~config ~keeper_name ~hostname in

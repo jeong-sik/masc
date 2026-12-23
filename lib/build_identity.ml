@@ -109,12 +109,6 @@ let git_capture_output ~repo_root args =
   | Error _ -> None
 ;;
 
-let string_of_process_status = function
-  | Unix.WEXITED code -> Printf.sprintf "exit %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "stopped %d" signal
-;;
-
 let git_probe_from_root repo_root =
   let output =
     try git_capture_output ~repo_root [ "rev-parse"; "--short"; "HEAD" ] with
@@ -261,7 +255,7 @@ let probe_commit_unix_ts_from_candidates candidates commit_hash_opt =
               (Failure
                  (Printf.sprintf
                     "git log failed with %s"
-                    (string_of_process_status status)));
+                    (Process_exit_text.short status)));
             None
         with
         | exn -> (* cancel-guard-ok: the git capture is a Unix process call, no Eio operation *)

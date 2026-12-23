@@ -28,3 +28,8 @@ let label = function
   | Unix.WEXITED code -> Printf.sprintf "exit=%d" code
   | Unix.WSIGNALED signal -> Printf.sprintf "signal=%d" signal
   | Unix.WSTOPPED signal -> Printf.sprintf "stopped=%d" signal
+
+let short = function
+  | Unix.WEXITED code -> Printf.sprintf "exit %d" code
+  | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
+  | Unix.WSTOPPED signal -> Printf.sprintf "stopped %d" signal

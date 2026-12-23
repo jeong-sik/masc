@@ -12,7 +12,7 @@ type ticket = { root : string; registration : t }
 type admission = Fresh of ticket | Existing of t
 type error = Different_input | Storage_unavailable
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let matches_input receipt digest = Digest.equal receipt.input digest
 
 let to_json receipt =

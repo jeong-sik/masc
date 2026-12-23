@@ -29,7 +29,7 @@ let error_to_string = function
   | Expired -> "expired"
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* RFC 7518 section 3.3: a key used with RS256 must be 2048 bits or longer. *)
 let min_rsa_bits = 2048

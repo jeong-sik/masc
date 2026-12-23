@@ -6,7 +6,7 @@ module Event = Keeper_memory_os_events
 module Message = Agent_core.Types
 module World_store = World_memory_store
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type lookup =
   { turn_ref : Ids.Turn_ref.t

@@ -13,7 +13,7 @@ type t =
   ; changes : change list
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Where a server listens, its certificates, and where it finds [op] and the
    token of 1Password are its own: they name addresses and files of one machine. *)

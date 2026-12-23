@@ -3,7 +3,7 @@ module Payload = Keeper_chat_operation_payload
 module Operation = Keeper_chat_operation
 module Channel = Keeper_continuation_channel
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let slack_conversation_id ~channel_id = "slack:channel:" ^ channel_id
 

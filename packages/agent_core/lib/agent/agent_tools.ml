@@ -1107,7 +1107,7 @@ let execute_scheduled_tool
     match Execution_context.provider_attempt () with
     | None -> Ok None
     | Some provider ->
-      let open Result_syntax in
+      let open Result.Syntax in
       let* existing=Execution_agent_scope.find_invocation provider
           ~invocation:requested_invocation ~tool_name:name ~input in
       (match existing with

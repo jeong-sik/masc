@@ -14,8 +14,7 @@ type snapshot =
 
 type rejection = Before_effect of string | Unknown of string
 type decision = Accept of string | Decline of string
-let ( let* ) = Result.bind
-let ( let+ ) result f = Result.map f result
+open Result.Syntax
 let check valid why = if valid then Ok () else Error why
 
 let json text =

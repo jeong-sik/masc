@@ -12,7 +12,7 @@ let max_pie_segments = 12
 let utf_16_units = Slack_limits.utf_16_units
 let charts_per_message = Slack_limits.charts_per_message
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let within ~what ~limit text =
   let count = utf_16_units text in

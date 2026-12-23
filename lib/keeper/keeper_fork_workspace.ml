@@ -26,7 +26,7 @@ let may_wake ~base_path ~keeper ~trace ~enabled stimulus =
 ;;
 
 let read_pocket ~config ~keeper ~trace ~post_id (completion : Keeper_event_queue.fork_completion) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let base_path = config.Workspace.base_path in
   let original = Keeper_registry.observe_current_owner ~base_path keeper in
   let* runner =

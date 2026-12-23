@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 
 type path_segment =
   | Object_field of string

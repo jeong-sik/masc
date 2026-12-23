@@ -281,7 +281,7 @@ let to_json answer =
     ]
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let nonblank_field field fields =
   let* value = wire_string_field field fields in

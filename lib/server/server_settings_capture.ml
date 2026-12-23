@@ -31,7 +31,7 @@ type receipt =
   ; lock_warnings : string list
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let error_to_string = function
   | Invalid_base_path error -> Config_dir_resolver.canonical_base_path_error_to_string error

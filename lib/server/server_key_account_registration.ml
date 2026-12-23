@@ -6,7 +6,7 @@ module Purge = Server_key_account_purge
 module Files = Runtime_key_account_files
 module Accounts = Authz_provider_account_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type error =
   | Id_not_usable

@@ -42,7 +42,7 @@ let encode c =
   Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet (Yojson.Safe.to_string fields)
 
 let decode encoded =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let digest s = String.length s = 64
                  && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) s in
   let* raw = Result.to_option (Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet encoded) in

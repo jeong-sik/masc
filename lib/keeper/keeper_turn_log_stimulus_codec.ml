@@ -179,7 +179,7 @@ let to_json stimulus =
      :: List.map (fun (name, text) -> name, `String text) fields)
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* [also] is the fields of the kind besides the item's own. *)
 let board_item ~also fields =

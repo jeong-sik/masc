@@ -27,7 +27,7 @@ type t = {
 
 type error = Addon_records.Errors.t
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let create ~state ~prompts ~fits =
   let pages = Operator_quiz_log.blobs state Operator_quiz_log.Pages in

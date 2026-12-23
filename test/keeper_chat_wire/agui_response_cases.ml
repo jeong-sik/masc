@@ -41,7 +41,7 @@ let name = function
   | Provider_retry -> "provider_retry"
   | Failed_in_turn -> "failed_in_turn"
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let keeper_name = "imp"
 let thread_id = "keeper:" ^ keeper_name
 let operation_id_text = "op-1"

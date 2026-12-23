@@ -189,7 +189,7 @@ let to_json line =
       ]
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let count_field field fields =
   let* value = wire_int_field field fields in

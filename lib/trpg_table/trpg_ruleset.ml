@@ -2,7 +2,7 @@ module Laws = Trpg_rules_laws
 module Points = Trpg_campaigns_laws
 open Trpg_json
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type said = { en : string; ko : string }
 

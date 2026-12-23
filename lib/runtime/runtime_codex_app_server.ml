@@ -591,7 +591,7 @@ let error_kind = function
 ;;
 
 let protocol_error stage detail = Error (Protocol_error { stage; detail })
-let ( let* ) result f = Result.bind result f
+open Result.Syntax
 
 (* The three official-client runtimes speak the same line-delimited JSON
    protocol and differ only in the error constructor they fail with. The shape

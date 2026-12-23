@@ -137,7 +137,7 @@ let queue_items ~base_path ~scope =
 ;;
 
 let resolved_identities ~base_path ~principal rows =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let request json =
     let* tool = Safe_ops.json_string_opt "tool_name" json in
     if not (String.equal tool Keeper_identity_gate.gate_operation) then None

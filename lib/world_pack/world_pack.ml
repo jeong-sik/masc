@@ -82,7 +82,7 @@ let add_asset_path seen path =
   else Ok (String_map.add path () seen)
 
 let export_world_bundle ~world_id ~title ~raw_assets =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let world_id = String.trim world_id in
   let title = String.trim title in
   let* () = validate_bundle_shape ~world_id ~title ~has_assets:(raw_assets <> []) in
@@ -154,7 +154,7 @@ let req_int fields k =
 
 let decode_asset = function
   | `Assoc fields ->
-      let ( let* ) = Result.bind in
+      let open Result.Syntax in
       let* raw_path = req_str fields "logical_path" in
       let* logical_path = validate_logical_path raw_path in
       let* kind_s = req_str fields "kind" in
@@ -176,7 +176,7 @@ let import_bundle_json raw_json =
   match Yojson.Safe.from_string raw_json with
   | exception Yojson.Json_error msg -> Error ("invalid JSON: " ^ msg)
   | `Assoc fields ->
-      let ( let* ) = Result.bind in
+      let open Result.Syntax in
       let* format_version = req_int fields "format_version" in
       if format_version <> current_format_version then
         Error

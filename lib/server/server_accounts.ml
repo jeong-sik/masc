@@ -4,7 +4,7 @@ module Http = Http_server_eio
 module M = Authz_boot_mode_read
 module Table = Server_account_table
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let ms_per_second = 1000.
 
 type refusal =

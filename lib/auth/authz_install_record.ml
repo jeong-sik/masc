@@ -2,7 +2,7 @@
    boot where the external store is. A record that reads as absent when it
    should not lets a boot treat a reverted installation as a new one. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* The file name carries the start of the hash of the canonical base path. The
    record repeats the canonical base path, so a collision of the short hash is

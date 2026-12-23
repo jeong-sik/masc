@@ -734,7 +734,7 @@ let branch_track_of_field field =
 let branch_entry_of_record record =
   match String.split_on_char '\000' record with
   | [ head; name; upstream; track; epoch; subject ] ->
-      let ( let* ) = Stdlib.Result.bind in
+      let open Result.Syntax in
       let* be_current =
         match head with
         | "*" -> Stdlib.Ok true
@@ -862,7 +862,7 @@ let worktree_is_hex value =
 let rec worktree_read_fields acc = function
   | [] -> Stdlib.Ok acc
   | field :: rest ->
-      let ( let* ) = Stdlib.Result.bind in
+      let open Result.Syntax in
       let set_state state =
         match acc.wf_state with
         | None -> Stdlib.Ok { acc with wf_state = Some state }
@@ -898,7 +898,7 @@ let rec worktree_read_fields acc = function
 let worktree_entry_of_record ~main = function
   | [] -> Stdlib.Error "git worktree record is empty"
   | first :: rest ->
-      let ( let* ) = Stdlib.Result.bind in
+      let open Result.Syntax in
       let* path =
         match worktree_value ~prefix:"worktree " first with
         | Some path when not (String.equal path "") -> Stdlib.Ok path
@@ -952,7 +952,7 @@ let worktree_records_of_output output =
 let worktree_list_of_porcelain ~max_entries output =
   if max_entries < 1 then Stdlib.Error "git worktree listing needs max_entries of at least 1"
   else
-    let ( let* ) = Stdlib.Result.bind in
+    let open Result.Syntax in
     let* records = worktree_records_of_output output in
     let rec take acc count = function
       | [] -> Stdlib.Ok { wl_entries = List.rev acc; wl_truncated = false }

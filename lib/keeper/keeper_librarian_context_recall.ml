@@ -1,7 +1,7 @@
 module Context = Keeper_librarian_context
 module Readership = Keeper_librarian_context_readership
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type index =
   { generation : string

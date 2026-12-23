@@ -22,7 +22,7 @@ module Make (Host : HOST) = struct
 
 open Tool_args
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* A refusal happens before the machine is touched: a malformed argument, a
    machine someone else holds, a slot that does not exist. Left undeclared, a

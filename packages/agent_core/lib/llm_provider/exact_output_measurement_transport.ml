@@ -1,6 +1,6 @@
 open Http_client
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type 'callback_error dispatch_intent =
   { committed : bool Atomic.t

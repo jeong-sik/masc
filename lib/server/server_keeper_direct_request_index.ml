@@ -233,7 +233,7 @@ let rec read_path generation ~path ~sender ~before ~limit =
 ;;
 
 let read t ~state ~scope ~receiver ~sender ~before ~limit =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* path = History.storage_path ~config:scope.Mcp_server.config ~receiver in
   let* generation = generation t ~state scope in
   read_path generation ~path ~sender ~before ~limit

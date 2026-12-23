@@ -55,7 +55,7 @@ let describe = function
   | Receipt_mismatch -> "unconfirmed fork delivery"
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let held r =
   let channel = match r.input.source with
     | Dialogue _ -> true

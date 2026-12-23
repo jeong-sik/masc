@@ -45,7 +45,7 @@ let status_name receipt =
 ;;
 
 let code_name = Contract.code_name
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let request_json { provider_account_id; model; effort; thinking } =
   let or_null json = Option.fold ~none:`Null ~some:json in

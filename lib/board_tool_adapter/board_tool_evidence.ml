@@ -59,7 +59,7 @@ let to_yojson = function
       ; "reacted", `Bool value.reacted
       ]
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let text name fields =
   match List.assoc_opt name fields with

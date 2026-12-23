@@ -388,7 +388,7 @@ let listed_path_rest ~now ~runtime_id (meta : keeper_meta) () =
 
 let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   : Keeper_roster_row.ready option =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
   let decision = Keeper_runtime_trust_turn.observe_decision ~config ~keeper_name:meta.name in
   let receipt = Keeper_execution_receipt.observe_latest config meta.name in
@@ -831,7 +831,7 @@ let submit_agent_operation
       ~attachments
       ctx
   =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let submitted_by = submitter_name submitter in
   let operation_id_raw =
     Option.value

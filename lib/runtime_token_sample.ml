@@ -142,7 +142,7 @@ type dispatch = { request : request; catalogue_revision : int; owner : owner }
 let standalone request = { request; catalogue_revision = Runtime.catalogue_revision (); owner = Standalone }
 
 let check_published_source ~request_id req =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let revision = Runtime.catalogue_revision () in
   match (Runtime.dashboard_runtime_resolved_snapshot ()).rs_config_path, Runtime.source_config () with
   | Some path, Some published ->

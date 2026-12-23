@@ -232,7 +232,7 @@ let change_to_yojson change =
   in
   `Assoc ((kind_field_name, `String (change_kind change)) :: value_fields)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let string_value ~field = function
   | `String value -> Ok value

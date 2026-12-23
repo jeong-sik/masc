@@ -25,7 +25,7 @@ type applied =
   ; outcome : outcome
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type place =
   { config : Workspace.config

@@ -8,7 +8,7 @@ open Operator_quiz_parts
 
 type error = Addon_records.Errors.log_error
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Days since 1970-01-01, as [Row.local_day] counts them. *)
 let not_after (one : int) other = one <= other

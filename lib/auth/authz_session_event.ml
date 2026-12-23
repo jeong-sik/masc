@@ -2,7 +2,7 @@
 
 open Authz_types
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 module Secret_digest = struct
   type t = string

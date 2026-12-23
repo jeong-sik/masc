@@ -6,7 +6,7 @@ module Result_of_call = Keeper_tool_execution
 module Channel = Keeper_continuation_channel
 module Context = Keeper_tool_call_log_context
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let io f = Systhread_host.run ~label:"keeper-fork-request" f
 let refuse detail =
   Error (Result_of_call.failure ~class_:Tool_result.Policy_rejection

@@ -10,7 +10,7 @@ module Ids = Map.Make (String)
 type known = Known of Store.held Ids.t | Lost of string
 type t = { store : Store.t; max_reply_bytes : int; now : unit -> float; mutable known : known }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* -- One request. -- *)
 

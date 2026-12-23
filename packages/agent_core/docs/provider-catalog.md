@@ -17,7 +17,7 @@ Load both explicit input catalogs, admit the complete pair, then publish it
 once during application bootstrap:
 
 ```ocaml
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let install_provider_catalog path =
   let* models = Model_catalog.load_default () in

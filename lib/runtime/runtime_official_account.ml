@@ -27,7 +27,7 @@ module Names = Set.Make (String)
 
 let validate_environment environment =
   Array.fold_left (fun result entry ->
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* seen = result in
     if String.contains entry '\000' then Error "captured environment contains a NUL byte"
     else match String.index_opt entry '=' with
@@ -55,7 +55,7 @@ let directory_variable : type owner. owner client -> string = function
   | Codex -> "CODEX_HOME"
 
 let selected_directory (type owner) ~(client : owner client) ~declaration ~environment =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match declaration with
   | Some home ->
     let* home = Runtime_account_home.of_string home in
@@ -88,7 +88,7 @@ let codex_configured_keys home =
   let path = Filename.concat home "config.toml" in
   if not (Sys.file_exists path) then Ok [] else
   try
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let body = In_channel.with_open_bin path In_channel.input_all in
     let* projected = Runtime_verification_codex_home.project_config body in
     let toml = Otoml.Parser.from_string projected in
@@ -138,7 +138,7 @@ type home_capture_error =
 let capture_home (type owner) ~(client : owner client) ~declaration
   : (owner t, home_capture_error) result =
   let inherited = Unix.environment () in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let captured result = Result.map_error (fun detail -> Home_not_captured detail) result in
   let* source, home =
     captured (selected_directory ~client ~declaration ~environment:inherited) in
@@ -169,7 +169,7 @@ type key_capture_error =
 (* The capture reads the file itself, so the file an account says its key is
    of is the file its key came from. *)
 let capture_on_key ~declaration ~key_file =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let captured key =
     let inherited = Unix.environment () in
     let* source, home =
@@ -196,7 +196,7 @@ let capture_on_key ~declaration ~key_file =
   | Ok key -> Result.map_error (fun detail -> Key_not_captured detail) (captured key)
 
 let private_codex_environment ~home selected =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* home = Runtime_account_home.of_string home in
   let* configured = codex_configured_keys home in
   let environment = Runtime_codex_environment_projection.project ~explicit_account:true
@@ -211,7 +211,7 @@ let key_file selected = selected.key_file
 let names_asked_by_the_home selected = selected.asked_names
 
 let codex_asked_names ~home =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* home = Runtime_account_home.of_string home in
   codex_configured_keys home
 ;;

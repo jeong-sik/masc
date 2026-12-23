@@ -153,7 +153,7 @@ module Counts = Map.Make (Int)
 (* The ids are opaque. The position in [answers] has no relation to
    [answer_counts]. Absence means zero only inside a valid result. *)
 let tally results =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* finalized =
     match Wire.field "is_finalized" results with
     | Some (`Bool b) -> Some b
@@ -173,7 +173,7 @@ let tally results =
 let poll node =
   let totals = Option.bind (Wire.field "results" node) tally in
   let row answer =
-    let ( let* ) = Option.bind in
+    let open Option.Syntax in
     let* source = Wire.field "poll_media" answer in
     let* label = media source in
     match totals, int "answer_id" answer with
@@ -258,7 +258,7 @@ let read_parts message =
     | Some _ ->
       let unread = covered_ids listed in
       let visible_file node =
-        let ( let* ) = Option.bind in
+        let open Option.Syntax in
         let* file = Attachment.listed node in
         if Ids.mem (Attachment.metadata file).ia_id unread then None else Some file
       in

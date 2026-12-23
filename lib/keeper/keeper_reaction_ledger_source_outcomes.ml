@@ -11,7 +11,7 @@ type selection =
   }
 
 let source_of_json json =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* stimulus_id = Wire.string_field "stimulus_id" json in
   let* snapshot_ref = Wire.string_field "source_snapshot_ref" json in
   let* revision = Wire.string_field "admitted_revision" json in

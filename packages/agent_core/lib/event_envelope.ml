@@ -130,7 +130,7 @@ let option_int_field name fields =
   | Some _ -> Error (Printf.sprintf "field %s must be an int or null" name)
 ;;
 
-open Result_syntax
+open Result.Syntax
 
 let of_json = function
   | `Assoc fields ->

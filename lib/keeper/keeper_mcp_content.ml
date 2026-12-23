@@ -19,7 +19,7 @@ type projection =
   ; shared_images : shared_image list
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let object_fields = function
   | `Assoc fields ->

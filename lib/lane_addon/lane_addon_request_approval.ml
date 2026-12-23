@@ -1,5 +1,5 @@
 module Fingerprint = Keeper_approval_request_fingerprint
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type intent =
   { request_id : string

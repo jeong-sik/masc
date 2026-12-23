@@ -105,7 +105,7 @@ let owned ~trace ~uid i =
 
 let scope i = match i.source with Thought _ -> Laws.Private | Panel _ | Panel_delivery _ | Dialogue _ -> Laws.Scoped
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let map_option f = function None -> `Null | Some x -> f x
 let str s = `String s
 let nonblank s = String.trim s <> ""

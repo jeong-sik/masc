@@ -16,7 +16,6 @@ module Version = Version
 module Base = Agent_core_base
 
 module Llm_provider = Llm_provider
-module Result_syntax = Agent_core_base.Result_syntax
 module Types = Agent_core_base.Types
 module History = Agent_core_base.History
 module Util = Agent_core_base.Util

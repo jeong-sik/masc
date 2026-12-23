@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 
 module Preview = Camera_preview
 module Controls = Camera_controls

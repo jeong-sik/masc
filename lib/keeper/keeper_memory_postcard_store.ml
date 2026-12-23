@@ -8,7 +8,7 @@ type 'a generation = Available of 'a | Completed of inventory | Outcome_unknown
 
 type reservation = { scope : t; version_id : string; attempt_id : string }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let empty = { selected_version_id = None; versions = [] }
 
 let dirname = "memory-postcards"

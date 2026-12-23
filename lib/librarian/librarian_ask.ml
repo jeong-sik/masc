@@ -36,7 +36,7 @@ type 'result ended =
   | Ended of 'result
   | Failed of Read_result.failed * string
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* --- Memory under one tail (§7.1 steps 1 and 2) --- *)
 

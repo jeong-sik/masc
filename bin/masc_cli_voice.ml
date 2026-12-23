@@ -74,7 +74,7 @@ let voice_render_exit base_path port agent_id status_fd =
   let module Remote = Masc_cli_runtime_config_remote in
   let result =
     Remote.with_client (fun ~clock ->
-      let ( let* ) = Result.bind in
+      let open Result.Syntax in
       let* server = Remote.find_voice_server ~clock ~base_path ~port in
       Remote.render_voice ~clock server ~agent_id ~message:(In_channel.input_all stdin))
   in

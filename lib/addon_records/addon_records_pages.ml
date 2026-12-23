@@ -16,7 +16,7 @@ type t = {
 type error =
   [ Addon_records_errors.log_error | Addon_records_errors.invalid_result | Addon_records_errors.io_error ]
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let create blobs = { blobs; kept = Hashtbl.create 64; wholes = Hashtbl.create 8; routes = Hashtbl.create 64 }
 

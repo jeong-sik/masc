@@ -81,7 +81,7 @@ let prompt_resolution_to_yojson (p : prompt_resolution) : Yojson.Safe.t =
       ("has_override", `Bool p.has_override) ]
 
 let prompt_resolution_of_yojson (json : Yojson.Safe.t) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let invalid detail = Error ("prompt resolution " ^ detail) in
   match json with
   | `Assoc members

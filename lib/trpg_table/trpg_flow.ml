@@ -7,7 +7,7 @@ module Event = Trpg_event
 module Tally = Trpg_tally
 module Play = Trpg_play
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type shown = { current : Campaigns.current; tallies : Tally.t list; designs : (Design.t, string) result }
 

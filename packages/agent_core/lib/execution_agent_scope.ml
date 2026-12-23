@@ -176,7 +176,7 @@ let scope_locator_to_yojson (locator : scope_locator) =
 ;;
 
 let scope_locator_of_yojson json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* fields =
     Json.object_fields ~context:"execution scope locator"
       ~required:["version"; "run_id"] ~optional:["prompt"] json in
@@ -200,7 +200,7 @@ let invocation_locator_to_yojson (locator : invocation_locator) =
 ;;
 
 let invocation_locator_of_yojson json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* fields =
     Json.object_fields
       ~context:"execution invocation locator"
@@ -776,7 +776,7 @@ let provider_settled_invocations provider =
              acc)
       | node :: rest ->
         let locator = { run_id = Journal.run_id scope.run; node } in
-        let open Result_syntax in
+        let open Result.Syntax in
         let* rebound = rebind_invocation scope locator in
         let* invocation_view =
           match Writer.find_node scope.writer node with
@@ -848,7 +848,7 @@ let settle_unreturned_after_writer_exit invocation =
 ;;
 
 let execute_phased invocation ~invoke =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* () = settle_unreturned_after_writer_exit invocation in
   let durable = invocation.durable in
   let settled =
@@ -921,7 +921,7 @@ type recovery_evidence =
   }
 
 let recovery_evidence_from_tree ~read_node ~root =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* root_view = read_node root in
   let root_run_id = Event.node_run_id root_view.Journal.node in
   let rec visit evidence = function
@@ -1016,7 +1016,7 @@ let bus_observation_cursor scope =
   Writer.current_cursor scope.writer |> Result.map_error (fun error -> Scope_unavailable error)
 
 let read_bus_observations scope ~after ~limit =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* page=Writer.read_page scope.writer ~after ~limit ()
       |> Result.map_error (fun error -> Scope_unavailable error) in
   let rec project acc = function

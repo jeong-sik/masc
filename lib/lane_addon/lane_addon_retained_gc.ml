@@ -34,7 +34,7 @@ let zero_report =
     pruned_shard_dirs = 0;
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let is_lower_hex = function
   | '0' .. '9' | 'a' .. 'f' -> true

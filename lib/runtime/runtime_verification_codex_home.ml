@@ -134,7 +134,7 @@ let shared_login_file_name = function
 let auth_path ~codex_home = Filename.concat codex_home (shared_login_file_name Login)
 
 let prepare ~source_home ~directory () =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* source = Runtime_account_home.of_string source_home in
   try
   let source_config = Filename.concat source "config.toml" in

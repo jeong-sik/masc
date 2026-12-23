@@ -238,7 +238,7 @@ let direct_request_pair_forbidden () =
 ;;
 
 let direct_requests_page_of_request ~receiver ~can_read ~can_publish ~read request =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* peer =
     match Server_utils.query_param request "peer" with
     | Some peer when Keeper_config.validate_name peer -> Ok peer

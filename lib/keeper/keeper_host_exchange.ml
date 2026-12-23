@@ -24,7 +24,7 @@ type listing =
   ; unavailable : string list
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let host_directory t = t.directory
 let valid_component name =
   Fs_compat.is_capability_leaf name && String.is_valid_utf_8 name

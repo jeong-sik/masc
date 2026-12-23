@@ -3,7 +3,7 @@
 module A = Authz_activation
 module T = Server_startup_takeover
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
 
 let account_server_line =

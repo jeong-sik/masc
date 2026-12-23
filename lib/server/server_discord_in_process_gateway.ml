@@ -138,7 +138,7 @@ let discord_conversation ~guild_id ~channel_id ~channel_name ~parent_channel_id 
 
 let discord_delivery ~guild_id ~channel_id ~parent_channel_id ~thread_id ~message_id
     ~author_id ~bot_user_id ~matched_by (original : Keeper_external_attention.item) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let binding =
     match matched_by with
     | Channel_gate_discord_binding.Exact -> Keeper_fork_dialogue.Exact
@@ -972,7 +972,7 @@ let message_author_name ~author_name = function
 let receipt_emoji = Discord_rest_client.reaction_emoji_of_string "👀"
 
 let react_with_receipt ~authorize ~channel_id ~message_id =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* channel_id = Discord_rest_client.snowflake_of_string channel_id in
   let* message_id = Discord_rest_client.snowflake_of_string message_id in
   let* emoji = receipt_emoji in

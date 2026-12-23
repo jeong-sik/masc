@@ -479,7 +479,7 @@ let candidate_to_json candidate =
     ]
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 module Context_key = struct
   type t = Yojson.Safe.t

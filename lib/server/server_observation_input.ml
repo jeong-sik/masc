@@ -25,7 +25,7 @@ type t =
   | Keeper_approval_audit of { keeper : string; event : Keeper_approval.Audit.event }
   | Workspace_agent_signal of { agent : string }
 
-let ( let* ) = Option.bind
+open Option.Syntax
 let field fields name = List.assoc_opt name fields
 let text fields name = match field fields name with
   | Some (`String value) when not (String.equal (String.trim value) "") -> Some value

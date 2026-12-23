@@ -41,7 +41,7 @@ let credential_of env (settings : Settings.t) =
       (Local_login.sign_in env ~timeout_s:read_timeout_s settings.server ~workspace)
 
 let identify env (settings : Settings.t) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* credential = credential_of env settings in
   let server : Http_exchange.server = { base_uri = settings.server; credential } in
   let* principal =

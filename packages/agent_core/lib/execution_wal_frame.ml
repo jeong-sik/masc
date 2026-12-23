@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 module Sha256 = Agent_core_sha256
 
 type kind =

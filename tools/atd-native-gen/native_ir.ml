@@ -53,7 +53,7 @@ type def =
 let type_field_adapter = "Atdgen_runtime.Json_adapter.Type_field"
 let type_field_wire_name = Atdgen_runtime.Json_adapter.Type_field.Default_param.type_field_name
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let fail ((start, _) : Atd.Loc.t) fmt =
   Printf.ksprintf

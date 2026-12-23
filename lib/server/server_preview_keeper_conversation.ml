@@ -7,7 +7,7 @@ module Turn = Server_preview_keeper_turn
 module E = Server_preview_keeper_error
 module Purge = Server_keeper_conversation_purge
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let ms_per_second = 1000.
 let start_shape = {|The body is {"keeper_id": "<name>"}.|}
 let read_shape = "The query is keeper_id=<name>, and conversation_id=<id> to read an earlier one."

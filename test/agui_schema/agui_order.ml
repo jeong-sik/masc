@@ -40,7 +40,7 @@ type run =
 
 type state = { run : run; open_items : item list; opened : item list }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let string_field name fields =
   match List.assoc_opt name fields with

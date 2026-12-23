@@ -85,7 +85,7 @@ type press = {
 }
 
 module W = Connector_choice.Wire
-let ( let* ) = Option.bind
+open Option.Syntax
 let guard ok = if ok then Some () else None
 
 let pick item =

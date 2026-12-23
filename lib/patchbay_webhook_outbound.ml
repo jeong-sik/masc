@@ -4,7 +4,7 @@ module R = Patchbay_fusion_receipt
 module S = Patchbay_signal
 module FC = Patchbay_first_class
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type terminal = {
   event : S.trigger_envelope;

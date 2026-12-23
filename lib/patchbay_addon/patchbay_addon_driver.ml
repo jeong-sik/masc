@@ -1,7 +1,7 @@
 module AC = Patchbay_addon_chain
 module FC = Patchbay_first_class
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type act_error =
   | Worker_unavailable

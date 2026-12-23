@@ -9,7 +9,7 @@ type t = {
   steps : string list;
 }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* The name is kept exactly: runtime.toml is the one that says which names
    exist, and it is read when the check runs. *)

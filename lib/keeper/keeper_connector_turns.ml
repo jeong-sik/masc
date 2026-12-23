@@ -4,7 +4,7 @@ module Scan = Private_jsonl_scan
 module View = Keeper_tool_call_view
 module String_map = Map.Make (String)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type other_cause =
   | Keeper_answer

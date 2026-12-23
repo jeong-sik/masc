@@ -1,7 +1,7 @@
 (** On-demand operator report. Read the current contract and its confirmation
     together, then release the Goal lock before streaming any dated cost files. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type receipt = {
   goal : Goal_store.goal;

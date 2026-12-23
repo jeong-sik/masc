@@ -10,7 +10,7 @@ type t =
   | Grade of { requested : Event.Grade_requested.t; body : Yojson.Safe.t }
   | Ask of { session : Session.t; ask_id : string; body : Yojson.Safe.t }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let rec last = function [] -> None | [ only ] -> Some only | _ :: rest -> last rest
 

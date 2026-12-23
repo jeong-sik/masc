@@ -616,7 +616,7 @@ let session_id_mismatch_error ~stage ~received ~expected =
        expected)
 ;;
 
-let ( let* ) result f = Result.bind result f
+open Result.Syntax
 
 (* The three official-client runtimes speak the same line-delimited JSON
    protocol and differ only in the error constructor they fail with. The shape
@@ -1910,7 +1910,7 @@ type heartbeat_projection =
   | Heartbeat_ignored of heartbeat_ignored
 
 let parse_native_heartbeat ~expected_session_id fields =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let malformed = Error Malformed_heartbeat in
   let unique key = match List.filter (fun (name,_) -> name=key) fields with
     | [_,value] -> Ok value
@@ -1975,7 +1975,7 @@ type retry_projection =
   | Retry_ignored
 
 let parse_agent_retry ~expected_session_id fields =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let unique key = match List.filter (fun (name,_) -> name=key) fields with
     | [_,value] -> Some value | [] | _::_ -> None in
   let string key = let* value = unique key in
@@ -2053,7 +2053,7 @@ let project_agent_retry registry ~expected_session_id fields =
 ;;
 
 let parse_task_frame ~expected_session_id fields =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   (* The narrowly admitted observation still receives the shared recursive
      duplicate-key check. Malformed telemetry is dropped, not a turn error. *)
   let* () = Result.to_option (validate_unique_object_keys
@@ -2154,7 +2154,7 @@ let parse_task_frame ~expected_session_id fields =
 ;;
 
 let project_native_task registry ~expected_session_id fields =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* frame = parse_task_frame ~expected_session_id fields in
   if Hashtbl.mem registry.progress_uuids frame.task_uuid then None else begin
     (* Valid unowned identities stay seen across all metadata kinds. A replay

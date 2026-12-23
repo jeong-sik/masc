@@ -5,7 +5,7 @@ module Number = Runtime_number_key
 module Names = Set.Make (String)
 module Runtimes = Map.Make (String)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let orders_key = "orders"
 let max_context_key = Number.(name Max_context)
 let orders_path = Ns.(path Runtime) orders_key

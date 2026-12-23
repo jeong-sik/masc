@@ -138,7 +138,7 @@ let recover_after ~(config : Workspace.config) ~actor (change : Keeper_gate_mode
 ;;
 
 let save_mode ?expected ~(config : Workspace.config) ~actor lane mode =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () =
     match mode with
     | Keeper_gate_mode.Auto_judge ->

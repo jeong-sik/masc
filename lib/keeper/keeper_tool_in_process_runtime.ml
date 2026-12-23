@@ -442,7 +442,7 @@ let handle_memory_retract_with_outcome
    Scene retention and result manifests stay with this producer. *)
 let browser_tool ?upload_paths ~(config:Workspace.config) ~(meta:keeper_meta) ~tool ~tool_name args =
   let initial_goal_ids () =
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* task_id=Keeper_current_task_reconcile.owned_active_task_id_result_for_meta ~config ~meta in
     match task_id with
     | None -> Ok []
@@ -1059,7 +1059,7 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
       (match Json_util.assoc_member_opt "query" args, config, sw, clock, net with
        | Some (`String query), Some config, Some _, Some _, Some _ when String.trim query <> "" ->
            let prepared =
-             let ( let* ) = Result.bind in
+             let open Result.Syntax in
              let* bytes = Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix
                  ?turn_sandbox_factory ~config ~meta ~path
                  ~max_bytes:(Keeper_vision_tool.max_image_bytes () + 1)

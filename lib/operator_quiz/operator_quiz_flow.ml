@@ -17,7 +17,7 @@ type t = Store.t
 type prompts = Bodies.prompts = { author : string; grade : string }
 type error = Addon_records.Errors.t
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let create = Store.create
 let with_writes = Store.with_writes
 let log_path = Store.log_path

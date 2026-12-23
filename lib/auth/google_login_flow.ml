@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 module Exchange = Oidc_google_exchange
 module Transaction = Oidc_login_transaction

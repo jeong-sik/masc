@@ -72,7 +72,7 @@ let decode_key ~path pem =
 ;;
 
 let load_pair ~source ~cert_file ~key_file =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* cert_pem = read_file cert_file in
   let* chain = decode_chain ~path:cert_file cert_pem in
   let* key_pem = read_file key_file in
@@ -200,7 +200,7 @@ let load_or_generate ~now ~base_path ~bind_host ~cert_file ~key_file =
      | Reuse material -> Ok material
      | Renew reason ->
        Log.Server.info "HTTPS: making a self-signed certificate at %s (%s)" cert_path reason;
-       let ( let* ) = Result.bind in
+       let open Result.Syntax in
        let* material = generate ~now ~bind_host in
        let* () = ensure_dir ~mode:0o700 (Filename.dirname cert_path) in
        let* () = write_file ~mode:0o600 key_path (X509.Private_key.encode_pem material.key) in

@@ -3,7 +3,7 @@
 module Upgrade = Server_upgrade_preparation
 module Takeover = Server_startup_takeover
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
 let whoami_path = "/api/v1/auth/whoami"
 

@@ -2,7 +2,7 @@ open Trpg_json
 module Scenes = Trpg_scene_laws
 module Ruleset = Trpg_ruleset
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type name = Scenes.proposal
 

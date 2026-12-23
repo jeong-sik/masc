@@ -1193,7 +1193,7 @@ let current_owner_entry ~base_path name =
 let observe_current_owner ~base_path name =
   let base_path = Registry_base_path.of_input_exn base_path in
   let key = registry_key_for_base_path ~base_path name in
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* read = Keeper_owner_projection.observe_for_base_path ~base_path ~keeper_name:name in
   let get () = project_current_owner ~base_path ~key ~read name in
   let* entry = get () in

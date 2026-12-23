@@ -107,7 +107,7 @@ type wake_record =
   ; error : string option
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 
 let nonempty field value =
@@ -169,7 +169,7 @@ let schedule_note_to_yojson (note : schedule_note) : Yojson.Safe.t =
 let schedule_note_of_yojson (json : Yojson.Safe.t) : (schedule_note, string) result =
   (* Local option binder: the module-level [let*] is the Result one, and the
      field lookups here are [option]s until the shape match. *)
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   match json with
   | `Assoc fields ->
     let field name = List.assoc_opt name fields in

@@ -173,7 +173,7 @@ let confirmed_tail ?predecessor path =
 
 (* Two locked reads: where the lines end, then the line before that end. *)
 let read_tail path =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* first = window path ~from:0 ~previous_row_wanted:No_previous_row in
   match first with
   | Fs_compat.Private_jsonl_window.Window_missing -> Ok Nothing_written
@@ -350,7 +350,7 @@ let rewrite_compacted ?previous ~path ~at_end line =
 ;;
 
 let confirm_checkpoint ~path line =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* row, expected = Result.to_option (prepare line) in
   match confirmed_tail path with
   | Ok (Written { rows_end; last_at; row_sha; _ })

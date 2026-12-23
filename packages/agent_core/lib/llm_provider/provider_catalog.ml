@@ -1,10 +1,6 @@
 (** External provider catalog overlay. *)
 
-module Result_syntax = struct
-  let ( let* ) = Result.bind
-end
-
-open Result_syntax
+open Result.Syntax
 
 type auth_mode =
   | No_auth

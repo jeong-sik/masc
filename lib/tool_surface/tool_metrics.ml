@@ -244,7 +244,7 @@ let replace_samples produce =
 
 let latency acc =
   let observed_count = Duration_tree.cardinality acc.durations in
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let percentile p =
     let* index = Tool_measurement.rank p ~count:observed_count in
     Duration_tree.nth index acc.durations

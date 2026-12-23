@@ -3874,7 +3874,12 @@
 (test
  (name test_keeper_tool_approval_gate)
  (modules test_keeper_tool_approval_gate)
- (libraries alcotest agent_core eio eio_main fmt masc))
+ (libraries alcotest agent_core eio eio_main fmt masc masc.secret_patterns))
+
+(test
+ (name test_approval_text_mask)
+ (modules test_approval_text_mask)
+ (libraries alcotest masc masc.gate masc.secret_patterns yojson))
 
 (test
  (name test_keeper_tool_approval_policy)

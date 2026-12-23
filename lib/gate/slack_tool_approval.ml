@@ -113,19 +113,15 @@ let truncate_codepoints ~limit s =
        | Some cut -> String.sub s 0 cut ^ "…"
        | None -> s)
 
-(* Redact JSON arguments structurally first when valid JSON so sensitive keys
-   are masked leaf-by-leaf before any truncation, then pass through text
-   pattern redaction. *)
+(* The person who presses the button decides on this text, so a mask must not
+   run on into the command behind a secret. *)
+let redact_text = Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
+
 let redact_args args =
   let trimmed = String.trim args in
   if String.equal trimmed "" then ""
   else
-    match Yojson.Safe.from_string trimmed with
-    | exception Yojson.Json_error _ -> Secret_patterns.redact_text trimmed
-    | json ->
-      Secret_patterns.redact_json_strings json
-      |> Yojson.Safe.to_string
-      |> Secret_patterns.redact_text
+    Approval_text_mask.redact_arguments ~redact_text:Secret_patterns.redact_text trimmed
 
 (* Prevent embedded triple-backticks (including runs of 5+ backticks) in tool
    args from breaking out of a fenced Slack mrkdwn code block and injecting
@@ -193,13 +189,13 @@ let prompt_blocks ~keeper_name ~approval_id ~tool_call_name ~args ~question ~bec
         |> truncate_codepoints ~limit:max_tool_name_codepoints
       in
       let question_clean =
-        Secret_patterns.redact_text question
+        redact_text question
         |> String.trim
         |> escape_mrkdwn
         |> truncate_codepoints ~limit:max_question_codepoints
       in
       let because_clean =
-        Secret_patterns.redact_text because
+        redact_text because
         |> String.trim
         |> escape_mrkdwn
         |> truncate_codepoints ~limit:max_because_codepoints
@@ -238,7 +234,7 @@ let prompt_fallback_text ~tool_call_name ~question =
     |> truncate_codepoints ~limit:max_tool_name_codepoints
   in
   let question_clean =
-    Secret_patterns.redact_text question
+    redact_text question
     |> String.trim
     |> truncate_codepoints ~limit:160
   in

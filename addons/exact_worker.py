@@ -523,9 +523,11 @@ class Worker:
         `after` it starts at the first id above that value; the host passes
         the last id of the page before. A page carries as many requests as one
         reply holds with this caller's ID. Admission budgets for the widest
-        host ID to guarantee progress. An empty page ends the
-        listing. A first request that no page can carry is an error, so the
-        listing never passes over a pending request."""
+        host ID to guarantee progress. An empty page ends the listing. If a
+        retained pending request no longer fits even on its own page (e.g.
+        after a smaller max_reply_bytes or an oversized caller RPC ID), it is
+        refused terminally when it fails this worker's declared frame and
+        skipped otherwise so later valid pending requests still drain."""
         args = object_value(args, "host listing")
         if set(args) - {"after"}:
             raise InvalidInput("host listing accepts only the after field")
@@ -538,18 +540,30 @@ class Worker:
         page = {"requests": requests}
         # The text of this tool result is constant. Only the requests array
         # grows. Measure its envelope once and each new item exactly once.
-        room = limit - len(reply(rpc_id, tool_result(page)))
+        empty_room = limit - len(reply(rpc_id, tool_result(page)))
+        room = empty_room
         pending = self.store.pending_after(after)
+        refusals: list[dict] = []
         with self.store.open_directory() as directory_fd:
             for request_id, name in pending:
-                request = self.host_request(self.store.pending_record(name, directory_fd)["request"])
-                room -= list_item_bytes(request, first=not requests)
-                if room < 0:
-                    if not requests:
-                        raise InvalidInput(f"pending Exact request {request_id!r} (record {name!r}) does not fit "
-                                           "a listing page in the current declared reply frame")
+                record = self.store.pending_record(name, directory_fd)
+                request = self.host_request(record["request"])
+                alone_bytes = list_item_bytes(request, first=True)
+                if empty_room - alone_bytes < 0:
+                    if not self.fits({"requests": [request]}):
+                        refused = self.terminal_record(
+                            request_id, record["digest"], {**REQUEST_BODY_REFUSED}, self.retained_tool(record)
+                        )
+                        if self.fits(self.status(request_id, refused)):
+                            refusals.append(refused)
+                    continue
+                item_bytes = list_item_bytes(request, first=not requests)
+                if room - item_bytes < 0:
                     break
+                room -= item_bytes
                 requests.append(request)
+        for refused in refusals:
+            self.store.write(refused)
         return page
 
     def host_result(self, args, *, frame: Frame | None = None) -> dict:

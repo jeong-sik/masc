@@ -1244,6 +1244,78 @@ let test_sampling_preserves_one_read_across_walks () =
       check int "repeated signals coalesced" 2 (cycles config);
       check int "each request ran once" 2 !(state.resolutions))
 
+let test_host_cycle_bounds_passes_and_services_queued_action () =
+  let schema = Yojson.Safe.from_string {|
+    {"type":"object","required":["context","request_id","action"],"additionalProperties":false,
+     "properties":{
+       "context":{"type":"object","required":["instance_id","incarnation"],"additionalProperties":false,
+         "properties":{"instance_id":{"type":"string"},"incarnation":{"type":"string"}}},
+       "request_id":{"type":"string"},
+       "action":{"type":"object","properties":{"step":{"type":"integer"}},
+         "required":["step"],"additionalProperties":false}}}|} in
+  let manifest =
+    manifest_with_world ~acting:true "[world.actions]\ntool=\"lane_act\"\n"
+    ^ sampling_interface in
+  let delivered_count = ref 0 in
+  let delivered_at_action = ref None in
+  let perform _arguments =
+    delivered_at_action := Some !delivered_count;
+    Ok { Lane_addon_action.status = Package_confirmed; result = `Assoc []
+       ; output = Some {rows = []; coverage = []} } in
+  with_installation ~manifest ~action:(schema, perform) ~owner_setup:sampling_owner
+    (fun clock config worker _state _root ->
+      await clock (fun () -> cycles config >= 1);
+      let base_cycles = cycles config in
+      let instance = List.hd (Runtime.inventory_live ~config).instances in
+      let request_id = "action-during-long-chain" in
+      let fields = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
+      let call operation extra =
+        Runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
+          ~config ~operation (`Assoc (fields @ extra))
+        |> Result.map_error Runtime.error_to_string |> unwrap in
+      let first_delivered, resolve_first = Eio.Promise.create () in
+      let proceed, resolve_proceed = Eio.Promise.create () in
+      worker.on_deliver := (fun _ ->
+        incr delivered_count;
+        let n = !delivered_count in
+        if n = 1 then (
+          Eio.Promise.resolve resolve_first ();
+          Eio.Promise.await proceed);
+        if n < 70 then
+          worker.listing := [exact (Printf.sprintf "step-%03d" (n + 1))]);
+      worker.listing := [exact "step-001"];
+      publish_lane_change ();
+      Eio.Promise.await first_delivered;
+      let queued =
+        call Runtime.Act ["expected_incarnation", `String instance.incarnation;
+                          "action", `Assoc ["step", `Int 1]] in
+      check string "action is queued while pass loop is running" "queued" (text "state" queued);
+      Eio.Promise.resolve resolve_proceed ();
+      await clock (fun () -> !delivered_count = 70 && cycles config >= base_cycles + 2);
+      check (option int) "queued action ran at pass bound before remaining steps"
+        (Some 64) !delivered_at_action;
+      check string "queued action settled confirmed" "confirmed"
+        (text "state" (call Runtime.Action_status []));
+      check int "all 70 chained requests completed across bounded cycles" 70
+        (List.length !(worker.delivered)))
+
+let test_host_cycle_bounds_endless_pages () =
+  let page_calls = ref 0 in
+  let endless_page ~after _requests =
+    incr page_calls;
+    let next = match after with
+      | None -> 1
+      | Some cursor ->
+          int_of_string (String.sub cursor 2 (String.length cursor - 2)) + 1 in
+    `Assoc [ "requests", `List [ exact (Printf.sprintf "p-%06d" next) ] ] in
+  with_installation ~make_runner:not_final ~manifest:(paged_manifest ^ sampling_interface)
+    ~owner_setup:sampling_owner ~page:endless_page
+    (fun clock config worker _state _root ->
+      await clock (fun () -> cycles config >= 1 && !(worker.observations) >= 1);
+      check int "page bound stops an endless waiting listing in one cycle" 64 !page_calls;
+      check bool "host_sampling observation ran after bounded page cycle" true
+        (!(worker.observations) >= 1))
+
 let test_sampling_reader ~join () =
   let make_runner, ready, release_first, release_second = held_pair () in
   let readers = ref [] in
@@ -2729,6 +2801,10 @@ let () =
             (test_action_before_repeat_walk ~sampling:true)
         ; test_case "sampling shares one read across consecutive walks" `Quick
             test_sampling_preserves_one_read_across_walks
+        ; test_case "pass bound yields to queued action and reschedules remaining chain" `Quick
+            test_host_cycle_bounds_passes_and_services_queued_action
+        ; test_case "page bound stops an endless waiting listing without starving observe" `Quick
+            test_host_cycle_bounds_endless_pages
         ; test_case "an indirect sampling reader receives only the final refresh" `Quick
             (test_sampling_reader ~join:`Early)
         ; test_case "a sampling reader can join during an early read" `Quick

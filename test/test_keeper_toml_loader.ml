@@ -382,8 +382,10 @@ let test_ordered_edits () =
   check (option string) "removed then set" (Some "none") (L.toml_string_opt doc "keeper.tools.native");
   check (option bool) "last value wins" (Some false) (L.toml_bool_opt doc "keeper.tools.masc_enabled");
   check (option string) "double removal" None (L.toml_string_opt doc "keeper.name");
+  (* The first edit removes the last key of [keeper.tools], so the next one adds
+     the table again, as a section at the end of the file. *)
   check bool "outside bytes untouched" true
-    (String.ends_with ~suffix:"# outside\n[other]\nkeep = 1" edited);
+    (String.starts_with ~prefix:"[keeper]\n# outside\n[other]\nkeep = 1\n" edited);
   check string "empty edit checks the original without rewriting" source (change [])
 ;;
 

@@ -19,9 +19,6 @@ type tail_order = Keeper_status_options_defaults.tail_order =
 val keeper_exists_config :
   config:Workspace.config -> string -> (bool, string) result
 
-(** Variant labels used in tool-input enum schemas. *)
-val valid_tail_order_strings : string list
-
 (** ctx-free entry point for keeper_dispatch_ref path.
 
     The answer is what [keeper_caller] may read of the Keeper. Without

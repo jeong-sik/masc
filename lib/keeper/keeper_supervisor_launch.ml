@@ -51,7 +51,6 @@ let publish_phase_lifecycle = Keeper_supervisor_publish_lifecycle.publish_phase_
 (* ── Supervised fiber launch ─────────────────────────────── *)
 
 let set_global_switch = Keeper_process_switch.set
-let get_global_switch = Keeper_process_switch.get
 
 let set_restart_launch_noop_for_test = Keeper_supervisor_restart_noop.set
 let restart_launch_noop_enabled_for_test = Keeper_supervisor_restart_noop.enabled

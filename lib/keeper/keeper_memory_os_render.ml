@@ -84,8 +84,6 @@ let measure_facts_budget ~maximum_bytes ~ordinary_facts ~source_lines =
   }
 ;;
 
-let facts_budget_fits budget = budget.total_bytes <= budget.maximum_bytes
-
 let hard_backstop_bytes ~maximum_bytes = Budget.hard_limit Int.max_int (Int.max 0 maximum_bytes)
 let hard_backstop_multiplier = hard_backstop_bytes ~maximum_bytes:1
 

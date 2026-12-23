@@ -66,7 +66,6 @@ val declaration : t -> Runtime_schema.media_reader_decl
 val declaration_digest : Runtime_schema.media_reader_decl -> string
 val launch : t -> Keeper_sandbox_remote.Stdio_request.binding
 val arguments : t -> Yojson.Safe.t
-val data_uri : t -> string
 val origin : t -> Keeper_approval_origin.t
 val causal_context : t -> Keeper_gate.causal_context option
 val task_id : t -> string option

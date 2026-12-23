@@ -83,13 +83,6 @@ val keeper_context_status_with_outcome
     receipts, retained artifacts, and [Proven_post_effect] when removals
     committed ([Effect_outcome_unknown] otherwise). *)
 
-val keeper_context_status_json
-  :  config:Workspace.config
-  -> meta:Keeper_meta_contract.keeper_meta
-  -> ctx_work:Keeper_types.working_context
-  -> string
-(** Raw JSON output projection of {!keeper_context_status_with_outcome}. *)
-
 (** Explicit memory write surface.
 
     Without [source_path], writes the current Memory OS snapshot.
@@ -233,13 +226,6 @@ val memory_write_rejection_fields
     field to change and what it takes. Empty for the kinds whose payload
     already carries its own coordinates. Derived from the kind, so no failure
     site states it. *)
-
-val memory_write_error_effect_disposition
-  :  memory_write_error_kind
-  -> Tool_result.failure_effect_disposition
-(** What a failed write with this kind committed. The same match on the kind
-    also picks the payload's [what_committed] sentence, so no failure site
-    states either. *)
 
 type memory_write_validation =
   | Memory_write_ok of

@@ -1572,7 +1572,7 @@ let test_status_schema_tracks_argument_contract () =
   in
   Alcotest.(check (list string))
     "tail order schema follows the typed variants"
-    Status_detail.valid_tail_order_strings
+    Masc.Keeper_status_options_defaults.valid_tail_order_strings
     tail_order_values;
   let properties =
     match json_field "properties" schema.input_schema with

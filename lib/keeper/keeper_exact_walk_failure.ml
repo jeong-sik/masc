@@ -281,9 +281,6 @@ let of_local_rejection = function
   | Runtime_unavailable | Runtime_contract | Input_contract | Output_requirement | Preparation_failed
   | Seats_full -> empty
 
-let of_disposition disposition = of_local_rejection (local_rejection disposition)
-;;
-
 let local_input_answer = function
   | Input_contract -> Input_refused
   (* Stored too when the limit was not measured, or its evidence is not valid

@@ -1,4 +1,4 @@
 (test
  (name test_addon_records)
- (modules test_addon_records)
- (libraries alcotest masc.addon_records yojson unix))
+ (modules test_addon_records old_read)
+ (libraries alcotest masc.addon_records yojson))

@@ -61,7 +61,7 @@ Variable same_source : source -> source -> bool.
 Variable same_place : place -> place -> bool.
 Variable same_file : file -> file -> bool.
 
-Notation read := (asked_for source place file * came place file rest)%type.
+Abbreviation read := (asked_for source place file * came place file rest)%type.
 
 (** The pages read of a source, in the order read. *)
 Fixpoint pages_of (whose : source) (reads : list read) : list (page place file) :=
@@ -191,13 +191,13 @@ Hypothesis source_is_equal : forall a b, same_source a b = true <-> a = b.
 Hypothesis place_is_equal : forall a b, same_place a b = true <-> a = b.
 Hypothesis file_is_equal : forall a b, same_file a b = true <-> a = b.
 
-Notation read := (asked_for source place file * came place file rest)%type.
-Notation pages := (@pages_of source place file rest same_source).
-Notation refusals := (@refused_of source place file rest same_source).
-Notation asked := (@was_asked_for source place file rest same_source same_file).
-Notation next_one := (@next_of source place file rest same_source same_file grant name_of).
-Notation choose_next := (@next_read source place file rest same_source same_file grant name_of).
-Notation start := (@start_of source place file rest same_source same_place).
+Abbreviation read := (asked_for source place file * came place file rest)%type.
+Abbreviation pages := (@pages_of source place file rest same_source).
+Abbreviation refusals := (@refused_of source place file rest same_source).
+Abbreviation asked := (@was_asked_for source place file rest same_source same_file).
+Abbreviation next_one := (@next_of source place file rest same_source same_file grant name_of).
+Abbreviation choose_next := (@next_read source place file rest same_source same_file grant name_of).
+Abbreviation start := (@start_of source place file rest same_source same_place).
 
 (** Everything of this source was read: the last page says that the source
     ended there, and each file that a page names was asked for. *)

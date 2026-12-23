@@ -367,137 +367,9 @@ let test_checkpoint_header_and_io_gates () =
   | Checkpoint_header.Probe_wake_retry_failed_delivery _ ->
       Alcotest.fail "settled identical payload must skip wake"
 
-let test_core_signal_system12_and_multimodal () =
-  (* Boundary decode rejects opaque placeholder "runtime" into typed Opaque_placeholder_tag. *)
-  (match
-     Core_signal.parse_model_identity
-       ~provider_family:Core_signal.Official_cli_seat
-       ~wire_model_tag:"runtime"
-       ~transport:Core_signal.Acp_stdio
-       ~slot_id:"slot-0"
-   with
-   | Error Core_signal.Opaque_placeholder_tag -> ()
-   | Error (Core_signal.Empty_model_wire_tag | Core_signal.Empty_slot_id)
-   | Ok _ ->
-       Alcotest.fail "expected Opaque_placeholder_tag for 'runtime'");
-  let id_primary =
-    unwrap_ok
-      "primary system1 id"
-      (Core_signal.validate_model_identity
-         ~provider_family:Core_signal.Local_openai_compat
-         ~canonical_model_id:"jev-classifier-v2"
-         ~transport:Core_signal.Http_rest_sse
-         ~slot_id:"sys1-jev")
-  in
-  let id_backup =
-    unwrap_ok
-      "backup system1 id"
-      (Core_signal.validate_model_identity
-         ~provider_family:Core_signal.Gemini
-         ~canonical_model_id:"gemini-2.5-flash"
-         ~transport:Core_signal.Http_rest_sse
-         ~slot_id:"sys1-flash-backup")
-  in
-  let s0 =
-    {
-      Core_signal.slot_id = "sys1-jev";
-      identity = id_primary;
-      posture = Core_signal.Slot_serving;
-    }
-  in
-  let s1 =
-    {
-      Core_signal.slot_id = "sys1-flash-backup";
-      identity = id_backup;
-      posture = Core_signal.Slot_serving;
-    }
-  in
-  let s0_resting =
-    Core_signal.transition_slot_posture
-      ~posture:
-        (Core_signal.Slot_resting_until
-           { release_epoch_s = 1796115000; reason = "provider_503" })
-      s0
-  in
-  let route_failover =
-    Core_signal.select_cognitive_route
-      ~slots:[ s0_resting; s1 ]
-      ~stakes:Core_signal.Routine_triage
-      ~prior_system1:Core_signal.No_prior_system1
-      ~system2_available:true
-      ~panel_size:3
-  in
-  (match route_failover with
-   | Core_signal.Route_system1_fast { chosen_slot; fallback_depth } ->
-       Alcotest.(check string)
-         "fails over to backup System-1 slot"
-         "sys1-flash-backup"
-         chosen_slot.slot_id;
-       Alcotest.(check int) "fallback depth = 1" 1 fallback_depth
-   | Core_signal.Escalate_system2_deliberation _
-   | Core_signal.Degraded_deterministic_heuristic _ ->
-       Alcotest.fail "expected System-1 failover to backup slot");
-  let route_sys2 =
-    Core_signal.select_cognitive_route
-      ~slots:[ s1 ]
-      ~stakes:Core_signal.Routine_triage
-      ~prior_system1:(Core_signal.System1_needs_deliberation "multi-corp dispute")
-      ~system2_available:true
-      ~panel_size:5
-  in
-  (match route_sys2 with
-   | Core_signal.Escalate_system2_deliberation { panel_size; _ } ->
-       Alcotest.(check int) "System-2 panel size" 5 panel_size
-   | Core_signal.Route_system1_fast _
-   | Core_signal.Degraded_deterministic_heuristic _ ->
-       Alcotest.fail "expected System-2 escalation on typed System1_needs_deliberation");
-  let mm =
-    Core_signal.route_multimodal_input
-      ~native_modalities:[]
-      ~ticket_id:"tkt-9"
-      ~artifact_sha256:"deadbeef"
-      ~modality:Core_signal.Modality_midi_or_alphatex
-      ~question:"Extract chord progression and tempo"
-  in
-  (match mm with
-   | `Delegate_external ticket ->
-       Alcotest.(check string)
-         "routes score to alphatex_score_inspector"
-         "alphatex_score_inspector"
-         ticket.delegated_tool
-   | `Admit_native -> Alcotest.fail "expected external perception delegation");
-  let verdict =
-    Core_signal.evaluate_judgment_pipeline
-      ~hook:Core_signal.Hook_require_exact
-      ~exact:
-        (Some
-           (Core_signal.Exact_ambiguous
-              {
-                schema_id = "capital.ipo.v1";
-                reason = "valuation spread wide";
-              }))
-      ~fusion:
-        (Some
-           (Core_signal.Fusion_consensus
-              {
-                yes_votes = 4;
-                total_votes = 5;
-                synthesis = "Approved IPO with conservative escrow reserve";
-              }))
-  in
-  match verdict with
-  | Core_signal.Verdict_approved { stage_reached; _ } ->
-      Alcotest.(check string)
-        "approved at stage_c_fusion"
-        "stage_c_fusion"
-        stage_reached
-  | Core_signal.Verdict_rejected _
-  | Core_signal.Verdict_escalate_system2 _ ->
-      Alcotest.fail "expected Verdict_approved via Stage C Fusion"
-
 let () =
   Alcotest.run
-    "mega_corp_n_plus_1"
+    "Sandbox_tenancy"
     [
       ( "sandbox_tenancy",
         [
@@ -512,12 +384,5 @@ let () =
             "O(1) <=4KB forecast, torn-body check, delta cursor, 2-phase digest gate"
             `Quick
             test_checkpoint_header_and_io_gates;
-        ] );
-      ( "core_signal",
-        [
-          Alcotest.test_case
-            "closed model decode, typed slot failover, System 1->2 & 3-stage verdict"
-            `Quick
-            test_core_signal_system12_and_multimodal;
         ] );
     ]

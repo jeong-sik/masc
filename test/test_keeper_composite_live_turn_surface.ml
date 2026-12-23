@@ -220,6 +220,9 @@ let test_run_state_in_turn_reports_chat_request () =
 
 let test_chat_turn_clears_live_turn_on_finish () =
   let base = temp_base () in
+  let audit = Filename.concat base "transition-audit.jsonl" in
+  Unix.putenv "MASC_KEEPER_TRANSITION_LOG" audit;
+  Fun.protect ~finally:(fun () -> Unix.putenv "MASC_KEEPER_TRANSITION_LOG" "") @@ fun () ->
   let name = "chat-keeper-finish" in
   let json =
     observed_json ~base ~name
@@ -238,13 +241,18 @@ let test_chat_turn_clears_live_turn_on_finish () =
     (match J.member "live_turn" json with `Null -> true | _ -> false);
   check string "run_state falls back to waiting" "waiting"
     (J.member "run_state" json |> J.member "kind" |> J.to_string);
-  let module Audit = Masc.Keeper_transition_audit in
-  match Audit.recent_completed_turns ~keeper_name:name ~limit:1 with
+  match
+    In_channel.with_open_text audit In_channel.input_all
+    |> String.split_on_char '\n'
+    |> List.filter (fun line -> line <> "")
+    |> List.map (fun line -> J.member "completed_turn" (Yojson.Safe.from_string line))
+    |> List.filter (fun turn -> turn <> `Null)
+  with
   | [ turn ] ->
-    check bool "the terminal audit retains the chat wake" true
-      (turn.Audit.wake = Some Audit.Chat_request);
-    check bool "the audit retains the dispatch outcome while the phase is still prompting" true
-      (turn.outcome = Audit.Turn_substantive)
+    check string "the terminal audit retains the chat wake" "chat_request"
+      (turn |> J.member "wake" |> J.member "kind" |> J.to_string);
+    check string "the audit retains the dispatch outcome while the phase is still prompting"
+      "substantive" (turn |> J.member "outcome" |> J.to_string)
   | turns -> failf "expected one completed audit turn, got %d" (List.length turns)
 ;;
 

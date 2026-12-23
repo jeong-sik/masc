@@ -358,58 +358,64 @@ let ok = function Ok v -> v | Error e -> Alcotest.fail e
 
 let keeper_record ?(phase = "") ?recent_turns ?candle_balance_milli name runtime =
   `Assoc
-    [ "__typename", `String "KeeperRosterReady"
-    ; "name", `String name
-    ; "group", `Null
-    ; "meta", `Assoc [ "sandboxProfile", `String "microvm" ]
-    ; "phase", `String phase
-    ; "health", `String "healthy"
-    ; "paused", `Bool false
-    ; "nextAction", `Null
-    ; "lastFailure", `Null
-    ; "runtimeBlockerSummary", `Null
-    ; "runtimeBlockerSignature", `Null
-    ; "attention", `Assoc [ "state", `String "CLEAR" ]
-    ; "runtimeLaneObservationJson", `Null
-    ; ( "runtimePathRest"
+    [ "name", `String name
+    ; ( "observation"
       , `Assoc
-          [ "status", `String "SERVING"
-          ; "runtimeId", `String ""
-          ; "releaseAt", `Null
-          ; "releaseBasis", `Null
+          [ "__typename", `String "KeeperRosterReady"
+          ; "group", `Null
+          ; "meta", `Assoc [ "sandboxProfile", `String "microvm" ]
+          ; "phase", `String phase
+          ; "health", `String "healthy"
+          ; "paused", `Bool false
+          ; "nextAction", `Null
+          ; "lastFailure", `Null
+          ; "runtimeBlockerSummary", `Null
+          ; "runtimeBlockerSignature", `Null
+          ; "attention", `Assoc [ "state", `String "CLEAR" ]
+          ; "runtimeLaneObservationJson", `Null
+          ; ( "runtimePathRest"
+            , `Assoc
+                [ "status", `String "SERVING"
+                ; "runtimeId", `String ""
+                ; "releaseAt", `Null
+                ; "releaseBasis", `Null
+                ] )
+          ; "operatorDisposition", `Null
+          ; "operatorDispositionReason", `Null
+          ; "failingSince", `Null
+          ; "turnFailureStreak", `Null
+          ; "recentTurns", Option.value ~default:`Null recent_turns
+          ; "keepaliveRunning", `Bool true
+          ; "activationMode", `String "autonomous"
+          ; "runtimeId", `String runtime
+          ; ( "context"
+            , `Assoc
+                [ "contextRatio", `Null
+                ; "contextTokens", `Null
+                ; "contextMax", `Null
+                ; "provenance", `String "UNAVAILABLE"
+                ; "estimatedContextRatio", `Null
+                ; "metricsUnavailableReason", `String "context_measurement_missing"
+                ; "observedAt", `Null
+                ; "absoluteTurn", `Null
+                ] )
+          ; ( "candleBalanceMilli"
+            , match candle_balance_milli with
+              | Some n -> `String (Int.to_string n)
+              | None -> `Null )
           ] )
-    ; "operatorDisposition", `Null
-    ; "operatorDispositionReason", `Null
-    ; "failingSince", `Null
-    ; "turnFailureStreak", `Null
-    ; "recentTurns", Option.value ~default:`Null recent_turns
-    ; "keepaliveRunning", `Bool true
-    ; "activationMode", `String "autonomous"
-    ; "runtimeId", `String runtime
-    ; ( "context"
-      , `Assoc
-          [ "contextRatio", `Null
-          ; "contextTokens", `Null
-          ; "contextMax", `Null
-          ; "provenance", `String "UNAVAILABLE"
-          ; "estimatedContextRatio", `Null
-          ; "metricsUnavailableReason", `String "context_measurement_missing"
-          ; "observedAt", `Null
-          ; "absoluteTurn", `Null
-          ] )
-    ; ( "candleBalanceMilli"
-      , match candle_balance_milli with
-        | Some n -> `String (Int.to_string n)
-        | None -> `Null )
     ]
 
 let unreadable_record name message =
   `Assoc
-    [ "__typename", `String "KeeperRosterUnreadable"
-    ; "name", `String name
-    ; "effectiveMetaError", `Assoc [ "message", `String message ]
-    ; "persistedMeta", `Null
-    ; "candleBalanceMilli", `Null
+    [ "name", `String name
+    ; ( "observation"
+      , `Assoc
+          [ "__typename", `String "KeeperRosterUnreadable"
+          ; "effectiveMetaError", `Assoc [ "message", `String message ]
+          ; "persistedMeta", `Null
+          ; "candleBalanceMilli", `Null
+          ] )
     ]
 
 let roster_body ?name ?(owner = "roster-owner") ?(truncated = false) ?candle ~total rows =
@@ -419,7 +425,7 @@ let roster_body ?name ?(owner = "roster-owner") ?(truncated = false) ?candle ~to
           [ ( "keepers"
             , `Assoc
                 [ "observerInstanceId", `String owner
-                ; "keepers", `List rows
+                ; "members", `List rows
                 ; "total", `Int total
                 ; "truncated", `Bool truncated
                 ; "name", (match name with None -> `Null | Some n -> `String n)

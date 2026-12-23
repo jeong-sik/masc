@@ -314,85 +314,85 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
 const pulseDataKeepersQuery = graphql`
   query PulseDataKeepersQuery($fresh: Boolean) {
     keepers(fresh: $fresh) {
-      keepers {
-        __typename
-        ... on KeeperRosterReady {
-          name
-          status
-          phase
-          health
-          paused
-          keepaliveRunning
-          runtimeId
-          meta {
-            sandboxProfile
-          }
-          context {
-            contextRatio
-            contextTokens
-            contextMax
-            provenance
-            estimatedContextRatio
-            metricsUnavailableReason
-          }
-          nextAction
-          attention {
-            state
-            summary
-          }
-          runtimeBlockerSummary
-          runtimeBlockerSignature
-          runtimePathRest {
+      members {
+        name
+        observation {
+          __typename
+          ... on KeeperRosterReady {
             status
+            phase
+            health
+            paused
+            keepaliveRunning
             runtimeId
-            releaseAt
-            releaseBasis
-          }
-          operatorDisposition
-          operatorDispositionReason
-          failingSince
-          turnFailureStreak {
-            count
-            since
-          }
-          runtimeLaneObservationJson
-          lastFailure {
-            cause
-            atUnix
-          }
-          recentTurns {
-            knownSince
-            slots {
-              startsAt
-              ok
-              rested
-              failed
-              scheduled
-              reacted
-              chat
-              own
-              unknown
+            meta {
+              sandboxProfile
+            }
+            context {
+              contextRatio
+              contextTokens
+              contextMax
+              provenance
+              estimatedContextRatio
+              metricsUnavailableReason
+            }
+            nextAction
+            attention {
+              state
+              summary
+            }
+            runtimeBlockerSummary
+            runtimeBlockerSignature
+            runtimePathRest {
+              status
+              runtimeId
+              releaseAt
+              releaseBasis
+            }
+            operatorDisposition
+            operatorDispositionReason
+            failingSince
+            turnFailureStreak {
+              count
+              since
+            }
+            runtimeLaneObservationJson
+            lastFailure {
+              cause
+              atUnix
+            }
+            recentTurns {
+              knownSince
+              slots {
+                startsAt
+                ok
+                rested
+                failed
+                scheduled
+                reacted
+                chat
+                own
+                unknown
+              }
             }
           }
-        }
-        ... on KeeperRosterDeclared {
-          name
-          status
-          phase
-          keepaliveRunning
-          attention {
-            state
-            summary
+          ... on KeeperRosterDeclared {
+            status
+            phase
+            keepaliveRunning
+            attention {
+              state
+              summary
+            }
           }
-        }
-        ... on KeeperRosterUnreadable {
-          name
-          keepaliveRunning
-          effectiveMetaError {
-            message
-          }
-          persistedMeta {
-            sandboxProfile
+          ... on KeeperRosterUnreadable {
+            keepaliveRunning
+            effectiveMetaError {
+              message
+            }
+            persistedMeta {
+              sandboxProfile
+            }
           }
         }
       }
@@ -479,7 +479,7 @@ function mapPulsePathRestStatus(
 export function mapRelayPulseKeepers(
   page: PulseDataKeepersQuery$data['keepers'] | null | undefined,
 ): Result<readonly PulseKeeperRow[], ApiError> {
-  if (!page || !Array.isArray(page.keepers as unknown)) {
+  if (!page || !Array.isArray(page.members as unknown)) {
     return err({
       kind: 'decode',
       status: 200,
@@ -489,8 +489,8 @@ export function mapRelayPulseKeepers(
     })
   }
   const rows: PulseKeeperRow[] = []
-  for (const item of page.keepers) {
-    if (!isRecord(item)) {
+  for (const keeper of page.members) {
+    if (!isRecord(keeper) || !isRecord(keeper.observation)) {
       return err({
         kind: 'decode',
         status: 200,
@@ -499,10 +499,9 @@ export function mapRelayPulseKeepers(
         retryable: false,
       })
     }
+    const { name, observation: item } = keeper
     switch (item.__typename) {
       case 'KeeperRosterReady': {
-        const name = asStr(item.name)
-        if (!name) continue
         const provRes = mapPulseContextProvenance(item.context.provenance)
         if (!provRes.ok) return provRes
         const attRes = mapPulseAttention(item.attention)
@@ -572,8 +571,6 @@ export function mapRelayPulseKeepers(
         break
       }
       case 'KeeperRosterDeclared': {
-        const name = asStr(item.name)
-        if (!name) continue
         const attRes = mapPulseAttention(item.attention)
         if (!attRes.ok) return attRes
         rows.push({
@@ -609,8 +606,6 @@ export function mapRelayPulseKeepers(
         break
       }
       case 'KeeperRosterUnreadable': {
-        const name = asStr(item.name)
-        if (!name) continue
         const issue = asStr(item.effectiveMetaError.message)
         rows.push({
           name,

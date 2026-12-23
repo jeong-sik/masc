@@ -459,17 +459,9 @@ export async function fetchConnectorRosterApi(signal: AbortSignal): Promise<Conn
     const names = mapRelayKeeperRosterNames(page.value.keepers)
     if (names.ok && names.value.length) {
       const allowed = new Set<string>()
-      const seen = new Set<string>()
-      for (const row of page.value.keepers.keepers) {
-        if (row.__typename === '%other' || typeof row.name !== 'string') continue
-        const name = row.name.trim()
-        if (seen.has(name)) {
-          allowed.delete(name)
-          continue
-        }
-        seen.add(name)
-        if (row.__typename === 'KeeperRosterDeclared' || !row.ownership) continue
-        const mapped = mapRelayOwnership(row.ownership)
+      for (const { name, observation } of page.value.keepers.members) {
+        if (observation?.__typename !== 'KeeperRosterReady' && observation?.__typename !== 'KeeperRosterUnreadable') continue
+        const mapped = mapRelayOwnership(observation.ownership)
         if (mapped.ok && canAccessKeeperPrivateContent(mapped.value, authSession.peek())) allowed.add(name)
       }
       const sorted = [...names.value].sort((a, b) => a.localeCompare(b))

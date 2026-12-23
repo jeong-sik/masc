@@ -2142,7 +2142,7 @@ Fixpoint scan (room : nat) (seen : Index) (xs acc : list A) : list A * bool :=
            end
   end.
 
-Definition admit room seen xs :=
+Definition select room seen xs :=
   let '(backwards, deferred) := scan room seen xs [] in
   (rev_append backwards [], deferred).
 
@@ -2172,9 +2172,9 @@ Proof.
 Qed.
 
 Theorem ordered xs n s ys b :
-  admit n s xs = (ys,b) -> prefix n s xs ys b.
+  select n s xs = (ys,b) -> prefix n s xs ys b.
 Proof.
-  unfold admit. destruct (scan_prefix xs n s []) as (zs & c & P & H).
+  unfold select. destruct (scan_prefix xs n s []) as (zs & c & P & H).
   rewrite H, app_nil_r, rev_append_rev, app_nil_r, rev_involutive.
   intros E. inversion E; subst. exact P.
 Qed.

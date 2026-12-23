@@ -378,7 +378,7 @@ module WakeBatch :
     ('a1 -> 'a2) -> ('a2 -> 'a3 -> bool) -> ('a2 -> 'a3 -> 'a3) -> int -> 'a3
     -> 'a1 list -> 'a1 list -> 'a1 list * bool
 
-  val admit :
+  val select :
     ('a1 -> 'a2) -> ('a2 -> 'a3 -> bool) -> ('a2 -> 'a3 -> 'a3) -> int -> 'a3
     -> 'a1 list -> 'a1 list * bool
 

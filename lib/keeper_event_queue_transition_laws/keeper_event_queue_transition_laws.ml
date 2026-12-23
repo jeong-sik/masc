@@ -856,11 +856,11 @@ module WakeBatch =
                 room)
     in scan0
 
-  (** val admit :
+  (** val select :
       ('a1 -> 'a2) -> ('a2 -> 'a3 -> bool) -> ('a2 -> 'a3 -> 'a3) -> int ->
       'a3 -> 'a1 list -> 'a1 list * bool **)
 
-  let admit key mem add room seen xs =
+  let select key mem add room seen xs =
     let (backwards, deferred) = scan key mem add room seen xs [] in
     ((rev_append backwards []), deferred)
 

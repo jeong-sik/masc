@@ -39,5 +39,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   TransferAdmission.plan
   Restoration.decide
   Claim.claim
-  WakeBatch.admit WakeBatch.should_signal
+  WakeBatch.select WakeBatch.should_signal
   VerdictProducer.classify VerdictProducer.resolve VerdictProducer.admissible.

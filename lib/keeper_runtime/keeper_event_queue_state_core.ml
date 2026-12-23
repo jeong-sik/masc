@@ -521,7 +521,7 @@ let admit_tool_results ~arrived_at ~admitted_at results state =
     let known = List.fold_left (fun set (item : outbox_entry) ->
         List.fold_left index set item.stimuli) pending state.transition_outbox in
     let available = max 0 (max_pending_entries - List.length state.pending_entries) in
-    let fresh, deferred = Batch.admit Queue.admission_identity Index.mem Index.add
+    let fresh, deferred = Batch.select Queue.admission_identity Index.mem Index.add
         available known inputs in
     let+ next = insert_new_sources ~admitted_revision:state.revision
         ~first_admitted_at:(Some admitted_at) fresh state in

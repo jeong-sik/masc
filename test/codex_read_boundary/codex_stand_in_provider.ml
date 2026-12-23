@@ -25,6 +25,28 @@ type t =
 let api_root = "/v1"
 let responses_path = api_root ^ "/responses"
 
+(* The account a made-up ChatGPT login names. *)
+let account_id = "made-up-account"
+
+(* Codex asks the service of a ChatGPT login where the account's workspace is
+   served, and reads no account without an answer. It takes an https origin
+   only, so this one names a port where nothing listens. Model requests still
+   go to [openai_base_url]. *)
+let accounts_check_path = "/wham/accounts/check"
+
+let accounts_check =
+  `Assoc
+    [ ( "accounts"
+      , `List
+          [ `Assoc
+              [ "id", `String account_id
+              ; "workspace_backend_origin", `String "https://127.0.0.1:9"
+              ; "account_routing_override", `String "NO_CONSTRAINT"
+              ]
+          ] )
+    ]
+;;
+
 let item_json ~index = function
   | Custom_call { call_id; name; input } ->
     `Assoc
@@ -102,9 +124,15 @@ let serve ~sw ~net ~answer =
            ~status:`OK
            ~body:(stream ~index (answer ~index json))
            ())
+    | `GET when String.equal resource responses_path ->
+      (* Codex tries a WebSocket first. This status sends it to the POST at
+         once; any other makes it try five times more. *)
+      Cohttp_eio.Server.respond_string ~status:`Upgrade_required ~body:"" ()
+    | `GET when String.ends_with ~suffix:accounts_check_path resource ->
+      Cohttp_eio.Server.respond_string ~status:`OK ~body:(Yojson.Safe.to_string accounts_check) ()
     | `POST | `GET | `HEAD | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `PATCH | `Other _ ->
-      (* What a ChatGPT login makes Codex ask its account's service. A turn
-         needs none of it. *)
+      (* What else a ChatGPT login makes Codex ask its account's service. A
+         turn needs none of it. *)
       Cohttp_eio.Server.respond_string ~status:`Not_found ~body:"" ()
   in
   let socket =

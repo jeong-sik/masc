@@ -274,7 +274,7 @@ let chatgpt_login () =
              ; "email", `String "made-up@example.invalid"
              ; ( "https://api.openai.com/auth"
                , `Assoc
-                   [ "chatgpt_account_id", `String "made-up-account"
+                   [ "chatgpt_account_id", `String Provider.account_id
                    ; "chatgpt_user_id", `String "made-up-user"
                    ; "chatgpt_plan_type", `String "pro"
                    ] )
@@ -292,7 +292,7 @@ let chatgpt_login () =
              [ "id_token", `String token
              ; "access_token", `String token
              ; "refresh_token", `String "made-up"
-             ; "account_id", `String "made-up-account"
+             ; "account_id", `String Provider.account_id
              ] )
        ; ( "last_refresh"
          , `String

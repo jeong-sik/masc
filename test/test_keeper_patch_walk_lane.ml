@@ -149,7 +149,9 @@ streaming = false
 
 (* A client whose model takes no tools refuses a walk. No order can call it,
    so its lanes are written as the older tables are. A lane calls runtimes an
-   order or a table made, so [busy] and [waiting] have an order each. *)
+   order or a table made, so [busy] and [waiting] have an order each. An order
+   names a service, and both Codex are accounts of one, so the old one's lane
+   is written this way too. *)
 let lanes_that_refuse_toml =
   {|[models.no_tools]
 api-name = "tool-fixture"
@@ -164,6 +166,13 @@ candidates = ["claude.no_tools", "good.tool-fixture"]
 candidates = ["busy.tool-fixture", "claude.no_tools"]
 [runtime.lanes.waits_and_refuses]
 candidates = ["waiting.tool-fixture", "claude.no_tools"]
+[models.old_client]
+api-name = "tool-fixture"
+max-context = 200000
+tools-support = true
+[old_codex.old_client]
+[runtime.lanes.old_codex_then_judge]
+candidates = ["old_codex.old_client", "judge.tool-fixture"]
 |}
 ;;
 
@@ -194,14 +203,9 @@ steps = [
 steps = [{ service = "claude-code", model = "tool-fixture" }]
 [runtime.orders.codex_judges]
 steps = [{ service = "codex", model = "tool-fixture" }]
-[runtime.orders.old_codex_then_judge]
-steps = [
-  { service = "old_codex", model = "tool-fixture" },
-  { service = "judge", model = "tool-fixture" },
-]
+[runtime.services.codex]
+accounts = ["codex"]
 [runtime.services.codex.models.tool-fixture]
-max-context = 200000
-[runtime.services.old_codex.models.tool-fixture]
 max-context = 200000
 [runtime.services.claude-code.models.tool-fixture]
 max-context = 200000

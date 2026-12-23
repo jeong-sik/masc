@@ -90,8 +90,8 @@ let slot_of name =
 
 let named_of name =
   match Dos_lane.classify_slot (slot_of name) with
-  | Dos_lane.Named named -> named
-  | Dos_lane.Current_autosave | Dos_lane.Previous_autosave ->
+  | Dos_save_laws.Named named -> named
+  | Dos_save_laws.Current_autosave | Dos_save_laws.Previous_autosave ->
     failf "%s is a slot the lane writes itself" name
 ;;
 
@@ -515,9 +515,9 @@ let test_a_restore_commit_asks_again () =
 let test_the_lane_owned_slots_are_not_named () =
   let kind name =
     match Dos_lane.classify_slot (slot_of name) with
-    | Dos_lane.Named _ -> "named"
-    | Dos_lane.Current_autosave -> "autosave"
-    | Dos_lane.Previous_autosave -> "autosave-prev"
+    | Dos_save_laws.Named _ -> "named"
+    | Dos_save_laws.Current_autosave -> "autosave"
+    | Dos_save_laws.Previous_autosave -> "autosave-prev"
   in
   List.iter
     (fun (name, expected) -> check string name expected (kind name))

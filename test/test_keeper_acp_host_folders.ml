@@ -140,6 +140,18 @@ for line in sys.stdin:
             prompt_id = req_id
             stop_at_boundary()
             continue
+        if scenario == "quota":
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": session,
+                "update": {"sessionUpdate": "tool_call", "toolCallId": "compaction",
+                           "title": "Context compacted", "status": "completed"}}})
+            send({"jsonrpc": "2.0", "id": req_id, "error": {
+                "code": -32603, "message": "Subscription quota exhausted",
+                "data": {"error": {
+                    "kind": "modelError", "message": "Subscription quota exhausted",
+                    "retryable": False,
+                    "quota": {"limitKind": "tierLimit", "resetsAtMs": 4102444800000}}}}})
+            continue
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": session,
             "update": {"sessionUpdate": "agent_message_chunk",
@@ -917,6 +929,100 @@ let test_stop_precedes_cancelled_result () =
       | _ -> fail "missing tool call or prompt cancellation"))
 ;;
 
+(* 2100-01-01, the reset the mock's "quota" scenario states: ahead of any clock
+   this suite runs on, and far past the day a relative wait is kept to. *)
+let mock_quota_resets_at = 4102444800.
+
+(* Muse Code 1.5.1 over a spent subscription (2026-12-23): it reports its own
+   compaction as a finished tool call, which fences the turn, and then refuses
+   the prompt with the moment the quota comes back. The account rests until that
+   moment, so the next turn starts on another model. *)
+let test_a_dated_quota_refusal_rests_the_account () =
+  let keeper_name = "spent-subscription" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    let config_path = Filename.concat base_path "runtime.toml" in
+    Out_channel.with_open_bin config_path (fun output ->
+      Printf.fprintf output
+        {|[providers.muse_acp]
+protocol = "acp"
+driver = "muse_code"
+command = "python3"
+args = [%S, %S, "keep", "quota"]
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "muse_code", model = "default" }]
+[runtime.services.muse_code.models.default]
+max-context = 200000
+|}
+        script cwd_marker);
+    let runtime = Runtime.For_testing.snapshot () in
+    let context = Eio_context.snapshot_state () in
+    Runtime_quota_window.reset_for_testing ();
+    Fun.protect
+      ~finally:(fun () ->
+        Eio_context.restore_state context;
+        Runtime_quota_window.reset_for_testing ();
+        Runtime.For_testing.restore runtime;
+        if exists cwd_marker
+        then (
+          let cwd = read_file cwd_marker in
+          if exists cwd then Unix.rmdir cwd))
+    @@ fun () ->
+    Eio_main.run (fun env ->
+      Eio.Switch.run (fun sw ->
+        Eio_context.set_env env;
+        Eio_context.with_test_env
+          ~net:(Eio.Stdenv.net env)
+          ~clock:(Eio.Stdenv.clock env)
+          ~mono_clock:(Eio.Stdenv.mono_clock env)
+          ~sw
+          (fun () ->
+             (match Runtime.init_default ~config_path with
+              | Ok () -> ()
+              | Error detail -> fail detail);
+             let turn =
+               Keeper_turn_driver.run_named
+                 ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
+                 ~raw_trace:None
+                 ~walk_owner:Keeper_turn_driver.One_shot_walk
+                 ~runtime_id:(Runtime.get_default_route ())
+                 ~keeper_name
+                 ~base_path
+                 ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+                 ~system_prompt:"System prompt."
+                 ~goal:"QUESTION"
+                 ~agent_core_tools:[]
+                 ~sw
+                 ~net:(Eio.Stdenv.net env)
+                 ()
+             in
+             check string "the eviction" "closed"
+               (outcome_label (Keeper_acp_runtime.evict_keeper ~keeper_name));
+             let refusal =
+               match turn with
+               | Ok _ -> fail "a refused prompt was answered"
+               | Error error ->
+                 let text = Agent_core.Error.to_string error in
+                 (match Keeper_turn_driver.classify_masc_internal_error error with
+                  | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _) -> text
+                  | Some _ | None ->
+                    failf "the reported compaction did not fence the turn: %s" text)
+             in
+             let scope =
+               match Runtime.quota_scope_of_runtime_id "muse_acp.default" with
+               | Some scope -> scope
+               | None -> fail "the mock's runtime has no quota scope"
+             in
+             match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
+             | Some { rest = Reset_stated at; _ } ->
+               check (float 0.) "the account rests until the stated moment"
+                 mock_quota_resets_at at
+             | Some { rest = Observed_until _; _ } ->
+               failf "the stated moment was lost: %s" refusal
+             | None -> failf "the refusal rested nothing: %s" refusal))))
+;;
+
 let () =
   run
     "keeper_acp_host_folders"
@@ -968,6 +1074,10 @@ let () =
      @ [ "handoff list"
          , [ test_case "a fresh start sends every turn Memory has not read" `Quick
                test_a_fresh_start_sends_every_turn_memory_has_not_read
+           ] ]
+     @ [ "quota"
+         , [ test_case "a dated refusal rests the account until its reset" `Quick
+               test_a_dated_quota_refusal_rests_the_account
            ] ]
      @ [ "writer", [test_case "cancel during input admission" `Quick test_cancelled_admission]
        ; "stop", [ test_case "a late 429 cannot replace the host stop" `Quick

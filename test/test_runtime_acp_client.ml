@@ -5222,6 +5222,34 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
     (function
       | Some (Runtime_candidate_standing.Hard_quota { resets_at = Some 400.0; _ }) -> true
       | _ -> false);
+  let quota_until_ms ms =
+    rpc ~code:(-32603)
+      ~data:
+        (Yojson.Safe.from_string
+           (Printf.sprintf
+              {|{"error":{"kind":"modelError","message":"spent","retryable":false,"quota":{"limitKind":"tierLimit","resetsAtMs":%d}}}|}
+              ms))
+      "spent"
+  in
+  let dated_quota_err = quota_until_ms 1_798_416_000_000 in
+  check_standing "ACP quota that states its reset -> Hard_quota until that moment"
+    (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 dated_quota_err)
+    (function
+      | Some (Runtime_candidate_standing.Hard_quota { resets_at = Some 1798416000.; _ }) -> true
+      | _ -> false);
+  List.iter
+    (fun (label, ms) ->
+       check_standing (label ^ " -> Hard_quota without a date")
+         (Fusion_official_client.For_testing.acp_standing_of_error ~now:1_798_000_000.0
+            (quota_until_ms ms))
+         (function
+           | Some (Runtime_candidate_standing.Hard_quota { resets_at = None; _ }) -> true
+           | _ -> false))
+    [ "ACP quota with microseconds as its reset", 1_798_416_000_000_000
+    ; "ACP quota whose reset has passed", 1_797_000_000_000
+    ];
+  check bool "a dated quota refusal preserves persistent ACP child" false
+    (Keeper_acp_runtime.For_testing.should_evict_persistent_child_on_error dated_quota_err);
   check_standing "ACP rate standing -> Rate_limited"
     (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 rate_err)
     (function Some (Runtime_candidate_standing.Rate_limited _) -> true | _ -> false);

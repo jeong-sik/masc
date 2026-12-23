@@ -463,7 +463,8 @@ let samples =
   ; at acp_turn_refused "Signal_context_overflow" ~case:"a turn failed"
       (Retry.Signal_context_overflow { message = ""; limit = None })
   ; at acp_refused "Signal_request_body_too_large" (Retry.Signal_request_body_too_large { message = "" })
-  ; at acp_refused "Signal_hard_quota" (Retry.Signal_hard_quota { message = ""; retry_after = None })
+  ; at acp_refused "Signal_hard_quota"
+      (Retry.Signal_hard_quota { message = ""; retry_after = None; resets_at = None })
   ; at acp_refused "Signal_rate_limited" (Retry.Signal_rate_limited { message = ""; retry_after = None })
   ; at acp_refused "Signal_auth_error" (Retry.Signal_auth_error { message = "" })
   ; at acp_refused "Signal_authorization_error" (Retry.Signal_authorization_error { message = "" })

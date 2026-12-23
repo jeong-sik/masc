@@ -697,6 +697,13 @@ let jsonrpc_code_of_int = function
   | n -> Jsonrpc_other_code n
 ;;
 
+(* The moment a host dates a spent quota with. One outside the calendar MASC
+   can read back, such as microseconds in the millisecond field, is no date,
+   as in a Claude Code refusal ([Runtime_provider_usage_limits]'s
+   [reset_for_routing]): kept, it would rest the account until the server
+   restarts. *)
+let calendar_moment at = Option.map (fun (_ : Ptime.t) -> at) (Ptime.of_float_s at)
+
 let rpc_error ~method_name ~code ~message ~data =
   let module Retry = Llm_provider.Retry in
   let http_status =
@@ -716,8 +723,21 @@ let rpc_error ~method_name ~code ~message ~data =
     | other -> other
   in
   let refusal =
-    Retry.classify_structured_json ?http_status ~fallback_message:message
-      (Option.value ~default:`Null structured_data)
+    match
+      Retry.classify_structured_json ?http_status ~fallback_message:message
+        (Option.value ~default:`Null structured_data)
+    with
+    | Some (Retry.Signal_hard_quota { message; retry_after; resets_at }) ->
+      let resets_at = Option.bind resets_at calendar_moment in
+      Some (Retry.Signal_hard_quota { message; retry_after; resets_at })
+    | ( Some
+          ( Retry.Signal_context_overflow _
+          | Retry.Signal_request_body_too_large _
+          | Retry.Signal_rate_limited _
+          | Retry.Signal_auth_error _
+          | Retry.Signal_authorization_error _
+          | Retry.Signal_provider_unavailable _ )
+      | None ) as other -> other
   in
   Rpc_error { method_name; code; message; data; refusal }
 ;;
@@ -5266,7 +5286,9 @@ let prompt
       match quota_evidence with
       | Runtime_kimi_session_log.Non_retryable_quota ->
         (* No reset was stated. Leave the duration to the quota policy. *)
-        Some (Llm_provider.Retry.Signal_hard_quota { message; retry_after = None })
+        Some
+          (Llm_provider.Retry.Signal_hard_quota
+             { message; retry_after = None; resets_at = None })
       | Runtime_kimi_session_log.No_quota_evidence ->
         Llm_provider.Retry.classify_structured_json
           ?http_status:status

@@ -535,9 +535,9 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    - **Orders**: the models to try, first to last. Each model has one dot per
      account, and the one that answers now is marked. A resting model says when
      it returns. Orders nobody uses are folded into one line.
-   - **Accounts**: each service with its accounts in the order they are called,
-     their 5-hour and weekly use, when a resting account returns, and how long
-     ago an account that needs you refused.
+   - **Shared model accounts**: each service with its accounts in the order they
+     are called, their 5-hour and weekly use, when a resting account returns, and
+     how long ago an account that needs you refused.
    - **Internal jobs**: the models for work that is not a Keeper's answer. A job
      without models of its own follows the default order. `Enter` on that line
      copies the models of the order that can do the job into it, `+` gives it
@@ -558,7 +558,7 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `x` | Stop sending the values set on this model, such as a temperature |
    | `n` | Make a new order |
    | `w` | Move Keepers to another order |
-   | `a` | Connect an account |
+   | `a` | Connect a model account |
    | `l` | Sign in to the account again, or see the command that does it, or replace its key |
    | `t` | Ask the models of the order, or the account, for one short answer |
    | `u` | Undo the last change |

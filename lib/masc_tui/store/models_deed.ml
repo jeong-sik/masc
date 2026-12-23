@@ -60,12 +60,12 @@ let setting settings = function
   | Set_spare { order = None } ->
       say ~ko:"예비 순서를 없앤 것" ~en:"having no spare order"
   | Set_context_cap { tokens = None } ->
-      say ~ko:"기본 컨텍스트의 제한을 없앤 것"
-        ~en:"removing the limit of the default context"
+      say ~ko:"기본 컨텍스트 상한을 없앤 것"
+        ~en:"removing the default context limit"
   | Set_context_cap { tokens = Some count } ->
       say
-        ~ko:(Printf.sprintf "기본 컨텍스트를 %s 토큰으로 정한 것" (tokens count))
-        ~en:(Printf.sprintf "setting the default context to %s tokens" (tokens count))
+        ~ko:(Printf.sprintf "기본 컨텍스트 상한을 %s 토큰으로 정한 것" (tokens count))
+        ~en:(Printf.sprintf "setting the default context limit to %s tokens" (tokens count))
   | Enable_account { account; enabled } ->
       let label = Models_words.account settings account in
       if enabled then
@@ -82,12 +82,12 @@ let setting settings = function
   | Limit_account { account; max_concurrent = Some calls } ->
       let label = Models_words.account settings account in
       say
-        ~ko:(Printf.sprintf "「%s」 계정을 한 번에 %d개까지 부르게 한 것" label calls)
+        ~ko:(Printf.sprintf "「%s」 계정을 동시에 %d개까지 부르게 한 것" label calls)
         ~en:(Printf.sprintf "setting “%s” to %d calls at once" label calls)
   | Limit_account { account; max_concurrent = None } ->
       let label = Models_words.account settings account in
       say
-        ~ko:(Printf.sprintf "「%s」 계정이 한 번에 부르는 수를 지운 것" label)
+        ~ko:(Printf.sprintf "「%s」 계정이 동시에 부르는 수를 지운 것" label)
         ~en:(Printf.sprintf "removing the number of calls at once of “%s”" label)
   | Disconnect_account { account; with_steps = _ } ->
       let label = Models_words.account settings account in
@@ -154,8 +154,8 @@ let of_edit settings : Models_edit.t -> Say.t = function
         ~en:(Printf.sprintf "making “%s”" name)
   | Limit_order { order; tokens = None } ->
       say
-        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트가 기본값을 따르게 한 것" order)
-        ~en:(Printf.sprintf "giving “%s” the default context" order)
+        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트를 기본 상한에 맡긴 것" order)
+        ~en:(Printf.sprintf "leaving “%s” to the default context limit" order)
   | Limit_order { order; tokens = Some count } ->
       say
         ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트를 %s 토큰까지로 정한 것" order (tokens count))
@@ -178,8 +178,8 @@ let of_edit settings : Models_edit.t -> Say.t = function
   | Keep_aside { account; _ } ->
       let label = Models_words.account settings account in
       say
-        ~ko:(Printf.sprintf "「%s」 계정을 이름을 적은 순서에서만 쓰게 한 것" label)
-        ~en:(Printf.sprintf "keeping “%s” for steps that name it" label)
+        ~ko:(Printf.sprintf "「%s」 계정을 빼 둔 것" label)
+        ~en:(Printf.sprintf "putting “%s” aside" label)
   | Put_in_order { service; account } ->
       let label = Models_words.account settings account in
       let service = Models_words.service settings service in

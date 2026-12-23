@@ -17,7 +17,6 @@ let checked result = Result.map_error (fun detail -> Invalid_binding detail) res
 let canonical json = checked (Lane_addon_action.canonical json)
 let hash json = Lane_addon_store.digest (Yojson.Safe.to_string json)
 let object_ fields = `Assoc (List.sort (fun (a, _) (b, _) -> String.compare a b) fields)
-let optional encode = function None -> `Null | Some value -> encode value
 
 let fields ~label ~keys = function
   | `Assoc values ->
@@ -231,7 +230,7 @@ let decode_canonical ~encode decode json =
 let causal_to_json = function
   | None -> `Null
   | Some (context : Keeper_gate.causal_context) ->
-    object_ ["turn_id", optional (fun value -> `Int value) context.turn_id;
+    object_ ["turn_id", Json_encode.option (fun value -> `Int value) context.turn_id;
              "origin", Keeper_approval_origin.to_yojson context.origin; "snapshot", context.snapshot]
 
 let causal_of_json = function
@@ -294,7 +293,7 @@ let create ~execution_id ~source ~declaration ~launch ~causal_context ~task_id ~
      "arguments", object_ ["uri", `String source.uri];
      "origin", Keeper_approval_origin.to_yojson (origin_of_context causal_context);
      "causal_context", causal_to_json causal_context;
-     "task_id", optional (fun value -> `String value) task_id;
+     "task_id", Json_encode.option (fun value -> `String value) task_id;
      "continuation_channel", Channel.to_yojson continuation_channel]) in
   let request_id = request_prefix ^ hash capture in
   let json = object_ ["request_id", `String request_id; "capture", capture] in

@@ -25,7 +25,7 @@ let agent_core_checkpoint_summary_json (summary : Inventory.summary) =
     ; "created_at", `Float summary.created_at
     ; "message_count", `Int summary.message_count
     ; "system_prompt_present", `Bool summary.system_prompt_present
-    ; "latest_preview", Json_util.string_opt_to_json summary.latest_preview
+    ; "latest_preview", Json_encode.string_opt summary.latest_preview
     ; "file_stat", json_of_file_stat summary.file_stat
     ]
 ;;
@@ -45,7 +45,7 @@ let checkpoint_load_error_detail_json
   | Io_error _
   | Read_failed _
   | Agent_core_error _
-  | Objects_invalid _ -> Json_util.string_opt_to_json (Inventory.error_detail error)
+  | Objects_invalid _ -> Json_encode.string_opt (Inventory.error_detail error)
 ;;
 
 (* The fields, not the object: callers that splice this into a larger row need
@@ -83,7 +83,7 @@ let current_checkpoint_error_json
   | Read_failed _
   | Agent_core_error _
   | Objects_invalid _ ->
-    `Assoc [ "kind", kind; "detail", Json_util.string_opt_to_json (Inventory.error_detail error) ]
+    `Assoc [ "kind", kind; "detail", Json_encode.string_opt (Inventory.error_detail error) ]
 ;;
 
 let checkpoint_load_failure_json (failure : Inventory.unreadable) =
@@ -225,9 +225,9 @@ let purge_result_json ~action result =
     ; "trace_id", `String result.trace_id
     ; "apply_allowed", `Bool result.apply_allowed
     ; "applied", `Bool result.applied
-    ; "backup_path", Json_util.string_opt_to_json result.backup_path
+    ; "backup_path", Json_encode.string_opt result.backup_path
     ; "report", purge_report_json result.report
-    ; "warnings", Json_util.json_string_list result.warnings
+    ; "warnings", Json_encode.string_list result.warnings
     ]
 ;;
 

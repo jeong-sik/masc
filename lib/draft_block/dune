@@ -13,4 +13,5 @@
   masc.keeper_registry
   masc.masc_random_id
   masc.json_field
-  yojson))
+  yojson
+  masc.json_encode))

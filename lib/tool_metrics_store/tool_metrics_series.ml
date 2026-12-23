@@ -541,14 +541,8 @@ let finish ?(max_callers = Some top_caller_limit) builder =
   }
 ;;
 
-let float_or_null = function
-  | None -> `Null
-  | Some value -> `Float value
 ;;
 
-let int_or_null = function
-  | None -> `Null
-  | Some value -> `Int value
 ;;
 
 (* The keys are the spellings [Tool_result] gives each class, so the series
@@ -571,14 +565,14 @@ let stat_fields stat : (string * Yojson.Safe.t) list =
   ; "failure_unclassified_count", `Int stat.failure_unclassified_count
   ; "deferred_count", `Int stat.deferred_count
   ; "total_ms", `Float stat.total_ms
-  ; "p50_ms", float_or_null stat.p50_ms
-  ; "p95_ms", float_or_null stat.p95_ms
-  ; "max_ms", float_or_null stat.max_ms
+  ; "p50_ms", Json_encode.float_opt stat.p50_ms
+  ; "p95_ms", Json_encode.float_opt stat.p95_ms
+  ; "max_ms", Json_encode.float_opt stat.max_ms
   ; "long_count", `Int stat.long_count
   ; "long_total_ms", `Float stat.long_total_ms
   ; "result_observed_count", `Int stat.result_observed_count
   ; "result_bytes_total", `Int stat.result_bytes_total
-  ; "result_bytes_max", int_or_null stat.result_bytes_max
+  ; "result_bytes_max", Json_encode.int_opt stat.result_bytes_max
   ]
 ;;
 

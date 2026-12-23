@@ -217,14 +217,14 @@ let link_to_json (link : link_view) =
     ; "target", `String link.target
     ; "raw", `String link.raw
     ; "line", `Int link.line
-    ; "exists", Json_util.bool_opt_to_json link.exists
+    ; "exists", Json_encode.bool_opt link.exists
     ]
 ;;
 
 let embed_to_json (embed : embed_view) =
   let kind, extra =
     match embed.kind with
-    | Embed_media { path } -> "media", [ "path", Json_util.string_opt_to_json path ]
+    | Embed_media { path } -> "media", [ "path", Json_encode.string_opt path ]
     | Embed_wiki -> "wiki", []
     | Embed_artifact -> "artifact", []
     | Embed_invalid meant ->
@@ -234,11 +234,11 @@ let embed_to_json (embed : embed_view) =
   `Assoc
     ([ "kind", `String kind
      ; "target", `String embed.target
-     ; "label", Json_util.string_opt_to_json embed.label
+     ; "label", Json_encode.string_opt embed.label
      ; "syntax", `String (Wiki_link.embed_syntax_to_string embed.syntax)
      ; "raw", `String embed.raw
      ; "line", `Int embed.line
-     ; "exists", Json_util.bool_opt_to_json embed.exists
+     ; "exists", Json_encode.bool_opt embed.exists
      ]
      @ extra)
 ;;

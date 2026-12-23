@@ -403,7 +403,7 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
       (`Assoc
          [
            ("action", `String "stop");
-           ("keeper", Json_util.string_opt_to_json keeper_name);
+           ("keeper", Json_encode.string_opt keeper_name);
            ("container_kind", `String (Keeper_sandbox_control.stop_scope_to_string scope));
            ("stop_result", stop_json);
          ])

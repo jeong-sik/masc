@@ -70,7 +70,6 @@ let relay ~clock server ~path body =
 
 let text value : Yojson.Safe.t = `String value
 let texts values : Yojson.Safe.t = `List (List.map text values)
-let nullable json = Option.fold ~none:`Null ~some:json
 
 let settings_of text =
   Runtime_toml.parse_string text
@@ -187,7 +186,7 @@ let default_json ~first config (order : Schema.order) : Yojson.Safe.t =
   let call ((_ : string), step) = Wire.step_to_yojson step in
   `Assoc
     [ "order", text order.id
-    ; "contextLimit", nullable (fun tokens -> `Int tokens) order.max_context
+    ; "contextLimit", Json_encode.option (fun tokens -> `Int tokens) order.max_context
     ; "steps", `List (List.map Wire.step_to_yojson (steps_of order))
     ; "calls", `List (List.map call (calls_of config order))
     ; "firstAccounts", texts (first_accounts ~first config order)
@@ -204,7 +203,7 @@ let account_json (account : Schema.provider) : Yojson.Safe.t =
     [ "name", text account.id
     ; "label", text account.display_name
     ; "service", text (Runtime_service.name (Schema.service_of_provider account))
-    ; "home", nullable text account.account_home
+    ; "home", Json_encode.option text account.account_home
     ; "address", address
     ; "enabled", `Bool account.enabled
     ]
@@ -215,7 +214,7 @@ let found_json ({ service; source; account; login; same_login_as } : Connect.fou
   =
   let kept_login, variable, server =
     match source with
-    | Own_login variable -> `Null, nullable text variable, []
+    | Own_login variable -> `Null, Json_encode.option text variable, []
     | Kept_login login -> text login, `Null, []
     | Environment variable -> `Null, text variable, []
     | Local_server { address; models } ->
@@ -227,9 +226,9 @@ let found_json ({ service; source; account; login; same_login_as } : Connect.fou
      ; "source", text (Names.source_name source)
      ; "keptLogin", kept_login
      ; "variable", variable
-     ; ("login", nullable (fun login -> text (Runtime_account_email.to_string login)) login)
+     ; ("login", Json_encode.option (fun login -> text (Runtime_account_email.to_string login)) login)
      ; "sameLoginAs", texts same_login_as
-     ; "account", nullable text account
+     ; "account", Json_encode.option text account
      ]
      @ server)
 ;;
@@ -238,7 +237,7 @@ let service_json (row : Connect.connectable) : Yojson.Safe.t =
   let suggested ({ model; effort } : Runtime_model_services.first_step) : Yojson.Safe.t =
     `Assoc
       [ "model", text model
-      ; ("effort", nullable (fun effort -> text (Llm_provider.Reasoning_effort.to_string effort)) effort)
+      ; ("effort", Json_encode.option (fun effort -> text (Llm_provider.Reasoning_effort.to_string effort)) effort)
       ]
   in
   let command =
@@ -252,20 +251,20 @@ let service_json (row : Connect.connectable) : Yojson.Safe.t =
     | Some { way = Login | Open; _ } | None -> `Null
   in
   `Assoc
-    [ "service", nullable (fun service -> text (Runtime_service.name service)) row.service
+    [ "service", Json_encode.option (fun service -> text (Runtime_service.name service)) row.service
     ; "label", text row.label
     ; "billing", text (Names.billing_name row.billing)
     ; "by", text (Names.by_name row.by)
     ; "command", command
     ; "variable", variable
-    ; "installed", nullable (fun installed -> `Bool installed) row.installed
-    ; "signedIn", nullable (fun signed_in -> `Bool signed_in) row.signed_in
-    ; "page", nullable text row.page
+    ; "installed", Json_encode.option (fun installed -> `Bool installed) row.installed
+    ; "signedIn", Json_encode.option (fun signed_in -> `Bool signed_in) row.signed_in
+    ; "page", Json_encode.option text row.page
     ; "connected", `Int row.connected
-    ; "suggested", nullable suggested row.suggested
+    ; "suggested", Json_encode.option suggested row.suggested
     ; ( "client"
       , Option.bind row.service Runtime_setup_login_client.official_client
-        |> nullable (fun client -> text (Masc_cli_client_path.client_name client)) )
+        |> Json_encode.option (fun client -> text (Masc_cli_client_path.client_name client)) )
     ]
 ;;
 
@@ -273,7 +272,7 @@ let job_json ((job : Schema.exact_output_lane_decl), lacks) : Yojson.Safe.t =
   `Assoc
     [ "name", text (Schema.exact_lane_key job.owner)
     ; "followsDefault", `Bool (Schema.follows_default job)
-    ; ("lacks", nullable (fun lack -> text (Names.job_lack_name lack)) lacks)
+    ; ("lacks", Json_encode.option (fun lack -> text (Names.job_lack_name lack)) lacks)
     ]
 ;;
 
@@ -302,7 +301,7 @@ let found base_path port =
        print
          (`Assoc
              [ "revision", text revision
-             ; "default", nullable (default_json ~first config) default
+             ; "default", Json_encode.option (default_json ~first config) default
              ; "accounts", `List (List.map account_json config.providers)
              ; "found", `List (List.map found_json here.found)
              ; "services", `List (List.map service_json here.services)

@@ -248,8 +248,6 @@ let inspect ~run ~base_path =
           :: (models @ [sandbox_check ~run; persistence_check base_path]
               @ person_homes_checks base_path) }
 
-let optional_string = function None -> `Null | Some value -> `String value
-
 (* Opening is decided here, once, from typed checks. The setup journey reads
    this answer instead of re-deriving it from the wire condition strings.
    A workspace that opens and has no Keeper history yet goes to the Patchbay
@@ -278,9 +276,9 @@ let opening t =
 let to_json t =
   `Assoc ["schema", `String "masc.onboarding_status.v1";
     "scope", `String "configuration_observation";
-    "base_path", optional_string t.base_path;
-    "selected_runtime", optional_string t.selected_runtime;
-    "selected_model", optional_string t.selected_model;
+    "base_path", Json_encode.string_opt t.base_path;
+    "selected_runtime", Json_encode.string_opt t.selected_runtime;
+    "selected_model", Json_encode.string_opt t.selected_model;
     "opening", `String (opening_name (opening t));
     "checks", `List (List.map (fun c -> `Assoc [
       "id", `String (check_id_name c.id); "role", `String (role_name (role c.id));

@@ -1096,8 +1096,8 @@ let fact_diff_entry_json (f : keeper_diff_fact) =
   ; "text", `String f.text
   ; "first_seen_unix", `Float f.first_seen_unix
   ; "last_seen_unix", `Float f.last_seen_unix
-  ; "retrieval_count", Json_util.int_opt_to_json f.retrieval_count
-  ; "last_retrieved_at_unix", Json_util.float_opt_to_json f.last_retrieved_at_unix
+  ; "retrieval_count", Json_encode.int_opt f.retrieval_count
+  ; "last_retrieved_at_unix", Json_encode.float_opt f.last_retrieved_at_unix
   ; ( "heat"
     , match f.heat with
       | Some h -> `String (retrieval_heat_to_string h)
@@ -1206,7 +1206,7 @@ let read_keeper_diff ~now ~config ~keeper_id ~range =
          | Complete_events table -> Some (lookup_event_heat ~now table id)
          | Unreadable_rows _ | Unavailable_event_source -> None
        in
-       let int_opt = Json_util.int_opt_to_json in
+       let int_opt = Json_encode.int_opt in
        let added = ref []
        and updated = ref []
        and retracted = ref []
@@ -1328,8 +1328,8 @@ let read_keeper_diff ~now ~config ~keeper_id ~range =
                     ; "category", `String ret_entry.category
                     ; "text", `String ret_entry.text
                     ; "removed_at_rev", int_opt p.revision
-                    ; "removed_by", Json_util.string_opt_to_json removed_by
-                    ; "drop_reason", Json_util.string_opt_to_json reason
+                    ; "removed_by", Json_encode.string_opt removed_by
+                    ; "drop_reason", Json_encode.string_opt reason
                     ]
                 in
                 let inv_actions =

@@ -18,4 +18,5 @@
   masc.sqlite_file
   threads
   unix
-  yojson))
+  yojson
+  masc.json_encode))

@@ -1080,12 +1080,12 @@ let assemble_hooks
                                ; ( "prompt_block_count",
                                    `Int (List.length acc.prompt_blocks) )
                                ; ( "extra_system_context_digest",
-                                   Json_util.string_opt_to_json
+                                   Json_encode.string_opt
                                      (Option.map
                                         (fun (receipt : Keeper_context_assembly.receipt) -> receipt.sha256)
                                         extra_context_receipt) )
                                ; ( "extra_system_context_computed_size",
-                                   Json_util.int_opt_to_json
+                                   Json_encode.int_opt
                                      (Option.map
                                         (fun (receipt : Keeper_context_assembly.receipt) -> receipt.bytes)
                                         extra_context_receipt) )

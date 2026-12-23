@@ -464,10 +464,10 @@ let build_keeper_execution_queue keepers =
             ; "target_type", `String "keeper"
             ; "target_id", `String keeper_name
             ; "linked_operation_id", `Null
-            ; "last_seen_at", Json_util.string_opt_to_json last_seen_at
+            ; "last_seen_at", Json_encode.string_opt last_seen_at
             ; "attention_reason", member_assoc "attention_reason" trust
-            ; "next_human_action", Json_util.string_opt_to_json next_human_action
-            ; "terminal_reason_code", Json_util.string_opt_to_json terminal_code
+            ; "next_human_action", Json_encode.string_opt next_human_action
+            ; "terminal_reason_code", Json_encode.string_opt terminal_code
             ; "runtime_trust", trust
             ; "top_handoff", command_handoff
             ; "intervene_handoff", intervene_handoff
@@ -546,7 +546,7 @@ let task_fields ~goal_task_index (task : Masc_domain.task) =
     assoc_upsert
       fields
       (row_key Assignee)
-      (Json_util.string_opt_to_json (task_assignee task))
+      (Json_encode.string_opt (task_assignee task))
   in
   let fields =
     assoc_upsert fields (row_key Updated_at) (`String (task_updated_at task))
@@ -555,7 +555,7 @@ let task_fields ~goal_task_index (task : Masc_domain.task) =
     assoc_upsert
       fields
       (row_key Goal_id)
-      (Json_util.string_opt_to_json (task_canonical_goal_id goal_task_index task))
+      (Json_encode.string_opt (task_canonical_goal_id goal_task_index task))
   in
   let fields =
     match task_completed_at task with
@@ -658,7 +658,7 @@ let agent_json ~model_map (agent : Masc_domain.agent) =
     [ "name", `String agent.name
     ; "agent_type", `String agent.agent_type
     ; "status", `String (Masc_domain.string_of_agent_status agent.status)
-    ; ( "current_task", Json_util.string_opt_to_json agent.current_task )
+    ; ( "current_task", Json_encode.string_opt agent.current_task )
     ; "session_bound_at", `String agent.session_bound_at
     ; "last_seen", `String agent.last_seen
     ; "capabilities", `List (List.map (fun value -> `String value) agent.capabilities)
@@ -678,10 +678,10 @@ let message_json (message : Masc_domain.message) =
     [ "from", `String message.from_agent
     ; "type", `String message.msg_type
     ; "content", `String message.content
-    ; "mention", Json_util.string_opt_to_json message.mention
+    ; "mention", Json_encode.string_opt message.mention
     ; "timestamp", `String message.timestamp
-    ; "trace_context", Json_util.string_opt_to_json message.trace_context
-    ; "expires_at", Json_util.float_opt_to_json message.expires_at
+    ; "trace_context", Json_encode.string_opt message.trace_context
+    ; "expires_at", Json_encode.float_opt message.expires_at
     ; "seq", `Int message.seq
     ]
 ;;

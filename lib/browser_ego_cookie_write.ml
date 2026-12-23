@@ -78,13 +78,11 @@ let script = {js|async function(page, args, reason) {
   return {ok: true, value: {deleted}};
 }|js}
 
-let nullable f = function Some value -> f value | None -> `Null
-
 let set_args ~label ~tab ({name; value; path; secure; http_only; same_site; max_age_sec} : Action.cookie) =
   `Assoc ["kind",`String "set";"label",`String label;"tabId",`Int tab;"name",`String name;"value",`String value;"path",`String path;
           "secure",`Bool secure;"httpOnly",`Bool http_only;
-          "sameSite",nullable (fun site -> `String (Action.same_site_to_wire site)) same_site;
-          "maxAgeSec",nullable (fun age -> `Int age) max_age_sec]
+          "sameSite",Json_encode.option (fun site -> `String (Action.same_site_to_wire site)) same_site;
+          "maxAgeSec",Json_encode.option (fun age -> `Int age) max_age_sec]
 
 let delete_args ~label ~tab ~name = `Assoc ["kind",`String "delete";"label",`String label;"tabId",`Int tab;"name",`String name]
 

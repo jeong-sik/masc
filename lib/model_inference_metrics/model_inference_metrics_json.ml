@@ -38,15 +38,15 @@ let bucket_metric_to_json (b : bucket_metric) : Yojson.Safe.t =
     ; "entry_count", `Int b.b_entry_count
     ; "success_count", `Int b.b_success_count
     ; "error_count", `Int b.b_error_count
-    ; "p50_latency_ms", Json_util.float_opt_to_json b.b_p50_latency_ms
-    ; "p95_latency_ms", Json_util.float_opt_to_json b.b_p95_latency_ms
+    ; "p50_latency_ms", Json_encode.float_opt b.b_p50_latency_ms
+    ; "p95_latency_ms", Json_encode.float_opt b.b_p95_latency_ms
     ; "error_rate", `Float b.b_error_rate
-    ; "total_cost_usd", Json_util.float_opt_to_json b.b_total_cost_usd
-    ; "cache_hit_ratio", Json_util.float_opt_to_json b.b_cache_hit_ratio
+    ; "total_cost_usd", Json_encode.float_opt b.b_total_cost_usd
+    ; "cache_hit_ratio", Json_encode.float_opt b.b_cache_hit_ratio
     ; "cached_input", cached_input_to_json b.b_cached_input
-    ; "input_tokens", Json_util.int_opt_to_json b.b_input_tokens
-    ; "output_tokens", Json_util.int_opt_to_json b.b_output_tokens
-    ; "cache_read_tokens", Json_util.int_opt_to_json b.b_cache_read_tokens
+    ; "input_tokens", Json_encode.int_opt b.b_input_tokens
+    ; "output_tokens", Json_encode.int_opt b.b_output_tokens
+    ; "cache_read_tokens", Json_encode.int_opt b.b_cache_read_tokens
     ]
 ;;
 
@@ -71,33 +71,33 @@ let model_stats_to_json ?(model_label = public_runtime_label) (s : model_stats)
   `Assoc
     [ "model_id", `String model_label
     ; "entry_count", `Int s.entry_count
-    ; "avg_tok_per_sec", Json_util.float_opt_to_json s.avg_tok_per_sec
-    ; "p50_tok_per_sec", Json_util.float_opt_to_json s.p50_tok_per_sec
-    ; "p95_tok_per_sec", Json_util.float_opt_to_json s.p95_tok_per_sec
-    ; "prompt_avg_tok_per_sec", Json_util.float_opt_to_json s.prompt_avg_tok_per_sec
-    ; "prompt_p50_tok_per_sec", Json_util.float_opt_to_json s.prompt_p50_tok_per_sec
-    ; "prompt_p95_tok_per_sec", Json_util.float_opt_to_json s.prompt_p95_tok_per_sec
-    ; "hw_decode_avg_tok_per_sec", Json_util.float_opt_to_json s.hw_decode_avg_tok_per_sec
-    ; "hw_decode_p50_tok_per_sec", Json_util.float_opt_to_json s.hw_decode_p50_tok_per_sec
-    ; "hw_decode_p95_tok_per_sec", Json_util.float_opt_to_json s.hw_decode_p95_tok_per_sec
-    ; "max_peak_memory_gb", Json_util.float_opt_to_json s.max_peak_memory_gb
-    ; "thinking_fraction", Json_util.float_opt_to_json s.thinking_fraction
-    ; "avg_latency_ms", Json_util.float_opt_to_json s.avg_latency_ms
-    ; "p50_latency_ms", Json_util.float_opt_to_json s.p50_latency_ms
-    ; "p95_latency_ms", Json_util.float_opt_to_json s.p95_latency_ms
-    ; "total_input_tokens", Json_util.int_opt_to_json s.total_input_tokens
-    ; "total_output_tokens", Json_util.int_opt_to_json s.total_output_tokens
-    ; "total_cache_read_tokens", Json_util.int_opt_to_json s.total_cache_read_tokens
+    ; "avg_tok_per_sec", Json_encode.float_opt s.avg_tok_per_sec
+    ; "p50_tok_per_sec", Json_encode.float_opt s.p50_tok_per_sec
+    ; "p95_tok_per_sec", Json_encode.float_opt s.p95_tok_per_sec
+    ; "prompt_avg_tok_per_sec", Json_encode.float_opt s.prompt_avg_tok_per_sec
+    ; "prompt_p50_tok_per_sec", Json_encode.float_opt s.prompt_p50_tok_per_sec
+    ; "prompt_p95_tok_per_sec", Json_encode.float_opt s.prompt_p95_tok_per_sec
+    ; "hw_decode_avg_tok_per_sec", Json_encode.float_opt s.hw_decode_avg_tok_per_sec
+    ; "hw_decode_p50_tok_per_sec", Json_encode.float_opt s.hw_decode_p50_tok_per_sec
+    ; "hw_decode_p95_tok_per_sec", Json_encode.float_opt s.hw_decode_p95_tok_per_sec
+    ; "max_peak_memory_gb", Json_encode.float_opt s.max_peak_memory_gb
+    ; "thinking_fraction", Json_encode.float_opt s.thinking_fraction
+    ; "avg_latency_ms", Json_encode.float_opt s.avg_latency_ms
+    ; "p50_latency_ms", Json_encode.float_opt s.p50_latency_ms
+    ; "p95_latency_ms", Json_encode.float_opt s.p95_latency_ms
+    ; "total_input_tokens", Json_encode.int_opt s.total_input_tokens
+    ; "total_output_tokens", Json_encode.int_opt s.total_output_tokens
+    ; "total_cache_read_tokens", Json_encode.int_opt s.total_cache_read_tokens
     ; "cached_input", cached_input_to_json s.cached_input
-    ; "total_cache_creation_tokens", Json_util.int_opt_to_json s.total_cache_creation_tokens
-    ; "total_reasoning_tokens", Json_util.int_opt_to_json s.total_reasoning_tokens
+    ; "total_cache_creation_tokens", Json_encode.int_opt s.total_cache_creation_tokens
+    ; "total_reasoning_tokens", Json_encode.int_opt s.total_reasoning_tokens
     ; "usage_sample_count", `Int s.usage_sample_count
     ; "telemetry_sample_count", `Int s.telemetry_sample_count
     ; "usage_missing_count", `Int s.usage_missing_count
     ; "telemetry_missing_count", `Int s.telemetry_missing_count
     ; "coverage_status", `String (coverage_status_to_string s.coverage_status)
-    ; "primary_coverage_stage", Json_util.string_opt_to_json s.primary_coverage_stage
-    ; "primary_coverage_reason", Json_util.string_opt_to_json s.primary_coverage_reason
+    ; "primary_coverage_stage", Json_encode.string_opt s.primary_coverage_stage
+    ; "primary_coverage_reason", Json_encode.string_opt s.primary_coverage_reason
     ; ( "coverage_reason_counts"
       , `List
           (List.map
@@ -106,7 +106,7 @@ let model_stats_to_json ?(model_label = public_runtime_label) (s : model_stats)
              s.coverage_reason_counts) )
     ; "success_count", `Int s.success_count
     ; "error_count", `Int s.error_count
-    ; "total_cost_usd", Json_util.float_opt_to_json s.total_cost_usd
+    ; "total_cost_usd", Json_encode.float_opt s.total_cost_usd
     ; "avg_tool_calls_per_turn", `Float s.avg_tool_calls_per_turn
     ; "total_tool_calls", `Int s.total_tool_calls
     ; ( "top_tools"
@@ -121,34 +121,34 @@ let model_stats_to_json ?(model_label = public_runtime_label) (s : model_stats)
                 `Assoc
                   [ "ts_unix", `Float r.re_ts_unix
                   ; "outcome", `String r.re_outcome
-                  ; "stop_reason", Json_util.string_opt_to_json r.re_stop_reason
-                  ; "turn_lane", Json_util.string_opt_to_json r.re_turn_lane
-                  ; "input_tokens", Json_util.int_opt_to_json r.re_input_tokens
-                  ; "output_tokens", Json_util.int_opt_to_json r.re_output_tokens
+                  ; "stop_reason", Json_encode.string_opt r.re_stop_reason
+                  ; "turn_lane", Json_encode.string_opt r.re_turn_lane
+                  ; "input_tokens", Json_encode.int_opt r.re_input_tokens
+                  ; "output_tokens", Json_encode.int_opt r.re_output_tokens
                   ; ( "cache_read_tokens"
-                    , Json_util.int_opt_to_json r.re_cache_read_tokens )
+                    , Json_encode.int_opt r.re_cache_read_tokens )
                   ; ( "cache_creation_tokens"
-                    , Json_util.int_opt_to_json r.re_cache_creation_tokens )
-                  ; "latency_ms", Json_util.float_opt_to_json r.re_latency_ms
-                  ; "prompt_tok_per_sec", Json_util.float_opt_to_json r.re_prompt_tok_per_sec
-                  ; "peak_memory_gb", Json_util.float_opt_to_json r.re_peak_memory_gb
-                  ; "cost_usd", Json_util.float_opt_to_json r.re_cost_usd
+                    , Json_encode.int_opt r.re_cache_creation_tokens )
+                  ; "latency_ms", Json_encode.float_opt r.re_latency_ms
+                  ; "prompt_tok_per_sec", Json_encode.float_opt r.re_prompt_tok_per_sec
+                  ; "peak_memory_gb", Json_encode.float_opt r.re_peak_memory_gb
+                  ; "cost_usd", Json_encode.float_opt r.re_cost_usd
                   ; "tools_count", `Int r.re_tools_count
                   ; ( "usage_reported"
-                    , Json_util.bool_opt_to_json r.re_usage_reported )
+                    , Json_encode.bool_opt r.re_usage_reported )
                   ; ( "telemetry_reported"
-                    , Json_util.bool_opt_to_json r.re_telemetry_reported )
-                  ; "usage_trust", Json_util.string_opt_to_json r.re_usage_trust
+                    , Json_encode.bool_opt r.re_telemetry_reported )
+                  ; "usage_trust", Json_encode.string_opt r.re_usage_trust
                   ; ( "usage_anomaly_reasons"
                     , `List
                         (List.map
                            (fun reason -> `String reason)
                            r.re_usage_anomaly_reasons) )
-                  ; "coverage_reason", Json_util.string_opt_to_json r.re_coverage_reason
-                  ; "coverage_stage", Json_util.string_opt_to_json r.re_coverage_stage
-                  ; "streaming_ttfrc_ms", Json_util.float_opt_to_json r.re_streaming_ttfrc_ms
-                  ; "streaming_inter_chunk_count", Json_util.int_opt_to_json r.re_streaming_inter_chunk_count
-                  ; "streaming_inter_chunk_avg_ms", Json_util.float_opt_to_json r.re_streaming_inter_chunk_avg_ms
+                  ; "coverage_reason", Json_encode.string_opt r.re_coverage_reason
+                  ; "coverage_stage", Json_encode.string_opt r.re_coverage_stage
+                  ; "streaming_ttfrc_ms", Json_encode.float_opt r.re_streaming_ttfrc_ms
+                  ; "streaming_inter_chunk_count", Json_encode.int_opt r.re_streaming_inter_chunk_count
+                  ; "streaming_inter_chunk_avg_ms", Json_encode.float_opt r.re_streaming_inter_chunk_avg_ms
                   ])
              s.recent_entries) )
     ; "buckets", `List (List.map bucket_metric_to_json s.buckets)
@@ -159,7 +159,7 @@ let to_json (agg : aggregate) : Yojson.Safe.t =
   let latency_bucket_to_json b =
     `Assoc
       [ "lo", `Int b.lo_ms
-      ; "hi", Json_util.int_opt_to_json b.hi_ms
+      ; "hi", Json_encode.int_opt b.hi_ms
       ; "n", `Int b.count
       ]
   in
@@ -281,11 +281,11 @@ let compute_cost_latency_json ~base_path ~window_minutes =
     |> List.map (fun (m : model_stats) ->
       `Assoc
         [ "agent", `String (public_runtime_lane_label m.model_id)
-        ; "in_tok", Json_util.int_opt_to_json m.total_input_tokens
-        ; "out_tok", Json_util.int_opt_to_json m.total_output_tokens
-        ; "cost", Json_util.float_opt_to_json m.total_cost_usd
-        ; "p50_ms", Json_util.float_opt_to_json m.p50_latency_ms
-        ; "p95_ms", Json_util.float_opt_to_json m.p95_latency_ms
+        ; "in_tok", Json_encode.int_opt m.total_input_tokens
+        ; "out_tok", Json_encode.int_opt m.total_output_tokens
+        ; "cost", Json_encode.float_opt m.total_cost_usd
+        ; "p50_ms", Json_encode.float_opt m.p50_latency_ms
+        ; "p95_ms", Json_encode.float_opt m.p95_latency_ms
         ])
   in
   (* Public matrix keeps cost shape without exporting provider/model identities. *)
@@ -300,7 +300,7 @@ let compute_cost_latency_json ~base_path ~window_minutes =
       [ `List
           (List.map
              (fun (m : model_stats) ->
-                Json_util.float_opt_to_json m.total_cost_usd)
+                Json_encode.float_opt m.total_cost_usd)
              model_stats_list)
       ]
   in
@@ -319,7 +319,7 @@ let compute_cost_latency_json ~base_path ~window_minutes =
   let latency_bucket_to_json (b : latency_bucket) =
     `Assoc
       [ "lo", `Int b.lo_ms
-      ; "hi", Json_util.int_opt_to_json b.hi_ms
+      ; "hi", Json_encode.int_opt b.hi_ms
       ; "n", `Int b.count
       ]
   in
@@ -332,9 +332,9 @@ let compute_cost_latency_json ~base_path ~window_minutes =
           ; "grid", `List grid
           ] )
     ; "latencyBuckets", `List (List.map latency_bucket_to_json latency_buckets)
-    ; "p50", Json_util.float_opt_to_json global_p50
-    ; "p95", Json_util.float_opt_to_json global_p95
-    ; "total_cost_usd", Json_util.float_opt_to_json total_cost_usd
+    ; "p50", Json_encode.float_opt global_p50
+    ; "p95", Json_encode.float_opt global_p95
+    ; "total_cost_usd", Json_encode.float_opt total_cost_usd
     ; "window_minutes", `Int window_minutes
     ; "cost_ledger_read", cost_read_to_json cost_read
     ; "generated_at", `Float (Time_compat.now ())

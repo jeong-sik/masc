@@ -106,7 +106,6 @@ let owned ~trace ~uid i =
 let scope i = match i.source with Thought _ -> Laws.Private | Panel _ | Panel_delivery _ | Dialogue _ -> Laws.Scoped
 
 open Result.Syntax
-let map_option f = function None -> `Null | Some x -> f x
 let str s = `String s
 let nonblank s = String.trim s <> ""
 let optional_string = function
@@ -118,8 +117,8 @@ let optional_string = function
 let source_to_json = function
   | Dialogue d -> `List [str "dialogue"; Keeper_fork_dialogue.to_json d]
   | Thought r ->
-    `List [ str "turn"; str r.turn; str r.call; map_option str r.resource;
-            map_option Fun.id r.channel ]
+    `List [ str "turn"; str r.turn; str r.call; Json_encode.option str r.resource;
+            Json_encode.option Fun.id r.channel ]
   | Panel_delivery p ->
     `List [str "delivery";str p.installation;str p.output;str p.event]
   | Panel p ->
@@ -164,8 +163,8 @@ let invitation_of_json json =
 (* The fixed tuple is the private store format. Public projections below
    use named fields. No optional field can silently shift position. *)
 let input_to_json i =
-  `List [str i.keeper; str i.trace; str i.parent; map_option str i.task;
-         map_option str i.basis; str i.persona; str i.route; str i.subject;
+  `List [str i.keeper; str i.trace; str i.parent; Json_encode.option str i.task;
+         Json_encode.option str i.basis; str i.persona; str i.route; str i.subject;
          str i.context; source_to_json i.source]
 ;;
 
@@ -195,7 +194,7 @@ let optional_tokens = function
 ;;
 
 let draft_to_json d =
-  let tokens = map_option (fun n -> `Int n) in
+  let tokens = Json_encode.option (fun n -> `Int n) in
   `Assoc [ "text", str d.text; "runtime", str d.runtime;
            "input_tokens", tokens d.input_tokens; "output_tokens", tokens d.output_tokens ]
 ;;
@@ -242,7 +241,7 @@ let pocket i ~sequence ~basis result =
   let relevance = basis_for i basis in
   let origin =
     match i.source with
-    | Thought r -> `Assoc ["tool_use_id", str r.call; "resource", map_option str r.resource]
+    | Thought r -> `Assoc ["tool_use_id", str r.call; "resource", Json_encode.option str r.resource]
     | Dialogue d -> `Assoc ["network",str (Keeper_fork_dialogue.network d.address)]
     | Panel_delivery p -> `Assoc ["webhook_event_id",str p.event]
     | Panel p ->
@@ -250,7 +249,7 @@ let pocket i ~sequence ~basis result =
               "channel", str p.channel_id; "thread_id", str p.thread]
   in
   `Assoc [ "fork_id", str (id i); "sequence", str (Int64.to_string sequence);
-           "parent", str i.parent; "source", origin; "task_at_fork", map_option str i.task;
+           "parent", str i.parent; "source", origin; "task_at_fork", Json_encode.option str i.task;
            "subject", str i.subject;
            "basis", str (match Laws.relevance_of relevance with
                          | Current -> "current" | Historical -> "historical");

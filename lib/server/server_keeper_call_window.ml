@@ -45,7 +45,7 @@ let read ~config ~scope ~keeper_name ~limit selection =
       available (Keeper_tool_call_index.rows_between ~store:(store ()) ~keeper_name ~from ~until ~limit ())
     in
     let fields = match scope with
-      | `Workspace -> [ "ledger_from", Json_util.float_opt_to_json window.ledger_from ]
+      | `Workspace -> [ "ledger_from", Json_encode.float_opt window.ledger_from ]
       | `Personal -> []
     in
     Ok (bounded ~from ~until ~truncated:window.truncated window.entries fields)

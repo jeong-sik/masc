@@ -619,8 +619,8 @@ let surface_status_json_for_selection
     ([ ("schema", `String "masc.dashboard_surface.v1")
      ; ("installed_release", installed_evidence)
      ; ("status", `String status)
-     ; ("binary_source_identity", Json_util.string_opt_to_json binary_source_identity)
-     ; ("dashboard_source_identity", Json_util.string_opt_to_json dashboard_source_identity)
+     ; ("binary_source_identity", Json_encode.string_opt binary_source_identity)
+     ; ("dashboard_source_identity", Json_encode.string_opt dashboard_source_identity)
      ; ("source_provenance", `String
           (match installed, asset_resolution with
            | Installed_dashboard.Bound _, _ -> "installed_manifest"
@@ -637,17 +637,17 @@ let surface_status_json_for_selection
              | Unknown_identity -> "unknown"
              | Fresh | Mismatched _ -> "declared_build_source")))
      ; ("index_present", `Bool index_present)
-     ; ("assets_root", Json_util.string_opt_to_json surface_assets_root)
-     ; ("dashboard_asset_root", Json_util.string_opt_to_json surface_dashboard_root)
+     ; ("assets_root", Json_encode.string_opt surface_assets_root)
+     ; ("dashboard_asset_root", Json_encode.string_opt surface_dashboard_root)
      ; ( "dashboard_manifest_root"
-       , Json_util.string_opt_to_json
+       , Json_encode.string_opt
            (Option.map
               (fun (manifest : Build_identity.dashboard_assets_provenance) ->
                 manifest.snapshot_root)
               manifest_identity) )
-     ; ("build_stamp_path", Json_util.string_opt_to_json surface_stamp_path)
+     ; ("build_stamp_path", Json_encode.string_opt surface_stamp_path)
      ; ( "index_sha256"
-       , Json_util.string_opt_to_json
+       , Json_encode.string_opt
            (match loaded_index with
             | Ok body -> Some Agent_core_sha256.(digest_string body |> to_hex)
             | Error _ -> None) )

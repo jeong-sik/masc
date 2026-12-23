@@ -35,19 +35,18 @@ let source_id = function
   | Read_result { source_id; _ } -> source_id
 
 let after = function After cursor -> cursor | Since _ -> None
-let nullable = function Some text -> `String text | None -> `Null
 
 let to_json request =
   let head = [ "kind", `String (Kind.to_string (kind request)); "request_id", `String (request_id request) ] in
   match request with
   | Read_records { source_id; position = After cursor; _ } ->
-    `Assoc (head @ [ "source_id", `String source_id; "after", nullable cursor ])
+    `Assoc (head @ [ "source_id", `String source_id; "after", Json_encode.string_opt cursor ])
   | Read_records { source_id; position = Since seconds; _ } ->
     `Assoc (head @ [ "source_id", `String source_id; "after", `Null; "since", `Float seconds ])
   | Read_file { source_id; commit; path; _ } ->
     `Assoc (head @ [ "source_id", `String source_id; "commit", `String commit; "path", `String path ])
   | Read_result { original_request_id; source_id; sha256; offset; _ } ->
-    `Assoc (head @ [ "original_request_id", `String original_request_id; "source_id", nullable source_id;
+    `Assoc (head @ [ "original_request_id", `String original_request_id; "source_id", Json_encode.string_opt source_id;
                      "sha256", `String sha256; "offset", `Int offset ])
 
 let refuse text = Error (`Log_error ("a kept request " ^ text))

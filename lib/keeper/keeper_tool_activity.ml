@@ -32,9 +32,9 @@ let emit_tool_exec
                    | None -> `Null )
                ; "provider", `String provider
                ; "keeper_name", `String meta.name
-               ; "keeper_turn_id", Json_util.int_opt_to_json keeper_turn_id
+               ; "keeper_turn_id", Json_encode.int_opt keeper_turn_id
                ; "agent_core_turn", `Int agent_core_turn
-               ; "task_id", Json_util.string_opt_to_json task_id
+               ; "task_id", Json_encode.string_opt task_id
                ; "source", `String "keeper_in_turn"
                ; "tool_io_redacted", `Bool board_tool
                ])

@@ -269,7 +269,7 @@ let row_json (row : row) =
     ; "source_incarnation", `String (Int64.to_string row.source_incarnation)
     ; "state", `String "pending"
     ; "source_arrived_at", `Float row.source_arrived_at
-    ; "first_admitted_at", Json_util.float_opt_to_json row.first_admitted_at
+    ; "first_admitted_at", Json_encode.float_opt row.first_admitted_at
     ]
 ;;
 
@@ -343,7 +343,7 @@ let preview_json ~workspace rows =
     ; "would_cancel", `Int (List.length rows)
     ; "keeper_counts", counts_json (count_by (fun (row : row) -> row.keeper_name) rows)
     ; "source_counts", counts_json (count_by (fun row -> row.source_label) rows)
-    ; "oldest_age_seconds", Json_util.float_opt_to_json (oldest_age_seconds rows)
+    ; "oldest_age_seconds", Json_encode.float_opt (oldest_age_seconds rows)
     ; "rows", `List (List.map row_json rows)
     ]
 ;;

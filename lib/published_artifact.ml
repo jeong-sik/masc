@@ -109,13 +109,12 @@ let request_of_json json =
     | _ -> Error "updates require a valid id and expected_revision together" in
   Ok { update; title; summary; format; content; task_id; goal_id }
 
-let option_json = function None -> `Null | Some text -> `String text
 let revision_fields (r : revision) =
     [ "revision", `Int r.revision; "title", `String r.title
     ; "summary", `String r.summary; "format", `String (format_name r.format)
     ; "author", `String r.author; "created_at", `String r.created_at
     ; "body", Tool_output.normalized_artifact_ref_to_json r.body
-    ; "task_id", option_json r.task_id; "goal_id", option_json r.goal_id ]
+    ; "task_id", Json_encode.string_opt r.task_id; "goal_id", Json_encode.string_opt r.goal_id ]
 
 let revision_to_json r = `Assoc (revision_fields r)
 

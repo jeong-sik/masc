@@ -141,7 +141,6 @@ type phase = Attached | Observing | Failed of string | Detaching | Detached
 
 open Result.Syntax
 let string value = `String value
-let optional f = function None -> `Null | Some value -> f value
 let strings values = `List (List.map string values)
 let field fields name = List.assoc name fields
 let text name = function
@@ -163,7 +162,7 @@ let finite = function
        | FP_nan | FP_infinite -> Error "expected finite timestamp")
   | _ -> Error "expected numeric timestamp"
 let evidence_to_json (e : evidence) =
-  `Assoc ["uri", string e.uri; "sha256", optional string e.sha256]
+  `Assoc ["uri", string e.uri; "sha256", Json_encode.option string e.sha256]
 let evidence_of_json json =
   let* fields = Json_decode_fields.object_fields ~context:"evidence" ~required:["uri"; "sha256"] json in
   let* uri = text "uri" (field fields "uri") in
@@ -183,7 +182,7 @@ let row_to_json (r : row) =
   `Assoc ["id", string r.id; "lane_id", string r.lane_id;
     "kind", string (kind_to_string r.kind); "title", string r.title;
     "observed_at", `Float r.observed_at; "subject_id", string r.subject_id;
-    "clock", optional clock_to_json r.clock; "actor", optional string r.actor;
+    "clock", Json_encode.option clock_to_json r.clock; "actor", Json_encode.option string r.actor;
     "fields", `Assoc r.fields; "evidence", `List (List.map evidence_to_json r.evidence);
     "related_ids", strings r.related_ids]
 let row_of_json json =
@@ -210,8 +209,8 @@ let row_of_json json =
        fields; evidence; related_ids }
 let coverage_to_json (c : coverage) =
   `Assoc ["source_id", string c.source_id; "incarnation", string c.incarnation;
-    "cursor", optional string c.cursor; "complete", `Bool c.complete;
-    "detail", optional string c.detail]
+    "cursor", Json_encode.option string c.cursor; "complete", `Bool c.complete;
+    "detail", Json_encode.option string c.detail]
 let coverage_of_json json =
   let* f = Json_decode_fields.object_fields ~context:"coverage"
     ~required:["source_id"; "incarnation"; "cursor"; "complete"; "detail"] json in
@@ -314,7 +313,7 @@ let package_to_json (p : package) =
            | Some label -> ["image_label", `Assoc ["key", string label.label_key; "value", string label.label_value]]),
         `Assoc ["cpus", `Float container.resources.cpus;
           "memory_bytes", `Intlit (Int64.to_string container.resources.memory_bytes);
-          "pids", optional (fun value -> `Int value) container.resources.pids;
+          "pids", Json_encode.option (fun value -> `Int value) container.resources.pids;
           "max_reply_bytes", `Int container.resources.max_reply_bytes]
     | Host_process specification ->
         ["runtime", string "host_process"]
@@ -351,14 +350,14 @@ let package_to_json (p : package) =
     @ ["id", string p.id; "revision", string p.revision; "title", string p.title;
     "contributions", strings (List.map (function Observe -> "observe" | Derive -> "derive" | Act -> "act") p.contributions);
     ] @ image @ ["command", strings p.command; "directory", string p.directory;
-    "action_tool", optional string p.action_tool;
+    "action_tool", Json_encode.option string p.action_tool;
     "state_storage", `String (match p.state_storage with Ephemeral -> "ephemeral" | Persistent -> "persistent");
     "tool_invocation", `String (match p.tool_invocation with Direct -> "direct" | Host_context -> "host_context");
     "exported_tools", strings p.exported_tools;
     "outputs", output_ports_to_json p.outputs;
     "refresh_policy", `String (match p.refresh_policy with Every_hint -> "every_hint" | Source_changes -> "source_changes");
     "model_access", `String (match p.model_access with Model_disabled -> "disabled" | Host_sampling -> "host_sampling");
-    "binding_schema", optional Fun.id p.binding_schema;
+    "binding_schema", Json_encode.option Fun.id p.binding_schema;
     "presentation", Lane_addon_presentation.to_json p.presentation;
     "skills_directory", (match p.skills_directory with None -> `Null
       | Some path -> string (Skill_resource_path.to_string path));

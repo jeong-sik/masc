@@ -76,12 +76,12 @@ let action_log_entry_to_yojson (entry : action_log_entry) =
   `Assoc
     [ "trace_id", `String entry.trace_id
     ; "actor", `String entry.actor
-    ; "remote_session_id", Json_util.string_opt_to_json entry.remote_session_id
+    ; "remote_session_id", Json_encode.string_opt entry.remote_session_id
     ; "remote_client_type", `String (remote_client_type_to_string entry.remote_client_type)
     ; "action_type", `String (Operator_action_catalog.to_string entry.action_type)
     ; "target_type"
       , `String (Operator_action_constants.target_type_to_string entry.target_type)
-    ; "target_id", Json_util.string_opt_to_json entry.target_id
+    ; "target_id", Json_encode.string_opt entry.target_id
     ; "delegated_tool", `String entry.delegated_tool
     ; ( "confirmation_state"
       , `String (confirmation_state_to_string entry.confirmation_state) )

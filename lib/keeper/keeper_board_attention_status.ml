@@ -233,16 +233,13 @@ let read_problem_to_yojson = function
     `Assoc [ "kind", `String "rows_unreadable"; "rows", `Int rows ]
 ;;
 
-let option_to_yojson to_yojson = function
-  | None -> `Null
-  | Some value -> to_yojson value
 ;;
 
 let keeper_status_to_yojson (status : keeper_status) =
   `Assoc
     [ "keeper_name", `String status.keeper_name
     ; ( "waiting"
-      , option_to_yojson
+      , Json_encode.option
           (fun (waiting : waiting) ->
              `Assoc
                [ "count", `Int waiting.count
@@ -250,7 +247,7 @@ let keeper_status_to_yojson (status : keeper_status) =
                ])
           status.waiting )
     ; ( "failed"
-      , option_to_yojson
+      , Json_encode.option
           (fun (failed : failed) ->
              `Assoc
                [ "count", `Int failed.count

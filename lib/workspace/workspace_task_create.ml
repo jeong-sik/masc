@@ -243,7 +243,7 @@ let add_task_unannounced_with_result
                | Error (`Link msg) -> Error (Goal_link_write_failed msg)
                | Error (`Backlog msg) -> Error (Backlog_write_failed msg)
                | Ok _ ->
-                 let created_by_json = Json_util.string_opt_to_json created_by in
+                 let created_by_json = Json_encode.string_opt created_by in
                  Workspace_task_classify.emit_task_activity
                    config
                    ~agent_name:actor
@@ -253,11 +253,11 @@ let add_task_unannounced_with_result
                      (`Assoc
                          [ "task_id", `String task_id
                          ; "title", `String title
-                         ; "goal_id", Json_util.string_opt_to_json goal_id
+                         ; "goal_id", Json_encode.string_opt goal_id
                          ; "priority", `Int priority
                          ; "created_by", created_by_json
                          ; ( "predecessor_task_id"
-                           , Json_util.string_opt_to_json predecessor_task_id )
+                           , Json_encode.string_opt predecessor_task_id )
                          ]);
                  let _ =
                    broadcast ~audience:System_record
@@ -403,7 +403,7 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
             | Ok _ ->
               List.iter
                 (fun ((task : Masc_domain.task), goal_id) ->
-                   let created_by_json = Json_util.string_opt_to_json task.created_by in
+                   let created_by_json = Json_encode.string_opt task.created_by in
                    Workspace_task_classify.emit_task_activity
                      config
                      ~agent_name:actor
@@ -413,7 +413,7 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
                        (`Assoc
                            [ "task_id", `String task.id
                            ; "title", `String task.title
-                           ; "goal_id", Json_util.string_opt_to_json goal_id
+                           ; "goal_id", Json_encode.string_opt goal_id
                            ; "priority", `Int task.priority
                            ; "created_by", created_by_json
                            ]))

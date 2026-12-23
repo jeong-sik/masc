@@ -465,10 +465,6 @@ let decode_request (frame : string) : (request * string, string) result =
 
 (* --- result trailer --- *)
 
-let opt_json to_json = function
-  | None -> `Null
-  | Some x -> to_json x
-
 (* [plan] names the box the mode asks for. For [Effect] it keeps its wire
    value "unrestricted" although the Effect box is a filesystem allowlist
    (RFC effect-mode-stays-inside-the-keeper-root): a shim is replaced on its
@@ -527,10 +523,10 @@ let render_trailer ?execution_receipt (t : trailer) : string =
   let body =
     `Assoc
       ([ "v", `Int (int_of_major t.v)
-      ; "exit", opt_json (fun i -> `Int i) t.exit
-      ; "signal", opt_json (fun i -> `Int i) t.signal
+      ; "exit", Json_encode.option (fun i -> `Int i) t.exit
+      ; "signal", Json_encode.option (fun i -> `Int i) t.signal
       ; "timed_out", `Bool t.timed_out
-      ; "shim_error", opt_json (fun s -> `String s) t.shim_error
+      ; "shim_error", Json_encode.option (fun s -> `String s) t.shim_error
       ]
       @ (if t.observed_syscalls = [] then []
          else [ "observed_syscalls", `List (List.map (fun i -> `Int i) t.observed_syscalls) ])

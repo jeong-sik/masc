@@ -352,7 +352,7 @@ let board_post_dashboard_json ?base_path ?current_vote
           ("comment_count", `Int p.reply_count);
           ("created_at_iso", `String (Masc_domain.iso8601_of_unix_seconds p.created_at));
           ("updated_at_iso", `String (Masc_domain.iso8601_of_unix_seconds p.updated_at));
-          ("hearth", Json_util.string_opt_to_json p.hearth);
+          ("hearth", Json_encode.string_opt p.hearth);
           ("hearth_count", `Int (match p.hearth with Some _ -> 1 | None -> 0));
           ("author_identity", board_actor_identity_json author);
         ]

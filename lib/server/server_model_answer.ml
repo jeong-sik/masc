@@ -4,8 +4,6 @@ module Wire = Runtime_models_wire
 
 type fields = (string * Yojson.Safe.t) list
 
-let texts values : Yojson.Safe.t = `List (List.map (fun value -> `String value) values)
-
 (* --- A save that landed --- *)
 
 (* The folder of the key files serves every workspace of the computer, and
@@ -69,7 +67,7 @@ let saved ~warnings (edit : Runtime.models_edit) =
         ~none:`Null
         ~some:(fun changes -> `List (List.map Wire.change_to_yojson changes))
         edit.undo )
-  ; "warnings", texts (left_behind edit @ warnings)
+  ; "warnings", Json_encode.string_list (left_behind edit @ warnings)
   ]
 ;;
 
@@ -84,13 +82,12 @@ let places_calling (account : Runtime_schema.provider) config =
     (Runtime_schema.steps_by_place config)
 ;;
 
-let said write : _ -> Yojson.Safe.t = Option.fold ~none:`Null ~some:write
 let flag value = `Bool value
 
 let said_of_model ({ id; context; tools; _ } : Runtime_model_discovery.model) : fields =
   [ "model", `String id
-  ; "window", said (fun tokens -> `Int tokens) context
-  ; "takes_tools", said flag tools
+  ; "window", Json_encode.option (fun tokens -> `Int tokens) context
+  ; "takes_tools", Json_encode.option flag tools
   ]
 ;;
 
@@ -106,9 +103,9 @@ let listed_by_account models : Yojson.Safe.t =
     =
     `Assoc
       (said_of_model model
-       @ [ "takes_images", said flag model.supports_image_input
+       @ [ "takes_images", Json_encode.option flag model.supports_image_input
          ; ( "efforts"
-           , said
+           , Json_encode.option
                (fun levels -> `List (List.map level levels))
                (Runtime_model_thinking.offered efforts) )
          ; "thinking_switch", `Bool switch

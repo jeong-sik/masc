@@ -212,21 +212,21 @@ let ready_fields (ready : ready) =
   in
   [ "runtime_class", `String ready.runtime_class
   ; "name", `String (Keeper_id.Keeper_name.to_string ready.name)
-  ; "group", Json_util.string_opt_to_json ready.group
+  ; "group", Json_encode.string_opt ready.group
   ; "meta", brief_meta_to_json meta
   ; "status", `String ready.status
   ; "phase", `String ready.phase
   ; "health", `String ready.health
   ; "paused", `Bool meta.paused
-  ; "next_action", Json_util.string_opt_to_json ready.next_action
+  ; "next_action", Json_encode.string_opt ready.next_action
   ; ( "last_failure"
     , match ready.last_failure with
       | Some { cause; at_unix } ->
         `Assoc [ "cause", `String cause; "at_unix", float_opt_json at_unix ]
       | None -> `Null )
-  ; "runtime_blocker_summary", Json_util.string_opt_to_json ready.runtime_blocker_summary
+  ; "runtime_blocker_summary", Json_encode.string_opt ready.runtime_blocker_summary
   ; ( "runtime_blocker_signature"
-    , Json_util.string_opt_to_json ready.runtime_blocker_signature )
+    , Json_encode.string_opt ready.runtime_blocker_signature )
   ; "attention", Keeper_status_bridge_blocker.attention_to_yojson ready.attention
   ; ( "runtime_lane_observation"
     , match ready.runtime_lane with

@@ -112,7 +112,7 @@ let to_json reason =
     ; "source", `String reason.source
     ; "severity", `String (severity_to_string reason.severity)
     ; "summary", `String reason.summary
-    ; ( "next_action", Json_util.string_opt_to_json reason.next_action )
+    ; ( "next_action", Json_encode.string_opt reason.next_action )
     ] @ extra)
 ;;
 

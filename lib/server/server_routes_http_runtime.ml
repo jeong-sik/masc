@@ -282,9 +282,9 @@ let otel_health_json () =
     ; "exporter_degraded", `Bool degraded
     ; "consecutive_failures", `Int (Otel_spans.consecutive_failures ())
     ; ( "last_successful_export_unix",
-        Json_util.float_opt_to_json (Otel_spans.last_successful_export ()) )
+        Json_encode.float_opt (Otel_spans.last_successful_export ()) )
     ; ( "last_degradation_error",
-        Json_util.string_opt_to_json (Otel_spans.last_degradation_error ()) )
+        Json_encode.string_opt (Otel_spans.last_degradation_error ()) )
     ]
 ;;
 
@@ -656,7 +656,7 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
         (List.map Keeper_types_profile.keeper_toml_config_error_to_json
            keeper_config_errors) );
     ( "keeper_config_probe_error",
-      Json_util.option_to_yojson
+      Json_encode.option
         Keeper_types_profile.keeper_config_probe_error_to_json
         keeper_config_probe_error );
     ( "keeper_config_unknown_key_count",

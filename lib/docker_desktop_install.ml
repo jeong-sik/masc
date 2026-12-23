@@ -20,30 +20,11 @@ let checksum body =
 let require_macos = function
   | Sandbox_readiness.Macos _ -> Ok ()
   | Linux _ | Unsupported -> Error Unsupported_host
-let same_file a b =
-  a.Unix.st_dev=b.Unix.st_dev && a.st_ino=b.st_ino && a.st_kind=b.st_kind
-  && a.st_uid=b.st_uid && a.st_perm=b.st_perm && a.st_size=b.st_size
-  && a.st_mtime=b.st_mtime && a.st_ctime=b.st_ctime
-let file_digest path =
-  try
-    let before = Unix.lstat path in
-    if before.st_kind <> Unix.S_REG || before.st_uid <> Unix.geteuid () || before.st_perm land 0o077 <> 0
-    then Error Invalid_file else
-    In_channel.with_open_bin path (fun input ->
-      let opened = Unix.fstat (Unix.descr_of_in_channel input) in
-      if not (same_file before opened) then Error Invalid_file else
-      let buffer = Bytes.create 65536 in
-      let rec read hash = match In_channel.input input buffer 0 (Bytes.length buffer) with
-        | 0 ->
-          if not (same_file opened (Unix.fstat (Unix.descr_of_in_channel input)))
-            || not (same_file opened (Unix.lstat path)) then Error Invalid_file
-          else Ok (Agent_core_sha256.(to_hex (get hash)), opened.st_size)
-        | count -> read (Agent_core_sha256.feed_string hash (Bytes.sub_string buffer 0 count)) in
-      read Agent_core_sha256.empty)
-  with Sys_error _ | Unix.Unix_error _ -> Error Invalid_file
 let verify_digest ~path ~sha256 ~size =
-  let* actual, actual_size = file_digest path in
-  if actual=sha256 && actual_size=size then Ok () else Error Digest_mismatch
+  Installer_file.verify ~path ~sha256 ~size
+  |> Result.map_error (function
+       | Installer_file.Unreadable -> Invalid_file
+       | Installer_file.Other_bytes -> Digest_mismatch)
 let verify_app ~run app =
   let* _ = run ["/usr/bin/codesign";"--verify";"--deep";"--strict";"-R";requirement;app]
     |> Result.map_error (fun () -> Signature_rejected) in
@@ -97,7 +78,7 @@ let acquire ~host ~run =
       let* _ = run ["/usr/bin/curl";"--fail";"--silent";"--show-error";"--location";
         "--proto";"=https";"--proto-redir";"=https";"--output";path;url]
         |> Result.map_error (fun () -> Download_failed) in
-      let* actual,size = file_digest path in
+      let* actual,size = Option.to_result ~none:Invalid_file (Installer_file.digest path) in
       if actual <> sha256 || size <= 0 then Error Digest_mismatch else
       let () = preserve := true in
       let result, cleaned = mounted ~run ~directory ~path (fun app ->
@@ -131,13 +112,7 @@ let install_staged ~temp_dir ~run ~source ~sha256 ~size =
     Fun.protect ~finally:(fun () -> if !cleanup then cleanup_directory ~directory ~path) (fun () ->
       let output = open_out_gen [Open_creat;Open_excl;Open_wronly;Open_binary] 0o600 path in
       Fun.protect ~finally:(fun () -> close_out_noerr output) (fun () ->
-        In_channel.with_open_bin source (fun input ->
-          let buffer = Bytes.create 65536 in
-          let rec copy remaining =
-            let count = In_channel.input input buffer 0 (min remaining (Bytes.length buffer)) in
-            if count <> 0 then (output_bytes output (Bytes.sub buffer 0 count); copy (remaining-count)) in
-          copy size;
-          if In_channel.input_char input <> None then raise (Sys_error "larger than selected artifact"));
+        Installer_file.copy ~source output ~size;
         close_out output);
       let* () = verify_digest ~path ~sha256 ~size in
       cleanup := false;
@@ -152,9 +127,9 @@ let install_staged ~temp_dir ~run ~source ~sha256 ~size =
       | Error error -> if cleaned then Error error else Error (Cleanup_required directory))
   with Sys_error _ | Unix.Unix_error _ -> Error Invalid_file
 let install_privileged ~run ~source ~sha256 ~size =
-  if Unix.geteuid () <> 0 then Error Installer_failed else
-  (* Root-owned sticky system directory: inherited TMPDIR may be user-controlled. *)
-  install_staged ~temp_dir:"/private/tmp" ~run ~source ~sha256 ~size
+  match Installer_file.root_staging_directory () with
+  | None -> Error Installer_failed
+  | Some temp_dir -> install_staged ~temp_dir ~run ~source ~sha256 ~size
 let completion_of_output output =
   try match Yojson.Safe.from_string output with
     | `Assoc fields when List.length fields = 5 &&

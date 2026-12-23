@@ -273,6 +273,8 @@ Proof.
   - simpl. destruct (Nat.ltb_spec low high) as [Hlt | Hge].
     + pose proof (Nat.lt_div2 (high - low) ltac:(lia)) as Hhalf.
       set (middle := low + Nat.div2 (high - low)) in *.
+      assert (Hmid : low <= middle < high) by (unfold middle; lia).
+      clearbody middle.
       destruct (Nat.ltb_spec (t middle) w) as [Hm | Hm].
       * apply IH; try lia; try exact Hmono; try exact Ha.
         intros a H. pose proof (Hmono a middle ltac:(lia) ltac:(lia)). lia.

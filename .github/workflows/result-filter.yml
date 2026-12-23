@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: result-filter-${{ github.ref }}
+  group: music-timeline-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,5 +33,38 @@ jobs:
         with:
           name: proof
           path: out
+          if-no-files-found: ignore
+          retention-days: 3
+
+  page:
+    name: The rules as JavaScript
+    needs: proof
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-ocaml-toolchain
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: proof
+          path: proof
+      - name: Compile
+        run: |
+          set -euo pipefail
+          eval "$(opam env)"
+          command -v js_of_ocaml || opam install -y js_of_ocaml-compiler.6.4.1
+          eval "$(opam env)"
+          mkdir -p page && cd page
+          cp ../proof/music_timeline_laws.ml ../proof/music_timeline_laws.mli ../proofs/extra/music_rules.ml .
+          ocamlfind ocamlc -package js_of_ocaml-compiler.runtime -linkpkg music_timeline_laws.mli music_timeline_laws.ml music_rules.ml -o rules.byte
+          js_of_ocaml --version
+          js_of_ocaml --opt 3 rules.byte -o music-rules.js
+          ls -l music-rules.js; gzip -9 -c music-rules.js | wc -c
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: page
+          path: page
           if-no-files-found: ignore
           retention-days: 3

@@ -284,6 +284,7 @@ const dashboardGateQuery = graphql`
               }
             }
             phase
+            waitsForPerson
           }
         }
         ... on DashboardGateApprovalQueueUnavailable {

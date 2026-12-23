@@ -2054,6 +2054,143 @@ describe('workspaces/work', () => {
     }
   })
 
+  it('shows a Channel Gate decision as decided, never as a changed request, and keeps a judged row open', async () => {
+    const listeners = new Set<observerModule.ObserverListener>()
+    const spy = vi.spyOn(observerModule, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    // The payloads are what keeper_approval_queue_projection.ml sends: a resolution carries no sequence.
+    const event = (type: string, payload: Record<string, unknown>) => {
+      const data = { type, payload }
+      for (const listener of [...listeners]) listener({ id: null, event: type, data, raw: JSON.stringify(data) })
+    }
+    const posts: unknown[] = []
+    let settlePost: (response: Response) => void = () => {}
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST' && url === '/api/v1/dashboard/gate/resolve') {
+        posts.push(JSON.parse(String(init.body)))
+        return new Promise<Response>((resolve) => { settlePost = resolve })
+      }
+      if (isDashboardGateRead(url)) {
+        // The list still holds both rows: it was read before either decision.
+        return Promise.resolve(jsonResponse({
+          data: gqlDashboardGateData({
+            approvalQueue: {
+              __typename: 'DashboardGateApprovalQueueReady',
+              items: [
+                gqlDashboardGatePendingItem({ approvalId: 'gate-47', keeperName: 'reviewer', toolName: 'Post the report', sequence: 47, waitingSec: 120 }),
+                gqlDashboardGatePendingItem({ approvalId: 'gate-49', keeperName: 'reviewer', toolName: 'Update the schedule', sequence: 49, waitingSec: 30 }),
+              ],
+            },
+          }),
+        }))
+      }
+      if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
+      if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
+      return Promise.resolve(jsonResponse({ goals: [] }))
+    }) as typeof fetch
+    const row = (name: string) => [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+      .find((button) => button.textContent?.includes(name))!
+    const approve = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
+      .find((button) => button.textContent?.includes('승인 (Approve)'))
+
+    try {
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await vi.waitFor(() => expect(row('Post the report')).toBeDefined())
+      row('Post the report').click()
+      await flushUi()
+
+      // The judge wrote its summary: the request is the one on the screen, so it can still be answered.
+      event('approval:summary_updated', { id: 'gate-47', keeper_name: 'reviewer', tool_name: 'Post the report', sequence: 47 })
+      await flushUi()
+      expect(container.textContent).not.toContain('SSE 변경 감지됨')
+      expect(container.querySelector('.md-detail .tla')?.getAttribute('data-locked')).toBe('false')
+
+      // The operator approves, and the server announces that decision before it answers the POST.
+      approve()!.click()
+      await flushUi()
+      expect(posts).toEqual([expect.objectContaining({ id: 'gate-47', decision: 'approve' })])
+      event('approval:resolved', { id: 'gate-47', keeper_name: 'reviewer', tool_name: 'Post the report', decision: 'approve' })
+      await flushUi()
+      expect(container.querySelector('.md-detail [data-testid="inbox-gate-decided"]')).not.toBeNull()
+      expect(container.textContent).not.toContain('대상 리비전이 변경되었습니다')
+      expect(container.textContent).not.toContain('sse-')
+      expect(approve()).toBeUndefined()
+
+      // A list read before the decision brings the row back. It stays decided.
+      settlePost(jsonResponse({ ok: true }))
+      await flushUi(12)
+      expect(container.querySelector('.md-detail [data-testid="inbox-gate-decided"]')).not.toBeNull()
+      expect(approve()).toBeUndefined()
+
+      // The other request was not decided.
+      row('Update the schedule').click()
+      await flushUi()
+      expect(container.querySelector('[data-testid="inbox-gate-decided"]')).toBeNull()
+      expect(approve()?.disabled).toBe(false)
+
+      event('approval:resolved', { id: 'gate-49', keeper_name: 'reviewer', tool_name: 'Update the schedule', decision: 'reject:not now' })
+      await flushUi()
+      expect(container.querySelector('[data-testid="inbox-gate-decided"]')).not.toBeNull()
+      expect(approve()).toBeUndefined()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('names the approval mode on the whole Inbox and says when a held call waits for a person despite it', async () => {
+    const mode = (value: string) => ({ __typename: 'DashboardGateModeReady', mode: value, configured: true })
+    const held = JSON.stringify({ tool: 'keeper_surface_post', effect: 'posts_elsewhere', sources: ['slack_account'] })
+    const gate = (workspaceMode: string) => ({
+      ...gqlDashboardGateData({
+        approvalQueue: {
+          __typename: 'DashboardGateApprovalQueueReady',
+          items: [
+            gqlDashboardGatePendingItem({ approvalId: 'person', toolName: 'outside_text', inputJson: held, sequence: 47, waitsForPerson: true, waitingSec: 120 }),
+            gqlDashboardGatePendingItem({ approvalId: 'judge', toolName: 'outside_text_auto', inputJson: held, sequence: 48, waitsForPerson: false, waitingSec: 30 }),
+          ],
+        },
+        hitl: gqlDashboardGateHitl({ gateMode: mode(workspaceMode), externalGateMode: mode('ALWAYS_ALLOW') }),
+      }),
+    })
+    let workspaceMode = 'ALWAYS_ALLOW'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gate(workspaceMode) })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    const open = async () => {
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await vi.waitFor(() => expect(container.querySelectorAll('.wk-row-btn')).toHaveLength(2))
+    }
+    const pick = async (index: number) => {
+      container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')[index]!.click()
+      await flushUi()
+    }
+    const personOnly = () => container.querySelector('[data-testid="inbox-gate-person-only"]')
+
+    await open()
+    const controls = container.querySelector('[data-testid="inbox-gate-controls"]')!
+    expect(controls.querySelector('summary')!.textContent).toContain('모두 자동으로 허용합니다')
+    expect(controls.querySelector<HTMLSelectElement>('select[aria-label="워크스페이스 Gate 모드"]')!.value).toBe('always_allow')
+    await pick(0)
+    expect(personOnly()).not.toBeNull()
+    await pick(1)
+    expect(personOnly()).toBeNull()
+
+    // With the mode on Manual every request waits for a person, so nothing needs explaining.
+    render(null, { container })
+    resourceCache.clearAll()
+    workspaceMode = 'MANUAL'
+    await open()
+    await pick(0)
+    expect(personOnly()).toBeNull()
+  })
+
   it('reads the Channel Gate again when the Inbox opens after a Gate notice came while it was closed', async () => {
     let gateReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

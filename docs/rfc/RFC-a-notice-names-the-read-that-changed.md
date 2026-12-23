@@ -846,9 +846,9 @@ TUI:
 - 별칭을 시험하던 시험. 옛 회귀 시험은 지운다(`docs/constitution.xml:458-459`).
 - 남은 listener 파일(42개 중 L1~L6 이 옮기지 않은 것)을 `followReads` 로 옮긴다. 5파일씩 PR 을 나눈다.
 - 날 Keeper 사건은 그 내용을 그리는 화면만 받는다(채팅, 미리보기). 다시 읽기를 정하는 데 쓰지 않는다.
-  - Inbox 의 행 표시(「SSE 변경 감지됨」)도 이런 화면이다. 그 행의 결정 단추는 사건이 실어 온 revision 을 기다린다.
+  - Inbox 의 「결정됨」 표시도 이런 화면이다. `approval:resolved` 가 이름을 댄 요청은 결정 단추를 거둔다. 요청의 id·입력·순번은 기다리는 동안 바뀌지 않아서 다른 승인 사건은 행을 바꾸지 않는다.
     - 행 id 를 싣는 날 사건은 승인 대기열의 셋뿐이다: `approval:pending`·`approval:resolved`·`approval:summary_updated`(`lib/keeper/keeper_approval_queue_projection.ml`). id 는 Channel Gate 행의 `id` 다.
-    - 그래서 Inbox 는 이 셋을 닫힌 표 `INBOX_ROW_EVENTS`(사건 종류 → 목록 → id 칸)로 읽는다. 별칭 표와 문자열 추출을 거치지 않는다(묶음 3).
+    - Inbox 는 그중 요청을 끝내는 `approval:resolved` 하나만 읽는다. 별칭 표와 문자열 추출을 거치지 않는다.
     - 도구 승인·질문·waiting inventory 사건은 Keeper 이름만 싣는다. 옛 길에서도 행을 고르지 못했다.
 - 별칭 표를 지우기 전까지, `followReads` 로 옮긴 목록은 별칭 표가 만드는 이름으로 캐시에 등록하지 않는다.
   - 별칭 표는 날 사건마다 문자열 이름을 만들어 그 이름의 캐시 답을 stale 로 표시한다(`observer.ts`). 옮긴 목록은 그 날 사건에 다시 읽지 않으므로 stale 로 남는다.

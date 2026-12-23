@@ -316,21 +316,80 @@ let test_slack_answer_requires_the_original_registration_after_restart () =
     (Late.take (make ()) ~base_path ~keeper_name:keeper ~tool_name:"Edit"
        ~args:input ~slack_registration:original () = None)
 
-let test_legacy_slack_click_cannot_become_an_ordinary_answer () =
-  with_journal @@ fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path ->
+let test_v3_structured_scope_and_slack_owner_contract () =
+  (* Scope isolation rides the structured v3 [scope] field rather than free-form
+     actor prefixes, and v3 [note_timed_out] rows enforce mandatory paired
+     [slack_owner_fingerprint] presence by scope. *)
+  with_journal @@ fun ~clock:_ ~journal ~make ~remove:_ ~base_path ->
+  with_slack_owner @@ fun ~bot:_ ~registration ~reviewer ->
   let first = make () and tool_name = "Edit" and args = edit_input "lib/a.ml" in
-  let approval_id = "legacy" and tool_call_id = "old" in
+  let approval_id = "structured-slack" and tool_call_id = "old" in
   Late.note_timed_out first ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
-    ~tool_name ~args ();
-  ignore (Late.remember_late first ~base_path ~keeper_name:keeper ~tool_call_id
-    ~approval_id ~actor:"slack:U1" Registry.Approve ());
+    ~tool_name ~args ~slack_registration:registration
+    ~slack_owner_registration:registration ();
+  check remember_outcome "Slack ask remembered with registered reviewer"
+    (Late.Remembered { tool_name })
+    (Late.remember_late first ~base_path ~keeper_name:keeper ~tool_call_id
+       ~approval_id ~reviewer ~actor:"operator-without-slack-prefix" Registry.Approve ());
   let restored = make () in
-  let take ?slack_registration () =
-    Late.take restored ~base_path ~keeper_name:keeper ~tool_name ~args ?slack_registration ()
-  in
-  check bool "no ordinary approval from an old Slack actor" true (take () = None);
-  check bool "no backfill from today's registration" true
-    (take ~slack_registration:(String.make 64 'a') () = None)
+  check bool "ordinary call cannot consume a Slack-scoped answer even with non-slack actor"
+    true
+    (Late.take restored ~base_path ~keeper_name:keeper ~tool_name ~args () = None);
+  check bool "matching Slack scope consumes the answer"
+    true
+    (Late.take restored ~base_path ~keeper_name:keeper ~tool_name ~args
+       ~slack_registration:registration () = Some Registry.Approve);
+  (* Corrupt v3 rows: Slack ask missing slack_owner_fingerprint, plain ask with
+     unexpected slack_owner_fingerprint, and unknown scope must each fence restore. *)
+  List.iter
+    (fun (label, row) ->
+       Out_channel.with_open_bin journal (fun out ->
+         output_string out (Yojson.Safe.to_string row ^ "\n"));
+       let fenced = make () in
+       check bool (label ^ " fences restore as Corrupt_journal") true
+         (match Late.journal_error fenced with
+          | Some (Late.Corrupt_journal _) -> true
+          | Some (Late.Journal_unavailable _) | None -> false))
+    [ ( "v3 slack note_timed_out missing slack_owner_fingerprint"
+      , `Assoc
+          [ "schema", `String "masc.late_approval.v3"
+          ; "op", `String "note_timed_out"
+          ; "base_path", `String workspace
+          ; "keeper", `String keeper
+          ; "tool_call_id", `String "c1"
+          ; "approval_id", `String "a1"
+          ; "tool", `String "Edit"
+          ; "scope", `String "slack"
+          ; "fingerprint", `String "abcd"
+          ; "at", `Float (Unix.gettimeofday ())
+          ] )
+    ; ( "v3 plain note_timed_out with unexpected slack_owner_fingerprint"
+      , `Assoc
+          [ "schema", `String "masc.late_approval.v3"
+          ; "op", `String "note_timed_out"
+          ; "base_path", `String workspace
+          ; "keeper", `String keeper
+          ; "tool_call_id", `String "c2"
+          ; "approval_id", `String "a2"
+          ; "tool", `String "Edit"
+          ; "scope", `String "plain"
+          ; "fingerprint", `String "abcd"
+          ; "slack_owner_fingerprint", `String "owner-digest"
+          ; "at", `Float (Unix.gettimeofday ())
+          ] )
+    ; ( "v3 row with unknown scope"
+      , `Assoc
+          [ "schema", `String "masc.late_approval.v3"
+          ; "op", `String "consume"
+          ; "consume_id", `String "c3"
+          ; "base_path", `String workspace
+          ; "keeper", `String keeper
+          ; "tool", `String "Edit"
+          ; "scope", `String "bogus_scope"
+          ; "fingerprint", `String "abcd"
+          ; "at", `Float (Unix.gettimeofday ())
+          ] )
+    ]
 
 let test_spent_decision ~phase ~answer () =
   with_journal @@ fun ~clock ~journal:_ ~make ~remove:_ ~base_path ->
@@ -741,12 +800,13 @@ let test_a_consume_without_deliver_reads_as_uncertain () =
       output_string oc
         (Yojson.Safe.to_string
            (`Assoc
-             [ ("schema", `String "masc.late_approval.v2")
+             [ ("schema", `String "masc.late_approval.v3")
              ; ("consume_id", `String "fixture-interrupted-consume")
              ; ("op", `String "consume")
              ; ("base_path", `String workspace)
              ; ("keeper", `String keeper)
              ; ("tool", `String "Edit")
+             ; ("scope", `String "plain")
              ; ( "fingerprint"
                , `String
                    (Masc.Keeper_approval_request_fingerprint.request_fingerprint
@@ -836,12 +896,13 @@ let test_later_delivery_preserves_earlier_attempt () =
       output_string oc
         (Yojson.Safe.to_string
            (`Assoc
-             [ ("schema", `String "masc.late_approval.v2")
+             [ ("schema", `String "masc.late_approval.v3")
              ; ("consume_id", `String consume_id)
              ; ("op", `String "consume")
              ; ("base_path", `String workspace)
              ; ("keeper", `String keeper)
              ; ("tool", `String "Edit")
+             ; ("scope", `String "plain")
              ; ( "fingerprint"
                , `String
                    (Masc.Keeper_approval_request_fingerprint.request_fingerprint
@@ -886,10 +947,10 @@ let test_malformed_consume_cannot_restore_approval () =
       ignore (Late.remember_late first ~approval_id ~base_path:workspace ~keeper_name:keeper
         ~tool_call_id:"malformed" ~actor:"operator" Registry.Approve ());
       let fields =
-        [ "schema", `String "masc.late_approval.v2"; "op", `String "consume";
+        [ "schema", `String "masc.late_approval.v3"; "op", `String "consume";
           "consume_id", `String "malformed-consume";
           "base_path", `String workspace; "keeper", `String keeper;
-          "tool", `String "Edit";
+          "tool", `String "Edit"; "scope", `String "plain";
           "fingerprint", `String (Masc.Keeper_approval_request_fingerprint.request_fingerprint args);
           "at", `Float (Unix.gettimeofday ()) ]
         |> List.filter (fun (name, _) -> name <> missing)
@@ -904,10 +965,10 @@ let test_malformed_consume_cannot_restore_approval () =
         (Late.take second ~base_path:workspace ~keeper_name:keeper ~tool_name:"Edit" ~args () = None);
       check bool "operator listing fails explicitly" true
         (Result.is_error (Late.uncertain_attempts second ~base_path:workspace))))
-    ["base_path"; "keeper"; "tool"; "fingerprint"; "at"]
+    ["base_path"; "keeper"; "tool"; "scope"; "fingerprint"; "at"]
 
 let test_pre_id_schema_rows_are_skipped_not_fatal () =
-  (* A row from before the schema tag existed names no v2 identity, so it
+  (* A row from before the schema tag existed names no v3 identity, so it
      cannot settle or fence anything: restore skips it, reports it, and the
      store keeps working. *)
   with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
@@ -947,7 +1008,7 @@ let test_one_foreign_row_among_valid_rows_does_not_fence_restore () =
     output_string oc
       (Yojson.Safe.to_string
          (`Assoc
-           [ ("schema", `String "masc.late_approval.v3")
+           [ ("schema", `String "masc.late_approval.v4")
            ; ("op", `String "remember_late") ])
       ^ "\n");
     close_out oc;
@@ -983,9 +1044,10 @@ let test_unreadable_row_shapes_are_all_counted () =
     output_string oc "this is not json at all\n";
     output_string oc "[1,2,3]\n";
     output_string oc "{\"schema\":\"masc.late_approval.v1\"}\n";
+    output_string oc "{\"schema\":\"masc.late_approval.v2\",\"op\":\"remember_late\"}\n";
     close_out oc;
     let second = make () in
-    check int "every unreadable shape is counted" 3
+    check int "every unreadable shape is counted" 4
       (Late.journal_skipped second);
     check bool "the restore itself stays clean" true
       (Late.journal_error second = None);
@@ -1026,7 +1088,7 @@ let test_corrupt_journal_survives_restart_until_operator_moves_it_aside () =
     ignore remove;
     Fs_compat.mkdir_p (Filename.dirname journal);
     Out_channel.with_open_bin journal (fun out ->
-      output_string out "{\"schema\":\"masc.late_approval.v2\",\"op\":\"consume\"}\n");
+      output_string out "{\"schema\":\"masc.late_approval.v3\",\"op\":\"consume\"}\n");
     (* Restart: the corrupt row fences the fresh store too. *)
     let fenced = make () in
     check bool "corruption survives the restart" true
@@ -1109,7 +1171,7 @@ let test_recycled_call_id_keeps_each_expired_approval_after_restart () =
         (Late.take final ~base_path:workspace ~keeper_name:keeper
           ~tool_name:"Edit" ~args () = None)) [args_a; args_b])
 
-let test_v2_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
+let test_v3_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
   List.iter (fun op ->
     with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:dir ->
       let approval_id = Random_id.uuid_v7 () in
@@ -1137,10 +1199,10 @@ let test_v2_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
       let corrupt_bytes = read_bytes () in
       let fenced = make () in
       let assert_corrupt () =
-        check bool (op ^ " without approval_id is a corrupt v2 row") true
+        check bool (op ^ " without approval_id is a corrupt v3 row") true
           (match Late.journal_error fenced with Some (Late.Corrupt_journal _) -> true | _ -> false) in
       assert_corrupt ();
-      check bool "restore does not treat the v2 row as a skipped schema" true
+      check bool "restore does not treat the v3 row as a skipped schema" true
         (Late.journal_skipped fenced = 0);
       check bool "the earlier valid answer cannot escape the fence" true
         (Late.take fenced ~base_path:workspace ~keeper_name:keeper ~tool_name:"Edit" ~args () = None);
@@ -1157,21 +1219,21 @@ let test_v2_ask_rows_require_approval_id_and_preserve_corrupt_bytes () =
       check string "restore, mutation and take preserve the raw corrupt evidence"
         corrupt_bytes (read_bytes ()))) ["note_timed_out"; "remember_late"]
 
-let test_consume_only_v2_row_needs_no_approval_id () =
+let test_consume_only_v3_row_needs_no_approval_id () =
   with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
     let args = edit_input "lib/a.ml" in
     Fs_compat.mkdir_p (Filename.dirname journal);
     let row = `Assoc
-      ["schema", `String "masc.late_approval.v2"; "op", `String "consume";
+      ["schema", `String "masc.late_approval.v3"; "op", `String "consume";
        "consume_id", `String "consume-without-approval";
        "base_path", `String workspace; "keeper", `String keeper;
-       "tool", `String "Edit";
+       "tool", `String "Edit"; "scope", `String "plain";
        "fingerprint", `String (Masc.Keeper_approval_request_fingerprint.request_fingerprint args);
        "at", `Float (Unix.gettimeofday ())] in
     Out_channel.with_open_bin journal (fun out ->
       output_string out (Yojson.Safe.to_string row ^ "\n"));
     let restored = make () in
-    check bool "a consume-only v2 journal restores cleanly" true
+    check bool "a consume-only v3 journal restores cleanly" true
       (Late.journal_error restored = None);
     let attempts = Result.get_ok (Late.uncertain_attempts restored ~base_path:workspace) in
     check (list string) "the consume identity retains uncertainty"
@@ -1259,8 +1321,8 @@ let () =
             test_late_claim_rechecks_the_same_ask
         ; test_case "late Slack decisions stay with their original registration across restart" `Quick
             test_slack_answer_requires_the_original_registration_after_restart
-        ; test_case "legacy Slack clicks cannot authorize ordinary calls" `Quick
-            test_legacy_slack_click_cannot_become_an_ordinary_answer
+        ; test_case "v3 structured scope and Slack owner contract" `Quick
+            test_v3_structured_scope_and_slack_owner_contract
         ; test_case "a spent decision with a changed route stays visible to its owner" `Quick
             (test_spent_decision ~phase:`Changed ~answer:Registry.Approve)
         ; test_case "a spent denial cannot cross a changed route" `Quick
@@ -1273,12 +1335,12 @@ let () =
             test_slack_permission_changes_during_approval
         ; test_case "later delivery and ack settle only their exact attempt" `Quick
             test_later_delivery_preserves_earlier_attempt
-        ; test_case "malformed v2 consume cannot resurrect approval" `Quick
+        ; test_case "malformed v3 consume cannot resurrect approval" `Quick
             test_malformed_consume_cannot_restore_approval
-        ; test_case "v2 ask rows require approval ID and preserve corrupt bytes" `Quick
-            test_v2_ask_rows_require_approval_id_and_preserve_corrupt_bytes
-        ; test_case "consume-only v2 rows need no approval ID" `Quick
-            test_consume_only_v2_row_needs_no_approval_id
+        ; test_case "v3 ask rows require approval ID and preserve corrupt bytes" `Quick
+            test_v3_ask_rows_require_approval_id_and_preserve_corrupt_bytes
+        ; test_case "consume-only v3 rows need no approval ID" `Quick
+            test_consume_only_v3_row_needs_no_approval_id
         ; test_case "pre-ID schema rows are skipped, not fatal" `Quick
             test_pre_id_schema_rows_are_skipped_not_fatal
         ; test_case "one foreign row among valid rows does not fence restore"

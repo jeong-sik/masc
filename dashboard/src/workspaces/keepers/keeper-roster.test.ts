@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { resetAuthStateForTests } from '../../core/auth'
 import { observedValue } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
@@ -207,6 +207,22 @@ describe('a roster row', () => {
     expect(seen.get('d-step-stopped')).toMatchObject({ line: '도구 준비 중 예외', words: '도구 준비 중 예외' })
     expect(seen.get('e-attempt-failed')).toMatchObject({ line: '시도 실패', words: '시도 실패', name: null })
     expect(seen.get('f-unseen')).toMatchObject({ line: '턴 실행 중', words: '턴 실행 중', hover: '턴 실행 중 · rt-1' })
+  })
+
+  it('uses the current effect check on the attention roster', () => {
+    const item = keeper('review', {
+      health: 'failing', attention: { state: 'blocked', summary: 'check the published result' },
+      last_failure: { cause: 'effect_review_required', at_unix: 3 },
+      operator_disposition: 'operator_action_required', operator_disposition_reason: 'config_invalid',
+    })
+    const view = render(html`<${KeeperRoster}
+      roster=${observedValue([item], Date.now())}
+      selectedKeeper=${null} onSelectKeeper=${vi.fn()} onCreatedKeeper=${vi.fn()}
+    />`)
+    fireEvent.click(view.getByText('주의'))
+    const action = view.container.querySelector('[data-keeper="review"] .kp-roster-side')
+    expect(action?.textContent).toContain('실행 결과 확인')
+    expect(action?.textContent).not.toContain('operator_action_required')
   })
 
   it('says a warning or a rest before a turn', () => {

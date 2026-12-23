@@ -86,6 +86,11 @@ let link_update name fields =
   | Some (`String value) when String.trim value <> "" && String.is_valid_utf_8 value -> Ok (Set value)
   | Some _ -> Error (name ^ " must be null or a nonblank UTF-8 string when supplied")
 
+let link_update_fields name = function
+  | Unspecified -> []
+  | Clear -> [ name, `Null ]
+  | Set value -> [ name, `String value ]
+
 let positive name fields =
   match List.assoc_opt name fields with
   | Some (`Int n) when n > 0 -> Ok n

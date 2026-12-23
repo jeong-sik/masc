@@ -5,6 +5,10 @@ type update = Create | Revise of { id : string; expected_revision : int }
 (** In a publication request, an omitted link is [Unspecified], JSON null is
     [Clear], and a valid string is [Set]. Stored revisions use [string option]. *)
 type link_update = Unspecified | Clear | Set of string
+
+val link_update_fields : string -> link_update -> (string * Yojson.Safe.t) list
+(** [name] as {!request_of_json} reads it back; nothing for [Unspecified]. *)
+
 type request = private
   { update : update
   ; title : string

@@ -180,6 +180,17 @@ it.each([scope, 'external_review_only', 'future_scope'])('does not expose the ge
   expect(posts).toHaveLength(0)
 })
 
+it('does not expose the generic form when a named choice is the approval', async () => {
+  const again = { type: 'object', additionalProperties: false, required: ['kind', 'confirm'], properties: {
+    kind: { type: 'string', const: 'again' },
+    confirm: { type: 'string', oneOf: [{ type: 'string', const: scope, title: 'Review and submit' }] },
+  } }
+  instances = [{ ...instance, action_schema: { type: 'object', properties: { action: again } } }]
+  const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  await view.findByRole('alert')
+  expect(view.queryByTestId('addon-action-form')).toBeNull()
+})
+
 it('requires an explicit confirmation on the real Add-ons tab and reads the same receipt after admission', async () => {
   const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
   const panel = await view.findByTestId('addon-workshop')

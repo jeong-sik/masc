@@ -6,8 +6,9 @@ before the worker sees it. The worker checks what reaches it by the same
 schemas (problem_of), so a field is named here and nowhere else.
 
 A person fills the action in a form the host draws from this schema, so its
-titles and descriptions are the words of that form. The Keepers' tools take the
-same values by the schemas of exports, which are worded for a model."""
+titles and descriptions are the words of that form. A Keeper that sends an
+action through the host reads the same words. The tools a Keeper plays with
+are the exports, which have schemas of their own."""
 from __future__ import annotations
 
 from enum import StrEnum
@@ -55,14 +56,14 @@ def problem_of(schema: Mapping[str, object], given: Iterable[str]) -> str | None
 
 
 def asked(schema: Mapping[str, object], title: str, description: str | None = None,
-          names: Mapping[str, str] | None = None) -> dict[str, object]:
+          names: Mapping[str, str] = MappingProxyType({})) -> dict[str, object]:
     """[schema] as the form asks for it: under [title], with [description] below. [names] says each value of
     an enum in words; a value without one is an error when the worker starts."""
     kept = {key: value for key, value in schema.items() if key not in ("title", "description", "enum")}
     worded: dict[str, object] = {**kept, "title": title}
     if description is not None:
         worded["description"] = description
-    if names is not None:
+    if "enum" in schema:
         worded["oneOf"] = [{"type": "string", "const": value, "title": names[value]}
                            for value in cast(list[str], schema["enum"])]
     return worded
@@ -102,7 +103,7 @@ THEN_NAMES: Mapping[str, str] = MappingProxyType(
     {Then.NEXT: "다음 캠페인 시작", Then.DESIGN: "새 시나리오로 시작", Then.STOP: "종료"})
 SEAT = asked(TEXT, "자리 ID")
 NAME = asked(TEXT, "이름")
-FOLLOWS = asked(THEN, "캠페인이 끝나면", f"고르지 않으면 '{THEN_NAMES[Then.STOP]}'입니다.", THEN_NAMES)
+BY_DESIGN = f"'{THEN_NAMES[Then.DESIGN]}'은 디자이너가 낸 시나리오 제안으로 다음 캠페인을 엽니다."
 PARTY_MEMBER: dict[str, object] = {
     "type": "object", "title": "참가자", "additionalProperties": False,
     "required": ["seat", "name", "operator", "abilities"],
@@ -112,22 +113,23 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
     Action.OPEN: action_kind(
         Action.OPEN, "캠페인 시작",
         "진행 중인 캠페인이 없을 때 다음 캠페인을 열고 첫 장면을 요청합니다. 이야기의 배경과 목표를 직접 적거나, "
-        "그 둘과 규칙이 담긴 시나리오 제안을 고르세요. 참가자를 비워 두면 먼저 행동을 고른 사람이 자리를 얻습니다.",
+        "그 둘과 규칙이 담긴 시나리오 제안을 고르세요.",
         {"premise": asked(PREMISE, "이야기의 배경", "캠페인의 배경을 한 문단으로 적으세요."),
          "goal": asked(GOAL, "목표", "참가자들이 무엇을 해내야 하는지 한 줄로 적으세요."),
-         "design": asked(PROPOSAL, "시나리오 제안 ID", "제안 목록에서 고른 번호를 입력하세요. 예를 들어 4-2입니다."),
-         "then": FOLLOWS,
+         "design": asked(PROPOSAL, "시나리오 제안 ID", "제안 목록에서 고른 ID를 입력하세요. 예를 들어 4-2입니다."),
+         "then": asked(THEN, "캠페인이 끝나면", f"{BY_DESIGN} 고르지 않으면 '{THEN_NAMES[Then.STOP]}'입니다.", THEN_NAMES),
          "language": asked(LANGUAGE, "진행 언어", "한국어로 진행하려면 ko를 입력하세요."),
          "theme": asked(THEME, "화면 테마", f"고르지 않으면 '{THEME_NAMES[DEFAULT_THEME]}'입니다.", THEME_NAMES),
          "ruleset": asked(RULESET, "규칙", f"고르지 않으면 '{RULESET_NAMES[DEFAULT_RULESET]}'입니다.", RULESET_NAMES),
          "pictures": asked(PICTURES, "장면 그림", "운영자가 정한 그림 모델로 장면마다 그림을 그립니다. "
                                              "고르지 않으면 그리지 않습니다."),
          "party": {"type": "array", "items": PARTY_MEMBER, "title": "참가자 목록",
-                   "description": "자리, 이름, 운영자 여부와 능력치를 담은 배열을 입력하세요. 운영자 자리는 하나까지입니다."}},
+                   "description": "자리, 이름, 운영자 여부와 능력치를 담은 배열을 입력하세요. 운영자 자리는 하나까지입니다. "
+                                  "[]를 입력하면 먼저 행동을 고른 사람이 자리를 얻습니다."}},
         ["language", "party"]),
     Action.DECLARE: action_kind(
         Action.DECLARE, "행동 선택", "참가자 한 명이 이번 라운드에 할 행동을 고릅니다. 주사위는 테이블이 굴립니다.",
-        {"seat": SEAT, "option": asked(OPTION, "선택지 번호", "장면이 내놓은 선택지의 번호입니다. 첫 번째 선택지는 1입니다."),
+        {"seat": SEAT, "option": asked(OPTION, "선택지 번호", "장면의 선택지 목록에서 몇 번째인지 적으세요. 첫 번째 선택지는 1입니다."),
          "intent": asked(INTENT, "행동 의도", "이 행동을 어떻게 할지 적으세요.")}, ["seat", "option", "intent"]),
     Action.RESOLVE: action_kind(
         Action.RESOLVE, "라운드 마감", "현재 라운드의 선택을 확정하고 다음 장면을 요청합니다.",
@@ -138,7 +140,7 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
         {"seat": SEAT, "name": NAME, "abilities": ABILITIES}, ["seat", "name", "abilities"]),
     Action.THEN: action_kind(
         Action.THEN, "종료 후 진행 설정", "지금 캠페인이 끝나면 이어서 진행할지 정합니다.",
-        {"then": asked(THEN, "캠페인이 끝나면", names=THEN_NAMES)}, ["then"]),
+        {"then": asked(THEN, "캠페인이 끝나면", BY_DESIGN, THEN_NAMES)}, ["then"]),
     Action.END: action_kind(
         Action.END, "캠페인 종료", "테이블이 답을 기다리는 질문이 없을 때 현재 캠페인을 끝냅니다. "
                               "설정한 다음 단계가 시작될 수 있습니다.", {}, []),

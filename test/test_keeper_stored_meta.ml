@@ -1039,17 +1039,44 @@ let test_meta_without_a_read_back_is_read_from_its_file () =
     (no_read_back_warnings name ~since:before)
 ;;
 
-(* {1 The premise for an Owner that has written nothing} *)
-
-(* Such an Owner holds what the decoder gave for a file of another process.
-   Its read-back is that file's read only when one more trip through the
-   snapshot leaves a decoded meta as it is. *)
 let read_back label meta =
   match Store.snapshot_read_back meta with
   | Ok read -> read
   | Error detail -> Alcotest.failf "%s: the snapshot does not read back: %s" label detail
 ;;
 
+(* A file that does not decode counts as no meta, so writing one would lose
+   what the file held. *)
+let test_a_meta_that_does_not_read_back_leaves_the_file () =
+  with_workspace
+  @@ fun ~clock:_ config ->
+  let name = "stored-meta-refused-write" in
+  let meta = busy_meta name in
+  let expect_file label =
+    match Store.read_meta config name with
+    | Ok (Some stored) -> check_same_meta label (read_back label meta) stored
+    | Ok None -> Alcotest.failf "%s: the file does not decode" label
+    | Error detail -> Alcotest.failf "%s: %s" label detail
+  in
+  (match Store.replace_snapshot config meta with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  expect_file "the first write";
+  let not_a_number =
+    let usage = { meta.runtime.usage with last_turn_ts = Float.nan } in
+    { meta with runtime = { meta.runtime with usage } }
+  in
+  (match Store.replace_snapshot config not_a_number with
+   | Error _ -> ()
+   | Ok () -> Alcotest.fail "a meta with a timestamp that is no number was written");
+  expect_file "after the refused write"
+;;
+
+(* {1 The premise for an Owner that has written nothing} *)
+
+(* Such an Owner holds what the decoder gave for a file of another process.
+   Its read-back is that file's read only when one more trip through the
+   snapshot leaves a decoded meta as it is. *)
 let test_read_back_of_a_decoded_meta_is_that_meta () =
   with_workspace
   @@ fun ~clock:_ config ->
@@ -1143,6 +1170,12 @@ let () =
             "an Owner meta that has no read-back"
             `Quick
             test_meta_without_a_read_back_is_read_from_its_file
+        ] )
+    ; ( "the write is refused"
+      , [ Alcotest.test_case
+            "a meta that does not read back"
+            `Quick
+            test_a_meta_that_does_not_read_back_leaves_the_file
         ] )
     ; ( "read-back premise"
       , [ Alcotest.test_case

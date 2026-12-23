@@ -60,19 +60,24 @@ let evict_cached_parsed_meta ~path =
   File_version_cache.Strict.forget parsed_meta_stat_cache path
 ;;
 
-(** The one durable snapshot write: normal serializer plus atomic durable
-    commit.  The Owner write path ([replace_snapshot]) is its only caller;
-    every reader in this module decodes and never writes. *)
-let snapshot_payload meta = meta |> meta_to_json |> Yojson.Safe.pretty_to_string
+let snapshot_payload = Yojson.Safe.pretty_to_string
 
+(** The one durable snapshot write: checked serializer plus atomic durable
+    commit.  The Owner write path ([replace_snapshot]) is its only caller;
+    every reader in this module decodes and never writes. A meta its own
+    reader would refuse is not written: the file it would replace still reads,
+    and a file that does not read counts as no meta at all. *)
 let persist_snapshot ?ownership_root path meta =
-  evict_cached_parsed_meta ~path;
-  let payload = snapshot_payload meta in
-  Fun.protect
-    ~finally:(fun () -> evict_cached_parsed_meta ~path)
-    (fun () ->
-      Keeper_fs.save_bytes_durable_atomic ?ownership_root path payload
-      |> settle_durable_replace path)
+  match current_write_json meta with
+  | Error detail ->
+    Error (Printf.sprintf "metadata %s is not written, it would not read back: %s" path detail)
+  | Ok json ->
+    evict_cached_parsed_meta ~path;
+    Fun.protect
+      ~finally:(fun () -> evict_cached_parsed_meta ~path)
+      (fun () ->
+        Keeper_fs.save_bytes_durable_atomic ?ownership_root path (snapshot_payload json)
+        |> settle_durable_replace path)
 ;;
 
 (** Issue #28844: one corrupt meta file used to produce an identical WARN on
@@ -219,7 +224,7 @@ let snapshot_read_back (written : Keeper_meta_contract.keeper_meta) =
   match
     decode_snapshot_content
       ~context:("snapshot of keeper " ^ written.name)
-      (snapshot_payload written)
+      (snapshot_payload (meta_to_json written))
   with
   | Decoded meta -> Ok meta
   | Not_json detail | Not_current_schema detail -> Error detail

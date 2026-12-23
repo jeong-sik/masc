@@ -1,11 +1,10 @@
-(** Who opens this computer's camera, what the worker says about it, and whose
-    requests its page answers.
+(** Who opens this computer's camera, and what the worker says about it.
 
     The rack, a cable and a result row can only ask. A click on the page that
     this worker serves opens the camera, and only the page that opened it is
     believed about it. A page that stops answering proves nothing, so the
-    worker then calls the camera unconfirmed, never stopped. Another site can
-    lead the operator to the page, and nothing more.
+    worker then calls the camera unconfirmed, never stopped. Whose requests the
+    page answers is decided by [proofs/page_access].
 
     Times are milliseconds of one clock that never goes back. The caller reads
     the clock and makes the random names.
@@ -217,55 +216,6 @@ Definition hear (own : string) (now patience : nat) (e : event) (p : preview) :
       end
   end.
 
-(** ---- Whose request the page's server answers ---- *)
-
-Inductive purpose :=
-  | Look  (** Reads the page or the state. *)
-  | Act.  (** Reports an event. *)
-
-(** What a request says about itself: its path, and all the values that it
-    gives for each header. *)
-Record caller := {
-  path : string;
-  host : list string;
-  origin : list string;
-  site : list string;  (** Sec-Fetch-Site *)
-  mode : list string;  (** Sec-Fetch-Mode *)
-  destination : list string;  (** Sec-Fetch-Dest *)
-  user : list string }.  (** Sec-Fetch-User *)
-
-(** The header is given once, with this value. *)
-Definition only (value : string) (given : list string) : bool :=
-  match given with
-  | [] => false
-  | one :: rest => match rest with [] => String.eqb one value | _ :: _ => false end
-  end.
-
-(** The operator followed a link to the page. *)
-Definition followed_link (why : purpose) (c : caller) : bool :=
-  match why with
-  | Look =>
-      String.eqb (path c) "/" && only "navigate" (mode c) && only "document" (destination c)
-      && only "?1" (user c)
-  | Act => false
-  end.
-
-(** The page itself asks, or the operator typed the address. An old browser
-    names no site, and a read names no origin. *)
-Definition own_page (server : string) (why : purpose) (c : caller) : bool :=
-  match origin c with
-  | [] => match why with Look => true | Act => false end
-  | _ :: _ => only ("http://" ++ server) (origin c)
-  end
-  && match site c with
-     | [] => true
-     | _ :: _ => only "none" (site c) || only "same-origin" (site c)
-     end.
-
-(** [server] is the address that this worker listens on, with the port. *)
-Definition answered (server : string) (why : purpose) (c : caller) : bool :=
-  only server (host c) && (followed_link why c || own_page server why c).
-
 (** ---- What holds ---- *)
 
 Definition held (p : preview) : bool :=
@@ -471,49 +421,4 @@ Proof.
   destruct s as [last | until | how lease until]; unfold remaining, settle; cbn [at_stage]; [reflexivity| |];
     (split; intro H; [destruct (Nat.leb_spec until later); [lia|reflexivity]
                      |destruct (Nat.leb_spec until later); [apply Hmove|lia]]).
-Qed.
-
-Lemma only_that : forall value given, only value given = true -> given = [value].
-Proof.
-  intros value [|one [|two rest]] H; try discriminate H.
-  apply String.eqb_eq in H. subst. reflexivity.
-Qed.
-
-(** A name that leads to this computer from outside is not this worker's
-    address. *)
-Theorem another_name_gets_no_answer :
-  forall server why c, answered server why c = true -> host c = [server].
-Proof.
-  intros server why c H. unfold answered in H. apply andb_true_iff in H.
-  apply only_that. exact (proj1 H).
-Qed.
-
-(** A request that names another origin, or no origin, reports nothing. *)
-Theorem only_the_page_itself_acts :
-  forall server c, answered server Act c = true -> origin c = [("http://" ++ server)%string].
-Proof.
-  intros server c H. unfold answered in H. apply andb_true_iff in H. destruct H as [_ H].
-  cbn [followed_link orb] in H. unfold own_page in H. apply andb_true_iff in H. destruct H as [H _].
-  destruct (origin c) as [|one rest]; [discriminate H|]. apply only_that. exact H.
-Qed.
-
-(** Another site can lead the operator to the page. It reads nothing else. *)
-Theorem another_site_only_leads_to_the_page :
-  forall server why c,
-    answered server why c = true ->
-    (site c <> [] /\ site c <> ["none"%string] /\ site c <> ["same-origin"%string]) \/
-    (origin c <> [] /\ origin c <> [("http://" ++ server)%string]) ->
-    why = Look /\ path c = "/"%string /\ mode c = ["navigate"%string] /\ user c = ["?1"%string].
-Proof.
-  intros server why c H Hother. unfold answered in H. apply andb_true_iff in H. destruct H as [_ H].
-  apply orb_true_iff in H. destruct H as [H | H].
-  - destruct why; [|discriminate H]. unfold followed_link in H.
-    apply andb_true_iff in H. destruct H as [H Huser]. apply andb_true_iff in H. destruct H as [H _].
-    apply andb_true_iff in H. destruct H as [Hpath Hmode].
-    apply String.eqb_eq in Hpath. apply only_that in Hmode, Huser. repeat split; assumption.
-  - exfalso. unfold own_page in H. apply andb_true_iff in H. destruct H as [Horigin Hsite].
-    destruct Hother as [[Hs [Hnone Hsame]] | [Ho Hown]].
-    + destruct (site c) as [|one rest]; [exact (Hs eq_refl)|].
-      apply orb_true_iff in Hsite. destruct Hsite as [E | E]; apply only_that in E; [exact (Hnone E) | exact (Hsame E)].
-    + destruct (origin c) as [|one rest]; [exact (Ho eq_refl)|]. apply only_that in Horigin. exact (Hown Horigin).
 Qed.

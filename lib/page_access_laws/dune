@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rule for whose requests a page of an add-on worker
+;; answers (proofs/page_access/PageAccessLaws.v).
+
+(library
+ (name masc_page_access_laws)
+ (public_name masc.page_access_laws)
+ (wrapped false))

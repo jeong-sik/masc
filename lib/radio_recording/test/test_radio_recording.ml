@@ -13,8 +13,8 @@ let sf_exn s =
 let yt ?channel ?isrc ~artist ~title duration_s : R.reference_track =
   { source = Youtube; artist; title; channel; duration_s; isrc }
 
-let cand ?isrc ?(playable = true) ~id ~artist ~title duration_s : R.candidate_track =
-  { id; artist; title; duration_s; isrc; playable }
+let cand ?isrc ?raw_title ?channel ?(playable = true) ~id ~artist ~title duration_s : R.candidate_track =
+  { id; artist; title; raw_title; channel; duration_s; isrc; playable }
 
 let expect_winner label (res : R.selection_result) expected_id expected_tier expected_ae expected_te =
   match res.winner with
@@ -259,24 +259,19 @@ let test_p1_2_repair_and_guards () =
       | Error _ -> Alcotest.fail "expected plan"
       | Ok plan -> Alcotest.(check string) bad_channel "\"Track\"" plan.effective_artist)
     [ "Unknown Artist"; "Spotify"; "SoundCloud" ];
-  Alcotest.(check bool)
-    "unplugged compatible with live+unplugged+acoustic"
-    true
-    (R.editions_compatible "Song (Live - Unplugged)" "Song (Live Unplugged Acoustic)");
-  (* Transitive equivalence class proved in RadioRecordingLaws.v (intentional
-     fix of non-transitivity via Unplugged relative to search.py:253-260). *)
-  Alcotest.(check bool)
-    "live compatible with live+acoustic under proved equivalence"
-    true
-    (R.editions_compatible "Song (Live)" "Song (Live Acoustic)");
-  Alcotest.(check bool)
-    "live incompatible with studio"
-    false
-    (R.editions_compatible "Song (Live)" "Song");
-  Alcotest.(check bool)
-    "unplugged incompatible with studio"
-    false
-    (R.editions_compatible "Song (Unplugged)" "Song");
+  List.iter
+    (fun (a, b, want) ->
+      Alcotest.(check bool) (a ^ " | " ^ b) want (R.editions_compatible a b);
+      Alcotest.(check bool) (b ^ " | " ^ a) want (R.editions_compatible b a))
+    [ ("Song (Live - Unplugged)", "Song (Live Unplugged Acoustic)", true);
+      ("Song (Live)", "Song (Live Acoustic)", true);
+      ("Song (Live)", "Song (Unplugged)", true);
+      ("Song (Live Acoustic)", "Song (Unplugged)", true);
+      ("Song (Live)", "Song", false);
+      ("Song (Unplugged)", "Song", false);
+      ("Song (Live)", "Song (Acoustic)", false);
+      ("Song (Live Remix)", "Song (Live)", false);
+      ("Song (Live Cover)", "Song (Live)", false) ];
   Alcotest.(check bool)
     "MR suffix still flags karaoke"
     true
@@ -369,6 +364,7 @@ let test_same_recording_cases () =
     [ "Me & Mr Jones"; "Amy Winehouse - Me & Mr Jones"; "AMY WINEHOUSE - ME & MR JONES"; "Mr Jones"; "Mr Blue Sky";
       "Mr. Brightside"; "Mr. Tambourine Man"; "MR. BIG" ];
   other ("Artist", "A B", 200) ("Artist", "AB", 200);
+  same ("Slowdive Official", "Sugar For The Pill", 271) ("Slowdive", "Sugar for the Pill", 271);
   same ("이지금 [IU Official]", "Palette", 217) ("IU", "Palette", 217);
   other ("Artist [Official]", "Song", 200) ("Official", "Song", 200);
   same ("Nirvana", "The Man Who Sold The World (MTV Unplugged)", 218)
@@ -376,12 +372,72 @@ let test_same_recording_cases () =
   same ("Shigeru Umebayashi", "Yumeji's Theme (화양연화)", 142)
     ("Shigeru Umebayashi", "Yumeji's Theme - Theme from 'In the Mood for Love'", 145);
   same ("Nile Rodgers & CHIC", "Good Times (Original 12\" Mix)", 487) ("CHIC", "Good Times", 495);
+  same ("이지금 [IU Official]", "Meaning of you (너의 의미 (feat. 김창완))", 195) ("IU", "너의 의미 (feat. 김창완)", 195);
+  same ("Singer", "Song (너의 의미 (feat. A (B)))", 200) ("Singer", "너의 의미", 200);
+  (* A title that is only close to the song's needs a length within five seconds. *)
+  same ("Singer", "Song (노래)", 200) ("Singer", "Song", 205);
+  other ("Singer", "Song (노래)", 200) ("Singer", "Song", 206);
   (* A YouTube upload may name the song first. A Topic channel never does. *)
   let reversed = ("Space Song", "Beach House (OFFICIAL AUDIO)", 321) and song = ("Beach House", "Space Song", 321) in
   check true reversed song (judge ~channel:"IndieVault" reversed song);
   check false reversed song (judge ~channel:"Space Song - Topic" reversed song);
   let isrc = isrc_exn "USRIGHT00001" and cand_isrc = isrc_exn "USWRONG00001" in
   check false reversed song (judge ~channel:"IndieVault" ~isrc ~cand_isrc reversed song)
+
+(* Which video plays an Apple Music or Spotify song. *)
+let test_video_for_a_catalogue_song () =
+  let song : R.reference_track =
+    { source = Apple_music; artist = "IU"; title = "Palette"; channel = None; duration_s = 217; isrc = None }
+  in
+  let video ?(title = "Palette") ?raw_title ?channel id duration_s =
+    cand ?raw_title ?channel ~id ~artist:"IU" ~title duration_s
+  in
+  let pick label want videos =
+    let got = (R.select_best song ~excluded_ids:[] ~preferred_isrc:None videos).winner in
+    Alcotest.(check (option string)) label want (Option.map (fun (m : R.match_record) -> m.candidate_id) got)
+  in
+  let topic = video ~channel:"IU - Topic" "video:topic" 220 in
+  let own = video ~channel:"IU" "video:own" 218 in
+  let fan = video ~channel:"Fan Uploads" "video:fan" 217 in
+  pick "the Topic channel's video plays the recording itself" (Some "video:topic") [ fan; own; topic ];
+  pick "then the artist's own channel" (Some "video:own") [ fan; own ];
+  pick "any channel will do" (Some "video:fan") [ fan ];
+  pick "a better title goes before the channel" (Some "video:fan")
+    [ video ~title:"Palette (2017)" ~channel:"IU - Topic" "video:topic" 217; fan ];
+  pick "the full title says that a video is live" None
+    [ video ~raw_title:"IU - Palette (Live)" ~channel:"IU" "video:live" 217 ];
+  let bilingual : R.reference_track = { song with title = "너의 의미"; duration_s = 193 } in
+  let inner = video ~title:"Meaning of you" ~raw_title:"Meaning of you (너의 의미)" "video:inner" 193 in
+  Alcotest.(check bool) "the full title holds the song's own name" true
+    (Option.is_some (R.select_best bilingual ~excluded_ids:[] ~preferred_isrc:None [ inner ]).winner)
+
+(* Apple Music and Spotify each answered for one 200 second track. *)
+let test_two_services_with_different_codes () =
+  let one = isrc_exn "USAAA2600001" and other = isrc_exn "USBBB2600002" in
+  let apple ?isrc ?(title = "Song") duration_s = cand ?isrc ~id:"apple:1" ~artist:"Artist" ~title duration_s in
+  let spotify ?isrc ?(title = "Song") duration_s =
+    cand ?isrc ~id:"spotify:track:1" ~artist:"Artist" ~title duration_s
+  in
+  let check label want first second =
+    Alcotest.(check string) label want (R.pair_choice_name (R.settle_pair ~duration_s:200 first second))
+  in
+  check "one code, however long" "both" (apple ~isrc:one 200) (spotify ~isrc:one 214);
+  check "one of them has no code" "both" (apple ~isrc:one 200) (spotify 214);
+  check "a reissue" "both" (apple ~isrc:one 200) (spotify ~isrc:other 205);
+  check "another length" "first" (apple ~isrc:one 200) (spotify ~isrc:other 206);
+  check "another length, the second is closer" "second" (apple ~isrc:one 190) (spotify ~isrc:other 199);
+  check "equally far" "first" (apple ~isrc:one 190) (spotify ~isrc:other 210);
+  check "a live recording" "first" (apple ~isrc:one 200) (spotify ~isrc:other ~title:"Song (Live)" 200);
+  check "two live recordings" "both" (apple ~isrc:one ~title:"Song (Live)" 200)
+    (spotify ~isrc:other ~title:"Song (Live Acoustic)" 201)
+
+let test_split_artist_tokens () =
+  List.iter
+    (fun (artist, want) -> Alcotest.(check (list string)) artist want (R.split_artist_tokens artist))
+    [ ( "Nile Rodgers x CHIC & Friends, Foo / Bar feat. Baz ft. Qux",
+        [ "Nile Rodgers"; "CHIC"; "Friends"; "Foo"; "Bar"; "Baz"; "Qux" ] );
+      ("Malcolm X", [ "Malcolm X" ]);
+      ("X Ambassadors", [ "X Ambassadors" ]) ]
 
 let test_strip_leading_artist () =
   List.iter
@@ -415,6 +471,9 @@ let () =
           Alcotest.test_case "isrc mismatch and exclusions" `Quick test_isrc_mismatch_and_exclusions;
           Alcotest.test_case "apple and spotify catalog plans" `Quick test_apple_and_spotify_catalog_plan;
           Alcotest.test_case "same recording or another one" `Quick test_same_recording_cases;
+          Alcotest.test_case "a video for a catalogue song" `Quick test_video_for_a_catalogue_song;
+          Alcotest.test_case "two services with different codes" `Quick test_two_services_with_different_codes;
+          Alcotest.test_case "artists joined in one credit" `Quick test_split_artist_tokens;
           Alcotest.test_case "a title that starts with its artist" `Quick test_strip_leading_artist;
         ] );
     ]

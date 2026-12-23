@@ -13,8 +13,10 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 from recording_decider import (
+    Pair,
     RecordingDecider,
     _parse_json_object,
+    decode_pair_response,
     decode_plan_response,
     decode_select_response,
     names_line,
@@ -22,9 +24,9 @@ from recording_decider import (
 )
 
 EXPECTED_NAMES_LINE = (
-    '{"names":{"op":["plan","select"],'
+    '{"names":{"op":["plan","select","pair"],'
     '"reference":["source","artist","title","channel","duration_s","isrc"],'
-    '"candidate":["id","artist","title","duration_s","isrc","playable"],'
+    '"candidate":["id","artist","title","raw_title","channel","duration_s","isrc","playable"],'
     '"source":["apple_music","spotify","youtube","soundcloud","local","vault"],'
     '"edition":["live","unplugged","cover","karaoke","remix","acoustic","instrumental","tempo_shifted"],'
     '"tier":["tier_isrc","tier_1","tier_swapped","tier_2"],'
@@ -33,7 +35,8 @@ EXPECTED_NAMES_LINE = (
     '"extended_tail_exact","extended_tail_edition_core"],'
     '"rejection":["derivative_only_reference","unmeasured_reference_duration","excluded_candidate",'
     '"not_playable","unmeasured_candidate_duration","isrc_mismatch","duration_exceeded",'
-    '"edition_incompatible","artist_mismatch","title_mismatch"]}}'
+    '"edition_incompatible","artist_mismatch","title_mismatch"],'
+    '"pair":["both","first","second"]}}'
 )
 
 REF = {
@@ -104,6 +107,9 @@ class RecordingContractTests(unittest.TestCase):
                                                '"channel_alias":null,"swapped_credit":null,"queries":[NaN],'
                                                '"us_bridge_query":null}}'))
         self.assertIsNone(decode_select_response('{"winner":null,"evaluations":[{"id":"x","accepted":NaN}]}'))
+        self.assertIs(decode_pair_response('{"pair":"second"}'), Pair.SECOND)
+        for line in ('{"pair":"neither"}', '{"pair":null}', '{"pair":"both","more":1}', '{"error":"no"}', "[]", ""):
+            self.assertIsNone(decode_pair_response(line), line)
         # Guard parse_constant=_invalid_number directly (would otherwise accept NaN/Infinity as float).
         self.assertIsNone(_parse_json_object('{"a":NaN}'))
         self.assertIsNone(_parse_json_object('{"a":Infinity}'))
@@ -143,6 +149,9 @@ for raw in sys.stdin:
             "artist_evidence": "primary_artist", "title_evidence": "exact_normalized", "isrc": c["isrc"],
         }
         print(json.dumps({"winner": m, "evaluations": [{"id": c["id"], "accepted": m}]}), flush=True)
+    elif req["op"] == "pair":
+        closer = min(("first", "second"), key=lambda name: abs(req[name]["duration_s"] - req["duration_s"]))
+        print(json.dumps({"pair": closer}), flush=True)
 """)
         decider = RecordingDecider(script)
         self.addAsyncCleanup(decider.close)
@@ -150,6 +159,7 @@ for raw in sys.stdin:
         self.assertEqual(plan["plan"]["queries"], ["IU Palette"])
         sel = await decider.select(REF, [CAND], excluded_ids=[], preferred_isrc=None)
         self.assertEqual(sel["winner"]["id"], "1440857781")
+        self.assertIs(await decider.pair(217, {**CAND, "duration_s": 230}, CAND), Pair.SECOND)
         await decider.close()
         self.assertIsNone(await decider.plan(REF))
 
@@ -202,11 +212,37 @@ for _raw in sys.stdin:
 
 @unittest.skipUnless(shutil.which("masc-radio-recording"), "masc-radio-recording binary not on PATH")
 class RecordingDeciderBinaryE2ETests(unittest.IsolatedAsyncioTestCase):
-    async def test_live_binary_plan_derivative_and_transitive_editions(self):
+    def installed(self) -> RecordingDecider:
         binary = shutil.which("masc-radio-recording")
         assert binary is not None
         decider = RecordingDecider(binary)
         self.addAsyncCleanup(decider.close)
+        return decider
+
+    async def test_a_video_is_chosen_by_its_channel_and_full_title(self):
+        decider = self.installed()
+        song = {**REF, "source": "apple_music", "channel": None}
+        fan = {**CAND, "id": "fan00000001", "isrc": None, "channel": "Fan Uploads", "raw_title": "IU - Palette"}
+        topic = {**fan, "id": "topic000001", "channel": "IU - Topic", "raw_title": "Palette", "duration_s": 219}
+        live = {**topic, "id": "live0000001", "raw_title": "IU - Palette (Live)"}
+        chosen = await decider.select(song, [live, fan, topic], excluded_ids=[], preferred_isrc=None)
+        self.assertIsNotNone(chosen)
+        self.assertEqual(chosen["winner"]["id"], "topic000001")
+        self.assertEqual(
+            [item for item in chosen["evaluations"] if item["id"] == "live0000001"],
+            [{"id": "live0000001", "rejected": "edition_incompatible"}])
+
+    async def test_two_services_with_different_codes(self):
+        decider = self.installed()
+        apple = {**CAND, "id": "apple:1"}
+        spotify = {**CAND, "id": "spotify:track:1", "isrc": "KRA381700002"}
+        for seconds, want in ((222, Pair.BOTH), (223, Pair.FIRST)):
+            with self.subTest(seconds=seconds):
+                self.assertIs(await decider.pair(217, apple, {**spotify, "duration_s": seconds}), want)
+        self.assertIs(await decider.pair(217, {**apple, "duration_s": 230}, spotify), Pair.SECOND)
+
+    async def test_live_binary_plan_derivative_and_transitive_editions(self):
+        decider = self.installed()
 
         plan = await decider.plan(REF)
         self.assertIsNotNone(plan)

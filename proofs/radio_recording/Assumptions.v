@@ -20,6 +20,7 @@ Print Assumptions swapped_credit_is_tier_swapped.
 Print Assumptions tier_isrc_beats_all_other_tiers.
 Print Assumptions tier1_beats_tier2.
 Print Assumptions preferred_isrc_breaks_same_tier_tie.
+Print Assumptions topic_channel_breaks_same_rank_tie.
 Print Assumptions has_isrc_breaks_same_rank_tie.
 Print Assumptions better_or_equal_refl.
 Print Assumptions better_or_equal_total.
@@ -27,6 +28,8 @@ Print Assumptions better_or_equal_trans.
 Print Assumptions select_winner_sound.
 Print Assumptions select_winner_complete.
 Print Assumptions select_winner_optimal.
+Print Assumptions pair_stays_whole_iff.
+Print Assumptions pair_drops_the_farther_one.
 
 From MascRadioRecording Require Import Composition.
 Print Assumptions verified_recording_clock_song_fits.

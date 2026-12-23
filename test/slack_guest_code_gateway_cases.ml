@@ -104,6 +104,39 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
     (List.map (fun (asked : Rig.asked) -> asked.content) !(rig.asked))
 ;;
 
+(* A mention a guest writes reads by the names on record. Slack is not asked
+   on a guest's account, so an id nobody has named stays an id. So does a
+   channel: the app's bot may be where the guest is not. *)
+let a_guest_s_mention_reads_by_the_names_on_record () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig rig.fixture.admin_user_id in
+  check string "invited" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000820");
+  rig.drain ();
+  List.iter
+    (fun (channel_id, name) ->
+       Keeper_slack_channel_names.remember ~keeper_name:Rig.keeper ~channel_id ~name)
+    [ Rig.channel, "general"; "C0PRIVATE", "hiring" ];
+  let asked_slack = !(rig.slack_calls) in
+  check string "a mention in a channel" "durable"
+    (Rig.receipt_label
+       (rig.with_bot
+          (Rig.message ~thread_ts:None ~conversation:(Some Gw.Public_channel) ~user_id:stranger
+             ~text:"<@UOWNBOT> A &amp; B <@U0NOBODY> <#C0PRIVATE>" ~ts:"1710000000.000821" ())));
+  rig.drain ();
+  (match !(rig.asked) with
+   | [ { Rig.content; delivery; operation_id = _ } ] ->
+     check string "what the Keeper reads"
+       ("@" ^ Rig.keeper ^ " A & B <@U0NOBODY> <#C0PRIVATE>") content;
+     check (option string) "where" (Some "general")
+       (match delivery.surface with
+        | Surface_ref.Slack { channel_name; _ } -> channel_name
+        | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
+        | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ -> fail "not a Slack turn")
+   | [] | _ :: _ :: _ -> fail "expected one turn");
+  check (list string) "Slack was not asked" asked_slack !(rig.slack_calls)
+;;
+
 (* The path is opened before the grant is written. A patch nobody can read may
    be the path, so none is made and nobody is let in. *)
 let a_code_lets_nobody_in_while_the_path_is_shut () =
@@ -451,6 +484,8 @@ let cases =
       a_previous_registration_cannot_open_a_guest_path
   ; test_case "a stranger becomes a guest by sending a code" `Quick
       a_stranger_becomes_a_guest_by_sending_a_code
+  ; test_case "a guest's mention reads by the names on record" `Quick
+      a_guest_s_mention_reads_by_the_names_on_record
   ; test_case "name lookup failure preserves the grant" `Quick a_lookup_failure_does_not_undo_the_grant
   ; test_case "a replacement grant withdraws the original welcome" `Quick
       a_new_grant_withdraws_the_original_welcome

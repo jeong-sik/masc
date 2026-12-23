@@ -31,7 +31,7 @@ jobs:
       - name: Test the arithmetic
         working-directory: tools/sound
         run: |
-          rustup toolchain install --profile minimal --component rustfmt,clippy
+          rustup toolchain install --profile minimal
           cargo fmt --check
           cargo clippy --release --locked --all-targets -- -D warnings
           cargo test --release --locked

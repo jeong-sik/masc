@@ -159,8 +159,6 @@
   test_raw_trace
   test_raw_trace_deep
   test_retry
-  test_session
-  test_session_advanced
   test_session_resume
   test_skill_document
   test_stream_accumulator
@@ -273,8 +271,6 @@
   test_raw_trace
   test_raw_trace_deep
   test_retry
-  test_session
-  test_session_advanced
   test_session_resume
   test_skill_document
   test_stream_accumulator

@@ -117,7 +117,7 @@ the product.
 | [`verification_report`](verification_report/) | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` |
 | [`keeper_working_context`](keeper_working_context/) | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` |
 | [`compact_cancellation`](compact_cancellation/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` |
-| [`queue_operation`](queue_operation/) | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` |
+| [`queue_operation`](queue_operation/) | `lib/keeper_runtime/keeper_event_queue.ml`, `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` |
 | [`patch_walk`](patch_walk/) | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result; `lib/runtime/runtime_execution.ml` asks which runtime client may take a run whose tools are all MASC's |
 | [`failure_progress`](failure_progress/) | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) |
 | [`radio_clock`](radio_clock/) | With a decider configured, `addons/radio/worker.py` installs `ClockShadow` to compare Python choices with `masc-radio-decide` through `lib/radio_clock_wire/radio_clock_wire.ml`. The Python clock controls audio. |
@@ -1885,6 +1885,17 @@ membership. They neither inspect text produced by a model nor promise
 that the next pass runs or that a stored summary is accurate.
 
 ### Queue operation ownership
+
+[The persistent FIFO](queue_operation/QueueOperationLaws.v) supplies the
+queue used by a Keeper. `Fifo.peek` returns the same first item as
+`Fifo.dequeue` without removing or reversing any items. The proofs cover
+construction from a list, FIFO order, size, rotation and preservation of
+the first pending item across an append. `Fifo.find_first` agrees with
+searching the full FIFO even if multiple arrivals match. The registry
+uses this lookup when reconciling a retried post. OCaml keeps the representation
+abstract and uses its standard list primitives. The size is the length
+of a materializable list. The first pending item carries no claim about
+readiness, admission, urgency or acknowledgement.
 
 `QueueOperationLaws.accepts` checks the issuer, action and address at
 the storage boundary. Turn completion needs the exact turn address.

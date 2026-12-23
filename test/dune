@@ -1358,6 +1358,7 @@
  (libraries alcotest masc_test_deps))
 
 (include stanzas/test_keeper_event_queue_state_v2_working_context_signal.inc)
+(include stanzas/test_keeper_event_queue_fifo.inc)
 (include stanzas/test_keeper_event_queue_snapshot_identity.inc)
 (include stanzas/test_keeper_event_queue_receipt_preflight.inc)
 

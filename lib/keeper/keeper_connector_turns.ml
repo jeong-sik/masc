@@ -832,12 +832,19 @@ let read_newer ~(config : Workspace.config) ~now ~keepers ~last ~before =
   if List.compare_length_with turns turns_looked_at > 0 || not (List.for_all reached windows)
   then Ok { newer = []; start = None; all = false; newer_unread = [] }
   else
-    let* (), calls =
-      calls_of ~connected:attached ~choose:(fun ~ledger_from ->
-        let retained turn = Option.exists (fun since -> calls_until turn > since) ledger_from in
-        List.filter retained turns, ())
+    let* found, unread =
+      match turns with
+      (* Any Keeper's turn makes a reader look, also one without a service. The
+         other readers of the ledger do not wait for that. *)
+      | [] -> Ok ([], [])
+      | _ :: _ ->
+        let* (), calls =
+          calls_of ~connected:attached ~choose:(fun ~ledger_from ->
+            let retained turn = Option.exists (fun since -> calls_until turn > since) ledger_from in
+            List.filter retained turns, ())
+        in
+        Ok (with_service_calls ~attached ~calls turns)
     in
-    let found, unread = with_service_calls ~attached ~calls turns in
     let unread_logs =
       List.filter_map
         (fun window ->

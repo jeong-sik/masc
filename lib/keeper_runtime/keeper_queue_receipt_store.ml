@@ -1,6 +1,9 @@
 module State = Keeper_event_queue_state
 open Result.Syntax
 
+let digest fields =
+  Agent_core_sha256.hex (Yojson.Safe.to_string (`List (List.map (fun s -> `String s) fields)))
+
 let paused_directory ~root ~keeper_name =
   Filename.concat root ("keeper-" ^ Agent_core_sha256.hex keeper_name)
 

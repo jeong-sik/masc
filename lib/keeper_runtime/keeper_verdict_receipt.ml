@@ -8,9 +8,7 @@ type admission = Insert | Resume | Confirm
 
 type retained_verdict = No_record | Forwarded_only | Incomplete_transfers | Delivered
 
-let digest fields =
-  fields |> List.map (fun s -> `String s) |> (fun fields -> `List fields)
-  |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+let digest = Keeper_queue_receipt_store.digest
 
 (* The owner directory already holds the authoritative snapshot. No new
    parent must be created during projection. The filename and content reveal

@@ -1,6 +1,10 @@
 (** The queue's per-operation files. Preflight reads the same paths and
     schedule decoder as the point lookups, without creating directories. *)
 
+val digest : string list -> string
+(** SHA-256 of the strings as a JSON list, in hex. Receipts name their
+    files and sign their sources with it. *)
+
 val paused_directory : root:string -> keeper_name:string -> string
 val paused_path : directory:string -> operator_operation_id:string -> string
 

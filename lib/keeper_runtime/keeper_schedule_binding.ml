@@ -10,9 +10,7 @@ open Result.Syntax
    transfer whose outgoing evidence is still in the outbox. *)
 type stamp = int64 * int64
 
-let digest fields =
-  fields |> List.map (fun s -> `String s) |> (fun values -> `List values)
-  |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+let digest = Keeper_queue_receipt_store.digest
 
 let address ~base_path ~keeper_name (transfer : State.accepted_transfer) =
   let* owner = Owner.resolve ~base_path ~keeper_name |> Result.map_error Owner.resolve_error_to_string in

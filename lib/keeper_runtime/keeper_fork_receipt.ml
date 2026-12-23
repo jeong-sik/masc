@@ -5,10 +5,7 @@ module Arrivals = Set.Make (Int64)
 module Verdict = Keeper_event_queue_transition_laws.Verdict
 open Result.Syntax
 
-let digest fields =
-  let bytes = Yojson.Safe.to_string (`List (List.map (fun s -> `String s) fields)) in
-  Agent_core_sha256.hex bytes
-;;
+let digest = Keeper_queue_receipt_store.digest
 
 let key ~owner ~id =
   let keeper = Keeper_id.Keeper_name.to_string (Owner.keeper_name owner) in

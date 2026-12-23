@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import { html } from '../../lib/html'
+import { render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { SettingsImportPanel } from './settings-import-panel'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+const row = (item: string, name: string, standing: unknown, changes: unknown[] = [], notes: unknown[] = []) => ({
+  item, name, standing, seen: null, changes, notes,
+})
+
+const ROWS = [
+  row('groups', 'kept.toml', { kind: 'same' }),
+  row('runtime', 'runtime.toml', { kind: 'change', diff: '--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n' }, [
+    { kind: 'tables_of_this_server', tables: ['transport'] },
+  ]),
+  row('skills', 'mine/SKILL.md', { kind: 'not_importable_yet' }),
+  row('keepers', 'alpha.toml', { kind: 'add' }, [], [{ kind: 'needs_group', group: 'lab' }, { kind: 'allows_every_tool' }]),
+  row('keepers', 'beta.toml', { kind: 'refused', reason: 'its group gone is neither here nor in the file' }),
+  row('patches', 'line.toml', { kind: 'add' }, [{ kind: 'patch_enabled', enabled: false }]),
+]
+
+describe('Settings: what a settings file would do here', () => {
+  let container: HTMLDivElement
+  let originalFetch: typeof globalThis.fetch
+  let sent: unknown[]
+  let answer: () => Response
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    sent = []
+    answer = () => jsonResponse({ ok: true, rows: ROWS })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== '/api/v1/settings/transfer/preview') return jsonResponse({ error: 'unexpected' }, 404)
+      sent.push(JSON.parse(String(init?.body)))
+      return answer()
+    }) as typeof fetch
+    render(html`<${SettingsImportPanel} />`, { container })
+  })
+
+  afterEach(() => {
+    render(null, { container })
+    container.remove()
+    globalThis.fetch = originalFetch
+    vi.restoreAllMocks()
+  })
+
+  const pick = (text: string) => {
+    const input = container.querySelector<HTMLInputElement>('[data-testid="settings-import-file"]')!
+    const file = new File([text], 'masc-settings.json', { type: 'application/json' })
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  it('says per document what would happen, what is changed on the way, and what to look at', async () => {
+    pick('{"schema_version":2}')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-import-plan"]')).not.toBeNull())
+    expect(sent).toEqual([{ bundle: { schema_version: 2 } }])
+    const standing = (name: string) =>
+      [...container.querySelectorAll<HTMLElement>('[data-standing]')]
+        .find((li) => li.textContent?.includes(name))
+    expect(standing('alpha.toml')?.dataset.standing).toBe('add')
+    expect(standing('alpha.toml')?.textContent).toContain('그룹 lab 도 같이 받아야 합니다.')
+    expect(standing('beta.toml')?.textContent).toContain('its group gone is neither here nor in the file')
+    expect(standing('line.toml')?.textContent).toContain('끈 채로 들어옵니다.')
+    expect(standing('runtime.toml')?.textContent).toContain('transport')
+    expect(standing('mine/SKILL.md')?.dataset.standing).toBe('not_importable_yet')
+    // A document that changes nothing is only counted.
+    expect(standing('kept.toml')).toBeUndefined()
+    expect(container.textContent).toContain('여기와 같은 것 1개')
+  })
+
+  it('does not send a file that is not JSON', async () => {
+    pick('[keeper]')
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    expect(sent).toEqual([])
+  })
+
+  it('shows why the server refused the file', async () => {
+    answer = () => jsonResponse({ ok: false, error: 'the file is of another version' }, 400)
+    pick('{}')
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="settings-import-plan"]')).toBeNull()
+  })
+})

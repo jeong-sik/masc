@@ -10,26 +10,8 @@ import {
   type TransferItem,
 } from '../../api/settings-transfer'
 import { toggled } from './host-account-models'
+import { SETTINGS_ITEM_LABEL } from './settings-item-label'
 import './settings-export-panel.css'
-
-const ITEM_LABEL: Readonly<Record<SettingsItem, string>> = {
-  identity_overrides: '서비스 연결 정의',
-  groups: '그룹',
-  runtime: '모델·계정·배정 (runtime.toml)',
-  prompt_overrides: '바꾼 프롬프트',
-  skills: 'Skill',
-  keepers: 'Keeper 선언',
-  patches: '패치',
-  lane_addons: 'Lane Add-on 선언',
-  candle_policy: 'Candle 정책',
-  live_parameters: '실시간 파라미터',
-  repositories: '저장소 목록',
-  presets: '프리셋',
-  approval_modes: '승인 모드',
-  lane_subscriptions: 'Lane 구독',
-  channel_bindings: '채널 연결',
-  schedules: '예약',
-}
 
 const STAYS_HERE = [
   '포트, TLS 인증서, 로그인과 권한 기록, 늘 허용한 승인',
@@ -166,7 +148,7 @@ export function SettingsExportPanel() {
               <input type="checkbox" data-item=${row.item} checked=${chosen.has(row.item)}
                 disabled=${row.holding.kind === 'unreadable' || making.kind === 'making'}
                 onChange=${() => choose(row.item)} />
-              <span>${ITEM_LABEL[row.item]}</span>
+              <span>${SETTINGS_ITEM_LABEL[row.item]}</span>
               <span className="set-export-count">${holdingText(row)}</span>
             </label>
             ${row.holding.kind === 'unreadable' && html`<div className="ap-error">${row.holding.message}</div>`}

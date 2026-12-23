@@ -17,7 +17,8 @@
  *   + expected_sha256) -> before/after cards with reload timing, the unified diff
  *   folded -> explicit save (dry_run:false) showing the resulting snapshot_id +
  *   explicit 409 conflict_cas reload handling.
- * - Opens the settings export (SettingsExportPanel) in the inspect pane.
+ * - Opens the settings export (SettingsExportPanel) and import
+ *   (SettingsImportPanel) in the inspect pane.
  */
 
 import { Check, ChevronDown, ChevronRight, Copy, Lock, Plus } from 'lucide-react'
@@ -93,6 +94,7 @@ import {
   ChangeCards, fieldChanges, numberAfterSave, reloadScopeIcon, secretValueText, variableAfterSave,
 } from './settings-change-preview'
 import { SettingsExportPanel } from './settings-export-panel'
+import { SettingsImportPanel } from './settings-import-panel'
 import { SettingsSaveBar } from './settings-save-bar'
 import { SettingsSummary } from './settings-summary'
 import { catalogKeyOf, type CatalogKey, SettingsCatalog } from './settings-catalog'
@@ -194,7 +196,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const adminLocked = !canAccessAdmin(session)
-  const canExportSettings = canAccessAdmin(session)
+  const canMoveSettings = canAccessAdmin(session)
 
   const target = props.entityId ? `keeper:${props.entityId}` : 'runtime'
   const schemaCacheKey = `settings:schema:${target}`
@@ -579,10 +581,21 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     })
   }
 
+  const openSettingsImport = () => {
+    if (busy !== null) return
+    props.onInspect({
+      title: '설정 들여오기',
+      kind: 'settings_import',
+      render: () => html`<${SettingsImportPanel} />`,
+    })
+  }
+
   const handlePreviewDiffRef = useRef(handlePreviewDiff)
   handlePreviewDiffRef.current = handlePreviewDiff
   const openSettingsExportRef = useRef(openSettingsExport)
   openSettingsExportRef.current = openSettingsExport
+  const openSettingsImportRef = useRef(openSettingsImport)
+  openSettingsImportRef.current = openSettingsImport
 
   const slashItems = useMemo<readonly SlashCommandItem[]>(() => {
     const navItems: SlashCommandItem[] = categories.map((cat) => ({
@@ -690,7 +703,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         },
       },
     ]
-    if (canExportSettings) {
+    if (canMoveSettings) {
       actionItems.push({
         id: 'action:export',
         label: '/export',
@@ -702,10 +715,21 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           setSearchQuery('')
           openSettingsExportRef.current()
         },
+      }, {
+        id: 'action:import',
+        label: '/import',
+        description: '설정 들여오기',
+        category: 'Actions',
+        keywords: ['import', 'json', '들여오기', '가져오기', '이전'],
+        disabled: busy !== null,
+        onSelect: () => {
+          setSearchQuery('')
+          openSettingsImportRef.current()
+        },
       })
     }
     return [...navItems, ...actionItems]
-  }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canExportSettings, uiLang,
+  }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canMoveSettings, uiLang,
     canInspectConnectors, canInspectStorage, selectCategory, target, adminLocked, showKeyPaths])
 
   const slashOpen = isSlashMode && !slashDismissed
@@ -1264,7 +1288,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               testId="settings-slash-menu"
             />
           </div>
-          ${canExportSettings && html`
+          ${canMoveSettings && html`
             <button
               type="button"
               className="btn-ghost"
@@ -1272,6 +1296,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               onClick=${openSettingsExport}
             >
               설정 내보내기
+            </button>
+          `}
+          ${canMoveSettings && html`
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled=${busy !== null}
+              onClick=${openSettingsImport}
+            >
+              설정 들여오기
             </button>
           `}
         </div>

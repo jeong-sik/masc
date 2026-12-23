@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { makeAccount, makeExample, makeJob, makeOffer, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeExample, makeJob, makeKeeper, makeOffer, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import type { ModelSettings } from './model-types'
 import { Body } from './models-body'
 import { modelsLine } from './models-read'
@@ -56,6 +56,29 @@ it('makes no second order when one that was left without a name is saved after a
   expect(server.sent).toHaveLength(1)
 })
 
+it('makes an order for one Keeper and moves the Keeper to it in one save', async () => {
+  act(() => { server.held.value = server.now = at('r1', { keepers: [makeKeeper('planner', 'main'), makeKeeper('writer', 'main')] }) })
+  await press(screen.getByRole('button', { name: /^writer/ }))
+  await press(screen.getByRole('button', { name: '새 순서로 따로 정하기' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  await press(form.getByRole('option', { name: /^terra/ }))
+  server.saves(at('r2'))
+  await press(form.getByRole('button', { name: /^만들기/ }))
+  expect(server.sent.map(({ changes }) => changes)).toMatchObject([[
+    { change: 'set_order', order: 'terra', steps: [{ model: 'terra' }] },
+    { change: 'assign', keepers: ['writer'], order: 'terra' },
+  ]])
+})
+
+it.each([['folds', false], ['keeps', true]])('%s the form of the first order once there is one from elsewhere, when a person has begun on it: %s', async (_, hasBegun) => {
+  cleanup()
+  server.begin(at('r1', { orders: [] }))
+  render(html`<${Scene} />`)
+  if (hasBegun) await press(within(screen.getByTestId('models-new-order')).getByRole('option', { name: /^sol/ }))
+  act(() => { server.held.value = server.now = at('r2') })
+  expect(screen.queryByTestId('models-new-order') !== null).toBe(hasBegun)
+})
+
 /** Opens the form that replaces a model, with a model on the right that its service does not list. */
 async function replaceWithNova() {
   await press(screen.getByRole('button', { name: '모델 바꾸기' }))
@@ -70,7 +93,7 @@ async function replaceWithNova() {
     await press(form.getByRole('option', { name: /^router/ }))
     await type(form.getByLabelText(/^컨텍스트 크기/), '128k')
   }
-  return { form, from, pickNova, save: () => form.getByRole('button', { name: /모두 바꾸기/ }) }
+  return { form, from, pickNova, save: () => form.getByRole('button', { name: /바꾸기$/ }) }
 }
 
 it('does not send the Keepers of an order to a model without tools, though that was right for the job chosen before it', async () => {

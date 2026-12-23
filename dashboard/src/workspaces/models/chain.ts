@@ -161,7 +161,8 @@ export function Chain({ chain, answersNow, isAwaited, startsOpen = false, onOpen
         reach=${(i: number, isShared: boolean) => reachWords(stored, chain, saved.length + i, isShared)}
         saveLabel=${say('더하기', 'Add')}
         onClose=${close}
-        onSave=${(drafts: readonly StepDraft[], save: Save) => save(addSteps(chain, drafts), close)}
+        edit=${(drafts: readonly StepDraft[]) => addSteps(chain, drafts)}
+        onSave=${(edit: Edit, save: Save) => save(edit, close)}
       />
     `}
   `
@@ -207,7 +208,8 @@ function OpenStep({ chain, open, index, count, moving, onShut }: {
         ${act(index + 1, say('뒤로', 'Later'), save)}
       `}
       onClose=${() => onShut(open.key)}
-      onSave=${([draft]: readonly StepDraft[], save: Save) => { if (draft) save(putStep(chain, at, was, draft), () => onShut(index)) }}
+      edit=${([draft]: readonly StepDraft[]) => (draft ? putStep(chain, at, was, draft) : null)}
+      onSave=${(edit: Edit, save: Save) => save(edit, () => onShut(index))}
     />
   `
 }

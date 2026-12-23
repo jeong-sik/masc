@@ -6,6 +6,7 @@ import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { ShellIcon } from '../../shell/icons'
+import { ContextDrops } from './context-drop'
 import { ModelPicker } from './model-picker'
 import {
   canServe, everyStep, followersOf, keepersOf, offerOf, orderNamed, serviceNamed, useOf, type ModelSettings, type StepUse,
@@ -79,6 +80,14 @@ function Places({ used, thinks, keeps }: {
       ${seats.length > 0 && html`<p className="mdl-hint">${say(`이 순서를 쓰는 Fusion의 ${seats.join(', ')} 자리도 같이 바뀝니다.`, `It changes for Fusion too: ${seats.join(', ')}.`)}</p>`}
     </div>
   `
+}
+
+/** What the button does. The model that was chosen can be out of sight in the list by then. */
+function replaceWords(count: number, to: StepDraft | null): string {
+  const [where, places] = count === 0 ? ['모두 ', 'all'] : count === 1 ? ['', '1 place'] : [`${count}곳 모두 `, `all ${count}`]
+  return to === null
+    ? say(`${where}바꾸기`, `Replace in ${places}`)
+    : say(`${to.model} 모델로 ${where}바꾸기`, `Replace with ${to.model} in ${places}`)
 }
 
 export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
@@ -209,13 +218,14 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
         <//>
         ${draft && html`<${FoundOn} draft=${draft} picksAccounts=${false} />`}
         ${draft && html`<${AlsoChanged} draft=${draft} here=${null} />`}
+        <${ContextDrops} edit=${edit} />
         <${FormNote} saving=${saving} />
         <div className="mdl-editor-acts">
           <span className="mdl-acts-end">
             <button type="button" className="btn-ghost" onClick=${onClose}>${say('취소', 'Cancel')}</button>
             <${SaveButton}
               saving=${saving} canSave=${canSave}
-              label=${used ? say(`${places.length}곳 모두 바꾸기`, `Replace in all ${places.length}`) : say('모두 바꾸기', 'Replace all')}
+              label=${replaceWords(places.length, draft)}
             />
           </span>
         </div>

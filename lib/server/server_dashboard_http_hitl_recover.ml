@@ -18,7 +18,6 @@
       operator acknowledge having seen it. An ack is a warning
       acknowledgement, never a re-authorization. *)
 
-module Http = Http_server_eio
 
 let permission = Masc_domain.CanAdmin
 let prefix = Server_dashboard_http_keeper_api_types.keeper_api_prefix
@@ -36,17 +35,8 @@ let route path =
     | _ -> None
 ;;
 
-let respond request reqd ?(status = `OK) json =
-  Http.Response.json_value
-    ~status
-    ~request
-    ~extra_headers:[ "cache-control", "no-store" ]
-    json
-    reqd
-;;
-
 let respond_error request reqd ~status ~(code : Server_refusal.Code.t) detail =
-  respond
+  Server_no_store.json
     request
     reqd
     ~status
@@ -221,12 +211,6 @@ let parse_ack_fields fields =
   Ok (keeper_name, consume_id)
 ;;
 
-let parse_json body =
-  match Yojson.Safe.from_string body with
-  | json -> Ok json
-  | exception Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
-;;
-
 let object_fields what = function
   | `Assoc fields ->
     let names = List.map fst fields in
@@ -378,7 +362,7 @@ let ack_json ~base_path ~approval_id ~keeper_name ~consume_id =
     both queue mutations and the late-approval ack key their identity on
     [base_path]. *)
 let handle_post state ~actor ~approval_id request reqd body =
-  let base_path = (Mcp_server.workspace_config state).base_path in  match parse_json body with
+  let base_path = (Mcp_server.workspace_config state).base_path in  match Json_util.parse body with
   | Error detail ->
     respond_error request reqd ~status:`Bad_request
       ~code:Server_refusal.Code.Invalid_request detail
@@ -415,7 +399,7 @@ let handle_post state ~actor ~approval_id request reqd body =
                 ~expected_exact_attempt:parsed.expected_exact_attempt
                 ~expected_disposition:parsed.expected_disposition
             with
-            | Ok json -> respond request reqd json
+            | Ok json -> Server_no_store.json request reqd json
             | Error (`Status_conflict, detail) ->
               respond_error request reqd ~status:`Conflict
                 ~code:Server_refusal.Code.(Hitl Status_conflict) detail
@@ -435,7 +419,7 @@ let handle_post state ~actor ~approval_id request reqd body =
             ~code:Server_refusal.Code.Invalid_request detail
         | Ok (keeper_name, consume_id) ->
           match ack_json ~base_path ~approval_id ~keeper_name ~consume_id with
-          | Ok json -> respond request reqd json
+          | Ok json -> Server_no_store.json request reqd json
           | Error (`Status_conflict, detail) ->
             respond_error request reqd ~status:`Conflict
               ~code:Server_refusal.Code.(Hitl Status_conflict) detail
@@ -466,7 +450,7 @@ let handle_journal_restore state request reqd =
   Keeper_late_approval.restore ~base_path store;
   match Keeper_late_approval.journal_error store with
   | None ->
-    respond request reqd ~status:`OK
+    Server_no_store.json request reqd ~status:`OK
       (`Assoc [ "ok", `Bool true
               ; "detail", `String "late approval journal restored" ])
   | Some (Keeper_late_approval.Corrupt_journal detail) ->

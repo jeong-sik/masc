@@ -8,10 +8,6 @@ let read_route path =
   | ["";"api";"v1";"keepers";keeper;"webhooks"] when keeper<>"" -> Some (Uri.pct_decode keeper)
   | _ -> None
 
-let respond_no_store ?(status = `OK) request reqd json =
-  Server_auth.respond_no_store_json_value
-    ~cors:(Server_auth.admitted_cors_headers request) ~status request reqd json
-
 let protocol_to_string = Lane_webhook_config.protocol_to_string
 
 let connection_json ~base_path ~can_provision (d : Lane_addon_config.declaration) (item : Lane_webhook_config.t) =
@@ -95,7 +91,7 @@ let handle_get state ~keeper request reqd =
           d.webhooks)
       snapshot.declarations
   in
-  respond_no_store ~status:`OK request reqd
+  Server_no_store.json_with_cors ~status:`OK request reqd
     (`Assoc [
       "keeper", `String keeper;
       "complete", `Bool snapshot.complete;
@@ -117,7 +113,7 @@ let parse body =
     | _ -> Error "expected installation_id, binding_id, expected_source_revision and key"
   with Yojson.Json_error _ -> Error "invalid credential request JSON"
 let handle_post state ~caller ~keeper request reqd body =
-  let respond status json = respond_no_store ~status request reqd json in
+  let respond status json = Server_no_store.json_with_cors ~status request reqd json in
   match parse body with
   | Error reason -> respond `Bad_request (`Assoc ["error",`String reason])
   | Ok (installation_id,binding_id,expected_source_revision,key) ->

@@ -329,8 +329,7 @@ let respond_direct_requests ~direct_request_index ~credential_request state requ
     Direct_request_index.read direct_request_index ~state ~scope ~receiver ~sender ~before ~limit
   in
   let respond ?status body =
-    Server_auth.respond_no_store_json_value ~cors:(Server_auth.admitted_cors_headers request)
-      ?status request reqd body
+    Server_no_store.json_with_cors ?status request reqd body
   in
   let can_publish = can_publish_direct_requests credential_request in
   match direct_requests_page_of_request ~receiver ~can_read ~can_publish ~read request with

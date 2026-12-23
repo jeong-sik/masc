@@ -16,22 +16,3 @@ val digest_tool_io :
   input:Yojson.Safe.t ->
   output_text:string ->
   unit -> io_fingerprints option
-
-(** One matched ToolUse/ToolResult pair of a keeper's history. *)
-type history_pair =
-  { tool_name : string
-  ; input : Yojson.Safe.t
-  ; output_text : string
-  }
-
-(** The fingerprints of one keeper's previous history walk. *)
-module History_memo : sig
-  type t
-  val create : unit -> t
-end
-
-(** [digest_history_pairs memo pairs] answers [digest_tool_io] for each pair.
-    Inline pairs are memoized under the base and exact bytes. Stored markers
-    are reverified on every walk; without [base_path], declarations are ignored. *)
-val digest_history_pairs :
-  ?base_path:string -> History_memo.t -> history_pair list -> io_fingerprints option list

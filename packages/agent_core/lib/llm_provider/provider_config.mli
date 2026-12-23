@@ -51,7 +51,7 @@ val make_refreshable_credential
 type request_policy_snapshot
 (** Internal request-owned catalog resolution, including absent entries. *)
 
-type provider_authentication = No_auth | Api_key | Setup_token
+type provider_authentication = No_auth | Api_key
 
 type provider_identity = private
   { authentication : provider_authentication

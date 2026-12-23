@@ -13,7 +13,6 @@ type capabilities = Llm_provider.Capabilities.capabilities
 type auth = Llm_provider.Provider_config.provider_authentication =
   | No_auth
   | Api_key
-  | Setup_token
 
 type t = private
   { id : string

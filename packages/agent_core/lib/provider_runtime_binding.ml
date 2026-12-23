@@ -9,7 +9,6 @@ type capabilities = Llm_provider.Capabilities.capabilities
 type auth = PConfig.provider_authentication =
   | No_auth
   | Api_key
-  | Setup_token
 
 type t =
   { id : string

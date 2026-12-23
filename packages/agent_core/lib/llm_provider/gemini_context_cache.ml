@@ -180,7 +180,6 @@ let credential_source_tag = function
 let provider_authentication_tag = function
   | Provider_config.No_auth -> "no_auth"
   | Provider_config.Api_key -> "api_key"
-  | Provider_config.Setup_token -> "setup_token"
 ;;
 
 let provider_identity_tag (config : Provider_config.t) =

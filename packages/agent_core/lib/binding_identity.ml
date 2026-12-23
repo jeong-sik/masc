@@ -15,7 +15,6 @@ type provider_identity =
 type auth_scheme =
   | No_auth
   | Api_key
-  | Setup_token
   | Provider_defined
 
 type t =
@@ -41,7 +40,6 @@ let auth_scheme_of_selection (identity : PC.provider_identity) =
   match identity.authentication with
   | PC.No_auth -> No_auth
   | PC.Api_key -> Api_key
-  | PC.Setup_token -> Setup_token
 ;;
 
 let transport_for_call ~injected = if injected then Injected else Http
@@ -101,7 +99,6 @@ let transport_to_string = function
 let auth_scheme_to_string = function
   | No_auth -> "none"
   | Api_key -> "api_key"
-  | Setup_token -> "setup_token"
   | Provider_defined -> "provider_defined"
 ;;
 
@@ -249,7 +246,6 @@ module Redacted_snapshot = struct
   let auth_scheme_of_string = function
     | "none" -> Ok No_auth
     | "api_key" -> Ok Api_key
-    | "setup_token" -> Ok Setup_token
     | "provider_defined" -> Ok Provider_defined
     | value -> Error ("unknown binding auth_scheme: " ^ value)
   ;;

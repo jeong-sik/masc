@@ -1747,14 +1747,14 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
   in
   let scoped_a =
     Provider_config.with_binding_policy
-      ~authentication:Provider_config.Setup_token
+      ~authentication:Provider_config.Api_key
       ~credential_scope:(Some "scope-alpha")
       policy
       { refreshable_cfg with provider_id = Some "vertex" }
   in
   let scoped_b =
     Provider_config.with_binding_policy
-      ~authentication:Provider_config.Setup_token
+      ~authentication:Provider_config.Api_key
       ~credential_scope:(Some "scope-beta")
       policy
       { refreshable_cfg with provider_id = Some "vertex" }

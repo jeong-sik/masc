@@ -214,7 +214,7 @@ class OverStdio(unittest.TestCase):
         self.assertEqual([alternative["properties"].get("kind", {}).get("const") for alternative in alternatives],
                          ["open", "declare", "resolve", "sit", "then", "end", "export", None])
         self.assertEqual(alternatives[-1]["properties"]["action_id"], {"type": "string", "const": "resolve"})
-        self.assertEqual(alternatives[0]["properties"]["theme"]["enum"], list(THEMES))
+        self.assertEqual([choice["const"] for choice in alternatives[0]["properties"]["theme"]["oneOf"]], list(THEMES))
         opened = next(tool for tool in listed if tool["name"] == "trpg_open")
         # An open goes one of two ways, directly or from a design, so only the language is required of both
         # and the worker refuses a call that gives neither way or both (designer RFC §4.4).

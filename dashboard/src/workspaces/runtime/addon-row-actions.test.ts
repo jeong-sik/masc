@@ -35,7 +35,7 @@ const show = (over: { instance?: LaneAddonInstanceRow; rows?: unknown[]; send?: 
   return { send, refresh: (rows: unknown[]) => rerender(view(rows)) }
 }
 const openForm = () => {
-  fireEvent.click(screen.getByRole('button', { name: '채점 이의 제기' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Dispute this grade' }))
   return screen.getByRole('dialog').querySelector<HTMLInputElement>('[name="note"]')!
 }
 const sendForm = () => fireEvent.click(screen.getByRole('dialog').querySelector('.btn-primary')!)
@@ -85,7 +85,7 @@ describe('fillFromRow', () => {
 describe('AddonRowActions', () => {
   it('asks only for the members left and sends them with the row values', async () => {
     const { send } = show({ rows: [row('q0', 'Waiting', {}), answered] })
-    const buttons = screen.getAllByRole<HTMLButtonElement>('button', { name: '채점 이의 제기' })
+    const buttons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Dispute this grade' })
     expect(buttons.map((button) => button.disabled)).toEqual([true, false])
     buttons[1]!.focus()
     fireEvent.click(buttons[1]!)

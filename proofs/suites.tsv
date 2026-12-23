@@ -70,7 +70,8 @@ proofs/browser_space	MascBrowserSpace	BrowserSpaceLaws.v	browser_space_laws	lib/
 proofs/browser_outcome	MascBrowserOutcome	BrowserOutcomeLaws.v	browser_outcome_laws	lib/browser_outcome_laws	8
 proofs/quiz_grades	MascQuizGrades	QuizGradeLaws.v	quiz_grade_laws	lib/quiz_grade_laws	16
 proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	125
-proofs/camera_preview	MascCameraPreview	CameraPreviewLaws.v	camera_preview_laws	lib/camera_worker	14
+proofs/camera_preview	MascCameraPreview	CameraPreviewLaws.v	camera_preview_laws	lib/camera_worker	11
+proofs/page_access	MascPageAccess	PageAccessLaws.v	page_access_laws	lib/page_access_laws	3
 proofs/machine_pad	MascMachinePad	MachinePadLaws.v	machine_pad_laws	lib/machine_pad_laws	16
 proofs/machine_saves	MascMachineSaves	MachineSavesLaws.v	machine_saves_laws	lib/machine_saves_laws	8
 proofs/dos_saves	MascDosSaves	DosSaveLaws.v	dos_save_laws	lib/dos_save_laws	10

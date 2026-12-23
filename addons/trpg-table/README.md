@@ -148,9 +148,9 @@ If reading the table again fails or the new view cannot fit, the receipt
 carries `"output": null`. The host keeps its last observation at the same
 sequence. A later successful observation shows the table as recovered.
 
-A row action, **Next scene**, on the table's row sends `resolve` for the round
-the row shows, on a screen that draws row actions. The Dashboard draws no
-row actions; its Add-ons action form sends `resolve`.
+A row action, **라운드 마감**, on the table's row sends `resolve` for the round
+the row shows. The Dashboard draws it on the Add-on's page, above the action
+form.
 
 ## The screen
 

@@ -82,19 +82,3 @@ val plays : report -> bool
 val told : int -> int -> holding -> string -> report -> preview -> preview
 
 val hear : string -> int -> int -> event -> preview -> preview * answer
-
-type purpose =
-| Look
-| Act
-
-type caller = { path : string; host : string list; origin : string list;
-                site : string list; mode : string list;
-                destination : string list; user : string list }
-
-val only : string -> string list -> bool
-
-val followed_link : purpose -> caller -> bool
-
-val own_page : string -> purpose -> caller -> bool
-
-val answered : string -> purpose -> caller -> bool

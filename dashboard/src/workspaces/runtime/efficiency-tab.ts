@@ -1376,7 +1376,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           </div>
         </div>
         <div className="ov-kpi">
-          <div className="ov-kpi-k">Exact-Output 통과율</div>
+          <div className="ov-kpi-k">내부 작업 통과율</div>
           <div className=${`ov-kpi-v ${adminLocked ? '' : 'ok'}`} data-testid="efficiency-exact-pass-kpi">
             ${adminLocked ? '관리자 전용' : formatObserved(kpis.exactPassObs, (v) => formatPercent(v))}
           </div>

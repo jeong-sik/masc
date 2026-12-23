@@ -109,9 +109,9 @@ function accountGroupTitle(group: RunningAccountGroup): string {
     case 'unnamed_account':
       return '계정 모름'
     case 'before_attempt':
-      return '런타임 고르기 전'
+      return '모델 고르기 전'
     case 'runtime_unknown':
-      return '런타임 모름'
+      return '모델 모름'
   }
 }
 

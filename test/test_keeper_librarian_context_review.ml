@@ -3,11 +3,12 @@ module Context = Keeper_librarian_context
 module Runtime = Keeper_librarian_runtime
 module Runs = Exact_lane_run_registry
 module Fixture = Exact_output_fixture
-module Chat = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 
 exception Cancel_review_midflight
 let require = function Ok value -> value | Error detail -> Alcotest.fail detail
-let chat_ok result = result |> Result.map_error Chat.error_to_string |> require
+let chat_ok result = result |> Result.map_error Keeper_chat_operation_store.error_to_string |> require
 let member = Yojson.Safe.Util.member
 let text = Yojson.Safe.Util.to_string
 let check_json label expected actual =
@@ -56,16 +57,16 @@ let test_case ~base_path ~registry scenario () =
   Masc_http_client.with_scoped_pool ~sw ~env @@ fun () ->
   let keeper_id = "context-review-" ^ name scenario in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let chat_path = Chat.path_for_keeper ~keepers_runtime_dir:keepers_dir ~keeper_name:keeper_id in
+  let chat_path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:keepers_dir ~keeper_name:keeper_id in
   Fs_compat.mkdir_p (Filename.dirname chat_path);
-  let chat = Chat.open_or_create ~path:chat_path |> chat_ok in
-  Fun.protect ~finally:(fun () -> ignore (Chat.close chat)) @@ fun () ->
+  let chat = Keeper_chat_operation_store.open_or_create ~path:chat_path |> chat_ok in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close chat)) @@ fun () ->
   let submit id content =
     let operation_id = Keeper_chat_operation.Operation_id.of_string id |> require in
-    let operation = match Chat.submit chat ~now:100. ~operation_id
+    let operation = match Keeper_chat_operation_queue.submit chat ~now:100. ~operation_id
       ~source:(`Assoc [ "kind", `String "synthetic-user" ])
       ~input:(`Assoc [ "message", `String content ]) |> chat_ok with
-      | Chat.Accepted operation | Existing operation -> operation in
+      | Keeper_chat_operation_queue.Accepted operation | Existing operation -> operation in
     operation, Context.source_of_chat operation
   in
   let a, sa = submit "prior-a" "Do not publish the draft without my approval." in
@@ -180,7 +181,7 @@ let test_case ~base_path ~registry scenario () =
     (if scenario = Excluded then 0 else 1)
     (List.length !requests);
   List.iter (fun original ->
-    match Chat.get chat original.Keeper_chat_operation.operation_id |> chat_ok with
+    match Keeper_chat_operation_store.get chat original.Keeper_chat_operation.operation_id |> chat_ok with
     | Some current -> check_json "raw intake remains queued with identical input and identity"
         (Keeper_chat_operation.to_json original) (Keeper_chat_operation.to_json current)
     | None -> Alcotest.fail "original queued chat disappeared") [ a; b; c ];

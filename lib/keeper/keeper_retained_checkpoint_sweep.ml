@@ -1,6 +1,7 @@
 open Result.Syntax
 
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_inspection = Keeper_chat_operation_inspection
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module String_set = Set.Make (String)
 
 type report =
@@ -62,14 +63,14 @@ type owner_records =
   }
 
 let records_of_store path =
-  match Store.inspect_outstanding ~path with
+  match Keeper_chat_operation_inspection.inspect_outstanding ~path with
   | Error error ->
-    Error (Store_unreadable { path; detail = Store.error_to_string error })
-  | Ok Store.Missing_store -> Error (Store_missing {path})
-  | Ok (Store.Stored_operations {input_history=Store.Prior_input_history_unavailable;_}) ->
+    Error (Store_unreadable { path; detail = Keeper_chat_operation_store.error_to_string error })
+  | Ok Keeper_chat_operation_inspection.Missing_store -> Error (Store_missing {path})
+  | Ok (Keeper_chat_operation_inspection.Stored_operations {input_history=Keeper_chat_operation_store.Prior_input_history_unavailable;_}) ->
     Error (Prior_input_history_unavailable {path})
-  | Ok (Store.Stored_operations { semantic_executions; chat_operations = _; input_checkpoints;
-      input_history=Store.Fresh_input_history }) ->
+  | Ok (Keeper_chat_operation_inspection.Stored_operations { semantic_executions; chat_operations = _; input_checkpoints;
+      input_history=Keeper_chat_operation_store.Fresh_input_history }) ->
     Ok { input_checkpoints; semantic_executions }
 
 (* Any entry named as the keeper's metadata, a dangling link included, counts
@@ -123,7 +124,7 @@ let owner_records ~runtime_root =
          then Ok records
          else
            let path =
-             Store.path_for_keeper ~keepers_runtime_dir:keepers_dir ~keeper_name
+             Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:keepers_dir ~keeper_name
            in
            (* A directory no keeper metadata names and that has no store, such
               as one holding only an answer queued for an unregistered name,

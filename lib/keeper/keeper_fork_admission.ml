@@ -3,7 +3,7 @@ module D = Keeper_fork_dialogue
 module L = Keeper_fork_laws
 module S = Keeper_fork_store
 module R = Keeper_fork_runner
-module Chat = Keeper_chat_operation_store
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Op = Keeper_chat_operation
 module Id = Op.Operation_id
 
@@ -39,7 +39,7 @@ let receipt ~existing (row:S.row) =
   {id=row.id;state;existing}
 ;;
 
-let invalid detail = Chat.Invalid_input detail
+let invalid detail = Keeper_chat_operation_store.Invalid_input detail
 
 (* Prior Slack releases only used the timestamp. An older receipt may
    belong to a different channel with the very same timestamp. Never
@@ -79,7 +79,7 @@ let original ~source ~operation_id =
 let inspect_alias store = function
   | Direct -> Ok (L.Absent_alias,None)
   | Scoped (id,key) ->
-    let* old = Chat.get store id in
+    let* old = Keeper_chat_operation_store.get store id in
     let evidence = match old with
       | None -> L.Absent_alias
       | Some op ->
@@ -96,14 +96,14 @@ let inspect_alias store = function
       match slack source with
       | Some prior -> prior.message=key.message && prior.channel=key.channel && Option.is_some prior.team
       | None -> false in
-    let* found = Chat.operations_beginning_with store ~prefix ~counted in
+    let* found = Keeper_chat_operation_store.operations_beginning_with store ~prefix ~counted in
     match found with
     | No_counted_operation -> Ok (L.Absent_alias,None)
     | One_counted_operation _ | Several_counted_operations -> Ok (L.Unknown_alias,None)
 ;;
 
 let previous_turn store ~scoped ~alias ~digest =
-  let* exact = Chat.get store scoped in
+  let* exact = Keeper_chat_operation_store.get store scoped in
   let* evidence,older = inspect_alias store alias in
   let identity = L.original_turn (Option.is_some exact) evidence in
   let turn = match identity with
@@ -126,7 +126,7 @@ let record ~base_path ~keeper ~operation ~alias =
 
 let decide ~keeper ~busy ~offer ~operation_id ~digest ~ordinary ~(turn:Op.t option) ~(fork:S.row option) store =
   let operation = Id.to_string operation_id in
-  let conflict () = Error (Chat.Idempotency_conflict operation_id) in
+  let conflict () = Error (Keeper_chat_operation_store.Idempotency_conflict operation_id) in
   let matches observed = if String.equal digest observed then L.Matching else L.Conflict in
   let channel = match fork with
     | None -> L.Unseen
@@ -156,7 +156,7 @@ let choose ~base_path ~keeper ~busy ~offer ~operation_id ~source ~input store =
   let* digest = Op.admission_digest ~source ~input |> Result.map_error invalid in
   let* ordinary,turn = previous_turn store ~scoped ~alias ~digest in
   match record ~base_path ~keeper ~operation:(Id.to_string scoped) ~alias with
-  | Error Input_conflict -> Error (Chat.Idempotency_conflict operation_id)
+  | Error Input_conflict -> Error (Keeper_chat_operation_store.Idempotency_conflict operation_id)
   | Error ((Unavailable _ | Corrupt _ | Stale_revision | Receipt_mismatch
             | Invalid _ | Invalid_transition) as error) -> Ok (Journal_fault (S.describe error))
   | Ok fork -> decide ~keeper ~busy ~offer ~operation_id:scoped ~digest ~ordinary ~turn ~fork store
@@ -179,10 +179,10 @@ let commit ~base_path ~meta offer =
     | Error (S.Invalid detail) -> Error (invalid detail)
     | Error Input_conflict ->
       let* id = Id.of_string (D.operation offer.dialogue.address) |> Result.map_error invalid in
-      Error (Chat.Idempotency_conflict id)
+      Error (Keeper_chat_operation_store.Idempotency_conflict id)
     | Error ((Unavailable _ | Corrupt _ | Stale_revision | Receipt_mismatch
               | Invalid_transition) as error) ->
-      Error (Chat.Store_unavailable (S.describe error))
+      Error (Keeper_chat_operation_store.Store_unavailable (S.describe error))
 ;;
 
 let submit ~base_path ~meta offer =
@@ -191,5 +191,5 @@ let submit ~base_path ~meta offer =
   | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
   | exception exn ->
     Log.Keeper.warn ~keeper_name:offer.snapshot.keeper "channel admission raised: %s" (Printexc.to_string exn);
-    Error (Chat.Store_unavailable "could not confirm channel admission")
+    Error (Keeper_chat_operation_store.Store_unavailable "could not confirm channel admission")
 ;;

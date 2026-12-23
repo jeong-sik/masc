@@ -544,9 +544,9 @@ let test_a_late_sweep_after_the_receipt_was_consumed_writes_nothing () =
       (outbox_has config ~viewer:Outbox.Every_receipt request_id);
     let writes = ref 0 in
     (match settle_lost config ~request_id ~writes with
-     | Keeper_chat_operation_store.Receipt_without_owner -> ()
-     | Keeper_chat_operation_store.Receipt_resolved
-     | Keeper_chat_operation_store.Receipt_already_arrived ->
+     | Keeper_chat_receipts.Receipt_without_owner -> ()
+     | Keeper_chat_receipts.Receipt_resolved
+     | Keeper_chat_receipts.Receipt_already_arrived ->
        fail "a settled execution still owned the request");
     check int "the late sweep wrote nothing" 0 !writes;
     check bool "so no receipt is left for an unrelated run" false
@@ -572,9 +572,9 @@ let test_a_late_sweep_while_the_resumed_run_works_writes_nothing () =
                ~viewer:(Outbox.Owner_and_unowned task.scope))));
     let writes = ref 0 in
     (match settle_lost config ~request_id ~writes with
-     | Keeper_chat_operation_store.Receipt_already_arrived -> ()
-     | Keeper_chat_operation_store.Receipt_resolved
-     | Keeper_chat_operation_store.Receipt_without_owner ->
+     | Keeper_chat_receipts.Receipt_already_arrived -> ()
+     | Keeper_chat_receipts.Receipt_resolved
+     | Keeper_chat_receipts.Receipt_without_owner ->
        fail "the arrived wait was not reported as arrived");
     check int "the late sweep wrote nothing" 0 !writes;
     check bool "so no receipt is left for an unrelated run" false
@@ -593,9 +593,9 @@ let test_overlapping_sweeps_write_one_receipt () =
     let resolved = ref 0 in
     let sweep () =
       match settle_lost config ~request_id ~writes with
-      | Keeper_chat_operation_store.Receipt_resolved -> incr resolved
-      | Keeper_chat_operation_store.Receipt_already_arrived
-      | Keeper_chat_operation_store.Receipt_without_owner -> ()
+      | Keeper_chat_receipts.Receipt_resolved -> incr resolved
+      | Keeper_chat_receipts.Receipt_already_arrived
+      | Keeper_chat_receipts.Receipt_without_owner -> ()
     in
     Eio.Fiber.both sweep sweep;
     await ~clock task.finished;

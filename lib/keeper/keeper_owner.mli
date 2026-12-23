@@ -474,7 +474,7 @@ val failed_operations_at_start : t -> Chat_operation.t list
 val complete_restart_settlement :
   t ->
   prior_writers:prior_writers ->
-  journal_terminal:(Keeper_chat_operation_store.restart_native_call ->
+  journal_terminal:(Keeper_chat_operation_settlement.restart_native_call ->
     (Agent_core.Agent.execution_terminal_disposition option, string) result) ->
   (Chat_operation.t list, error) result
 (** Complete this Owner's deferred Active startup calls in its Eio mailbox,
@@ -571,16 +571,16 @@ val defer_direct_checkpoint : ?receipt_waits:Keeper_semantic_execution.receipt_o
   checkpoint:Keeper_semantic_execution.gate_checkpoint -> (Chat_operation.t, error) result
 (** [receipt_waits] ends the turn on background receipts: the requests join the
     execution's owner record in the same transaction (see
-    {!Keeper_chat_operation_store.defer_direct_checkpoint}). *)
+    {!Keeper_chat_checkpoint_wait.defer_direct_checkpoint}). *)
 val receipt_arrived : t -> request_id:string ->
   resolution:Keeper_semantic_execution.receipt_resolution ->
-  (Keeper_chat_operation_store.receipt_resolution_outcome, error) result
+  (Keeper_chat_receipts.receipt_resolution_outcome, error) result
 (** Tells the Owner that the request's receipt is in the outbox, or that its
     source is gone. The Owner finds the execution that owns the request and
     starts a claim when its last pending receipt arrived. A repeated or late
     notice changes nothing. *)
 val settle_lost_receipt : t -> request_id:string -> retain:(unit -> (unit, string) result) ->
-  (Keeper_chat_operation_store.receipt_resolution_outcome, error) result
+  (Keeper_chat_receipts.receipt_resolution_outcome, error) result
 (** Settles a wait whose run ended with no receipt. When the request's entry is
     still [Pending], the Owner runs [retain], which writes the receipt, and then
     resolves the entry as [Source_lost]; otherwise it writes nothing and answers
@@ -801,7 +801,7 @@ val reconcile_direct_gate_binding : t -> operation_id:Chat_operation.Operation_i
   binding:Keeper_semantic_execution.gate_binding -> waiting:Keeper_semantic_execution.gate_wait -> (unit, error) result
 
 val direct_preparation_wait : t -> operation_id:Chat_operation.Operation_id.t ->
-  (Keeper_chat_operation_store.preparation_wait_observation option,error) result
+  (Keeper_chat_preparation_wait.preparation_wait_observation option,error) result
 val wait_direct_preparation : t -> operation_id:Chat_operation.Operation_id.t ->
   execution_digest:string -> observed:Keeper_semantic_execution.gate_checkpoint ->
   failure:Agent_core.Error.t -> (Chat_operation.t,error) result

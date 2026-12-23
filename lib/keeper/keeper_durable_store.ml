@@ -836,17 +836,18 @@ let keeper_chat_operation_store =
        Fresh state required entry, or choose a separate fresh base path"
   ; scan =
       (fun ~base_path ->
-         let module Store = Keeper_chat_operation_store in
+         let module Keeper_chat_operation_inspection = Keeper_chat_operation_inspection in
+         let module Keeper_chat_operation_store = Keeper_chat_operation_store in
          let keepers_runtime_dir = runtime_keepers_dir ~base_path in
          scan_keeper_dirs ~base_path (fun report ~keeper_id ->
            if Common.is_keepers_root_store_dirname keeper_id
            then report
            else
-             let path = Store.path_for_keeper ~keepers_runtime_dir ~keeper_name:keeper_id in
-             match Store.inspect_durable_records ~path with
-             | Ok Store.Missing_durable_store -> report
-             | Ok (Store.Stored_durable_records _) -> count_row report (Ok ())
-             | Error error -> count_row report (Error (path ^ ": " ^ Store.error_to_string error))))
+             let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir ~keeper_name:keeper_id in
+             match Keeper_chat_operation_inspection.inspect_durable_records ~path with
+             | Ok Keeper_chat_operation_inspection.Missing_durable_store -> report
+             | Ok (Keeper_chat_operation_inspection.Stored_durable_records _) -> count_row report (Ok ())
+             | Error error -> count_row report (Error (path ^ ": " ^ Keeper_chat_operation_store.error_to_string error))))
   }
 ;;
 

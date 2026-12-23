@@ -1,10 +1,18 @@
 open Alcotest
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_input_checkpoint = Keeper_chat_input_checkpoint
+module Keeper_chat_input_wait = Keeper_chat_input_wait
+module Keeper_chat_retry_wait = Keeper_chat_retry_wait
+module Keeper_chat_checkpoint_wait = Keeper_chat_checkpoint_wait
+module Keeper_chat_gate_wait = Keeper_chat_gate_wait
+module Keeper_chat_native_call = Keeper_chat_native_call
+module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Execution = Keeper_semantic_execution
 module Operation = Keeper_chat_operation
 module Sweep = Masc.Keeper_retained_checkpoint_sweep
 
-let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error)
+let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
 let string_ok = function Ok value -> value | Error detail -> fail detail
 let checkpoint bytes =
   let trace_id = Keeper_id.Trace_id.of_string "sweep-trace" |> string_ok in
@@ -29,7 +37,7 @@ let with_root f =
   Fun.protect ~finally:(fun () -> remove_tree root) (fun () -> f root)
 let keeper_store root keeper_name =
   let keepers_runtime_dir = Filename.concat root Common.keepers_runtime_dirname in
-  let path = Store.path_for_keeper ~keepers_runtime_dir ~keeper_name in
+  let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir ~keeper_name in
   mkdir_p (Filename.dirname path);
   path
 (* The metadata file the runtime writes for a registered keeper. *)
@@ -39,8 +47,8 @@ let register root keeper_name =
        (Keeper_runtime_root_entry.keeper_basename ~keeper_name Keeper_runtime_root_entry.Metadata))
     "{}"
 let with_open path f =
-  let store = Store.open_or_create ~path |> store_ok in
-  Fun.protect ~finally:(fun () -> Store.close store |> store_ok) (fun () -> f store)
+  let store = Keeper_chat_operation_store.open_or_create ~path |> store_ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> store_ok) (fun () -> f store)
 let retained root ~session (reference : Keeper_checkpoint_ref.t) =
   List.fold_left Filename.concat (Masc.Keeper_fs.session_store_path_for_runtime_root root)
     (session @ [Masc.Keeper_checkpoint_store.retained_dirname; reference.sha256 ^ ".json"])
@@ -49,14 +57,14 @@ let claimed_direct store name =
   let operation_id = Operation.Operation_id.of_string name |> string_ok in
   let input = match Operation.canonical_json (`Assoc ["message", `String "continue"]) with
     | Ok input -> input | Error _ -> fail "invalid canonical input fixture" in
-  ignore (Store.submit store ~now:10. ~operation_id
+  ignore (Keeper_chat_operation_queue.submit store ~now:10. ~operation_id
             ~source:(`Assoc ["channel", `String "dashboard"]) ~input |> store_ok);
-  match Store.claim_next store ~now:11. |> store_ok with
+  match Keeper_chat_operation_queue.claim_next store ~now:11. |> store_ok with
   | Some operation -> operation | None -> fail "direct operation was not queued"
 
 let defer_direct_checkpoint store name reference =
   let operation = claimed_direct store name in
-  ignore (Store.defer_direct_checkpoint store ~now:12. ~operation_id:operation.operation_id
+  ignore (Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:12. ~operation_id:operation.operation_id
             ~execution_digest:operation.execution_digest ~checkpoint:(Execution.Agent_core reference)
           |> store_ok);
   operation.operation_id
@@ -65,28 +73,28 @@ let defer_direct_retry store reference =
   let operation_id = Operation.Operation_id.of_string "sweep-direct" |> string_ok in
   let input = match Operation.canonical_json (`Assoc ["message", `String "finish"]) with
     | Ok input -> input | Error _ -> fail "invalid canonical input fixture" in
-  ignore (Store.submit store ~now:10. ~operation_id
+  ignore (Keeper_chat_operation_queue.submit store ~now:10. ~operation_id
             ~source:(`Assoc ["channel", `String "dashboard"]) ~input |> store_ok);
-  let operation = match Store.claim_next store ~now:11. |> store_ok with
+  let operation = match Keeper_chat_operation_queue.claim_next store ~now:11. |> store_ok with
     | Some operation -> operation | None -> fail "direct operation was not queued" in
   let continuation = Execution.runtime_retry ~not_before:None ~checkpoint:reference
       ~assignment_id:"assignment" ~failed_runtime_id:"failed" ~next_runtime_id:"next"
       ~later_runtime_ids:[] |> string_ok in
-  ignore (Store.defer_direct_runtime_retry store ~now:12. ~operation_id
+  ignore (Keeper_chat_retry_wait.defer_direct_runtime_retry store ~now:12. ~operation_id
             ~execution_digest:operation.execution_digest ~continuation |> store_ok)
 
 let defer_direct_gate store reference =
   let operation_id = Operation.Operation_id.of_string "sweep-gate" |> string_ok in
   let input = match Operation.canonical_json (`Assoc ["message", `String "approve first"]) with
     | Ok input -> input | Error _ -> fail "invalid canonical input fixture" in
-  ignore (Store.submit store ~now:10. ~operation_id
+  ignore (Keeper_chat_operation_queue.submit store ~now:10. ~operation_id
             ~source:(`Assoc ["channel", `String "dashboard"]) ~input |> store_ok);
-  let operation = match Store.claim_next store ~now:11. |> store_ok with
+  let operation = match Keeper_chat_operation_queue.claim_next store ~now:11. |> store_ok with
     | Some operation -> operation | None -> fail "gate operation was not queued" in
   let obligation = Execution.gate_obligation ~approval_id:"approval" ~tool_name:"tool_execute"
       ~input_hash:(Agent_core_sha256.(digest_string "tool input" |> to_hex)) |> string_ok in
   let waiting = Execution.gate_wait ~checkpoint:reference ~obligations:[obligation] |> string_ok in
-  ignore (Store.defer_direct_gate store ~now:12. ~operation_id
+  ignore (Keeper_chat_gate_wait.defer_direct_gate store ~now:12. ~operation_id
             ~execution_digest:operation.execution_digest ~waiting |> store_ok)
 
 let sweep root = match Sweep.run ~runtime_root:root with
@@ -97,7 +105,7 @@ let test_removes_only_what_no_unsettled_execution_names () = with_root (fun root
   and retried = checkpoint "retried" in
   with_open (keeper_store root "alpha") (fun store ->
     let released = defer_direct_checkpoint store "sweep-settled" settled in
-    ignore (Store.cancel_queued store ~now:13. ~operation_id:released |> store_ok);
+    ignore (Keeper_chat_operation_settlement.cancel_queued store ~now:13. ~operation_id:released |> store_ok);
     ignore (defer_direct_checkpoint store "sweep-suspended" suspended));
   with_open (keeper_store root "beta") (fun store -> defer_direct_retry store retried);
   let kept_suspended = retained root ~session:["scope"; "sweep-trace"] suspended in
@@ -133,13 +141,13 @@ let test_a_settled_native_receipt_names_nothing () = with_root (fun root ->
         ~operation_digest:operation.execution_digest ~api:Keeper_native_call.Continue_from_checkpoint
         ~seed_checkpoint:seed ~locator |> string_ok in
     let commit change =
-      ignore (Store.update_direct_native_call store ~now:12. ~operation_id:operation.operation_id
+      ignore (Keeper_chat_native_call.update_direct_native_call store ~now:12. ~operation_id:operation.operation_id
                 ~execution_digest:operation.execution_digest change |> store_ok) in
     commit (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call});
     commit (Keeper_native_call.Checkpoint {call_id; observed=seed; checkpoint=latest});
     commit (Keeper_native_call.Terminal {call_id; disposition=
       {Agent_core.Agent.outcome=Agent_core.Agent.Terminal_failed; recovery=Agent_core.Agent.Retire}});
-    ignore (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:13. |> store_ok : Operation.t list);
+    ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:13. |> store_ok : Operation.t list);
     ignore (defer_direct_checkpoint store "sweep-suspended" suspended));
   let paths = List.map (retained root ~session:["sweep-trace"]) [seed; latest; suspended] in
   List.iter (fun path -> write path "{}") paths;
@@ -245,7 +253,7 @@ let test_a_registered_keeper_without_its_directory_removes_nothing () = with_roo
   let kept = retained root ~session:["sweep-trace"] (checkpoint "named-by-moved-directory") in
   write kept "{}";
   let expected =
-    Store.path_for_keeper
+    Keeper_chat_operation_store.path_for_keeper
       ~keepers_runtime_dir:(Filename.concat root Common.keepers_runtime_dirname)
       ~keeper_name:"moved-whole"
   in
@@ -325,8 +333,8 @@ let test_input_owner_retains_only_current_checkpoint_after_restart () = with_roo
   let previous = checkpoint "input-before-consumption" in
   let consumed = checkpoint "input-consumed" in
   with_open (keeper_store root "input-owner") (fun store ->
-    let update observed checkpoint = match Store.update_input_checkpoint store ~observed ~checkpoint |> store_ok with
-      | Store.Input_checkpoint_updated -> ()
+    let update observed checkpoint = match Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed ~checkpoint |> store_ok with
+      | Keeper_chat_input_checkpoint.Input_checkpoint_updated -> ()
       | Input_checkpoint_source_changed _ -> fail "fixture input owner changed" in
     update None previous;
     update (Some previous) consumed);
@@ -369,17 +377,17 @@ let test_response_intent_keeps_source_and_candidate_after_restart () = with_root
       (`Assoc ["version",`Int 1;"run_id",`String "execution-run-sweep-original-input"]) |> string_ok in
     let call=Keeper_native_call.create ~call_id ~runtime_id:"native.primary" ~operation_digest:operation.execution_digest
       ~api:(Keeper_native_call.New_input {seed_message_count=1}) ~seed_checkpoint:original ~locator |> string_ok in
-    Store.update_direct_native_call store ~now:12. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest
+    Keeper_chat_native_call.update_direct_native_call store ~now:12. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest
       (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call;call}) |> store_ok;
-    ignore (Store.update_direct_input_checkpoint store ~now:13. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest
+    ignore (Keeper_chat_native_call.update_direct_input_checkpoint store ~now:13. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest
       ~call_id ~observed:original ~observed_input:None ~checkpoint:original |> store_ok);
-    Store.update_direct_native_call store ~now:14. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest
+    Keeper_chat_native_call.update_direct_native_call store ~now:14. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest
       (Keeper_native_call.Terminal {call_id;disposition={Agent_core.Agent.outcome=Agent_core.Agent.Terminal_succeeded;
         recovery=Agent_core.Agent.Retire}}) |> store_ok;
     let waiting=Execution.input_wait ~checkpoint:original ~pending |> string_ok in
-    ignore (Store.defer_direct_input_wait store ~now:15. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest ~waiting |> store_ok);
+    ignore (Keeper_chat_input_wait.defer_direct_input_wait store ~now:15. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest ~waiting |> store_ok);
     let intent=Execution.input_response_intent ~destination:Execution.Canonical_input ~waiting ~source ~candidate ~response:Agent_core.Hooks.Declined |> string_ok in
-    Store.prepare_direct_input_response store ~now:16. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest ~intent |> store_ok;
+    Keeper_chat_input_wait.prepare_direct_input_response store ~now:16. ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest ~intent |> store_ok;
     operation.operation_id) in
   (* Sweep observes actual reopened SQLite facts; these files test retention,
      not checkpoint payload validation or physical response installation. *)
@@ -391,7 +399,7 @@ let test_response_intent_keeps_source_and_candidate_after_restart () = with_root
   List.iter (fun reference -> check bool "response recovery evidence retained" true (Sys.file_exists (file reference)))
     [original;source;candidate];
   check bool "unreferenced orphan removed" false (Sys.file_exists (file orphan));
-  with_open path (fun store -> ignore (Store.cancel_queued store ~now:17. ~operation_id |> store_ok));
+  with_open path (fun store -> ignore (Keeper_chat_operation_settlement.cancel_queued store ~now:17. ~operation_id |> store_ok));
   let report=sweep root in
   check int "only current input ownership remains after cancellation" 1 report.live_references;
   check int "source and candidate no longer live after confirmed cancellation" 2 report.removed;

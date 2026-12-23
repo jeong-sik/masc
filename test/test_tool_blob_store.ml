@@ -2036,7 +2036,10 @@ let test_maintenance_skips_atomic_staging_files () =
 
 let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () =
   with_temp_dir (fun base_path ->
-      let module Store = Keeper_chat_operation_store in
+      let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+      let module Keeper_chat_gate_wait = Keeper_chat_gate_wait in
+      let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+      let module Keeper_chat_operation_store = Keeper_chat_operation_store in
       let module Operation = Keeper_chat_operation in
       let module Semantic = Keeper_semantic_execution in
       let require = function
@@ -2045,7 +2048,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
       in
       let ok = function
         | Ok value -> value
-        | Error error -> Alcotest.fail (Store.error_to_string error)
+        | Error error -> Alcotest.fail (Keeper_chat_operation_store.error_to_string error)
       in
       let blob_store = B.create ~base_path in
       let terminal_outcome_blob =
@@ -2078,14 +2081,14 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
       in
       let keepers_runtime_dir = Common.keepers_runtime_dir_of_base ~base_path in
       let db_path =
-        Store.path_for_keeper
+        Keeper_chat_operation_store.path_for_keeper
           ~keepers_runtime_dir
           ~keeper_name:"keeper-exec-tools"
       in
       Fs_compat.mkdir_p (Filename.dirname db_path);
-      let op_store = Store.open_or_create ~path:db_path |> ok in
+      let op_store = Keeper_chat_operation_store.open_or_create ~path:db_path |> ok in
       Fun.protect
-        ~finally:(fun () -> ignore (Store.close op_store : (unit, Store.error) result))
+        ~finally:(fun () -> ignore (Keeper_chat_operation_store.close op_store : (unit, Keeper_chat_operation_store.error) result))
         (fun () ->
           let terminal_op_id =
             Operation.Operation_id.of_string "op-terminal-ref" |> require
@@ -2114,16 +2117,16 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
               ]
           in
           ignore
-            (Store.submit
+            (Keeper_chat_operation_queue.submit
                op_store
                ~now:0.5
                ~operation_id:terminal_op_id
                ~source
                ~input:(`Assoc [ "message", `String "complete me" ])
              |> ok);
-          ignore (Store.claim_next op_store ~now:0.6 |> ok);
+          ignore (Keeper_chat_operation_queue.claim_next op_store ~now:0.6 |> ok);
           ignore
-            (Store.succeed_running
+            (Keeper_chat_operation_settlement.succeed_running
                op_store
                ~now:0.7
                ~operation_id:terminal_op_id
@@ -2131,7 +2134,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
                  (O.encode_for_agent_core (O.Stored terminal_outcome_blob))
              |> ok);
           ignore
-            (Store.submit
+            (Keeper_chat_operation_queue.submit
                op_store
                ~now:1.0
                ~operation_id:gate_op_id
@@ -2139,7 +2142,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
                ~input:gate_input
              |> ok);
           let claimed =
-            match Store.claim_next op_store ~now:2.0 |> ok with
+            match Keeper_chat_operation_queue.claim_next op_store ~now:2.0 |> ok with
             | Some op -> op
             | None -> Alcotest.fail "expected gate operation to claim"
           in
@@ -2213,7 +2216,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
             |> require
           in
           ignore
-            (Store.defer_direct_gate_reconciliation
+            (Keeper_chat_gate_wait.defer_direct_gate_reconciliation
                op_store
                ~now:3.0
                ~operation_id:gate_op_id
@@ -2222,7 +2225,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
                ~diagnostic:"unconfirmed checkpoint retained in sqlite"
              |> ok);
           ignore
-            (Store.submit
+            (Keeper_chat_operation_queue.submit
                op_store
                ~now:4.0
                ~operation_id:batch_leader_id
@@ -2230,7 +2233,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
                ~input:batch_leader_input
              |> ok);
           ignore
-            (Store.submit
+            (Keeper_chat_operation_queue.submit
                op_store
                ~now:4.5
                ~operation_id:queued_op_id
@@ -2238,7 +2241,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
                ~input:queued_input
              |> ok);
           ignore
-            (Store.claim_next
+            (Keeper_chat_operation_queue.claim_next
                op_store
                ~now:5.0
                ~batch:(fun head candidates ->
@@ -2246,7 +2249,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
                  | _ :: member :: _ ->
                    Ok
                      (Some
-                        { Store.members =
+                        { Keeper_chat_operation_queue.members =
                             [ head.operation_id; member.operation_id ]
                         ; input = `Assoc [ "combined", `String "merged input" ]
                         })
@@ -2283,7 +2286,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
             "prepared gate checkpoint blob survives"
             (Some "prepared gate checkpoint payload")
             (fetch_ok blob_store ~sha256:gate_checkpoint_blob.sha256);
-          Store.close op_store |> ok;
+          Keeper_chat_operation_store.close op_store |> ok;
           Sys.remove db_path;
           Fs_compat.save_file (db_path ^ "-wal") "\x37\x7f\x06\x82";
           match M.run ~base_path ~scope ~mode:M.Observe_only with

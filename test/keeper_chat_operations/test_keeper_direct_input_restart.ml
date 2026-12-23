@@ -1,12 +1,16 @@
 open Alcotest
-module Store = Keeper_chat_operation_store
+module Keeper_chat_execution_record = Keeper_chat_execution_record
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_retry_wait = Keeper_chat_retry_wait
+module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Operation = Keeper_chat_operation
 module Semantic = Keeper_semantic_execution
 module Scope = Keeper_execution_scope_id
 
-let ok = function Ok value -> value | Error error -> fail (Store.error_to_string error)
+let ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
 let string_ok = function Ok value -> value | Error error -> fail error
-let semantic_ok = function Ok value -> value | Error error -> fail (Store.semantic_error_to_string error)
+let semantic_ok = function Ok value -> value | Error error -> fail (Keeper_chat_execution_record.semantic_error_to_string error)
 let rejected = function Error _ -> () | Ok _ -> fail "invalid restart was accepted"
 let operation_id = Operation.Operation_id.of_string "direct-input-restart" |> string_ok
 let source = `Assoc ["channel", `String "dashboard"; "thread_id", `String "keeper:writer"]
@@ -22,28 +26,28 @@ let rec remove path =
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 let with_path f =
   let root = Filename.temp_dir "direct-input-restart-" "" in
-  Fun.protect ~finally:(fun () -> Store.For_testing.clear_commit_fault (); remove root)
-    (fun () -> f (Filename.concat root Store.database_file))
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault (); remove root)
+    (fun () -> f (Filename.concat root Keeper_chat_operation_store.database_file))
 let with_open path f =
-  let store = Store.open_or_create ~path |> ok in
-  Fun.protect ~finally:(fun () -> Store.close store |> ok) (fun () -> f store)
-let current store = match Store.get store operation_id |> ok with
+  let store = Keeper_chat_operation_store.open_or_create ~path |> ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> ok) (fun () -> f store)
+let current store = match Keeper_chat_operation_store.get store operation_id |> ok with
   | Some value -> value | None -> fail "operation disappeared"
-let claim store ~now = match Store.claim_next store ~now |> ok with
+let claim store ~now = match Keeper_chat_operation_queue.claim_next store ~now |> ok with
   | Some operation -> operation | None -> fail "operation was not claimable"
 let admitted store =
-  ignore (Store.submit store ~now:10. ~operation_id ~source ~input |> ok);
+  ignore (Keeper_chat_operation_queue.submit store ~now:10. ~operation_id ~source ~input |> ok);
   claim store ~now:11.
 let restart ~attempt ~earliest_start =
   Semantic.input_restart ~attempt ~earliest_start |> string_ok
 let defer ?(now = 12.) store (operation : Operation.t) restart =
-  Store.defer_direct_input_restart store ~now ~operation_id
+  Keeper_chat_retry_wait.defer_direct_input_restart store ~now ~operation_id
     ~execution_digest:operation.execution_digest ~restart
-let begin_restart store ~now = Store.begin_direct_input_restart store ~now ~operation_id |> ok
+let begin_restart store ~now = Keeper_chat_retry_wait.begin_direct_input_restart store ~now ~operation_id |> ok
 let execution store =
-  match Store.semantic_get store (Scope.direct_operation operation_id) |> semantic_ok with
+  match Keeper_chat_execution_record.semantic_get store (Scope.direct_operation operation_id) |> semantic_ok with
   | Some value -> value | None -> fail "semantic execution disappeared"
-let bound_restart store = Store.direct_input_restart store ~operation_id |> ok
+let bound_restart store = Keeper_chat_retry_wait.direct_input_restart store ~operation_id |> ok
 let waits_as_restart store ~attempt =
   match (execution store).phase with
   | Semantic.Recovering {origin = Semantic.Input_restart waiting; _} ->
@@ -64,16 +68,16 @@ let test_a_stalled_turn_waits_then_runs_again_from_its_input () = with_path (fun
     check bool "the settlement of a deferred child finds the bound restart" true
       (match bound_restart store with Some bound -> bound.Semantic.attempt = 1 | None -> false);
     check bool "not claimable before the earliest start" false
-      (Store.has_claimable_queued store ~now:99. |> ok);
+      (Keeper_chat_operation_queue.has_claimable_queued store ~now:99. |> ok);
     check bool "the owner is told when to look again" true
-      ((Store.next_runtime_retry_wake store ~now:50. |> ok) = Some 100.));
+      ((Keeper_chat_operation_queue.next_runtime_retry_wake store ~now:50. |> ok) = Some 100.));
   with_open path (fun store ->
     check bool "the wait survives a restart of the process" false
-      (Store.has_claimable_queued store ~now:99. |> ok);
+      (Keeper_chat_operation_queue.has_claimable_queued store ~now:99. |> ok);
     check bool "eligible at the exact restart deadline" true
-      (Store.has_claimable_queued store ~now:100. |> ok);
+      (Keeper_chat_operation_queue.has_claimable_queued store ~now:100. |> ok);
     check bool "claimable once the wait has passed" true
-      (Store.has_claimable_queued store ~now:101. |> ok);
+      (Keeper_chat_operation_queue.has_claimable_queued store ~now:101. |> ok);
     let claimed = claim store ~now:101. in
     check bool "the run starts from the admitted input" true (claimed.input = Some input);
     (match begin_restart store ~now:102. with
@@ -86,12 +90,12 @@ let test_a_stalled_turn_waits_then_runs_again_from_its_input () = with_path (fun
     check bool "a second stall counts attempt 2" true (waits_as_restart store ~attempt:2));
   with_open path (fun store ->
     check bool "attempt 2 is not claimable early" false
-      (Store.has_claimable_queued store ~now:150. |> ok);
+      (Keeper_chat_operation_queue.has_claimable_queued store ~now:150. |> ok);
     ignore (claim store ~now:201.);
     (match begin_restart store ~now:202. with
      | Some taken -> check int "the count carries over" 2 taken.Semantic.attempt
      | None -> fail "the second restart reported none");
-    let complete = Store.succeed_running store ~now:203. ~operation_id ~outcome_ref:"summary" |> ok in
+    let complete = Keeper_chat_operation_settlement.succeed_running store ~now:203. ~operation_id ~outcome_ref:"summary" |> ok in
     check bool "the operation completes" true
       (match complete.state with Operation.Succeeded _ -> true | _ -> false);
     check bool "the execution settles with it" true
@@ -104,7 +108,7 @@ let test_a_claimed_restart_survives_a_crash_before_it_begins () = with_path (fun
     ignore (claim store ~now:101.));
   with_open path (fun store ->
     check int "a restart that has not begun is not interrupted" 0
-      (List.length (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:110. |> ok));
+      (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:110. |> ok));
     check bool "the operation is queued again" true ((current store).state = Operation.Queued);
     check bool "the restart stays bound with its count" true (waits_as_restart store ~attempt:1);
     ignore (claim store ~now:111.);
@@ -120,9 +124,9 @@ let test_a_begun_restart_is_not_replayed_after_a_crash () = with_path (fun path 
     ignore (begin_restart store ~now:102.));
   with_open path (fun store ->
     check int "a run that began is interrupted, as any running turn is" 1
-      (List.length (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:110. |> ok));
+      (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:110. |> ok));
     check bool "its effects are not replayed blindly" true
-      (Store.claim_next store ~now:111. |> ok = None);
+      (Keeper_chat_operation_queue.claim_next store ~now:111. |> ok = None);
     check bool "no restart stays bound" true (bound_restart store = None)))
 
 let test_the_same_restart_commits_once () = with_path (fun path -> with_open path (fun store ->
@@ -130,12 +134,12 @@ let test_the_same_restart_commits_once () = with_path (fun path -> with_open pat
   let waiting = restart ~attempt:1 ~earliest_start:100. in
   ignore (defer store original waiting |> ok);
   ignore (defer store original waiting |> ok);
-  check int "one queued operation" 1 (Store.inventory store |> ok).queued_count;
+  check int "one queued operation" 1 (Keeper_chat_operation_store.inventory store |> ok).queued_count;
   check bool "the restart is unchanged" true (waits_as_restart store ~attempt:1)))
 
 let test_a_restart_needs_the_admitted_digest () = with_path (fun path -> with_open path (fun store ->
   ignore (admitted store);
-  rejected (Store.defer_direct_input_restart store ~now:12. ~operation_id
+  rejected (Keeper_chat_retry_wait.defer_direct_input_restart store ~now:12. ~operation_id
     ~execution_digest:(String.make 64 '0') ~restart:(restart ~attempt:1 ~earliest_start:100.));
   check bool "the operation keeps running" true
     (match (current store).state with Operation.Running _ -> true | _ -> false)))
@@ -143,7 +147,7 @@ let test_a_restart_needs_the_admitted_digest () = with_path (fun path -> with_op
 let test_cancel_settles_a_queued_restart () = with_path (fun path -> with_open path (fun store ->
   let original = admitted store in
   ignore (defer store original (restart ~attempt:1 ~earliest_start:100.) |> ok);
-  ignore (Store.cancel_queued store ~now:20. ~operation_id |> ok);
+  ignore (Keeper_chat_operation_settlement.cancel_queued store ~now:20. ~operation_id |> ok);
   check bool "cancel settles the execution" true (Semantic.is_terminal (execution store))))
 
 let test_the_restart_state_round_trips () = with_path (fun path -> with_open path (fun store ->

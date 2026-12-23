@@ -12,7 +12,17 @@ type store =
   }
 
 module Chat_operation = Keeper_chat_operation
-module Chat_operation_store = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_input_checkpoint = Keeper_chat_input_checkpoint
+module Keeper_chat_input_wait = Keeper_chat_input_wait
+module Keeper_chat_retry_wait = Keeper_chat_retry_wait
+module Keeper_chat_receipts = Keeper_chat_receipts
+module Keeper_chat_checkpoint_wait = Keeper_chat_checkpoint_wait
+module Keeper_chat_preparation_wait = Keeper_chat_preparation_wait
+module Keeper_chat_gate_wait = Keeper_chat_gate_wait
+module Keeper_chat_native_call = Keeper_chat_native_call
+module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Operation_id = Chat_operation.Operation_id
 
 type runtime_retry_revalidation =
@@ -141,7 +151,7 @@ type operation_error_kind =
 
 type error =
   | Reducer_rejected of Keeper_owner_reducer.error
-  | Operation_rejected of Chat_operation_store.error
+  | Operation_rejected of Keeper_chat_operation_store.error
   | Store_unavailable of string
   | Store_fenced of string
   | Owner_stopping
@@ -226,7 +236,7 @@ type child_completion =
 type current_input_checkpoint =
   { trace_id : Keeper_id.Trace_id.t
   ; session_root : string
-  ; observation : Chat_operation_store.input_checkpoint_observation }
+  ; observation : Keeper_chat_operation_store.input_checkpoint_observation }
 
 type history_clear_writer =
   { clear_child : Keeper_interrupt_token.t
@@ -283,11 +293,11 @@ type _ command =
       Operation_id.t -> (Chat_operation.t option, error) result command
   | Operations_beginning_with :
       { prefix : Operation_id.t; counted : source:Yojson.Safe.t -> bool }
-      -> (Chat_operation_store.id_prefix_match, error) result command
+      -> (Keeper_chat_operation_store.id_prefix_match, error) result command
   | Enter_direct_preparation : {operation_id:Operation_id.t;execution_digest:string;child:Keeper_interrupt_token.t} ->
       (unit,error) result command
   | Direct_preparation_wait : Operation_id.t ->
-      (Chat_operation_store.preparation_wait_observation option, error) result command
+      (Keeper_chat_preparation_wait.preparation_wait_observation option, error) result command
   | Wait_direct_preparation :
       { operation_id:Operation_id.t; execution_digest:string;
         observed:Keeper_semantic_execution.gate_checkpoint;
@@ -313,7 +323,7 @@ type _ command =
   | Direct_native_call : Operation_id.t -> (Keeper_native_call.state, error) result command
   | Native_call_writer : string -> (native_call_writer, error) result command
   | Current_input_checkpoint : (current_input_checkpoint, error) result command
-  | Input_checkpoint : Keeper_id.Trace_id.t -> (Chat_operation_store.input_checkpoint_observation, error) result command
+  | Input_checkpoint : Keeper_id.Trace_id.t -> (Keeper_chat_operation_store.input_checkpoint_observation, error) result command
   | Begin_history_clear : Keeper_interrupt_token.t -> (history_clear_writer, error) result command
   | Commit_history_clear : history_clear_writer * Keeper_history_clear.receipt -> (unit, error) result command
   | Begin_input_checkpoint : Keeper_id.Trace_id.t * Keeper_interrupt_token.t -> (input_checkpoint_writer, error) result command
@@ -330,10 +340,10 @@ type _ command =
       (Chat_operation.t, error) result command
   | Receipt_arrived :
       { request_id : string; resolution : Keeper_semantic_execution.receipt_resolution } ->
-      (Chat_operation_store.receipt_resolution_outcome, error) result command
+      (Keeper_chat_receipts.receipt_resolution_outcome, error) result command
   | Settle_lost_receipt :
       { request_id : string; retain : unit -> (unit, string) result } ->
-      (Chat_operation_store.receipt_resolution_outcome, error) result command
+      (Keeper_chat_receipts.receipt_resolution_outcome, error) result command
   | Resume_direct_checkpoint :
       { operation_id : Operation_id.t; observed : Keeper_semantic_execution.gate_checkpoint } ->
       (unit, error) result command
@@ -412,7 +422,7 @@ type _ command =
       -> (Chat_operation.t, error) result command
   | Observe_runtime_retry_waits : (unit, error) result command
   | Complete_restart_settlement :
-      prior_writers * (Chat_operation_store.restart_native_call ->
+      prior_writers * (Keeper_chat_operation_settlement.restart_native_call ->
         (Agent_core.Agent.execution_terminal_disposition option, string) result) ->
       (Chat_operation.t list, error) result command
   | Wake_operation_drain : (unit, error) result command
@@ -530,7 +540,7 @@ type t =
         (* The Owner's slot stays occupied through child settlement. The
            drain and external observers read this same publication. *)
   ; shutdown_operation_id : Keeper_shutdown_types.Operation_id.t option Atomic.t
-  ; mutable operation_store : Chat_operation_store.t
+  ; mutable operation_store : Keeper_chat_operation_store.t
   ; session_root : string
         (* The session root of this workspace: a retained checkpoint lives
            under [<session_root>/<scope>/<trace id>]. *)
@@ -558,7 +568,7 @@ type t =
   ; autonomous_offers : int Atomic.t
         (* Names each autonomous offer, so the fiber that made one can
            withdraw exactly that offer when it is cancelled. *)
-  ; pending_restart_calls : Chat_operation_store.restart_native_call list ref
+  ; pending_restart_calls : Keeper_chat_operation_settlement.restart_native_call list ref
   ; inherited_calls : Call_id_set.t ref
         (* Calls Active in the store when this Owner started, before it claimed
            anything, and not bound by a claim since: the Running rows in
@@ -580,7 +590,7 @@ type t =
 
 let error_to_string = function
   | Reducer_rejected error -> Keeper_owner_reducer.error_to_string error
-  | Operation_rejected error -> Chat_operation_store.error_to_string error
+  | Operation_rejected error -> Keeper_chat_operation_store.error_to_string error
   | Store_unavailable detail -> "keeper owner store unavailable: " ^ detail
   | Store_fenced detail -> "keeper owner store fenced; nothing was written: " ^ detail
   | Owner_stopping -> "keeper owner is stopping"
@@ -599,7 +609,7 @@ let input_response_error_to_string = function
 ;;
 
 let operation_error_kind = function
-  | Chat_operation_store.Invalid_input _ -> Invalid_operation_input
+  | Keeper_chat_operation_store.Invalid_input _ -> Invalid_operation_input
   | Unknown_operation _ -> Unknown_operation
   | Not_queued _ | Not_running _ -> Operation_not_queued
   | Idempotency_conflict _ -> Operation_idempotency_conflict
@@ -1076,7 +1086,7 @@ let active_native_call_policy ~owner_stopping ~ended execution =
 ;;
 
 let owner_error_of_operation_error = function
-  | Chat_operation_store.Store_unavailable detail -> Store_unavailable detail
+  | Keeper_chat_operation_store.Store_unavailable detail -> Store_unavailable detail
   | Integrity_error detail ->
     Store_unavailable ("Keeper chat operation integrity failure: " ^ detail)
   | (Invalid_input _ | Unknown_operation _ | Not_queued _ | Not_running _
@@ -1092,12 +1102,12 @@ let run_operation_store ~label f =
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
     Error
-      (Chat_operation_store.Store_unavailable
+      (Keeper_chat_operation_store.Store_unavailable
          (Printf.sprintf "%s raised: %s" label (Printexc.to_string exn)))
 ;;
 
 let operation_projection_of_inventory ~channel_observation_due ~has_claimable_queued ~next_runtime_retry_wake inventory =
-  { queued_count = inventory.Chat_operation_store.queued_count
+  { queued_count = inventory.Keeper_chat_operation_store.queued_count
   ; oldest_queued_created_at = inventory.oldest_queued_created_at
   ; has_claimable_queued
   ; channel_observation_due
@@ -1112,11 +1122,11 @@ let operation_projection_of_inventory ~channel_observation_due ~has_claimable_qu
 let read_operation_projection ~meta ~base_path ~keeper operation_store ~now =
   run_operation_store ~label:"keeper chat operation projection" (fun () ->
     let open Result.Syntax in
-    let* inventory = Chat_operation_store.inventory operation_store in
+    let* inventory = Keeper_chat_operation_store.inventory operation_store in
     let stale = ref false in
     let* has_claimable_queued =
-      if inventory.Chat_operation_store.queued_count = 0 then Ok false
-      else Chat_operation_store.has_claimable_queued
+      if inventory.Keeper_chat_operation_store.queued_count = 0 then Ok false
+      else Keeper_chat_operation_queue.has_claimable_queued
         ~may_start:(Keeper_fork_order.may_start ~base_path ~keeper ~meta
           ~unavailable:(fun () -> stale := true)) operation_store ~now
     in
@@ -1124,7 +1134,7 @@ let read_operation_projection ~meta ~base_path ~keeper operation_store ~now =
        If the deadline passes before the sleeper is armed, the cached deadline
        still schedules an immediate wake instead of disappearing from a scan. *)
     let* next_runtime_retry_wake =
-      Chat_operation_store.next_runtime_retry_wake operation_store ~now
+      Keeper_chat_operation_queue.next_runtime_retry_wake operation_store ~now
     in
     Ok (operation_projection_of_inventory
           ~channel_observation_due:!stale ~has_claimable_queued ~next_runtime_retry_wake inventory))
@@ -1135,7 +1145,7 @@ let read_current_projection t store =
 ;;
 
 let reopen_operation_store_if_missing t =
-  let path = Chat_operation_store.path t.operation_store in
+  let path = Keeper_chat_operation_store.path t.operation_store in
   let path_exists =
     run_operation_store ~label:"probe Keeper chat operation store path" (fun () ->
       Ok (Sys.file_exists path))
@@ -1153,7 +1163,7 @@ let reopen_operation_store_if_missing t =
         then Ok ()
         else
           Error
-            (Chat_operation_store.Store_unavailable
+            (Keeper_chat_operation_store.Store_unavailable
                (Printf.sprintf
                   "Keeper chat operation store parent is not a directory: %s"
                   parent)))
@@ -1163,20 +1173,20 @@ let reopen_operation_store_if_missing t =
      | Ok () ->
        (match
           run_operation_store ~label:"close purged Keeper chat operation store" (fun () ->
-            Chat_operation_store.close t.operation_store)
+            Keeper_chat_operation_store.close t.operation_store)
         with
         | Error error -> Error (owner_error_of_operation_error error)
         | Ok () ->
           (match
              run_operation_store ~label:"reopen purged Keeper chat operation store" (fun () ->
-               Chat_operation_store.open_or_create ~path)
+               Keeper_chat_operation_store.open_or_create ~path)
            with
            | Error error -> Error (owner_error_of_operation_error error)
            | Ok operation_store ->
              (match read_current_projection t operation_store ~now:(t.now ())
                      |> Result.map_error owner_error_of_operation_error with
               | Error error ->
-                ignore (Chat_operation_store.close operation_store : (unit, _) result);
+                ignore (Keeper_chat_operation_store.close operation_store : (unit, _) result);
                 Error error
               | Ok projection ->
                 t.operation_store <- operation_store;
@@ -1193,10 +1203,10 @@ let mark_operation_store_unavailable t =
 
 let record_operation_error t error =
   (match error with
-   | Chat_operation_store.Store_unavailable detail ->
+   | Keeper_chat_operation_store.Store_unavailable detail ->
      set_operation_fault t (Operation_availability_failure detail);
      mark_operation_store_unavailable t
-   | Chat_operation_store.Integrity_error detail ->
+   | Keeper_chat_operation_store.Integrity_error detail ->
      set_operation_fault t (Operation_integrity_failure detail);
      mark_operation_store_unavailable t
    | Invalid_input _ | Unknown_operation _ | Not_queued _ | Not_running _
@@ -1231,7 +1241,7 @@ let project_queued_cancellation t operation_id =
         (Chat_operation.Operation_id.to_string operation_id) detail in
     (match
        run_operation_store ~label:"read cancelled queue batch" (fun () ->
-         Chat_operation_store.batch_operations t.operation_store ~operation_id)
+         Keeper_chat_operation_store.batch_operations t.operation_store ~operation_id)
        |> Result.map_error (record_operation_error t)
      with
      | Error error -> log_pending (error_to_string error)
@@ -1250,7 +1260,7 @@ let interrupted_batches operation_store interrupted =
       (fun result (operation : Chat_operation.t) ->
          let* reversed = result in
          let* members =
-           Chat_operation_store.batch_operations operation_store
+           Keeper_chat_operation_store.batch_operations operation_store
              ~operation_id:operation.operation_id
          in
          Ok (List.rev_append members reversed))
@@ -1330,15 +1340,15 @@ let remember_if_fenced t claimed =
 
 let read_pending_projection store operation_id =
   let open Result.Syntax in
-  let* operations = Chat_operation_store.batch_operations store ~operation_id in
+  let* operations = Keeper_chat_operation_store.batch_operations store ~operation_id in
   match operations with
-  | [] -> Error (Chat_operation_store.Integrity_error "recovery found an empty operation batch")
+  | [] -> Error (Keeper_chat_operation_store.Integrity_error "recovery found an empty operation batch")
   | leader :: _ ->
     match accepted_execution leader with
     | Some (Operation_failed _ | Operation_succeeded _ as execution) ->
       Ok (Some (operation_id, operations, execution))
     | Some Operation_deferred -> Ok None
-    | None -> Error (Chat_operation_store.Integrity_error "operation still Running after recovery")
+    | None -> Error (Keeper_chat_operation_store.Integrity_error "operation still Running after recovery")
 ;;
 
 (* Recovery runs before the command it guards touches the store, so whatever
@@ -1348,15 +1358,15 @@ let read_pending_projection store operation_id =
    reads as an answer about its own request (#36205). An integrity failure
    names itself as [operation_fault_detail] does, so this refusal and every
    later one read the same. *)
-let fenced_by_recovery t (error : Chat_operation_store.error) =
+let fenced_by_recovery t (error : Keeper_chat_operation_store.error) =
   let (_ : error) = record_operation_error t error in
   match error with
-  | Chat_operation_store.Store_unavailable detail -> Store_fenced detail
+  | Keeper_chat_operation_store.Store_unavailable detail -> Store_fenced detail
   | Integrity_error detail ->
     Store_fenced (operation_fault_detail (Operation_integrity_failure detail))
   | Invalid_input _ | Unknown_operation _ | Not_queued _ | Not_running _
   | Idempotency_conflict _ | Native_call_unsettled ->
-    Store_fenced (Chat_operation_store.error_to_string error)
+    Store_fenced (Keeper_chat_operation_store.error_to_string error)
 ;;
 
 let recover_operation_availability t =
@@ -1374,9 +1384,9 @@ let recover_operation_availability t =
        action. *)
     let recovered = run_operation_store ~label:"recover Keeper operation store" (fun () ->
       let open Result.Syntax in
-      let path = Chat_operation_store.path t.operation_store in
-      let* () = Chat_operation_store.close t.operation_store in
-      Chat_operation_store.open_existing ~path)
+      let path = Keeper_chat_operation_store.path t.operation_store in
+      let* () = Keeper_chat_operation_store.close t.operation_store in
+      Keeper_chat_operation_store.open_existing ~path)
     in
     (match recovered with
      | Error error -> Error (fenced_by_recovery t error)
@@ -1384,25 +1394,25 @@ let recover_operation_availability t =
        t.operation_store <- operation_store;
        let recover () =
          let open Result.Syntax in
-         let* () = Chat_operation_store.block_preparing_operations operation_store ~now:(t.now ()) in
+         let* () = Keeper_chat_preparation_wait.block_preparing_operations operation_store ~now:(t.now ()) in
          (* No chat child is in flight. An active native call may have been
             left by an outage while closing it. Store recovery closes it as
             unknown, while a durable continuation may return to the queue. *)
          let* running =
            run_operation_store ~label:"read operation before store recovery" (fun () ->
-             Chat_operation_store.running_operation_id operation_store)
+             Keeper_chat_operation_store.running_operation_id operation_store)
          in
          remember_projection t running;
          let* settled =
            run_operation_store ~label:"settle Keeper chat operations after store recovery"
              (fun () ->
-               Chat_operation_store.settle_running_without_executor operation_store
-                 ~cause:Chat_operation_store.After_store_recovery ~now:(t.now ()))
+               Keeper_chat_operation_settlement.settle_running_without_executor operation_store
+                 ~cause:Keeper_chat_operation_settlement.After_store_recovery ~now:(t.now ()))
          in
          let* projection = read_current_projection t operation_store ~now:(t.now ()) in
          match projection.running_operation_id with
          | Some operation_id ->
-           Error (Chat_operation_store.Integrity_error
+           Error (Keeper_chat_operation_store.Integrity_error
              (Printf.sprintf "operation %s is still Running after store recovery settled it"
                 (Chat_operation.Operation_id.to_string operation_id)))
          | None ->
@@ -1442,7 +1452,7 @@ let recover_operation_availability t =
    A failed removal is logged the same way; the command result stands. *)
 let release_committed_checkpoints ~keeper_name ~session_root operation_store =
   List.iter (fun released ->
-    let sha256 = (Chat_operation_store.released_reference released).Keeper_checkpoint_ref.sha256 in
+    let sha256 = (Keeper_chat_operation_store.released_reference released).Keeper_checkpoint_ref.sha256 in
     match Keeper_checkpoint_store.release_retained ~session_root released with
     | Ok () -> ()
     | Error Keeper_checkpoint_store.Lock_held_elsewhere ->
@@ -1452,7 +1462,7 @@ let release_committed_checkpoints ~keeper_name ~session_root operation_store =
     | Error (Keeper_checkpoint_store.Release_failed detail) ->
       Log.Keeper.warn ~keeper_name "released retained checkpoint %s was not removed: %s"
         sha256 detail)
-    (Chat_operation_store.take_released_checkpoints operation_store)
+    (Keeper_chat_operation_store.take_released_checkpoints operation_store)
 ;;
 
 (* What one restart settlement did with the calls it found Active on Running
@@ -1463,7 +1473,7 @@ let release_committed_checkpoints ~keeper_name ~session_root operation_store =
 let log_restart_settlement ~keeper_name ~observations ~interrupted_here =
   let ids keep =
     List.filter_map
-      (fun ((observed : Chat_operation_store.restart_native_call), _) ->
+      (fun ((observed : Keeper_chat_operation_settlement.restart_native_call), _) ->
          if keep observed
          then Some (`String (Operation_id.to_string observed.operation.operation_id))
          else None)
@@ -1533,7 +1543,7 @@ let run_operation_command t ~label f =
    command path reopens it under its own guard. *)
 let run_operation_read t ~label f =
   match !(t.operation_error) with
-  | Some fault when not (Chat_operation_store.is_open t.operation_store) ->
+  | Some fault when not (Keeper_chat_operation_store.is_open t.operation_store) ->
     Error (Store_fenced (operation_fault_detail fault))
   | Some _ | None ->
     run_operation_store ~label f
@@ -1550,9 +1560,9 @@ let stop_targets t ~matches =
     let store = t.operation_store in
     let accepts (operation : Chat_operation.t) = matches operation.source in
     let shared_target operation_id =
-      let* members = Chat_operation_store.batch_operations store ~operation_id in
+      let* members = Keeper_chat_operation_store.batch_operations store ~operation_id in
       match members with
-      | [] -> Error (Chat_operation_store.Integrity_error "empty chat execution")
+      | [] -> Error (Keeper_chat_operation_store.Integrity_error "empty chat execution")
       | _ :: _ -> Ok (List.for_all accepts members)
     in
     let rec collect found = function
@@ -1566,14 +1576,14 @@ let stop_targets t ~matches =
         collect (if target then operation.operation_id :: found else found) rest
     in
     let rec queued after_sequence found =
-      let* page = Chat_operation_store.list_queued store ~after_sequence ~limit:100 in
+      let* page = Keeper_chat_operation_queue.list_queued store ~after_sequence ~limit:100 in
       let* found = collect found page in
       match List.rev page with
       | [] -> Ok (List.rev found)
       | last :: _ -> queued (Some last.sequence) found
     in
     let* queued = queued None [] in
-    let* inventory = Chat_operation_store.inventory store in
+    let* inventory = Keeper_chat_operation_store.inventory store in
     match inventory.running_operation_id with
     | None -> Ok (queued, None)
     | Some id ->
@@ -1610,9 +1620,9 @@ let invalidate_chat_control t =
 let persist_turn t ~operation_id ~source ~input =
   let open Result.Syntax in
   let* admission, projection = run_operation_command t ~label:"submit Keeper chat operation" (fun () ->
-    Chat_operation_store.submit t.operation_store ~now:(t.now ()) ~operation_id ~source ~input) in
+    Keeper_chat_operation_queue.submit t.operation_store ~now:(t.now ()) ~operation_id ~source ~input) in
   let operation, existing = match admission with
-    | Chat_operation_store.Accepted operation -> operation, false
+    | Keeper_chat_operation_queue.Accepted operation -> operation, false
     | Existing operation -> operation, true in
   Ok {operation; existing; queued_count = projection.queued_count}
 ;;
@@ -1654,33 +1664,33 @@ let submit_turn t ~operation_id ~source ~input =
     | Ok (Ordinary_turn acceptance) when Operation_id.equal acceptance.operation.operation_id operation_id ->
       Ok acceptance
     | Ok (Ordinary_turn _ | Channel_fork _) ->
-      Error (Operation_rejected (Chat_operation_store.Idempotency_conflict operation_id))
+      Error (Operation_rejected (Keeper_chat_operation_store.Idempotency_conflict operation_id))
     | Error _ as error -> error
 ;;
 
 let prepare_direct_input_wait t ~trace_id ~operation_id ~request =
   let open Result.Syntax in
-  let invalid detail = Error (Chat_operation_store.Invalid_input detail) in
-  let* operation = Chat_operation_store.get t.operation_store operation_id in
+  let invalid detail = Error (Keeper_chat_operation_store.Invalid_input detail) in
+  let* operation = Keeper_chat_operation_store.get t.operation_store operation_id in
   let* operation = match operation with
     | Some operation -> Ok operation
-    | None -> Error (Chat_operation_store.Unknown_operation operation_id) in
-  let* native = Chat_operation_store.direct_native_call t.operation_store ~operation_id in
+    | None -> Error (Keeper_chat_operation_store.Unknown_operation operation_id) in
+  let* native = Keeper_chat_native_call.direct_native_call t.operation_store ~operation_id in
   let* call = match native with
     | Keeper_native_call.Terminal_unacknowledged (call,{Agent_core.Agent.recovery=Retire;_}) -> Ok call
     | Keeper_native_call.No_native_call | Active _
     | Terminal_unacknowledged (_, {Agent_core.Agent.recovery=Operator_repair_required Effect_outcome_unknown;_}) ->
-      Error Chat_operation_store.Native_call_unsettled in
-  let* observation = Chat_operation_store.input_checkpoint t.operation_store ~trace_id in
+      Error Keeper_chat_operation_store.Native_call_unsettled in
+  let* observation = Keeper_chat_input_checkpoint.input_checkpoint t.operation_store ~trace_id in
   let* reference = match observation with
-    | Chat_operation_store.Input_observed reference
+    | Keeper_chat_operation_store.Input_observed reference
         when Keeper_id.Trace_id.equal reference.trace_id trace_id
           && Keeper_checkpoint_ref.equal call.checkpoint reference -> Ok reference
     | Input_observed _ | Input_unobserved | Prior_input_unavailable ->
       invalid "direct input wait no longer names the original owned native checkpoint" in
   let session_dir = Filename.concat t.session_root (Keeper_id.Trace_id.to_string trace_id) in
   let* snapshot = Keeper_checkpoint_store.load_retained_exact_snapshot ~session_dir ~reference
-    |> Result.map_error (fun error -> Chat_operation_store.Invalid_input (match error with
+    |> Result.map_error (fun error -> Keeper_chat_operation_store.Invalid_input (match error with
       | Keeper_checkpoint_store.Source_unavailable error -> Keeper_checkpoint_store.checkpoint_ref_load_error_to_string error
       | Source_changed _ -> "owned input retained bytes changed"
       | Candidate_identity_invalid error -> Keeper_checkpoint_store.checkpoint_identity_error_to_string error
@@ -1693,7 +1703,7 @@ let prepare_direct_input_wait t ~trace_id ~operation_id ~request =
       | Commit_not_installed _ -> "owned input retained installation is unconfirmed")) in
   let checkpoint = Keeper_checkpoint_store.exact_snapshot_checkpoint snapshot in
   let* frame = Keeper_repetition_context.load checkpoint.context
-    |> Result.map_error (fun error -> Chat_operation_store.Invalid_input (Keeper_repetition_snapshot.error_to_string error)) in
+    |> Result.map_error (fun error -> Keeper_chat_operation_store.Invalid_input (Keeper_repetition_snapshot.error_to_string error)) in
   let* () = match Keeper_repetition_snapshot.active frame with
     | Some scope when Keeper_execution_scope_id.equal scope
         (Keeper_execution_scope_id.direct_operation operation_id) -> Ok ()
@@ -1709,7 +1719,7 @@ let prepare_direct_input_wait t ~trace_id ~operation_id ~request =
      Their binding is the original child's published, retired exact checkpoint. *)
   let* waiting = Keeper_semantic_execution.input_wait
       ~checkpoint:(Keeper_checkpoint_store.exact_snapshot_reference snapshot) ~pending
-    |> Result.map_error (fun detail -> Chat_operation_store.Invalid_input detail) in
+    |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail) in
   Ok (operation,waiting)
 ;;
 
@@ -1751,7 +1761,7 @@ let start_impl
   | Ok initial_state ->
   let operation_store_result =
     run_operation_store ~label:"open Keeper chat operation store" (fun () ->
-      Chat_operation_store.open_or_create ~path:operation_store_path)
+      Keeper_chat_operation_store.open_or_create ~path:operation_store_path)
     |> Result.map_error owner_error_of_operation_error
   in
   (match operation_store_result with
@@ -1761,9 +1771,9 @@ let start_impl
     let startup_now = now () in
     match
       run_operation_store ~label:"settle Keeper chat operations after restart" (fun () ->
-        Chat_operation_store.settle_running_without_executor_with_journal_terminal
+        Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
           ~observations:[]
-          ~cause:Chat_operation_store.After_process_restart operation_store ~now:startup_now)
+          ~cause:Keeper_chat_operation_settlement.After_process_restart operation_store ~now:startup_now)
       |> Result.map_error owner_error_of_operation_error
     with
     | Error _ as error -> error
@@ -1785,9 +1795,9 @@ let start_impl
         (fun projection ->
         run_operation_store ~label:"read restart recovery operations" (fun () ->
           let open Result.Syntax in
-          let* recovery = Chat_operation_store.list_failed operation_store in
-          let* pending = Chat_operation_store.running_native_calls operation_store in
-          let* inherited = Chat_operation_store.active_native_calls operation_store in
+          let* recovery = Keeper_chat_operation_store.list_failed operation_store in
+          let* pending = Keeper_chat_operation_settlement.running_native_calls operation_store in
+          let* inherited = Keeper_chat_operation_settlement.active_native_calls operation_store in
           Ok (recovery, pending, inherited))
         |> Result.map_error owner_error_of_operation_error
         |> Result.map (fun (recovery, pending, inherited) ->
@@ -1796,7 +1806,7 @@ let start_impl
   (match startup_result with
    | Error _ as error ->
      (* See startup failure path: preserve the original error; close is best-effort. *)
-     ignore (Chat_operation_store.close operation_store : (unit, _) result);
+     ignore (Keeper_chat_operation_store.close operation_store : (unit, _) result);
      error
    | Ok (initial_operation_projection, failed_at_start, pending_restart_calls, inherited_calls,
          interrupted_at_start) ->
@@ -1885,7 +1895,7 @@ let start_impl
         (* After a lost acknowledgement, read before skipping a future
            deadline. Compare the whole record including scheduling time. *)
         let* current = run_operation_read t ~label:"read direct retry wait witness"
-          (fun () -> Chat_operation_store.direct_runtime_retry t.operation_store ~operation_id) in
+          (fun () -> Keeper_chat_retry_wait.direct_runtime_retry t.operation_store ~operation_id) in
         let chosen =
           match Admission.witness ( = ) prior.retry
               (Option.map (fun w -> w.retry) proposed) current with
@@ -1918,7 +1928,7 @@ let start_impl
       (* The store orders all releases together with due input restarts.
          Only keep one old/new pair per operation on an uncertain commit. *)
       match run_operation_command t ~label:"update direct retry dependency waits"
-        (fun () -> Chat_operation_store.update_direct_runtime_retry_waits
+        (fun () -> Keeper_chat_retry_wait.update_direct_runtime_retry_waits
           t.operation_store ~now
           (List.map (fun (id, old, next) -> id, old.retry, next.retry) updates)) with
       | Error error ->
@@ -2070,13 +2080,13 @@ let start_impl
     mark_no_longer_answering ();
     let projection = Atomic.get t.projection in
     Atomic.set t.projection { projection with stopping = true };
-    match Chat_operation_store.close t.operation_store with
+    match Keeper_chat_operation_store.close t.operation_store with
     | Ok () -> ()
     | Error error ->
       Log.Keeper.error
         "keeper_owner: operation store close failed keeper=%s error=%s"
         keeper_name
-        (Chat_operation_store.error_to_string error));
+        (Keeper_chat_operation_store.error_to_string error));
     (* Only an exact child request carrying the positive preparation marker
        can retry a failed wait write during that child's settlement. *)
     let unpersisted_preparation_wait : preparation_wait_intent option ref = ref None in
@@ -2104,7 +2114,7 @@ let start_impl
     let cancels_after_child : (unit -> unit) list ref = ref [] in
     let after_child finish = cancels_after_child := finish :: !cancels_after_child in
     let commit_cancel operation_id () =
-      Chat_operation_store.cancel_queued t.operation_store ~now:(t.now ()) ~operation_id
+      Keeper_chat_operation_settlement.cancel_queued t.operation_store ~now:(t.now ()) ~operation_id
     in
     let cancel_queued operation_id =
       let response =
@@ -2132,7 +2142,7 @@ let start_impl
     let finish_stop ~authorize ~interrupted ~cancelled operation_id =
       let open Result.Syntax in
       let* operation = run_operation_read t ~label:"check chat execution after stop" (fun () ->
-        Chat_operation_store.get t.operation_store operation_id) in
+        Keeper_chat_operation_store.get t.operation_store operation_id) in
       let stopped cancelled = Stopped_operations { interrupted; cancelled } in
       match operation with
       | Some { Chat_operation.state = Queued; _ } ->
@@ -2197,7 +2207,7 @@ let start_impl
       | None -> Ok false
       | Some child_operation_id ->
         run_operation_read t ~label:"read queue cancellation target" (fun () ->
-          Chat_operation_store.get t.operation_store operation_id)
+          Keeper_chat_operation_store.get t.operation_store operation_id)
         |> Result.map (function
           | Some { Chat_operation.state = Queued; batch_membership; _ } ->
             let execution_id =
@@ -2211,7 +2221,7 @@ let start_impl
     in
     let fail_running_operation ~operation_id ~kind ~detail ~outcome_ref ~issue =
       run_operation_command t ~label:"fail running Keeper chat operation" (fun () ->
-        Chat_operation_store.fail_running
+        Keeper_chat_operation_settlement.fail_running
           ?issue t.operation_store
           ~now:(t.now ())
           ~operation_id
@@ -2235,7 +2245,7 @@ let start_impl
       run_operation_command t ~label:"close active native call" (fun () ->
         let open Result.Syntax in
         let* native_call =
-          Chat_operation_store.direct_native_call t.operation_store ~operation_id
+          Keeper_chat_native_call.direct_native_call t.operation_store ~operation_id
         in
         match native_call with
         | Keeper_native_call.No_native_call -> Ok Native_call_settleable
@@ -2248,14 +2258,14 @@ let start_impl
           (match policy with
            | Leave_active_call_for_restart -> Ok Native_call_left_for_restart_recovery
            | Close_active_call ->
-             let* operation = Chat_operation_store.get t.operation_store operation_id in
+             let* operation = Keeper_chat_operation_store.get t.operation_store operation_id in
              let* operation =
                match operation with
                | Some operation -> Ok operation
-               | None -> Error (Chat_operation_store.Unknown_operation operation_id)
+               | None -> Error (Keeper_chat_operation_store.Unknown_operation operation_id)
              in
              let* () =
-               Chat_operation_store.update_direct_native_call
+               Keeper_chat_native_call.update_direct_native_call
                  t.operation_store
                  ~now:(t.now ())
                  ~operation_id
@@ -2281,9 +2291,9 @@ let start_impl
       | None, _ -> Ok ()
       | Some operation_id, Operation_deferred ->
         run_operation_read t ~label:"confirm deferred Keeper chat operation" (fun () ->
-          match Chat_operation_store.get t.operation_store operation_id with
+          match Keeper_chat_operation_store.get t.operation_store operation_id with
           | Error error -> Error error
-          | Ok None -> Error (Chat_operation_store.Unknown_operation operation_id)
+          | Ok None -> Error (Keeper_chat_operation_store.Unknown_operation operation_id)
           | Ok (Some operation) ->
             (match operation.state with
              | Chat_operation.Queued ->
@@ -2301,7 +2311,7 @@ let start_impl
                let rec first_present = function
                  | [] ->
                    Error
-                     (Chat_operation_store.Integrity_error
+                     (Keeper_chat_operation_store.Integrity_error
                         "deferred operation has no continuation")
                  | probe :: rest ->
                    (match probe () with
@@ -2310,16 +2320,16 @@ let start_impl
                     | Error error -> Error error)
                in
                first_present
-                 [ probe (Chat_operation_store.direct_checkpoint t.operation_store)
-                 ; probe (Chat_operation_store.direct_runtime_retry t.operation_store)
-                 ; probe (Chat_operation_store.direct_gate_state t.operation_store)
-                 ; probe (Chat_operation_store.direct_gate_binding t.operation_store)
-                 ; probe (Chat_operation_store.direct_input_wait t.operation_store)
-                 ; probe (Chat_operation_store.direct_input_restart t.operation_store)
+                 [ probe (Keeper_chat_checkpoint_wait.direct_checkpoint t.operation_store)
+                 ; probe (Keeper_chat_retry_wait.direct_runtime_retry t.operation_store)
+                 ; probe (Keeper_chat_gate_wait.direct_gate_state t.operation_store)
+                 ; probe (Keeper_chat_gate_wait.direct_gate_binding t.operation_store)
+                 ; probe (Keeper_chat_input_wait.direct_input_wait t.operation_store)
+                 ; probe (Keeper_chat_retry_wait.direct_input_restart t.operation_store)
                  ]
              | Chat_operation.Cancelled _ -> Ok ()
              | Chat_operation.Running _ | Chat_operation.Succeeded _ | Chat_operation.Failed _ ->
-               Error (Chat_operation_store.Integrity_error "deferred operation is not queued")))
+               Error (Keeper_chat_operation_store.Integrity_error "deferred operation is not queued")))
       | Some operation_id, Operation_succeeded { outcome_ref } ->
         Result.bind (settle_native_call ~operation_id ~policy:(policy ())) (function
           | Native_call_left_for_restart_recovery ->
@@ -2333,7 +2343,7 @@ let start_impl
           | Native_call_settleable ->
             let completed_at = t.now () in
             run_operation_command t ~label:"succeed running Keeper chat operation" (fun () ->
-              Chat_operation_store.succeed_running
+              Keeper_chat_operation_settlement.succeed_running
                 t.operation_store
                 ~now:completed_at
                 ~operation_id
@@ -2363,7 +2373,7 @@ let start_impl
                (match Keeper_internal_error.guidance_preparation_failure intent.preparation_failure with
                 | Some detail ->
                   run_operation_store ~label:"retain failed official preparation" (fun () ->
-                    Chat_operation_store.wait_direct_preparation t.operation_store ~now:(t.now ())
+                    Keeper_chat_preparation_wait.wait_direct_preparation t.operation_store ~now:(t.now ())
                       ~operation_id ~execution_digest:intent.preparation_digest
                       ~observed:intent.preparation_checkpoint ~detail)
                   |> Result.map Option.some
@@ -2707,7 +2717,7 @@ let start_impl
                socket. Resolve only its immutable durable membership, never
                substitute whichever operation happens to be running. *)
             (match run_operation_read t ~label:"resolve exact interrupt execution" (fun () ->
-               Chat_operation_store.get t.operation_store expected) with
+               Keeper_chat_operation_store.get t.operation_store expected) with
              | Error _ as error -> error
              | Ok None -> Ok Interrupt_not_current
              | Ok (Some operation) ->
@@ -2740,7 +2750,7 @@ let start_impl
         | Command (Complete_restart_settlement (prior_writers, journal_terminal), resolve) ->
           if Option.is_some (Atomic.get t.turn_in_flight) && !(t.pending_restart_calls) <> []
           then (
-            Eio.Promise.resolve resolve (Error (Operation_rejected Chat_operation_store.Native_call_unsettled));
+            Eio.Promise.resolve resolve (Error (Operation_rejected Keeper_chat_operation_store.Native_call_unsettled));
             loop state)
           else
             (* An inherited call this settlement does not close was last
@@ -2772,12 +2782,12 @@ let start_impl
                      | Error detail ->
                        Log.Keeper.warn ~keeper_name:t.keeper_name
                          "restart journal read failed operation=%s: %s"
-                         (Operation_id.to_string observed.Chat_operation_store.operation.operation_id) detail);
+                         (Operation_id.to_string observed.Keeper_chat_operation_settlement.operation.operation_id) detail);
                     observed, terminal) pending in
                   let settlement_now = t.now () in
                   let settled = run_operation_store ~label:"complete Keeper restart settlement" (fun () ->
-                    Chat_operation_store.settle_running_without_executor_with_journal_terminal
-                      ~observations ~cause:Chat_operation_store.After_process_restart
+                    Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
+                      ~observations ~cause:Keeper_chat_operation_settlement.After_process_restart
                       t.operation_store ~now:settlement_now) in
                   (match settled with
                    | Error error -> Error (record_operation_error t error)
@@ -2791,13 +2801,13 @@ let start_impl
                            interrupted_batches t.operation_store interrupted) with
                          | Error error -> Error (record_operation_error t error)
                          | Ok failed ->
-                           let interrupted_here (observed : Chat_operation_store.restart_native_call) =
+                           let interrupted_here (observed : Keeper_chat_operation_settlement.restart_native_call) =
                              List.exists (fun (operation : Chat_operation.t) ->
                                  Operation_id.equal operation.operation_id
                                    observed.operation.operation_id) interrupted in
                            admit_exited_writers
                              ~closed:(List.fold_left
-                                (fun closed (observed : Chat_operation_store.restart_native_call) ->
+                                (fun closed (observed : Keeper_chat_operation_settlement.restart_native_call) ->
                                    if interrupted_here observed
                                    then Call_id_set.add observed.call.Keeper_native_call.call_id closed
                                    else closed)
@@ -2824,11 +2834,11 @@ let start_impl
                (* No child owns this handle. Match failed initial startup:
                   close it and let the registry fence only this exact Owner. *)
                (match run_operation_store ~label:"close failed startup operation store"
-                   (fun () -> Chat_operation_store.close t.operation_store) with
+                   (fun () -> Keeper_chat_operation_store.close t.operation_store) with
                 | Ok () -> ()
                 | Error error -> Log.Keeper.error ~keeper_name:t.keeper_name
                     "startup operation store close failed: %s"
-                    (Chat_operation_store.error_to_string error));
+                    (Keeper_chat_operation_store.error_to_string error));
                Eio.Promise.resolve resolve response;
                (* The owner leaves the drain rather than looping: this handle is
                   closed, so no queued or future command can be answered. The
@@ -2858,19 +2868,19 @@ let start_impl
                       | Update_profile _ | Delete_if_snapshot _ | Commit_turn_runtime _ | Allocate_turn _
                       | Set_current_task _),
                         (Some _ | None),(Some _ | None) ->
-                      Error (Operation_rejected (Chat_operation_store.Invalid_input
+                      Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                         "initial input creation requires an empty idle Owner")) in
                   let* () = reopen_operation_store_if_missing t in
                   let* reference = Keeper_input_birth.validate ~session_root:t.session_root
                     ~keeper_name:t.keeper_name ~meta seed
-                    |> Result.map_error (fun cause -> Operation_rejected (Chat_operation_store.Invalid_input
+                    |> Result.map_error (fun cause -> Operation_rejected (Keeper_chat_operation_store.Invalid_input
                       (Keeper_input_birth.error_to_string cause))) in
                   let* installed,_ = run_operation_command t ~label:"register created trace input" (fun () ->
-                    Chat_operation_store.register_created_input_checkpoint t.operation_store ~checkpoint:reference) in
+                    Keeper_chat_input_checkpoint.register_created_input_checkpoint t.operation_store ~checkpoint:reference) in
                   match installed with
-                  | Chat_operation_store.Input_checkpoint_updated -> Ok ()
+                  | Keeper_chat_input_checkpoint.Input_checkpoint_updated -> Ok ()
                   | Input_checkpoint_source_changed _ -> Error (Operation_rejected
-                      (Chat_operation_store.Invalid_input "created trace input already names another checkpoint"))))
+                      (Keeper_chat_operation_store.Invalid_input "created trace input already names another checkpoint"))))
             | None -> match command, (Keeper_owner_reducer.projection state).meta with
             | Keeper_owner_reducer.Create _, None ->
               reopen_operation_store_if_missing t
@@ -2909,14 +2919,14 @@ let start_impl
         | Command (Exact_operation operation_id, resolve) ->
           let response =
             run_operation_read t ~label:"lookup Keeper chat operation" (fun () ->
-              Chat_operation_store.get t.operation_store operation_id)
+              Keeper_chat_operation_store.get t.operation_store operation_id)
           in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Operations_beginning_with { prefix; counted }, resolve) ->
           let response =
             run_operation_read t ~label:"find Keeper chat operations by id beginning" (fun () ->
-              Chat_operation_store.operations_beginning_with t.operation_store ~prefix ~counted)
+              Keeper_chat_operation_store.operations_beginning_with t.operation_store ~prefix ~counted)
           in
           Eio.Promise.resolve resolve response;
           loop state
@@ -2926,18 +2936,18 @@ let start_impl
             | Some {lane=Chat_operation;interrupt_token;_}, Some running
                 when Keeper_interrupt_token.equal child interrupt_token && Operation_id.equal operation_id running ->
               run_operation_command t ~label:"admit official checkpoint dispatch" (fun () ->
-                Chat_operation_store.enter_direct_preparation t.operation_store ~now:(t.now ()) ~operation_id ~execution_digest)
+                Keeper_chat_preparation_wait.enter_direct_preparation t.operation_store ~now:(t.now ()) ~operation_id ~execution_digest)
               |> Result.map fst
             | (Some {lane=Autonomous;_} | Some {lane=Maintenance;_}), _
             | Some {lane=Chat_operation;_}, Some _
             | None, _ | Some _, None ->
-              Error (Operation_rejected (Chat_operation_store.Invalid_input
+              Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                 "official dispatch admission requires its exact executing child")) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Direct_preparation_wait operation_id, resolve) ->
           let response = run_operation_read t ~label:"read direct preparation wait" (fun () ->
-            Chat_operation_store.direct_preparation_wait t.operation_store ~operation_id) in
+            Keeper_chat_preparation_wait.direct_preparation_wait t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Wait_direct_preparation {operation_id;execution_digest;observed;failure;child}, resolve) ->
@@ -2947,7 +2957,7 @@ let start_impl
                 when Keeper_interrupt_token.equal child interrupt_token
                   && Operation_id.equal operation_id running ->
               let response = run_operation_command t ~label:"retain direct preparation wait" (fun () ->
-                Chat_operation_store.wait_direct_preparation t.operation_store ~now:(t.now ())
+                Keeper_chat_preparation_wait.wait_direct_preparation t.operation_store ~now:(t.now ())
                   ~operation_id ~execution_digest ~observed ~detail)
                 |> Result.map fst in
               (match response with
@@ -2963,14 +2973,14 @@ let start_impl
             | Some _, Some _, None
             | Some _, (Some {lane=Autonomous;_} | Some {lane=Maintenance;_}), _
             | Some _, Some {lane=Chat_operation;_}, Some _ ->
-              Error (Operation_rejected (Chat_operation_store.Invalid_input
+              Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                 "preparation wait requires its exact executing child and a pre-dispatch preparation failure")) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Retry_direct_preparation {operation_id;expected_revision;execution_digest}, resolve) ->
           let response = reject_if_stopping state (fun () ->
             run_operation_command t ~label:"retry retained direct preparation" (fun () ->
-              Chat_operation_store.retry_direct_preparation t.operation_store ~now:(t.now ())
+              Keeper_chat_preparation_wait.retry_direct_preparation t.operation_store ~now:(t.now ())
                 ~operation_id ~expected_revision ~execution_digest)
             |> Result.map fst) in
           Eio.Promise.resolve resolve response;
@@ -2978,12 +2988,12 @@ let start_impl
           loop state
         | Command (Direct_checkpoint operation_id, resolve) ->
           let response = run_operation_read t ~label:"read direct cooperative checkpoint" (fun () ->
-            Chat_operation_store.direct_checkpoint t.operation_store ~operation_id) in
+            Keeper_chat_checkpoint_wait.direct_checkpoint t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Direct_native_call operation_id, resolve) ->
           let response = run_operation_read t ~label:"read direct native execution" (fun () ->
-            Chat_operation_store.direct_native_call t.operation_store ~operation_id) in
+            Keeper_chat_native_call.direct_native_call t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Native_call_writer call_id, resolve) ->
@@ -2994,18 +3004,18 @@ let start_impl
           loop state
         | Command (Current_input_checkpoint, resolve) ->
           let response = match (Keeper_owner_reducer.projection state).meta with
-            | None -> Error (Operation_rejected (Chat_operation_store.Invalid_input
+            | None -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                 "current input observation requires Keeper metadata"))
             | Some meta ->
               run_operation_read t ~label:"observe current Keeper input" (fun () ->
-                Chat_operation_store.input_checkpoint t.operation_store ~trace_id:meta.runtime.trace_id)
+                Keeper_chat_input_checkpoint.input_checkpoint t.operation_store ~trace_id:meta.runtime.trace_id)
               |> Result.map (fun observation -> {trace_id=meta.runtime.trace_id;
                    session_root=t.session_root;observation}) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Input_checkpoint trace_id, resolve) ->
           let response = run_operation_read t ~label:"read input checkpoint owner" (fun () ->
-            Chat_operation_store.input_checkpoint t.operation_store ~trace_id) in
+            Keeper_chat_input_checkpoint.input_checkpoint t.operation_store ~trace_id) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Begin_history_clear caller, resolve) ->
@@ -3016,12 +3026,12 @@ let start_impl
               | Some meta, Some {lane=Maintenance;interrupt_token;_}, Some _
                   when Keeper_interrupt_token.equal caller interrupt_token ->
                 (match run_operation_command t ~label:"admit operator history clear" (fun () ->
-                   Chat_operation_store.history_clear_input_checkpoint t.operation_store ~trace_id:meta.runtime.trace_id) with
+                   Keeper_chat_input_checkpoint.history_clear_input_checkpoint t.operation_store ~trace_id:meta.runtime.trace_id) with
                  | Ok (observed,_) -> Ok {clear_child=interrupt_token;
                      clear_authority=Keeper_history_clear.authorize ~session_root:t.session_root ~trace_id:meta.runtime.trace_id ~observed}
                  | Error _ as error -> error)
               | (Some _ | None),(Some {lane=(Autonomous | Chat_operation | Maintenance);_} | None),(Some _ | None) ->
-                Error (Operation_rejected (Chat_operation_store.Invalid_input
+                Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                   "history clear admission requires the original maintenance child")))) in
           Eio.Promise.resolve resolve response;
           loop state
@@ -3034,18 +3044,18 @@ let start_impl
                   && Keeper_id.Trace_id.equal meta.runtime.trace_id (Keeper_history_clear.trace_id authority)
                   && Keeper_history_clear.belongs_to receipt authority ->
               (match run_operation_command t ~label:"commit operator history input clear" (fun () ->
-                 Chat_operation_store.commit_history_clear_input_checkpoint
+                 Keeper_chat_input_checkpoint.commit_history_clear_input_checkpoint
                    ~allow_turn_reset:(Keeper_history_clear.allows_turn_reset receipt)
                    t.operation_store
                    ~trace_id:meta.runtime.trace_id ~observed:(Keeper_history_clear.predecessor authority)
                    ~checkpoint:(Keeper_history_clear.checkpoint receipt)) with
-               | Ok (Chat_operation_store.Input_checkpoint_updated,_) -> Ok ()
-               | Ok (Chat_operation_store.Input_checkpoint_source_changed _,_) ->
-                 Error (Operation_rejected (Chat_operation_store.Invalid_input
+               | Ok (Keeper_chat_input_checkpoint.Input_checkpoint_updated,_) -> Ok ()
+               | Ok (Keeper_chat_input_checkpoint.Input_checkpoint_source_changed _,_) ->
+                 Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                    "history clear input predecessor changed; reconcile both stores before a fresh clear"))
                | Error _ as error -> error)
             | (Some _ | None),(Some {lane=(Autonomous | Chat_operation | Maintenance);_} | None),(Some _ | None) ->
-              Error (Operation_rejected (Chat_operation_store.Invalid_input
+              Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                 "history clear receipt no longer belongs to its original maintenance child and trace")) in
           Eio.Promise.resolve resolve response;
           loop state
@@ -3058,18 +3068,18 @@ let start_impl
                   when Keeper_id.Trace_id.equal meta.runtime.trace_id trace_id
                     && Keeper_interrupt_token.equal caller interrupt_token ->
                 run_operation_read t ~label:"capture input checkpoint predecessor" (fun () ->
-                  Chat_operation_store.input_checkpoint t.operation_store ~trace_id)
+                  Keeper_chat_input_checkpoint.input_checkpoint t.operation_store ~trace_id)
                 |> fun observation -> Result.bind observation (function
-                  | Chat_operation_store.Prior_input_unavailable ->
-                    Error (Operation_rejected (Chat_operation_store.Invalid_input
+                  | Keeper_chat_operation_store.Prior_input_unavailable ->
+                    Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                       "prior input history is unavailable; reconcile before dispatch"))
-                  | (Chat_operation_store.Input_unobserved | Chat_operation_store.Input_observed _) as observed ->
+                  | (Keeper_chat_operation_store.Input_unobserved | Keeper_chat_operation_store.Input_observed _) as observed ->
                     let input_reference = match observed with
-                      | Chat_operation_store.Input_observed reference -> Some reference
+                      | Keeper_chat_operation_store.Input_observed reference -> Some reference
                       | Input_unobserved | Prior_input_unavailable -> None in
                     Ok {input_trace=trace_id;input_child=interrupt_token;input_lane=lane;input_reference})
               | (Some _ | None),(Some {lane=(Autonomous | Chat_operation | Maintenance);_} | None),(Some _ | None) ->
-                Error (Operation_rejected (Chat_operation_store.Invalid_input
+                Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                   "input writer requires the current executing child and trace")))) in
           Eio.Promise.resolve resolve response;
           loop state
@@ -3086,21 +3096,21 @@ let start_impl
                   && flight.lane = writer.input_lane && flight.lane = lane ->
               let persist () = match change with
                 | Autonomous_input {checkpoint;allow_turn_reset} ->
-                  Chat_operation_store.update_input_checkpoint ~allow_turn_reset t.operation_store
+                  Keeper_chat_input_checkpoint.update_input_checkpoint ~allow_turn_reset t.operation_store
                     ~observed:writer.input_reference ~checkpoint
                 | Direct_input {operation_id;execution_digest;call_id;observed;checkpoint;allow_turn_reset} ->
-                  Chat_operation_store.update_direct_input_checkpoint ~allow_turn_reset t.operation_store ~now:(t.now ())
+                  Keeper_chat_native_call.update_direct_input_checkpoint ~allow_turn_reset t.operation_store ~now:(t.now ())
                     ~operation_id ~execution_digest ~call_id ~observed
                     ~observed_input:writer.input_reference ~checkpoint in
               (match run_operation_command t ~label:"publish exact input checkpoint" persist with
-               | Ok (Chat_operation_store.Input_checkpoint_updated,_) ->
+               | Ok (Keeper_chat_input_checkpoint.Input_checkpoint_updated,_) ->
                  Ok {writer with input_reference=Some checkpoint}
-               | Ok (Chat_operation_store.Input_checkpoint_source_changed _,_) ->
-                 Error (Operation_rejected (Chat_operation_store.Invalid_input
+               | Ok (Keeper_chat_input_checkpoint.Input_checkpoint_source_changed _,_) ->
+                 Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                    "input checkpoint predecessor changed; reconcile actual owner"))
                | Error _ as error -> error)
             | (Some _ | None),(Some _ | None),(Some _ | None) ->
-              Error (Operation_rejected (Chat_operation_store.Invalid_input
+              Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                 "input checkpoint writer no longer owns this executing child and trace")) in
           Eio.Promise.resolve resolve response;
           loop state
@@ -3116,26 +3126,26 @@ let start_impl
                     && Keeper_id.Trace_id.equal checkpoint.trace_id writer.input_trace
                     && Keeper_interrupt_token.equal interrupt_token writer.input_child ->
                 (match Keeper_input_history_cut.validate_native cut ~observed ~call with
-                 | Error detail -> Error (Operation_rejected (Chat_operation_store.Invalid_input detail))
+                 | Error detail -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input detail))
                  | Ok () ->
                    match run_operation_command t ~label:"bind retired input history cut" (fun () ->
-                     Chat_operation_store.bind_direct_input_checkpoint t.operation_store ~now:(t.now ())
+                     Keeper_chat_native_call.bind_direct_input_checkpoint t.operation_store ~now:(t.now ())
                        ~operation_id ~execution_digest ~observed ~call
                        ~observed_input:writer.input_reference ~checkpoint) with
-                   | Ok (Chat_operation_store.Input_checkpoint_updated,_) ->
+                   | Ok (Keeper_chat_input_checkpoint.Input_checkpoint_updated,_) ->
                      Ok {writer with input_reference=Some checkpoint}
-                   | Ok (Chat_operation_store.Input_checkpoint_source_changed _,_) ->
-                     Error (Operation_rejected (Chat_operation_store.Invalid_input
+                   | Ok (Keeper_chat_input_checkpoint.Input_checkpoint_source_changed _,_) ->
+                     Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                        "input history cut predecessor changed; reconcile both owners"))
                    | Error _ as error -> error)
               | (Some _ | None),(Some {lane=(Autonomous | Chat_operation | Maintenance);_} | None),(Some _ | None) ->
-                Error (Operation_rejected (Chat_operation_store.Invalid_input
+                Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                   "input history cut requires its original direct child and trace")))) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Update_direct_native_call {operation_id; execution_digest; change}, resolve) ->
           let persist () = run_operation_command t ~label:"persist direct native execution" (fun () ->
-            Chat_operation_store.update_direct_native_call t.operation_store ~now:(t.now ())
+            Keeper_chat_native_call.update_direct_native_call t.operation_store ~now:(t.now ())
               ~operation_id ~execution_digest change) |> Result.map fst in
           (* Bind admits a call for dispatch, a fresh one or a resumed one, so a
              stopping owner refuses it. Checkpoint and Terminal record what the
@@ -3165,24 +3175,24 @@ let start_impl
                     && Keeper_id.Trace_id.equal meta.runtime.trace_id observed.checkpoint.trace_id ->
                 run_operation_read t ~label:"capture original direct input response" (fun () ->
                   let open Result.Syntax in
-                  let* operation = Chat_operation_store.get t.operation_store operation_id in
+                  let* operation = Keeper_chat_operation_store.get t.operation_store operation_id in
                   let* operation = match operation with
                     | Some ({Chat_operation.state=Queued;_} as operation) -> Ok operation
                     | Some {state=(Running _ | Succeeded _ | Failed _ | Cancelled _);_} | None ->
-                      Error (Chat_operation_store.Invalid_input "response original operation is no longer queued") in
-                  let* waiting = Chat_operation_store.direct_input_wait t.operation_store ~operation_id in
-                  let* input = Chat_operation_store.input_checkpoint t.operation_store ~trace_id:meta.runtime.trace_id in
-                  let* recorded = Chat_operation_store.direct_input_response_intent t.operation_store ~operation_id in
+                      Error (Keeper_chat_operation_store.Invalid_input "response original operation is no longer queued") in
+                  let* waiting = Keeper_chat_input_wait.direct_input_wait t.operation_store ~operation_id in
+                  let* input = Keeper_chat_input_checkpoint.input_checkpoint t.operation_store ~trace_id:meta.runtime.trace_id in
+                  let* recorded = Keeper_chat_input_wait.direct_input_response_intent t.operation_store ~operation_id in
                   match waiting,input with
-                  | Some waiting,Chat_operation_store.Input_observed reference
+                  | Some waiting,Keeper_chat_operation_store.Input_observed reference
                       when Keeper_semantic_execution.equal_input_wait waiting observed
                         && Keeper_checkpoint_ref.equal reference waiting.checkpoint ->
                     Ok {response_child=child;response_operation=operation_id;response_digest=operation.execution_digest;
                       response_authority=Keeper_input_wait_response.authorize ~session_root:t.session_root ~operation_id ~waiting ~destination:Keeper_semantic_execution.Canonical_input ~recorded}
                   | (Some _ | None),(Input_observed _ | Input_unobserved | Prior_input_unavailable) ->
-                    Error (Chat_operation_store.Invalid_input "response no longer names the exact original wait and input owner"))
+                    Error (Keeper_chat_operation_store.Invalid_input "response no longer names the exact original wait and input owner"))
               | (Some _ | None),(Some {lane=(Autonomous | Chat_operation | Maintenance);_} | None),(Some _ | None) ->
-                Error (Operation_rejected (Chat_operation_store.Invalid_input
+                Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                   "response admission requires its unpaused original maintenance child and trace")))) in
           Eio.Promise.resolve resolve response;
           loop state
@@ -3197,11 +3207,11 @@ let start_impl
                     && Keeper_id.Trace_id.equal meta.runtime.trace_id observed.checkpoint.trace_id
                     && Keeper_input_wait_response.plan_belongs_to plan writer.response_authority ->
                 run_operation_command t ~label:"record original input response intent" (fun () ->
-                  Chat_operation_store.prepare_direct_input_response t.operation_store ~now:(t.now ())
+                  Keeper_chat_input_wait.prepare_direct_input_response t.operation_store ~now:(t.now ())
                     ~operation_id:writer.response_operation ~execution_digest:writer.response_digest
                     ~intent:(Keeper_input_wait_response.planned_intent plan)) |> Result.map fst
               | (Some _ | None),(Some {lane=(Autonomous | Chat_operation | Maintenance);_} | None),(Some _ | None) ->
-                Error (Operation_rejected (Chat_operation_store.Invalid_input
+                Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                   "response intent lost its original unpaused maintenance child and trace")))) in
           Eio.Promise.resolve resolve response;
           loop state
@@ -3214,22 +3224,22 @@ let start_impl
                   && Keeper_id.Trace_id.equal meta.runtime.trace_id observed.checkpoint.trace_id
                   && Keeper_input_wait_response.belongs_to receipt writer.response_authority ->
               run_operation_command t ~label:"accept original direct input response" (fun () ->
-                Chat_operation_store.resolve_direct_input_wait t.operation_store ~now:(t.now ())
+                Keeper_chat_input_wait.resolve_direct_input_wait t.operation_store ~now:(t.now ())
                   ~operation_id:writer.response_operation ~execution_digest:writer.response_digest
                   ~installed:(Keeper_input_wait_response.installed_intent receipt)) |> Result.map fst
             | (Some _ | None),(Some {lane=(Autonomous | Chat_operation | Maintenance);_} | None),(Some _ | None) ->
-              Error (Operation_rejected (Chat_operation_store.Invalid_input
+              Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                 "response receipt lost its original unpaused maintenance child and trace")) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Direct_input_wait operation_id, resolve) ->
           let response = run_operation_read t ~label:"read original direct input wait" (fun () ->
-            Chat_operation_store.direct_input_wait t.operation_store ~operation_id) in
+            Keeper_chat_input_wait.direct_input_wait t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Direct_input_restart operation_id, resolve) ->
           let response = run_operation_read t ~label:"read original direct input restart" (fun () ->
-            Chat_operation_store.direct_input_restart t.operation_store ~operation_id) in
+            Keeper_chat_retry_wait.direct_input_restart t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Defer_direct_input_wait {operation_id;child;request}, resolve) ->
@@ -3244,31 +3254,31 @@ let start_impl
                | Error _ as error -> error
                | Ok (operation,waiting) ->
                  run_operation_command t ~label:"defer original direct input wait" (fun () ->
-                   Chat_operation_store.defer_direct_input_wait t.operation_store ~now:(t.now ())
+                   Keeper_chat_input_wait.defer_direct_input_wait t.operation_store ~now:(t.now ())
                      ~operation_id ~execution_digest:operation.execution_digest ~waiting)
                  |> Result.map fst)
             | (Some _ | None),(Some {lane=(Autonomous | Chat_operation | Maintenance);_} | None),
                 (Some _ | None),(Some _ | None) ->
-              Error (Operation_rejected (Chat_operation_store.Invalid_input
+              Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
                 "input waiting requires its original executing direct child")) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Defer_direct_checkpoint {operation_id; execution_digest; checkpoint; receipt_waits}, resolve) ->
           let response = run_operation_command t ~label:"defer direct cooperative checkpoint" (fun () ->
-            Chat_operation_store.defer_direct_checkpoint ~receipt_waits t.operation_store ~now:(t.now ())
+            Keeper_chat_checkpoint_wait.defer_direct_checkpoint ~receipt_waits t.operation_store ~now:(t.now ())
               ~operation_id ~execution_digest ~checkpoint) |> Result.map fst in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Receipt_arrived {request_id; resolution}, resolve) ->
           let response = run_operation_command t ~label:"record a retained receipt arrival" (fun () ->
-            Chat_operation_store.resolve_receipt t.operation_store ~now:(t.now ())
+            Keeper_chat_receipts.resolve_receipt t.operation_store ~now:(t.now ())
               ~request_id ~resolution) |> Result.map fst in
           Eio.Promise.resolve resolve response;
           (* A task whose last pending receipt arrived is claimable now. Any
              other outcome changed nothing, so no claim is newly possible. *)
           (match response with
-           | Ok Chat_operation_store.Receipt_resolved -> start_next_turn state shutdown_operation_id
-           | Ok (Chat_operation_store.Receipt_already_arrived | Chat_operation_store.Receipt_without_owner)
+           | Ok Keeper_chat_receipts.Receipt_resolved -> start_next_turn state shutdown_operation_id
+           | Ok (Keeper_chat_receipts.Receipt_already_arrived | Keeper_chat_receipts.Receipt_without_owner)
            | Error _ -> ());
           loop state
         | Command (Settle_lost_receipt {request_id; retain}, resolve) ->
@@ -3278,13 +3288,13 @@ let start_impl
              transaction, and a failed write is not a store fault. *)
           let response =
             match run_operation_read t ~label:"read a receipt wait" (fun () ->
-              Chat_operation_store.receipt_entry t.operation_store ~request_id) with
+              Keeper_chat_receipts.receipt_entry t.operation_store ~request_id) with
             | Error _ as error -> error
-            | Ok Chat_operation_store.Receipt_entry_absent ->
-              Ok Chat_operation_store.Receipt_without_owner
-            | Ok Chat_operation_store.Receipt_entry_arrived ->
-              Ok Chat_operation_store.Receipt_already_arrived
-            | Ok Chat_operation_store.Receipt_entry_pending ->
+            | Ok Keeper_chat_receipts.Receipt_entry_absent ->
+              Ok Keeper_chat_receipts.Receipt_without_owner
+            | Ok Keeper_chat_receipts.Receipt_entry_arrived ->
+              Ok Keeper_chat_receipts.Receipt_already_arrived
+            | Ok Keeper_chat_receipts.Receipt_entry_pending ->
               (* An exception from the caller's write must not leave the loop:
                  the Owner would answer no later command. *)
               let written =
@@ -3296,36 +3306,36 @@ let start_impl
                | Error detail -> Error (Store_unavailable detail)
                | Ok () ->
                  run_operation_command t ~label:"record a lost receipt source" (fun () ->
-                   Chat_operation_store.resolve_receipt t.operation_store ~now:(t.now ())
+                   Keeper_chat_receipts.resolve_receipt t.operation_store ~now:(t.now ())
                      ~request_id ~resolution:Keeper_semantic_execution.Source_lost)
                  |> Result.map fst) in
           Eio.Promise.resolve resolve response;
           (match response with
-           | Ok Chat_operation_store.Receipt_resolved -> start_next_turn state shutdown_operation_id
-           | Ok (Chat_operation_store.Receipt_already_arrived | Chat_operation_store.Receipt_without_owner)
+           | Ok Keeper_chat_receipts.Receipt_resolved -> start_next_turn state shutdown_operation_id
+           | Ok (Keeper_chat_receipts.Receipt_already_arrived | Keeper_chat_receipts.Receipt_without_owner)
            | Error _ -> ());
           loop state
         | Command (Resume_direct_checkpoint {operation_id; observed}, resolve) ->
           let response = run_operation_command t ~label:"resume direct cooperative checkpoint" (fun () ->
-            Chat_operation_store.resume_direct_checkpoint t.operation_store ~now:(t.now ())
+            Keeper_chat_checkpoint_wait.resume_direct_checkpoint t.operation_store ~now:(t.now ())
               ~operation_id ~observed) |> Result.map fst in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Direct_runtime_retry operation_id, resolve) ->
           let response = run_operation_read t ~label:"read direct runtime continuation" (fun () ->
-            Chat_operation_store.direct_runtime_retry t.operation_store ~operation_id) in
+            Keeper_chat_retry_wait.direct_runtime_retry t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Defer_direct_runtime_retry {operation_id; execution_digest; continuation; retry_wait}, resolve) ->
           let response = run_operation_command t ~label:"defer direct runtime continuation" (fun () ->
-            Chat_operation_store.defer_direct_runtime_retry t.operation_store ~now:(t.now ())
+            Keeper_chat_retry_wait.defer_direct_runtime_retry t.operation_store ~now:(t.now ())
               ~operation_id ~execution_digest ~continuation) |> Result.map fst in
           (match response, retry_wait with
            | Ok _, Some revalidate ->
              (* An idempotent defer may retain an older timestamp. Only bind
                 a witness when this exact durable continuation was installed. *)
              (match run_operation_read t ~label:"bind direct retry wait witness"
-                 (fun () -> Chat_operation_store.direct_runtime_retry t.operation_store ~operation_id) with
+                 (fun () -> Keeper_chat_retry_wait.direct_runtime_retry t.operation_store ~operation_id) with
               | Ok (Some current) when current = continuation ->
                 retry_waits := (operation_id, {retry=continuation; revalidate}, None) ::
                   List.filter (fun (id, _, _) -> not (Operation_id.equal id operation_id)) !retry_waits
@@ -3345,13 +3355,13 @@ let start_impl
           loop state
         | Command (Resume_direct_runtime_retry {operation_id; observed}, resolve) ->
           let response = run_operation_command t ~label:"resume direct runtime continuation" (fun () ->
-            Chat_operation_store.resume_direct_runtime_retry t.operation_store ~now:(t.now ())
+            Keeper_chat_retry_wait.resume_direct_runtime_retry t.operation_store ~now:(t.now ())
               ~operation_id ~observed) |> Result.map fst in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Defer_direct_input_restart {operation_id; execution_digest; restart}, resolve) ->
           let response = run_operation_command t ~label:"defer direct input restart" (fun () ->
-            Chat_operation_store.defer_direct_input_restart t.operation_store ~now:(t.now ())
+            Keeper_chat_retry_wait.defer_direct_input_restart t.operation_store ~now:(t.now ())
               ~operation_id ~execution_digest ~restart) |> Result.map fst in
           (* The restart is claimable only from its earliest start. The wake
              that offers it again rides the same projection a cooling retry
@@ -3361,60 +3371,60 @@ let start_impl
           loop state
         | Command (Begin_direct_input_restart operation_id, resolve) ->
           let response = run_operation_command t ~label:"begin direct input restart" (fun () ->
-            Chat_operation_store.begin_direct_input_restart t.operation_store ~now:(t.now ())
+            Keeper_chat_retry_wait.begin_direct_input_restart t.operation_store ~now:(t.now ())
               ~operation_id) |> Result.map fst in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Direct_gate_bindings, resolve) ->
           let response = run_operation_read t ~label:"read unresolved direct Gate sources" (fun () ->
-            Chat_operation_store.direct_gate_bindings t.operation_store) in
+            Keeper_chat_gate_wait.direct_gate_bindings t.operation_store) in
           Eio.Promise.resolve resolve response; loop state
         | Command (Reconcile_direct_gate_binding {operation_id; binding; waiting}, resolve) ->
           let response = run_operation_command t ~label:"confirm original direct Gate source" (fun () ->
-            Chat_operation_store.reconcile_direct_gate_binding t.operation_store ~now:(t.now ())
+            Keeper_chat_gate_wait.reconcile_direct_gate_binding t.operation_store ~now:(t.now ())
               ~operation_id ~binding ~waiting) |> Result.map fst in
           Eio.Promise.resolve resolve response; loop state
         | Command (Direct_gate_waits, resolve) ->
           let response = run_operation_read t ~label:"read waiting direct Gate operations" (fun () ->
-            Chat_operation_store.direct_gate_waits t.operation_store) in
+            Keeper_chat_gate_wait.direct_gate_waits t.operation_store) in
           Eio.Promise.resolve resolve response; loop state
         | Command (Discharge_direct_gate {operation_id; obligation}, resolve) ->
           let response = run_operation_command t ~label:"record admitted Gate evidence" (fun () ->
-            Chat_operation_store.discharge_direct_gate t.operation_store ~now:(t.now ()) ~operation_id ~obligation)
+            Keeper_chat_gate_wait.discharge_direct_gate t.operation_store ~now:(t.now ()) ~operation_id ~obligation)
             |> Result.map fst in
           Eio.Promise.resolve resolve response; loop state
         | Command (Direct_gate_state operation_id, resolve) ->
           let response = run_operation_read t ~label:"read direct Gate wait" (fun () ->
-            Chat_operation_store.direct_gate_state t.operation_store ~operation_id) in
+            Keeper_chat_gate_wait.direct_gate_state t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response; loop state
         | Command (Direct_gate_binding operation_id, resolve) ->
           let response = run_operation_read t ~label:"read unresolved Gate binding" (fun () ->
-            Chat_operation_store.direct_gate_binding t.operation_store ~operation_id) in
+            Keeper_chat_gate_wait.direct_gate_binding t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response; loop state
         | Command (Direct_gate_obligations operation_id, resolve) ->
           let response = run_operation_read t ~label:"read direct Gate obligations" (fun () ->
-            Chat_operation_store.direct_gate_obligations t.operation_store ~operation_id) in
+            Keeper_chat_gate_wait.direct_gate_obligations t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response; loop state
         | Command (Defer_direct_gate_reconciliation {operation_id; execution_digest; binding; diagnostic}, resolve) ->
           let response = run_operation_command t ~label:"retain direct Gate reconciliation" (fun () ->
-            Chat_operation_store.defer_direct_gate_reconciliation t.operation_store ~now:(t.now ())
+            Keeper_chat_gate_wait.defer_direct_gate_reconciliation t.operation_store ~now:(t.now ())
               ~operation_id ~execution_digest ~binding ~diagnostic) |> Result.map fst in
           Eio.Promise.resolve resolve response; loop state
         | Command (Defer_direct_gate {operation_id; execution_digest; waiting}, resolve) ->
           let response = run_operation_command t ~label:"suspend direct Gate operation" (fun () ->
-            Chat_operation_store.defer_direct_gate t.operation_store ~now:(t.now ())
+            Keeper_chat_gate_wait.defer_direct_gate t.operation_store ~now:(t.now ())
               ~operation_id ~execution_digest ~waiting) |> Result.map fst in
           Eio.Promise.resolve resolve response; loop state
         | Command (Resolve_direct_gate {operation_id; resolution}, resolve) ->
           let response = run_operation_command t ~label:"resolve direct Gate obligation" (fun () ->
-            Chat_operation_store.resolve_direct_gate t.operation_store ~now:(t.now ())
+            Keeper_chat_gate_wait.resolve_direct_gate t.operation_store ~now:(t.now ())
               ~operation_id ~resolution) |> Result.map fst in
           Eio.Promise.resolve resolve response;
           start_next_turn state shutdown_operation_id;
           loop state
         | Command (Resume_direct_gate {operation_id; waiting; resolution}, resolve) ->
           let response = run_operation_command t ~label:"resume direct Gate operation" (fun () ->
-            Chat_operation_store.resume_direct_gate t.operation_store ~now:(t.now ())
+            Keeper_chat_gate_wait.resume_direct_gate t.operation_store ~now:(t.now ())
               ~operation_id ~waiting ~resolution) |> Result.map fst in
           Eio.Promise.resolve resolve response; loop state
         | Command (Pause_and_interrupt {target; expected_control_token}, resolve) ->
@@ -3431,7 +3441,7 @@ let start_impl
                 && Option.is_none (Atomic.get t.turn_in_flight)
                 && Option.is_none (Atomic.get t.operation_projection).running_operation_id ->
               run_operation_read t ~label:"authorize exact pending admission stop" (fun () ->
-                Chat_operation_store.get t.operation_store operation_id)
+                Keeper_chat_operation_store.get t.operation_store operation_id)
               |> Result.map (function
                 | None | Some {Chat_operation.state = Queued; _} -> true
                 | Some {Chat_operation.state = (Running _ | Succeeded _ | Failed _ | Cancelled _); _} -> false)
@@ -3472,9 +3482,9 @@ let start_impl
               let* now = queue_cutoff () in
               run_operation_command t ~label:"prioritize next Keeper operation" (fun () ->
                 match priority_predecessors with
-                | None -> Chat_operation_store.move_queued_to_front
+                | None -> Keeper_chat_operation_queue.move_queued_to_front
                     t.operation_store ~now ~operation_id
-                | Some predecessors -> Chat_operation_store.move_queued_priority_cohort_to_front
+                | Some predecessors -> Keeper_chat_operation_queue.move_queued_priority_cohort_to_front
                     t.operation_store ~now ~operation_id ~predecessors)
                 |> Result.map (fun _ -> ()))) in
           (match prioritized with
@@ -3534,7 +3544,7 @@ let start_impl
         | Command (List_queued_operations { after_sequence; limit }, resolve) ->
           let response =
             run_operation_read t ~label:"list queued Keeper chat operations" (fun () ->
-              Chat_operation_store.list_queued
+              Keeper_chat_operation_queue.list_queued
                 t.operation_store
                 ~after_sequence
                 ~limit)
@@ -3545,7 +3555,7 @@ let start_impl
           let response =
             reject_if_stopping state (fun () ->
               run_operation_command t ~label:"edit queued Keeper chat operation" (fun () ->
-                Chat_operation_store.edit_queued
+                Keeper_chat_operation_queue.edit_queued
                   t.operation_store
                   ~operation_id
                   ~input)
@@ -3562,7 +3572,7 @@ let start_impl
                 t
                 ~label:"move queued Keeper chat operation to end"
                 (fun () ->
-                   Chat_operation_store.move_queued_to_end
+                   Keeper_chat_operation_queue.move_queued_to_end
                      t.operation_store ~now
                      ~operation_id)
               |> Result.map fst)
@@ -3583,7 +3593,7 @@ let start_impl
           loop state
         | Command (Batch_operations operation_id, resolve) ->
           let response = run_operation_read t ~label:"read shared chat execution" (fun () ->
-            Chat_operation_store.batch_operations t.operation_store ~operation_id) in
+            Keeper_chat_operation_store.batch_operations t.operation_store ~operation_id) in
           Eio.Promise.resolve resolve response;
           loop state
         | Command (Claim_next_operation caller, resolve) ->
@@ -3602,7 +3612,7 @@ let start_impl
                     t
                     ~label:"claim next Keeper chat operation"
                     (fun () ->
-                       Chat_operation_store.claim_next
+                       Keeper_chat_operation_queue.claim_next
                          ~may_start:(Keeper_fork_order.may_start ~base_path:t.base_path ~keeper:t.keeper_name
                            ~meta:(Keeper_owner_reducer.projection state).meta ~unavailable:ignore)
                          ~batch:Keeper_chat_operation_batch.select
@@ -3619,7 +3629,7 @@ let start_impl
         | Command (Succeed_running_operation { operation_id; outcome_ref }, resolve) ->
           let response =
             run_operation_command t ~label:"succeed running Keeper chat operation" (fun () ->
-              Chat_operation_store.succeed_running
+              Keeper_chat_operation_settlement.succeed_running
                 t.operation_store
                 ~now:(t.now ())
                 ~operation_id
@@ -3832,7 +3842,7 @@ let start_impl
                    | None -> Ok []
                    | Some operation_id -> run_operation_read t
                        ~label:"read accepted batch settlement" (fun () ->
-                         Chat_operation_store.batch_operations t.operation_store ~operation_id) in
+                         Keeper_chat_operation_store.batch_operations t.operation_store ~operation_id) in
                  (match operations with
                   | Error error ->
                     remember_if_fenced t claimed_operation_id;
@@ -4017,13 +4027,13 @@ let create_from_input_birth t meta seed =
 let enter_direct_preparation t ~operation_id ~execution_digest =
   match Keeper_turn_preview_owner.current () with
   | Some child -> request t (Enter_direct_preparation {operation_id;execution_digest;child})
-  | None -> Error (Operation_rejected (Chat_operation_store.Invalid_input
+  | None -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
       "official dispatch admission requires an inherited executing child"))
 let direct_preparation_wait t ~operation_id = request t (Direct_preparation_wait operation_id)
 let wait_direct_preparation t ~operation_id ~execution_digest ~observed ~failure =
   match Keeper_turn_preview_owner.current () with
   | Some child -> request t (Wait_direct_preparation {operation_id;execution_digest;observed;failure;child})
-  | None -> Error (Operation_rejected (Chat_operation_store.Invalid_input
+  | None -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
       "preparation waiting requires an inherited executing child"))
 let retry_direct_preparation t ~operation_id ~expected_revision ~execution_digest =
   request t (Retry_direct_preparation {operation_id;expected_revision;execution_digest})
@@ -4039,7 +4049,7 @@ let direct_input_restart t ~operation_id = request t (Direct_input_restart opera
 let defer_direct_input_wait t ~operation_id ~request:visible_request =
   match Keeper_turn_preview_owner.current () with
   | Some child -> request t (Defer_direct_input_wait {operation_id;child;request=visible_request})
-  | None -> Error (Operation_rejected (Chat_operation_store.Invalid_input
+  | None -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
       "input waiting requires an inherited executing child"))
 let direct_native_call t ~operation_id = request t (Direct_native_call operation_id)
 let native_call_writer t ~call_id = request t (Native_call_writer call_id)
@@ -4047,25 +4057,25 @@ let input_child_request t writer change =
   match Keeper_turn_preview_owner.current () with
   | Some caller when Keeper_interrupt_token.equal caller writer.input_child ->
     request t (Advance_input_checkpoint (writer, change))
-  | Some _ | None -> Error (Operation_rejected (Chat_operation_store.Invalid_input
+  | Some _ | None -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
       "input publication caller does not own the captured child"))
 let current_input_checkpoint t = request t Current_input_checkpoint
 let begin_history_clear t =
   match Keeper_turn_preview_owner.current () with
   | Some caller -> request t (Begin_history_clear caller)
-  | None -> Error (Operation_rejected (Chat_operation_store.Invalid_input
+  | None -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
       "history clear admission requires an inherited maintenance child"))
 let history_clear_authority writer = writer.clear_authority
 let commit_history_clear t ~writer ~receipt =
   match Keeper_turn_preview_owner.current () with
   | Some caller when Keeper_interrupt_token.equal caller writer.clear_child ->
     request t (Commit_history_clear (writer,receipt))
-  | Some _ | None -> Error (Operation_rejected (Chat_operation_store.Invalid_input
+  | Some _ | None -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
       "history clear publication requires its inherited maintenance child"))
 let begin_input_checkpoint t ~trace_id =
   match Keeper_turn_preview_owner.current () with
   | Some caller -> request t (Begin_input_checkpoint (trace_id, caller))
-  | None -> Error (Operation_rejected (Chat_operation_store.Invalid_input
+  | None -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
       "input writer capture requires an inherited executing child"))
 let input_checkpoint_reference writer = writer.input_reference
 let input_checkpoint t ~trace_id = request t (Input_checkpoint trace_id)
@@ -4077,7 +4087,7 @@ let bind_retired_input_cut t ~writer ~operation_id ~execution_digest ~observed ~
   match Keeper_turn_preview_owner.current () with
   | Some caller when Keeper_interrupt_token.equal caller writer.input_child ->
     request t (Bind_retired_input_cut (writer,{operation_id;execution_digest;observed;call;cut}))
-  | Some _ | None -> Error (Operation_rejected (Chat_operation_store.Invalid_input
+  | Some _ | None -> Error (Operation_rejected (Keeper_chat_operation_store.Invalid_input
       "input history cut requires its inherited Owner child"))
 let bind_direct_native_call t ~operation_id ~execution_digest ~observed ~call =
   request t (Update_direct_native_call {operation_id; execution_digest; change=Keeper_native_call.Bind {observed; call}})
@@ -4209,7 +4219,7 @@ let run_maintenance_if_idle ?(defer_to_chat = false) t run =
 ;;
 
 let respond_direct_input_wait t ~net ~operation_id ~observed ~response =
-  let invalid detail = Error (Response_owner_error (Operation_rejected (Chat_operation_store.Invalid_input detail))) in
+  let invalid detail = Error (Response_owner_error (Operation_rejected (Keeper_chat_operation_store.Invalid_input detail))) in
   let run () =
     let open Result.Syntax in
     let* child = match Keeper_turn_preview_owner.current () with

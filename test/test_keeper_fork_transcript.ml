@@ -320,17 +320,19 @@ let order ~uid ~base_path ~database =
 ;;
 
 let prior_turns ~uid ~base_path ~database:_ =
-  let module Store = Keeper_chat_operation_store in
-  let result r = require (Result.map_error Store.error_to_string r) in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
+  let result r = require (Result.map_error Keeper_chat_operation_store.error_to_string r) in
   let path = Filename.concat base_path "separate-chat.db" in
-  let store = result (Store.open_or_create ~path) in
-  Fun.protect ~finally:(fun () -> result (Store.close store)) @@ fun () ->
+  let store = result (Keeper_chat_operation_store.open_or_create ~path) in
+  Fun.protect ~finally:(fun () -> result (Keeper_chat_operation_store.close store)) @@ fun () ->
   let _,first,_,_ = envelope ~uid ~network:`Slack ~event:"1.0" () in
   let _,second,_,_ = envelope ~uid ~network:`Slack ~event:"2.0" () in
   let _,same,_,_ = envelope ~uid ~network:`Slack ~event:"1.1" ~root:"1.0" ~speaker:"999" () in
   let submit d =
     let operation_id,source,input = ordinary d in
-    ignore (result (Store.submit store ~now:1. ~operation_id ~source ~input));
+    ignore (result (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id ~source ~input));
     operation_id in
   let head = submit first in
   ignore (submit second);
@@ -340,9 +342,9 @@ let prior_turns ~uid ~base_path ~database:_ =
   let batch _ candidates =
     check "the batch cannot capture a blocked successor" (List.length candidates=1);
     Ok None in
-  ignore (result (Store.claim_next ~may_start ~batch store ~now:2.) |> Option.get);
+  ignore (result (Keeper_chat_operation_queue.claim_next ~may_start ~batch store ~now:2.) |> Option.get);
   check "running operations are included" (pending same);
-  ignore (result (Store.succeed_running store ~now:3. ~operation_id:head ~outcome_ref:"accepted"));
+  ignore (result (Keeper_chat_operation_settlement.succeed_running store ~now:3. ~operation_id:head ~outcome_ref:"accepted"));
   check "completed operations no longer own this conversation" (not (pending same) && pending second)
 ;;
 

@@ -7,14 +7,19 @@
     where it was. *)
 
 open Alcotest
-module Store = Keeper_chat_operation_store
+module Keeper_chat_execution_record = Keeper_chat_execution_record
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_receipts = Keeper_chat_receipts
+module Keeper_chat_checkpoint_wait = Keeper_chat_checkpoint_wait
+module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Execution = Keeper_semantic_execution
 module Wait = Keeper_receipt_wait_state
 module Chat = Keeper_chat_operation
 module Scope = Keeper_execution_scope_id
 
-let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error)
-let semantic_ok = function Ok value -> value | Error error -> fail (Store.semantic_error_to_string error)
+let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
+let semantic_ok = function Ok value -> value | Error error -> fail (Keeper_chat_execution_record.semantic_error_to_string error)
 let string_ok = function Ok value -> value | Error detail -> fail detail
 
 let rec remove_tree path =
@@ -29,11 +34,11 @@ let rec remove_tree path =
 let with_store f =
   let directory = Filename.temp_dir "keeper-receipt-wait-" "" in
   let store =
-    Store.open_or_create ~path:(Filename.concat directory Store.database_file) |> store_ok
+    Keeper_chat_operation_store.open_or_create ~path:(Filename.concat directory Keeper_chat_operation_store.database_file) |> store_ok
   in
   Fun.protect
     ~finally:(fun () ->
-      Store.close store |> store_ok;
+      Keeper_chat_operation_store.close store |> store_ok;
       remove_tree directory)
     (fun () -> f store)
 ;;
@@ -62,7 +67,7 @@ let input = `Assoc [ "kind", `String "test_turn"; "message", `String "wait for a
 
 let submit store ~now name =
   ignore
-    (Store.submit
+    (Keeper_chat_operation_queue.submit
        store
        ~now
        ~operation_id:(operation_id name)
@@ -72,13 +77,13 @@ let submit store ~now name =
 ;;
 
 let claim store ~now =
-  match Store.claim_next store ~now |> store_ok with
+  match Keeper_chat_operation_queue.claim_next store ~now |> store_ok with
   | Some operation -> operation
   | None -> fail "no operation was claimable"
 ;;
 
 let defer_batch store ~now (operation : Chat.t) receipt_waits =
-  Store.defer_direct_checkpoint
+  Keeper_chat_checkpoint_wait.defer_direct_checkpoint
     ~receipt_waits
     store
     ~now
@@ -92,18 +97,18 @@ let defer store ~now operation request_id state =
 ;;
 
 let owner_of store request_id =
-  let owners = Store.inspect_receipt_owners ~path:(Store.path store) |> store_ok in
-  Store.receipt_owner owners ~request_id
+  let owners = Keeper_chat_receipts.inspect_receipt_owners ~path:(Keeper_chat_operation_store.path store) |> store_ok in
+  Keeper_chat_receipts.receipt_owner owners ~request_id
 ;;
 
 let current_task store (operation : Chat.t) =
   let row =
-    match Store.get store operation.operation_id |> store_ok with
+    match Keeper_chat_operation_store.get store operation.operation_id |> store_ok with
     | Some row -> row
     | None -> fail "the operation disappeared"
   in
   let obligations =
-    match Store.semantic_get store (Scope.direct_operation operation.operation_id) |> semantic_ok with
+    match Keeper_chat_execution_record.semantic_get store (Scope.direct_operation operation.operation_id) |> semantic_ok with
     | Some execution -> execution.receipt_obligations
     | None -> []
   in
@@ -113,11 +118,11 @@ let current_task store (operation : Chat.t) =
 (* The task under test is the only operation in the store. *)
 let build store task =
   submit store ~now:1. "target";
-  let target = Option.get (Store.get store (operation_id "target") |> store_ok) in
+  let target = Option.get (Keeper_chat_operation_store.get store (operation_id "target") |> store_ok) in
   match (task : Wait.task) with
   | Wait.Queued -> target
   | Wait.Cancelled ->
-    ignore (Store.cancel_queued store ~now:2. ~operation_id:target.operation_id |> store_ok);
+    ignore (Keeper_chat_operation_settlement.cancel_queued store ~now:2. ~operation_id:target.operation_id |> store_ok);
     target
   | Wait.Running ->
     ignore (claim store ~now:2.);
@@ -125,13 +130,13 @@ let build store task =
   | Wait.Succeeded ->
     ignore (claim store ~now:2.);
     ignore
-      (Store.succeed_running store ~now:3. ~operation_id:target.operation_id ~outcome_ref:"done"
+      (Keeper_chat_operation_settlement.succeed_running store ~now:3. ~operation_id:target.operation_id ~outcome_ref:"done"
        |> store_ok);
     target
   | Wait.Failed ->
     ignore (claim store ~now:2.);
     ignore
-      (Store.fail_running
+      (Keeper_chat_operation_settlement.fail_running
          store
          ~now:3.
          ~operation_id:target.operation_id
@@ -160,7 +165,7 @@ type answer =
 let apply store (target : Chat.t) event =
   match (event : Wait.event) with
   | Wait.Claim ->
-    (match Store.claim_next store ~now:10. |> store_ok with
+    (match Keeper_chat_operation_queue.claim_next store ~now:10. |> store_ok with
      | Some _ -> Accepted
      | None -> Refused)
   | Wait.Wait presence ->
@@ -176,7 +181,7 @@ let apply store (target : Chat.t) event =
      | Error _ -> Refused)
   | Wait.Resolve ->
     ignore
-      (Store.resolve_receipt
+      (Keeper_chat_receipts.resolve_receipt
          store
          ~now:10.
          ~request_id:awaited
@@ -185,13 +190,13 @@ let apply store (target : Chat.t) event =
     Accepted
   | Wait.Complete ->
     (match
-       Store.succeed_running store ~now:10. ~operation_id:target.operation_id ~outcome_ref:"done"
+       Keeper_chat_operation_settlement.succeed_running store ~now:10. ~operation_id:target.operation_id ~outcome_ref:"done"
      with
      | Ok _ -> Accepted
      | Error _ -> Refused)
   | Wait.Fail ->
     (match
-       Store.fail_running
+       Keeper_chat_operation_settlement.fail_running
          store
          ~now:10.
          ~operation_id:target.operation_id
@@ -202,12 +207,12 @@ let apply store (target : Chat.t) event =
      | Ok _ -> Accepted
      | Error _ -> Refused)
   | Wait.Cancel ->
-    (match Store.cancel_queued store ~now:10. ~operation_id:target.operation_id with
+    (match Keeper_chat_operation_settlement.cancel_queued store ~now:10. ~operation_id:target.operation_id with
      | Ok _ -> Accepted
      | Error _ -> Refused)
   | Wait.Restart ->
     ignore
-      (Store.settle_running_without_executor store ~cause:Store.After_process_restart ~now:10.
+      (Keeper_chat_operation_settlement.settle_running_without_executor store ~cause:Keeper_chat_operation_settlement.After_process_restart ~now:10.
        |> store_ok);
     Accepted
 ;;
@@ -256,7 +261,7 @@ let test_one_request_has_one_owner () =
     (match defer store ~now:6. second awaited Execution.Pending with
      | Error _ -> ()
      | Ok _ -> fail "a request that another task owns was owned twice");
-    check string "the second task still runs" "running" (Chat.state_to_string (Option.get (Store.get store second.operation_id |> store_ok)).state);
+    check string "the second task still runs" "running" (Chat.state_to_string (Option.get (Keeper_chat_operation_store.get store second.operation_id |> store_ok)).state);
     check string "the first task still waits" "waiting" (Wait.task_to_string (current_task store first)))
 ;;
 
@@ -271,44 +276,44 @@ let test_batch_conflict_and_release () =
     let a = Scope.direct_operation first.operation_id in
     let b = Scope.direct_operation second.operation_id in
     let batch = [obligation other_request Execution.Pending; held] in
-    let before = Store.semantic_get store b |> semantic_ok in
+    let before = Keeper_chat_execution_record.semantic_get store b |> semantic_ok in
     (match defer_batch store ~now:6. second batch with
-     | Error (Store.Invalid_input _) -> ()
+     | Error (Keeper_chat_operation_store.Invalid_input _) -> ()
      | Ok _ | Error _ -> fail "a later conflict must refuse the entire wait");
-    check bool "no partial execution commit" true (before = (Store.semantic_get store b |> semantic_ok));
+    check bool "no partial execution commit" true (before = (Keeper_chat_execution_record.semantic_get store b |> semantic_ok));
     check bool "first request of refused batch stays free" true (owner_of store other_request = None);
     let owner = owner_of store awaited in
     check bool "patrol cannot take a held receipt" false (Wait.visible_to ~viewer:None ~owner);
     check bool "owner alone can see it" true (Wait.visible_to ~viewer:(Some a) ~owner);
     check bool "other execution cannot see it" false (Wait.visible_to ~viewer:(Some b) ~owner);
-    ignore (Store.cancel_queued store ~now:7. ~operation_id:first.operation_id |> store_ok);
+    ignore (Keeper_chat_operation_settlement.cancel_queued store ~now:7. ~operation_id:first.operation_id |> store_ok);
     check bool "cancellation releases the request" true (owner_of store awaited = None);
     ignore (defer_batch store ~now:8. second batch |> store_ok);
     List.iter (fun request_id ->
       check bool "all held by the second execution" true
         (Option.equal Scope.equal (Some b) (owner_of store request_id))) [other_request; awaited];
     let resolve now request_id resolution =
-      Store.resolve_receipt store ~now ~request_id ~resolution |> store_ok
+      Keeper_chat_receipts.resolve_receipt store ~now ~request_id ~resolution |> store_ok
     in
     check bool "first arrival" true
-      (resolve 9. awaited Execution.Source_lost = Store.Receipt_resolved);
+      (resolve 9. awaited Execution.Source_lost = Keeper_chat_receipts.Receipt_resolved);
     check bool "still waiting for other request" true (current_task store second = Wait.Waiting);
-    let after = Store.semantic_get store b |> semantic_ok in
+    let after = Keeper_chat_execution_record.semantic_get store b |> semantic_ok in
     check bool "late notice" true
-      (resolve 10. awaited Execution.Receipt_in_outbox = Store.Receipt_already_arrived);
+      (resolve 10. awaited Execution.Receipt_in_outbox = Keeper_chat_receipts.Receipt_already_arrived);
     check bool "first resolution and revision unchanged" true
-      (after = (Store.semantic_get store b |> semantic_ok));
+      (after = (Keeper_chat_execution_record.semantic_get store b |> semantic_ok));
     check bool "last one arrives" true
-      (resolve 11. other_request Execution.Receipt_in_outbox = Store.Receipt_resolved);
+      (resolve 11. other_request Execution.Receipt_in_outbox = Keeper_chat_receipts.Receipt_resolved);
     check bool "all receipts ready" true (current_task store second = Wait.Ready);
     let reclaimed = claim store ~now:12. in
     check bool "the waiting owner was reclaimed" true
       (Scope.equal b (Scope.direct_operation reclaimed.operation_id));
     (* Claim holds the slot. Only resuming the observed checkpoint starts
        execution, so a crash between the two is still recoverable. *)
-    ignore (Store.resume_direct_checkpoint store ~now:13. ~operation_id:reclaimed.operation_id
+    ignore (Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:13. ~operation_id:reclaimed.operation_id
               ~observed:(Execution.Agent_core (checkpoint ())) |> store_ok);
-    ignore (Store.succeed_running store ~now:14. ~operation_id:second.operation_id
+    ignore (Keeper_chat_operation_settlement.succeed_running store ~now:14. ~operation_id:second.operation_id
               ~outcome_ref:"done" |> store_ok);
     List.iter (fun request_id ->
       check bool "settlement releases each receipt" true (owner_of store request_id = None))
@@ -335,17 +340,17 @@ let test_a_second_notice_does_not_pull_a_running_task_back () =
     let waiter = claim store ~now:2. in
     ignore (defer store ~now:3. waiter awaited Execution.Pending |> store_ok);
     let first =
-      Store.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Receipt_in_outbox
+      Keeper_chat_receipts.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Receipt_in_outbox
       |> store_ok
     in
-    check bool "the first notice resolves it" true (first = Store.Receipt_resolved);
+    check bool "the first notice resolves it" true (first = Keeper_chat_receipts.Receipt_resolved);
     ignore (claim store ~now:5.);
     check string "the task runs" "running" (Wait.task_to_string (current_task store waiter));
     let second =
-      Store.resolve_receipt store ~now:6. ~request_id:awaited ~resolution:Execution.Receipt_in_outbox
+      Keeper_chat_receipts.resolve_receipt store ~now:6. ~request_id:awaited ~resolution:Execution.Receipt_in_outbox
       |> store_ok
     in
-    check bool "the second notice finds it already arrived" true (second = Store.Receipt_already_arrived);
+    check bool "the second notice finds it already arrived" true (second = Keeper_chat_receipts.Receipt_already_arrived);
     check string "the task still runs" "running" (Wait.task_to_string (current_task store waiter)))
 ;;
 
@@ -355,10 +360,10 @@ let test_a_notice_for_an_unowned_request_changes_nothing () =
     let waiter = claim store ~now:2. in
     ignore (defer store ~now:3. waiter awaited Execution.Pending |> store_ok);
     let answer =
-      Store.resolve_receipt store ~now:4. ~request_id:other_request ~resolution:Execution.Receipt_in_outbox
+      Keeper_chat_receipts.resolve_receipt store ~now:4. ~request_id:other_request ~resolution:Execution.Receipt_in_outbox
       |> store_ok
     in
-    check bool "nobody owns that request" true (answer = Store.Receipt_without_owner);
+    check bool "nobody owns that request" true (answer = Keeper_chat_receipts.Receipt_without_owner);
     check string "the waiting task keeps waiting" "waiting" (Wait.task_to_string (current_task store waiter)))
 ;;
 
@@ -368,11 +373,11 @@ let test_a_source_lost_notice_makes_the_task_ready_like_a_receipt () =
     let waiter = claim store ~now:2. in
     ignore (defer store ~now:3. waiter awaited Execution.Pending |> store_ok);
     ignore
-      (Store.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Source_lost
+      (Keeper_chat_receipts.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Source_lost
        |> store_ok);
     check string "the task is ready" "ready" (Wait.task_to_string (current_task store waiter));
     let execution =
-      Option.get (Store.semantic_get store (Scope.direct_operation waiter.operation_id) |> semantic_ok)
+      Option.get (Keeper_chat_execution_record.semantic_get store (Scope.direct_operation waiter.operation_id) |> semantic_ok)
     in
     check
       bool
@@ -390,11 +395,11 @@ let test_waiting_again_on_a_received_request_does_not_wait () =
     let waiter = claim store ~now:2. in
     ignore (defer store ~now:3. waiter awaited Execution.Pending |> store_ok);
     ignore
-      (Store.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Receipt_in_outbox
+      (Keeper_chat_receipts.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Receipt_in_outbox
        |> store_ok);
     ignore (claim store ~now:5.);
     ignore
-      (Store.resume_direct_checkpoint
+      (Keeper_chat_checkpoint_wait.resume_direct_checkpoint
          store
          ~now:6.
          ~operation_id:waiter.operation_id
@@ -405,7 +410,7 @@ let test_waiting_again_on_a_received_request_does_not_wait () =
     ignore (defer store ~now:7. waiter awaited Execution.Pending |> store_ok);
     check string "the task is ready, not waiting" "ready" (Wait.task_to_string (current_task store waiter));
     let execution =
-      Option.get (Store.semantic_get store (Scope.direct_operation waiter.operation_id) |> semantic_ok)
+      Option.get (Keeper_chat_execution_record.semantic_get store (Scope.direct_operation waiter.operation_id) |> semantic_ok)
     in
     check int "one entry" 1 (List.length execution.receipt_obligations))
 ;;
@@ -420,18 +425,18 @@ let test_a_restart_queues_a_running_task_that_holds_a_continuation () =
     let waiter = claim store ~now:2. in
     ignore (defer store ~now:3. waiter awaited Execution.Pending |> store_ok);
     ignore
-      (Store.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Receipt_in_outbox
+      (Keeper_chat_receipts.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Receipt_in_outbox
        |> store_ok);
     ignore (claim store ~now:5.);
     check string "the task runs from its checkpoint" "running"
       (Wait.task_to_string (current_task store waiter));
     ignore
-      (Store.settle_running_without_executor store ~cause:Store.After_process_restart ~now:6.
+      (Keeper_chat_operation_settlement.settle_running_without_executor store ~cause:Keeper_chat_operation_settlement.After_process_restart ~now:6.
        |> store_ok);
     check string "a restart queues it again, ready" "ready"
       (Wait.task_to_string (current_task store waiter));
     let execution =
-      Option.get (Store.semantic_get store (Scope.direct_operation waiter.operation_id) |> semantic_ok)
+      Option.get (Keeper_chat_execution_record.semantic_get store (Scope.direct_operation waiter.operation_id) |> semantic_ok)
     in
     check bool "the entry is kept" true
       (List.map
@@ -440,9 +445,9 @@ let test_a_restart_queues_a_running_task_that_holds_a_continuation () =
        = [ awaited, Execution.Arrived Execution.Receipt_in_outbox ]);
     check string "the same task is claimed again" "waiter"
       (Chat.Operation_id.to_string (claim store ~now:7.).operation_id);
-    ignore (Store.resume_direct_checkpoint store ~now:8. ~operation_id:waiter.operation_id
+    ignore (Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:8. ~operation_id:waiter.operation_id
               ~observed:(Execution.Agent_core (checkpoint ())) |> store_ok);
-    ignore (Store.succeed_running store ~now:9. ~operation_id:waiter.operation_id
+    ignore (Keeper_chat_operation_settlement.succeed_running store ~now:9. ~operation_id:waiter.operation_id
               ~outcome_ref:"done" |> store_ok);
     check bool "finished after requeue" true (current_task store waiter = Wait.Succeeded);
     check bool "all requests released" true (owner_of store awaited = None))
@@ -455,7 +460,7 @@ let test_restart_during_a_two_receipt_turn () =
     let operation_id = waiter.operation_id in
     let scope = Scope.direct_operation operation_id in
     let restart now =
-      ignore (Store.settle_running_without_executor store ~cause:Store.After_process_restart ~now
+      ignore (Keeper_chat_operation_settlement.settle_running_without_executor store ~cause:Keeper_chat_operation_settlement.After_process_restart ~now
               |> store_ok)
     in
     let check_owners expected =
@@ -466,43 +471,43 @@ let test_restart_during_a_two_receipt_turn () =
     ignore (defer_batch store ~now:3. waiter
               [obligation awaited Execution.Pending; obligation other_request Execution.Pending]
             |> store_ok);
-    ignore (Store.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Source_lost
+    ignore (Keeper_chat_receipts.resolve_receipt store ~now:4. ~request_id:awaited ~resolution:Execution.Source_lost
             |> store_ok);
     restart 5.;
     check_owners (Some scope);
     check bool "one outstanding receipt still blocks" true
-      ((Store.claim_next store ~now:6. |> store_ok) = None);
-    ignore (Store.resolve_receipt store ~now:7. ~request_id:other_request
+      ((Keeper_chat_operation_queue.claim_next store ~now:6. |> store_ok) = None);
+    ignore (Keeper_chat_receipts.resolve_receipt store ~now:7. ~request_id:other_request
               ~resolution:Execution.Receipt_in_outbox |> store_ok);
     ignore (claim store ~now:8.);
     restart 9.;
     check bool "claimed checkpoint is still available" true (current_task store waiter = Wait.Ready);
     check_owners (Some scope);
     ignore (claim store ~now:10.);
-    ignore (Store.resume_direct_checkpoint store ~now:11. ~operation_id
+    ignore (Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:11. ~operation_id
               ~observed:(Execution.Agent_core (checkpoint ())) |> store_ok);
     restart 12.;
     check bool "no replay of the consumed checkpoint" true (current_task store waiter = Wait.Failed);
     check_owners None;
     check bool "late delivery cannot restart the task" true
-      ((Store.resolve_receipt store ~now:13. ~request_id:awaited
-          ~resolution:Execution.Receipt_in_outbox |> store_ok) = Store.Receipt_without_owner);
-    check bool "not offered again" true ((Store.claim_next store ~now:14. |> store_ok) = None))
+      ((Keeper_chat_receipts.resolve_receipt store ~now:13. ~request_id:awaited
+          ~resolution:Execution.Receipt_in_outbox |> store_ok) = Keeper_chat_receipts.Receipt_without_owner);
+    check bool "not offered again" true ((Keeper_chat_operation_queue.claim_next store ~now:14. |> store_ok) = None))
 ;;
 
 let test_last_receipt_releases_behind_waiting_input () = with_store (fun store ->
   submit store ~now:1. "waiter";
   let waiter=claim store ~now:2. in
   let saved=Execution.Agent_core (checkpoint ()) in
-  let queued=Store.defer_direct_checkpoint store ~now:3.
+  let queued=Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:3.
     ~operation_id:waiter.operation_id ~execution_digest:waiter.execution_digest
     ~checkpoint:saved ~receipt_waits:[obligation awaited Execution.Pending;obligation other_request Execution.Pending]
     |> store_ok in
-  let resolve now request_id = Store.resolve_receipt store ~now ~request_id
+  let resolve now request_id = Keeper_chat_receipts.resolve_receipt store ~now ~request_id
     ~resolution:Execution.Receipt_in_outbox |> store_ok |> ignore in
   resolve 4. awaited;
-  check bool "first receipt leaves original blocked" true (Store.claim_next store ~now:5. |> store_ok=None);
-  let after_first=Store.get store waiter.operation_id |> store_ok |> Option.get in
+  check bool "first receipt leaves original blocked" true (Keeper_chat_operation_queue.claim_next store ~now:5. |> store_ok=None);
+  let after_first=Keeper_chat_operation_store.get store waiter.operation_id |> store_ok |> Option.get in
   check int64 "partial release keeps queue position" queued.sequence after_first.sequence;
   submit store ~now:6. "bystander";
   resolve 7. other_request;
@@ -512,12 +517,12 @@ let test_last_receipt_releases_behind_waiting_input () = with_store (fun store -
     let row=claim store ~now in
     check string "last receipt preserves durable queue order" name (Chat.Operation_id.to_string row.operation_id) in
   run 10. "bystander";
-  Store.succeed_running store ~now:11. ~operation_id:(operation_id "bystander") ~outcome_ref:"bystander result" |> store_ok |> ignore;
+  Keeper_chat_operation_settlement.succeed_running store ~now:11. ~operation_id:(operation_id "bystander") ~outcome_ref:"bystander result" |> store_ok |> ignore;
   run 12. "waiter";
-  Store.resume_direct_checkpoint store ~now:13. ~operation_id:waiter.operation_id ~observed:saved |> store_ok;
-  Store.succeed_running store ~now:14. ~operation_id:waiter.operation_id ~outcome_ref:"original result" |> store_ok |> ignore;
+  Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:13. ~operation_id:waiter.operation_id ~observed:saved |> store_ok;
+  Keeper_chat_operation_settlement.succeed_running store ~now:14. ~operation_id:waiter.operation_id ~outcome_ref:"original result" |> store_ok |> ignore;
   run 15. "third";
-  Store.succeed_running store ~now:16. ~operation_id:(operation_id "third") ~outcome_ref:"third result" |> store_ok |> ignore)
+  Keeper_chat_operation_settlement.succeed_running store ~now:16. ~operation_id:(operation_id "third") ~outcome_ref:"third result" |> store_ok |> ignore)
 ;;
 
 let test_claim_and_recovery_are_independent () =

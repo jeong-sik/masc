@@ -664,13 +664,15 @@ let an_operator_keeper_s_turn_reads_its_writer () =
 let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
   with_installation (fun t ->
     grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
-    let module Store = Keeper_chat_operation_store in
+    let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+    let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+    let module Keeper_chat_operation_store = Keeper_chat_operation_store in
     let ok label = function
       | Ok value -> value
-      | Error error -> failf "%s: %s" label (Store.error_to_string error)
+      | Error error -> failf "%s: %s" label (Keeper_chat_operation_store.error_to_string error)
     in
-    let store = ok "open" (Store.open_or_create ~path:(Filename.concat t.root "operations.sqlite3")) in
-    Fun.protect ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result))
+    let store = ok "open" (Keeper_chat_operation_store.open_or_create ~path:(Filename.concat t.root "operations.sqlite3")) in
+    Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store : (unit, Keeper_chat_operation_store.error) result))
     @@ fun () ->
     let root = "1710000000.000100" in
     (* The source the Slack gateway's delivery is queued with
@@ -698,11 +700,11 @@ let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
       in
       match
         ok "submit"
-          (Store.submit store ~now:1.0
+          (Keeper_chat_operation_queue.submit store ~now:1.0
              ~operation_id:(get (Keeper_chat_operation.Operation_id.of_string ts)) ~source ~input)
       with
-      | Store.Accepted (_ : Keeper_chat_operation.t) -> ()
-      | Store.Existing (_ : Keeper_chat_operation.t) -> fail "a replay"
+      | Keeper_chat_operation_queue.Accepted (_ : Keeper_chat_operation.t) -> ()
+      | Keeper_chat_operation_queue.Existing (_ : Keeper_chat_operation.t) -> fail "a replay"
     in
     let judged (member : Keeper_chat_operation.t) =
       match Keeper_chat_operation_payload.source_of_json member.source with
@@ -740,10 +742,10 @@ let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
        message, then each member's mark while it runs and after [settle]
        ends it. *)
     let next_turn settle =
-      match ok "claim" (Store.claim_next ~batch:Keeper_chat_operation_batch.select store ~now:2.0) with
+      match ok "claim" (Keeper_chat_operation_queue.claim_next ~batch:Keeper_chat_operation_batch.select store ~now:2.0) with
       | None -> fail "no turn waits"
       | Some head ->
-        let members () = ok "members" (Store.batch_operations store ~operation_id:head.operation_id) in
+        let members () = ok "members" (Keeper_chat_operation_store.batch_operations store ~operation_id:head.operation_id) in
         let running = members () in
         let (_ : Keeper_chat_operation.t) = ok "settle" (settle head.operation_id) in
         ( List.map
@@ -758,10 +760,10 @@ let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
         , marks (members ()) )
     in
     let answered operation_id =
-      Store.succeed_running store ~now:2.5 ~operation_id ~outcome_ref:"answered"
+      Keeper_chat_operation_settlement.succeed_running store ~now:2.5 ~operation_id ~outcome_ref:"answered"
     in
     let not_posted operation_id =
-      Store.fail_running store ~now:2.5 ~operation_id ~kind:Keeper_chat_operation.Delivery_failed
+      Keeper_chat_operation_settlement.fail_running store ~now:2.5 ~operation_id ~kind:Keeper_chat_operation.Delivery_failed
         ~detail:"the answer was not posted" ~outcome_ref:None
     in
     let turn = triple (list string) (list string) (list string) in

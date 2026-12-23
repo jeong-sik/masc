@@ -1,13 +1,14 @@
 module Agent = Agent_core.Agent
 module Projection = Agent.Execution_projection
 module Operation_id = Keeper_chat_operation.Operation_id
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_inspection = Keeper_chat_operation_inspection
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 open Result.Syntax
 
 type error =
   | Invalid_keeper_name of string
   | Missing_operation_store
-  | Operation_store of Store.error
+  | Operation_store of Keeper_chat_operation_store.error
   | Invalid_limit of int
   | Unknown_call of string
   | Unknown_after_call of string
@@ -18,7 +19,7 @@ type error =
 let error_to_string = function
   | Invalid_keeper_name detail -> detail
   | Missing_operation_store -> "native history operation store is absent"
-  | Operation_store error -> Store.error_to_string error
+  | Operation_store error -> Keeper_chat_operation_store.error_to_string error
   | Invalid_limit limit -> Printf.sprintf "invalid native history page limit: %d" limit
   | Unknown_call call_id -> "native call is not associated with this operation: " ^ call_id
   | Unknown_after_call call_id -> "native history cursor is not associated with this operation: " ^ call_id
@@ -33,10 +34,10 @@ let max_calls_per_page = 200
 let history ~base_path ~keeper_name ~operation_id =
   let* keeper = Keeper_id.Keeper_name.of_string keeper_name
     |> Result.map_error (fun detail -> Invalid_keeper_name detail) in
-  let path = Store.path_for_keeper
+  let path = Keeper_chat_operation_store.path_for_keeper
       ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path)
       ~keeper_name:(Keeper_id.Keeper_name.to_string keeper) in
-  let* stored = Store.inspect_native_history ~path ~operation_id
+  let* stored = Keeper_chat_operation_inspection.inspect_native_history ~path ~operation_id
     |> Result.map_error (fun error -> Operation_store error) in
   match stored with
   | None -> Error Missing_operation_store

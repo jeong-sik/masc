@@ -12,7 +12,8 @@ open Masc
 
 module Owner = Keeper_owner
 module Chat_operation = Owner.Chat_operation
-module Store = Keeper_chat_operation_store
+module Keeper_chat_native_call = Keeper_chat_native_call
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Native = Keeper_native_call
 module Agent = Agent_core.Agent
 
@@ -495,7 +496,7 @@ let test_success_over_an_unknown_effect_receipt_is_not_recorded () =
    the read that follows it. With no Running row left, the next recovery
    must still project both members of this execution exactly once. *)
 let test_recovery_projects_committed_batch fault () =
-  let module Fault = Store.For_testing in
+  let module Fault = Keeper_chat_operation_store.For_testing in
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Eio.Switch.on_release sw Fault.clear_commit_fault;
@@ -634,18 +635,18 @@ let test_stopping_owner_leaves_the_active_call_for_restart_recovery () =
    ignore (owner_ok (Owner.begin_stopping owner));
    wait_until ~clock ~what:"the slot to release" (fun () ->
      Option.is_none (Owner.turn_in_flight owner)));
-  let store = match Store.open_existing ~path with
+  let store = match Keeper_chat_operation_store.open_existing ~path with
     | Ok store -> store
-    | Error error -> fail (Store.error_to_string error) in
+    | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
   Fun.protect
-    ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result))
+    ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store : (unit, Keeper_chat_operation_store.error) result))
     (fun () ->
        check bool "the operation stays running" true
-         (match Store.get store id with
+         (match Keeper_chat_operation_store.get store id with
           | Ok (Some { Chat_operation.state = Chat_operation.Running _; _ }) -> true
           | Ok _ | Error _ -> false);
        check bool "the native call stays active" true
-         (match Store.direct_native_call store ~operation_id:id with
+         (match Keeper_chat_native_call.direct_native_call store ~operation_id:id with
           | Ok (Native.Active _) -> true
           | Ok (Native.No_native_call | Native.Terminal_unacknowledged _) | Error _ -> false))
 ;;
@@ -661,7 +662,7 @@ let test_owned_input_wait ?response fixture () =
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let root = Filename.temp_dir "owner-input-wait-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
-  let path = Filename.concat root Store.database_file in
+  let path = Filename.concat root Keeper_chat_operation_store.database_file in
   let name = "owned-input-wait" in
   let meta = make_meta name in
   let session_root = Filename.concat root "traces" in
@@ -775,7 +776,7 @@ let test_owned_input_wait ?response fixture () =
              ] in
            List.iter (fun request ->
              (match Owner.defer_direct_input_wait owner ~operation_id:id ~request with
-              | Error (Owner.Operation_rejected (Store.Invalid_input _)) -> ()
+              | Error (Owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()
               | Error error -> fail (Owner.error_to_string error)
               | Ok _ -> fail "mismatched visible request published a wait");
              check bool "request refusal leaves the original operation unchanged" true
@@ -785,7 +786,7 @@ let test_owned_input_wait ?response fixture () =
              check bool "request refusal publishes no waiting continuation" true
                (owner_ok (Owner.direct_input_wait owner ~operation_id:id)=None);
              check bool "request refusal preserves the original input relation" true
-               ((owner_ok (Owner.current_input_checkpoint owner)).observation=Store.Input_observed reference);
+               ((owner_ok (Owner.current_input_checkpoint owner)).observation=Keeper_chat_operation_store.Input_observed reference);
              check string "request refusal preserves canonical bytes" canonical_bytes
                (Fs_compat.load_file canonical_path);
              check string "request refusal preserves retained bytes" retained_bytes
@@ -815,7 +816,7 @@ let test_owned_input_wait ?response fixture () =
        check bool "same original checkpoint" true (Keeper_checkpoint_ref.equal (Option.get !owned) waiting.checkpoint);
        check bool "retirement acknowledged with wait" true (native_state owner id=Native.No_native_call);
        (match Owner.defer_direct_input_wait owner ~operation_id:id ~request:pending.request with
-        | Error (Owner.Operation_rejected (Store.Invalid_input _)) -> ()
+        | Error (Owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()
         | Error error -> fail (Owner.error_to_string error) | Ok _ -> fail "outside fiber acquired child authority");
        submit owner later "independent input";
        ignore (await_terminal ~clock:env#clock owner later);
@@ -830,7 +831,7 @@ let test_owned_input_wait ?response fixture () =
           let invalid={waiting.pending with request={waiting.pending.request with question="another question"}} in
           let invalid=Keeper_semantic_execution.input_wait ~checkpoint:waiting.checkpoint ~pending:invalid |> Result.get_ok in
           (match Owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:invalid ~response with
-           | Error (Owner.Response_owner_error (Owner.Operation_rejected (Store.Invalid_input _))) -> ()
+           | Error (Owner.Response_owner_error (Owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input _))) -> ()
            | Error error -> fail (Owner.input_response_error_to_string error) | Ok _ -> fail "foreign canonical question acquired response authority");
           check bool "refused question preserves original wait" true
             (Option.equal Keeper_semantic_execution.equal_input_wait (Some waiting)
@@ -861,7 +862,7 @@ let test_owned_input_wait ?response fixture () =
                   with origin=Agent_core.Types.Recovery_instruction }] in
           check bool "response uses canonical question and does not append original prompt again" true (consumed.messages=expected);
           (match Owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:waiting ~response with
-           | Error (Owner.Response_owner_error (Owner.Operation_rejected (Store.Invalid_input _))) -> ()
+           | Error (Owner.Response_owner_error (Owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input _))) -> ()
            | Error error -> fail (Owner.input_response_error_to_string error) | Ok _ -> fail "duplicate response was accepted");
           let unchanged=Keeper_checkpoint_store.load_agent_core_exact_snapshot ~session_dir
               ~session_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) |> Result.get_ok in
@@ -869,13 +870,13 @@ let test_owned_input_wait ?response fixture () =
             (Keeper_checkpoint_ref.equal (Keeper_checkpoint_store.exact_snapshot_reference snapshot)
               (Keeper_checkpoint_store.exact_snapshot_reference unchanged)))
      | (Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope),
-         Error (Owner.Operation_rejected (Store.Invalid_input _)) ->
+         Error (Owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) ->
        check bool "refusal leaves original running" true (is_running (operation_of owner id));
        check bool "refusal mints no wait" true (owner_ok (Owner.direct_input_wait owner ~operation_id:id)=None);
        check bool "refusal preserves native receipt" true (match native_state owner id with
          | Native.Terminal_unacknowledged _ -> true | No_native_call | Active _ -> false);
        check bool "refusal preserves exact input owner" true
-         ((owner_ok (Owner.current_input_checkpoint owner)).observation=Store.Input_observed (Option.get !owned));
+         ((owner_ok (Owner.current_input_checkpoint owner)).observation=Keeper_chat_operation_store.Input_observed (Option.get !owned));
        Eio.Promise.resolve release ()
      | (Owned_wait | Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope),Error error ->
        fail (Owner.error_to_string error)
@@ -898,7 +899,7 @@ let test_owned_input_wait ?response fixture () =
        check bool "cancellation settles original wait" true
          (owner_ok (Owner.direct_input_wait owner ~operation_id:id)=None);
        check bool "cancellation preserves global input fact" true
-         ((owner_ok (Owner.current_input_checkpoint owner)).observation=Store.Input_observed (Option.get !owned))))
+         ((owner_ok (Owner.current_input_checkpoint owner)).observation=Keeper_chat_operation_store.Input_observed (Option.get !owned))))
    | Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope -> ())
 ;;
 

@@ -65,7 +65,7 @@ val clear_unavailable
 val complete_restart_settlements :
   base_path:string ->
   journal_terminal:(keeper_name:string -> session_root:string ->
-    Keeper_chat_operation_store.restart_native_call ->
+    Keeper_chat_operation_settlement.restart_native_call ->
     (Agent_core.Agent.execution_terminal_disposition option, string) result) ->
   (int, install_error) result
 (** Retain the canonical reader for this BasePath pool's lifetime and snapshot
@@ -287,10 +287,10 @@ val defer_direct_checkpoint : base_path:string -> keeper_name:string -> operatio
   receipt_waits:Keeper_semantic_execution.receipt_obligation list -> (Keeper_owner.Chat_operation.t, command_error) result
 val receipt_arrived : base_path:string -> keeper_name:string -> request_id:string ->
   resolution:Keeper_semantic_execution.receipt_resolution ->
-  (Keeper_chat_operation_store.receipt_resolution_outcome, command_error) result
+  (Keeper_chat_receipts.receipt_resolution_outcome, command_error) result
 val settle_lost_receipt : base_path:string -> keeper_name:string -> request_id:string ->
   retain:(unit -> (unit, string) result) ->
-  (Keeper_chat_operation_store.receipt_resolution_outcome, command_error) result
+  (Keeper_chat_receipts.receipt_resolution_outcome, command_error) result
 (** See {!Keeper_owner.settle_lost_receipt}. *)
 type input_response_error =
   | Response_owner_lookup_failed of lookup_error
@@ -486,7 +486,7 @@ val reconcile_direct_gate_binding : base_path:string -> keeper_name:string -> op
 
 val direct_preparation_wait : base_path:string -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
-  (Keeper_chat_operation_store.preparation_wait_observation option,command_error) result
+  (Keeper_chat_preparation_wait.preparation_wait_observation option,command_error) result
 val wait_direct_preparation : base_path:string -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
   observed:Keeper_semantic_execution.gate_checkpoint -> failure:Agent_core.Error.t ->

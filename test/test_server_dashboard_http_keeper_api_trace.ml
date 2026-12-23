@@ -1287,11 +1287,14 @@ let with_input_wait_inventory ?(install_owner=true) ?(prior_unavailable=false) f
   Fs_compat.save_file (Filename.concat keepers_dir (keeper_name ^ ".toml"))
     "[keeper]\ninstructions = \"Input observation fixture\"\nactivation_mode = \"manual\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
   if prior_unavailable then begin
-    let module Journal = Keeper_chat_operation_store in
-    let path=Journal.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
+    let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+    let module Keeper_chat_input_wait = Keeper_chat_input_wait in
+    let module Keeper_chat_native_call = Keeper_chat_native_call in
+    let module Keeper_chat_operation_store = Keeper_chat_operation_store in
+    let path=Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
     Fs_compat.mkdir_p (Filename.dirname path);
-    let journal=Journal.open_or_create ~path |> Result.map_error Journal.error_to_string |> ok in
-    Journal.close journal |> Result.map_error Journal.error_to_string |> ok;
+    let journal=Keeper_chat_operation_store.open_or_create ~path |> Result.map_error Keeper_chat_operation_store.error_to_string |> ok in
+    Keeper_chat_operation_store.close journal |> Result.map_error Keeper_chat_operation_store.error_to_string |> ok;
     let db=Sqlite3.db_open ~mode:`NO_CREATE path in
     Fun.protect ~finally:(fun () -> check bool "close prior input fixture" true (Sqlite3.db_close db)) (fun () ->
       check bool "establish actual unavailable prior history" true
@@ -1409,7 +1412,10 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
   Masc_test_deps.init_eio_clock ~sw env;
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs env#fs;
   let ok = function Ok value -> value | Error detail -> fail detail in
-  let module Journal=Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_input_wait = Keeper_chat_input_wait in
+  let module Keeper_chat_native_call = Keeper_chat_native_call in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Native=Keeper_native_call in
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
@@ -1439,26 +1445,26 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
       |> Keeper_checkpoint_store.require_confirmed_installation |> Result.get_ok in
   (match Keeper_checkpoint_store.save_agent_core_classified ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~session_dir ~history_retained:0 checkpoint with
    | Ok (Keeper_checkpoint_store.Saved _) -> () | Ok (Stale_noop _) | Error _ -> fail "HTTP response canonical fixture was not installed");
-  let path=Journal.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
+  let path=Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
   Fs_compat.mkdir_p (Filename.dirname path);
-  let journal=Journal.open_or_create ~path |> Result.map_error Journal.error_to_string |> ok in
-  let journal_ok x=Result.map_error Journal.error_to_string x |> ok in
+  let journal=Keeper_chat_operation_store.open_or_create ~path |> Result.map_error Keeper_chat_operation_store.error_to_string |> ok in
+  let journal_ok x=Result.map_error Keeper_chat_operation_store.error_to_string x |> ok in
   let original_input=`Assoc ["message",`String "original HTTP admitted input"] in
-  Journal.submit journal ~now:1. ~operation_id ~source:(`Assoc []) ~input:original_input |> journal_ok |> ignore;
-  let operation=Journal.claim_next journal ~now:2. |> journal_ok |> Option.get in
+  Keeper_chat_operation_queue.submit journal ~now:1. ~operation_id ~source:(`Assoc []) ~input:original_input |> journal_ok |> ignore;
+  let operation=Keeper_chat_operation_queue.claim_next journal ~now:2. |> journal_ok |> Option.get in
   let call_id="019a0010-1000-7000-8000-000000000041" in
   let locator=Agent_core.Agent.execution_locator_of_yojson
       (`Assoc ["version",`Int 1;"run_id",`String "execution-run-http-original"]) |> ok in
   let call=Native.create ~call_id ~runtime_id:"native.primary" ~operation_digest:operation.execution_digest
       ~api:(Native.New_input {seed_message_count=List.length checkpoint.messages}) ~seed_checkpoint:reference ~locator |> ok in
-  Journal.update_direct_native_call journal ~now:3. ~operation_id ~execution_digest:operation.execution_digest
+  Keeper_chat_native_call.update_direct_native_call journal ~now:3. ~operation_id ~execution_digest:operation.execution_digest
     (Native.Bind {observed=Native.No_native_call;call}) |> journal_ok;
-  Journal.update_direct_input_checkpoint journal ~now:4. ~operation_id ~execution_digest:operation.execution_digest
+  Keeper_chat_native_call.update_direct_input_checkpoint journal ~now:4. ~operation_id ~execution_digest:operation.execution_digest
     ~call_id ~observed:reference ~observed_input:None ~checkpoint:reference |> journal_ok |> ignore;
-  Journal.update_direct_native_call journal ~now:5. ~operation_id ~execution_digest:operation.execution_digest
+  Keeper_chat_native_call.update_direct_native_call journal ~now:5. ~operation_id ~execution_digest:operation.execution_digest
     (Native.Terminal {call_id;disposition={Agent_core.Agent.outcome=Agent_core.Agent.Terminal_succeeded;recovery=Agent_core.Agent.Retire}}) |> journal_ok;
   let waiting=Keeper_semantic_execution.input_wait ~checkpoint:reference ~pending |> ok in
-  Journal.defer_direct_input_wait journal ~now:6. ~operation_id ~execution_digest:operation.execution_digest ~waiting |> journal_ok |> ignore;
+  Keeper_chat_input_wait.defer_direct_input_wait journal ~now:6. ~operation_id ~execution_digest:operation.execution_digest ~waiting |> journal_ok |> ignore;
   let partial=match commit_fault with
     | No_response_fault | Before_response_intent | After_response_intent -> None
     | Before_response_resolution | After_response_resolution ->
@@ -1479,16 +1485,16 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
       let plan=Response.prepare_installation ~net:env#net ~authority ~response:Agent_core.Hooks.Declined
         |> Result.map_error Response.installation_error_to_string |> ok in
       let intent=Response.planned_intent plan in
-      Journal.prepare_direct_input_response journal ~now:7. ~operation_id ~execution_digest:operation.execution_digest ~intent |> journal_ok;
+      Keeper_chat_input_wait.prepare_direct_input_response journal ~now:7. ~operation_id ~execution_digest:operation.execution_digest ~intent |> journal_ok;
       let receipt=Response.install plan |> Result.map_error Response.installation_error_to_string |> ok in
-      Fun.protect ~finally:Journal.For_testing.clear_commit_fault (fun () ->
-        Journal.For_testing.fail_next_commit (match commit_fault with After_response_resolution -> Fail_after_commit
+      Fun.protect ~finally:Keeper_chat_operation_store.For_testing.clear_commit_fault (fun () ->
+        Keeper_chat_operation_store.For_testing.fail_next_commit (match commit_fault with After_response_resolution -> Fail_after_commit
           | No_response_fault | Before_response_intent | After_response_intent | Before_response_resolution -> Fail_before_commit);
-        match Journal.resolve_direct_input_wait journal ~now:8. ~operation_id ~execution_digest:operation.execution_digest
+        match Keeper_chat_input_wait.resolve_direct_input_wait journal ~now:8. ~operation_id ~execution_digest:operation.execution_digest
             ~installed:(Response.installed_intent receipt) with
-        | Error (Journal.Store_unavailable _) -> () | Error _ | Ok () -> fail "real resolution fault reported acceptance");
+        | Error (Keeper_chat_operation_store.Store_unavailable _) -> () | Error _ | Ok () -> fail "real resolution fault reported acceptance");
       Some intent in
-  Journal.close journal |> journal_ok;
+  Keeper_chat_operation_store.close journal |> journal_ok;
   let owner_stop=ref None in
   let start_owner () =
     let installed,resolve_installed=Eio.Promise.create () in
@@ -1531,7 +1537,7 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
        check bool "failed response preserves original input relation" true
          (Keeper_owner_registry.input_checkpoint ~base_path:dir ~keeper_name ~trace_id:meta.runtime.trace_id
            |> Result.map_error Keeper_owner_registry.command_error_to_string |> ok
-           |> fun observed -> observed=Journal.Input_observed reference);
+           |> fun observed -> observed=Keeper_chat_operation_store.Input_observed reference);
        check bool "unavailable canonical preserves original wait" true
          (Option.equal Keeper_semantic_execution.equal_input_wait (Some waiting)
            (Keeper_owner_registry.direct_input_wait ~base_path:dir ~keeper_name ~operation_id
@@ -1543,13 +1549,13 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
      let status,_=wrong_response () in check int "consumed canonical cannot authorize another response kind" 409 status;
      check string "wrong recovery response preserves consumed canonical evidence" before (Fs_compat.load_file canonical_path)
    | Before_response_intent | After_response_intent | After_response_resolution -> ());
-  let status,json=Fun.protect ~finally:Journal.For_testing.clear_commit_fault (fun () ->
+  let status,json=Fun.protect ~finally:Keeper_chat_operation_store.For_testing.clear_commit_fault (fun () ->
     (* Intent confirmation is now the first journal commit of an actual response.
        Resolution faults were established explicitly with real SQLite above. *)
     (match commit_fault with
      | No_response_fault | Before_response_resolution | After_response_resolution -> ()
-     | Before_response_intent -> Journal.For_testing.fail_next_commit Fail_before_commit
-     | After_response_intent -> Journal.For_testing.fail_next_commit Fail_after_commit);
+     | Before_response_intent -> Keeper_chat_operation_store.For_testing.fail_next_commit Fail_before_commit
+     | After_response_intent -> Keeper_chat_operation_store.For_testing.fail_next_commit Fail_after_commit);
     post ()) in
   (match commit_fault with
    | Before_response_intent | After_response_intent ->
@@ -1563,13 +1569,13 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
          (Keeper_owner_registry.direct_input_wait ~base_path:dir ~keeper_name ~operation_id
            |> Result.map_error Keeper_owner_registry.command_error_to_string |> ok));
      stop_owner ();
-     let journal=Journal.open_or_create ~path |> journal_ok in
-     let intent=Journal.direct_input_response_intent journal ~operation_id |> journal_ok in
+     let journal=Keeper_chat_operation_store.open_or_create ~path |> journal_ok in
+     let intent=Keeper_chat_input_wait.direct_input_response_intent journal ~operation_id |> journal_ok in
      check bool "actual intent commit survives actual Owner/store close" (commit_fault=After_response_intent) (Option.is_some intent);
      Option.iter (fun intent -> List.iter (fun reference ->
        ignore (Keeper_checkpoint_store.load_retained_exact_snapshot ~session_dir ~reference |> Result.get_ok))
        [intent.Keeper_semantic_execution.source;intent.candidate]) intent;
-     Journal.close journal |> journal_ok;start_owner ();
+     Keeper_chat_operation_store.close journal |> journal_ok;start_owner ();
      (match intent with None -> () | Some _ ->
        let status,_=wrong_response () in check int "fresh Owner refuses another recorded response kind" 409 status);
      let status,_=post () in check int "fresh Owner accepts only exact original response after actual read" 200 status
@@ -1592,7 +1598,7 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
      let intent=Option.get partial in
      check bool "actual consumed input relation survives original uncertain acknowledgement" true
        (Keeper_owner_registry.input_checkpoint ~base_path:dir ~keeper_name ~trace_id:meta.runtime.trace_id
-         |> Result.map_error Keeper_owner_registry.command_error_to_string |> ok=Journal.Input_observed intent.candidate)
+         |> Result.map_error Keeper_owner_registry.command_error_to_string |> ok=Keeper_chat_operation_store.Input_observed intent.candidate)
    | No_response_fault ->
      check int "actual HTTP Registry Owner response accepts original wait" 200 status;
      let result=Keeper_owner_registry.direct_input_wait ~base_path:dir ~keeper_name ~operation_id

@@ -1,8 +1,10 @@
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_retry_wait = Keeper_chat_retry_wait
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Operation = Keeper_chat_operation
 module Semantic = Keeper_semantic_execution
 
-let ok = function Ok value -> value | Error error -> failwith (Store.error_to_string error)
+let ok = function Ok value -> value | Error error -> failwith (Keeper_chat_operation_store.error_to_string error)
 let text_ok = function Ok value -> value | Error error -> failwith error
 let id n = Operation.Operation_id.of_string (Printf.sprintf "membership-%05d" n) |> text_ok
 let input = `Assoc ["message", `String "preserve original work"]
@@ -10,8 +12,8 @@ let source = `Assoc ["kind", `String "benchmark"]
 let sizes = [0; 1; 32; 256; 1024]
 let file root layout n = Filename.concat root (Printf.sprintf "%s-%d.sqlite3" layout n)
 let with_store path f =
-  let store = Store.open_or_create ~path |> ok in
-  Fun.protect ~finally:(fun () -> Store.close store |> ok) (fun () -> f store)
+  let store = Keeper_chat_operation_store.open_or_create ~path |> ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> ok) (fun () -> f store)
 
 let seed root n =
   with_store (file root "prefix" n) (fun store ->
@@ -24,26 +26,26 @@ let seed root n =
     ~next_runtime_id:"provider-b" ~later_runtime_ids:[] |> text_ok in
   for index = 0 to n - 1 do
     let operation_id = id index in
-    Store.submit store ~now:1. ~operation_id ~source ~input |> ok |> ignore;
-    let running = Store.claim_next store ~now:2. |> ok |> Option.get in
+    Keeper_chat_operation_queue.submit store ~now:1. ~operation_id ~source ~input |> ok |> ignore;
+    let running = Keeper_chat_operation_queue.claim_next store ~now:2. |> ok |> Option.get in
     assert (Operation.Operation_id.equal operation_id running.operation_id);
-    Store.defer_direct_runtime_retry store ~now:3. ~operation_id
+    Keeper_chat_retry_wait.defer_direct_runtime_retry store ~now:3. ~operation_id
       ~execution_digest:running.execution_digest ~continuation:retry |> ok |> ignore
   done;
-  assert (not (Store.has_claimable_queued store ~now:4. |> ok));
-  Store.submit store ~now:4. ~operation_id:(id n) ~source ~input |> ok |> ignore;
-  assert (Store.has_claimable_queued store ~now:5. |> ok));
+  assert (not (Keeper_chat_operation_queue.has_claimable_queued store ~now:4. |> ok));
+  Keeper_chat_operation_queue.submit store ~now:4. ~operation_id:(id n) ~source ~input |> ok |> ignore;
+  assert (Keeper_chat_operation_queue.has_claimable_queued store ~now:5. |> ok));
   In_channel.with_open_bin (file root "prefix" n) (fun source ->
     Out_channel.with_open_bin (file root "front" n) (fun target ->
       Out_channel.output_string target (In_channel.input_all source)));
   with_store (file root "front" n) (fun store ->
-    Store.move_queued_to_front store ~now:5. ~operation_id:(id n) |> ok |> ignore)
+    Keeper_chat_operation_queue.move_queued_to_front store ~now:5. ~operation_id:(id n) |> ok |> ignore)
 
 let sample store ~now =
   Gc.full_major ();
   let before = Gc.allocated_bytes () in
   let start = Mtime_clock.counter () in
-  let ready = Store.has_claimable_queued store ~now |> ok in
+  let ready = Keeper_chat_operation_queue.has_claimable_queued store ~now |> ok in
   let elapsed_ms = Mtime.Span.to_float_ns (Mtime_clock.count start) /. 1_000_000. in
   let allocated_bytes = Gc.allocated_bytes () -. before in
   ready, elapsed_ms, allocated_bytes
@@ -69,7 +71,7 @@ let measure root n =
 
 let control root layout now n = with_store (file root layout n) (fun store ->
   let expected = if String.equal layout "front" || now < 100. || n = 0 then id n else id 0 in
-  let claimed = Store.claim_next store ~now |> ok |> Option.get in
+  let claimed = Keeper_chat_operation_queue.claim_next store ~now |> ok |> Option.get in
   assert (Operation.Operation_id.equal expected claimed.operation_id);
   Printf.printf "%s\n%!" (Yojson.Safe.to_string (`Assoc
     ["deferred_rows", `Int n; "layout", `String layout; "observation_time", `Float now;

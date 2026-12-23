@@ -60,13 +60,13 @@ max-context = 200000
   if prior_input_unavailable then begin
     (* Establish the actual unavailable prior-history basis before an Owner
        opens its journal; never rewrite a live writer or input capability. *)
-    let module Store = Keeper_chat_operation_store in
-    let path = Store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
+    let module Keeper_chat_operation_store = Keeper_chat_operation_store in
+    let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
       ~keeper_name:meta.name in
     Fs_compat.mkdir_p (Filename.dirname path);
-    let store = Store.open_or_create ~path
-      |> Result.map_error Store.error_to_string |> require_ok in
-    Store.close store |> Result.map_error Store.error_to_string |> require_ok;
+    let store = Keeper_chat_operation_store.open_or_create ~path
+      |> Result.map_error Keeper_chat_operation_store.error_to_string |> require_ok in
+    Keeper_chat_operation_store.close store |> Result.map_error Keeper_chat_operation_store.error_to_string |> require_ok;
     let db = Sqlite3.db_open ~mode:`NO_CREATE path in
     Fun.protect ~finally:(fun () ->
       check bool "close prior-history fixture" true (Sqlite3.db_close db)) (fun () ->

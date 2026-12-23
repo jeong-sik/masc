@@ -1,4 +1,5 @@
-module Store = Keeper_chat_operation_store
+module Keeper_chat_request_history = Keeper_chat_request_history
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module History = Keeper_direct_request_history
 module Epoch = Mcp_server.Workspace_scope_epoch
 
@@ -6,10 +7,10 @@ type observation = Page of History.page | Indexing
 
 type phase =
   | Opening
-  | Building of Store.request_index
-  | Ready of Store.request_index
-  | Retiring_failure of Store.request_index * Store.error
-  | Failed of Store.error
+  | Building of Keeper_chat_request_history.request_index
+  | Ready of Keeper_chat_request_history.request_index
+  | Retiring_failure of Keeper_chat_request_history.request_index * Keeper_chat_operation_store.error
+  | Failed of Keeper_chat_operation_store.error
 
 type slot =
   { path : string
@@ -40,13 +41,13 @@ let io ~name fn =
   | None -> Systhread_host.run ~label:__FUNCTION__ fn
   | Some _ -> Domain_pool_ref.submit_io_or_inline ~name fn
 ;;
-let scope_changed () = Store.Store_unavailable "direct request workspace changed"
+let scope_changed () = Keeper_chat_operation_store.Store_unavailable "direct request workspace changed"
 let is_live generation = generation.live && generation.is_current ()
 
 let close index =
-  match io ~name:__FUNCTION__ (fun () -> Store.close_request_index index) with
+  match io ~name:__FUNCTION__ (fun () -> Keeper_chat_request_history.close_request_index index) with
   | Ok () -> ()
-  | Error error -> Log.Dashboard.warn "direct request index release: %s" (Store.error_to_string error)
+  | Error error -> Log.Dashboard.warn "direct request index release: %s" (Keeper_chat_operation_store.error_to_string error)
 ;;
 
 let queue generation slot index =
@@ -55,7 +56,7 @@ let queue generation slot index =
 ;;
 
 let open_store path =
-  io ~name:__FUNCTION__ (fun () -> Store.open_request_index ~path)
+  io ~name:__FUNCTION__ (fun () -> Keeper_chat_request_history.open_request_index ~path)
 ;;
 
 let reopen generation slot index =
@@ -75,12 +76,12 @@ let run generation =
       (match slot.phase with
        | Building index ->
          let advance () =
-           io ~name:__FUNCTION__ (fun () -> Store.advance_request_history_index index ~scan_limit:slice_rows)
+           io ~name:__FUNCTION__ (fun () -> Keeper_chat_request_history.advance_request_history_index index ~scan_limit:slice_rows)
          in
          (match Pool_lane.with_background advance with
-          | Ok (Store.Index_advance_ready current) -> slot.phase <- Ready current
-          | Ok (Store.Index_advance_behind { index; _ }) -> queue generation slot index
-          | Ok Store.Index_advance_changed -> reopen generation slot index
+          | Ok (Keeper_chat_request_history.Index_advance_ready current) -> slot.phase <- Ready current
+          | Ok (Keeper_chat_request_history.Index_advance_behind { index; _ }) -> queue generation slot index
+          | Ok Keeper_chat_request_history.Index_advance_changed -> reopen generation slot index
           | Error error ->
             slot.phase <- Retiring_failure (index, error);
             Eio.Cancel.protect (fun () ->
@@ -142,7 +143,7 @@ let generation t ~state (scope : Mcp_server.workspace_scope) =
       Ok active
 ;;
 
-type admission = Admit | Evict of slot * Store.request_index option | Saturated
+type admission = Admit | Evict of slot * Keeper_chat_request_history.request_index option | Saturated
 
 let admit generation =
   if Hashtbl.length generation.slots < max_receivers then Admit
@@ -200,7 +201,7 @@ let rec read_path generation ~path ~sender ~before ~limit =
      | Evict (slot, index) ->
        Hashtbl.remove generation.slots slot.path;
        open_index generation path index
-     | Saturated -> Error (Store.Store_unavailable "direct request index receiver capacity is busy"))
+     | Saturated -> Error (Keeper_chat_operation_store.Store_unavailable "direct request index receiver capacity is busy"))
   | Some slot ->
     slot.used_at <- generation.clock;
     (match slot.phase with
@@ -223,8 +224,8 @@ let rec read_path generation ~path ~sender ~before ~limit =
          match Hashtbl.find_opt generation.slots path, slot.phase with
          | Some owner, Ready current when owner == slot && current == index ->
            (match result with
-            | Ok (Store.Covered_page page) -> Ok (Page page)
-            | Ok (Store.Covered_behind | Store.Covered_source_changed) ->
+            | Ok (Keeper_chat_request_history.Covered_page page) -> Ok (Page page)
+            | Ok (Keeper_chat_request_history.Covered_behind | Keeper_chat_request_history.Covered_source_changed) ->
               queue generation slot index;
               Ok Indexing
             | Error _ as failure -> failure)

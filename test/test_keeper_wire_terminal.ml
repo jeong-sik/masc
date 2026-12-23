@@ -472,7 +472,9 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
   Eio.Switch.run @@ fun sw ->
   let module Owner = Keeper_owner in
   let module Registry = Keeper_owner_registry in
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Identity = Keeper_chat_delivery_identity in
   let keeper_name = "shutdown-batch" in
   let config = Workspace.default_config base_path in
@@ -541,13 +543,13 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
   (match execution with
    | Owner.Operation_failed {kind=Keeper_chat_operation.Interrupted_by_restart; _} -> ()
    | _ -> fail "shutdown did not settle the batch as interrupted by restart");
-  let store_path = Store.path_for_keeper
+  let store_path = Keeper_chat_operation_store.path_for_keeper
     ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:store_path) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:store_path) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
   List.iter (fun id ->
-    let operation = Option.get (store_ok (Store.get store id)) in
+    let operation = Option.get (store_ok (Keeper_chat_operation_store.get store id)) in
     let completed_at = match operation.state with
       | Keeper_chat_operation.Failed {completed_at; failure={kind=Interrupted_by_restart; _}} -> completed_at
       | _ -> fail "a batch member was not durably interrupted by restart" in
@@ -595,7 +597,9 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
   Eio.Switch.run @@ fun sw ->
   let module Owner = Keeper_owner in
   let module Registry = Keeper_owner_registry in
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Handover = Server_keeper_chat_handover in
   let keeper_name = "shutdown-answered" in
   let config = Workspace.default_config base_path in
@@ -661,11 +665,11 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
   (match !fenced_read with
    | Some (Error (Registry.Command_lookup_failed Registry.Inventory_stopping)) -> ()
    | _ -> fail "the child did not run behind the stop fence");
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Store.path_for_keeper
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Keeper_chat_operation_store.path_for_keeper
     ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name)) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
-  (match (Option.get (store_ok (Store.get store id))).state with
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
+  (match (Option.get (store_ok (Keeper_chat_operation_store.get store id))).state with
    | Keeper_chat_operation.Succeeded _ -> ()
    | state -> fail ("an answered operation was recorded as "
        ^ Keeper_chat_operation.state_to_string state));
@@ -720,18 +724,20 @@ let test_journal_failure_still_sends_the_record_end () =
 
 let test_transcript_failure_preserves_journal_and_live_terminal () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Projection = Keeper_chat_failure_projection in
   let module Identity = Keeper_chat_delivery_identity in
   let keeper_name = "blocked-transcript" and operation_id = "op-blocked-transcript" in
   let id = Keeper_chat_operation.Operation_id.of_string operation_id |> Result.get_ok in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Filename.concat base_path "failure.sqlite3")) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
-  ignore (store_ok (Store.submit store ~now:1. ~operation_id:id
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base_path "failure.sqlite3")) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
+  ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id
     ~source:(operation_source keeper_name) ~input:(`Assoc ["message", `String "accepted input"])));
-  ignore (store_ok (Store.claim_next store ~now:2.));
-  let operation = store_ok (Store.fail_running store ~now:42. ~operation_id:id
+  ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.));
+  let operation = store_ok (Keeper_chat_operation_settlement.fail_running store ~now:42. ~operation_id:id
     ~kind:Keeper_chat_operation.Turn_cancelled ~detail:"owner shutdown" ~outcome_ref:None) in
   let transcript_path = Keeper_chat_store.chat_path ~base_dir:base_path ~keeper_name in
   (try Unix.mkdir (Filename.dirname transcript_path) 0o700 with
@@ -767,7 +773,7 @@ let test_transcript_failure_preserves_journal_and_live_terminal () =
   check int "repair writes one settled-failure transcript" 1 (List.length rows);
   let entries = read_journal ~base_path ~keeper_name ~operation_id in
   check int "transcript recovery does not duplicate the durable terminal" 1 (List.length entries);
-  let persisted = Option.get (store_ok (Store.get store id)) in
+  let persisted = Option.get (store_ok (Keeper_chat_operation_store.get store id)) in
   check bool "recovery leaves the authoritative Failed fact unchanged" true
     (Yojson.Safe.equal (Keeper_chat_operation.to_json operation)
        (Keeper_chat_operation.to_json persisted))
@@ -777,19 +783,21 @@ let test_transcript_failure_preserves_journal_and_live_terminal () =
    a second pass writes nothing. *)
 let test_persist_all_projects_each_failure_once () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Projection = Keeper_chat_failure_projection in
   let module Identity = Keeper_chat_delivery_identity in
   let keeper_name = "persist-all" in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Filename.concat base_path "persist-all.sqlite3")) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base_path "persist-all.sqlite3")) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
   let failed operation_id now =
     let id = Keeper_chat_operation.Operation_id.of_string operation_id |> Result.get_ok in
-    ignore (store_ok (Store.submit store ~now ~operation_id:id
+    ignore (store_ok (Keeper_chat_operation_queue.submit store ~now ~operation_id:id
       ~source:(operation_source keeper_name) ~input:(`Assoc ["message", `String operation_id])));
-    ignore (store_ok (Store.claim_next store ~now:(now +. 1.)));
-    store_ok (Store.fail_running store ~now:(now +. 2.) ~operation_id:id
+    ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:(now +. 1.)));
+    store_ok (Keeper_chat_operation_settlement.fail_running store ~now:(now +. 2.) ~operation_id:id
       ~kind:Keeper_chat_operation.Turn_cancelled ~detail:"owner shutdown" ~outcome_ref:None) in
   let earlier = failed "op-persist-earlier" 10. in
   let later = failed "op-persist-later" 20. in
@@ -828,18 +836,20 @@ let test_persist_all_projects_each_failure_once () =
    projection, and every journal is still recorded. *)
 let test_persist_all_records_journals_when_the_transcript_fails () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Projection = Keeper_chat_failure_projection in
   let keeper_name = "persist-all-blocked" in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Filename.concat base_path "persist-all-blocked.sqlite3")) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base_path "persist-all-blocked.sqlite3")) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
   let failed operation_id now =
     let id = Keeper_chat_operation.Operation_id.of_string operation_id |> Result.get_ok in
-    ignore (store_ok (Store.submit store ~now ~operation_id:id
+    ignore (store_ok (Keeper_chat_operation_queue.submit store ~now ~operation_id:id
       ~source:(operation_source keeper_name) ~input:(`Assoc ["message", `String operation_id])));
-    ignore (store_ok (Store.claim_next store ~now:(now +. 1.)));
-    store_ok (Store.fail_running store ~now:(now +. 2.) ~operation_id:id
+    ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:(now +. 1.)));
+    store_ok (Keeper_chat_operation_settlement.fail_running store ~now:(now +. 2.) ~operation_id:id
       ~kind:Keeper_chat_operation.Turn_cancelled ~detail:"owner shutdown" ~outcome_ref:None) in
   let first = failed "op-blocked-first" 10. in
   let second = failed "op-blocked-second" 20. in
@@ -926,18 +936,20 @@ let test_record_terminal_error_creates_a_missing_journal () =
 
 let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let keeper_name = "restart-replay" and operation_id = "op-restart-replay" in
   let id = match Keeper_chat_operation.Operation_id.of_string operation_id with
     | Ok id -> id | Error detail -> fail detail in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Filename.concat base_path "restart-replay.sqlite3")) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) (fun () ->
-    ignore (store_ok (Store.submit store ~now:1. ~operation_id:id
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base_path "restart-replay.sqlite3")) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) (fun () ->
+    ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id
       ~source:(`Assoc ["kind",`String "dashboard"]) ~input:(`Assoc ["message",`String "work"])));
-    ignore (store_ok (Store.claim_next store ~now:2.));
-    ignore (store_ok (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:3.));
-    let operation = Option.get (store_ok (Store.get store id)) in
+    ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.));
+    ignore (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:3.));
+    let operation = Option.get (store_ok (Keeper_chat_operation_store.get store id)) in
     let settlement : Journal.operation_settlement = {operation_id=id;completed_at=3.} in
     let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
     let message = Keeper_request_failure.summary {cause=Keeper_request_failure.Server_restarted} in
@@ -1777,26 +1789,28 @@ let test_classified_turn_survives_owner_settlement () =
    An earlier untagged segment cannot be used to guess the settled issue. *)
 let test_recover_classification_without_settlement () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Projection = Keeper_chat_failure_projection in
   let keeper_name = "classified-restart" and operation_id = "op-classified-restart" in
   let id = op_id operation_id and issue = Connector_laws.Already_done in
   let expected = Keeper_chat_notice.message issue in
   let db = Filename.concat base_path "classified-restart.sqlite3" in
-  let ok = function Ok v -> v | Error e -> fail (Store.error_to_string e) in
+  let ok = function Ok v -> v | Error e -> fail (Keeper_chat_operation_store.error_to_string e) in
   let with_store open_store f =
     let store = ok (open_store ~path:db) in
-    Fun.protect ~finally:(fun () -> ok (Store.close store)) (fun () -> f store)
+    Fun.protect ~finally:(fun () -> ok (Keeper_chat_operation_store.close store)) (fun () -> f store)
   in
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
   append_event journal ~seq:0 ~ts:1.
     (Events.event_error ~issue:Keeper_chat_notice.interrupted "previous turn");
   let path = Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id in
-  with_store Store.open_or_create (fun store ->
-    ignore (ok (Store.submit store ~now:1. ~operation_id:id ~source:(operation_source keeper_name)
+  with_store Keeper_chat_operation_store.open_or_create (fun store ->
+    ignore (ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id ~source:(operation_source keeper_name)
       ~input:(`Assoc [ "message", `String "send once" ])));
-    ignore (ok (Store.claim_next store ~now:2.));
-    let failed = ok (Store.fail_running ~issue store ~now:3. ~operation_id:id
+    ignore (ok (Keeper_chat_operation_queue.claim_next store ~now:2.));
+    let failed = ok (Keeper_chat_operation_settlement.fail_running ~issue store ~now:3. ~operation_id:id
       ~kind:Keeper_chat_operation.Turn_exception ~detail:"private incident" ~outcome_ref:None) in
     Unix.rename path (path ^ ".before");
     Unix.mkdir path 0o700;
@@ -1805,7 +1819,7 @@ let test_recover_classification_without_settlement () =
         match Projection.persist ~base_path ~keeper_name failed with
         | Ok (Projection.Projected { transcript = Ok (); journal = Error (Journal_unavailable _) }) -> ()
         | _ -> fail "the interrupted settlement must have no journal receipt"));
-  let operations = with_store Store.open_existing (fun store -> ok (Store.list_failed store)) in
+  let operations = with_store Keeper_chat_operation_store.open_existing (fun store -> ok (Keeper_chat_operation_store.list_failed store)) in
   let recovered = match operations with
     | [ operation ] -> operation
     | _ -> fail "expected one durable failure" in

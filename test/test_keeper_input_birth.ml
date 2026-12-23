@@ -1,12 +1,13 @@
 open Alcotest
 open Masc
 module Birth = Keeper_input_birth
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_inspection = Keeper_chat_operation_inspection
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Checkpoint = Keeper_checkpoint_store
 module Registry = Keeper_owner_registry
 let ok show = function Ok value -> value | Error cause -> fail (show cause)
 let born result = ok Birth.error_to_string result
-let stored result = ok Store.error_to_string result
+let stored result = ok Keeper_chat_operation_store.error_to_string result
 let registered result = ok Registry.command_error_to_string result
 let contents path = In_channel.with_open_bin path In_channel.input_all
 let rec remove path = match Unix.lstat path with
@@ -18,10 +19,10 @@ let with_workspace f = Eio_main.run @@ fun env ->
   Fun.protect ~finally:(fun () -> remove base_path) (fun () ->
     let config = Workspace.default_config base_path in
     ignore (Workspace.init config ~agent_name:(Some "input-birth-test"));
-    let path = Store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name:"imp" in
+    let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name:"imp" in
     Fs_compat.mkdir_p (Filename.dirname path);
-    let store = Store.open_or_create ~path |> stored in
-    Store.close store |> stored;
+    let store = Keeper_chat_operation_store.open_or_create ~path |> stored in
+    Keeper_chat_operation_store.close store |> stored;
     let db = Sqlite3.db_open path in
     let result = Sqlite3.exec db "UPDATE input_history SET basis='prior_unavailable'" in
     check bool "fixture retains unknown prior history" true (result=Sqlite3.Rc.OK);
@@ -55,7 +56,7 @@ let observe config trace_id = Registry.input_checkpoint ~base_path:config.Worksp
 let unknown config =
   let trace_id = Keeper_id.Trace_id.of_string "trace-unresolved-original" |> ok Fun.id in
   match observe config trace_id with
-  | Store.Prior_input_unavailable -> ()
+  | Keeper_chat_operation_store.Prior_input_unavailable -> ()
   | Input_unobserved | Input_observed _ -> fail "new birth erased the unrelated historical floor"
 let create config intake_token seed meta =
   match Registry.create_meta ~base_path:config.Workspace.base_path ~intake_token ~initial_input:seed meta |> registered with
@@ -139,7 +140,7 @@ let test_uncertain_registration_never_publishes_metadata () =
          | Input_observed _,true | Prior_input_unavailable,false -> ()
          | (Input_unobserved | Input_observed _ | Prior_input_unavailable),_ ->
            fail "failed creation misreported the actual committed input relation");
-        let path = Store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name:"imp" in
+        let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name:"imp" in
         let execute sql =
           let db = Sqlite3.db_open ~mode:`NO_CREATE path in
           Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
@@ -154,20 +155,20 @@ let test_uncertain_registration_never_publishes_metadata () =
         (match Registry.input_checkpoint ~base_path:config.base_path ~keeper_name:"imp"
           ~trace_id:next_meta.runtime.trace_id with
          | Error _ -> () | Ok _ -> fail "closed sticky Owner unexpectedly supplied a read");
-        (match Store.inspect_outstanding ~path |> stored with
+        (match Keeper_chat_operation_inspection.inspect_outstanding ~path |> stored with
          | Missing_store -> fail "integrity refusal removed the journal"
          | Stored_operations {input_checkpoints;input_history;_} ->
            check bool "read-only primary inspection preserves prior floor" true
-             (input_history=Store.Prior_input_history_unavailable);
+             (input_history=Keeper_chat_operation_store.Prior_input_history_unavailable);
            check bool "fenced creation wrote no next trace relation" false
              (List.exists (fun (reference : Keeper_checkpoint_ref.t) ->
                Keeper_id.Trace_id.equal reference.trace_id next_meta.runtime.trace_id) input_checkpoints));
         check bool "no child starts through the uncertain creation" true
           (Option.is_none (Keeper_owner.turn_in_flight owner)))))))
-    [(fun () -> Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit),
-      Store.For_testing.clear_commit_fault,false;
-     (fun () -> Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit),
-      Store.For_testing.clear_commit_fault,true]
+    [(fun () -> Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit),
+      Keeper_chat_operation_store.For_testing.clear_commit_fault,false;
+     (fun () -> Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit),
+      Keeper_chat_operation_store.For_testing.clear_commit_fault,true]
 let writer_record (config : Workspace.config) =
   Keeper_session_record.place ~base_path:config.base_path ~keeper_name:"imp"
 ;;

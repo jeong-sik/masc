@@ -3381,9 +3381,9 @@ let test_startup_requeues_exact_native_call () =
   Fun.protect ~finally:(fun () -> if Sys.file_exists path then Unix.unlink path) (fun () ->
     let operation_id = operation_id "kmsg-native-restart" in
     let seed = Keeper_chat_operation_store.open_or_create ~path |> Result.get_ok in
-    ignore (Keeper_chat_operation_store.submit seed ~now:10. ~operation_id
+    ignore (Keeper_chat_operation_queue.submit seed ~now:10. ~operation_id
       ~source:operation_source ~input:(operation_input "retain original native input") |> Result.get_ok);
-    let operation = Keeper_chat_operation_store.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
+    let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "native-owner-trace" |> Result.get_ok)
       ~turn_count:1 ~sha256:(Agent_core_sha256.hex "exact owner seed") |> Result.get_ok in
@@ -3393,7 +3393,7 @@ let test_startup_requeues_exact_native_call () =
       ~call_id:"019a0010-1000-7000-8000-000000000010" ~runtime_id:"native.primary"
       ~operation_digest:operation.execution_digest ~api:(Keeper_native_call.New_input {seed_message_count=0})
       ~seed_checkpoint:checkpoint ~locator |> Result.get_ok in
-    Keeper_chat_operation_store.update_direct_native_call seed ~now:12. ~operation_id
+    Keeper_chat_native_call.update_direct_native_call seed ~now:12. ~operation_id
       ~execution_digest:operation.execution_digest
       (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call}) |> Result.get_ok;
     Keeper_chat_operation_store.close seed |> Result.get_ok;
@@ -3456,9 +3456,9 @@ let test_startup_settlement_with_unproven_writers_keeps_calls_unproven () =
   Fun.protect ~finally:(fun () -> if Sys.file_exists path then Unix.unlink path) (fun () ->
     let operation_id = operation_id "kmsg-native-restart-unproven" in
     let seed = Keeper_chat_operation_store.open_or_create ~path |> Result.get_ok in
-    ignore (Keeper_chat_operation_store.submit seed ~now:10. ~operation_id
+    ignore (Keeper_chat_operation_queue.submit seed ~now:10. ~operation_id
       ~source:operation_source ~input:(operation_input "native input") |> Result.get_ok);
-    let operation = Keeper_chat_operation_store.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
+    let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "native-owner-unproven-trace" |> Result.get_ok)
       ~turn_count:1 ~sha256:(Agent_core_sha256.hex "unproven seed") |> Result.get_ok in
@@ -3468,7 +3468,7 @@ let test_startup_settlement_with_unproven_writers_keeps_calls_unproven () =
       ~call_id:"019a0010-1000-7000-8000-000000000011" ~runtime_id:"native.primary"
       ~operation_digest:operation.execution_digest ~api:(Keeper_native_call.New_input {seed_message_count=0})
       ~seed_checkpoint:checkpoint ~locator |> Result.get_ok in
-    Keeper_chat_operation_store.update_direct_native_call seed ~now:12. ~operation_id
+    Keeper_chat_native_call.update_direct_native_call seed ~now:12. ~operation_id
       ~execution_digest:operation.execution_digest
       (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call}) |> Result.get_ok;
     Keeper_chat_operation_store.close seed |> Result.get_ok;
@@ -3504,9 +3504,9 @@ let with_native_restart_store name f =
 let seed_active_native_call ~path ~name ~call_id ~requeued =
   let operation_id = operation_id ("kmsg-" ^ name) in
   let seed = Keeper_chat_operation_store.open_or_create ~path |> Result.get_ok in
-  ignore (Keeper_chat_operation_store.submit seed ~now:10. ~operation_id
+  ignore (Keeper_chat_operation_queue.submit seed ~now:10. ~operation_id
     ~source:operation_source ~input:(operation_input "native input") |> Result.get_ok);
-  let operation = Keeper_chat_operation_store.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
+  let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string (name ^ "-trace") |> Result.get_ok)
     ~turn_count:1 ~sha256:(Agent_core_sha256.hex (name ^ " seed")) |> Result.get_ok in
@@ -3515,13 +3515,13 @@ let seed_active_native_call ~path ~name ~call_id ~requeued =
   let call = Keeper_native_call.create ~call_id ~runtime_id:"native.primary"
     ~operation_digest:operation.execution_digest ~api:(Keeper_native_call.New_input {seed_message_count=0})
     ~seed_checkpoint:checkpoint ~locator |> Result.get_ok in
-  Keeper_chat_operation_store.update_direct_native_call seed ~now:12. ~operation_id
+  Keeper_chat_native_call.update_direct_native_call seed ~now:12. ~operation_id
     ~execution_digest:operation.execution_digest
     (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call}) |> Result.get_ok;
   if requeued then
     check int "the earlier restart interrupts nothing" 0
-      (List.length (Keeper_chat_operation_store.settle_running_without_executor seed
-         ~cause:Keeper_chat_operation_store.After_process_restart ~now:13. |> Result.get_ok));
+      (List.length (Keeper_chat_operation_settlement.settle_running_without_executor seed
+         ~cause:Keeper_chat_operation_settlement.After_process_restart ~now:13. |> Result.get_ok));
   Keeper_chat_operation_store.close seed |> Result.get_ok;
   operation, call
 ;;
@@ -3857,7 +3857,7 @@ let test_startup_interrupts_running_without_requeue () =
          |> Result.map_error Keeper_chat_operation_store.error_to_string
          |> Result.get_ok
        in
-       Keeper_chat_operation_store.submit
+       Keeper_chat_operation_queue.submit
          seed
          ~now:10.0
          ~operation_id
@@ -3865,7 +3865,7 @@ let test_startup_interrupts_running_without_requeue () =
          ~input:(operation_input "running at crash")
        |> Result.get_ok
        |> ignore;
-       Keeper_chat_operation_store.claim_next seed ~now:11.0
+       Keeper_chat_operation_queue.claim_next seed ~now:11.0
        |> Result.get_ok
        |> ignore;
        Keeper_chat_operation_store.close seed |> Result.get_ok;
@@ -3921,18 +3921,18 @@ let test_startup_hands_the_runner_only_what_it_interrupted () =
        let seed = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
        ignore
          (store_ok
-            (Keeper_chat_operation_store.submit seed ~now:1.0 ~operation_id:older
+            (Keeper_chat_operation_queue.submit seed ~now:1.0 ~operation_id:older
                ~source:operation_source ~input:(operation_input "failed earlier")));
-       ignore (store_ok (Keeper_chat_operation_store.claim_next seed ~now:2.0));
+       ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:2.0));
        ignore
          (store_ok
-            (Keeper_chat_operation_store.fail_running seed ~now:3.0 ~operation_id:older
+            (Keeper_chat_operation_settlement.fail_running seed ~now:3.0 ~operation_id:older
                ~kind:Chat_operation.Turn_exception ~detail:"earlier failure" ~outcome_ref:None));
        ignore
          (store_ok
-            (Keeper_chat_operation_store.submit seed ~now:10.0 ~operation_id:cut_off
+            (Keeper_chat_operation_queue.submit seed ~now:10.0 ~operation_id:cut_off
                ~source:operation_source ~input:(operation_input "running at crash")));
-       ignore (store_ok (Keeper_chat_operation_store.claim_next seed ~now:11.0));
+       ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:11.0));
        store_ok (Keeper_chat_operation_store.close seed);
        let handed = ref [] in
        let runner : Owner.operation_runner =
@@ -4036,7 +4036,7 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
          |> Result.map_error Keeper_chat_operation_store.error_to_string
          |> Result.get_ok
        in
-       Keeper_chat_operation_store.submit
+       Keeper_chat_operation_queue.submit
          seed
          ~now:10.0
          ~operation_id
@@ -4044,14 +4044,14 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
          ~input:(operation_input "running at crash")
        |> Result.get_ok
        |> ignore;
-       Keeper_chat_operation_store.submit seed ~now:10.5 ~operation_id:member_id
+       Keeper_chat_operation_queue.submit seed ~now:10.5 ~operation_id:member_id
          ~source ~input:(operation_input "second input at crash")
        |> Result.get_ok |> ignore;
        let batch _ candidates =
-         Ok (Some { Keeper_chat_operation_store.members =
+         Ok (Some { Keeper_chat_operation_queue.members =
            List.map (fun (op : Chat_operation.t) -> op.operation_id) candidates;
            input = operation_input "combined request" }) in
-       Keeper_chat_operation_store.claim_next ~batch seed ~now:11.0 |> Result.get_ok |> ignore;
+       Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0 |> Result.get_ok |> ignore;
        Keeper_chat_operation_store.close seed |> Result.get_ok;
        (* The run the crash cut off had journaled its start and nothing after. *)
        let journal =
@@ -4194,11 +4194,11 @@ let test_registry_start_preserves_failure_without_an_undecodable_route () =
          |> Result.map_error Keeper_chat_operation_store.error_to_string
          |> Result.get_ok
        in
-       Keeper_chat_operation_store.submit seed ~now:10.0 ~operation_id ~source
+       Keeper_chat_operation_queue.submit seed ~now:10.0 ~operation_id ~source
          ~input:(operation_input "running at crash")
        |> Result.get_ok
        |> ignore;
-       Keeper_chat_operation_store.claim_next seed ~now:11.0 |> Result.get_ok |> ignore;
+       Keeper_chat_operation_queue.claim_next seed ~now:11.0 |> Result.get_ok |> ignore;
        Keeper_chat_operation_store.close seed |> Result.get_ok;
        let start () =
          Eio.Switch.run (fun sw ->
@@ -4233,7 +4233,9 @@ let test_registry_replays_all_failed_facts_without_erasing_output () =
     remove_tree base_path) @@ fun () ->
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Journal = Keeper_chat_event_log in
   let module Identity = Keeper_chat_delivery_identity in
   let keeper_name = "failed-projection-owner" in
@@ -4249,19 +4251,19 @@ let test_registry_replays_all_failed_facts_without_erasing_output () =
     ~conversation_id:None ~external_message_id:None ~workspace_id:None
     ~extra_mentions:[] ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
     |> Result.get_ok in
-  let path = Store.path_for_keeper
+  let path = Keeper_chat_operation_store.path_for_keeper
     ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
   (try Unix.mkdir (Filename.dirname path) 0o755 with
    | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let seed = store_ok (Store.open_or_create ~path) in
-  let facts = Fun.protect ~finally:(fun () -> ignore (Store.close seed)) @@ fun () ->
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let seed = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+  let facts = Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close seed)) @@ fun () ->
     List.mapi (fun index kind ->
       let operation_id = operation_id ("kmsg-failed-" ^ Chat_operation.failure_kind_to_string kind) in
-      ignore (store_ok (Store.submit seed ~now:1. ~operation_id ~source
+      ignore (store_ok (Keeper_chat_operation_queue.submit seed ~now:1. ~operation_id ~source
         ~input:(operation_input "retain this accepted request")));
-      ignore (store_ok (Store.claim_next seed ~now:2.));
-      store_ok (Store.fail_running seed ~now:(10. +. float_of_int index)
+      ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:2.));
+      store_ok (Keeper_chat_operation_settlement.fail_running seed ~now:(10. +. float_of_int index)
         ~operation_id ~kind ~detail:"private producer diagnostic" ~outcome_ref:None))
       Chat_operation.all_failure_kinds in
   let cancelled = List.find (fun (operation : Chat_operation.t) -> match operation.state with
@@ -4305,10 +4307,10 @@ let test_registry_replays_all_failed_facts_without_erasing_output () =
   let check_recovered () =
     start ();
     check_transcripts ();
-    let store = store_ok (Store.open_or_create ~path) in
-    Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+    let store = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+    Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
     List.iter (fun (original : Chat_operation.t) ->
-      let persisted = Option.get (store_ok (Store.get store original.operation_id)) in
+      let persisted = Option.get (store_ok (Keeper_chat_operation_store.get store original.operation_id)) in
       check bool "startup does not rewrite an immutable failure or its clock" true
         (Yojson.Safe.equal (Chat_operation.to_json original) (Chat_operation.to_json persisted));
       let completed_at = match persisted.state with
@@ -4381,7 +4383,7 @@ let test_registry_start_ends_every_batch_member_journal_after_a_restart () =
        in
        List.iter
          (fun (operation_id, text) ->
-            Keeper_chat_operation_store.submit
+            Keeper_chat_operation_queue.submit
               seed
               ~now:10.0
               ~operation_id
@@ -4393,11 +4395,11 @@ let test_registry_start_ends_every_batch_member_journal_after_a_restart () =
        let batch _head _candidates =
          Ok
            (Some
-              { Keeper_chat_operation_store.members = [ leader; follower ]
+              { Keeper_chat_operation_queue.members = [ leader; follower ]
               ; input = operation_input "shared batch"
               })
        in
-       Keeper_chat_operation_store.claim_next ~batch seed ~now:11.0
+       Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0
        |> Result.get_ok
        |> ignore;
        check int "the batch has two members" 2
@@ -4458,7 +4460,7 @@ let test_startup_queued_waits_for_runner_readiness () =
        in
        List.iter
          (fun (operation_id, input) ->
-            Keeper_chat_operation_store.submit
+            Keeper_chat_operation_queue.submit
               seed
               ~now:10.0
               ~operation_id
@@ -6782,7 +6784,7 @@ let test_telegram_poll_receipt_is_persisted_owner_operation () =
     let operation_id=Option.get !seen_id in
     let path=Keeper_chat_operation_store.path_for_keeper
       ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name:meta.name in
-    match Keeper_chat_operation_store.inspect_durable_records ~path with
+    match Keeper_chat_operation_inspection.inspect_durable_records ~path with
     | Ok(Stored_durable_records {chat_operations=[operation];_}) ->
       check string "SQLite stores original event operation" operation_id (Chat_operation.Operation_id.to_string operation.operation_id);
       let source=match Keeper_chat_operation_payload.source_of_json operation.source with Ok v->v | Error detail->fail detail in
@@ -6835,7 +6837,7 @@ let test_telegram_claim_pins_owner_across_cursor_failure () =
     let count keeper_name=
       let path=Keeper_chat_operation_store.path_for_keeper
         ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
-      match Keeper_chat_operation_store.inspect_durable_records ~path with
+      match Keeper_chat_operation_inspection.inspect_durable_records ~path with
       | Ok(Stored_durable_records {chat_operations;_})->List.length chat_operations
       | Ok Missing_durable_store->0
       | Error error->fail(Keeper_chat_operation_store.error_to_string error) in
@@ -8365,13 +8367,13 @@ let test_owner_receipt_wait_holds_the_claim_until_the_receipt_arrives () =
   let unrelated = Owner.receipt_arrived owner ~request_id:"request-unrelated"
       ~resolution:Keeper_semantic_execution.Receipt_in_outbox |> owner_ok in
   check bool "a notice for another request finds no owner" true
-    (unrelated = Keeper_chat_operation_store.Receipt_without_owner);
+    (unrelated = Keeper_chat_receipts.Receipt_without_owner);
   Owner.wake_operation_drain owner |> owner_ok;
   check int "and starts nothing" 1 !attempts;
   let arrived = Owner.receipt_arrived owner ~request_id
       ~resolution:Keeper_semantic_execution.Receipt_in_outbox |> owner_ok in
   check bool "the notice for its request resolves the entry" true
-    (arrived = Keeper_chat_operation_store.Receipt_resolved);
+    (arrived = Keeper_chat_receipts.Receipt_resolved);
   Eio.Promise.await finished;
   check int "the Owner claimed the task once after the receipt arrived" 2 !attempts;
   let terminal = Owner.exact_operation owner id |> owner_ok |> Option.get in
@@ -8379,7 +8381,7 @@ let test_owner_receipt_wait_holds_the_claim_until_the_receipt_arrives () =
   let late = Owner.receipt_arrived owner ~request_id
       ~resolution:Keeper_semantic_execution.Receipt_in_outbox |> owner_ok in
   check bool "a notice after the task ended finds no owner" true
-    (late = Keeper_chat_operation_store.Receipt_without_owner);
+    (late = Keeper_chat_receipts.Receipt_without_owner);
   Owner.begin_stopping owner |> owner_ok |> ignore
 ;;
 

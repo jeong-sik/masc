@@ -957,16 +957,17 @@ let test_policy_changed_retry_preserves_original_ambient () =
 
 let test_policy_changed_retry_preserves_original_operation () =
   with_luna_app @@ fun env sw base ->
-  let module Store = Keeper_chat_operation_store in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = Store.open_or_create ~path:(Filename.concat base "original-operation.sqlite") |> store_ok in
-  Fun.protect ~finally:(fun () -> Store.close store |> store_ok) @@ fun () ->
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base "original-operation.sqlite") |> store_ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> store_ok) @@ fun () ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch ~channel ~channel_user_id ~channel_user_name:_ ~channel_workspace_id
     ~keeper_name ~idempotency_key ~metadata:_ ~content =
     let operation_id = Keeper_chat_operation.Operation_id.of_string idempotency_key |> expect_value in
     let source = `Assoc ["channel",`String channel;"user",`String channel_user_id;"workspace",`String channel_workspace_id] in
-    let _ = Store.submit store ~now:(Unix.gettimeofday ()) ~operation_id ~source ~input:(`String content) |> store_ok in
+    let _ = Keeper_chat_operation_queue.submit store ~now:(Unix.gettimeofday ()) ~operation_id ~source ~input:(`String content) |> store_ok in
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let delivery = ambient_delivery "1710000006.000001" in
   let triggered = G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
@@ -976,8 +977,8 @@ let test_policy_changed_retry_preserves_original_operation () =
   let ambient = G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
-  let inventory = Store.inventory store |> store_ok in
-  check int "one actual durable operation after policy change" 1 inventory.Store.queued_count;
+  let inventory = Keeper_chat_operation_store.inventory store |> store_ok in
+  check int "one actual durable operation after policy change" 1 inventory.Keeper_chat_operation_store.queued_count;
   check int "original triggered source does not become ambient queue" 0 (List.length (pending_queue base));
   check int "no extra ambient transcript writer" 0 (List.length (Keeper_chat_store.load_all ~base_dir:base ~keeper_name:"luna"))
 

@@ -1003,18 +1003,20 @@ let chat_store_ok = function
 
 let test_absence_acknowledgement_checks_durable_chat_operations () =
   with_workspace (fun ~config ->
-    let module Store = Keeper_chat_operation_store in
+    let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+    let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+    let module Keeper_chat_operation_store = Keeper_chat_operation_store in
     let operation = retained_absent_operation "absent-ack-chat" in
     persist_exn ~config operation;
-    let path = Store.path_for_keeper
+    let path = Keeper_chat_operation_store.path_for_keeper
       ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
       ~keeper_name:operation.keeper_name in
     Unix.mkdir (Filename.dirname path) 0o755;
     let operation_id = match Keeper_chat_operation.Operation_id.of_string "unsettled-chat" with
       | Ok id -> id | Error detail -> fail detail in
-    let store = chat_store_ok (Store.open_or_create ~path) in
-    Fun.protect ~finally:(fun () -> ignore (Store.close store)) (fun () ->
-      ignore (chat_store_ok (Store.submit store ~now:1. ~operation_id
+    let store = chat_store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+    Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) (fun () ->
+      ignore (chat_store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id
         ~source:(`Assoc ["kind", `String "dashboard"])
         ~input:(`Assoc ["message", `String "durable queued work"])));
       let require_refusal label =
@@ -1027,9 +1029,9 @@ let test_absence_acknowledgement_checks_durable_chat_operations () =
           (load_operation_exn ~config operation = operation)
       in
       require_refusal "queued operation identity";
-      ignore (chat_store_ok (Store.claim_next store ~now:2.));
+      ignore (chat_store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.));
       require_refusal "running operation identity";
-      ignore (chat_store_ok (Store.succeed_running store ~now:3. ~operation_id
+      ignore (chat_store_ok (Keeper_chat_operation_settlement.succeed_running store ~now:3. ~operation_id
         ~outcome_ref:"receipt:confirmed-terminal")));
     let before = In_channel.with_open_bin path In_channel.input_all in
     ignore (acknowledged_exn (acknowledge ~config operation));
@@ -1039,10 +1041,12 @@ let test_absence_acknowledgement_checks_durable_chat_operations () =
 
 let test_absence_acknowledgement_rejects_corrupt_chat_store () =
   with_workspace (fun ~config ->
-    let module Store = Keeper_chat_operation_store in
+    let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+    let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+    let module Keeper_chat_operation_store = Keeper_chat_operation_store in
     let operation = retained_absent_operation "absent-ack-corrupt-chat" in
     persist_exn ~config operation;
-    let path = Store.path_for_keeper
+    let path = Keeper_chat_operation_store.path_for_keeper
       ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
       ~keeper_name:operation.keeper_name in
     Unix.mkdir (Filename.dirname path) 0o755;

@@ -341,16 +341,18 @@ let test_owned_paths_and_history_deletion () = with_session (fun session_dir ->
    [dropped]. *)
 let released_by_store ~(seed : Keeper_checkpoint_ref.t) ~(dropped : Keeper_checkpoint_ref.t)
     ~(next : Keeper_checkpoint_ref.t) =
-  let module Ops = Keeper_chat_operation_store in
-  let ok = function Ok value -> value | Error error -> fail (Ops.error_to_string error) in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_native_call = Keeper_chat_native_call in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
+  let ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
   let value = function Ok value -> value | Error detail -> fail detail in
   let directory = Filename.temp_dir "owned-checkpoint-release" "" in
-  let store = Ops.open_or_create ~path:(Filename.concat directory Ops.For_testing.database_file) |> ok in
-  Fun.protect ~finally:(fun () -> ignore (Ops.close store : (unit, Ops.error) result)) (fun () ->
+  let store = Keeper_chat_operation_store.open_or_create ~path:(Filename.concat directory Keeper_chat_operation_store.For_testing.database_file) |> ok in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store : (unit, Keeper_chat_operation_store.error) result)) (fun () ->
     let operation_id = Keeper_chat_operation.Operation_id.of_string "owned-release" |> value in
-    ignore (Ops.submit store ~now:1. ~operation_id ~source:(`Assoc ["kind", `String "fixture"])
+    ignore (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id ~source:(`Assoc ["kind", `String "fixture"])
               ~input:(`Assoc ["text", `String "release"]) |> ok);
-    let operation = match Ops.claim_next store ~now:2. |> ok with
+    let operation = match Keeper_chat_operation_queue.claim_next store ~now:2. |> ok with
       | Some operation -> operation | None -> fail "no operation claimed" in
     let call_id = "019a0010-1000-7000-8000-0000000000c1" in
     let locator = Agent_core.Agent.execution_locator_of_yojson
@@ -359,12 +361,12 @@ let released_by_store ~(seed : Keeper_checkpoint_ref.t) ~(dropped : Keeper_check
         ~operation_digest:operation.Keeper_chat_operation.execution_digest
         ~api:(Keeper_native_call.New_input {seed_message_count=0}) ~seed_checkpoint:seed ~locator
       |> value in
-    let commit change = Ops.update_direct_native_call store ~now:3. ~operation_id
+    let commit change = Keeper_chat_native_call.update_direct_native_call store ~now:3. ~operation_id
         ~execution_digest:operation.execution_digest change |> ok in
     commit (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call});
     commit (Keeper_native_call.Checkpoint {call_id; observed=seed; checkpoint=dropped});
     commit (Keeper_native_call.Checkpoint {call_id; observed=dropped; checkpoint=next});
-    match Ops.take_released_checkpoints store with
+    match Keeper_chat_operation_store.take_released_checkpoints store with
     | [released] -> released
     | _ -> fail "the commit did not release exactly the superseded checkpoint")
 

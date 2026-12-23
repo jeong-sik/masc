@@ -25,7 +25,7 @@ exception Install_failed of install_error
 
 type restart_journal_reader =
   keeper_name:string -> session_root:string ->
-  Keeper_chat_operation_store.restart_native_call ->
+  Keeper_chat_operation_settlement.restart_native_call ->
   (Agent_core.Agent.execution_terminal_disposition option, string) result
 
 type pool =

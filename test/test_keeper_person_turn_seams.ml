@@ -17,7 +17,9 @@ module Eq = Keeper_event_queue
 module Keeper_registry = Masc.Keeper_registry
 module Op = Keeper_chat_operation
 module Payload = Masc.Keeper_chat_operation_payload
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Z = Authz_zone
 
 let get = function
@@ -216,8 +218,8 @@ let make_input msg =
 let op_id s = get_text (Op.Operation_id.of_string s)
 
 let accepted = function
-  | Store.Accepted op -> op
-  | Store.Existing _ -> Alcotest.fail "unexpected idempotent replay"
+  | Keeper_chat_operation_queue.Accepted op -> op
+  | Keeper_chat_operation_queue.Existing _ -> Alcotest.fail "unexpected idempotent replay"
 ;;
 
 let test_a2_2_person_turn_seams () =
@@ -535,20 +537,20 @@ let test_a2_2_person_turn_seams () =
 
           (* 4. Keeper_chat_operation_batch non-coalescing across callers and stored_scopes. *)
           let db_path = Filename.concat root "ops.sqlite3" in
-          let op_store = get_text (Store.open_or_create ~path:db_path |> Result.map_error Store.error_to_string) in
+          let op_store = get_text (Keeper_chat_operation_store.open_or_create ~path:db_path |> Result.map_error Keeper_chat_operation_store.error_to_string) in
           Fun.protect
-            ~finally:(fun () -> ignore (Store.close op_store : (unit, Store.error) result))
+            ~finally:(fun () -> ignore (Keeper_chat_operation_store.close op_store : (unit, Keeper_chat_operation_store.error) result))
             (fun () ->
               let submit id_str source msg =
                 accepted
                   (get_text
-                     (Store.submit
+                     (Keeper_chat_operation_queue.submit
                         op_store
                         ~now:1.0
                         ~operation_id:(op_id id_str)
                         ~source
                         ~input:(make_input msg)
-                      |> Result.map_error Store.error_to_string))
+                      |> Result.map_error Keeper_chat_operation_store.error_to_string))
               in
               ignore (submit "op-alice-narrow" src_with_caller "m1");
               ignore (submit "op-alice-full" (make_dashboard_source ~person_caller:(Some caller_alice_full) ()) "m3");
@@ -558,24 +560,24 @@ let test_a2_2_person_turn_seams () =
               let claim_batch label =
                 let head =
                   match
-                    get_text (Store.claim_next ~batch:Batch.select op_store ~now:2.0 |> Result.map_error Store.error_to_string)
+                    get_text (Keeper_chat_operation_queue.claim_next ~batch:Batch.select op_store ~now:2.0 |> Result.map_error Keeper_chat_operation_store.error_to_string)
                   with
                   | Some op -> op
                   | None -> Alcotest.fail ("expected operation for " ^ label)
                 in
                 let members =
                   get_text
-                    (Store.batch_operations op_store ~operation_id:head.operation_id
-                     |> Result.map_error Store.error_to_string)
+                    (Keeper_chat_operation_store.batch_operations op_store ~operation_id:head.operation_id
+                     |> Result.map_error Keeper_chat_operation_store.error_to_string)
                 in
                 ignore
                   (get_text
-                     (Store.succeed_running
+                     (Keeper_chat_operation_settlement.succeed_running
                         op_store
                         ~now:2.5
                         ~operation_id:head.operation_id
                         ~outcome_ref:("done-" ^ label)
-                      |> Result.map_error Store.error_to_string));
+                      |> Result.map_error Keeper_chat_operation_store.error_to_string));
                 List.map (fun (m : Op.t) -> Op.Operation_id.to_string m.operation_id) members
               in
               Alcotest.(check (list string))

@@ -859,10 +859,11 @@ let rec rm_rf path =
 let test_direct_request_index_reads_durable_history () =
   let module History = Keeper_direct_request_history in
   let module Index = Server_keeper_direct_request_index in
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let store_ok = function
     | Ok result -> result
-    | Error error -> fail (Store.error_to_string error)
+    | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
   in
   Eio_main.run (fun env ->
     let previous_fs = Fs_compat.get_fs_opt () in
@@ -889,8 +890,8 @@ let test_direct_request_index_reads_durable_history () =
           let path = store_ok (History.storage_path ~config:scope.config ~receiver) in
           check bool "an empty read did not create a ledger" false (Sys.file_exists path);
           Fs_compat.mkdir_p (Filename.dirname path);
-          let store = store_ok (Store.open_or_create ~path) in
-          Fun.protect ~finally:(fun () -> store_ok (Store.close store)) (fun () ->
+          let store = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+          Fun.protect ~finally:(fun () -> store_ok (Keeper_chat_operation_store.close store)) (fun () ->
             let continuation_channel =
               match Keeper_continuation_channel.keeper ~keeper_name:"sender" with
               | Ok channel -> channel
@@ -912,8 +913,8 @@ let test_direct_request_index_reads_durable_history () =
                 | Ok id -> id
                 | Error detail -> fail detail
               in
-              ignore (store_ok (Store.submit store ~now:(100. +. float_of_int n) ~operation_id ~source
-                ~input:(`Assoc ["text", `String "private request body"])) : Store.admission)
+              ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:(100. +. float_of_int n) ~operation_id ~source
+                ~input:(`Assoc ["text", `String "private request body"])) : Keeper_chat_operation_queue.admission)
             in
             let requests body = match field "requests" body with
               | `List entries -> entries

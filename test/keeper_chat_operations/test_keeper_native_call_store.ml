@@ -1,11 +1,19 @@
 open Alcotest
-module Store = Keeper_chat_operation_store
+module Keeper_chat_execution_record = Keeper_chat_execution_record
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_input_checkpoint = Keeper_chat_input_checkpoint
+module Keeper_chat_checkpoint_wait = Keeper_chat_checkpoint_wait
+module Keeper_chat_gate_wait = Keeper_chat_gate_wait
+module Keeper_chat_native_call = Keeper_chat_native_call
+module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement
+module Keeper_chat_operation_inspection = Keeper_chat_operation_inspection
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Operation = Keeper_chat_operation
 module Semantic = Keeper_semantic_execution
 module Scope = Keeper_execution_scope_id
 module Native = Keeper_native_call
 module Agent = Agent_core.Agent
-let ok = function Ok value -> value | Error error -> fail (Store.error_to_string error)
+let ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
 let value = function Ok value -> value | Error detail -> fail detail
 let rejected label = function Ok _ -> fail label | Error _ -> ()
 let call_id = "019a0010-1000-7000-8000-000000000001"
@@ -23,31 +31,31 @@ let make_call ?(id=call_id) ?(seed=1) operation = Native.create ~call_id:id ~run
   ~operation_digest:operation.Operation.execution_digest
   ~api:(Native.New_input {seed_message_count=3}) ~seed_checkpoint:(checkpoint seed) ~locator:(locator id) |> value
 let submit store operation_id text =
-  ignore (Store.submit store ~now:1. ~operation_id
+  ignore (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id
     ~source:(`Assoc ["kind", `String "fixture"])
     ~input:(`Assoc ["text", `String text; "metadata", `Assoc ["speaker", `String "operator"]]) |> ok)
-let claim store = match Store.claim_next store ~now:2. |> ok with
+let claim store = match Keeper_chat_operation_queue.claim_next store ~now:2. |> ok with
   | Some operation -> operation | None -> fail "no operation claimed"
 let with_store ?(before = fun _store -> ()) f =
   let directory = Filename.temp_dir "native-call-owner" "" in
-  let path = Filename.concat directory Store.For_testing.database_file in
-  let store = Store.open_or_create ~path |> ok in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result)) (fun () ->
+  let path = Filename.concat directory Keeper_chat_operation_store.For_testing.database_file in
+  let store = Keeper_chat_operation_store.open_or_create ~path |> ok in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store : (unit, Keeper_chat_operation_store.error) result)) (fun () ->
     before store;
     submit store operation_id "original input";
     let operation = claim store in
     check bool "the native operation is claimed" true
       (Operation.Operation_id.equal operation.operation_id operation_id);
     f path store operation)
-let mutate store operation change = Store.update_direct_native_call store ~now:3. ~operation_id
+let mutate store operation change = Keeper_chat_native_call.update_direct_native_call store ~now:3. ~operation_id
   ~execution_digest:operation.Operation.execution_digest change
 let commit store operation change = mutate store operation change |> ok
-let read store = Store.direct_native_call store ~operation_id |> ok
+let read store = Keeper_chat_native_call.direct_native_call store ~operation_id |> ok
 let bind store operation call = commit store operation (Native.Bind {observed=Native.No_native_call; call})
 let with_reopened path store f =
-  Store.close store |> ok;
-  let reopened = Store.open_or_create ~path |> ok in
-  Fun.protect ~finally:(fun () -> ignore (Store.close reopened : (unit, Store.error) result)) (fun () -> f reopened)
+  Keeper_chat_operation_store.close store |> ok;
+  let reopened = Keeper_chat_operation_store.open_or_create ~path |> ok in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close reopened : (unit, Keeper_chat_operation_store.error) result)) (fun () -> f reopened)
 let disposition recovery = {Agent.outcome=Agent.Terminal_failed; recovery}
 let terminal store operation recovery =
   commit store operation (Native.Terminal {call_id; disposition=disposition recovery})
@@ -65,7 +73,7 @@ let check_failures store ~kind ~issue ids =
     | _ -> fail "expected a failed operation"
   in
   check (list string) "failed operations" (List.map Operation.Operation_id.to_string ids)
-    (List.map stored (Store.list_failed store |> ok))
+    (List.map stored (Keeper_chat_operation_store.list_failed store |> ok))
 
 let check_restart_receipts test =
   List.iter (fun (recovery, issue) -> with_store (test recovery issue))
@@ -76,87 +84,87 @@ let check_restart_receipts test =
 let test_startup_defers_active_until_journal_observed () = with_store @@ fun _path store operation ->
   let call = make_call operation in
   bind store operation call;
-  let original = Store.get store operation_id |> ok in
-  let initial = Store.running_native_calls store |> ok in
-  let defer () = Store.settle_running_without_executor_with_journal_terminal
-    ~observations:[] ~cause:Store.After_process_restart store ~now:4. |> ok in
+  let original = Keeper_chat_operation_store.get store operation_id |> ok in
+  let initial = Keeper_chat_operation_settlement.running_native_calls store |> ok in
+  let defer () = Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
+    ~observations:[] ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok in
   check int "first stage does not interrupt the active request" 0 (List.length (defer ()));
   check int "repeating the first stage still preserves it" 0 (List.length (defer ()));
   check bool "all original request fields survive before runtime readiness" true
-    (original = (Store.get store operation_id |> ok));
+    (original = (Keeper_chat_operation_store.get store operation_id |> ok));
   check bool "the exact active call survives" true (Native.equal_state (Native.Active call) (read store));
-  check bool "deferred work cannot be claimed" true (Option.is_none (Store.claim_next store ~now:5. |> ok));
-  check int "deferred work is absent from failed projections" 0 (List.length (Store.list_failed store |> ok));
-  let after = Store.running_native_calls store |> ok in
+  check bool "deferred work cannot be claimed" true (Option.is_none (Keeper_chat_operation_queue.claim_next store ~now:5. |> ok));
+  check int "deferred work is absent from failed projections" 0 (List.length (Keeper_chat_operation_store.list_failed store |> ok));
+  let after = Keeper_chat_operation_settlement.running_native_calls store |> ok in
   check bool "deferral does not change semantic revision" true
-    (List.map (fun (snapshot : Store.restart_native_call) -> snapshot.execution_revision) initial
-     = List.map (fun (snapshot : Store.restart_native_call) -> snapshot.execution_revision) after);
-  ignore (Store.settle_running_without_executor_with_journal_terminal
+    (List.map (fun (snapshot : Keeper_chat_operation_settlement.restart_native_call) -> snapshot.execution_revision) initial
+     = List.map (fun (snapshot : Keeper_chat_operation_settlement.restart_native_call) -> snapshot.execution_revision) after);
+  ignore (Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
     ~observations:(List.map (fun snapshot -> snapshot, Ok None) initial)
-    ~cause:Store.After_process_restart store ~now:6. |> ok);
+    ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:6. |> ok);
   check bool "actual nonterminal observation releases the original resume" true
-    (Option.is_some (Store.claim_next store ~now:7. |> ok))
+    (Option.is_some (Keeper_chat_operation_queue.claim_next store ~now:7. |> ok))
 
 let test_restart_observation_rejects_changed_call () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
-  let observed = Store.running_native_calls store |> ok in
+  let observed = Keeper_chat_operation_settlement.running_native_calls store |> ok in
   commit store operation (Native.Checkpoint {call_id; observed=checkpoint 1; checkpoint=checkpoint 2});
   let current = read store in
-  let original = Store.get store operation_id |> ok in
-  Store.settle_running_without_executor_with_journal_terminal
+  let original = Keeper_chat_operation_store.get store operation_id |> ok in
+  Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
     ~observations:(List.map (fun snapshot -> snapshot, Ok (Some (disposition Agent.Retire))) observed)
-    ~cause:Store.After_process_restart store ~now:4.
+    ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4.
   |> rejected "a stale native checkpoint/revision was accepted";
   check bool "rejection preserves the current call" true (Native.equal_state current (read store));
-  check bool "rejection preserves the still-running input" true (original = (Store.get store operation_id |> ok))
+  check bool "rejection preserves the still-running input" true (original = (Keeper_chat_operation_store.get store operation_id |> ok))
 
 let test_restart_observation_cannot_cross_store_handles () = with_store @@ fun path store operation ->
   bind store operation (make_call operation);
-  let observed = Store.running_native_calls store |> ok in
+  let observed = Keeper_chat_operation_settlement.running_native_calls store |> ok in
   with_reopened path store @@ fun reopened ->
-  let original = Store.get reopened operation_id |> ok in
-  Store.settle_running_without_executor_with_journal_terminal
+  let original = Keeper_chat_operation_store.get reopened operation_id |> ok in
+  Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
     ~observations:(List.map (fun snapshot -> snapshot, Ok (Some (disposition Agent.Retire))) observed)
-    ~cause:Store.After_process_restart reopened ~now:4.
+    ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4.
   |> rejected "a journal observation from a different Store handle was accepted";
   check bool "another handle cannot terminalize the matching original row" true
-    (original = (Store.get reopened operation_id |> ok))
+    (original = (Keeper_chat_operation_store.get reopened operation_id |> ok))
 
 let test_restart_observation_rejects_duplicate_identity () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
-  let observed = Store.running_native_calls store |> ok in
+  let observed = Keeper_chat_operation_settlement.running_native_calls store |> ok in
   let observations = List.map (fun snapshot -> snapshot, Ok (Some (disposition Agent.Retire))) observed in
-  let original = Store.get store operation_id |> ok in
-  Store.settle_running_without_executor_with_journal_terminal
-    ~observations:(observations @ observations) ~cause:Store.After_process_restart store ~now:4.
+  let original = Keeper_chat_operation_store.get store operation_id |> ok in
+  Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
+    ~observations:(observations @ observations) ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4.
   |> rejected "duplicate restart observations were accepted";
   check bool "duplicate identity cannot change the original request" true
-    (original = (Store.get store operation_id |> ok))
+    (original = (Keeper_chat_operation_store.get store operation_id |> ok))
 
 let test_journal_terminal_gates_active_restart () =
   check_restart_receipts @@ fun recovery issue path store operation ->
   bind store operation (make_call operation);
   with_reopened path store @@ fun reopened ->
-  let gated = Store.settle_running_without_executor_with_journal_terminal
+  let gated = Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
     ~observations:(List.map (fun observed -> observed, Ok (Some (disposition recovery)))
-      (Store.running_native_calls reopened |> ok))
-    ~cause:Store.After_process_restart reopened ~now:4. |> ok in
+      (Keeper_chat_operation_settlement.running_native_calls reopened |> ok))
+    ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok in
   check int "a journal terminal is interrupted at boot" 1 (List.length gated);
   check bool "the journal disposition is recorded on the receipt" true
     (match read reopened with
      | Native.Terminal_unacknowledged (_, actual) -> actual = disposition recovery
      | Native.No_native_call | Native.Active _ -> false);
-  check bool "a gated call is never dispatched" true (Option.is_none (Store.claim_next reopened ~now:5. |> ok));
+  check bool "a gated call is never dispatched" true (Option.is_none (Keeper_chat_operation_queue.claim_next reopened ~now:5. |> ok));
   check_failures reopened ~kind:Operation.Interrupted_by_restart ~issue [operation_id]
 
 let test_journal_gate_keeps_a_resumable_active_restart () = with_store @@ fun path store operation ->
   bind store operation (make_call operation);
   with_reopened path store @@ fun reopened ->
-  let settled = Store.settle_running_without_executor_with_journal_terminal
-    ~observations:(List.map (fun observed -> observed, Ok None) (Store.running_native_calls reopened |> ok))
-    ~cause:Store.After_process_restart reopened ~now:4. |> ok in
+  let settled = Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
+    ~observations:(List.map (fun observed -> observed, Ok None) (Keeper_chat_operation_settlement.running_native_calls reopened |> ok))
+    ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok in
   check int "a call without a journal terminal resumes" 0 (List.length settled);
-  (match Store.claim_next reopened ~now:5. |> ok with
+  (match Keeper_chat_operation_queue.claim_next reopened ~now:5. |> ok with
    | Some resumed -> check bool "the same operation resumed" true
        (Operation.Operation_id.equal resumed.operation_id operation.operation_id)
    | None -> fail "the resumable call was interrupted")
@@ -166,33 +174,33 @@ let test_journal_gate_keeps_a_resumable_active_restart () = with_store @@ fun pa
 let test_journal_gate_read_failure_ends_the_operation () = with_store @@ fun path store operation ->
   bind store operation (make_call operation);
   with_reopened path store @@ fun reopened ->
-  let settled = Store.settle_running_without_executor_with_journal_terminal
-    ~observations:(List.map (fun observed -> observed, Error "journal unreadable") (Store.running_native_calls reopened |> ok))
-    ~cause:Store.After_process_restart reopened ~now:4. |> ok in
+  let settled = Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
+    ~observations:(List.map (fun observed -> observed, Error "journal unreadable") (Keeper_chat_operation_settlement.running_native_calls reopened |> ok))
+    ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok in
   check int "an unreadable journal interrupts the operation" 1 (List.length settled);
   check bool "the unread call is closed as an unknown effect" true
     (match read reopened with
      | Native.Terminal_unacknowledged (_, disposition) -> disposition = Native.unknown_effect_disposition
      | Native.No_native_call | Native.Active _ -> false);
-  check bool "the unread call is never dispatched" true (Option.is_none (Store.claim_next reopened ~now:5. |> ok));
+  check bool "the unread call is never dispatched" true (Option.is_none (Keeper_chat_operation_queue.claim_next reopened ~now:5. |> ok));
   check_failures reopened ~kind:Operation.Interrupted_by_restart
     ~issue:(Some Connector_laws.Check_effect) [operation_id];
   check int "no Active call is left for the next start" 0
-    (List.length (Store.active_native_calls reopened |> ok))
+    (List.length (Keeper_chat_operation_settlement.active_native_calls reopened |> ok))
 
 let test_active_calls_cover_running_and_requeued_operations () = with_store @@ fun _path store operation ->
-  let listed () = List.map (fun (call : Native.t) -> call.call_id) (Store.active_native_calls store |> ok) in
+  let listed () = List.map (fun (call : Native.t) -> call.call_id) (Keeper_chat_operation_settlement.active_native_calls store |> ok) in
   check (list string) "an operation without a call lists none" [] (listed ());
   bind store operation (make_call operation);
   check (list string) "the Active call of a Running operation is listed" [call_id] (listed ());
   check int "a restart without a journal terminal interrupts nothing" 0
-    (List.length (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:4. |> ok));
+    (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok));
   check bool "the restart put the operation back in the queue" true
-    (match Store.get store operation_id |> ok with
+    (match Keeper_chat_operation_store.get store operation_id |> ok with
      | Some {Operation.state=Operation.Queued; _} -> true
      | Some _ | None -> false);
   check (list string) "the Active call of a requeued operation is still listed" [call_id] (listed ());
-  let resumed = match Store.claim_next store ~now:5. |> ok with
+  let resumed = match Keeper_chat_operation_queue.claim_next store ~now:5. |> ok with
     | Some operation -> operation
     | None -> fail "the requeued operation was not claimable" in
   commit store resumed (Native.Terminal {call_id; disposition=disposition Agent.Retire});
@@ -204,8 +212,8 @@ let test_active_restart_preserves_seed_and_exact_identity () = with_store @@ fun
   commit store operation (Native.Checkpoint {call_id; observed=checkpoint 1; checkpoint=checkpoint 2});
   let before = read store in
   with_reopened path store @@ fun reopened ->
-  check int "active call is not marked interrupted" 0 (List.length (Store.settle_running_without_executor ~cause:Store.After_process_restart reopened ~now:4. |> ok));
-  let resumed = match Store.claim_next reopened ~now:5. |> ok with
+  check int "active call is not marked interrupted" 0 (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok));
+  let resumed = match Keeper_chat_operation_queue.claim_next reopened ~now:5. |> ok with
     | Some operation -> operation | None -> fail "active operation did not resume" in
   check bool "same operation" true (Operation.Operation_id.equal resumed.operation_id operation.operation_id);
   check bool "same input and metadata" true (resumed.input = operation.input);
@@ -221,17 +229,17 @@ let test_terminal_restart_never_dispatches () =
   terminal store operation recovery;
   let before = read store in
   with_reopened path store @@ fun reopened ->
-  check int "terminal call lacks an Owner receipt" 1 (List.length (Store.settle_running_without_executor ~cause:Store.After_process_restart reopened ~now:4. |> ok));
-  check bool "terminal journal never dispatched" true (Option.is_none (Store.claim_next reopened ~now:5. |> ok));
+  check int "terminal call lacks an Owner receipt" 1 (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok));
+  check bool "terminal journal never dispatched" true (Option.is_none (Keeper_chat_operation_queue.claim_next reopened ~now:5. |> ok));
   check bool "terminal evidence survives" true (Native.equal_state before (read reopened));
   check_failures reopened ~kind:Operation.Interrupted_by_restart ~issue [operation_id];
-  match Store.inspect_outstanding ~path |> ok with
-  | Store.Stored_operations {semantic_executions=[]; _} -> ()
-  | Store.Stored_operations _ | Store.Missing_store ->
+  match Keeper_chat_operation_inspection.inspect_outstanding ~path |> ok with
+  | Keeper_chat_operation_inspection.Stored_operations {semantic_executions=[]; _} -> ()
+  | Keeper_chat_operation_inspection.Stored_operations _ | Keeper_chat_operation_inspection.Missing_store ->
     fail "the settled execution was still outstanding"
 
 let test_restart_without_native_call () = with_store @@ fun _path store _operation ->
-  ignore (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:4. |> ok);
+  ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok);
   check_failures store ~kind:Operation.Interrupted_by_restart ~issue:None [operation_id]
 
 let test_unknown_effect_survives_failure_and_rejects_retry () = with_store @@ fun path store operation ->
@@ -239,21 +247,21 @@ let test_unknown_effect_survives_failure_and_rejects_retry () = with_store @@ fu
   terminal store operation (Agent.Operator_repair_required Agent.Effect_outcome_unknown);
   let observed = read store in
   rejected "unknown effect replaced" (mutate store operation (Native.Bind {observed; call=make_call ~id:next_call_id operation}));
-  rejected "unknown effect completed" (Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"not-evidence");
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
-  ignore (Store.fail_running store ~now:4. ~operation_id ~kind:Operation.Turn_exception
+  rejected "unknown effect completed" (Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id ~outcome_ref:"not-evidence");
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
+  ignore (Keeper_chat_operation_settlement.fail_running store ~now:4. ~operation_id ~kind:Operation.Turn_exception
     ~detail:"interrupted" ~outcome_ref:None |> ok);
   check bool "failure retains unknown disposition" true (Native.equal_state observed (read store));
   with_reopened path store @@ fun reopened ->
   check bool "unknown persists across reopen" true (Native.equal_state observed (read reopened));
   check_failures reopened ~kind:Operation.Turn_exception ~issue:(Some Connector_laws.Check_effect) [operation_id];
-  check bool "failed operation is not replayed" true (Option.is_none (Store.claim_next reopened ~now:5. |> ok))
+  check bool "failed operation is not replayed" true (Option.is_none (Keeper_chat_operation_queue.claim_next reopened ~now:5. |> ok))
 
 let test_native_failure_preserves_stronger_evidence () =
   List.iter (fun (issue, expected) -> with_store @@ fun _path store operation ->
     bind store operation (make_call operation);
     terminal store operation (Agent.Operator_repair_required Agent.Effect_outcome_unknown);
-    ignore (Store.fail_running ~issue store ~now:4. ~operation_id ~kind:Operation.Turn_exception
+    ignore (Keeper_chat_operation_settlement.fail_running ~issue store ~now:4. ~operation_id ~kind:Operation.Turn_exception
       ~detail:"interrupted" ~outcome_ref:None |> ok);
     check_failures store ~kind:Operation.Turn_exception ~issue:(Some expected) [operation_id])
     [ Connector_laws.Explain Connector_laws.Timeout, Connector_laws.Check_effect
@@ -269,14 +277,14 @@ let test_retired_replacement_is_atomic_and_normal_receipt_acknowledges () = with
   check bool "stale write preserves terminal evidence" true (Native.equal_state observed (read store));
   commit store operation (Native.Bind {observed; call});
   commit store operation (Native.Terminal {call_id=next_call_id; disposition={Agent.outcome=Agent.Terminal_succeeded; recovery=Agent.Retire}});
-  ignore (Store.succeed_running store ~now:5. ~operation_id ~outcome_ref:"verified-owner-receipt" |> ok);
+  ignore (Keeper_chat_operation_settlement.succeed_running store ~now:5. ~operation_id ~outcome_ref:"verified-owner-receipt" |> ok);
   check bool "Owner receipt transaction retires locator" true (Native.equal_state Native.No_native_call (read store))
 
 let history store =
-  match Store.semantic_get store (Keeper_execution_scope_id.direct_operation operation_id) with
+  match Keeper_chat_execution_record.semantic_get store (Keeper_execution_scope_id.direct_operation operation_id) with
   | Ok (Some execution) -> execution.Keeper_semantic_execution.native_calls
   | Ok None -> []
-  | Error error -> fail (Store.semantic_error_to_string error)
+  | Error error -> fail (Keeper_chat_execution_record.semantic_error_to_string error)
 
 let test_completed_history_keeps_every_call_after_reopen () = with_store @@ fun path store operation ->
   let first = make_call operation in
@@ -294,7 +302,7 @@ let test_completed_history_keeps_every_call_after_reopen () = with_store @@ fun 
   commit store operation (Native.Bind {observed=read store; call=second});
   commit store operation (Native.Terminal {call_id=next_call_id;
     disposition={Agent.outcome=Agent.Terminal_succeeded; recovery=Agent.Retire}});
-  ignore (Store.succeed_running store ~now:5. ~operation_id ~outcome_ref:"owner-accepted" |> ok);
+  ignore (Keeper_chat_operation_settlement.succeed_running store ~now:5. ~operation_id ~outcome_ref:"owner-accepted" |> ok);
   let expected = [Native.history_ref first; Native.history_ref second] in
   with_reopened path store @@ fun reopened ->
   check bool "settlement retains each original call, trace and opaque locator" true
@@ -302,12 +310,12 @@ let test_completed_history_keeps_every_call_after_reopen () = with_store @@ fun 
   check bool "historical references grant no continuation" true
     (Native.equal_state Native.No_native_call (read reopened));
   check bool "completed operation is not dispatched after restart" true
-    (Option.is_none (Store.claim_next reopened ~now:6. |> ok));
-  (match Store.inspect_native_history ~path ~operation_id |> ok with
+    (Option.is_none (Keeper_chat_operation_queue.claim_next reopened ~now:6. |> ok));
+  (match Keeper_chat_operation_inspection.inspect_native_history ~path ~operation_id |> ok with
    | Some history -> check bool "read-only history has the same settled associations" true
        (List.equal Native.equal_history_ref expected history.calls)
    | None -> fail "completed operation store disappeared");
-  match Store.semantic_get reopened (Keeper_execution_scope_id.direct_operation operation_id) with
+  match Keeper_chat_execution_record.semantic_get reopened (Keeper_execution_scope_id.direct_operation operation_id) with
   | Ok (Some execution) ->
     check int "historical calls do not pin checkpoint payloads" 0
       (List.length (Keeper_semantic_execution.checkpoint_references execution))
@@ -315,14 +323,14 @@ let test_completed_history_keeps_every_call_after_reopen () = with_store @@ fun 
 
 let with_native_batch f =
   let directory = Filename.temp_dir "native-batch" "" in
-  let path = Filename.concat directory Store.database_file in
-  let store = Store.open_or_create ~path |> ok in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result)) (fun () ->
+  let path = Filename.concat directory Keeper_chat_operation_store.database_file in
+  let store = Keeper_chat_operation_store.open_or_create ~path |> ok in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store : (unit, Keeper_chat_operation_store.error) result)) (fun () ->
     let member = Operation.Operation_id.of_string "native-batch-member" |> value in
     submit store operation_id "first";
     submit store member "second";
-    let batch _ _ = Ok (Some {Store.members=[operation_id; member]; input=`Assoc ["text", `String "combined"]}) in
-    let operation = match Store.claim_next ~batch store ~now:2. |> ok with
+    let batch _ _ = Ok (Some {Keeper_chat_operation_queue.members=[operation_id; member]; input=`Assoc ["text", `String "combined"]}) in
+    let operation = match Keeper_chat_operation_queue.claim_next ~batch store ~now:2. |> ok with
       | Some operation -> operation | None -> fail "batch was not claimed" in
     let call = make_call operation in
     bind store operation call;
@@ -331,8 +339,8 @@ let with_native_batch f =
 let test_batch_history_uses_the_stored_execution_leader () =
   with_native_batch @@ fun path store operation member call ->
   terminal store operation Agent.Retire;
-  ignore (Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"batch-accepted" |> ok);
-  match Store.inspect_native_history ~path ~operation_id:member |> ok with
+  ignore (Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id ~outcome_ref:"batch-accepted" |> ok);
+  match Keeper_chat_operation_inspection.inspect_native_history ~path ~operation_id:member |> ok with
   | Some history ->
     check bool "member resolves to the original execution" true
       (Operation.Operation_id.equal operation_id history.execution_operation_id);
@@ -342,10 +350,10 @@ let test_batch_history_uses_the_stored_execution_leader () =
 
 let test_history_uses_the_native_bind_transaction () = with_store @@ fun _path store operation ->
   let call = make_call operation in
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit;
   rejected "uncommitted Bind became successful" (mutate store operation (Native.Bind {observed=Native.No_native_call; call}));
   check int "rolled back call has no historical association" 0 (List.length (history store));
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
   bind store operation call;
   commit store operation (Native.Bind {observed=read store; call});
   commit store operation (Native.Checkpoint {call_id; observed=checkpoint 1; checkpoint=checkpoint 2});
@@ -360,46 +368,46 @@ let test_history_uses_the_native_bind_transaction () = with_store @@ fun _path s
     (List.equal Native.equal_history_ref [Native.history_ref call; Native.history_ref next] (history store))
 
 let semantic_record store id =
-  match Store.semantic_get store id with
+  match Keeper_chat_execution_record.semantic_get store id with
   | Ok (Some execution) -> execution
   | Ok None -> fail "native execution disappeared"
-  | Error error -> fail (Store.semantic_error_to_string error)
+  | Error error -> fail (Keeper_chat_execution_record.semantic_error_to_string error)
 
 let with_mixed_native_records f =
   with_store ~before:(fun store ->
-    let inventory = Store.inventory store |> ok in
+    let inventory = Keeper_chat_operation_store.inventory store |> ok in
     check int "a fresh store has no queued operations" 0 inventory.queued_count;
     check int "a fresh store has no settled operations" 0 inventory.terminal_count;
     check bool "a fresh store has no running operation" true
       (Option.is_none inventory.running_operation_id)) @@ fun path store settled ->
   bind store settled (make_call settled);
   terminal store settled Agent.Retire;
-  ignore (Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"accepted-before-restart" |> ok);
+  ignore (Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id ~outcome_ref:"accepted-before-restart" |> ok);
   let active_id = Operation.Operation_id.of_string "native-active-operation" |> value in
   submit store active_id "active input";
   let active = claim store in
   check bool "the second operation is claimed" true
     (Operation.Operation_id.equal active.operation_id active_id);
-  Store.update_direct_native_call store ~now:5. ~operation_id:active_id
+  Keeper_chat_native_call.update_direct_native_call store ~now:5. ~operation_id:active_id
     ~execution_digest:active.execution_digest
     (Native.Bind {observed=Native.No_native_call; call=make_call ~id:next_call_id active}) |> ok;
   let settled = semantic_record store (Scope.direct_operation operation_id) in
   let active = semantic_record store (Scope.direct_operation active_id) in
   check bool "the fixture retains a settled execution" true (Semantic.is_terminal settled);
   check bool "the fixture retains an active execution" false (Semantic.is_terminal active);
-  Store.close store |> ok;
+  Keeper_chat_operation_store.close store |> ok;
   f path settled active
 
 let test_openers_accept_fresh_and_current_native_records () =
   with_mixed_native_records @@ fun path settled active ->
   List.iter (fun (label, opener) ->
     let store = opener ~path |> ok in
-    Fun.protect ~finally:(fun () -> Store.close store |> ok) (fun () ->
+    Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> ok) (fun () ->
       List.iter (fun expected ->
         let actual = semantic_record store expected.Semantic.id in
         check bool (label ^ " preserves the exact native record") true
           (Semantic.to_json expected = Semantic.to_json actual)) [settled; active]))
-    ["open_or_create", Store.open_or_create; "open_existing", Store.open_existing]
+    ["open_or_create", Keeper_chat_operation_store.open_or_create; "open_existing", Keeper_chat_operation_store.open_existing]
 
 let sqlite_fixture path f =
   let db = Sqlite3.db_open path in
@@ -413,20 +421,20 @@ let fixture_statement db query f =
 
 let test_store_recovery_closes_and_classifies_the_batch_atomically () =
   with_native_batch @@ fun path store _operation member call ->
-  Store.close store |> ok;
+  Keeper_chat_operation_store.close store |> ok;
   sqlite_fixture path (fun db ->
     Sqlite3.Rc.check (Sqlite3.exec db "ALTER TABLE operations DROP COLUMN failure_issue"));
-  let recovered = Store.open_existing ~path |> ok in
-  Fun.protect ~finally:(fun () -> Store.close recovered |> ok) @@ fun () ->
-  let settle () = Store.settle_running_without_executor recovered ~cause:Store.After_store_recovery ~now:4. in
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+  let recovered = Keeper_chat_operation_store.open_existing ~path |> ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close recovered |> ok) @@ fun () ->
+  let settle () = Keeper_chat_operation_settlement.settle_running_without_executor recovered ~cause:Keeper_chat_operation_settlement.After_store_recovery ~now:4. in
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit;
   (match settle () with
-   | Error (Store.Store_unavailable _) -> ()
-   | Error error -> fail (Store.error_to_string error)
+   | Error (Keeper_chat_operation_store.Store_unavailable _) -> ()
+   | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
    | Ok _ -> fail "rolled-back outage settlement was acknowledged");
   check bool "rollback keeps the active call" true (Native.equal_state (Native.Active call) (read recovered));
-  check int "rollback fails no member" 0 (List.length (Store.list_failed recovered |> ok));
-  check int "rollback releases nothing" 0 (List.length (Store.take_released_checkpoints recovered));
+  check int "rollback fails no member" 0 (List.length (Keeper_chat_operation_store.list_failed recovered |> ok));
+  check int "rollback releases nothing" 0 (List.length (Keeper_chat_operation_store.take_released_checkpoints recovered));
   (match settle () |> ok with
    | [{Operation.state=Operation.Running _; operation_id=id; _}] when Operation.Operation_id.equal id operation_id -> ()
    | _ -> fail "outage settlement lost the original running leader");
@@ -471,23 +479,23 @@ let assert_saved_state_refused path id detail =
   let open_candidate opener () =
     match opener ~path with
     | Error error -> Error error
-    | Ok store -> Store.close store |> ok; Ok () in
+    | Ok store -> Keeper_chat_operation_store.close store |> ok; Ok () in
   List.iter (fun (label, inspect) ->
     (match inspect () with
-     | Error (Store.Integrity_error actual) ->
+     | Error (Keeper_chat_operation_store.Integrity_error actual) ->
        check string (label ^ " identifies the saved scope and decoder failure")
          ("semantic execution " ^ scope_key id ^ ": " ^ detail) actual
-     | Error ((Store.Invalid_input _ | Store.Unknown_operation _ | Store.Not_queued _
-              | Store.Not_running _ | Store.Idempotency_conflict _
-              | Store.Store_unavailable _ | Store.Native_call_unsettled) as error) ->
-       fail (label ^ ": " ^ Store.error_to_string error)
+     | Error ((Keeper_chat_operation_store.Invalid_input _ | Keeper_chat_operation_store.Unknown_operation _ | Keeper_chat_operation_store.Not_queued _
+              | Keeper_chat_operation_store.Not_running _ | Keeper_chat_operation_store.Idempotency_conflict _
+              | Keeper_chat_operation_store.Store_unavailable _ | Keeper_chat_operation_store.Native_call_unsettled) as error) ->
+       fail (label ^ ": " ^ Keeper_chat_operation_store.error_to_string error)
      | Ok () -> fail (label ^ " admitted unsupported saved state"));
     check bool (label ^ " preserves the database and SQLite sidecar bytes") true
       (before = saved_files path))
-    [ "open_or_create", open_candidate Store.open_or_create
-    ; "open_existing", open_candidate Store.open_existing
-    ; "inspect_outstanding", (fun () -> Store.inspect_outstanding ~path |> Result.map (fun _ -> ()))
-    ; "inspect_durable_records", (fun () -> Store.inspect_durable_records ~path |> Result.map (fun _ -> ())) ]
+    [ "open_or_create", open_candidate Keeper_chat_operation_store.open_or_create
+    ; "open_existing", open_candidate Keeper_chat_operation_store.open_existing
+    ; "inspect_outstanding", (fun () -> Keeper_chat_operation_inspection.inspect_outstanding ~path |> Result.map (fun _ -> ()))
+    ; "inspect_durable_records", (fun () -> Keeper_chat_operation_inspection.inspect_durable_records ~path |> Result.map (fun _ -> ())) ]
 
 let test_openers_refuse_mixed_unsupported_records () =
   List.iter (fun corrupt_settled ->
@@ -511,15 +519,15 @@ let test_openers_refuse_semantic_index_mismatch () =
 
 let test_stale_checkpoint_digest_and_commit_readback () = with_store @@ fun _path store operation ->
   let call = make_call operation in
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
   bind store operation call;
   commit store operation (Native.Checkpoint {call_id; observed=checkpoint 1; checkpoint=checkpoint 2});
   rejected "stale checkpoint accepted" (mutate store operation (Native.Checkpoint {call_id; observed=checkpoint 1; checkpoint=checkpoint 3}));
   rejected "wrong operation digest accepted"
-    (Store.update_direct_native_call store ~now:4. ~operation_id ~execution_digest:(String.make 64 'a')
+    (Keeper_chat_native_call.update_direct_native_call store ~now:4. ~operation_id ~execution_digest:(String.make 64 'a')
        (Native.Terminal {call_id; disposition=disposition Agent.Retire}));
-  (match Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"missing-core-receipt" with
-   | Error Store.Native_call_unsettled -> ()
+  (match Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id ~outcome_ref:"missing-core-receipt" with
+   | Error Keeper_chat_operation_store.Native_call_unsettled -> ()
    | Ok _ | Error _ -> fail "active scope completed without terminal receipt");
   match read store with
   | Native.Active current -> check bool "failed writes preserve latest checkpoint" true (Keeper_checkpoint_ref.equal current.checkpoint (checkpoint 2))
@@ -529,39 +537,39 @@ let test_checkpoint_deferral_acknowledges_only_committed_retirement () = with_st
   bind store operation (make_call operation);
   terminal store operation Agent.Retire;
   let before = read store in
-  let defer () = Store.defer_direct_checkpoint store ~now:4. ~operation_id
+  let defer () = Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:4. ~operation_id
     ~execution_digest:operation.Operation.execution_digest
     ~checkpoint:(Keeper_semantic_execution.Agent_core (checkpoint 1)) in
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit;
   rejected "failed deferral was acknowledged" (defer ());
   check bool "failed deferral retains native terminal" true (Native.equal_state before (read store));
   ignore (defer () |> ok);
   check bool "committed checkpoint owns continuation" true (Native.equal_state Native.No_native_call (read store));
   check bool "same operation is queued" true
-    (match Store.get store operation_id |> ok with Some {Operation.state=Operation.Queued; _} -> true | _ -> false)
+    (match Keeper_chat_operation_store.get store operation_id |> ok with Some {Operation.state=Operation.Queued; _} -> true | _ -> false)
 
 let still_running store =
-  match Store.get store operation_id |> ok with
+  match Keeper_chat_operation_store.get store operation_id |> ok with
   | Some {Operation.state=Operation.Running _; _} -> true
   | Some _ | None -> false
 
 let settle_failed store ~now =
-  Store.fail_running store ~now ~operation_id ~kind:Operation.Turn_cancelled
+  Keeper_chat_operation_settlement.fail_running store ~now ~operation_id ~kind:Operation.Turn_cancelled
     ~detail:"operator interrupted the turn" ~outcome_ref:None
 
 let test_settling_an_active_call_is_a_precondition_not_corruption () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
   let before = read store in
   (match settle_failed store ~now:4. with
-   | Error Store.Native_call_unsettled -> ()
+   | Error Keeper_chat_operation_store.Native_call_unsettled -> ()
    | Ok _ | Error _ -> fail "failing an active call was not refused as unsettled");
-  (match Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"x" with
-   | Error Store.Native_call_unsettled -> ()
+  (match Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id ~outcome_ref:"x" with
+   | Error Keeper_chat_operation_store.Native_call_unsettled -> ()
    | Ok _ | Error _ -> fail "completing an active call was not refused as unsettled");
-  (match Store.defer_direct_checkpoint store ~now:4. ~operation_id
+  (match Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:4. ~operation_id
            ~execution_digest:operation.Operation.execution_digest
            ~checkpoint:(Keeper_semantic_execution.Agent_core (checkpoint 1)) with
-   | Error Store.Native_call_unsettled -> ()
+   | Error Keeper_chat_operation_store.Native_call_unsettled -> ()
    | Ok _ | Error _ -> fail "suspending an active call was not refused as unsettled");
   check bool "refusals keep the operation running" true (still_running store);
   check bool "refusals keep the active call" true (Native.equal_state before (read store));
@@ -573,13 +581,13 @@ let test_settling_an_active_call_is_a_precondition_not_corruption () = with_stor
 let test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
   terminal store operation (Agent.Operator_repair_required Agent.Effect_outcome_unknown);
-  (match Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"x" with
-   | Error Store.Native_call_unsettled -> ()
+  (match Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id ~outcome_ref:"x" with
+   | Error Keeper_chat_operation_store.Native_call_unsettled -> ()
    | Ok _ | Error _ -> fail "an unknown effect completed, or its refusal was not a precondition");
-  (match Store.defer_direct_checkpoint store ~now:4. ~operation_id
+  (match Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:4. ~operation_id
            ~execution_digest:operation.Operation.execution_digest
            ~checkpoint:(Keeper_semantic_execution.Agent_core (checkpoint 1)) with
-   | Error Store.Native_call_unsettled -> ()
+   | Error Keeper_chat_operation_store.Native_call_unsettled -> ()
    | Ok _ | Error _ -> fail "an unknown effect resumed through another continuation");
   (match settle_failed store ~now:5. with
    | Ok {Operation.state=Operation.Failed {failure={issue=Some Connector_laws.Check_effect; _}; _}; _} -> ()
@@ -592,7 +600,7 @@ let test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete () = wi
 let shas = List.map (fun (reference : Keeper_checkpoint_ref.t) -> reference.sha256)
 let released label expected store =
   check (list string) label (shas expected)
-    (Store.take_released_checkpoints store |> List.map Store.released_reference |> shas)
+    (Keeper_chat_operation_store.take_released_checkpoints store |> List.map Keeper_chat_operation_store.released_reference |> shas)
 let advance store operation ~observed ~next =
   commit store operation (Native.Checkpoint {call_id; observed=checkpoint observed; checkpoint=checkpoint next})
 let retired_after_advancing store operation =
@@ -624,7 +632,7 @@ let test_a_replacement_seeded_from_the_retired_checkpoint_keeps_it () = with_sto
 
 let test_settlement_releases_the_retired_call () = with_store @@ fun _path store operation ->
   retired_after_advancing store operation;
-  ignore (Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"owner-receipt" |> ok);
+  ignore (Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id ~outcome_ref:"owner-receipt" |> ok);
   released "acknowledging the receipt releases its seed and latest checkpoint"
     [checkpoint 1; checkpoint 2] store
 
@@ -638,14 +646,14 @@ let test_failure_settlement_releases_the_retired_call () = with_store @@ fun _pa
    call's latest one, so that file is still read and only the seed goes. *)
 let test_a_suspend_keeps_the_checkpoint_it_names () = with_store @@ fun _path store operation ->
   retired_after_advancing store operation;
-  ignore (Store.defer_direct_checkpoint store ~now:4. ~operation_id
+  ignore (Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:4. ~operation_id
             ~execution_digest:operation.Operation.execution_digest
             ~checkpoint:(Keeper_semantic_execution.Agent_core (checkpoint 2)) |> ok);
   released "only the seed is released" [checkpoint 1] store;
   let resumed = claim store in
   check bool "the deferred operation resumes" true
     (Operation.Operation_id.equal resumed.operation_id operation_id);
-  Store.resume_direct_checkpoint store ~now:5. ~operation_id
+  Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:5. ~operation_id
     ~observed:(Keeper_semantic_execution.Agent_core (checkpoint 2)) |> ok;
   released "resuming releases the checkpoint the suspension named" [checkpoint 2] store
 
@@ -661,9 +669,9 @@ let gate_waiting_on reference store =
     |> value in
   let waiting = Keeper_semantic_execution.gate_wait ~checkpoint:reference ~obligations:[obligation]
     |> value in
-  ignore (Store.defer_direct_gate store ~now:1.5 ~operation_id:gate_operation_id
+  ignore (Keeper_chat_gate_wait.defer_direct_gate store ~now:1.5 ~operation_id:gate_operation_id
             ~execution_digest:gate_operation.Operation.execution_digest ~waiting |> ok);
-  ignore (Store.take_released_checkpoints store : Store.released_checkpoint list)
+  ignore (Keeper_chat_operation_store.take_released_checkpoints store : Keeper_chat_operation_store.released_checkpoint list)
 
 let test_a_reference_another_execution_names_is_kept () =
   with_store ~before:(gate_waiting_on (checkpoint 2)) @@ fun _path store operation ->
@@ -677,7 +685,7 @@ let test_a_reference_another_execution_names_is_kept () =
 let test_only_a_committed_transaction_releases () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
   advance store operation ~observed:1 ~next:2;
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit;
   rejected "an uncommitted advance was reported"
     (mutate store operation (Native.Checkpoint {call_id; observed=checkpoint 2; checkpoint=checkpoint 3}));
   released "a rolled-back transaction releases nothing" [] store;
@@ -686,7 +694,7 @@ let test_only_a_committed_transaction_releases () = with_store @@ fun _path stor
      check bool "the rolled-back advance still names its source" true
        (Keeper_checkpoint_ref.equal call.checkpoint (checkpoint 2))
    | Native.No_native_call | Native.Terminal_unacknowledged _ -> fail "failed commit changed the call");
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
   advance store operation ~observed:2 ~next:3;
   released "an uncertain commit releases nothing, even once readback confirms it" [] store;
   advance store operation ~observed:3 ~next:4;
@@ -699,7 +707,7 @@ let test_a_restart_settlement_releases_the_receipt_checkpoints () =
   with_store @@ fun path store operation ->
   retired_after_advancing store operation;
   let receipt = read store in
-  ignore (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:4. |> ok : Operation.t list);
+  ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok : Operation.t list);
   released "the restart releases the receipt's seed and latest checkpoint"
     [checkpoint 1; checkpoint 2] store;
   check bool "the settled execution keeps the receipt" true (Native.equal_state receipt (read store));
@@ -726,9 +734,9 @@ let test_cancel_closes_the_active_call_of_a_requeued_operation () = with_store @
   bind store operation (make_call operation);
   advance store operation ~observed:1 ~next:2;
   check int "a restart without a journal terminal interrupts nothing" 0
-    (List.length (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:4. |> ok));
+    (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok));
   released "the requeue released nothing" [] store;
-  (match Store.cancel_queued store ~now:5. ~operation_id |> ok with
+  (match Keeper_chat_operation_settlement.cancel_queued store ~now:5. ~operation_id |> ok with
    | {Operation.state=Operation.Cancelled _; _} -> ()
    | {Operation.state=(Operation.Queued | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _); _} ->
      fail "the requeued operation was not cancelled");
@@ -741,7 +749,7 @@ let test_cancel_closes_the_active_call_of_a_requeued_operation () = with_store @
    | Native.No_native_call | Native.Active _ -> fail "the cancel left the call open or dropped its receipt");
   released "the cancel releases the call's seed and latest checkpoint" [checkpoint 1; checkpoint 2] store;
   check bool "the cancelled operation is never claimed" true
-    (Option.is_none (Store.claim_next store ~now:6. |> ok));
+    (Option.is_none (Keeper_chat_operation_queue.claim_next store ~now:6. |> ok));
   with_reopened path store @@ fun reopened ->
   check bool "the receipt survives a reopen" true (Native.equal_state receipt (read reopened))
 
@@ -750,18 +758,18 @@ let test_cancel_closes_the_active_call_of_a_requeued_operation () = with_store @
    keeps after decoding everything. *)
 let test_the_release_selection_matches_the_sweep () =
   let directory = Filename.temp_dir "native-call-owner" "" in
-  let path = Filename.concat directory Store.For_testing.database_file in
-  let store = Store.open_or_create ~path |> ok in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result)) (fun () ->
+  let path = Filename.concat directory Keeper_chat_operation_store.For_testing.database_file in
+  let store = Keeper_chat_operation_store.open_or_create ~path |> ok in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store : (unit, Keeper_chat_operation_store.error) result)) (fun () ->
     let id name = Operation.Operation_id.of_string name |> value in
     gate_waiting_on (checkpoint 9) store;
     let cancelled = id "native-cancelled-operation" in
     submit store cancelled "cancel me";
     let operation = claim store in
-    ignore (Store.defer_direct_checkpoint store ~now:2. ~operation_id:cancelled
+    ignore (Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:2. ~operation_id:cancelled
               ~execution_digest:operation.Operation.execution_digest
               ~checkpoint:(Keeper_semantic_execution.Agent_core (checkpoint 8)) |> ok);
-    ignore (Store.cancel_queued store ~now:2.5 ~operation_id:cancelled |> ok);
+    ignore (Keeper_chat_operation_settlement.cancel_queued store ~now:2.5 ~operation_id:cancelled |> ok);
     let completed = id "native-completed-operation" in
     submit store completed "complete me";
     let operation = claim store in
@@ -769,11 +777,11 @@ let test_the_release_selection_matches_the_sweep () =
         ~operation_digest:operation.Operation.execution_digest
         ~api:(Native.New_input {seed_message_count=3}) ~seed_checkpoint:(checkpoint 1)
         ~locator:(locator call_id) |> value in
-    let commit_to operation_id change = Store.update_direct_native_call store ~now:3. ~operation_id
+    let commit_to operation_id change = Keeper_chat_native_call.update_direct_native_call store ~now:3. ~operation_id
         ~execution_digest:operation.Operation.execution_digest change |> ok in
     commit_to completed (Native.Bind {observed=Native.No_native_call; call});
     commit_to completed (Native.Terminal {call_id; disposition=disposition Agent.Retire});
-    ignore (Store.succeed_running store ~now:4. ~operation_id:completed ~outcome_ref:"done" |> ok);
+    ignore (Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id:completed ~outcome_ref:"done" |> ok);
     let interrupted = id "native-interrupted-operation" in
     submit store interrupted "interrupt me";
     let operation = claim store in
@@ -781,45 +789,45 @@ let test_the_release_selection_matches_the_sweep () =
         ~operation_digest:operation.Operation.execution_digest
         ~api:(Native.New_input {seed_message_count=3}) ~seed_checkpoint:(checkpoint 3)
         ~locator:(locator next_call_id) |> value in
-    let commit change = Store.update_direct_native_call store ~now:5. ~operation_id:interrupted
+    let commit change = Keeper_chat_native_call.update_direct_native_call store ~now:5. ~operation_id:interrupted
         ~execution_digest:operation.Operation.execution_digest change |> ok in
     commit (Native.Bind {observed=Native.No_native_call; call});
     commit (Native.Terminal {call_id=next_call_id; disposition=disposition Agent.Retire});
-    ignore (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:6. |> ok : Operation.t list);
+    ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:6. |> ok : Operation.t list);
     let suspended = id "native-suspended-operation" in
     submit store suspended "suspend me";
     let operation = claim store in
-    ignore (Store.defer_direct_checkpoint store ~now:7. ~operation_id:suspended
+    ignore (Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:7. ~operation_id:suspended
               ~execution_digest:operation.Operation.execution_digest
               ~checkpoint:(Keeper_semantic_execution.Agent_core (checkpoint 4)) |> ok);
     let ids executions =
       List.map (fun (execution : Keeper_semantic_execution.t) ->
           Yojson.Safe.to_string (Keeper_execution_scope_id.to_json execution.id)) executions
       |> List.sort String.compare in
-    let selected = Store.For_testing.owning_semantic_executions store |> ok in
-    let swept = match Store.inspect_outstanding ~path |> ok with
-      | Store.Stored_operations {semantic_executions; _} -> semantic_executions
-      | Store.Missing_store -> fail "the store is missing" in
-    let all = match Store.inspect_durable_records ~path |> ok with
-      | Store.Stored_durable_records {semantic_executions; _} -> semantic_executions
-      | Store.Missing_durable_store -> fail "the store is missing" in
+    let selected = Keeper_chat_operation_store.For_testing.owning_semantic_executions store |> ok in
+    let swept = match Keeper_chat_operation_inspection.inspect_outstanding ~path |> ok with
+      | Keeper_chat_operation_inspection.Stored_operations {semantic_executions; _} -> semantic_executions
+      | Keeper_chat_operation_inspection.Missing_store -> fail "the store is missing" in
+    let all = match Keeper_chat_operation_inspection.inspect_durable_records ~path |> ok with
+      | Keeper_chat_operation_inspection.Stored_durable_records {semantic_executions; _} -> semantic_executions
+      | Keeper_chat_operation_inspection.Missing_durable_store -> fail "the store is missing" in
     check int "every kind of row is present" 5 (List.length all);
     check (list string) "the release selects what the sweep keeps" (ids swept) (ids selected);
     check int "the gate wait and the suspension" 2
       (List.length selected))
 
 let input_updated = function
-  | Store.Input_checkpoint_updated -> ()
-  | Store.Input_checkpoint_source_changed _ -> fail "input checkpoint source unexpectedly changed"
-let current_input store = match Store.input_checkpoint store
+  | Keeper_chat_input_checkpoint.Input_checkpoint_updated -> ()
+  | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed _ -> fail "input checkpoint source unexpectedly changed"
+let current_input store = match Keeper_chat_input_checkpoint.input_checkpoint store
   ~trace_id:(Keeper_id.Trace_id.of_string "native-trace" |> value) |> ok with
-  | Store.Input_observed reference -> Some reference
+  | Keeper_chat_operation_store.Input_observed reference -> Some reference
   | Input_unobserved -> None
   | Prior_input_unavailable -> fail "unexpected unavailable input history"
 let check_input label expected store =
   check bool label true (Option.equal Keeper_checkpoint_ref.equal expected (current_input store))
 let advance_input store operation ~observed ~observed_input checkpoint =
-  Store.update_direct_input_checkpoint store ~now:4. ~operation_id
+  Keeper_chat_native_call.update_direct_input_checkpoint store ~now:4. ~operation_id
     ~execution_digest:operation.Operation.execution_digest ~call_id ~observed ~observed_input ~checkpoint
 
 let test_input_owner_survives_retirement_and_reopen () = with_store @@ fun path store operation ->
@@ -827,24 +835,24 @@ let test_input_owner_survives_retirement_and_reopen () = with_store @@ fun path 
   advance_input store operation ~observed:(checkpoint 1) ~observed_input:None (checkpoint 2)
     |> ok |> input_updated;
   terminal store operation Agent.Retire;
-  ignore (Store.succeed_running store ~now:5. ~operation_id ~outcome_ref:"input-pause-receipt" |> ok);
-  let terminal_row = Store.get store operation_id |> ok in
+  ignore (Keeper_chat_operation_settlement.succeed_running store ~now:5. ~operation_id ~outcome_ref:"input-pause-receipt" |> ok);
+  let terminal_row = Keeper_chat_operation_store.get store operation_id |> ok in
   check_input "input owner remains after native retirement" (Some (checkpoint 2)) store;
   check bool "native call is retired" true (Native.equal_state Native.No_native_call (read store));
-  (match Store.inspect_outstanding ~path |> ok with
-   | Store.Stored_operations {input_checkpoints=[reference]; input_history=Fresh_input_history; semantic_executions=[]; chat_operations=[]} ->
+  (match Keeper_chat_operation_inspection.inspect_outstanding ~path |> ok with
+   | Keeper_chat_operation_inspection.Stored_operations {input_checkpoints=[reference]; input_history=Fresh_input_history; semantic_executions=[]; chat_operations=[]} ->
      check bool "settled input still keeps its exact checkpoint live" true
        (Keeper_checkpoint_ref.equal reference (checkpoint 2))
-   | Store.Stored_operations _ | Missing_store -> fail "input lifetime was coupled to operation settlement");
+   | Keeper_chat_operation_inspection.Stored_operations _ | Missing_store -> fail "input lifetime was coupled to operation settlement");
   with_reopened path store @@ fun reopened ->
   check_input "input ownership survives restart" (Some (checkpoint 2)) reopened;
-  Store.update_input_checkpoint reopened ~observed:(Some (checkpoint 2)) ~checkpoint:(checkpoint 3)
+  Keeper_chat_input_checkpoint.update_input_checkpoint reopened ~observed:(Some (checkpoint 2)) ~checkpoint:(checkpoint 3)
     |> ok |> input_updated;
   check_input "consumption can advance after terminal operation" (Some (checkpoint 3)) reopened;
   check bool "input update never changes immutable terminal result" true
-    (terminal_row = (Store.get reopened operation_id |> ok));
-  match Store.update_input_checkpoint reopened ~observed:(Some (checkpoint 2)) ~checkpoint:(checkpoint 4) |> ok with
-  | Store.Input_checkpoint_source_changed (Store.Input_observed current) ->
+    (terminal_row = (Keeper_chat_operation_store.get reopened operation_id |> ok));
+  match Keeper_chat_input_checkpoint.update_input_checkpoint reopened ~observed:(Some (checkpoint 2)) ~checkpoint:(checkpoint 4) |> ok with
+  | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed (Keeper_chat_operation_store.Input_observed current) ->
     check bool "stale input cannot resurrect after a new observation" true
       (Keeper_checkpoint_ref.equal current (checkpoint 3))
   | Input_checkpoint_updated | Input_checkpoint_source_changed (Input_unobserved | Prior_input_unavailable) -> fail "stale input was admitted"
@@ -852,25 +860,25 @@ let test_input_owner_survives_retirement_and_reopen () = with_store @@ fun path 
 let test_input_and_native_checkpoint_commit_atomically () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
   let advance () = advance_input store operation ~observed:(checkpoint 1) ~observed_input:None (checkpoint 2) in
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit;
   rejected "precommit failure was hidden" (advance ());
   check_input "failed commit installs no input owner" None store;
   (match read store with Native.Active call ->
     check bool "failed commit does not advance native checkpoint" true
       (Keeper_checkpoint_ref.equal call.checkpoint (checkpoint 1))
    | No_native_call | Terminal_unacknowledged _ -> fail "native authority was lost");
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
   (match advance () with
-   | Error (Store.Store_unavailable _) -> ()
+   | Error (Keeper_chat_operation_store.Store_unavailable _) -> ()
    | Ok _ | Error _ -> fail "uncertain input commit was not retained as a storage error");
   check_input "uncertain commit can have installed actual input owner" (Some (checkpoint 2)) store;
   (match read store with Native.Active call ->
     check bool "native ref and input owner advance together" true
       (Keeper_checkpoint_ref.equal call.checkpoint (checkpoint 2))
    | No_native_call | Terminal_unacknowledged _ -> fail "native authority was lost");
-  check int "uncertain transaction releases no files" 0 (List.length (Store.take_released_checkpoints store));
+  check int "uncertain transaction releases no files" 0 (List.length (Keeper_chat_operation_store.take_released_checkpoints store));
   (match advance_input store operation ~observed:(checkpoint 2) ~observed_input:None (checkpoint 3) |> ok with
-   | Store.Input_checkpoint_source_changed (Store.Input_observed actual) ->
+   | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed (Keeper_chat_operation_store.Input_observed actual) ->
      check bool "stale producer gets actual input owner" true (Keeper_checkpoint_ref.equal actual (checkpoint 2))
    | Input_checkpoint_updated | Input_checkpoint_source_changed (Input_unobserved | Prior_input_unavailable) -> fail "stale input source was accepted");
   check_input "stale producer leaves input ref unchanged" (Some (checkpoint 2)) store;
@@ -881,44 +889,44 @@ let test_input_and_native_checkpoint_commit_atomically () = with_store @@ fun _p
 
 let test_input_retention_shares_native_liveness () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
-  Store.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
+  Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
   commit store operation (Native.Checkpoint {call_id;observed=checkpoint 1;checkpoint=checkpoint 2});
   terminal store operation Agent.Retire;
-  ignore (Store.succeed_running store ~now:5. ~operation_id ~outcome_ref:"settled" |> ok);
-  let released = Store.take_released_checkpoints store
-    |> List.map Store.released_reference in
+  ignore (Keeper_chat_operation_settlement.succeed_running store ~now:5. ~operation_id ~outcome_ref:"settled" |> ok);
+  let released = Keeper_chat_operation_store.take_released_checkpoints store
+    |> List.map Keeper_chat_operation_store.released_reference in
   check bool "terminal native checkpoint is released" true
     (List.exists (Keeper_checkpoint_ref.equal (checkpoint 2)) released);
   check bool "input owner protects a retired native seed" false
     (List.exists (Keeper_checkpoint_ref.equal (checkpoint 1)) released);
-  Store.update_input_checkpoint store ~observed:(Some (checkpoint 1)) ~checkpoint:(checkpoint 3)
+  Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some (checkpoint 1)) ~checkpoint:(checkpoint 3)
     |> ok |> input_updated;
-  let released = Store.take_released_checkpoints store |> List.map Store.released_reference in
+  let released = Keeper_chat_operation_store.take_released_checkpoints store |> List.map Keeper_chat_operation_store.released_reference in
   check bool "superseded input ref releases after confirmed commit" true
     (List.exists (Keeper_checkpoint_ref.equal (checkpoint 1)) released)
 
 let test_input_writes_on_closed_store_are_typed () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
-  ignore (Store.close store |> ok);
+  ignore (Keeper_chat_operation_store.close store |> ok);
   let closed label = function
-    | Error (Store.Store_unavailable detail) ->
+    | Error (Keeper_chat_operation_store.Store_unavailable detail) ->
       check string label "database handle is closed" detail
     | Ok _ | Error _ -> fail (label ^ ": closed handle was not refused") in
-  closed "native update" (Store.update_direct_native_call store ~now:4. ~operation_id
+  closed "native update" (Keeper_chat_native_call.update_direct_native_call store ~now:4. ~operation_id
     ~execution_digest:operation.Operation.execution_digest
     (Native.Checkpoint {call_id;observed=checkpoint 1;checkpoint=checkpoint 2}));
   closed "autonomous input update"
-    (Store.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 2));
+    (Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 2));
   closed "atomic direct input update"
     (advance_input store operation ~observed:(checkpoint 1) ~observed_input:None (checkpoint 2))
 
 let test_input_identity_is_not_an_ordinal () = with_store @@ fun _path store _operation ->
   let first = checkpoint_of_bytes ~turn_count:4 40 in
   let same_turn = checkpoint_of_bytes ~turn_count:4 41 in
-  Store.update_input_checkpoint store ~observed:None ~checkpoint:first |> ok |> input_updated;
-  Store.update_input_checkpoint store ~observed:(Some first) ~checkpoint:same_turn |> ok |> input_updated;
-  (match Store.update_input_checkpoint store ~observed:(Some first) ~checkpoint:(checkpoint 5) |> ok with
-   | Store.Input_checkpoint_source_changed (Store.Input_observed actual) ->
+  Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:None ~checkpoint:first |> ok |> input_updated;
+  Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some first) ~checkpoint:same_turn |> ok |> input_updated;
+  (match Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some first) ~checkpoint:(checkpoint 5) |> ok with
+   | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed (Keeper_chat_operation_store.Input_observed actual) ->
      check bool "same turn replacement is detected by exact bytes" true
        (Keeper_checkpoint_ref.equal actual same_turn)
    | Input_checkpoint_updated | Input_checkpoint_source_changed (Input_unobserved | Prior_input_unavailable) -> fail "ordinal was substituted for identity");
@@ -927,65 +935,65 @@ let test_input_identity_is_not_an_ordinal () = with_store @@ fun _path store _op
     ~turn_count:4 ~sha256:(Agent_core_sha256.hex "foreign input")
     |> function Ok reference -> reference | Error _ -> fail "foreign trace fixture" in
   rejected "a previous trace authorized a new trace"
-    (Store.update_input_checkpoint store ~observed:(Some same_turn) ~checkpoint:foreign);
+    (Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some same_turn) ~checkpoint:foreign);
   check bool "cross-trace refusal creates no foreign input owner" true
-    ((Store.input_checkpoint store ~trace_id:foreign.trace_id |> ok) = Store.Input_unobserved);
+    ((Keeper_chat_input_checkpoint.input_checkpoint store ~trace_id:foreign.trace_id |> ok) = Keeper_chat_operation_store.Input_unobserved);
   rejected "input owner moved behind its source turn"
-    (Store.update_input_checkpoint store ~observed:(Some same_turn) ~checkpoint:(checkpoint 3));
+    (Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some same_turn) ~checkpoint:(checkpoint 3));
   check_input "identity refusals preserve actual current owner" (Some same_turn) store
 
 let test_prior_history_never_becomes_unobserved_or_releasable () = with_store @@ fun path store operation ->
   bind store operation (make_call operation);
-  Store.close store |> ok;
+  Keeper_chat_operation_store.close store |> ok;
   let db = Sqlite3.db_open ~mode:`NO_CREATE path in
   check bool "mark unresolved prior history" true
     (Sqlite3.exec db "UPDATE input_history SET basis='prior_unavailable' WHERE singleton=1" = Sqlite3.Rc.OK);
   check bool "close fixture database" true (Sqlite3.db_close db);
-  let reopened = Store.open_existing ~path |> ok in
-  Fun.protect ~finally:(fun () -> Store.close reopened |> ok) @@ fun () ->
+  let reopened = Keeper_chat_operation_store.open_existing ~path |> ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close reopened |> ok) @@ fun () ->
   let trace_id = Keeper_id.Trace_id.of_string "omitted-historical-trace" |> value in
   check bool "an omitted prior trace is unknown, never fresh" true
-    ((Store.input_checkpoint reopened ~trace_id |> ok) = Store.Prior_input_unavailable);
-  (match Store.update_input_checkpoint reopened ~observed:None ~checkpoint:(checkpoint 2) |> ok with
-   | Store.Input_checkpoint_source_changed Store.Prior_input_unavailable -> ()
+    ((Keeper_chat_input_checkpoint.input_checkpoint reopened ~trace_id |> ok) = Keeper_chat_operation_store.Prior_input_unavailable);
+  (match Keeper_chat_input_checkpoint.update_input_checkpoint reopened ~observed:None ~checkpoint:(checkpoint 2) |> ok with
+   | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed Keeper_chat_operation_store.Prior_input_unavailable -> ()
    | Input_checkpoint_updated | Input_checkpoint_source_changed (Input_unobserved | Input_observed _) ->
      fail "ordinary input writer fabricated prior authority");
   (match advance_input reopened operation ~observed:(checkpoint 1) ~observed_input:None (checkpoint 2) |> ok with
-   | Store.Input_checkpoint_source_changed Store.Prior_input_unavailable -> ()
+   | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed Keeper_chat_operation_store.Prior_input_unavailable -> ()
    | Input_checkpoint_updated | Input_checkpoint_source_changed (Input_unobserved | Input_observed _) ->
      fail "native input writer fabricated prior authority");
   commit reopened operation (Native.Checkpoint {call_id;observed=checkpoint 1;checkpoint=checkpoint 2});
   check int "unknown prior history prevents confirmed-commit file release" 0
-    (List.length (Store.take_released_checkpoints reopened));
-  match Store.inspect_outstanding ~path |> ok with
-  | Store.Stored_operations {input_history=Store.Prior_input_history_unavailable;input_checkpoints=[];_} -> ()
+    (List.length (Keeper_chat_operation_store.take_released_checkpoints reopened));
+  match Keeper_chat_operation_inspection.inspect_outstanding ~path |> ok with
+  | Keeper_chat_operation_inspection.Stored_operations {input_history=Keeper_chat_operation_store.Prior_input_history_unavailable;input_checkpoints=[];_} -> ()
   | Stored_operations _ | Missing_store -> fail "inspection hid the unknown history floor"
 
 let test_retired_cut_bind_and_input_owner_are_atomic () = with_store @@ fun path store operation ->
   bind store operation (make_call operation);
-  Store.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
+  Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
   terminal store operation Agent.Retire;
   let observed=read store in
   let cut=checkpoint_of_bytes ~turn_count:1 101 in
   let call=make_call ~id:next_call_id ~seed:2 operation in
-  let apply observed_input=Store.bind_direct_input_checkpoint store ~now:5. ~operation_id
+  let apply observed_input=Keeper_chat_native_call.bind_direct_input_checkpoint store ~now:5. ~operation_id
       ~execution_digest:operation.Operation.execution_digest ~observed ~call
       ~observed_input ~checkpoint:cut in
   (match apply None |> ok with
-   | Store.Input_checkpoint_source_changed _ -> ()
+   | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed _ -> ()
    | Input_checkpoint_updated -> fail "stale input predecessor admitted a new native call");
   check bool "stale input keeps retired native authority" true (Native.equal_state observed (read store));
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit;
   rejected "precommit failure was hidden" (apply (Some (checkpoint 1)));
   check_input "precommit failure keeps old input" (Some (checkpoint 1)) store;
   check bool "precommit failure keeps retired call" true (Native.equal_state observed (read store));
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
   rejected "uncertain bind became success" (apply (Some (checkpoint 1)));
   check_input "uncertain commit installed cut input together" (Some cut) store;
   check bool "uncertain commit installed matching next call" true (Native.equal_state (Native.Active call) (read store));
-  check int "uncertain bind releases no checkpoints" 0 (List.length (Store.take_released_checkpoints store));
+  check int "uncertain bind releases no checkpoints" 0 (List.length (Keeper_chat_operation_store.take_released_checkpoints store));
   (match apply (Some (checkpoint 1)) |> ok with
-   | Store.Input_checkpoint_source_changed _ -> ()
+   | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed _ -> ()
    | Input_checkpoint_updated -> fail "old input witness replayed an uncertain bind");
   with_reopened path store @@ fun reopened ->
   check_input "cut ownership survives reopen" (Some cut) reopened;
@@ -994,11 +1002,11 @@ let test_retired_cut_bind_and_input_owner_are_atomic () = with_store @@ fun path
 let test_retired_cut_native_refusals_keep_input () =
   List.iter (fun recovery -> with_store @@ fun _path store operation ->
     bind store operation (make_call operation);
-    Store.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
+    Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
     terminal store operation recovery;
     let observed=read store in
     let call=make_call ~id:next_call_id ~seed:2 operation in
-    let try_bind observed=Store.bind_direct_input_checkpoint store ~now:5. ~operation_id
+    let try_bind observed=Keeper_chat_native_call.bind_direct_input_checkpoint store ~now:5. ~operation_id
         ~execution_digest:operation.Operation.execution_digest ~observed ~call
         ~observed_input:(Some (checkpoint 1)) ~checkpoint:(checkpoint_of_bytes ~turn_count:1 101) in
     rejected "stale native state admitted cut" (try_bind Native.No_native_call);
@@ -1015,39 +1023,39 @@ let test_retired_cut_native_refusals_keep_input () =
 
 let test_history_clear_guards_and_exact_commit () = with_store @@ fun path store operation ->
   let trace_id = (checkpoint 1).Keeper_checkpoint_ref.trace_id in
-  Store.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
-  rejected "running operation admitted history clear" (Store.history_clear_input_checkpoint store ~trace_id);
+  Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
+  rejected "running operation admitted history clear" (Keeper_chat_input_checkpoint.history_clear_input_checkpoint store ~trace_id);
   bind store operation (make_call operation);
-  rejected "active native call admitted history clear" (Store.history_clear_input_checkpoint store ~trace_id);
+  rejected "active native call admitted history clear" (Keeper_chat_input_checkpoint.history_clear_input_checkpoint store ~trace_id);
   terminal store operation Agent.Retire;
-  rejected "unacknowledged terminal admitted history clear" (Store.history_clear_input_checkpoint store ~trace_id);
-  ignore (Store.succeed_running store ~now:4. ~operation_id ~outcome_ref:"actual-owner-acceptance" |> ok);
+  rejected "unacknowledged terminal admitted history clear" (Keeper_chat_input_checkpoint.history_clear_input_checkpoint store ~trace_id);
+  ignore (Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id ~outcome_ref:"actual-owner-acceptance" |> ok);
   check bool "normal Owner terminal really acknowledges native call" true
     (Native.equal_state Native.No_native_call (read store));
   check bool "settled original input is admitted exactly" true
     (Option.equal Keeper_checkpoint_ref.equal (Some (checkpoint 1))
-      (Store.history_clear_input_checkpoint store ~trace_id |> ok));
+      (Keeper_chat_input_checkpoint.history_clear_input_checkpoint store ~trace_id |> ok));
   let cleared=checkpoint_of_bytes ~turn_count:1 300 in
-  rejected "an observed input row was deleted" (Store.commit_history_clear_input_checkpoint store
+  rejected "an observed input row was deleted" (Keeper_chat_input_checkpoint.commit_history_clear_input_checkpoint store
     ~trace_id ~observed:(Some (checkpoint 1)) ~checkpoint:None);
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
-  rejected "precommit failure became clear success" (Store.commit_history_clear_input_checkpoint store
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit;
+  rejected "precommit failure became clear success" (Keeper_chat_input_checkpoint.commit_history_clear_input_checkpoint store
     ~trace_id ~observed:(Some (checkpoint 1)) ~checkpoint:(Some cleared));
   check_input "precommit failure preserves old input" (Some (checkpoint 1)) store;
-  Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
-  rejected "uncertain clear became success" (Store.commit_history_clear_input_checkpoint store
+  Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
+  rejected "uncertain clear became success" (Keeper_chat_input_checkpoint.commit_history_clear_input_checkpoint store
     ~trace_id ~observed:(Some (checkpoint 1)) ~checkpoint:(Some cleared));
   check_input "uncertain clear keeps actual installed owner" (Some cleared) store;
-  check int "uncertain clear releases no retained bytes" 0 (List.length (Store.take_released_checkpoints store));
-  (match Store.commit_history_clear_input_checkpoint store ~trace_id
+  check int "uncertain clear releases no retained bytes" 0 (List.length (Keeper_chat_operation_store.take_released_checkpoints store));
+  (match Keeper_chat_input_checkpoint.commit_history_clear_input_checkpoint store ~trace_id
     ~observed:(Some (checkpoint 1)) ~checkpoint:(Some cleared) |> ok with
-   | Store.Input_checkpoint_source_changed (Input_observed actual) ->
+   | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed (Input_observed actual) ->
      check bool "stale clear observes actual owner" true (Keeper_checkpoint_ref.equal cleared actual)
    | Input_checkpoint_source_changed (Input_unobserved | Prior_input_unavailable) | Input_checkpoint_updated ->
      fail "stale clear witness replayed");
   with_reopened path store @@ fun reopened ->
   check_input "clear owner survives journal reopen" (Some cleared) reopened;
-  Store.commit_history_clear_input_checkpoint reopened ~trace_id ~observed:(Some cleared)
+  Keeper_chat_input_checkpoint.commit_history_clear_input_checkpoint reopened ~trace_id ~observed:(Some cleared)
     ~checkpoint:(Some (checkpoint 2)) |> ok |> input_updated
 
 (* With no operation running, an execution that has not settled still refuses
@@ -1055,36 +1063,36 @@ let test_history_clear_guards_and_exact_commit () = with_store @@ fun path store
 let test_an_unsettled_execution_refuses_history_clear () =
   let trace_id=(checkpoint 1).Keeper_checkpoint_ref.trace_id in
   let refused label store =
-    rejected (label ^ " admitted the clear") (Store.history_clear_input_checkpoint store ~trace_id);
-    rejected (label ^ " published the clear") (Store.commit_history_clear_input_checkpoint store
+    rejected (label ^ " admitted the clear") (Keeper_chat_input_checkpoint.history_clear_input_checkpoint store ~trace_id);
+    rejected (label ^ " published the clear") (Keeper_chat_input_checkpoint.commit_history_clear_input_checkpoint store
       ~trace_id ~observed:(Some (checkpoint 1)) ~checkpoint:(Some (checkpoint 2)));
     check_input (label ^ " keeps the input") (Some (checkpoint 1)) store in
   (with_store @@ fun path store operation ->
-   Store.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
+   Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
    bind store operation (make_call operation);
    with_reopened path store @@ fun reopened ->
    check int "the restart leaves the active call to resume" 0
-     (List.length (Store.settle_running_without_executor ~cause:Store.After_process_restart reopened ~now:4. |> ok));
+     (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok));
    refused "a call left to resume" reopened);
   with_store @@ fun _path store operation ->
-  Store.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
-  ignore (Store.defer_direct_checkpoint store ~now:4. ~operation_id
+  Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
+  ignore (Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:4. ~operation_id
             ~execution_digest:operation.Operation.execution_digest
             ~checkpoint:(Keeper_semantic_execution.Agent_core (checkpoint 3)) |> ok);
   refused "a suspended continuation" store
 
 let test_a_settled_unknown_effect_admits_history_clear () = with_store @@ fun _path store operation ->
   let trace_id=(checkpoint 1).Keeper_checkpoint_ref.trace_id in
-  Store.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
+  Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:None ~checkpoint:(checkpoint 1) |> ok |> input_updated;
   bind store operation (make_call operation);
   terminal store operation (Agent.Operator_repair_required Agent.Effect_outcome_unknown);
-  ignore (Store.fail_running store ~now:4. ~operation_id ~kind:Operation.Turn_exception
+  ignore (Keeper_chat_operation_settlement.fail_running store ~now:4. ~operation_id ~kind:Operation.Turn_exception
     ~detail:"unknown effect" ~outcome_ref:None |> ok);
   let before=read store in
   check bool "the settled execution admits the clear" true
     (Option.equal Keeper_checkpoint_ref.equal (Some (checkpoint 1))
-      (Store.history_clear_input_checkpoint store ~trace_id |> ok));
-  Store.commit_history_clear_input_checkpoint store ~trace_id ~observed:(Some (checkpoint 1))
+      (Keeper_chat_input_checkpoint.history_clear_input_checkpoint store ~trace_id |> ok));
+  Keeper_chat_input_checkpoint.commit_history_clear_input_checkpoint store ~trace_id ~observed:(Some (checkpoint 1))
     ~checkpoint:(Some (checkpoint 2)) |> ok |> input_updated;
   check_input "the clear publishes its input" (Some (checkpoint 2)) store;
   check bool "the unknown-effect receipt survives the clear" true (Native.equal_state before (read store))

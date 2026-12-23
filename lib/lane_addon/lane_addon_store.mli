@@ -29,6 +29,9 @@ val write_blob : t -> string -> (Lane_addon_types.evidence, string) result
     named [lane-evidence:<sha256>]. *)
 val png_blob_reference : string -> Lane_addon_types.evidence
 (** [lane-png:<sha256>] of a PNG file, without writing. *)
+val png_blob_reference_of_uri : string -> Lane_addon_types.evidence option
+(** The reference a [lane-png:<64 lowercase hex>] URI names. [None] for any
+    other text, another retained kind included. Reads nothing. *)
 val write_png_blob : t -> string -> (Lane_addon_types.evidence, string) result
 (** Publish one complete PNG file as [evidence/<h0..1>/<sha256>.png], named
     [lane-png:<sha256>]. Bytes that are not a complete PNG are refused. *)
@@ -73,7 +76,9 @@ val host_result_path : instance_id:string -> request_id:string -> string
 (** The path below {!root} of one host-result link, inside
     {!host_result_directory}. *)
 type read_budget
-type bounded_read_error = Read_limit_exceeded | Read_failed of string
+type bounded_read_error = Read_limit_exceeded | Read_missing of string | Read_failed of string
+(** [Read_missing]: the store holds no file at the blob's address. [Read_failed]
+    covers every file that is there and cannot be returned. *)
 val read_budget : max_bytes:int -> read_budget
 val read_blob_bounded : budget:read_budget -> t -> Lane_addon_types.evidence ->
   (string, bounded_read_error) result

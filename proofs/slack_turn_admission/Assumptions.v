@@ -18,3 +18,5 @@ Print Assumptions Composition.Guest.unread_decision.
 Print Assumptions Composition.Guest.matching_rule.
 Print Assumptions Composition.Guest.registered_owner_check.
 Print Assumptions Composition.Guest.guest_cannot_approve.
+Print Assumptions Composition.GuestAction.a_guest_is_left_to_a_person.
+Print Assumptions Composition.GuestAction.runs_only_after_an_approval.

@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascLaneAction Require Import LaneActionLaws.
+From MascLaneAction Require Composition.
 
 Print Assumptions no_effect_requires_no_transfer.
 Print Assumptions confirmed_requires_answer_and_finished_io.
@@ -15,3 +16,7 @@ Print Assumptions a_confirmed_receipt_had_one_call_and_its_answer.
 Print Assumptions no_effect_means_no_call_or_the_package_said_so.
 Print Assumptions a_lost_owner_is_never_called_again.
 Print Assumptions a_lost_owner_settles_every_open_receipt.
+Print Assumptions Composition.a_request_runs_at_most_once.
+Print Assumptions Composition.an_action_runs_only_after_its_approval.
+Print Assumptions Composition.a_request_nobody_approved_does_not_run.
+Print Assumptions Composition.a_guest_asked_action_runs_once_after_an_approval.

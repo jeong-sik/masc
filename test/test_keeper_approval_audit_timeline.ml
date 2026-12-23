@@ -222,21 +222,6 @@ let test_authorization_sources_are_distinct () =
     (List.length (List.sort_uniq String.compare rendered))
 ;;
 
-let test_authorization_source_round_trips () =
-  List.iter
-    (fun source ->
-      let spelling = Q.authorization_source_to_string source in
-      check (option string) ("round-trips: " ^ spelling) (Some spelling)
-        (Option.map Q.authorization_source_to_string
-           (Q.authorization_source_of_string spelling)))
-    every_authorization_source
-;;
-
-let test_unknown_authorization_source_is_none () =
-  check bool "an unknown spelling is not coerced to a default" true
-    (Option.is_none (Q.authorization_source_of_string "always_allowed"))
-;;
-
 let with_audit_workspace f =
   let base_path = Filename.temp_file "approval-owner-latest-" "" in
   Sys.remove base_path;
@@ -392,10 +377,6 @@ let () =
     ; ( "authorization source"
       , [ test_case "each authority renders distinctly" `Quick
             test_authorization_sources_are_distinct
-        ; test_case "spellings round-trip" `Quick
-            test_authorization_source_round_trips
-        ; test_case "an unknown spelling is not coerced" `Quick
-            test_unknown_authorization_source_is_none
         ] )
     ]
 ;;

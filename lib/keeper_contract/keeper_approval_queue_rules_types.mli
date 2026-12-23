@@ -101,12 +101,8 @@ type approval_queue_phase =
   | Phase_human_required
   | Phase_blocked
 
-val approval_queue_phases : approval_queue_phase list
 val approval_queue_phase_to_string : approval_queue_phase -> string
-val approval_queue_phase_of_string : string -> approval_queue_phase option
 val approval_queue_phase_to_yojson : approval_queue_phase -> Yojson.Safe.t
-val approval_queue_phase_of_yojson_with_error :
-  Yojson.Safe.t -> (approval_queue_phase, string) result
 
 val phase_of_disposition_and_summary :
   disposition:summary_attempt_disposition ->
@@ -281,7 +277,6 @@ val approval_decision_to_string : decision -> string
 val decision_source_to_string : decision_source -> string
 val decision_source_of_string : string -> decision_source option
 val authorization_source_to_string : authorization_source -> string
-val authorization_source_of_string : string -> authorization_source option
 val rule_match_to_yojson : rule_match -> Yojson.Safe.t
 
 val rule_expired : now:float -> approval_rule -> bool
@@ -318,4 +313,3 @@ val approval_rule_of_yojson_with_error :
   Yojson.Safe.t -> (approval_rule, string) Stdlib.result
 (** Parse an approval rule, returning the first validation failure reason. *)
 
-val approval_rule_of_yojson : Yojson.Safe.t -> approval_rule option

@@ -139,8 +139,7 @@ must update the parser and this schema together.
 
 ### Base presets
 
-The `base` field names a provider preset from
-`Capabilities.capabilities_for_provider_label`.  When `base` is absent, agent_core uses
+The `base` field names a preset of `Capability_preset`.  When `base` is absent, agent_core uses
 `default_capabilities`; undeclared fields keep that base's values.  Unrecognised `base` values
 are rejected when the manifest is parsed.
 

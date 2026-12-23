@@ -958,36 +958,6 @@ let capabilities_of_kind (kind : Provider_kind.t) : capabilities =
   capabilities_of_preset preset
 ;;
 
-let capabilities_for_provider_label label =
-  Option.map capabilities_of_preset (Capability_preset.of_string label)
-;;
-
-let%test "capabilities_of_kind aliases the same presets as the label classifier" =
-  (* Both label decoding and typed wire baselines resolve through the same
-     closed preset, so these native presets share the exact same record. *)
-  List.for_all
-    (fun (kind, label) ->
-       let via_kind = capabilities_of_kind kind in
-       match capabilities_for_provider_label label with
-       | Some via_label -> via_label == via_kind
-       | None -> false)
-    [ Provider_kind.Anthropic, "anthropic"
-    ; Provider_kind.Kimi, "kimi"
-    ; Provider_kind.OpenAI_compat, "openai_chat"
-    ; Provider_kind.Ollama, "ollama"
-    ; Provider_kind.Gemini, "gemini"
-    ; Provider_kind.Glm, "glm"
-    ]
-;;
-
-let%test "unknown base label resolves to None, not a permissive default" =
-  (* The classifier fails closed on unrecognised labels; the parsers turn that
-     [None] into a parse Error rather than [default_capabilities]. *)
-  List.for_all
-    (fun label -> Option.is_none (capabilities_for_provider_label label))
-    [ "runpod_mtp"; "vllm"; "typo_label"; "" ]
-;;
-
 (** Merge Discovery ctx_size into capabilities. *)
 let with_context_size caps ~ctx_size = { caps with max_context_tokens = Some ctx_size }
 

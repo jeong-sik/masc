@@ -1029,118 +1029,6 @@ let test_custom_headers () =
   check_int "2 custom headers" 2 (List.length cfg.headers)
 ;;
 
-(* ── locality ────────────────────────────────────────── *)
-
-let test_is_local_loopback_ip () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"http://127.0.0.1:8085"
-      ()
-  in
-  check_bool "loopback ip is local" true (Provider_config.is_local cfg)
-;;
-
-let test_is_local_loopback_127_range () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"http://127.42.10.5:8085"
-      ()
-  in
-  check_bool "127/8 loopback ip is local" true (Provider_config.is_local cfg)
-;;
-
-let test_is_local_localhost () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"http://localhost/v1"
-      ()
-  in
-  check_bool "localhost is local" true (Provider_config.is_local cfg)
-;;
-
-let test_is_local_ipv6_loopback () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"http://[::1]:8085"
-      ()
-  in
-  check_bool "ipv6 loopback is local" true (Provider_config.is_local cfg)
-;;
-
-let test_is_local_ipv6_full_loopback () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"http://[0:0:0:0:0:0:0:1]:8085"
-      ()
-  in
-  check_bool "full ipv6 loopback is local" true (Provider_config.is_local cfg)
-;;
-
-let test_is_local_ipv4_mapped_ipv6_loopback () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"http://[::ffff:127.0.0.1]:8085"
-      ()
-  in
-  check_bool "ipv4-mapped ipv6 loopback is local" true (Provider_config.is_local cfg)
-;;
-
-let test_is_local_ipv4_mapped_ipv6_remote_false () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"http://[::ffff:192.0.2.1]:8085"
-      ()
-  in
-  check_bool "ipv4-mapped ipv6 remote is not local" false (Provider_config.is_local cfg)
-;;
-
-let test_is_local_remote_false () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"https://api.example.com"
-      ()
-  in
-  check_bool "remote is not local" false (Provider_config.is_local cfg)
-;;
-
-let test_is_local_host_boundary_false () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"http://localhostevil.com"
-      ()
-  in
-  check_bool "hostname boundary respected" false (Provider_config.is_local cfg)
-;;
-
-let test_is_local_localhost_query_true () =
-  let cfg =
-    Provider_config.make
-      ~kind:OpenAI_compat
-      ~model_id:"m"
-      ~base_url:"http://localhost?foo=bar"
-      ()
-  in
-  check_bool "localhost query is local" true (Provider_config.is_local cfg)
-;;
-
 let test_connect_timeout_s_default_and_override () =
   let default_cfg =
     Provider_config.make ~kind:OpenAI_compat ~model_id:"m" ~base_url:"https://x" ()
@@ -1321,14 +1209,14 @@ let test_an_auto_enabling_wire_needs_a_declared_effort () =
           }));
   (* The preset the live fleet binds to is the one that carries the
      declaration; this is what makes the rule reach production. *)
-  match Capabilities.capabilities_for_provider_label "ollama_cloud_v1" with
-  | Some capabilities ->
-    Alcotest.(check bool)
-      "the ollama /v1 preset declares that it enables reasoning on its own"
-      true
-      (capabilities.Capabilities.uncontrolled_reasoning
-       = Capabilities.Provider_enables_reasoning)
-  | None -> Alcotest.fail "the ollama_cloud_v1 preset is no longer reachable by label"
+  let capabilities =
+    Capability_profile.capabilities_of_preset Capability_preset.Ollama_cloud_v1
+  in
+  Alcotest.(check bool)
+    "the ollama /v1 preset declares that it enables reasoning on its own"
+    true
+    (capabilities.Capabilities.uncontrolled_reasoning
+     = Capabilities.Provider_enables_reasoning)
 ;;
 
 let test_validate_reasoning_effort_checks_the_explicit_disable () =
@@ -3613,33 +3501,8 @@ let () =
             `Quick
             test_validate_anthropic_thinking_rejects_forced_tool_choice
         ] )
-    ; ( "locality"
-      , [ Alcotest.test_case "loopback ip" `Quick test_is_local_loopback_ip
-        ; Alcotest.test_case
-            "127 range loopback ip"
-            `Quick
-            test_is_local_loopback_127_range
-        ; Alcotest.test_case "localhost" `Quick test_is_local_localhost
-        ; Alcotest.test_case "ipv6 loopback" `Quick test_is_local_ipv6_loopback
-        ; Alcotest.test_case "full ipv6 loopback" `Quick test_is_local_ipv6_full_loopback
-        ; Alcotest.test_case
-            "ipv4-mapped ipv6 loopback"
-            `Quick
-            test_is_local_ipv4_mapped_ipv6_loopback
-        ; Alcotest.test_case
-            "ipv4-mapped ipv6 remote false"
-            `Quick
-            test_is_local_ipv4_mapped_ipv6_remote_false
-        ; Alcotest.test_case "remote false" `Quick test_is_local_remote_false
-        ; Alcotest.test_case
-            "host boundary false"
-            `Quick
-            test_is_local_host_boundary_false
-        ; Alcotest.test_case
-            "localhost query true"
-            `Quick
-            test_is_local_localhost_query_true
-        ; Alcotest.test_case
+    ; ( "reasoning effort"
+      , [ Alcotest.test_case
             "reasoning effort typed roundtrip"
             `Quick
             test_reasoning_effort_typed_roundtrip

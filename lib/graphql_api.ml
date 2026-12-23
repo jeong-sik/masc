@@ -1316,17 +1316,9 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                   in
                   Ok { keeper_names_unread; entries }))
 
-(* When a Keeper last wrote its decision record, with the turn when the row
-   names it. Almost every tool call, and a turn's end, writes a row, so this
-   follows the Keeper's newest work closely. The server holds the row in memory
-   once read. *)
 let read_keeper_decision_event config keeper_name =
-  let module Timeline = Keeper_runtime_trust_timeline in
-  Option.bind
-    (Keeper_runtime_trust_snapshot.latest_decision_json ~config ~keeper_name)
-    (fun row ->
-      Timeline.json_float_opt_member "ts_unix" row
-      |> Option.map (fun ts -> (ts, Timeline.json_int_opt_member "turn_id" row)))
+  Keeper_runtime_trust_snapshot.latest_activity ~config ~keeper_name
+;;
 
 let project_goal_activity config goal_links_lookup =
   match Lazy.force goal_links_lookup with

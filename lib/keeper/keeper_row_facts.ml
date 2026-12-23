@@ -52,30 +52,81 @@ let is_turn fields json =
   in
   match unique_member "event" json with
   | Some (`String "turn") -> identified ()
-  | None when not (List.mem_assoc "event" fields) ->
-    identified ()
-    || (Option.is_some (Json_util.get_string_nonempty json "turn_verdict")
-        && Option.is_some (Json_util.get_float json "wall_clock"))
+  | None when not (List.mem_assoc "event" fields) -> identified ()
   | None | Some _ -> false
+;;
+
+type observation =
+  { turn : Yojson.Safe.t option
+  ; activity : (float * int option) option
+  }
+
+let empty = { turn = None; activity = None }
+
+let time json =
+  match unique_member "ts_unix" json with
+  | Some (`Float ts) when Float.is_finite ts -> Some ts
+  | Some (`Int n) -> Some (float_of_int n)
+  | Some _ | None -> None
+;;
+
+let of_turn json =
+  { turn = Some json
+  ; activity = Option.map (fun ts -> ts, turn_number "turn_id" json) (time json)
+  }
 ;;
 
 type decision_line =
   | Decision_row of Yojson.Safe.t
+  | Tool_call of float
   | Other_event
   | Not_json of string
   | Not_an_object
 
 let decision_line line =
   match Yojson.Safe.from_string line with
-  | `Assoc fields as json -> if is_turn fields json then Decision_row json else Other_event
+  | `Assoc fields as json ->
+    if is_turn fields json then Decision_row json
+    else (
+      match unique_member "event" json with
+      | Some (`String "tool_exec") ->
+        (match time json with Some ts -> Tool_call ts | None -> Other_event)
+      | Some _ | None -> Other_event)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Not_an_object
   | exception Yojson.Json_error detail -> Not_json detail
+;;
+
+(* The log is append ordered. A tool call can advance Goal activity but
+   its position within a run is never a Keeper turn. Stop at the first
+   turn. Both readers share this scan and the writer's invalidations. *)
+let observe_lines ~on_invalid lines =
+  let rec scan last activity = function
+    | [] -> { turn = None; activity }
+    | line :: rest ->
+      match decision_line line with
+      | Decision_row json ->
+        (match activity with
+         | None -> of_turn json
+         | Some _ -> { turn = Some json; activity })
+      | Tool_call ts ->
+        let activity = match activity with None -> Some (ts, None) | Some _ -> activity in
+        scan false activity rest
+      | Other_event -> scan false activity rest
+      | Not_json detail ->
+        on_invalid ~last (Some detail);
+        scan false activity rest
+      | Not_an_object ->
+        on_invalid ~last None;
+        scan false activity rest
+  in
+  scan true None (List.rev lines)
+;;
 
 (* One cell for each decision record, under the name the file system gives
    the file. A record's writers and readers each make their path from the
    workspace and the Keeper's name, and the cell is asked for every time: no
    one holds it. *)
-let cells : Yojson.Safe.t option Fact_cell.t File_system_named.t =
+let cells : observation Fact_cell.t File_system_named.t =
   File_system_named.create Fact_cell.make
 
 let absolute path =
@@ -105,8 +156,8 @@ let decision_after row =
   then None
   else (
     match decision_line row with
-    | Decision_row json -> Some (Some json)
-    | Other_event | Not_json _ | Not_an_object -> None)
+    | Decision_row json -> Some (of_turn json)
+    | Tool_call _ | Other_event | Not_json _ | Not_an_object -> None)
 
 let appending_decision ~path ~row append =
   Jsonl_row.require_single row;

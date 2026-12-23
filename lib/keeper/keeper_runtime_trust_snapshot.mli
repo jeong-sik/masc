@@ -26,6 +26,12 @@ val fleet_readers :
     share the first pending-store observation. Current rows also share the
     approval audit index. A new projection observes both stores anew. *)
 
+val latest_activity :
+  config:Workspace.config -> keeper_name:string -> (float * int option) option
+(** Time of the latest turn or tool call recorded by this Keeper.
+    Only a turn can supply a Keeper turn ID. Shares the read that supplies
+    {!latest_decision_json}. *)
+
 val latest_decision_result :
   config:Workspace.config -> keeper_name:string ->
   (Yojson.Safe.t option, Keeper_memory_recall_exn_class.t) result

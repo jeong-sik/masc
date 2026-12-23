@@ -1080,6 +1080,46 @@ let test_registration_authority ~compact () =
   Alcotest.(check string) "an offline observation does not hide the new failure" blocked (reason ())
 ;;
 
+let test_replace_during_compact ~warm ~replace_again () =
+  let name = if warm then "swapped-hit" else "swapped-fill" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let module Registry = Masc.Keeper_registry in
+  let module Trust = Operator_control_snapshot_trust in
+  let meta = make_meta name in
+  let base_path = config.base_path in
+  let replace () =
+    Registry.For_testing.unregister ~base_path name;
+    ignore (Registry.For_testing.register ~base_path name meta)
+  in
+  Fun.protect ~finally:(fun () -> Registry.For_testing.unregister ~base_path name) @@ fun () ->
+  Registry.set_failure_reason ~base_path name
+    (Some (Registry.Turn_configuration_error {code = "invalid"; field = None; detail = "retired"}));
+  if warm then ignore (Trust.keeper_runtime_trust_observation ~read_policy:Reuse ~config ~meta);
+  let first = ref true in
+  let source ~meta =
+    let request = K.summary_source ~config ~meta in
+    (* Replacement after the lazy runtime was forced, before publication. *)
+    ignore (request.read_runtime ());
+    if !first || replace_again then replace ();
+    first := false;
+    request
+  in
+  let result, reading = Trust.observe_row ~source ~read_policy:Reuse ~config ~meta in
+  if replace_again then (
+    Alcotest.(check bool) "another replacement cannot publish a claim" true (result.json = `Null);
+    match result.completeness with
+    | Partial _ -> ()
+    | Complete -> Alcotest.fail "changing registrations settled as complete")
+  else (
+    let current = K.summary_observation ~config ~meta in
+    let reason json = Yojson.Safe.Util.(member "disposition_reason" json |> to_string) in
+    Alcotest.(check bool) "the new registration supplied the runtime" true
+      (Masc.Keeper_status_bridge.registration_matches config meta reading);
+    Alcotest.(check bool) "replaced setup blocker is gone" true
+      (Option.is_none reading.blocker);
+    Alcotest.(check string) "summary follows the same lane" (reason current.json) (reason result.json))
+;;
+
 let test_status_after_trace_change () =
   let name = "changed-during-read" in
   with_turn_sources name @@ fun config _ append _ ->
@@ -2862,6 +2902,12 @@ let () =
         ; Alcotest.test_case "a replaced registry is not an absent registry" `Quick test_status_after_trace_change
         ; Alcotest.test_case "time fallback requires a unique clock" `Quick test_duplicate_clocks
         ; Alcotest.test_case "one runtime observation per fleet row" `Quick test_fleet_observes_once
+        ; Alcotest.test_case "replacement during compact fill" `Quick
+            (test_replace_during_compact ~warm:false ~replace_again:false)
+        ; Alcotest.test_case "replacement during compact hit" `Quick
+            (test_replace_during_compact ~warm:true ~replace_again:false)
+        ; Alcotest.test_case "replacement during a fresh read" `Quick
+            (test_replace_during_compact ~warm:true ~replace_again:true)
         ; Alcotest.test_case "detail registration lifetime" `Quick (test_registration_authority ~compact:false)
         ; Alcotest.test_case "compact registration lifetime" `Quick (test_registration_authority ~compact:true)
         ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)

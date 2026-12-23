@@ -22,6 +22,14 @@ val keeper_runtime_trust_observation :
 (** Observation for Keeper rows under [read_policy]; timed-out cache reads
     yield [`Null] and [Partial]. *)
 
+val observe_row :
+  source:(meta:Keeper_meta_contract.keeper_meta -> Keeper_runtime_trust_snapshot.summary_source) ->
+  read_policy:Dashboard_projection_read.t -> config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  Dashboard_projection_read.observation * Keeper_status_bridge.runtime_reading
+(** Pair the two projections of one registration. A lane change discards both
+    and samples a fresh source once, bypassing caches. *)
+
 val fleet_rows :
   keeper_names:string list ->
   profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->

@@ -227,7 +227,7 @@ let keepers_json
                   dt_trust := Time_compat.now () -. t_trust;
                   let approval_queue = read_approval_queue ~keeper_name:meta.name in
                   let t_phase = Time_compat.now () in
-                  if Keeper_status_bridge.trace_changed reading then
+                  if not (Keeper_status_bridge.registration_matches config meta reading) then
                     Keeper_unread
                       { Keeper_snapshot_unread.name
                       ; reason = Keeper_snapshot_unread.Meta_read_failed

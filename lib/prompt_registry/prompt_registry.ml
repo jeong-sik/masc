@@ -1151,6 +1151,31 @@ let set_override_persisted ~base_path key value =
       | Error message -> Error (Validation_error message)
       | Ok entry -> commit_persisted_entry ~base_path entry)
 
+let set_override_persisted_if_current ~base_path ~expected key value =
+  with_override_mutation_lock (fun () ->
+      let path = overrides_path base_path in
+      let current =
+        try
+          ignore (Unix.stat path);
+          Prompt_override_persistence.load ~path
+          |> Result.map (fun entries ->
+              List.find_map
+                (fun (entry : Prompt_override_persistence.entry) ->
+                  if String.equal entry.key key then Some entry.value else None)
+                entries)
+          |> Result.map_error Prompt_override_persistence.error_to_string
+        with
+        | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+        | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+      in
+      match current with
+      | Error message -> Error (Persistence_error message)
+      | Ok current when current <> expected -> Ok false
+      | Ok _ ->
+          (match validated_override key value with
+          | Error message -> Error (Validation_error message)
+          | Ok entry -> Result.map (fun () -> true) (commit_persisted_entry ~base_path entry)))
+
 let restore_persisted_entry ~base_path entry =
   with_override_mutation_lock (fun () ->
       match admitted_persisted_entry entry with

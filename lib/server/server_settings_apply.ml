@@ -114,9 +114,13 @@ let write_runtime { config; agent = _; config_root = _ } { here; text; name = _ 
         | Runtime.Durability_unconfirmed { detail } -> Unconfirmed detail))
 ;;
 
-let write_prompt_override { config; agent = _; config_root = _ } { name; text; here = _ } =
-  match Prompt_registry.set_override_persisted ~base_path:config.base_path name text with
-  | Ok () -> Written
+let write_prompt_override { config; agent = _; config_root = _ } { name; text; here } =
+  match
+    Prompt_registry.set_override_persisted_if_current
+      ~base_path:config.base_path ~expected:here name text
+  with
+  | Ok true -> Written
+  | Ok false -> Conflict
   | Error (Prompt_registry.Validation_error reason | Prompt_registry.Persistence_error reason) ->
     Refused reason
 ;;

@@ -1,4 +1,4 @@
-type release = {version:string; url:string; digest:string; size:int}
+type release = {url:string; digest:string; size:int}
 type verified_artifact = {release:release; path:string}
 type error = Unsupported_host | Invalid_release | Download_failed | Invalid_file
   | Digest_mismatch | Signature_rejected | Publisher_mismatch | Installer_failed
@@ -31,7 +31,7 @@ let release_of_json = function
              when actual_url = url && size > 0 && String.starts_with ~prefix:"sha256:" digest ->
              let digest = String.sub digest 7 (String.length digest - 7) in
              if String_util.is_lowercase_sha256_hex digest
-             then Ok {version;url;digest;size} else Error Invalid_release
+             then Ok {url;digest;size} else Error Invalid_release
            | _ -> Error Invalid_release)
         | _ -> Error Invalid_release)
      | _ -> Error Invalid_release)
@@ -109,12 +109,6 @@ module For_testing = struct
   let install_staged = install_staged
 end
 let remove artifact = try Sys.remove artifact.path with Sys_error _ -> ()
-let to_json artifact = `Assoc ["schema",`String "masc.verified_prerequisite.v1";
-  "backend",`String "apple_container";"version",`String artifact.release.version;
-  "source_url",`String artifact.release.url;"sha256",`String artifact.release.digest;
-  "publisher",`String expected_publisher;"platform_signature",`String "accepted";
-  "status",`String "verified_download";"installation",`String "not_attested";
-  "sandbox_readiness",`String "not_checked"]
 let error_message = function
   | Unsupported_host -> "Apple Container requires Apple Silicon and macOS 26 or newer."
   | Invalid_release -> "Apple's release metadata did not identify one signed package with an official SHA-256 digest."

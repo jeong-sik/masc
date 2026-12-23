@@ -34,6 +34,13 @@ OCaml via `ExtrOcamlBasic`.
      warning flags (`-w +4+32+69 -w +33+37 -warn-error +a`).
   5. Fresh extraction matches the committed `lib/...` files byte for byte.
 
+  Four suites are checked at a time. The decision modules come first: each
+  reads only its own folder. The compositions follow one after another in
+  registry order, because a composition may use the ones before it. The
+  remaining checks run four at a time again. A run that fails names every
+  suite that failed in that step. Each step writes a `begin` and an `end` line
+  for a suite, so a run that was stopped was at the ones without an `end`.
+
 ## Suites
 
 [The suite registry](suites.tsv) names each proof source, extraction target

@@ -7,7 +7,7 @@ updated: 2026-12-23
 author: vincent + claude
 supersedes: []
 superseded_by: null
-related: ["librarian-lifecycle", "0517", "0474"]
+related: ["0517", "0474"]
 ---
 
 # Librarian 의 모델 호출은 제안만 하고, 반영은 Keeper 마다 하나인 쓰는 쪽이 기록 한 줄로 한다

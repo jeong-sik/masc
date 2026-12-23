@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-07
 updated: 2026-12-07
 author: dancer + claude
-related: ["keeper-world-state-shows-open-work", "operator-quiz-lane", "operator-lesson-lane", "evidence-resolves-at-one-boundary-and-the-judge-reads-the-record"]
+related: ["keeper-world-state-shows-open-work", "operator-quiz-lane", "evidence-resolves-at-one-boundary-and-the-judge-reads-the-record"]
 ---
 
 # RFC: 서버는 자기 일을 Keeper 이름에 맡기지 않는다

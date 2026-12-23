@@ -3724,8 +3724,8 @@ status: reference
   (`choose_range_start`).
   읽은 끝이 있으면 원장·시작 위치 근거는 읽지 않는다. 읽은 끝이나 그 뒤의
   수용된 시작점에서 열린 요청이 크기 때문에 거절되면, 도구 마커 재전송 전에 마지막으로
-  완료된 turn 경계부터 동일 후보에 한 번 더 보낸다(`Turn_start_after_refusal`,
-  RFC librarian-lifecycle §4.10, rule 1). 이 경계 재전송(`turn_boundary_resend_sequence`)은
+  완료된 turn 경계부터 동일 후보에 한 번 더 보낸다(`Turn_start_after_refusal`).
+  이 경계 재전송(`turn_boundary_resend_sequence`)은
   typed size 거절뿐 아니라 실시간 크기 거절 도착 형태인 `Unknown_invalid_request`에도
   동작한다(`boundary_resend_on`). 만약 재전송이 크기와 무관한 사유(도구 스키마 오류나
   미지원 파라미터 등)로 다시 거절되면 앞머리를 턴 경계로 계속 쥐고 있지 않고 직전 앞머리를

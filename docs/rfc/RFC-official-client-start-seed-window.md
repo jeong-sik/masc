@@ -5,14 +5,14 @@ status: Draft
 created: 2026-11-21
 updated: 2026-11-21
 author: vincent
-related: ["keeper-context-window-in-tokens", "librarian-lifecycle"]
+related: ["keeper-context-window-in-tokens", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line"]
 ---
 
 # RFC: 공식 클라이언트의 새 세션 첫 메시지는 Librarian 이 읽은 자리에서만 창에 맞춰 자른다
 
 - 상태: Draft. §1 은 운영자가 정할 것, §2~§4 는 실측과 지금 코드, §5 는 제안, §6 은 열린 질문, §7 은 켜기 전 판정 기준이다.
 - 코드 기준: origin/main `cca8f352d558`. 실측: 2026-11-21 운영(`~/me`), 빌드 `453be664` → `57ed971f`(13:48:10Z 재시작).
-- 관련: `RFC-keeper-context-window-in-tokens.md`(이하 창 RFC), `RFC-librarian-lifecycle.md`, #54320.
+- 관련: `RFC-keeper-context-window-in-tokens.md`(이하 창 RFC), `RFC-librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line.md`, #54320.
 
 ## 1. 정할 것 (운영자)
 

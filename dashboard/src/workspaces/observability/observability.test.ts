@@ -13,7 +13,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { routed } from '../../test-support/routed-screen'
 import { WORKSPACE_LOADERS } from '../registry'
-import type { SubroutePreloadCause } from '../types'
+import type { SubroutePreloadCause, WorkspaceViewProps } from '../types'
 import { observabilityViews } from './subroutes'
 
 // Load only the runtime code before timing interactions. Pulse tests below
@@ -173,7 +173,7 @@ describe('/observability/config under ObservabilityWorkspace', () => {
     const view = render(
       h('div', {},
         h(TopBar, {}),
-        routed(Workspace, {
+        routed<Omit<WorkspaceViewProps, 'route'>>(Workspace, {
           subroute,
           onNavigate: navigate,
           onInspect: vi.fn(),

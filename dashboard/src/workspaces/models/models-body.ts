@@ -1,6 +1,7 @@
 /** What the Models screen shows once it has the settings, and what it says when a part of them is not to be had. */
 
 import { useState, type ReactNode } from 'react'
+import { NAV_TRUNK_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { Accounts } from './accounts'
@@ -20,7 +21,7 @@ import { WayBack } from './undo-bar'
 import { say } from './words'
 
 export function Head({ focusKept, children }: { readonly focusKept?: ReturnType<typeof useFocusKept>; readonly children?: ReactNode }) {
-  return html`<header className="mdl-head" ...${focusKept}><h1 id="mdl-title">${say('모델', 'Models')}</h1>${children}</header>`
+  return html`<header className="mdl-head" ...${focusKept}><h1 id="mdl-title">${resolveCopy(NAV_TRUNK_COPY.models)}</h1>${children}</header>`
 }
 
 export function Body() {

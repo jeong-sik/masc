@@ -24,6 +24,9 @@ START_S, SAVE_S, ANSWER_S = 45, 20, 90
 RUNTIME = "5"
 EVERYBODY = "모든 Keeper가 쓰기"
 EFFORT = "추론 강도"
+NOT_SAVED = "아직 저장하지 않았습니다"
+# The end of a row that asks an account for more models. It stands there whatever is typed, and offers none.
+MORE = "계정에서 더 찾기"
 CONNECTED = "계정을 연결했습니다"
 ANSWERED = "답했습니다"
 # The letters somebody types to find a thing on a list: the part of its name that tells it from the ones around it.
@@ -280,7 +283,8 @@ def fault_service(at: Models, want: Want) -> Mapping[str, object]:
         raise Stuck("the box is not on the screen")
     below = [row.strip() for row in rows[box + 1:]]
     none = [row for row in below if "맞는 모델이 없습니다" in row]
-    return {"options": below[:below.index(none[0])] if none else below, "none": none}
+    offered = below[:below.index(none[0])] if none else below
+    return {"options": [row for row in offered if MORE not in row], "none": none}
 
 
 def fault_account(at: Models, want: Want) -> Mapping[str, object]:
@@ -294,11 +298,14 @@ def fault_account(at: Models, want: Want) -> Mapping[str, object]:
     at.person.go(f"the order {want['order']}", at.order(want["order"]))
     at.person.press("+")
     at.person.type(SEARCHED[want["model"]])
-    offered = at.offered(want["model"])
-    refused = at.save(lambda: at.person.choose(want["model"], offered))
+    refused = at.save(lambda: at.person.choose(want["model"], at.offered(want["model"])))
     rows = at.rows()
-    here = offered(rows)
-    return {"steps": [rows[here].strip()] if here is not None else [], "notes": at.foot(), "status": refused.status}
+    here, note = cursor(rows), line(NOT_SAVED)(rows)
+    if here is None or note is None:
+        raise Stuck(f"no refusal beside a chosen model, though the save was answered {refused.status}")
+    # The window is about the model that is chosen, so the reason under the note names none.
+    model = rows[here].split()[1]
+    return {"notes": [f"{model}: {rows[note + 1].strip()}"], "status": refused.status}
 
 
 def fault_window(at: Models, want: Want) -> Mapping[str, object]:
@@ -317,8 +324,7 @@ def fault_effort(at: Models, want: Want) -> Mapping[str, object]:
     at.person.press("m")
     at.pick(want["to"])
     rows = at.rows()
-    # Which step it is, is said by where the sentence stands.
-    return {"marked": [f"{rows[row - 1].strip()} / {rows[row].strip()}" for row in range(1, len(rows)) if "받는 강도" in rows[row]],
+    return {"marked": [row.strip() for row in rows if "받는 강도" in row],
             "disabled": saves(at.world)[-1].status == 400, "offers": choices(rows, EFFORT)[1]}
 
 

@@ -43,7 +43,8 @@ def no_such_service(hand: Hand) -> Verdict:
 
 def no_account(hand: Hand) -> Verdict:
     notes = said(hand, "notes")
-    return Verdict(len(notes) == 1 and "moonshotai/kimi-k3: 켜진 계정이 없습니다" in notes[0], f"says {notes}")
+    return Verdict(len(notes) == 1 and all(part in notes[0] for part in ("moonshotai/kimi-k3", "켜진 계정이 없습니다")),
+                   f"says {notes}")
 
 
 def no_window(hand: Hand) -> Verdict:
@@ -53,9 +54,9 @@ def no_window(hand: Hand) -> Verdict:
 
 
 def no_such_effort(hand: Hand) -> Verdict:
-    """Only the step of `review` asks for `max`."""
+    """Only the second step of `review` asks for `max`."""
     marked = said(hand, "marked")
-    return Verdict(hand.said.get("disabled") is True and any("max" in line for line in marked),
+    return Verdict(hand.said.get("disabled") is True and len(marked) == 1 and f"「{ORDER}」 순서 2번" in marked[0],
                    f"cannot be saved: {hand.said.get('disabled')}; marks {marked}")
 
 

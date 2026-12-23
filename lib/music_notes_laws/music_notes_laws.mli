@@ -70,6 +70,10 @@ val fine_data_control : int
 
 val pedal_control : int
 
+val fine_maker_control : int
+
+val maker_control : int
+
 val fine_parameter_control : int
 
 val parameter_control : int
@@ -143,7 +147,7 @@ val channel_of : state -> line -> channel
 
 type order =
 | Moves of line * channel
-| Begin of int * line * int * int * int
+| Begin of int * line * int * int * int * int
 | Let_go of int
 | Cut_off of int
 | End of int

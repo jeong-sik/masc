@@ -206,6 +206,30 @@ let pedal_control =
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ 0))))))))
 
+(** val fine_maker_control : int **)
+
+let fine_maker_control =
+  sub
+    (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))))))))
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))
+
+(** val maker_control : int **)
+
+let maker_control =
+  sub
+    (mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ 0)))))))))) (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))))))))
+    (Stdlib.Int.succ 0)
+
 (** val fine_parameter_control : int **)
 
 let fine_parameter_control =
@@ -413,11 +437,13 @@ let set_control c which0 value =
   then with_chosen c0 (value, (snd c0.chosen))
   else if (=) which0 fine_parameter_control
        then with_chosen c0 ((fst c0.chosen), value)
-       else if (=) which0 data_control
-            then enter c0 true value
-            else if (=) which0 fine_data_control
-                 then enter c0 false value
-                 else c0
+       else if (||) ((=) which0 maker_control) ((=) which0 fine_maker_control)
+            then with_chosen c0 (most, most)
+            else if (=) which0 data_control
+                 then enter c0 true value
+                 else if (=) which0 fine_data_control
+                      then enter c0 false value
+                      else c0
 
 (** val reset : channel -> channel **)
 
@@ -472,7 +498,7 @@ let channel_of s l =
 
 type order =
 | Moves of line * channel
-| Begin of int * line * int * int * int
+| Begin of int * line * int * int * int * int
 | Let_go of int
 | Cut_off of int
 | End of int
@@ -575,9 +601,9 @@ let rec begin_all l struck0 sounds velocity recordings n =
     let (orders, others) =
       begin_all l struck0 sounds velocity rest (Stdlib.Int.succ n)
     in
-    (((Begin (n, l, sounds, velocity, r.which)) :: orders), ({ number = n;
-    home = l; key = struck0; class0 = r.its_class; fades = r.its_fades; now =
-    Held } :: others))
+    (((Begin (n, l, struck0, sounds, velocity, r.which)) :: orders),
+    ({ number = n; home = l; key = struck0; class0 = r.its_class; fades =
+    r.its_fades; now = Held } :: others))
 
 (** val with_notes : state -> note list -> state **)
 

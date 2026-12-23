@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<7433a6171458d8443b79d23e563b5bea>>
- * @relayHash 9e2077eb218fda037ef9797ca6654d4b
+ * @generated SignedSource<<6077a504cbe25aff0dcc1fdc58316163>>
+ * @relayHash f0b4f81171065accde5ae64b89540b03
  * @lightSyntaxTransform
  */
 
@@ -8,17 +8,29 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 319d39c3efef76f22046f9c8e761244b002e11443ab8e99f6228efddb43bdf9c
+// @relayRequestID 228b17bcde584626f7abb1c350857c53949f20052ae689daa1ea532452141d43
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
 export type ConnectorFeedReadQuery$variables = {
   after?: string | null | undefined;
-  first: number;
+  before?: string | null | undefined;
+  first?: number | null | undefined;
   keepers?: ReadonlyArray<string> | null | undefined;
+  last?: number | null | undefined;
 };
 export type ConnectorFeedReadQuery$data = {
   readonly connectorTurns: {
+    readonly edges: ReadonlyArray<{
+      readonly node: {
+        readonly id: string;
+      };
+    }>;
+    readonly lookedBackTo: number | null | undefined;
+    readonly pageInfo: {
+      readonly hasPreviousPage: boolean;
+      readonly startCursor: string | null | undefined;
+    };
     readonly unread: ReadonlyArray<{
       readonly detail: string;
       readonly keeperName: string;
@@ -40,18 +52,33 @@ var v0 = {
 v1 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "first"
+  "name": "before"
 },
 v2 = {
   "defaultValue": null,
   "kind": "LocalArgument",
+  "name": "first"
+},
+v3 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
   "name": "keepers"
 },
-v3 = [
+v4 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "last"
+},
+v5 = [
   {
     "kind": "Variable",
     "name": "after",
     "variableName": "after"
+  },
+  {
+    "kind": "Variable",
+    "name": "before",
+    "variableName": "before"
   },
   {
     "kind": "Variable",
@@ -62,23 +89,56 @@ v3 = [
     "kind": "Variable",
     "name": "keepers",
     "variableName": "keepers"
+  },
+  {
+    "kind": "Variable",
+    "name": "last",
+    "variableName": "last"
   }
 ],
-v4 = {
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "id",
+  "storageKey": null
+},
+v7 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "startCursor",
+  "storageKey": null
+},
+v8 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "hasPreviousPage",
+  "storageKey": null
+},
+v9 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "lookedBackTo",
+  "storageKey": null
+},
+v10 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "keeperName",
   "storageKey": null
 },
-v5 = {
+v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "detail",
   "storageKey": null
 },
-v6 = {
+v12 = {
   "alias": null,
   "args": null,
   "concreteType": "ConnectorTurnsUnread",
@@ -86,44 +146,37 @@ v6 = {
   "name": "unread",
   "plural": true,
   "selections": [
-    (v4/*:: as any*/),
-    (v5/*:: as any*/)
+    (v10/*:: as any*/),
+    (v11/*:: as any*/)
   ],
   "storageKey": null
 },
-v7 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "id",
-  "storageKey": null
-},
-v8 = {
+v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "__typename",
   "storageKey": null
 },
-v9 = {
+v14 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "title",
   "storageKey": null
 },
-v10 = [
-  (v9/*:: as any*/),
-  (v7/*:: as any*/)
+v15 = [
+  (v14/*:: as any*/),
+  (v6/*:: as any*/)
 ],
-v11 = {
+v16 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "providerId",
   "storageKey": null
 },
-v12 = {
+v17 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
@@ -135,46 +188,22 @@ return {
     "argumentDefinitions": [
       (v0/*:: as any*/),
       (v1/*:: as any*/),
-      (v2/*:: as any*/)
+      (v2/*:: as any*/),
+      (v3/*:: as any*/),
+      (v4/*:: as any*/)
     ],
     "kind": "Fragment",
     "metadata": null,
     "name": "ConnectorFeedReadQuery",
     "selections": [
       {
-        "args": (v3/*:: as any*/),
+        "args": (v5/*:: as any*/),
         "kind": "FragmentSpread",
         "name": "ConnectorFeed_turns"
       },
       {
         "alias": null,
-        "args": (v3/*:: as any*/),
-        "concreteType": "ConnectorTurnsConnection",
-        "kind": "LinkedField",
-        "name": "connectorTurns",
-        "plural": false,
-        "selections": [
-          (v6/*:: as any*/)
-        ],
-        "storageKey": null
-      }
-    ],
-    "type": "Query",
-    "abstractKey": null
-  },
-  "kind": "Request",
-  "operation": {
-    "argumentDefinitions": [
-      (v1/*:: as any*/),
-      (v0/*:: as any*/),
-      (v2/*:: as any*/)
-    ],
-    "kind": "Operation",
-    "name": "ConnectorFeedReadQuery",
-    "selections": [
-      {
-        "alias": null,
-        "args": (v3/*:: as any*/),
+        "args": (v5/*:: as any*/),
         "concreteType": "ConnectorTurnsConnection",
         "kind": "LinkedField",
         "name": "connectorTurns",
@@ -196,8 +225,73 @@ return {
                 "name": "node",
                 "plural": false,
                 "selections": [
-                  (v7/*:: as any*/),
-                  (v4/*:: as any*/),
+                  (v6/*:: as any*/)
+                ],
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "PageInfo",
+            "kind": "LinkedField",
+            "name": "pageInfo",
+            "plural": false,
+            "selections": [
+              (v7/*:: as any*/),
+              (v8/*:: as any*/)
+            ],
+            "storageKey": null
+          },
+          (v9/*:: as any*/),
+          (v12/*:: as any*/)
+        ],
+        "storageKey": null
+      }
+    ],
+    "type": "Query",
+    "abstractKey": null
+  },
+  "kind": "Request",
+  "operation": {
+    "argumentDefinitions": [
+      (v2/*:: as any*/),
+      (v0/*:: as any*/),
+      (v4/*:: as any*/),
+      (v1/*:: as any*/),
+      (v3/*:: as any*/)
+    ],
+    "kind": "Operation",
+    "name": "ConnectorFeedReadQuery",
+    "selections": [
+      {
+        "alias": null,
+        "args": (v5/*:: as any*/),
+        "concreteType": "ConnectorTurnsConnection",
+        "kind": "LinkedField",
+        "name": "connectorTurns",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "ConnectorTurnsEdge",
+            "kind": "LinkedField",
+            "name": "edges",
+            "plural": true,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "KeeperTurn",
+                "kind": "LinkedField",
+                "name": "node",
+                "plural": false,
+                "selections": [
+                  (v6/*:: as any*/),
+                  (v10/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -213,7 +307,7 @@ return {
                     "name": "cause",
                     "plural": false,
                     "selections": [
-                      (v8/*:: as any*/),
+                      (v13/*:: as any*/),
                       {
                         "kind": "InlineFragment",
                         "selections": [
@@ -224,7 +318,7 @@ return {
                             "name": "scheduleId",
                             "storageKey": null
                           },
-                          (v9/*:: as any*/)
+                          (v14/*:: as any*/)
                         ],
                         "type": "KeeperTurnScheduleCause",
                         "abstractKey": null
@@ -246,7 +340,7 @@ return {
                             "kind": "LinkedField",
                             "name": "task",
                             "plural": false,
-                            "selections": (v10/*:: as any*/),
+                            "selections": (v15/*:: as any*/),
                             "storageKey": null
                           }
                         ],
@@ -270,7 +364,7 @@ return {
                             "kind": "LinkedField",
                             "name": "post",
                             "plural": false,
-                            "selections": (v10/*:: as any*/),
+                            "selections": (v15/*:: as any*/),
                             "storageKey": null
                           }
                         ],
@@ -309,8 +403,8 @@ return {
                     "name": "subjects",
                     "plural": true,
                     "selections": [
-                      (v11/*:: as any*/),
-                      (v12/*:: as any*/),
+                      (v16/*:: as any*/),
+                      (v17/*:: as any*/),
                       {
                         "alias": null,
                         "args": null,
@@ -371,8 +465,8 @@ return {
                     "name": "services",
                     "plural": true,
                     "selections": [
-                      (v11/*:: as any*/),
-                      (v12/*:: as any*/),
+                      (v16/*:: as any*/),
+                      (v17/*:: as any*/),
                       {
                         "alias": null,
                         "args": null,
@@ -405,7 +499,7 @@ return {
                     "name": "closing",
                     "plural": false,
                     "selections": [
-                      (v8/*:: as any*/),
+                      (v13/*:: as any*/),
                       {
                         "kind": "InlineFragment",
                         "selections": [
@@ -437,7 +531,7 @@ return {
                       {
                         "kind": "InlineFragment",
                         "selections": [
-                          (v5/*:: as any*/)
+                          (v11/*:: as any*/)
                         ],
                         "type": "KeeperTurnClosingUnavailable",
                         "abstractKey": null
@@ -445,7 +539,7 @@ return {
                     ],
                     "storageKey": null
                   },
-                  (v8/*:: as any*/)
+                  (v13/*:: as any*/)
                 ],
                 "storageKey": null
               },
@@ -480,15 +574,10 @@ return {
                 "kind": "ScalarField",
                 "name": "hasNextPage",
                 "storageKey": null
-              }
+              },
+              (v8/*:: as any*/),
+              (v7/*:: as any*/)
             ],
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "lookedBackTo",
             "storageKey": null
           },
           {
@@ -498,13 +587,14 @@ return {
             "name": "hiddenKeepers",
             "storageKey": null
           },
-          (v6/*:: as any*/)
+          (v9/*:: as any*/),
+          (v12/*:: as any*/)
         ],
         "storageKey": null
       },
       {
         "alias": null,
-        "args": (v3/*:: as any*/),
+        "args": (v5/*:: as any*/),
         "filters": [
           "keepers"
         ],
@@ -516,16 +606,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "9e2077eb218fda037ef9797ca6654d4b",
-    "id": "319d39c3efef76f22046f9c8e761244b002e11443ab8e99f6228efddb43bdf9c",
+    "cacheID": "f0b4f81171065accde5ae64b89540b03",
+    "id": "228b17bcde584626f7abb1c350857c53949f20052ae689daa1ea532452141d43",
     "metadata": {},
     "name": "ConnectorFeedReadQuery",
     "operationKind": "query",
-    "text": "query ConnectorFeedReadQuery(\n  $first: Int!\n  $after: String\n  $keepers: [String!]\n) {\n  ...ConnectorFeed_turns_2bvA5N\n  connectorTurns(first: $first, after: $after, keepers: $keepers) {\n    unread {\n      keeperName\n      detail\n    }\n  }\n}\n\nfragment ConnectorFeedPost_turn on KeeperTurn {\n  keeperName\n  turnRef\n  openedAt\n  closedAt\n  callsUntil\n  outcome\n  services {\n    providerId\n    label\n    calls\n    failed\n    held\n  }\n  closing {\n    __typename\n    ... on KeeperTurnClosingText {\n      text\n    }\n    ... on KeeperTurnClosingAbsent {\n      reason\n    }\n    ... on KeeperTurnClosingUnavailable {\n      detail\n    }\n  }\n}\n\nfragment ConnectorFeed_turns_2bvA5N on Query {\n  connectorTurns(first: $first, after: $after, keepers: $keepers) {\n    edges {\n      node {\n        id\n        keeperName\n        closedAt\n        cause {\n          __typename\n          ... on KeeperTurnScheduleCause {\n            scheduleId\n            title\n          }\n          ... on KeeperTurnTaskCause {\n            taskId\n            task {\n              title\n              id\n            }\n          }\n          ... on KeeperTurnBoardCause {\n            postId\n            post {\n              title\n              id\n            }\n          }\n          ... on KeeperTurnOtherCause {\n            kind\n            sender\n          }\n        }\n        subjects {\n          providerId\n          label\n          reference\n          opaque\n          url\n        }\n        ...ConnectorFeedPost_turn\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    lookedBackTo\n    hiddenKeepers\n  }\n}\n"
+    "text": "query ConnectorFeedReadQuery(\n  $first: Int\n  $after: String\n  $last: Int\n  $before: String\n  $keepers: [String!]\n) {\n  ...ConnectorFeed_turns_31ejfa\n  connectorTurns(first: $first, after: $after, last: $last, before: $before, keepers: $keepers) {\n    edges {\n      node {\n        id\n      }\n    }\n    pageInfo {\n      startCursor\n      hasPreviousPage\n    }\n    lookedBackTo\n    unread {\n      keeperName\n      detail\n    }\n  }\n}\n\nfragment ConnectorFeedPost_turn on KeeperTurn {\n  keeperName\n  turnRef\n  openedAt\n  closedAt\n  callsUntil\n  outcome\n  services {\n    providerId\n    label\n    calls\n    failed\n    held\n  }\n  closing {\n    __typename\n    ... on KeeperTurnClosingText {\n      text\n    }\n    ... on KeeperTurnClosingAbsent {\n      reason\n    }\n    ... on KeeperTurnClosingUnavailable {\n      detail\n    }\n  }\n}\n\nfragment ConnectorFeed_turns_31ejfa on Query {\n  connectorTurns(first: $first, after: $after, last: $last, before: $before, keepers: $keepers) {\n    edges {\n      node {\n        id\n        keeperName\n        closedAt\n        cause {\n          __typename\n          ... on KeeperTurnScheduleCause {\n            scheduleId\n            title\n          }\n          ... on KeeperTurnTaskCause {\n            taskId\n            task {\n              title\n              id\n            }\n          }\n          ... on KeeperTurnBoardCause {\n            postId\n            post {\n              title\n              id\n            }\n          }\n          ... on KeeperTurnOtherCause {\n            kind\n            sender\n          }\n        }\n        subjects {\n          providerId\n          label\n          reference\n          opaque\n          url\n        }\n        ...ConnectorFeedPost_turn\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n      hasPreviousPage\n      startCursor\n    }\n    hiddenKeepers\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "1dadeed5c536442cd6850d17ed630cde";
+(node as any).hash = "9cb2d84d13e81dc34dac3a4038349ccd";
 
 export default node;

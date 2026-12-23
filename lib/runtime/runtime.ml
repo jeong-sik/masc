@@ -2959,7 +2959,7 @@ let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot
        alone, so its ids must exist in both registries; #32653 measured
        the catalog-id form failing at dispatch 27 times on 2026-08-29. *)
     Printf.sprintf
-      "lane %S slot %d (%S) names a binding (provider %S, api-name %S) that is not an exact-output target; this lane dispatches by runtime id, so an HTTP slot must resolve as both a runtime and a target; give the catalog a target for model %S"
+      "lane %S slot %d (%S) asks account %S for model %S, which is not an exact-output target; this lane dispatches by runtime id, so an HTTP slot must resolve as both a runtime and a target; give the catalog a target for model %S"
       slot.lane_id
       slot.position
       slot.slot_id
@@ -2968,7 +2968,7 @@ let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot
       api_name
   | Diagnosed (Runtime_exact_output_registry.Configured_runtime_only { provider_id; api_name }) ->
     Printf.sprintf
-      "lane %S slot %d (%S) names a binding (provider %S, api-name %S) that is not an exact-output target; this lane dispatches by admitted target, so name a catalog target for model %S"
+      "lane %S slot %d (%S) asks account %S for model %S, which is not an exact-output target; this lane dispatches by admitted target, so name a catalog target for model %S"
       slot.lane_id
       slot.position
       slot.slot_id

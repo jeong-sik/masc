@@ -124,14 +124,26 @@ Definition is_waited_for {request : Type} (same : request -> request -> bool) (w
   end.
 
 (** Whether a grade is asked for now: when the answer arrives, with no line
-    yet, and again whenever the operator starts another quiz. *)
+    yet, and again whenever the operator starts another quiz. An objection is
+    the last line only when the worker stopped before it wrote the request. *)
 Definition wants_a_grade {id request : Type} (answer : response id) (lines : list (line request)) : bool :=
   match standing_of lines with
   | Failed_for _ => true
   | Nothing_asked => match answer with Wrote => true | Chose _ => false | Left_out => false end
   | Waits_for _ => false
   | Settled => false
-  | Only_objected => false
+  | Only_objected => true
+  end.
+
+(** Whether the last objection still waits for a judgment. The next request then
+    carries what the operator wrote, also when the request before it failed. *)
+Fixpoint unheard {request : Type} (lines : list (line request)) : bool :=
+  match lines with
+  | [] => false
+  | Objected :: _ => true
+  | Judged _ _ :: _ => false
+  | Asked_for _ :: older => unheard older
+  | Could_not _ :: older => unheard older
   end.
 
 (** A request that is larger than the host takes ends at once. *)
@@ -215,32 +227,6 @@ Fixpoint streak (tries : list verdict) : nat :=
 
 (** ---- The log that the worker writes ---- *)
 
-(** One request, newest line first. *)
-Definition asking {request : Type} (fits : bool) (which : request) : list (line request) :=
-  match once_asked fits with
-  | It_waits => [Asked_for which]
-  | It_failed => [Could_not which; Asked_for which]
-  end.
-
-(** Everything the worker writes about one answer. An objection and its request
-    are one write, and so are an answer and its first request. *)
-Inductive history {id request : Type} (same : request -> request -> bool) (answer : response id)
-    : list (line request) -> Prop :=
-  | It_arrived : forall fits which,
-      history same answer (if wants_a_grade answer (@nil (line request)) then asking fits which else [])
-  | A_judgment : forall lines which how,
-      history same answer lines -> is_waited_for same which lines = true ->
-      history same answer (Judged which how :: lines)
-  | A_failure : forall lines which,
-      history same answer lines -> is_waited_for same which lines = true ->
-      history same answer (Could_not which :: lines)
-  | Another_quiz : forall lines fits which,
-      history same answer lines -> wants_a_grade answer lines = true ->
-      history same answer (asking fits which ++ lines)
-  | An_objection : forall lines fits which,
-      history same answer lines -> object_to true lines = Take_it ->
-      history same answer (asking fits which ++ Objected :: lines).
-
 (** Any log at all in which every line was allowed. *)
 Definition is_request {request : Type} (same : request -> request -> bool) (which : request) (one : line request) : bool :=
   match one with Asked_for this => same this which | Judged _ _ | Could_not _ | Objected => false end.
@@ -297,49 +283,27 @@ Proof.
   - destruct (all_in same chosen right && all_in same right chosen); [left|right]; reflexivity.
 Qed.
 
-Lemma asking_stands : forall (request : Type) fits (which : request) older,
-  (standing_of (asking fits which ++ older) = Waits_for which
-   \/ standing_of (asking fits which ++ older) = Failed_for which)
-  /\ last_judgment (asking fits which ++ older) = last_judgment older.
-Proof. intros request [|] which older; cbn; split; auto. Qed.
-
-Lemma written_is_followed : forall (id request : Type) (same : request -> request -> bool) lines,
-  history same (@Wrote id) lines ->
-  (exists which, standing_of lines = Waits_for which)
-  \/ (exists which, standing_of lines = Failed_for which)
-  \/ (exists how, last_judgment lines = Some how).
-Proof.
-  intros id request same lines H.
-  destruct H as [fits which | lines which how H M | lines which H M | lines fits which H W | lines fits which H W].
-  - cbn [wants_a_grade standing_of]. rewrite <- (app_nil_r (asking fits which)).
-    destruct (asking_stands request fits which []) as ([S|S] & _); rewrite S; eauto.
-  - right. right. exists how. reflexivity.
-  - right. left. exists which. reflexivity.
-  - destruct (asking_stands request fits which lines) as ([S|S] & _); rewrite S; eauto.
-  - destruct (asking_stands request fits which (Objected :: lines)) as ([S|S] & _); rewrite S; eauto.
-Qed.
-
-(** No answer is lost: each one is graded, or its grade is on its way, or the
-    row says that grading failed. *)
+(** No answer is lost, whatever the log holds: each one is graded, or its grade
+    is on its way, or the next quiz asks for it. *)
 Theorem no_answer_is_lost :
-  forall (id request : Type) (same_id : id -> id -> bool) (same : request -> request -> bool)
-         (answer : response id) right lines what,
-    history same answer lines ->
+  forall (id request : Type) (same_id : id -> id -> bool) (answer : response id) right
+         (lines : list (line request)) what,
     worth_of same_id answer right lines = Worth what ->
     what <> Awaiting_judgment
     \/ (exists which, standing_of lines = Waits_for which)
-    \/ (exists which, standing_of lines = Failed_for which).
+    \/ wants_a_grade answer lines = true.
 Proof.
-  intros id request same_id same answer right lines what H E.
-  destruct answer as [chosen| |].
-  - left. intros ->. unfold worth_of in E.
-    destruct (last_judgment lines) as [[| |]|]; cbn [judged] in E; try discriminate E.
-    unfold by_key in E. destruct right as [ids|]; [|discriminate E].
-    destruct (same_choices same_id chosen ids); discriminate E.
-  - destruct (written_is_followed id request same lines H) as [W|[F|(how & J)]]; [auto|auto|].
-    left. unfold worth_of in E. rewrite J in E. destruct how; cbn [judged] in E; injection E as <-; discriminate.
-  - left. intros ->. unfold worth_of in E.
-    destruct (last_judgment lines) as [[| |]|]; cbn [judged by_key] in E; discriminate E.
+  intros id request same_id answer right lines what E.
+  destruct lines as [|[which|which how|which|] older].
+  - destruct answer as [chosen| |].
+    + left. intros ->. unfold worth_of in E. cbn [last_judgment] in E. unfold by_key in E.
+      destruct right as [ids|]; [|discriminate E]. destruct (same_choices same_id chosen ids); discriminate E.
+    + right. right. reflexivity.
+    + left. intros ->. unfold worth_of in E. cbn [last_judgment by_key] in E. discriminate E.
+  - right. left. exists which. reflexivity.
+  - left. intros ->. unfold worth_of in E. cbn [last_judgment] in E. destruct how; discriminate E.
+  - right. right. reflexivity.
+  - right. right. reflexivity.
 Qed.
 
 (** A written answer is never called right or wrong without a judgment. *)
@@ -391,6 +355,26 @@ Proof.
   - intros (which & ->). reflexivity.
   - intros (which & ->). reflexivity.
   - intros ->. reflexivity.
+Qed.
+
+(** An objection is not forgotten. It stays until a judgment answers it, also
+    when a request fails or was never written, and until then a request is on
+    its way or the next quiz asks again. *)
+Theorem an_objection_stays_until_it_is_judged :
+  forall (id request : Type) (answer : response id) (lines : list (line request)),
+    unheard (Objected :: lines) = true
+    /\ (forall next, unheard lines = true -> (forall which how, next <> Judged which how) ->
+          unheard (next :: lines) = true)
+    /\ (unheard lines = true ->
+          (exists which, standing_of lines = Waits_for which) \/ wants_a_grade answer lines = true).
+Proof.
+  intros id request answer lines. split; [reflexivity|]. split.
+  - intros [which|which how|which|] U N; cbn [unheard]; try exact U; try reflexivity.
+    destruct (N which how eq_refl).
+  - intros U. destruct lines as [|[which|which how|which|] older]; try discriminate U.
+    + left. exists which. reflexivity.
+    + right. reflexivity.
+    + right. reflexivity.
 Qed.
 
 (** The operator can object to every answer, except while a grade for it is on
@@ -488,3 +472,352 @@ Proof.
         [destruct IH as (rest & R & N); exists rest; split; [cbn; f_equal; exact R | exact N]
         | eexists; split; [reflexivity | intros rest; discriminate] ..].
 Qed.
+
+(** ---- What the scores say ---- *)
+
+Record tally := { right_ones : nat; wrong_ones : nat; left_out_ones : nat; waiting_ones : nat; void_ones : nat }.
+
+Fixpoint tallied (these : list verdict) : tally :=
+  match these with
+  | [] => {| right_ones := 0; wrong_ones := 0; left_out_ones := 0; waiting_ones := 0; void_ones := 0 |}
+  | what :: rest =>
+    let so_far := tallied rest in
+    {| right_ones := (match what with Correct => S (right_ones so_far) | Incorrect | Skipped | Awaiting_judgment | Void => right_ones so_far end);
+       wrong_ones := (match what with Incorrect => S (wrong_ones so_far) | Correct | Skipped | Awaiting_judgment | Void => wrong_ones so_far end);
+       left_out_ones := (match what with Skipped => S (left_out_ones so_far) | Correct | Incorrect | Awaiting_judgment | Void => left_out_ones so_far end);
+       waiting_ones := (match what with Awaiting_judgment => S (waiting_ones so_far) | Correct | Incorrect | Skipped | Void => waiting_ones so_far end);
+       void_ones := (match what with Void => S (void_ones so_far) | Correct | Incorrect | Skipped | Awaiting_judgment => void_ones so_far end) |}
+  end.
+
+(** What the score is out of. *)
+Definition in_the_score (these : tally) : nat := right_ones these + wrong_ones these + left_out_ones these.
+
+Section Days.
+Context {day : Type}.
+Variable not_after : day -> day -> bool.
+
+Definition later (one than : day) : bool := negb (not_after one than).
+
+Fixpoint first_on_a_later_day (than : day) (tries : list (day * verdict)) : option verdict :=
+  match tries with
+  | [] => None
+  | (its, what) :: rest => if later its than then Some what else first_on_a_later_day than rest
+  end.
+
+(** The answers that count, oldest first. The first miss that was followed by
+    an answer on a later day decides, and that answer says how. *)
+Fixpoint after_a_miss (tries : list (day * verdict)) : option bool :=
+  match tries with
+  | [] => None
+  | (its, what) :: rest =>
+    if missed what then
+      match first_on_a_later_day its rest with
+      | Some Correct => Some true
+      | Some Incorrect | Some Skipped | Some Awaiting_judgment | Some Void => Some false
+      | None => after_a_miss rest
+      end
+    else after_a_miss rest
+  end.
+
+(** Whether the operator learned what was missed: [None] when nothing was
+    missed, or when it was not asked again on a later day. The tries come oldest
+    first. *)
+Definition recovered (tries : list (day * verdict)) : option bool :=
+  after_a_miss (filter (fun one => graded (snd one)) tries).
+
+(** From [start], or from the first answer on, up to the day of the last one. *)
+Definition in_window (start : option day) (last its : day) : bool :=
+  match start with
+  | None => true
+  | Some from => not_after from its && not_after its last
+  end.
+
+Definition scored_in {topic : Type} (start : option day) (last : day) (these : list (topic * (day * verdict)))
+  : list (topic * verdict) :=
+  map (fun one => (fst one, snd (snd one)))
+    (filter (fun one => graded (snd (snd one)) && in_window start last (fst (snd one))) these).
+End Days.
+
+Section Topics.
+Context {topic : Type}.
+Variable same_topic : topic -> topic -> bool.
+(** Breaks a tie. *)
+Variable named_before : topic -> topic -> bool.
+
+Fixpoint one_more (about : topic) (so_far : list (topic * nat)) : list (topic * nat) :=
+  match so_far with
+  | [] => [(about, 1)]
+  | (one, count) :: rest => if same_topic about one then (one, S count) :: rest else (one, count) :: one_more about rest
+  end.
+
+Fixpoint misses_by_topic (these : list (topic * verdict)) : list (topic * nat) :=
+  match these with
+  | [] => []
+  | (about, what) :: rest => if missed what then one_more about (misses_by_topic rest) else misses_by_topic rest
+  end.
+
+Definition goes_first (one other : topic * nat) : bool :=
+  if snd other <? snd one then true
+  else if snd one <? snd other then false
+  else named_before (fst one) (fst other).
+
+Fixpoint put (one : topic * nat) (these : list (topic * nat)) : list (topic * nat) :=
+  match these with
+  | [] => [one]
+  | first :: rest => if goes_first one first then one :: first :: rest else first :: put one rest
+  end.
+
+Fixpoint sorted (these : list (topic * nat)) : list (topic * nat) :=
+  match these with [] => [] | one :: rest => put one (sorted rest) end.
+
+Definition most_missed (shown : nat) (these : list (topic * verdict)) : list (topic * nat) :=
+  firstn shown (sorted (misses_by_topic these)).
+
+(** How often it was missed, for the proofs. *)
+Definition times_missed (about : topic) (these : list (topic * verdict)) : nat :=
+  length (filter (fun one => same_topic about (fst one) && missed (snd one)) these).
+End Topics.
+
+(** Every answer is in the counts once, and the score is out of the answers
+    that were graded. *)
+Theorem every_answer_is_counted_once : forall these,
+  let counts := tallied these in
+  right_ones counts + wrong_ones counts + left_out_ones counts + waiting_ones counts + void_ones counts = length these
+  /\ in_the_score counts = length (filter graded these).
+Proof.
+  intros these counts. subst counts. unfold in_the_score.
+  induction these as [|what rest IH]; [split; reflexivity|]. destruct IH as (A & B).
+  destruct what; cbn [tallied right_ones wrong_ones left_out_ones waiting_ones void_ones filter graded length]; split; lia.
+Qed.
+
+Lemma found_on_a_later_day : forall (day : Type) (not_after : day -> day -> bool) than tries what,
+  first_on_a_later_day not_after than tries = Some what ->
+  exists before its after, tries = before ++ (its, what) :: after /\ later not_after its than = true
+    /\ (forall one, In one before -> later not_after (fst one) than = false).
+Proof.
+  intros day not_after than tries what. induction tries as [|(its, this) rest IH]; cbn [first_on_a_later_day]; intros H.
+  - discriminate H.
+  - destruct (later not_after its than) eqn:L.
+    + injection H as ->. exists [], its, rest. split; [reflexivity|]. split; [exact L|]. intros one [].
+    + destruct (IH H) as (before & that & after & -> & L' & N). exists ((its, this) :: before), that, after.
+      split; [reflexivity|]. split; [exact L'|]. intros one [<- | I]; [exact L | exact (N one I)].
+Qed.
+
+Lemma none_on_a_later_day : forall (day : Type) (not_after : day -> day -> bool) than tries,
+  first_on_a_later_day not_after than tries = None ->
+  forall one, In one tries -> later not_after (fst one) than = false.
+Proof.
+  intros day not_after than tries. induction tries as [|(its, this) rest IH]; cbn [first_on_a_later_day]; intros H one I.
+  - destruct I.
+  - destruct (later not_after its than) eqn:L; [discriminate H|]. destruct I as [<- | I]; [exact L | exact (IH H one I)].
+Qed.
+
+(** Something counts as learned only when it was missed and the first answer on
+    a later day was right. The right answer on the same day is not enough. *)
+Theorem learned_means_right_on_a_later_day :
+  forall (day : Type) (not_after : day -> day -> bool) tries,
+    recovered not_after tries = Some true ->
+    exists before missed_on how between right_on after,
+      filter (fun one => graded (snd one)) tries
+        = before ++ (missed_on, how) :: between ++ (right_on, Correct) :: after
+      /\ missed how = true /\ later not_after right_on missed_on = true
+      /\ (forall one, In one between -> later not_after (fst one) missed_on = false).
+Proof.
+  intros day not_after tries. unfold recovered.
+  induction (filter (fun one => graded (snd one)) tries) as [|(its, what) rest IH]; cbn [after_a_miss]; intros H.
+  - discriminate H.
+  - assert (Older : after_a_miss not_after rest = Some true ->
+        exists before missed_on how between right_on after,
+          (its, what) :: rest = before ++ (missed_on, how) :: between ++ (right_on, Correct) :: after
+          /\ missed how = true /\ later not_after right_on missed_on = true
+          /\ (forall one, In one between -> later not_after (fst one) missed_on = false)).
+    { intros R. destruct (IH R) as (before & d & how & between & d' & after & -> & Q).
+      exists ((its, what) :: before), d, how, between, d', after. split; [reflexivity | exact Q]. }
+    destruct (missed what) eqn:Miss; [|exact (Older H)].
+    destruct (first_on_a_later_day not_after its rest) as [next|] eqn:F; [|exact (Older H)].
+    destruct next; try discriminate H.
+    destruct (found_on_a_later_day day not_after its rest Correct F) as (between & d' & after & -> & L & N).
+    exists [], its, what, between, d', after. split; [reflexivity|]. split; [exact Miss|]. split; [exact L | exact N].
+Qed.
+
+(** What was missed and not asked again on a later day counts neither way. *)
+Theorem a_miss_waits_for_a_later_day :
+  forall (day : Type) (not_after : day -> day -> bool) tries,
+    recovered not_after tries = None ->
+    forall before missed_on how after,
+      filter (fun one => graded (snd one)) tries = before ++ (missed_on, how) :: after -> missed how = true ->
+      forall one, In one after -> later not_after (fst one) missed_on = false.
+Proof.
+  intros day not_after tries. unfold recovered.
+  induction (filter (fun one => graded (snd one)) tries) as [|(its, what) rest IH]; intros H before d how after E Miss.
+  - destruct before; discriminate E.
+  - cbn [after_a_miss] in H. destruct before as [|first before]; cbn [app] in E.
+    + injection E as -> -> ->. rewrite Miss in H.
+      destruct (first_on_a_later_day not_after d after) as [next|] eqn:F; [destruct next; discriminate H|].
+      exact (none_on_a_later_day day not_after d after F).
+    + injection E as _ E. refine (IH _ before d how after E Miss).
+      destruct (missed what); [|exact H].
+      destruct (first_on_a_later_day not_after its rest) as [next|]; [destruct next; discriminate H | exact H].
+Qed.
+
+(** An answer that counts for the last day counts for the last week, and one
+    that counts for the last week counts for all time. *)
+Theorem a_longer_window_holds_the_shorter :
+  forall (day topic : Type) (not_after : day -> day -> bool),
+    (forall a b c, not_after a b = true -> not_after b c = true -> not_after a c = true) ->
+    forall (these : list (topic * (day * verdict))) from earlier last one,
+      not_after earlier from = true ->
+      In one (scored_in not_after (Some from) last these) ->
+      In one (scored_in not_after (Some earlier) last these) /\ In one (scored_in not_after None last these).
+Proof.
+  intros day topic not_after Trans these from earlier last one E I. unfold scored_in in *.
+  apply in_map_iff in I. destruct I as (it & <- & I). apply filter_In in I. destruct I as (I & W). cbn beta in W.
+  apply andb_true_iff in W. destruct W as (G & W). cbn [in_window] in W. apply andb_true_iff in W. destruct W as (F & L).
+  split; apply in_map_iff; exists it; (split; [reflexivity|]); apply filter_In; (split; [exact I|]); cbn beta;
+    rewrite G; cbn [andb in_window]; [|reflexivity].
+  rewrite (Trans _ _ _ E F), L. reflexivity.
+Qed.
+
+Section Most_missed.
+Context {topic : Type}.
+Variable same_topic : topic -> topic -> bool.
+Variable named_before : topic -> topic -> bool.
+Hypothesis same_is_equal : forall a b, same_topic a b = true <-> a = b.
+
+Lemma same_itself : forall about, same_topic about about = true.
+Proof. intros about. apply same_is_equal. reflexivity. Qed.
+
+(** What a list of counts says of one topic. *)
+Definition count_of (about : topic) (counts : list (topic * nat)) : nat :=
+  match find (fun one => same_topic about (fst one)) counts with Some (_, count) => count | None => 0 end.
+
+Lemma count_after_one_more : forall about counts other,
+  count_of other (one_more same_topic about counts)
+  = (if same_topic other about then S (count_of other counts) else count_of other counts).
+Proof.
+  intros about counts other. unfold count_of. induction counts as [|(one, count) rest IH]; cbn [one_more find fst].
+  - destruct (same_topic other about); reflexivity.
+  - destruct (same_topic about one) eqn:A; cbn [find fst].
+    + apply same_is_equal in A. subst one. destruct (same_topic other about); reflexivity.
+    + destruct (same_topic other one) eqn:B.
+      * apply same_is_equal in B. subst one. destruct (same_topic other about) eqn:C; [|reflexivity].
+        apply same_is_equal in C. subst other. rewrite same_itself in A. discriminate A.
+      * exact IH.
+Qed.
+
+Lemma names_after_one_more : forall about counts other,
+  In other (map fst (one_more same_topic about counts)) <-> other = about \/ In other (map fst counts).
+Proof.
+  intros about counts other. induction counts as [|(one, count) rest IH]; cbn [one_more map fst].
+  - split; [intros [<- | []]; left; reflexivity | intros [-> | []]; left; reflexivity].
+  - destruct (same_topic about one) eqn:A; cbn [map fst In].
+    + apply same_is_equal in A. subst one. split; [intros H; right; exact H|].
+      intros [-> | H]; [left; reflexivity | exact H].
+    + rewrite IH. split; intros H; destruct H as [H | [H | H]]; auto.
+Qed.
+
+Lemma each_topic_once : forall these, NoDup (map fst (misses_by_topic same_topic these)).
+Proof.
+  intros these. induction these as [|(about, what) rest IH]; cbn [misses_by_topic]; [constructor|].
+  destruct (missed what); [|exact IH]. revert IH.
+  induction (misses_by_topic same_topic rest) as [|(one, count) others IH2]; intros IH; cbn [one_more map fst].
+  - constructor; [intros [] | constructor].
+  - cbn [map fst] in IH. inversion IH as [|x l N D]; subst. destruct (same_topic about one) eqn:A; cbn [map fst].
+    + exact IH.
+    + constructor; [|exact (IH2 D)]. rewrite names_after_one_more. intros [E | I]; [|exact (N I)].
+      subst one. rewrite same_itself in A. discriminate A.
+Qed.
+
+Lemma counts_are_the_misses : forall these about,
+  count_of about (misses_by_topic same_topic these) = times_missed same_topic about these.
+Proof.
+  intros these about. unfold times_missed. induction these as [|(one, what) rest IH]; cbn [misses_by_topic]; [reflexivity|].
+  cbn [filter fst snd]. destruct (missed what).
+  - rewrite count_after_one_more. destruct (same_topic about one); cbn [andb length]; rewrite IH; reflexivity.
+  - rewrite andb_false_r. exact IH.
+Qed.
+
+Lemma listed_with_its_count : forall counts about count,
+  NoDup (map fst counts) -> In (about, count) counts -> count_of about counts = count.
+Proof.
+  intros counts about count. unfold count_of. induction counts as [|(one, its) rest IH]; intros D I; [destruct I|].
+  cbn [map fst] in D. inversion D as [|x l N D']; subst. cbn [find fst]. destruct I as [E | I].
+  - injection E as -> ->. rewrite same_itself. reflexivity.
+  - destruct (same_topic about one) eqn:A; [|exact (IH D' I)].
+    apply same_is_equal in A. subst one. destruct N. apply in_map_iff. exists (about, count). split; [reflexivity | exact I].
+Qed.
+
+Lemma put_keeps : forall one these other, In other (put named_before one these) <-> other = one \/ In other these.
+Proof.
+  intros one these other. induction these as [|first rest IH]; cbn [put].
+  - split; [intros [<- | []]; left; reflexivity | intros [-> | []]; left; reflexivity].
+  - destruct (goes_first named_before one first); cbn [In].
+    + split; intros [H | H]; auto.
+    + rewrite IH. split; intros H; destruct H as [H | [H | H]]; auto.
+Qed.
+
+Lemma sorted_keeps : forall these other, In other (sorted named_before these) <-> In other these.
+Proof.
+  intros these other. induction these as [|one rest IH]; cbn [sorted]; [reflexivity|].
+  rewrite put_keeps, IH. cbn [In]. split; intros [H | H]; auto.
+Qed.
+
+(** The counts go down along the list. *)
+Fixpoint goes_down (these : list (topic * nat)) : Prop :=
+  match these with
+  | [] => True
+  | one :: rest => (forall other, In other rest -> snd other <= snd one) /\ goes_down rest
+  end.
+
+Lemma put_goes_down : forall one these, goes_down these -> goes_down (put named_before one these).
+Proof.
+  intros one these. induction these as [|first rest IH]; intros G; cbn [put].
+  - split; [intros other [] | exact I].
+  - destruct G as (Above & G). destruct (goes_first named_before one first) eqn:F.
+    + assert (Le : snd first <= snd one).
+      { unfold goes_first in F. destruct (snd first <? snd one) eqn:A; [apply Nat.ltb_lt in A; lia|].
+        destruct (snd one <? snd first) eqn:B; [discriminate F|]. apply Nat.ltb_ge in B. exact B. }
+      split; [|split; assumption]. intros other [<- | J]; [exact Le|]. specialize (Above other J). lia.
+    + assert (Le : snd one <= snd first).
+      { unfold goes_first in F. destruct (snd first <? snd one) eqn:A; [discriminate F|]. apply Nat.ltb_ge in A. exact A. }
+      split; [|exact (IH G)]. intros other J. apply put_keeps in J. destruct J as [-> | J]; [exact Le | exact (Above other J)].
+Qed.
+
+Lemma sorted_goes_down : forall these, goes_down (sorted named_before these).
+Proof. intros these. induction these as [|one rest IH]; cbn [sorted]; [exact I | exact (put_goes_down one _ IH)]. Qed.
+
+Lemma the_first_are_the_most : forall these shown one other,
+  goes_down these -> In one (firstn shown these) -> In other these -> ~ In other (firstn shown these) -> snd other <= snd one.
+Proof.
+  intros these. induction these as [|first rest IH]; intros shown one other G Here There Not; [destruct There|].
+  destruct shown as [|more]; cbn [firstn] in *; [destruct Here|]. destruct G as (Above & G).
+  destruct There as [<- | There]; [destruct Not; left; reflexivity|].
+  destruct Here as [<- | Here]; [exact (Above other There)|].
+  apply (IH more one other G Here There). intros J. apply Not. right. exact J.
+Qed.
+
+(** The topics on the card are the ones missed most, each with the number of
+    times it was missed. *)
+Theorem the_card_names_what_was_missed_most : forall these shown about count,
+  In (about, count) (most_missed same_topic named_before shown these) ->
+  count = times_missed same_topic about these
+  /\ (forall other, ~ In other (map fst (most_missed same_topic named_before shown these)) ->
+        times_missed same_topic other these <= count).
+Proof.
+  intros these shown about count Here. unfold most_missed in *.
+  assert (Listed : forall one, In one (firstn shown (sorted named_before (misses_by_topic same_topic these))) ->
+      In one (misses_by_topic same_topic these)).
+  { intros one J. apply sorted_keeps. rewrite <- (firstn_skipn shown (sorted named_before (misses_by_topic same_topic these))).
+    apply in_or_app. left. exact J. }
+  split.
+  - rewrite <- counts_are_the_misses. symmetry. apply listed_with_its_count; [apply each_topic_once | exact (Listed _ Here)].
+  - intros other Not. rewrite <- counts_are_the_misses. unfold count_of.
+    destruct (find (fun one => same_topic other (fst one)) (misses_by_topic same_topic these)) as [(its, much)|] eqn:F; [|lia].
+    apply find_some in F. destruct F as (J & S). cbn beta in S. cbn [fst] in S. apply same_is_equal in S. subst its.
+    apply (the_first_are_the_most (sorted named_before (misses_by_topic same_topic these)) shown (about, count) (other, much)).
+    + apply sorted_goes_down.
+    + exact Here.
+    + apply sorted_keeps. exact J.
+    + intros K. apply Not. apply in_map_iff. exists (other, much). split; [reflexivity | exact K].
+Qed.
+End Most_missed.

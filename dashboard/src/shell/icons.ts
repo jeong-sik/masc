@@ -9,6 +9,7 @@ import type { ReactElement } from 'react'
 export type ShellIconName =
   | 'lanes'
   | 'observability'
+  | 'models'
   | 'pulse'
   | 'work'
   | 'knowledge'
@@ -43,6 +44,7 @@ const ICON_PATHS: Readonly<Record<ShellIconName, string>> = Object.freeze({
   timeline: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
   lanes: 'M4 6h5v5H4V6Zm11 0h5v5h-5V6Zm0 8h5v5h-5v-5ZM9 8.5h6M12 8.5v8h3',
   observability: 'M2 12h3.5l2-6 4 12 2.5-6H22',
+  models: 'M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM9.5 9.5h5v5h-5v-5ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
   pulse: 'M2 12h3.5l2-6 4 12 2.5-6H22',
   work: 'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2m-6 9 2 2 4-4',
   knowledge: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20M4 19.5A2.5 2.5 0 0 0 6.5 22H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15Z',

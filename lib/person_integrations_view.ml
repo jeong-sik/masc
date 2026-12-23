@@ -24,11 +24,17 @@ type calls =
   | Allowed
   | Refused of refusal
 
+type model = P.model =
+  { model : string
+  ; efforts : Llm_provider.Reasoning_effort.t list option
+  ; thinking_switch : bool
+  }
+
 type integration =
   { integration_id : string
   ; display_name : string
   ; connect : connect list
-  ; models : string list
+  ; models : model list
   ; calls : calls
   }
 

@@ -75,6 +75,22 @@ type provider_retry =
   | Persistent
   | Request_rejected
 
+(** The three reasons a turn needs a check of its effects. The receipt and
+    the operator view share this decision, including a lost tool receipt. *)
+type effect_review_reason =
+  | Provider_attempt_effect_fenced
+  (** A provider attempt may have crossed an effect boundary; same-turn replay
+      is forbidden. *)
+  | Tool_correction_lost
+  (** The same fence on a turn that also recorded pre_tool_use rejections
+      (masc#28885). *)
+  | Terminal_effect_failed
+  (** The closing tool failed or its result could not be recorded durably.
+      Its effect is confirmed or uncertain. Check the effect before replay. *)
+
+val effect_review_reason_to_wire : effect_review_reason -> string
+val effect_review_reason_of_wire : string -> effect_review_reason option
+
 (** The receipt disposition's view of a failed turn. Every error lands in
     exactly one class through exhaustive matches on its constructors. *)
 type failure_class =
@@ -96,19 +112,11 @@ type failure_class =
   | Official_client_session_refused of Keeper_official_client_session_refusal.t
   (** An official-client runtime refused the turn before dispatch because of
       the state of its vendor session, not because of a setting (#38402). *)
-  | Provider_attempt_effect_fenced
-  (** A provider attempt may have crossed an effect boundary; same-turn replay
-      is forbidden. *)
-  | Tool_correction_lost
-  (** The same fence on a turn that also recorded pre_tool_use rejections
-      (masc#28885). *)
+  | Effect_review_required of effect_review_reason
+  (** Review the previous attempt before repeating its work. *)
   | Accept_rejected
   (** The provider answered, and MASC's accept contract found nothing usable
       in the answer. *)
-  | Terminal_effect_failed
-  (** The tool that ends the turn by producing an external artifact failed or
-      returned no typed receipt. Whether the artifact left the process is
-      unknown. *)
   | Internal_error
   (** An internal error without a MASC envelope, an unhandled or bridge
       exception, a contract rejection, or a host stop. *)
@@ -118,6 +126,12 @@ type failure_class =
       errors, and three MASC kinds never observed in receipts (a resumable CLI
       session, a receipt persistence failure, a gate replay repair). The
       disposition reads the receipt's outcome and lane facts for these. *)
+
+val fenced_empty_without_effect :
+  effect_disposition:Keeper_provider_attempt_effect_core.t ->
+  cause:Keeper_internal_error.fenced_cause -> bool
+(** The typed cause records an empty turn with no usable progress and
+    the adapter positively observed no attempted effect. *)
 
 val failure_class : Agent_core.Error.t -> failure_class
 

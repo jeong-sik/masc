@@ -48,6 +48,12 @@ val get_or_compute :
     eviction allows a new epoch while earlier work is still finishing.
     JSON-only fills retain the AST without serializing or hashing it. *)
 
+val get_or_compute_fresh :
+  string -> ttl:float -> Yojson.Safe.t Pool_work.t -> Yojson.Safe.t
+(** Like {!get_or_compute}, but the caller waits for a refresh once the
+    cached value expires. An expired value cannot mask a failed read.
+    Use one policy per key. The same deadlines and worker claims apply. *)
+
 val get_or_compute_payload :
   ?preparation:payload_preparation ->
   string -> ttl:float -> Yojson.Safe.t Pool_work.t -> cached_payload

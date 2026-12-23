@@ -90,7 +90,7 @@ let assigned_named (person : Login.person) keeper_id =
          "Keeper %s has the Runtime %s, which the log does not have"
          (Authz_types.Keeper_id.to_string keeper_id)
          (Authz_types.Runtime_id.to_string runtime_id);
-       Error (E.Internal "The Runtime of this Keeper is not in the log."))
+       Error (E.Internal "The model of this Keeper is not in the log."))
 ;;
 
 let person_of_runtime_owner (person : Login.person) runtime_owner =

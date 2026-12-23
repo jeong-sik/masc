@@ -20,7 +20,8 @@ val design_note : string
 val effects : Yojson.Safe.t
 (** What each of them leaves in the worker's last observation. *)
 
-val all : Trpg_table.Package.t -> Mcp_protocol.Mcp_types.tool list
+val all : Trpg_table.Package.t -> (Mcp_protocol.Mcp_types.tool list, string) result
 (** The host's ports and then the Keepers' tools. A campaign keeps the ruleset
     that it opened with, so naming the package's rulesets here says only which
-    a new campaign may open with. *)
+    a new campaign may open with. Refused if the package holds a theme or a
+    ruleset that the action form has no name for. *)

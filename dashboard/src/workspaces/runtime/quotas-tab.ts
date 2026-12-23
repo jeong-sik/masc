@@ -16,7 +16,7 @@
  *   and the metrics (GraphQL Query.runtimeMetrics) are Admin reads (operator-accounts-read.ts), so a member
  *   has the now tab alone.
  * - Keys and CLI logins are not managed here: a member's own in Account →
- *   제공자 계정, the host's in Settings → Providers & Models (credentialsPath).
+ *   모델 계정, the host's in Settings → Providers & Models (credentialsPath).
  */
 
 import { html } from '../../lib/html'

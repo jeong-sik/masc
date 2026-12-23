@@ -17,6 +17,7 @@ type runtime_blocker_class =
   | Blocked_by_turn_failures
   | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
+  | Blocked_by_effect_review
   | Blocked_by_turn_configuration_error
   | Blocked_by_unresolved_fiber
   | Blocked_by_exception
@@ -29,6 +30,7 @@ let runtime_blocker_class_to_string = function
   | Blocked_by_turn_failures -> "turn_failures"
   | Blocked_by_runtime_exhaustion -> "runtime_exhausted"
   | Blocked_by_provider_runtime_error -> "provider_runtime_error"
+  | Blocked_by_effect_review -> Keeper_turn_disposition.effect_review_kind
   | Blocked_by_turn_configuration_error -> "turn_configuration_error"
   | Blocked_by_unresolved_fiber -> "fiber_unresolved"
   | Blocked_by_exception -> "exception"
@@ -36,14 +38,39 @@ let runtime_blocker_class_to_string = function
   | Blocked_by_sandbox_lane -> "sandbox_lane_failed"
 ;;
 
+type diagnostic =
+  | Provider_signature of string
+  | Effect_review of
+      { reason : Keeper_terminal_reason.effect_review_reason
+      ; code : string
+      ; detail : string option
+      }
+
 (* Forcing [summary] may perform a durable-store read: the turn-failure arm
    reads the newest execution receipt at render time, not at surface build
    time.  Consumers that only need the class or signature stay unforced. *)
 type runtime_blocker_surface =
   { blocker_class : runtime_blocker_class
   ; summary : string Lazy.t
-  ; signature : string option
+  ; diagnostic : diagnostic option
   }
+
+let runtime_blocker_signature blocker =
+  match blocker.diagnostic with
+  | Some (Provider_signature signature) -> Some signature
+  | Some (Effect_review { code; detail = Some detail; _ }) -> Some (code ^ ": " ^ detail)
+  | Some (Effect_review { detail = None; _ }) | None -> None
+;;
+
+let effect_review_blocker ~reason ~code ~detail ~runtime_id =
+  { blocker_class = Blocked_by_effect_review
+  ; summary = lazy (
+      let from = Option.fold runtime_id ~none:"" ~some:(Printf.sprintf " Runtime %s.") in
+      let suffix = Option.fold detail ~none:"" ~some:(fun text -> " " ^ text) in
+      Keeper_turn_disposition.effect_review_summary reason ^ from ^ suffix)
+  ; diagnostic = Some (Effect_review { reason; code; detail })
+  }
+;;
 
 (* The streak is a count and survives a restart without its cause (the
    registry is rebuilt from [Keeper_turn_failure_streak_store], which stores
@@ -202,7 +229,7 @@ let runtime_blocker_surface_of_failure_reason
     Some
       { blocker_class = Blocked_by_turn_failures
       ; summary = lazy (turn_failures_summary ~count (latest_receipt ()))
-      ; signature = None
+      ; diagnostic = None
       }
   (* The registry wraps runtime exhaustion in [Provider_runtime_error] with the
      typed reason alongside it ([keeper_unified_turn_types.ml:100-112]). Reading
@@ -217,7 +244,7 @@ let runtime_blocker_surface_of_failure_reason
             "Runtime attempts exhausted (%s): %s; inspect the attempt chain before retry."
             code
             detail)
-      ; signature = None
+      ; diagnostic = None
       }
   | Keeper_registry.Provider_runtime_error
       { code; detail; agent_core_timeout = None
@@ -226,13 +253,13 @@ let runtime_blocker_surface_of_failure_reason
        assistant turn behind this fence. The timeout guard stays explicit:
        a timeout tells the operator to retry with provider cooldown, and
        that reading must not lose to this display arm, so a record carrying
-       both falls through to the timeout-first arm below. [signature]
+       both falls through to the timeout-first arm below. [runtime_blocker_signature]
        carries the machine wire the summary replaced, so log searches keep
        their key. *)
     Some
       { blocker_class = Blocked_by_provider_runtime_error
       ; summary = lazy (empty_turn_sentence runtime_id)
-      ; signature = Some (code ^ ": " ^ detail)
+      ; diagnostic = Some (Provider_signature (code ^ ": " ^ detail))
       }
   | Keeper_registry.Provider_runtime_error { code; detail; agent_core_timeout; runtime_id; _ } ->
     (* The runtime is the candidate whose error ended the turn, recorded at
@@ -270,7 +297,7 @@ let runtime_blocker_surface_of_failure_reason
                from_runtime
                code
                detail)
-         ; signature = None
+         ; diagnostic = None
          }
      | Keeper_provider_runtime_boundary.No_timeout_observed ->
        (* The record already says what happened: [code] is the typed wire
@@ -285,8 +312,10 @@ let runtime_blocker_surface_of_failure_reason
              lazy
                (Printf.sprintf "Provider runtime error%s (%s): %s" from_runtime code
                   detail)
-         ; signature = None
+         ; diagnostic = None
          })
+  | Keeper_registry.Turn_effect_review { reason; code; detail; runtime_id } ->
+    Some (effect_review_blocker ~reason ~code ~detail:(Some detail) ~runtime_id)
   | Keeper_registry.Turn_configuration_error { code; field; detail } ->
     Some
       { blocker_class = Blocked_by_turn_configuration_error
@@ -296,7 +325,7 @@ let runtime_blocker_surface_of_failure_reason
             code
             (Option.fold field ~none:"" ~some:(Printf.sprintf " field=%s"))
             detail)
-      ; signature = None
+      ; diagnostic = None
       }
   | Keeper_registry.Fiber_unresolved _ ->
     Some
@@ -305,19 +334,19 @@ let runtime_blocker_surface_of_failure_reason
           Lazy.from_val
             "Keeper fiber did not resolve a terminal outcome; supervisor cleanup is \
              required."
-      ; signature = None
+      ; diagnostic = None
       }
   | Keeper_registry.Exception detail ->
     Some
       { blocker_class = Blocked_by_exception
       ; summary = lazy (Printf.sprintf "Keeper runtime exception: %s" detail)
-      ; signature = None
+      ; diagnostic = None
       }
   | Keeper_registry.Operator_interrupt ->
     Some
       { blocker_class = Blocked_by_operator_interrupt
       ; summary = lazy ("Current turn was cancelled by explicit operator request.")
-      ; signature = None
+      ; diagnostic = None
       }
 ;;
 
@@ -329,7 +358,7 @@ let runtime_blocker_surface_of_heartbeat_failure
       Printf.sprintf
         "Heartbeat failed %d consecutive cycle(s); supervisor recovery is required."
         failure.consecutive)
-  ; signature = None
+  ; diagnostic = None
   }
 ;;
 
@@ -356,6 +385,7 @@ let owner_of_class = function
   | Blocked_by_operator_interrupt -> Owner_nobody
   | Blocked_by_turn_failures
   | Blocked_by_provider_runtime_error -> Owner_next_attempt
+  | Blocked_by_effect_review
   | Blocked_by_heartbeat_failures
   | Blocked_by_runtime_exhaustion
   | Blocked_by_turn_configuration_error
@@ -406,7 +436,7 @@ let receipt_waits_on_person = function
 let attention_of_blocker ~disposition ~wakes_on_its_own blocker =
   match blocker with
   | None -> Attention_clear
-  | Some { blocker_class; summary; signature = _ } ->
+  | Some { blocker_class; summary; diagnostic = _ } ->
     (match owner_of_class blocker_class with
      | Owner_nobody -> Attention_clear
      | Owner_person -> Attention_blocked summary
@@ -438,6 +468,6 @@ let runtime_blocker_surface_of_lane_failure ~endpoint ~detail =
             until the endpoint answers. Inspect the endpoint."
            endpoint
            detail)
-  ; signature = None
+  ; diagnostic = None
   }
 ;;

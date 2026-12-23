@@ -5,10 +5,16 @@ type calls =
   | Allowed
   | Refused of Runtime_account_access.native_refusal
 
+type model =
+  { model : string
+  ; efforts : Llm_provider.Reasoning_effort.t list option
+  ; thinking_switch : bool
+  }
+
 type integration =
   { integration_id : string
   ; display_name : string
-  ; models : string list
+  ; models : model list
   ; calls : calls
   ; takes_login : bool
   ; takes_key : bool
@@ -50,19 +56,39 @@ let models_of (config : Runtime_schema.config) (provider : Runtime_schema.provid
       { config with providers = [ provider ] }
       service
   in
-  let can_be_asked model =
+  let can_be_asked model effort =
     Runtime_person_template.question
       config
       ~template:provider.id
       ~provider_id:provider.id
-      { model; effort = None; thinking = None }
+      { model; effort; thinking = None }
     |> Result.is_ok
+  in
+  (* Where nobody says which efforts a model takes, an official client is handed
+     any of them. A request over HTTP is refused until the table of the service
+     lists them, and a person cannot write there. *)
+  let efforts_of (offer : Runtime_model_offers.t) =
+    match Runtime_model_thinking.offered offer.efforts with
+    | Some _ as efforts -> efforts
+    | None ->
+      if List.exists
+           (fun effort -> can_be_asked offer.model (Some effort))
+           Llm_provider.Reasoning_effort.all
+      then None
+      else Some []
   in
   let first, others =
     models
     |> List.filter_map (fun (offer : Runtime_model_offers.t) ->
-      if offer.takes_tools && can_be_asked offer.model then Some offer.model else None)
-    |> List.partition (fun model -> Option.equal String.equal (Some model) first_asked)
+      if offer.takes_tools && can_be_asked offer.model None
+      then
+        Some
+          { model = offer.model
+          ; efforts = efforts_of offer
+          ; thinking_switch = offer.thinking_switch
+          }
+      else None)
+    |> List.partition (fun { model; _ } -> Option.equal String.equal (Some model) first_asked)
   in
   first @ others
 ;;
@@ -112,12 +138,21 @@ let connect_json ~takes_login ~takes_key =
   `List entries
 ;;
 
+let model_json { model; efforts; thinking_switch } =
+  let effort level = `String (Llm_provider.Reasoning_effort.to_string level) in
+  `Assoc
+    [ "model", `String model
+    ; "efforts", Option.fold efforts ~none:`Null ~some:(fun levels -> `List (List.map effort levels))
+    ; "thinking_switch", `Bool thinking_switch
+    ]
+;;
+
 let integration_json { integration_id; display_name; models; calls; takes_login; takes_key } =
   `Assoc
     ([ "integration_id", `String integration_id
      ; "display_name", `String display_name
      ; "connect", connect_json ~takes_login ~takes_key
-     ; "models", `List (List.map (fun model -> `String model) models)
+     ; "models", `List (List.map model_json models)
      ]
      @ calls_fields calls)
 ;;
@@ -144,7 +179,7 @@ let start_notes = function
              ; takes_key = (_ : bool)
              } ->
           match calls, models with
-          | Refused Runtime_account_access.Native_unpublished, (_ : string list) ->
+          | Refused Runtime_account_access.Native_unpublished, (_ : model list) ->
             Some Access_unpublished
           | Allowed, [] -> Some (No_model integration_id)
           | Allowed, _ :: _ -> None
@@ -154,7 +189,7 @@ let start_notes = function
                   | Native_tools_reach_person_homes (_ : Runtime_native_tools.posture)
                   | Person_homes_unread
                       { posture = (_ : Runtime_native_tools.posture); unread = (_ : Unix.error) } ))
-            , (_ : string list) ) -> None)
+            , (_ : model list) ) -> None)
         integrations
     in
     if List.mem Access_unpublished notes then [ Access_unpublished ] else notes

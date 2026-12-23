@@ -1222,10 +1222,13 @@ let the_preview_follows_a_login () =
     assert_refused [ "X-MASC-Expected-User-Id", "another-user" ];
     assert_refused [ expected_user; expected_user ];
     let account id fact = Printf.sprintf {|{"provider_account_id":"%s","kind":"login",%s}|} id fact in
-    let runtime account model fact =
-      Printf.sprintf {|{"runtime_id":"%s.%s","provider_account_id":"%s",%s}|} account model account fact
+    let runtime account model unread =
+      Printf.sprintf
+        {|{"runtime_id":"%s.%s","provider_account_id":"%s","model":"%s","effort":null,"thinking":null,"unread":%s}|}
+        account model account model unread
     in
-    let unread code = Printf.sprintf {|"model":null,"unread":"%s"|} code in
+    let callable = "null" in
+    let unread code = Printf.sprintf "%S" code in
     let answer ~account_1_model ~codex_model ~spoiled_model connected_models =
       Printf.sprintf
         {|{"provider_accounts":[%s],"runtimes":[%s]}|}
@@ -1241,7 +1244,7 @@ let the_preview_follows_a_login () =
            (runtime "account-1" "claude-sonnet-5-5" account_1_model
             :: runtime codex "gpt-5.5" codex_model
             :: runtime spoiled "claude-sonnet-5" spoiled_model
-            :: List.map (fun (model, fact) -> runtime connected model fact) connected_models))
+            :: List.map (fun (model, unread) -> runtime connected model unread) connected_models))
     in
     (* This workspace has no runtime.toml yet. *)
     Alcotest.(check (pair int string))
@@ -1316,7 +1319,7 @@ let the_preview_follows_a_login () =
             (String.concat "" (List.init 12289 (fun _ -> {|\u0061|})))));
     check_reply
       "a Runtime no one made"
-      (404, {|{"error":"No Runtime of yours has this id."}|})
+      (404, {|{"error":"No model of yours has this id."}|})
       (keeper_post assign {|{"keeper_id":"keeper-1","runtime_id":"account-2.claude-sonnet-5-5"}|});
     check_reply
       "its owner's Runtime"
@@ -1390,9 +1393,7 @@ let the_preview_follows_a_login () =
        account of it could not be used, so its login does not start. *)
     check_reply
       "a connect of a client the workspace does not declare"
-      (refused
-         "In multi-account mode a login is of a provider this workspace declares, and it declares none of \
-          this id.")
+      (refused "This workspace has no service of this id to sign in to.")
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"codex"}|});
     check_reply
       "a connect of a declared server over HTTP"
@@ -1410,12 +1411,12 @@ let the_preview_follows_a_login () =
       "the models of the Runtimes"
       ( 200
       , answer
-          ~account_1_model:{|"model":"claude-sonnet-5-5"|}
+          ~account_1_model:callable
           ~codex_model:(unread "template_not_declared")
-          ~spoiled_model:{|"model":"claude-sonnet-5"|}
+          ~spoiled_model:callable
           [ "agy-only", unread "not_materialized"
           ; "claude-opus-9", unread "not_materialized"
-          ; "claude-sonnet-5", {|"model":"claude-sonnet-5"|}
+          ; "claude-sonnet-5", callable
           ] )
       (accounts ());
     (* The operator caps every window under the least Claude Code takes. No turn
@@ -1885,7 +1886,7 @@ let a_person_keeps_keepers_over_mcp () =
       "the Runtimes of the person"
       ( "false"
       , Printf.sprintf
-          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":"claude-sonnet-5-5"},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5"}]}|}
+          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":"claude-sonnet-5-5","effort":null,"thinking":null,"unread":null},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5","effort":null,"thinking":null,"unread":null}]}|}
           connected
           connected
           connected )
@@ -2009,7 +2010,7 @@ let a_person_keeps_keepers_over_mcp () =
       (result owner "masc_my_keeper_create" ~arguments:(chosen "autonomous"));
     check
       "a Runtime no one made"
-      ("true", error_json "No Runtime of yours has this id.")
+      ("true", error_json "No model of yours has this id.")
       (result
          owner
          "masc_my_keeper_assign"
@@ -2090,7 +2091,7 @@ let a_person_keeps_keepers_over_mcp () =
       (result theirs "masc_my_keepers");
     check
       "a Runtime of the first person is not theirs to give it"
-      ("true", error_json "No Runtime of yours has this id.")
+      ("true", error_json "No model of yours has this id.")
       (result theirs "masc_my_keeper_assign" ~arguments:give_the_first_runtime);
     check "the first person's Keeper is as it was" ("false", listed) (result owner "masc_my_keepers");
     (* Plan S1b-1c: one turn of a Keeper. The tool stops where the route
@@ -2107,7 +2108,7 @@ let a_person_keeps_keepers_over_mcp () =
     check
       "a turn of their Keeper of that name does not run on the first person's Runtime"
       ( "true"
-      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no Runtime. Give it one of yours first."
+      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no model. Give it one of yours first."
       )
       (result theirs "masc_my_keeper_turn" ~arguments:(turn "keeper-1" "hello"));
     check
@@ -2131,7 +2132,7 @@ let a_person_keeps_keepers_over_mcp () =
     check
       "a conversation of their Keeper of that name does not start on the first person's account"
       ( "true"
-      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no Runtime. Give it one of yours first."
+      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no model. Give it one of yours first."
       )
       (result theirs "masc_my_keeper_conversation_new" ~arguments:(keeper "keeper-1"));
     Alcotest.(check string)
@@ -3247,7 +3248,11 @@ tools-support = false
          "openrouter offers a model of the catalog the file does not name"
          true
          (match List.assoc_opt "models" fields with
-          | Some (`List models) -> List.mem (`String "anthropic/claude-sonnet-5") models
+          | Some (`List models) ->
+            List.exists
+              (fun model ->
+                Yojson.Safe.Util.member "model" model = `String "anthropic/claude-sonnet-5")
+              models
           | Some _ | None -> false);
        Alcotest.(check bool)
          "openrouter calls allowed"
@@ -3263,7 +3268,15 @@ tools-support = false
        Alcotest.(check bool)
          "custom_http offers only the model that calls tools"
          true
-         (List.assoc_opt "models" fields = Some (`List [ `String "custom-tool-model" ]))
+         (List.assoc_opt "models" fields
+          = Some
+              (`List
+                 [ `Assoc
+                     [ "model", `String "custom-tool-model"
+                     ; "efforts", `List []
+                     ; "thinking_switch", `Bool false
+                     ]
+                 ]))
      | _ -> Alcotest.failf "missing custom_http in %S" integrations.body);
     let connect_http =
       send

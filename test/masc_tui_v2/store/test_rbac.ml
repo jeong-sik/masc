@@ -1227,6 +1227,15 @@ let test_operator_accounts_in_account_overlay () =
   Alcotest.(check int) "no login for an account no integration configures" 0
     (List.length (Operator_accounts.logins_of ~inventory second))
 
+let person_model ?(efforts = Some []) ?(thinking_switch = false) model :
+    Wire_account.person_model =
+  { model; efforts; thinking_switch }
+
+let offering ~integration_id models : Wire_account.person_integrations_snapshot =
+  { integrations =
+      [ { integration_id; display_name = "Provider"; connect = [ Connect_key ]; models
+        ; calls = Calls_allowed } ] }
+
 let test_operator_account_dropped_by_a_refresh () =
   (* #56813: a refresh that drops the operator account under the cursor makes
      the overlay highlight the first own account. [v] used to read the dropped
@@ -1260,7 +1269,9 @@ let test_operator_account_dropped_by_a_refresh () =
         m_admin with
         account =
           Account_store.apply_provider_accounts ~observed_at:t0
-            { provider_accounts = [ own ]; runtimes = [] } m_admin.account;
+            { provider_accounts = [ own ]; runtimes = [] } m_admin.account
+          |> Account_store.apply_integrations ~observed_at:t0
+               (offering ~integration_id:"claude" [ person_model "model" ]);
       }
   in
   let press key m = fst (Update.step ~now:t0 m (Msg.Key_event key)) in
@@ -1301,6 +1312,61 @@ let test_operator_account_dropped_by_a_refresh () =
   Alcotest.(check bool) "[Esc] closes the overlay" false
     (Option.equal Nav.equal_overlay escaped.nav.overlay (Some Nav.Account))
 
+(* The check asks for what the arrow keys chose, and only of what the model takes. *)
+let test_a_check_asks_for_what_was_chosen () =
+  let open Alcotest in
+  let own : Wire_account.provider_account =
+    { provider_account_id = "mine"; integration_id = "provider";
+      kind = Provider_key Key_readable; blocked = None }
+  in
+  let press key m = Update.step ~now:t1 m (Msg.Key_event key) in
+  let presses keys m = List.fold_left (fun m key -> fst (press key m)) m keys in
+  let overlay models =
+    let m = presses [ char_key "@" ] (Model.initial ~auth_session:Rbac.admin_session ()) in
+    { m with account =
+        Account_store.apply_provider_accounts ~observed_at:t0
+          { provider_accounts = [ own ]; runtimes = [] } m.account
+        |> Account_store.apply_integrations ~observed_at:t0
+             (offering ~integration_id:"provider" models) }
+  in
+  let asked keys =
+    let form =
+      overlay
+        [ person_model ~efforts:(Some [ "low"; "high" ]) "levels"
+        ; person_model ~thinking_switch:true "switch"
+        ; person_model "plain" ]
+      |> presses (char_key "v" :: keys)
+    in
+    let _, cmds = press (key_of Keymap.Input.Enter) form in
+    List.find_map (function
+        | Cmd.Http_post { req = Cmd.Post_setup_account_verify { model; effort; thinking; _ }; _ } ->
+            Some (model, effort, thinking)
+        | _ -> None) cmds
+  in
+  let next = key_of Keymap.Input.Right and field = key_of Keymap.Input.Tab in
+  let asks name keys expected = check bool name true (asked keys = expected) in
+  asks "nothing chosen is left to the service" [] (Some ("levels", None, None));
+  asks "an effort of the list" [ field; next; next ] (Some ("levels", Some "high", None));
+  asks "the switch" [ next; field; next ] (Some ("switch", None, Some true));
+  asks "another model drops the effort of the last one" [ field; next; field; next; next ]
+    (Some ("plain", None, None));
+  asks "typing changes nothing, as each value is chosen from a list"
+    [ next; field; next; char_key "x"; field; char_key "x"; key_of Keymap.Input.Backspace ]
+    (Some ("switch", None, Some true));
+  check bool "no form where the service has no model" true
+    (Option.is_none (presses [ char_key "v" ] (overlay [])).inline_modal);
+  let why offer =
+    match Account_check_form.to_choose offer with
+    | Ok (_ : Wire_account.person_model list) -> fail "there is nothing to choose"
+    | Error why -> Say.resolve Say.Lang_en why
+  in
+  let offer integration_id = Account_store.offer_of ~integration_id (overlay []).account in
+  check int "a list not read, a service taken out and no model are told apart" 3
+    (List.length
+       (List.sort_uniq String.compare
+          [ why (Account_store.offer_of ~integration_id:"provider" Account_store.empty)
+          ; why (offer "taken-out"); why (offer "provider") ]))
+
 let test_provider_verification_lifetime () =
   let open Alcotest in
   let own : Wire_account.provider_account =
@@ -1308,7 +1374,8 @@ let test_provider_verification_lifetime () =
       kind = Provider_key Key_readable; blocked = None }
   in
   let runtime : Wire_account.provider_runtime =
-    { runtime_id = "mine.model"; provider_account_id = "mine"; model = Runtime_model "model" }
+    { runtime_id = "mine.model"; provider_account_id = "mine"; model = "model";
+      effort = None; thinking = None; unread = None }
   in
   let roster (m : Model.t) accounts = Msg.Reply_auth_provider_accounts
       (m.account.provider_accounts_generation, Ok { provider_accounts = accounts; runtimes = [runtime] }) in
@@ -1317,6 +1384,9 @@ let test_provider_verification_lifetime () =
   let base, _ = Update.step ~now:t0 (Model.initial ~auth_session:Rbac.admin_session ())
       (Msg.Key_event (char_key "@")) in
   let base, _ = reply base (roster base [own]) in
+  let base, _ = reply base (Msg.Reply_auth_integrations
+      (base.account.integrations_generation,
+       Ok (offering ~integration_id:"provider" [ person_model "model" ]))) in
   let submit (m : Model.t) =
     let form, _ = Update.step ~now:t1 m (Msg.Key_event (char_key "v")) in
     let sent, cmds = Update.step ~now:t1 form (Msg.Key_event (key_of Keymap.Input.Enter)) in
@@ -1327,7 +1397,8 @@ let test_provider_verification_lifetime () =
     | None -> fail "no verification request"
     | Some (request, body) ->
         check bool "local generation stays off the wire" true
-          (body = Wire_account.encode_account_verify ~provider_account_id:"mine" ~model:"model");
+          (body = Wire_account.encode_account_verify ~provider_account_id:"mine" ~model:"model"
+             ~effort:None ~thinking:None);
         request, sent
   in
   let answer record =
@@ -2200,6 +2271,8 @@ let () =
             test_operator_accounts_in_account_overlay;
           Alcotest.test_case "operator account dropped by a refresh" `Quick
             test_operator_account_dropped_by_a_refresh;
+          Alcotest.test_case "a check asks for the model and the effort that were chosen" `Quick
+            test_a_check_asks_for_what_was_chosen;
           Alcotest.test_case "account verification follows current requests and key changes" `Quick
             test_provider_verification_lifetime;
           Alcotest.test_case "operator account key from the account overlay" `Quick

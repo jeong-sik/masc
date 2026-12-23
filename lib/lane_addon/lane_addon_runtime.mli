@@ -936,6 +936,12 @@ module For_testing : sig
       (unit, string) result) -> (unit -> 'a) -> 'a
   (** Terminal historical cleanup persistence. [None] removes a never-started
       binding; [Some json] persists its final phase. Captured before offload. *)
+  val with_browser_cleanup :
+    (admission:Native_addon_lease.t -> directory:string -> kept_root:string ->
+      (Browser_addon_socket.cleanup_result, string) result) -> (unit -> 'a) -> 'a
+  (** What the fibers started by the thunk run in place of
+      {!Browser_addon_socket.cleanup}. An Attach binds it for the worker's
+      start and a Detach for the stop. Captured before offload. *)
   type host_port = {
     list_requests : after:string option -> (Yojson.Safe.t, string) result;
     deliver : arguments:Yojson.Safe.t -> (Yojson.Safe.t, string) result;

@@ -582,7 +582,9 @@ control_command_timeout_sec = 5.0
 [dashboard]
 # Seconds after a live Keeper's last action (its last tool call, or its last
 # heartbeat when it has none) at which the execution surface marks it with a
-# warning. At least 0.
+# warning. The composite view uses the same interval for a waiting Keeper
+# with pending work, measured since the latest of the first queued source,
+# this registration and the last turn progress. At least 0.
 keeper_action_stale_sec = 3600.0
 # Seconds one execution surface compute (light or parameterized) may take, at
 # least 5.

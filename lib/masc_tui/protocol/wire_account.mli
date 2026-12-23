@@ -57,16 +57,15 @@ type runtime_unread_reason =
   | Unread_template_not_declared
   | Unread_not_materialized
 
-val runtime_unread_reason_to_string : runtime_unread_reason -> string
-
-type provider_runtime_model =
-  | Runtime_model of string
-  | Runtime_model_unread of runtime_unread_reason
-
+(** What a check of the account made. [unread] is why the account cannot be
+    asked for it now. *)
 type provider_runtime = {
   runtime_id : string;
   provider_account_id : string;
-  model : provider_runtime_model;
+  model : string;
+  effort : string option;
+  thinking : bool option;
+  unread : runtime_unread_reason option;
 }
 
 type provider_accounts_snapshot = {
@@ -98,11 +97,19 @@ type integration_calls =
   | Calls_allowed
   | Calls_refused of integration_refusal
 
+(** [efforts] is [None] when nobody says which ones the model takes, and empty
+    when it takes none. *)
+type person_model = {
+  model : string;
+  efforts : string list option;
+  thinking_switch : bool;
+}
+
 type person_integration = {
   integration_id : string;
   display_name : string;
   connect : connect_method list;
-  models : string list;
+  models : person_model list;
   calls : integration_calls;
 }
 
@@ -119,7 +126,11 @@ module Verification = Runtime_verification_account
 type account_verify_response = Verification.t
 
 val encode_account_verify :
-  provider_account_id:string -> model:string -> Yojson.Safe.t
+  provider_account_id:string ->
+  model:string ->
+  effort:string option ->
+  thinking:bool option ->
+  Yojson.Safe.t
 val decode_account_verify_response :
   Yojson.Safe.t -> (account_verify_response, string) result
 

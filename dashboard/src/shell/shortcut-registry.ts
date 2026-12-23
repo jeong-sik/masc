@@ -14,6 +14,7 @@ export type ShortcutGroupId =
   | 'keeper'
   | 'timeline'
   | 'approval'
+  | 'models'
   | 'help'
 
 export interface ShortcutEntry {
@@ -37,6 +38,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroupMeta[] = Object.freeze([
   { id: 'keeper', label: { ko: 'Keeper · 집중 모드', en: 'Keeper & Focus' }, contextWorkspaces: ['keepers'] },
   { id: 'timeline', label: { ko: '목록 · 타임라인', en: 'Lists & Timeline' }, contextWorkspaces: ['lanes', 'work', 'keepers', 'knowledge', 'observability', 'account'] },
   { id: 'approval', label: { ko: '빠른 승인 · 거절', en: 'Fast Approval' }, contextWorkspaces: ['work'] },
+  { id: 'models', label: { ko: '모델', en: 'Models' }, contextWorkspaces: ['models'] },
   { id: 'actions', label: { ko: '패널 · 오버레이', en: 'Panels & Overlays' } },
   { id: 'help', label: { ko: '도움말', en: 'Help' } },
 ])
@@ -189,6 +191,30 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     },
     keywords: ['f', 'filter', 'timeline', '필터', '타임라인', '접기', '펼치기'],
     workspaces: ['keepers'],
+  },
+  {
+    id: 'models-move',
+    group: 'models',
+    keys: ['Alt+←', 'Alt+→'],
+    label: { ko: '모델 · 계정 순서 바꾸기', en: 'Move a model or an account' },
+    description: {
+      ko: '초점이 있는 모델을 앞이나 뒤로 옮깁니다. 계정은 Alt+↑ / Alt+↓ 로 옮깁니다.',
+      en: 'Move the focused model earlier or later. Accounts move with Alt+↑ / Alt+↓.',
+    },
+    keywords: ['alt', 'arrow', 'move', 'order', 'model', 'account', '모델', '계정', '순서', '이동'],
+    workspaces: ['models'],
+  },
+  {
+    id: 'models-undo',
+    group: 'models',
+    keys: ['u'],
+    label: { ko: '모델 설정 되돌리기', en: 'Undo a model change' },
+    description: {
+      ko: '방금 저장한 모델 설정을 되돌립니다.',
+      en: 'Take back the model change that was just saved.',
+    },
+    keywords: ['u', 'undo', 'revert', 'model', '되돌리기', '모델'],
+    workspaces: ['models'],
   },
   {
     id: 'help-modal',

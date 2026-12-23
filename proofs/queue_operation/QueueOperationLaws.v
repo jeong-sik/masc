@@ -2,7 +2,7 @@
     Automatic turn completions and schedule withdrawals have canonical
     addresses. Only an operator can claim or replay an external request.
     A retired id alone cannot prove a replay. *)
-From Stdlib Require Import List Bool.
+From Stdlib Require Import List Bool PeanoNat.
 Import ListNotations.
 
 Inductive issuer := Operator | Scheduled | Turn.
@@ -345,3 +345,172 @@ Theorem signed_zero_control :
 Proof. simpl. auto. Qed.
 
 End Snapshot.
+
+(** A persistent FIFO for one Keeper. Reading its first pending stimulus
+    is a pure projection. Ownership, urgency and readiness are separate
+    decisions taken by the existing admission and acknowledgement rules. *)
+Module Fifo.
+Section Queue.
+Context {A : Type}.
+
+Record t := make { front : list A; back_rev : list A; size : nat }.
+
+Definition of_list (items : list A) := make items [] (length items).
+
+Definition view (q : t) :=
+  match back_rev q with
+  | [] => front q
+  | _ :: _ => front q ++ rev_append (back_rev q) []
+  end.
+
+Definition normalize (xs back : list A) n :=
+  match xs with
+  | [] => make (rev_append back []) [] n
+  | _ :: _ => make xs back n
+  end.
+
+Definition enqueue (q : t) item :=
+  match front q with
+  | [] => make [item] [] 1
+  | _ :: _ => make (front q) (item :: back_rev q) (S (size q))
+  end.
+
+Definition peek (q : t) := hd_error (front q).
+
+(** The most recent match while traversing the reversed back is the
+    earliest arrival there. A miss never needs to materialize [view]. *)
+Fixpoint find_back (accept : A -> bool) (xs : list A) (found : option A) :=
+  match xs with
+  | [] => found
+  | x :: rest => find_back accept rest (if accept x then Some x else found)
+  end.
+
+Definition find_first (accept : A -> bool) (q : t) :=
+  match find accept (front q) with
+  | Some x => Some x
+  | None => find_back accept (back_rev q) None
+  end.
+
+Definition dequeue (q : t) :=
+  match front q with
+  | [] => None
+  | x :: xs => Some (x, normalize xs (back_rev q) (pred (size q)))
+  end.
+
+(** Empty fronts never hide a nonempty back. The count is the length
+    of the complete FIFO, independent of the split between lists. *)
+Definition valid (q : t) :=
+  (front q = [] -> back_rev q = []) /\ size q = length (view q).
+
+Lemma view_parts (q : t) : view q = front q ++ rev (back_rev q).
+Proof.
+  unfold view. destruct (back_rev q) as [|y ys].
+  - simpl. now rewrite app_nil_r.
+  - now rewrite rev_append_rev, app_nil_r.
+Qed.
+
+Lemma find_parts (accept : A -> bool) (xs ys : list A) :
+  find accept (xs ++ ys) =
+  match find accept xs with
+  | Some x => Some x
+  | None => find accept ys
+  end.
+Proof.
+  induction xs as [|x xs IH]; simpl; [reflexivity|].
+  destruct (accept x); auto.
+Qed.
+
+Lemma find_back_spec accept xs found :
+  find_back accept xs found =
+  match find accept (rev xs) with
+  | Some x => Some x
+  | None => found
+  end.
+Proof.
+  revert found. induction xs as [|x xs IH]; intro found; simpl; [reflexivity|].
+  rewrite IH, find_parts. destruct (find accept (rev xs)); [reflexivity|].
+  simpl. now destruct (accept x).
+Qed.
+
+Theorem find_first_spec accept q :
+  find_first accept q = find accept (view q).
+Proof.
+  unfold find_first. rewrite view_parts, find_parts, find_back_spec.
+  now destruct (find accept (rev (back_rev q))).
+Qed.
+
+Lemma normalize_view xs back n :
+  view (normalize xs back n) = xs ++ rev back.
+Proof.
+  rewrite view_parts. destruct xs as [|x xs].
+  - simpl. now rewrite rev_append_rev, !app_nil_r.
+  - reflexivity.
+Qed.
+
+Lemma normalize_valid xs back n :
+  n = length (xs ++ rev back) -> valid (normalize xs back n).
+Proof.
+  intro H. split.
+  - destruct xs; simpl; congruence.
+  - rewrite normalize_view. destruct xs; exact H.
+Qed.
+
+Theorem of_list_spec xs :
+  valid (of_list xs) /\ view (of_list xs) = xs.
+Proof. unfold valid. simpl. auto. Qed.
+
+Lemma push_view q item :
+  valid q -> view (enqueue q item) = view q ++ [item].
+Proof.
+  intros [Shape _]. rewrite !view_parts. unfold enqueue.
+  destruct (front q) as [|x xs].
+  - now rewrite (Shape eq_refl).
+  - simpl. now rewrite app_assoc.
+Qed.
+
+Theorem enqueue_spec q item :
+  valid q -> valid (enqueue q item) /\ view (enqueue q item) = view q ++ [item].
+Proof.
+  intro Valid. pose proof (push_view q item Valid) as View.
+  split; [|exact View]. split.
+  - unfold enqueue. destruct (front q); simpl; congruence.
+  - rewrite View, length_app. simpl. rewrite PeanoNat.Nat.add_1_r.
+    destruct Valid as [Shape Size]. rewrite <- Size. unfold enqueue.
+    rewrite view_parts in Size.
+    destruct (front q) as [|x xs].
+    + rewrite (Shape eq_refl) in Size. simpl in Size. now rewrite Size.
+    + reflexivity.
+Qed.
+
+Theorem peek_spec q : valid q -> peek q = hd_error (view q).
+Proof.
+  intros [Shape _]. unfold peek. rewrite view_parts.
+  destruct (front q) as [|x xs]; [now rewrite (Shape eq_refl)|reflexivity].
+Qed.
+
+Theorem dequeue_spec q :
+  valid q ->
+  match dequeue q with
+  | None => view q = []
+  | Some (item, remaining) =>
+    valid remaining /\ view q = item :: view remaining /\ size q = S (size remaining)
+  end.
+Proof.
+  intros [Shape Size]. unfold dequeue. rewrite view_parts in Size |- *.
+  destruct (front q) as [|x xs].
+  - now rewrite (Shape eq_refl).
+  - simpl in Size. rewrite Size. simpl pred.
+    split; [now apply normalize_valid|].
+    split; [now rewrite normalize_view|].
+    destruct xs; reflexivity.
+Qed.
+
+Theorem peek_dequeue q :
+  peek q = option_map fst (dequeue q).
+Proof. unfold peek, dequeue. now destruct (front q). Qed.
+
+Theorem append_preserves_head q item first :
+  peek q = Some first -> peek (enqueue q item) = Some first.
+Proof. unfold peek, enqueue. now destruct (front q). Qed.
+End Queue.
+End Fifo.

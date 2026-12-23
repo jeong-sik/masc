@@ -1,5 +1,5 @@
 (** The operator quiz calls these. Counts are small, so [nat] extracts to OCaml
-    [int]. The history of one answer is only for the proofs and stays out of the
+    [int]. Which logs are allowed is only for the proofs and stays out of the
     extracted module. Disabling Extraction Optimize keeps every constructor
     named in each match. *)
 
@@ -19,6 +19,7 @@ Extraction "quiz_grade_laws.ml"
   may_open
   is_waited_for
   wants_a_grade
+  unheard
   once_asked
   object_to
   replaced
@@ -26,4 +27,9 @@ Extraction "quiz_grade_laws.ml"
   graded
   is_a_try
   owed
-  streak.
+  streak
+  tallied
+  in_the_score
+  recovered
+  scored_in
+  most_missed.

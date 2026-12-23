@@ -285,8 +285,8 @@ let finished ws keeper ?task ?stimuli ?(calls = [ ticket "T-1" ]) ?(wrote = []) 
 
 (* {1 Reading} *)
 
-let read ws ?(first = 10) ?after keepers =
-  Turns.read_page ~config:ws.config ~keepers ~first ~after |> ok "a page"
+let read ws ?(now = ws.now) ?(first = 10) ?after keepers =
+  Turns.read_page ~config:ws.config ~now ~keepers ~first ~after |> ok "a page"
 ;;
 
 let turn_name (turn : Turns.turn) =
@@ -847,12 +847,125 @@ let test_the_next_page_can_still_reach_the_turn () =
   check_unread "no clock or coverage problem" [] next
 ;;
 
+(* Turns [from] to [until] of a Keeper, each closing later than the one before
+   it. Every fiftieth used the service. *)
+let many_turns ws keeper ~from ~until =
+  append_page ws keeper (fun write ->
+    for number = from to until do
+      let opened = open_turn ws keeper ~write number in
+      close_turn_at ws keeper ~write ~opened (ws.now +. 3600. +. float_of_int number)
+    done);
+  List.init (until - from + 1) (fun n -> from + n)
+  |> List.filter (fun number -> number mod 50 = 0)
+  |> List.map (fun number ->
+    log_calls keeper number [ ticket "T-1" ];
+    Printf.sprintf "%s %d" keeper number)
+;;
+
+(* A page starts from the last turns of each log, which are kept in memory. The
+   ones before those are in the file. *)
+let test_every_post_is_on_one_page_when_the_logs_are_long () =
+  with_workspace
+  @@ fun ws ->
+  List.iter (attach ws) [ "alpha"; "beta" ];
+  let posts = many_turns ws "alpha" ~from:1 ~until:((2 * Turns.turns_looked_at) + 100) in
+  finished ws "beta" ~closes:30 1;
+  finished ws "beta" ~closes:(Turns.turns_looked_at + 20) 2;
+  let rec pages ?after found =
+    let page = read ws ~first:3 ?after [ "alpha"; "beta" ] in
+    check_unread "nothing is skipped" [] page;
+    let found = found @ names page in
+    if page.has_more then pages ?after:page.through found else found
+  in
+  let found = pages [] in
+  Alcotest.(check (list string)) "every post once" (List.sort compare ("beta 1" :: "beta 2" :: posts))
+    (List.sort compare found);
+  Alcotest.(check (option string)) "the oldest comes last" (Some "beta 1") (List.nth_opt (List.rev found) 0)
+;;
+
+let newer ws ?(now = ws.now) ?(last = 10) ~before keepers =
+  Turns.read_newer ~config:ws.config ~now ~keepers ~last ~before |> ok "the turns above"
+;;
+
+let check_newer what ~all expected (page : Turns.newer) =
+  Alcotest.(check (list string)) what expected (List.map turn_name page.newer);
+  Alcotest.(check bool) (what ^ ": all of them") all page.all
+;;
+
+let test_the_posts_above_a_place () =
+  with_workspace
+  @@ fun ws ->
+  let keepers = [ "alpha"; "beta" ] in
+  List.iter (attach ws) keepers;
+  finished ws "alpha" ~closes:1 1;
+  let top = Option.get (read ws keepers).start in
+  check_newer "nothing closed since" ~all:true [] (newer ws ~before:top keepers);
+  finished ws "beta" ~closes:2 1;
+  finished ws "alpha" ~closes:3 2 ~calls:[ own_call ];
+  finished ws "beta" ~closes:4 2;
+  finished ws "alpha" ~closes:5 3;
+  check_newer "the newest first, without the turn that used no service" ~all:true
+    [ "alpha 3"; "beta 2"; "beta 1" ] (newer ws ~before:top keepers);
+  check_newer "one Keeper's" ~all:true [ "beta 2"; "beta 1" ] (newer ws ~before:top [ "beta" ]);
+  let next = newer ws ~last:2 ~before:top keepers in
+  check_newer "the ones next to the place when there are more" ~all:false [ "beta 2"; "beta 1" ] next;
+  check_newer "and the rest above those" ~all:true [ "alpha 3" ]
+    (newer ws ~last:2 ~before:(Option.get next.start) keepers);
+  let (_ : string list) = many_turns ws "alpha" ~from:10 ~until:(Turns.turns_looked_at + 10) in
+  check_newer "none when more turns closed than a page looks at" ~all:false [] (newer ws ~before:top keepers)
+;;
+
+(* The last calls of a turn are written down a moment after its end. A turn
+   that ends in that moment must not hide it. *)
+let test_a_turn_whose_calls_come_late_is_not_passed_over () =
+  with_workspace
+  @@ fun ws ->
+  let keepers = [ "alpha"; "beta" ] in
+  List.iter (attach ws) keepers;
+  let closed_at after = ws.now +. 3600. +. after in
+  finished ws "alpha" ~closes:1 1;
+  (* Beta's turn is closed, and its call is not in the ledger yet. *)
+  let opened = open_turn ws "beta" 1 in
+  close_turn_at ws "beta" ~opened (closed_at 10.);
+  let opened = open_turn ws "alpha" 2 in
+  log_calls "alpha" 2 [ ticket "T-1" ];
+  close_turn_at ws "alpha" ~opened (closed_at 10.2);
+  let page = read ws ~now:(closed_at 10.3) keepers in
+  check_names "what is written down" [ "alpha 2"; "alpha 1" ] page;
+  log_calls "beta" 1 [ ticket "T-2" ];
+  let start = Option.get page.start in
+  let late = newer ws ~now:(closed_at 10.4) ~before:start keepers in
+  check_newer "the late one, and the one above it again" ~all:true [ "alpha 2"; "beta 1" ] late;
+  Alcotest.(check bool) "they may still change" true (Option.is_none late.start);
+  let settled = newer ws ~now:(closed_at 12.) ~before:start keepers in
+  check_newer "a second later" ~all:true [ "alpha 2"; "beta 1" ] settled;
+  check_newer "and then no more" ~all:true []
+    (newer ws ~now:(closed_at 12.) ~before:(Option.get settled.start) keepers)
+;;
+
 (* Makes the line that starts at [at] undecodable and moves no other line. *)
 let spoil_line ws keeper ~at =
   let path = log_path ws keeper in
   let text = In_channel.with_open_bin path In_channel.input_all in
   let line_end = String.index_from text at '\n' in
   write_file path (String.mapi (fun i c -> if i >= at && i < line_end then 'x' else c) text)
+;;
+
+(* A row of the ledger that does not decode. *)
+let log_bad_row ws keeper tool =
+  match Ledger.current_log_path () with
+  | None -> Alcotest.fail "no tool-call ledger"
+  | Some ledger ->
+    append_text ledger
+      (Yojson.Safe.to_string
+         (`Assoc
+             [ "keeper", `String keeper
+             ; "execution_id", `String ("bad-" ^ keeper)
+             ; "ts", `Float ws.now
+             ; "tool", `String tool
+             ; "record_kind", `String "mystery"
+             ])
+       ^ "\n")
 ;;
 
 let test_what_does_not_read_of_one_keeper_hides_no_other () =
@@ -868,27 +981,62 @@ let test_what_does_not_read_of_one_keeper_hides_no_other () =
   check_names "both posts before the log changes" [ "beta 2"; "beta 1" ] (read ws [ "beta" ]);
   spoil_line ws "beta" ~at:opened;
   finished ws "gamma" ~closes:4 1;
-  let bad_row ledger keeper tool =
-    append_text ledger
-      (Yojson.Safe.to_string
-         (`Assoc
-             [ "keeper", `String keeper
-             ; "execution_id", `String ("bad-" ^ keeper)
-             ; "ts", `Float ws.now
-             ; "tool", `String tool
-             ; "record_kind", `String "mystery"
-             ])
-       ^ "\n")
-  in
-  (match Ledger.current_log_path () with
-   | None -> Alcotest.fail "no tool-call ledger"
-   | Some ledger ->
-     bad_row ledger "gamma" "tracker_get_ticket";
-     (* A tool of no service is not the feed's to read. *)
-     bad_row ledger "alpha" "read_file");
+  log_bad_row ws "gamma" "tracker_get_ticket";
+  (* A tool of no service is not the feed's to read. *)
+  log_bad_row ws "alpha" "read_file";
   let page = read ws keepers in
   check_names "every turn that reads, up to the bad line of its log" [ "beta 2"; "alpha 1" ] page;
   check_unread "and whose records did not" [ "beta"; "gamma" ] page
+;;
+
+(* A post that a record hid must still come once the record reads. *)
+let test_a_record_that_does_not_read_holds_the_place () =
+  with_workspace
+  @@ fun ws ->
+  let keepers = [ "alpha"; "beta" ] in
+  List.iter (attach ws) keepers;
+  let post keeper number ~closes =
+    let opened = open_turn ws keeper number in
+    log_calls keeper number [ ticket "T-1" ];
+    close_turn ws keeper ~opened ~closes ();
+    opened
+  in
+  let check_held what (page : Turns.newer) =
+    check_newer what ~all:true [ "beta 1" ] page;
+    Alcotest.(check (list string)) (what ^ ": it says whose") [ "alpha" ]
+      (List.map (fun (u : Turns.unread) -> u.keeper_name) page.newer_unread);
+    Alcotest.(check bool) (what ^ ": the place stays") true (Option.is_none page.start)
+  in
+  let first = post "alpha" 1 ~closes:1 in
+  let top = Option.get (read ws keepers).start in
+  let hidden = post "alpha" 2 ~closes:2 in
+  ignore (post "beta" 1 ~closes:3 : int);
+  write_file
+    (Keeper_identity_tools.catalog_path ~base_path:ws.config.Workspace.base_path
+       ~keeper_name:"alpha" ~provider_id:service ~account:Keeper_oauth_account.default)
+    "not a catalog";
+  check_held "a catalog that does not read" (newer ws ~before:top keepers);
+  write_catalog ws "alpha" [ "get_ticket" ];
+  let log = log_path ws "alpha" in
+  let whole = In_channel.with_open_bin log In_channel.input_all in
+  spoil_line ws "alpha" ~at:hidden;
+  check_held "a log that does not read down to the place" (newer ws ~before:top keepers);
+  write_file log whole;
+  let recovered = newer ws ~before:top keepers in
+  check_newer "the hidden post comes when they read again" ~all:true [ "beta 1"; "alpha 2" ] recovered;
+  let place = Option.get recovered.start in
+  spoil_line ws "alpha" ~at:first;
+  ignore (post "beta" 2 ~closes:4 : int);
+  let past = newer ws ~before:place keepers in
+  check_newer "a bad line below the place hides nothing above it" ~all:true [ "beta 2" ] past;
+  let place = Option.get past.start in
+  write_file log whole;
+  ignore (post "alpha" 3 ~closes:5 : int);
+  ignore (post "beta" 3 ~closes:6 : int);
+  log_bad_row ws "alpha" "tracker_get_ticket";
+  let unread_row = newer ws ~before:place keepers in
+  check_newer "a row of the ledger that does not decode" ~all:true [ "beta 3" ] unread_row;
+  Alcotest.(check bool) "it holds the place too" true (Option.is_none unread_row.start)
 ;;
 
 (* {1 GraphQL} *)
@@ -1051,6 +1199,54 @@ let test_a_cursor_goes_on_where_the_page_stopped () =
   Alcotest.(check bool) "and no more" true (info "hasNextPage" second = `Bool false)
 ;;
 
+let newer_query =
+  {|
+  query Newer($last: Int, $before: String, $first: Int, $after: String) {
+    connectorTurns(last: $last, before: $before, first: $first, after: $after) {
+      edges { cursor node { turnRef } }
+      pageInfo { hasPreviousPage startCursor }
+    }
+  }
+|}
+;;
+
+let test_the_start_of_a_page_leads_to_the_newer_ones () =
+  with_workspace
+  @@ fun ws ->
+  persisted ws "alpha";
+  finished ws "alpha" ~calls:[ own_call ] ~closes:1 1;
+  let start json = path [ "connectorTurns"; "pageInfo"; "startCursor" ] json in
+  let above before =
+    answered "the turns above" (query ws ~variables:[ "last", `Int 2; "before", before ] newer_query)
+  in
+  let turn_refs page = List.map (fun node -> text_of (member "turnRef" node)) (nodes page) in
+  let check what ~more expected page =
+    Alcotest.(check (list string)) what expected (turn_refs page);
+    Alcotest.(check bool) (what ^ ": more above") more
+      (path [ "connectorTurns"; "pageInfo"; "hasPreviousPage" ] page = `Bool true)
+  in
+  let empty = answered "a page" (query ws ~variables:[ "first", `Int 2 ] newer_query) in
+  check "the turn used no service" ~more:false [] empty;
+  List.iter (fun number -> finished ws "alpha" ~closes:number number) [ 2; 3; 4 ];
+  let next = above (start empty) in
+  check "above a page that shows none" ~more:true [ "trace-alpha#3"; "trace-alpha#2" ] next;
+  let newest = above (start next) in
+  check "above those" ~more:false [ "trace-alpha#4" ] newest;
+  let none = above (start newest) in
+  check "above the newest" ~more:false [] none;
+  Alcotest.(check bool) "the reader keeps its place" true (start none = `Null);
+  List.iter
+    (fun (what, variables) ->
+      Alcotest.(check int) what 1 (List.length (errors (query ws ~variables newer_query))))
+    [ "no count", []
+    ; "the oldest ones there are", [ "last", `Int 2 ]
+    ; "a place without a count", [ "before", start next ]
+    ; "both ways", [ "first", `Int 2; "last", `Int 2; "before", start next ]
+    ; "more than a page holds", [ "last", `Int (Turns.max_first + 1); "before", start next ]
+    ; "a cursor of nothing", [ "last", `Int 2; "before", `String "somewhere" ]
+    ]
+;;
+
 let test_a_page_that_cannot_be_read_as_asked_is_refused () =
   with_workspace
   @@ fun ws ->
@@ -1172,13 +1368,22 @@ let () =
         ; case "an idle turn after a clock change" test_an_idle_turn_after_a_clock_change
         ; case "the scan boundary checks a finished turn" test_scan_boundary_checks_finished_turn
         ; case "the next page can still reach the turn" test_the_next_page_can_still_reach_the_turn
+        ; case "every post is on one page when the logs are long"
+            test_every_post_is_on_one_page_when_the_logs_are_long
+        ; case "the posts above a place" test_the_posts_above_a_place
+        ; case "a turn whose calls come late is not passed over"
+            test_a_turn_whose_calls_come_late_is_not_passed_over
         ; case "what does not read of one Keeper hides no other"
             test_what_does_not_read_of_one_keeper_hides_no_other
+        ; case "a record that does not read holds the place"
+            test_a_record_that_does_not_read_holds_the_place
         ] )
     ; ( "GraphQL"
       , [ case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a cursor goes on where the page stopped"
             test_a_cursor_goes_on_where_the_page_stopped
+        ; case "the start of a page leads to the newer ones"
+            test_the_start_of_a_page_leads_to_the_newer_ones
         ; case "a page that cannot be read as asked is refused"
             test_a_page_that_cannot_be_read_as_asked_is_refused
         ; case "a thing that is gone leaves the page whole"

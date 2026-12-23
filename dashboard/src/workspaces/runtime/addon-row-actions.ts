@@ -12,8 +12,7 @@ import { DialogOverlay } from '../../components/common/dialog'
 import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
-import { actionGuide, fieldGuide } from './addon-action-guide'
-import { actionVariants, hasUnsafeNumber, LaneAddonActionForm, readingCaption, readingValue } from './addon-instance-detail'
+import { actionVariants, hasUnsafeNumber, LaneAddonActionForm, memberTitle, readingCaption, readingValue } from './addon-instance-detail'
 import type { LaneAddonInstanceRow } from './types'
 
 const ROWS_SHOWN = 5
@@ -121,13 +120,6 @@ export function fillFromRow(schema: Json, action: RowAction, fields: unknown): R
   return { kind: 'ready', variant, locked: Object.fromEntries(locked) }
 }
 
-/** The dashboard's own name when `kind` alone tells the action; the package's label for every other action. */
-function titleOf(instance: LaneAddonInstanceRow, schema: Json, action: RowAction): string {
-  const variant = Object.keys(action.fixed).join() === 'kind' ? variantOf(schema, action) : undefined
-  const guide = variant && actionGuide(instance.addon_id, variant, 0, false)
-  return guide?.translated ? guide.title : action.label
-}
-
 type Fact = { readonly label: string; readonly value: string }
 
 interface OpenForm {
@@ -139,13 +131,12 @@ interface OpenForm {
   readonly offer: Extract<RowOffer, { kind: 'ready' }>
 }
 
-function filledFacts(instance: LaneAddonInstanceRow, action: RowAction, { variant, locked }: OpenForm['offer']): Fact[] {
-  const { translated } = actionGuide(instance.addon_id, variant, 0, false)
+function filledFacts(action: RowAction, { variant, locked }: OpenForm['offer']): Fact[] {
   return action.fromRow.map(([member]) => {
     const property = (variant.properties as Json)[member]
     const value = locked[member]
     return {
-      label: fieldGuide(member, isRecord(property) ? property : {}, translated).label,
+      label: memberTitle(member, isRecord(property) ? property : {}),
       value: typeof value === 'string' ? value : JSON.stringify(value),
     }
   })
@@ -244,21 +235,18 @@ export function AddonRowActions({ instance, schema, rows, unavailable, send }: {
                 ${reasons.map((reason) => html`<small key=${reason}>${reason}</small>`)}
               </div>
               <div className="la-toolbar">
-                ${offers.map(({ action, offer }) => {
-                  const title = titleOf(instance, schema, action)
-                  return html`
-                    <button key=${action.label} type="button" className="btn-ghost" aria-describedby=${subjectId}
-                      disabled=${unavailable !== null || offer.kind === 'blocked'}
-                      onClick=${() => {
-                        if (offer.kind === 'blocked') return
-                        setProblem(null)
-                        setForm({
-                          title, subject, offer,
-                          filled: filledFacts(instance, action, offer), readings: readingFacts(instance, action, row.fields),
-                        })
-                      }}>${title}</button>
-                  `
-                })}
+                ${offers.map(({ action, offer }) => html`
+                  <button key=${action.label} type="button" className="btn-ghost" aria-describedby=${subjectId}
+                    disabled=${unavailable !== null || offer.kind === 'blocked'}
+                    onClick=${() => {
+                      if (offer.kind === 'blocked') return
+                      setProblem(null)
+                      setForm({
+                        title: action.label, subject, offer,
+                        filled: filledFacts(action, offer), readings: readingFacts(instance, action, row.fields),
+                      })
+                    }}>${action.label}</button>
+                `)}
               </div>
             </li>
           `
@@ -276,7 +264,7 @@ export function AddonRowActions({ instance, schema, rows, unavailable, send }: {
           <${Facts} facts=${form.filled} />
           ${form.readings.length > 0 && html`<details><summary>이 항목 자세히 보기</summary><${Facts} facts=${form.readings} /></details>`}
           ${problem && html`<p className="la-notice" role="alert">${problem}</p>`}
-          <${LaneAddonActionForm} schema=${form.offer.variant} addon=${instance.addon_id} unavailable=${unavailable}
+          <${LaneAddonActionForm} schema=${form.offer.variant} unavailable=${unavailable}
             row=${{ locked: form.offer.locked, title: form.title, firstField, onCancel: close }}
             onSubmit=${(action: Json) => submit(form, action)} onInvalid=${setProblem} />
         <//>

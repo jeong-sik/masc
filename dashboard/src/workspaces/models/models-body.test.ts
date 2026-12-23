@@ -1,0 +1,315 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import { makeAccount, makeExample, makeJob, makeKeeper, makeOffer, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
+import { setAccount } from './account-edits'
+import { addSteps } from './chain-edits'
+import type { Edit } from './edit'
+import { setJob, setSeat } from './job-edits'
+import type { ModelSettings, ModelStep } from './model-types'
+import { Body } from './models-body'
+import { modelsLine } from './models-read'
+import { ModelsContext, useModelsView } from './models-view'
+import { newOrder, removeOrder, renameOrder, setContextCap } from './order-edits'
+import { replaceModel } from './replace-edit'
+import type { SaveAnswer } from './save'
+import { draftOf } from './step-draft'
+import { assignKeepers, useAsSpare } from './who-uses-edits'
+
+const { server } = await vi.hoisted(async () => {
+  const { fakeLineServer } = await import('../../test-support/model-line')
+  const { makeExample: makeFirst } = await import('../../test-support/model-settings')
+  return { server: fakeLineServer(makeFirst()) }
+})
+vi.mock('./models-read', async () => {
+  const { createSaveLine } = await import('./save-line')
+  return { modelsLine: createSaveLine(server), modelsRead: { refresh: () => Promise.resolve() } }
+})
+
+const [sol, terra, luna] = ['sol', 'terra', 'luna'].map((model) => makeStep('codex', model))
+if (!sol || !terra || !luna) throw new Error('no steps')
+/** One service that lists its models, two orders in use, and one that nobody uses. */
+const at = (revision: string, over: Partial<ModelSettings> = {}): ModelSettings => makeExample({
+  revision,
+  services: [
+    makeService('codex', [makeAccount('a', 0)], { offers: ['sol', 'terra', 'luna'].map((model) => makeOffer(model)) }),
+    makeService('off', [makeAccount('b', 0, { enabled: false })]),
+  ],
+  orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra]), makeOrder('old', [sol])],
+  jobs: [makeJob('librarian_memory', [terra])],
+  media: [{ seat: 'READS_IMAGES', step: null }],
+  ...over,
+})
+const first = at('r1')
+
+function Scene() {
+  const view = useModelsView({ stored: server.held.value, now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
+  return html`<section className="mdl"><${ModelsContext.Provider} value=${view}><${Body} /><//></section>`
+}
+const open = () => render(html`<${Scene} />`)
+const press = (button: HTMLElement) => act(async () => { fireEvent.click(button) })
+const notes = () => screen.queryAllByTestId('models-note').map((note) => note.textContent ?? '')
+const card = (name: string) => {
+  const found = screen.getAllByTestId('models-order').find((entry) => within(entry).queryByRole('heading', { name }))
+  if (!found) throw new Error(`no order ${name}`)
+  return found
+}
+const editor = () => screen.getByTestId('models-step-editor')
+async function openStep(order: string, model: string) {
+  const chip = within(card(order)).getAllByTestId('models-step').find((entry) => entry.textContent?.includes(model))
+  if (!chip) throw new Error(`no step ${model}`)
+  await press(chip)
+}
+const chooseEffort = (effort: string) => press(within(editor()).getByRole('radio', { name: effort }))
+const pickModel = (model: string) => press(within(editor()).getByRole('option', { name: new RegExp(`^${model}`) }))
+const saveButton = () => within(editor()).getByRole('button', { name: /^저장/ })
+const saveForm = () => press(saveButton())
+const effortSent = () => server.sent.map(({ changes }) => JSON.stringify(changes).match(/"effort":"(\w+)"/)?.[1])
+const effortRefused: SaveAnswer = { kind: 'refused', refusals: [{ code: 'effort_not_taken', place: { kind: 'order', name: 'main', step: 1 }, takes: ['low'] }] }
+
+beforeEach(() => {
+  modelsLine.clear()
+  server.begin(first)
+})
+afterEach(cleanup)
+
+const added = draftOf(first, luna)
+it.each<[string, Edit, Partial<ModelSettings>?]>([
+  ['the limit for all orders', setContextCap(20_000)],
+  ['a Keeper', assignKeepers(['reviewer'], 'main')],
+  ['the spare order', useAsSpare('review')],
+  ['a model that is replaced everywhere', replaceModel(first, terra, added, {})],
+  ['the steps of an order', addSteps({ kind: 'order', name: 'main' }, [added])],
+  ['an order nobody uses', removeOrder(first, 'old', null)],
+  ['an order that is gone', renameOrder('gone', 'back')],
+  ['a new order', newOrder(first, { name: 'quick', drafts: [added], window: null, everybody: true })],
+  ['an account of a service that is off', setAccount(makeAccount('b', 0, { enabled: false }), { kind: 'enabled', enabled: true })],
+  ['what reads images', setSeat('reads_images', null, added)],
+  ['a job, before the first order', setJob('librarian_memory', { kind: 'enabled', enabled: true }), {
+    orders: [], defaultOrder: null, keepers: [makeKeeper('planner', null)], jobs: [makeJob('librarian_memory', [], { enabled: false, lacks: 'MODEL' })],
+  }],
+])('says once that a change made without a form was not saved, until the person closes it: %s', async (_, edit, over) => {
+  server.begin(at('r1', over))
+  open()
+  server.next(() => ({ kind: 'failed', message: 'network' }))
+  await act(() => modelsLine.save(edit))
+  expect(notes()).toHaveLength(1)
+  cleanup()
+  open()
+  expect(notes()).toHaveLength(1)
+  await press(within(screen.getByTestId('models-note')).getByRole('button', { name: '닫기' }))
+  expect(notes()).toEqual([])
+})
+
+it('keeps a refused form open with what was chosen, and closes it once it is saved', async () => {
+  open()
+  await openStep('main', 'terra')
+  await chooseEffort('high')
+  server.next(() => effortRefused)
+  await saveForm()
+  expect(notes()).toHaveLength(1)
+  expect(within(editor()).getByRole<HTMLInputElement>('radio', { name: 'high' }).getAttribute('aria-checked')).toBe('true')
+  expect(within(card('main')).getAllByTestId('models-step').map((chip) => chip.textContent).join()).not.toContain('high')
+
+  await chooseEffort('low')
+  server.saves(at('r2', { orders: [makeOrder('main', [sol, { ...terra, effort: 'low' }])] }))
+  await saveForm()
+  expect([screen.queryByTestId('models-step-editor'), notes(), effortSent()]).toEqual([null, [], ['high', 'low']])
+})
+
+it('gives each reason of a refused change once, and saves it without the model that cannot be there', async () => {
+  open()
+  server.next(() => ({
+    kind: 'refused',
+    refusals: [
+      { code: 'cannot_judge', place: { kind: 'job', name: 'librarian_memory', step: 1 } },
+      { code: 'answer_form_unstated', place: { kind: 'job', name: 'librarian_memory', step: 1 } },
+    ],
+  }))
+  await act(() => modelsLine.save(addSteps({ kind: 'job', name: 'librarian_memory' }, [{ ...added, described: { window: 20_000, tools: true } }, draftOf(first, sol)])))
+  expect(notes()[0]?.match(/2번 luna/g)).toHaveLength(2)
+  server.saves(at('r2', { jobs: [makeJob('librarian_memory', [terra, sol])] }))
+  await press(screen.getByRole('button', { name: '이 모델 빼고 저장' }))
+  expect(notes()).toEqual([])
+  expect(server.sent[1]?.changes).toMatchObject([{ change: 'set_job', steps: [{ model: 'terra' }, { model: 'sol' }] }])
+})
+
+it('asks for each number a job needs as it is refused for it, and sends all of them with the change', async () => {
+  const accounts = [makeAccount('a', 0), makeAccount('b', 1, { maxConcurrent: 4 })]
+  server.begin(at('r1', { services: [
+    makeService('codex', accounts, { offers: [makeOffer('sol'), makeOffer('terra')] }),
+    makeService('claude', [makeAccount('c', 0)], { offers: [makeOffer('nova')] }),
+  ] }))
+  const job = { kind: 'job', name: 'librarian_memory', step: 0 } as const
+  open()
+  await press(within(screen.getByTestId('models-job')).getByTestId('models-step'))
+  await chooseEffort('high')
+  server.next(() => ({ kind: 'refused', refusals: [{ code: 'count_missing', account: 'a', place: job }] }))
+  await saveForm()
+  expect(within(editor()).getByLabelText<HTMLInputElement>('한 번에 부르는 수').value).toBe('4')
+  server.next(() => ({ kind: 'refused', refusals: [{ code: 'limit_missing', job: job.name }] }))
+  await saveForm()
+  fireEvent.change(within(editor()).getByLabelText('답 길이'), { target: { value: '9000' } })
+  server.next(() => ({ kind: 'refused', refusals: [{ code: 'cannot_judge', place: job }] }))
+  await saveForm()
+  expect(server.sent[2]?.changes).toMatchObject([{ steps: [{ effort: 'high' }] }, { account: 'a', max_concurrent: 4 }, { max_output_tokens: 9000 }])
+  // Another model does not call that account, so its number stays as it is.
+  await pickModel('nova')
+  server.saves(at('r2'))
+  await saveForm()
+  expect(server.sent[3]?.changes).toMatchObject([{ steps: [{ model: 'nova' }] }, { max_output_tokens: 9000 }])
+})
+
+it.each<[string, boolean, readonly string[]]>([
+  ['serves everybody with the first order when no Keeper has a model', false, ['set_order', 'set_default']],
+  ['leaves the Keepers what they were given the old way', true, ['set_order']],
+])('%s', async (_, outsideOrders, sent) => {
+  server.begin(at('r1', { orders: [], defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true, outsideOrders })] }))
+  open()
+  await pickModel('sol')
+  server.saves(at('r2'))
+  await press(within(editor()).getByRole('button', { name: /^만들기/ }))
+  expect(server.sent.map(({ changes }) => changes)).toMatchObject([sent.map((change) => ({ change }))])
+})
+
+it('takes out the step that is open, wherever and however somebody left it meanwhile, and saves nothing once it is gone', async () => {
+  const elsewhere = (revision: string, steps: readonly ModelStep[]) =>
+    act(() => { server.held.value = server.now = at(revision, { orders: [makeOrder('main', steps)] }) })
+  const takeOut = () => within(editor()).queryByRole('button', { name: '빼기' })
+  open()
+  await openStep('main', 'terra')
+  elsewhere('r2', [luna, sol, { ...terra, effort: 'low' }])
+  server.saves(at('r3', { orders: [makeOrder('main', [luna, sol])] }))
+  const out = takeOut()
+  if (!out) throw new Error('nothing to press')
+  await press(out)
+  expect(server.sent[0]?.changes).toMatchObject([{ change: 'set_order', steps: [{ model: 'luna' }, { model: 'sol' }] }])
+
+  await openStep('main', 'sol')
+  elsewhere('r4', [luna, terra])
+  expect([takeOut(), saveButton().hasAttribute('disabled')]).toEqual([null, true])
+})
+
+it('picks the model the keys were at, though the list has changed meanwhile', async () => {
+  open()
+  await openStep('main', 'terra')
+  const search = within(editor()).getByRole('combobox')
+  fireEvent.keyDown(search, { key: 'ArrowDown' })
+  const offers = ['nova', 'sol', 'terra', 'luna'].map((model) => makeOffer(model))
+  act(() => { server.held.value = at('r2', { services: [makeService('codex', [makeAccount('a', 0)], { offers })] }) })
+  fireEvent.keyDown(search, { key: 'Enter' })
+  expect(within(editor()).getByRole('option', { selected: true }).textContent).toContain('luna')
+})
+
+it('shows the models of a job that is off: they may have to be changed before it can be turned on', async () => {
+  server.begin(at('r1', { jobs: [makeJob('librarian_memory', [terra], { enabled: false })] }))
+  open()
+  server.next(() => ({ kind: 'refused', refusals: [{ code: 'cannot_judge', place: { kind: 'job', name: 'librarian_memory', step: 0 } }] }))
+  await press(screen.getByRole('button', { name: /작업 켜기/ }))
+  expect([notes().length, within(screen.getByTestId('models-job')).getAllByTestId('models-step').length]).toEqual([1, 1])
+})
+
+it('lets nothing else be changed while a change is out', async () => {
+  open()
+  await openStep('main', 'terra')
+  await chooseEffort('high')
+  const land = server.holds()
+  await saveForm()
+  await press(within(card('review')).getByRole('button', { name: /^reviewer/ }))
+  await press(within(screen.getByTestId('models-keeper-reason')).getByRole('button', { name: 'main' }))
+  await press(screen.getByRole('button', { name: '「review」 순서 고치기' }))
+  await press(screen.getByRole('menuitem', { name: /막혔을 때 쓰기/ }))
+  await saveForm()
+  expect([server.sent.length, saveButton().getAttribute('aria-disabled')]).toEqual([1, 'true'])
+  // Nor what was sent: the form closes with it.
+  await chooseEffort('low')
+  expect(within(editor()).getByRole('radio', { name: 'high' }).getAttribute('aria-checked')).toBe('true')
+  await act(async () => land(effortRefused))
+  expect(notes()).toHaveLength(1)
+})
+
+it('keeps a form open and shut while nobody can say whether it was saved, and closes it once the settings have it', async () => {
+  open()
+  await openStep('main', 'terra')
+  await chooseEffort('high')
+  server.isAway = true
+  server.next(() => ({ kind: 'failed', message: 'network' }))
+  await saveForm()
+  await saveForm()
+  expect([server.sent.length, saveButton().getAttribute('aria-disabled')]).toEqual([1, 'true'])
+  server.now = at('r2', { orders: [makeOrder('main', [sol, { ...terra, effort: 'high' }])] })
+  await act(async () => server.comesBack())
+  expect([screen.queryByTestId('models-step-editor'), notes()]).toEqual([null, []])
+})
+
+it('keeps what is open in a card when its last Keeper leaves, and when one comes to it', async () => {
+  const everybodyOn = (revision: string, order: string) => act(() => {
+    server.held.value = server.now = at(revision, { defaultOrder: order, keepers: [makeKeeper('planner', order, { followsDefault: true })] })
+  })
+  open()
+  await openStep('review', 'terra')
+  await chooseEffort('high')
+  for (const [revision, order] of [['r2', 'main'], ['r3', 'review'], ['r4', 'main']] as const) {
+    everybodyOn(revision, order)
+    expect(within(editor()).getByRole('radio', { name: 'high' }).getAttribute('aria-checked')).toBe('true')
+  }
+})
+
+it('keeps the focus by the order that was removed', async () => {
+  open()
+  await press(screen.getByRole('button', { name: /^쓰는 Keeper가 없는 순서/ }))
+  const menu = within(card('old')).getByRole('button', { name: '「old」 순서 고치기' })
+  menu.focus()
+  await press(menu)
+  server.saves(at('r2', { orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra])] }))
+  await press(screen.getByRole('menuitem', { name: '지우기' }))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
+})
+
+it('shows a Keeper once, on its order, when it may call something outside the orders too', () => {
+  server.begin(at('r1', { keepers: [makeKeeper('planner', 'main', { outsideOrders: true })] }))
+  open()
+  expect(screen.getAllByTestId('models-keeper')).toHaveLength(1)
+  expect(screen.queryByTestId('models-no-order')).toBeNull()
+})
+
+it('has a corrected file read in by a server that waits for it, before the first order too', async () => {
+  server.begin(at('r1', { running: false, changedRevision: 'corrected', orders: [], defaultOrder: null }))
+  open()
+  server.saves(at('r2', { orders: [], defaultOrder: null }))
+  const [readIn] = screen.getAllByRole('button', { name: '지금 읽기' })
+  if (!readIn) throw new Error('nothing to read it in with')
+  await press(readIn)
+  expect([server.sent, screen.queryByRole('button', { name: '지금 읽기' })]).toMatchObject([[{ changes: [] }], null])
+})
+
+it('saves what is chosen in an open form, and takes the last save back, once a changed file is read in', async () => {
+  open()
+  server.saves(at('r2', { contextCap: 20_000 }), ['back'])
+  await act(() => modelsLine.save(setContextCap(20_000)))
+  await openStep('main', 'terra')
+  await chooseEffort('high')
+  server.next(() => {
+    server.now = at('r2', { contextCap: 20_000, changedRevision: 'by-hand' })
+    return { kind: 'moved_on' }
+  })
+  await saveForm()
+  const undo = () => within(screen.getByTestId('models-undo')).getByRole('button', { name: /되돌리기/ })
+  await press(undo())
+  await saveForm()
+  expect([server.sent.length, saveButton().getAttribute('aria-disabled')]).toEqual([2, 'true'])
+
+  server.saves(at('r3', { contextCap: 20_000 }))
+  const [readAgain] = screen.getAllByRole('button', { name: '다시 읽기' })
+  if (!readAgain) throw new Error('nothing to read again with')
+  await act(async () => {
+    fireEvent.click(readAgain)
+    fireEvent.click(readAgain)
+  })
+  expect(server.sent).toHaveLength(3)
+  server.saves(at('r4', { contextCap: 400_000 }))
+  await press(undo())
+  server.saves(at('r5', { orders: [makeOrder('main', [sol, { ...terra, effort: 'high' }])] }))
+  await saveForm()
+  expect([server.sent[3]?.changes, effortSent().at(-1), screen.queryByTestId('models-step-editor')]).toEqual([['back'], 'high', null])
+})

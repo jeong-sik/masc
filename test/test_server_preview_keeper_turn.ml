@@ -701,7 +701,8 @@ let test_turn () =
                 String.equal offer.integration_id id)
               offered
           with
-          | Some offer -> offer.models
+          | Some offer ->
+            List.map (fun (offered : Server_person_integrations.model) -> offered.model) offer.models
           | None -> Alcotest.failf "%s is not offered" id
         in
         let of_claude = models_of "claude_code" in
@@ -836,7 +837,7 @@ let test_turn () =
            [ Server_person_integrations.Access_unpublished ]
            (Server_person_integrations.start_notes
               [ provider
-                  ~models:[ "claude-sonnet-5" ]
+                  ~models:[ { model = "claude-sonnet-5"; efforts = None; thinking_switch = false } ]
                   ~calls:
                     (Server_person_integrations.Refused Runtime_account_access.Native_unpublished)
               ; provider ~models:[] ~calls:Server_person_integrations.Allowed
@@ -1096,7 +1097,7 @@ let test_turn () =
           (reply alice (body ~keeper:"keeper-bob" ~message:"hello"));
         check_reply
           "her Keeper with no Runtime"
-          (409, {|{"error":"The Keeper has no Runtime. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
+          (409, {|{"error":"The Keeper has no model. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
           (reply alice (body ~keeper:"keeper-alice-idle" ~message:"hello"));
         check_reply
           "a blank message"
@@ -1164,7 +1165,7 @@ let test_turn () =
           (fst refused_meanwhile);
         check_reply
           "a turn while another runs on the account"
-          (409, {|{"error":"A call of the account of this Keeper's Runtime is running. Try again when it ends.","code":"account_call_running"}|})
+          (409, {|{"error":"A call of the account of this Keeper's model is running. Try again when it ends.","code":"account_call_running"}|})
           busy;
         Alcotest.(check int) "the first turn answers" 200 (fst held);
         Alcotest.(check string) "the first turn's message" "first" (text_of (seen claude) "prompt");
@@ -1511,7 +1512,7 @@ let test_turn () =
         check_reply
           "the read of a record with a half written row"
           ( 503
-          , {|{"error":"A stopped server left the last row of the conversation record half written. A new conversation of the Keeper cuts the row, and so does its next turn on a Claude Code Runtime.","code":"conversation_row_half_written"}|}
+          , {|{"error":"A stopped server left the last row of the conversation record half written. A new conversation of the Keeper cuts the row, and so does its next turn on a model of Claude Code.","code":"conversation_row_half_written"}|}
           )
           (read alice [ "keeper_id", "keeper-alice" ]);
         Alcotest.(check string)
@@ -2423,7 +2424,11 @@ tools-support = false
             (List.map
                (fun model ->
                   List.exists
-                    (fun (i : Server_person_integrations.integration) -> List.mem model i.models)
+                    (fun (i : Server_person_integrations.integration) ->
+                      List.exists
+                        (fun (offered : Server_person_integrations.model) ->
+                          String.equal offered.model model)
+                        i.models)
                     integrations)
                [ "anthropic/claude-sonnet-5"; toolless ]);
           let reg_reply =

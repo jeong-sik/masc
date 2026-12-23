@@ -113,7 +113,22 @@ let test_live_roundtrip_via_atdgen () =
       Alcotest.(check (list string)) "connect: login first, then key"
         [ "login"; "key" ]
         (List.map Wire_account.connect_method_to_string it.connect);
-      Alcotest.(check (list string)) "models" expected.View.models it.models;
+      Alcotest.(check bool) "the fixture has a model to offer" true
+        (expected.View.models <> []);
+      Alcotest.(check (list (triple string (option (list string)) bool)))
+        "each model with what it takes of thinking"
+        (List.map
+           (fun (m : View.model) ->
+             ( m.model
+             , Option.map
+                 (List.map Llm_provider.Reasoning_effort.to_string)
+                 m.efforts
+             , m.thinking_switch ))
+           expected.View.models)
+        (List.map
+           (fun (m : Wire_account.person_model) ->
+             (m.model, m.efforts, m.thinking_switch))
+           it.models);
       Alcotest.(check string) "calls"
         (match expected.View.calls with
          | View.Allowed -> "allowed"

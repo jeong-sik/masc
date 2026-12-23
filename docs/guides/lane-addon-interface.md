@@ -133,7 +133,11 @@ The Dashboard renders declared readings under the selected attached instance
 per lane and the total when there are more. The package description appears
 above them. An instance that advertises an action schema gets an input form
 built from its `action` member, with a raw JSON editor for shapes the form does
-not cover. Above that form, the rows of a lane with row actions are listed with
+not cover. The form's words are the schema's own: `title` names an alternative,
+a member or a choice, and `description` is the help under it. A member that
+offers a few named values is a `oneOf` of `{"type", "const", "title"}`. A name
+the schema leaves out is shown as the wire name, so a package words its form
+without a change to the Dashboard. Above that form, the rows of a lane with row actions are listed with
 one button per action. The button opens a form that shows the values taken from
 the row, asks for the members left, and sends. A row that lacks a value, or
 carries `null` or a wrong shape there, keeps the button, disabled, with the

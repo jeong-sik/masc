@@ -1,6 +1,7 @@
 (* masc.trpg_table_worker: what it says of a write that may not have reached
    the disk, that nothing is written when the answer to it would not fit, and
-   whose requests its screen answers, over a real socket too. *)
+   whose requests its screen answers, over a real socket too. And that the
+   worker's action form has a name for each choice of the package. *)
 
 module W = Trpg_table_worker
 module S = Mcp_protocol.Mcp_types
@@ -183,7 +184,11 @@ let over_a_socket folder =
                   W.Frames.refresh frames;
                   check "the frame comes by itself" "id: 2" (until "id: ")))))
 
+(* A theme or a ruleset without a name there would keep the worker from starting. *)
+let form_names_all () = ignore (ok (W.Tools.all manifest.package))
+
 let () = Alcotest.run "trpg_table_worker" [
+    "tools", [ Alcotest.test_case "the action form names each theme and ruleset" `Quick form_names_all ];
     "writes", [
       Alcotest.test_case "an action whose line did not sync" `Quick (with_folder (unsynced_action File));
       Alcotest.test_case "an action whose folder did not sync" `Quick (with_folder (unsynced_action Folder));

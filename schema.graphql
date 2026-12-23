@@ -4008,6 +4008,45 @@ type KeeperProfileNotFound {
   keeperName: String!
 }
 
+type KeeperReceiptDisposition {
+  kind: KeeperReceiptDispositionKind!
+  reason: KeeperReceiptDispositionReason!
+}
+
+enum KeeperReceiptDispositionKind {
+  PASS
+  FAIL_OPEN_NEXT_RUNTIME
+  RETRY_LATER
+  PASS_NEXT_MODEL
+  OPERATOR_ACTION_REQUIRED
+  EFFECT_REVIEW_REQUIRED
+  USER_CANCELLED
+  SKIPPED
+  UNKNOWN
+}
+
+enum KeeperReceiptDispositionReason {
+  HEALTHY
+  RUNTIME_EXHAUSTED
+  CONFIG_INVALID
+  AUTHORIZATION_REFUSED
+  DEGRADED_RETRY
+  RUNTIME_FALLBACK
+  TRANSIENT_RUNTIME_RETRY
+  PROVIDER_RUNTIME_ERROR
+  INTERNAL_ERROR
+  INPUT_REQUIRED
+  CANCELLED
+  PHASE_SKIPPED
+  TRANSCRIPT_CORRUPTION
+  OFFICIAL_CLIENT_SESSION_REFUSED
+  PROVIDER_ATTEMPT_EFFECT_FENCED
+  TOOL_CORRECTION_LOST
+  ACCEPT_REJECTED
+  TERMINAL_EFFECT_FAILED
+  UNMAPPED_RUNTIME_STATE
+}
+
 type KeeperRecentTurnSlot {
   startsAt: Int!
   ok: Int!
@@ -4075,6 +4114,7 @@ type KeeperRosterReady {
   runtimePathRest: KeeperPathRest!
   operatorDisposition: String
   operatorDispositionReason: String
+  receiptDisposition: KeeperReceiptDisposition
   failingSince: Float
   turnFailureStreak: KeeperTurnFailureStreak
   recentTurns: KeeperRecentTurns
@@ -5430,7 +5470,9 @@ type ModelKeeper {
   name: String!
   order: String
   followsDefault: Boolean!
+  outsideOrders: Boolean!
   next: ModelKeeperPosition
+  nextAfter: [ModelKeeperPosition!]!
   resumesAt: Float
   skipped: [ModelSkip!]!
   lastAnswered: ModelLastAnswer
@@ -5481,6 +5523,7 @@ type ModelOrder {
   answersNow: ModelPosition
   resumesAt: Float
   fusionSeats: [String!]!
+  goesOnToSpare: Boolean!
   spareUnreached: [Int!]!
 }
 
@@ -5519,7 +5562,9 @@ enum ModelServiceStart {
 type ModelSettings {
   generatedAt: String!
   revision: String!
+  running: Boolean!
   changedRevision: String
+  refusal: String
   contextCap: Int
   defaultOrder: String
   spareOrder: String
@@ -6446,7 +6491,7 @@ type PersonIntegration {
   integrationId: String!
   displayName: String!
   connect: [PersonConnectMethod!]!
-  models: [String!]!
+  models: [PersonModel!]!
   calls: PersonIntegrationCalls!
 }
 
@@ -6465,6 +6510,12 @@ enum PersonIntegrationRefusal {
   NATIVE_TOOLS_REACH_OTHER_HOMES
   NATIVE_TOOLS_REACH_PERSON_HOMES
   PERSON_HOMES_UNREAD
+}
+
+type PersonModel {
+  model: String!
+  efforts: [String!]
+  thinkingSwitch: Boolean!
 }
 
 type PersonalKeeper {
@@ -6742,17 +6793,10 @@ type ProviderAccounts {
 type ProviderRuntime {
   runtimeId: String!
   providerAccountId: String!
-  model: ProviderRuntimeModel!
-}
-
-union ProviderRuntimeModel = ProviderRuntimeModelKnown | ProviderRuntimeModelUnread
-
-type ProviderRuntimeModelKnown {
   model: String!
-}
-
-type ProviderRuntimeModelUnread {
-  reason: ProviderRuntimeUnread!
+  effort: String
+  thinking: Boolean
+  unread: ProviderRuntimeUnread
 }
 
 enum ProviderRuntimeUnread {
@@ -7146,7 +7190,7 @@ type Query {
   laneAddonActionStatus(instanceId: String!, requestId: String!): LaneAddonActionStatusResult!
   mergedActivityConnection(after: String, first: Int, keeper: String, search: String, sources: [MergedActivitySource!]): MergedActivityConnection!
   keeperForksFleet(keeper: String, limitPerKeeper: Int, view: KeeperForkView): KeeperForksFleetSnapshot!
-  connectorTurns(after: String, first: Int!, keepers: [String!]): ConnectorTurnsConnection!
+  connectorTurns(after: String, before: String, first: Int, keepers: [String!], last: Int): ConnectorTurnsConnection!
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
 }

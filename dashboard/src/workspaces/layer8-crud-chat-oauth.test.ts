@@ -1156,7 +1156,7 @@ candidates = ["safe.model"]
               integrationId: 'codex_subscription',
               displayName: 'Codex Subscription',
               connect: ['LOGIN'],
-              models: ['gpt-5-codex'],
+              models: [{ model: 'gpt-5-codex', efforts: [], thinkingSwitch: false }],
               calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
             }],
           },
@@ -1237,7 +1237,7 @@ candidates = ["safe.model"]
     expect(verifyBodies).toEqual([])
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === '계정 검증')).toBe(false)
 
-    // 2) Personal CLI OAuth (Re-auth): routes through /api/v1/setup/accounts/login* and auto-verifies via POST /api/v1/setup/accounts/verify on complete
+    // 2) Personal CLI OAuth (sign in again): routes through /api/v1/setup/accounts/login* and auto-verifies via POST /api/v1/setup/accounts/verify on complete
     render(null, { container })
     resourceCache.clearAll()
     streamGate = Promise.resolve()
@@ -1253,7 +1253,7 @@ candidates = ["safe.model"]
     await flushUi(50)
 
     const reAuthBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.trim() === 'Re-auth',
+      b.textContent?.trim() === '다시 로그인',
     ) as HTMLButtonElement
     expect(reAuthBtn).toBeDefined()
     reAuthBtn.click()

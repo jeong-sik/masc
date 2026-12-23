@@ -243,13 +243,7 @@ let keeper_list_error_row_json ?persisted_meta ?profile_group ~runtime_class con
        (keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config name
           (Keeper_roster_row.Meta_unreadable err)))
 
-let keeper_failure_cause = function
-  | Keeper_registry.Turn_consecutive_failures _ -> "turn"
-  | Keeper_registry.Provider_runtime_error _ -> "provider"
-  | Keeper_registry.Turn_configuration_error _ -> "configuration"
-  | Keeper_registry.Fiber_unresolved _ -> "fiber"
-  | Keeper_registry.Exception _ -> "exception"
-  | Keeper_registry.Operator_interrupt -> "operator_interrupt"
+let keeper_failure_cause reason = fst (Keeper_status_bridge.failure_observation reason)
 
 (* Whether the Keeper's next dispatch would wait on a resting runtime path (a
    provider quota window or a rate limit). It reads the walk the heartbeat
@@ -350,6 +344,10 @@ type runtime_reading = {
 
 let read_runtime ~now config ~name (meta : keeper_meta) ~path_rest =
   let registry_entry = Keeper_registry.get ~base_path:config.Workspace.base_path meta.name in
+  if not (Keeper_status_bridge.matches_trace
+            ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) registry_entry)
+  then None
+  else
   let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
   let lifecycle = Option.map Keeper_registry.Lifecycle_reading.of_entry registry_entry in
   let diagnostic =
@@ -379,7 +377,7 @@ let read_runtime ~now config ~name (meta : keeper_meta) ~path_rest =
     | None -> "offline"
   in
   let path_rest = Keeper_roster_row.path_rest_of_walk (path_rest ()) in
-  { registry_entry
+  Some { registry_entry
   ; lifecycle
   ; diagnostic
   ; short = { name; status; phase; health; paused = meta.paused; path_rest }
@@ -389,30 +387,28 @@ let listed_path_rest ~now ~runtime_id (meta : keeper_meta) () =
   runtime_path_rest ~keeper_name:meta.name ~now runtime_id
 
 let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
-  : Keeper_roster_row.ready =
+  : Keeper_roster_row.ready option =
+  let ( let* ) = Option.bind in
   let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
-  let { registry_entry; lifecycle; diagnostic; short } =
+  let decision = Keeper_runtime_trust_turn.observe_decision ~config ~keeper_name:meta.name in
+  let receipt = Keeper_execution_receipt.observe_latest config meta.name in
+  let* { registry_entry; lifecycle; diagnostic; short } =
     read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta)
   in
-  let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
-  (* A turn or fiber cause leads; a failing workspace heartbeat shows
-     when there is no cause. The same order picks [runtime_blocker]. *)
-  let last_failure : Keeper_roster_row.last_failure option =
-    Option.bind registry_entry (fun entry ->
-      match entry.Keeper_registry.last_failure_reason, entry.Keeper_registry.heartbeat_failure with
-      | Some reason, (Some _ | None) ->
-        Some
-          { Keeper_roster_row.cause = keeper_failure_cause reason
-          ; at_unix =
-              Option.bind entry.Keeper_registry.last_failure_at
-                Finite_float.of_float
-          }
-      | None, Some heartbeat ->
-        Some
-          { Keeper_roster_row.cause = "heartbeat"
-          ; at_unix = Finite_float.of_float heartbeat.Keeper_registry.last_failed_at
-          }
-      | None, None -> None)
+  let ({ Keeper_status_bridge.registry_entry; blocker; keepalive_running; actions; _ } as reading) =
+    Keeper_status_bridge.read_runtime ~decision ~receipt config meta ~registry_entry
+  in
+  let last_failure =
+    match registry_entry with
+    | Some { Keeper_registry.last_failure_reason = Some reason; last_failure_at; _ } ->
+      let cause = keeper_failure_cause reason in
+      let at_unix = Option.bind last_failure_at Finite_float.of_float in
+      Some { Keeper_roster_row.cause; at_unix }
+    | Some { Keeper_registry.heartbeat_failure = Some heartbeat; _ } ->
+      let at_unix = Finite_float.of_float heartbeat.last_failed_at in
+      Some { Keeper_roster_row.cause = "heartbeat"; at_unix }
+    | Some { Keeper_registry.last_failure_reason = None; heartbeat_failure = None; _ }
+    | None -> None
   in
   (* Shown exactly while health reads failing: the Running phase and a
      failure observation. *)
@@ -463,18 +459,7 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
       Keeper_roster_row.turn_pulse_of_pulse
   in
   let runtime_blocker =
-    (match
-       Option.bind registry_entry (fun entry ->
-         Keeper_status_bridge.runtime_blocker_observation_of_entry
-           ~latest_receipt:(fun () ->
-             Keeper_execution_receipt.read_latest_receipt config meta.name)
-           entry)
-     with
-     | Some _ as registry -> registry
-     | None -> Keeper_status_bridge.sandbox_lane_blocker_observation config meta)
-    |> Option.map
-         (fun (observation : Keeper_status_bridge.runtime_blocker_observation) ->
-            observation.surface)
+    Option.map (fun observation -> observation.Keeper_status_bridge.surface) blocker
   in
   let runtime_blocker_summary =
     Option.map (fun blocker -> Lazy.force blocker.Keeper_status_bridge.summary)
@@ -483,30 +468,12 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   (* The machine wire a human-sentence summary replaced. The TUI draws it
      dimmed under the sentence, so the row carries it beside the summary. *)
   let runtime_blocker_signature =
-    Option.bind runtime_blocker (fun blocker -> blocker.Keeper_status_bridge.signature)
+    Option.bind runtime_blocker Keeper_status_bridge.runtime_blocker_signature
   in
-  let latest_receipt = Keeper_execution_receipt.latest_json config meta.name in
   let runtime_lane =
-    Option.map Keeper_execution_receipt.runtime_lane_observation_of_receipt_json latest_receipt
+    Option.map (fun row -> Lazy.force row.Keeper_execution_receipt.lane) receipt.row
   in
-  let disposition =
-    Option.bind latest_receipt Keeper_execution_receipt.receipt_operator_disposition
-  in
-  let keepalive_running = Keeper_status_runtime.keepalive_running_of_phase registry_phase in
-  (* A supervisor restart clears the failure reason and keeps the turn
-     streak, and an operator interrupt replaces the reason without
-     touching it. Health still reads failing from the streak then, so
-     the streak is the fault the row's verdict reads whenever the
-     blocker left is none or one nobody ends. *)
-  let fault =
-    Keeper_status_bridge.effective_fault_surface config meta ~registry_entry runtime_blocker
-  in
-  let attention =
-    Keeper_status_bridge_blocker.attention_of_blocker
-      ~disposition
-      ~wakes_on_its_own:(keepalive_running && not meta.paused)
-      fault
-  in
+  let attention, _ = Keeper_status_bridge.runtime_attention ~meta reading in
   let context =
     (Keeper_context_observation_projection.context_observation
        ~config
@@ -514,7 +481,7 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
        ~current_trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id))
       .reading
   in
-  { runtime_class
+  Some ({ runtime_class
   ; name
   ; meta
   ; runtime_id
@@ -529,13 +496,17 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   ; attention
   ; runtime_lane
   ; path_rest = short.path_rest
-  ; disposition
+  ; actions
   ; failing_since
   ; turn_failure_streak
   ; recent_turns
   ; keepalive_running
   ; context
-  }
+  } : Keeper_roster_row.ready)
+
+let changed_trace_row ~runtime_class config name =
+  keeper_unreadable_row ~persisted_meta:None ~runtime_class config name
+    (Keeper_roster_row.Meta_unreadable Keeper_status_bridge.trace_changed_reason)
 
 let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_row option =
   match read_effective config (Keeper_id.Keeper_name.to_string name) with
@@ -548,11 +519,9 @@ let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_r
   | Effective_ready { meta; group = _ } ->
       let now = Time_compat.now () in
       let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
-      Some
-        (Short_ready
-           (read_runtime ~now config ~name meta
-              ~path_rest:(listed_path_rest ~now ~runtime_id meta))
-             .short)
+      (match read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta) with
+       | Some reading -> Some (Short_ready reading.short)
+       | None -> Some (Short_unreadable (changed_trace_row ~runtime_class config name)))
 
 let keeper_detail_list_row ~runtime_class config name : Keeper_roster_row.row option =
   match read_effective config (Keeper_id.Keeper_name.to_string name) with
@@ -563,17 +532,18 @@ let keeper_detail_list_row ~runtime_class config name : Keeper_roster_row.row op
            (keeper_unreadable_row ~persisted_meta:persisted ?profile_group:group
               ~runtime_class config name cause))
   | Effective_ready { meta; group } ->
-      Some (Ready (ready_row ~runtime_class ~now:(Time_compat.now ()) config ~name meta ~group))
+      (match ready_row ~runtime_class ~now:(Time_compat.now ()) config ~name meta ~group with
+       | Some ready -> Some (Ready ready)
+       | None -> Some (Unreadable (changed_trace_row ~runtime_class config name)))
 
 (* Registration can end after the queue was sampled for this name. *)
 let keeper_delegate_row config name rest : Keeper_roster_row.short option =
   match read_effective config (Keeper_id.Keeper_name.to_string name) with
   | Effective_absent | Effective_unreadable _ -> None
   | Effective_ready { meta; group = _ } ->
-      let { registry_entry; short; _ } =
-        read_runtime ~now:(Time_compat.now ()) config ~name meta ~path_rest:(fun () -> rest)
-      in
-      Option.map (fun _ -> short) registry_entry
+      (match read_runtime ~now:(Time_compat.now ()) config ~name meta ~path_rest:(fun () -> rest) with
+       | Some { registry_entry = Some _; short; _ } -> Some short
+       | Some { registry_entry = None; _ } | None -> None)
 
 (* A name that is not a Keeper name has no row. *)
 let keeper_row_json ~request ~runtime_class config name =

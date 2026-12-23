@@ -2518,7 +2518,8 @@ let test_person_integrations_query () =
   in
   let query =
     {|{ personIntegrations {
-          integrationId displayName connect models
+          integrationId displayName connect
+          models { model efforts thinkingSwitch }
           calls { __typename }
         } }|}
   in
@@ -2539,9 +2540,19 @@ let test_person_integrations_query () =
   Alcotest.(check (list string)) "a Claude Code provider connects by login and by key"
     [ "LOGIN"; "KEY" ]
     (row |> member "connect" |> to_list |> List.map to_string);
-  Alcotest.(check (list string)) "models"
-    expected.Masc.Person_integrations_view.models
-    (row |> member "models" |> to_list |> List.map to_string);
+  Alcotest.(check (list (triple string (option (list string)) bool)))
+    "each model with what it takes of thinking"
+    (List.map
+       (fun (model : Masc.Person_integrations_view.model) ->
+         ( model.model
+         , Option.map (List.map Llm_provider.Reasoning_effort.to_string) model.efforts
+         , model.thinking_switch ))
+       expected.Masc.Person_integrations_view.models)
+    (row |> member "models" |> to_list
+     |> List.map (fun model ->
+          ( model |> member "model" |> to_string
+          , model |> member "efforts" |> to_option (fun efforts -> to_list efforts |> List.map to_string)
+          , model |> member "thinkingSwitch" |> to_bool )));
   Alcotest.(check string) "calls names the member of the union"
     (match expected.Masc.Person_integrations_view.calls with
      | Masc.Person_integrations_view.Allowed -> "PersonIntegrationCallsAllowed"
@@ -2671,7 +2682,7 @@ let test_personal_keepers_query () =
 let test_provider_accounts_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let query =
-    {|{ providerAccounts { accounts { providerAccountId integrationId kind blocked } runtimes { runtimeId providerAccountId model { __typename } } } }|}
+    {|{ providerAccounts { accounts { providerAccountId integrationId kind blocked } runtimes { runtimeId providerAccountId model effort thinking unread } } }|}
   in
   let open Yojson.Safe.Util in
   let ask ?authz_state caller =

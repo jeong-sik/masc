@@ -18,8 +18,7 @@ let person_refusal_message = function
   | Invalid_integration ->
     "In multi-account mode a login requires a valid integration id."
   | Not_declared ->
-    "In multi-account mode a login is of a provider this workspace declares, and it \
-     declares none of this id."
+    "This workspace has no service of this id to sign in to."
   | No_login error -> Server_runtime_setup_actions.error_message error
   | Host_keyring_without_owner client ->
     Printf.sprintf

@@ -13,9 +13,9 @@ key replacement started and was not recorded has replacement: nothing \
 runs on either, and sending the new key again ends a replacement. An \
 account you removed, or whose removal is under way, is not listed. \
 runtimes holds each runtime_id with the provider_account_id it runs on \
-and its model, the model id this server's runtime.toml declares; no \
-Runtime of an account with removal or replacement is listed. An \
-integration_id or a model that could not be read is null, and unread \
-names why. A Keeper takes one of these runtime_id values in \
+and what it asks for: model, the name the service calls it, and effort \
+and thinking, null where the service decides. unread is why the account \
+cannot be asked for that now, and null when it can. No Runtime of an \
+account with removal or replacement is listed. A Keeper takes one of these runtime_id values in \
 masc_my_keeper_assign."""
 defer_loading = true

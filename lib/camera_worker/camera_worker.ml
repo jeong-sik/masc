@@ -8,25 +8,42 @@ let default_port = 19473
 
 let text = `Assoc [ "type", `String "string"; "minLength", `Int 1 ]
 
-let closed properties =
-  `Assoc [ "type", `String "object"; "additionalProperties", `Bool false;
-           "properties", `Assoc properties;
-           "required", `List (List.map (fun (key, _) -> `String key) properties) ]
+(* A person fills the action in a form the host draws from this schema: its
+   titles and descriptions are the words of that form. *)
+let asked title = `Assoc [ "type", `String "string"; "minLength", `Int 1; "title", `String title ]
 
-let operation = `Assoc [ "type", `String "string";
-                         "enum", `List [ `String "request_preview"; `String "disconnect" ] ]
+let closed ?(words = []) properties =
+  `Assoc (List.map (fun (key, value) -> key, `String value) words
+          @ [ "type", `String "object"; "additionalProperties", `Bool false;
+              "properties", `Assoc properties;
+              "required", `List (List.map (fun (key, _) -> `String key) properties) ])
+
+let operation =
+  let choice value title =
+    `Assoc [ "type", `String "string"; "const", `String value; "title", `String title ] in
+  `Assoc [ "type", `String "string"; "title", `String "할 일";
+           "oneOf", `List [ choice "request_preview" "미리보기 요청"; choice "disconnect" "연결 끊기" ] ]
 
 let reference = closed [ "kind", text; "id", text; "revision_digest", text ]
 
 (* A result row sends the revision it showed; a Patchbay cable sends the
    host's six-field action. *)
-let row_action = closed [ "action_id", operation; "revision", `Assoc [ "type", `String "integer"; "minimum", `Int 0 ] ]
+let row_action =
+  closed ~words:[ "title", "이 기기에서 제어";
+                  "description", "미리보기를 요청하거나 연결을 끊습니다. 영상 표시는 이 기기의 허용이 필요합니다." ]
+    [ "action_id", operation;
+      "revision", `Assoc [ "type", `String "integer"; "minimum", `Int 0; "title", `String "현재 변경 순서";
+                           "description", `String "최근 상태에 표시된 변경 순서를 입력하세요." ] ]
 
-let cable_keys = [ "subject_key"; "source_event_id"; "patch_id"; "cable_id" ]
+let cable_words = [ "subject_key", "대상 키"; "source_event_id", "원본 이벤트 ID"; "patch_id", "패치 ID"; "cable_id", "연결 ID" ]
+let cable_keys = List.map fst cable_words
 
 let cable_action =
-  closed ([ "action_id", operation; "refs", `Assoc [ "type", `String "array"; "items", reference ] ]
-          @ List.map (fun key -> key, text) cable_keys)
+  closed ~words:[ "title", "연결 이벤트로 제어";
+                  "description", "Patchbay에서 전달받은 이벤트를 직접 지정하는 고급 작업입니다." ]
+    ([ "action_id", operation;
+       "refs", `Assoc [ "type", `String "array"; "title", `String "참조 목록"; "items", reference ] ]
+     @ List.map (fun (key, title) -> key, asked title) cable_words)
 
 let action_schema = `Assoc [ "type", `String "object"; "oneOf", `List [ row_action; cable_action ] ]
 

@@ -19,6 +19,7 @@ import {
   isKeeperMemoryJournalGqlUrl,
   keeperMemoryFactsFromLegacy,
   keeperMemoryInternalsFromLegacy,
+  keeperMemoryKeeper,
   keeperMemoryJournalFromLegacy,
 } from '../../test-support/keeper-memory-graphql'
 import {
@@ -102,6 +103,17 @@ import { KeeperPromptTab } from './keeper-prompt-tab'
 import { KeepersWorkspace } from './index'
 import type { KeeperRosterItem, KeeperToolCallEntry, TurnActivity } from './types'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
+
+// EOF changes connection state and which turn the mounted views can display.
+async function finishObserver(
+  controller: ReadableStreamDefaultController<Uint8Array> | undefined,
+  stream: ReturnType<typeof startObserverStream>,
+): Promise<void> {
+  await act(async () => {
+    controller?.close()
+    await stream
+  })
+}
 
 const absentCompaction = {
   present: false,
@@ -639,8 +651,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(reads).toHaveLength(before)
     } finally {
       finish()
-      observer.close()
-      await stream
+      await finishObserver(observer, stream)
     }
   })
 
@@ -1139,8 +1150,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await waitFor(() => expect([...requests].sort()).toEqual(['alpha', 'fresh listing', 'turns']))
     } finally {
       release()
-      observer.close()
-      await stream
+      await finishObserver(observer, stream)
     }
   })
 
@@ -1210,8 +1220,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     } finally {
       release()
       releaseFull()
-      observer.close()
-      await stream
+      await finishObserver(observer, stream)
     }
   })
 
@@ -1622,13 +1631,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
       expect(status()).toBe('작업 중')
     } finally {
-      releaseTurns()
-      await read
+      await act(async () => {
+        releaseTurns()
+        await read
+      })
     }
 
     await waitFor(() => expect(status()).toBe('작업 중'))
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
     await waitFor(() => expect(status()).toBe('마지막 확인'))
     running = false
     await act(async () => { await loadKeeperRoster('sse') })
@@ -1701,8 +1711,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     } finally {
       reads.forEach(read => read.release())
       unsubscribe()
-      observer.close()
-      await stream
+      await finishObserver(observer, stream)
     }
   })
 
@@ -2529,8 +2538,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       resolveSecondQueue(Response.json(queuedOperations()))
       await waitFor(() => expect(chat.container.querySelector('.kp-queue-strip')).toBeNull())
     } finally {
-      observerCtrl?.close()
-      await stream
+      await finishObserver(observerCtrl, stream)
     }
   })
 
@@ -2574,7 +2582,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return json({ rows: [] })
     }))
 
-    const initialObserver = startObserverStream()
+    const initialObserver = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(view.queryByText('Stored before opening')).toBeTruthy())
@@ -2656,18 +2664,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(heldHistoryReads).toHaveLength(1)
 
     holdHistory = false
-    observer!.close()
-    await initialObserver
+    await finishObserver(observer, initialObserver)
     await waitFor(() => expect(observerConnected.value).toBe(false))
     messages.push({ id: 'missed-failure', role: 'request_failure', content: 'External request failed while disconnected', ts: 8 })
-    const recoveredObserver = startObserverStream()
+    const recoveredObserver = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(view.queryByText('External request failed while disconnected')).toBeTruthy())
     expect(heldHistoryReads[0]?.signal?.aborted).toBe(true)
     await act(async () => heldHistoryReads[0]?.release())
     expect(view.queryByText('External request failed while disconnected')).toBeTruthy()
     view.unmount()
-    observer!.close()
-    await recoveredObserver
+    await finishObserver(observer, recoveredObserver)
   })
 
   it('retains an owner preview as historical after a lifecycle edge, failed read and stream gap', async () => {
@@ -2725,8 +2731,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await readRows([])
     expect(view.getByRole('timer')).toBeTruthy()
     expect(live()).toBe('false')
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
     await waitFor(() => expect(live()).toBe('false'))
     expect(view.container.textContent).toContain('seen 2')
     await readRows([{ keeper_name: keeper.name, status: 'ok', turn: null }])
@@ -2789,8 +2794,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     send({ revision: 6, status_text: 'rt · receiving reasoning', activity: 'streaming', last_tool: 'Grep', updated_at_unix: now,
       open_activities: [{ kind: 'response', channel: 'thinking', started_at_unix: now - 4, since_unix: now - 3 }] })
     await waitFor(() => expect(sentence()).toMatch(/^작업 중 · 추론 중/))
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
     await waitFor(() => expect(sentence()).toBe('마지막 확인 · 추론 중 · Keeper 턴'))
     expect(timers()).toEqual([])
   })
@@ -2840,8 +2844,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     send({ revision: 4, status_text: 'rt · tool', activity: 'tool', last_tool: 'Grep', text_tail: 'searching' })
     await waitFor(() => expect(toolPills()).toEqual(['도구 실행 중 · Grep']))
 
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
   })
 
   it("says the turn on its card in the dashboard's words once the open work is listed", async () => {
@@ -2907,8 +2910,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     send({ status_text: 'rt-2 · tool running: Execute · last failure: 429 from provider', activity: 'tool', last_failure: '429 from provider' })
     await waitFor(() => expect(view.container.querySelector('.kp-turn-progress-active')?.textContent).toContain('도구 실행 중'))
 
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
   })
 
   it('says which preparation step a turn is in, and that a step which did not finish stopped', async () => {
@@ -2957,8 +2959,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(sentence()).toBe('작업 중 · 준비 중 · Keeper 턴'))
     expect(progress()?.getAttribute('data-tone')).toBe('info')
 
-    observer.close()
-    await stream
+    await finishObserver(observer, stream)
   })
 
   it('invalidates in-flight earlier-page prepend and resets pagination when reconnect observes an authoritative empty history', async () => {
@@ -3008,7 +3009,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return json({ rows: [] })
     }))
 
-    const initialObserver = startObserverStream()
+    const initialObserver = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(view.queryByText('Latest before clear')).toBeTruthy())
@@ -3022,11 +3023,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(heldEarlierReads).toHaveLength(1))
 
     cleared = true
-    observer!.close()
-    await initialObserver
+    await finishObserver(observer, initialObserver)
     await waitFor(() => expect(observerConnected.value).toBe(false))
 
-    const recoveredObserver = startObserverStream()
+    const recoveredObserver = startObserverStream({ autoReconnect: false })
     await waitFor(() => {
       expect(view.queryByText('Latest before clear')).toBeNull()
       expect(view.queryByText('Loaded earlier page 1')).toBeNull()
@@ -3041,8 +3041,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(view.queryByRole('button', { name: '이전 대화 불러오기' })).toBeNull()
 
     view.unmount()
-    observer!.close()
-    await recoveredObserver
+    await finishObserver(observer, recoveredObserver)
   })
 
   it('shows autonomous turns from the transcript route among direct rows only while 메모리·내부 is shown', async () => {
@@ -3327,11 +3326,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect((input as HTMLTextAreaElement).value).toBe('Urgent pivot')
     expect(container.textContent).toContain('Still working')
 
-    try {
-      firstController?.close()
-    } catch {
-      // stream already closed
-    }
+    await act(async () => { firstController!.close() })
   })
 
   it('loads Debug Companion traces only when opened, even in a wide chat', async ({ onTestFinished }) => {
@@ -4076,6 +4071,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       // The Config tab's schedules, webhooks, and messenger cards: this Keeper has none.
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'code-reviewer-sister', complete: true, connections: [] })
+      if (isKeeperMemoryInternalsGqlUrl(url)) {
+        return json(keeperMemoryInternalsFromLegacy({}, keeperMemoryKeeper(url)))
+      }
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
       if (url.includes('/auth/keepers/slack-guests')) return json({ grants: [], invitations: [], owner: { state: 'unregistered' } })
       return json({ entries: [], turns: [] })
@@ -5562,7 +5560,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(schemaCalls).toBe(3)
       expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
     } finally {
-      resetRouterForTests()
+      act(() => { resetRouterForTests() })
     }
   })
 
@@ -5590,7 +5588,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const workerView = render(html`<${KeeperWorkSandboxTab} keeperName="wkbl/front" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     expect(workerView.queryByTestId('keeper-sandbox-config-btn')).toBeNull()
     expect(workerView.queryByTestId('keeper-sandbox-infra-btn')).toBeNull()
-    resetAuthStateForTests()
+    workerView.unmount()
   })
 
   it('keeps runtime diagnostics in the status popover until opened and closes them when switching Keepers', () => {
@@ -5862,8 +5860,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
     } finally {
       view.unmount()
-      observer.close()
-      await obsPromise
+      await finishObserver(observer, obsPromise)
     }
   })
 
@@ -6035,8 +6032,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(fullText).not.toContain('discarded internal diagnostic prose')
     } finally {
       view.unmount()
-      observer.close()
-      await obsPromise
+      await finishObserver(observer, obsPromise)
     }
   })
 
@@ -6607,8 +6603,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(chat.container.textContent).not.toContain('전송 확인 중')
     } finally {
       releaseMain?.()
-      observerCtrl?.close()
-      await observerStream
+      await finishObserver(observerCtrl, observerStream)
       chat?.unmount()
       bumpSessionEpoch()
     }
@@ -6838,9 +6833,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     for (const denied of [makeSignedOutSession(), makePlayerSession()]) {
       seenUrls.length = 0
       authSession.value = denied
-      const deniedView = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const deniedView = await act(async () => render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`))
       expect(deniedView.getByTestId('keepers-mode-notice')).toBeTruthy()
-      await new Promise((r) => setTimeout(r, 20))
       expect(seenUrls).toEqual([])
       deniedView.unmount()
     }
@@ -6885,8 +6879,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(hdrView.queryByRole('button', { name: 'Delete' })).toBeNull()
     hdrView.unmount()
 
-    const workView = render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await new Promise((r) => setTimeout(r, 20))
+    const workView = await act(async () => render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`))
+    expect(workView.getByTestId('keeper-tool-calls-admin-locked')).toBeTruthy()
     expect(seenUrls.some((u) => u.includes('/tool-calls'))).toBe(false)
     workView.unmount()
 
@@ -6919,10 +6913,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(canFetchPortraitForSession(authSession.value)).toBe(false)
     const playerCmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     expect(playerCmp.getByTestId('companion-turn-records-locked')).toBeTruthy()
-    fireEvent.click(playerCmp.getByRole('tab', { name: 'Context' }))
+    await act(async () => {
+      fireEvent.click(playerCmp.getByRole('tab', { name: 'Context' }))
+    })
     expect(playerCmp.getByTestId('companion-context-locked')).toBeTruthy()
     expect(playerCmp.getByTestId('companion-last-prompt-admin-locked')).toBeTruthy()
-    await new Promise((r) => setTimeout(r, 20))
     expect(seenUrls).toEqual([])
     playerCmp.unmount()
 
@@ -7211,7 +7206,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ rows: [] })
     }))
 
-    const observerStream = startObserverStream()
+    const observerStream = startObserverStream({ autoReconnect: false })
     const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     try {
       await chat.findByText(baseline.content)
@@ -7276,8 +7271,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(document.activeElement).toBe(replacement)
     } finally {
       chat.unmount()
-      observer?.close()
-      await observerStream
+      await finishObserver(observer, observerStream)
     }
   })
 

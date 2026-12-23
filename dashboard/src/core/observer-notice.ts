@@ -33,6 +33,8 @@ export type ServerRead =
   | 'shell'
   /** The runtime document, `Query.runtimeResolved`: runtime.toml, the quota cells in memory and the Keeper names. */
   | 'runtime_resolved'
+  /** What the Models screen shows, `Query.modelSettings`: runtime.toml, the standing of its accounts and the Keeper names. */
+  | 'model_settings'
   /** A person's provider accounts and the Runtimes on them, `Query.providerAccounts`. */
   | 'provider_accounts'
   /**
@@ -60,7 +62,7 @@ export const TOPIC_READS: ReadsByName = {
   keeper_memory_health: [],
   // A runtime input or the Keeper roster changed. The account list names the model of each Runtime
   // from runtime.toml.
-  runtime_resolved: ['runtime_resolved', 'provider_accounts'],
+  runtime_resolved: ['runtime_resolved', 'model_settings', 'provider_accounts'],
   model_metrics: [],
   runtime_observables: [],
   scheduled_automation: ['schedules'],

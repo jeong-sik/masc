@@ -1358,6 +1358,7 @@
  (libraries alcotest masc_test_deps))
 
 (include stanzas/test_keeper_event_queue_state_v2_working_context_signal.inc)
+(include stanzas/test_keeper_event_queue_fifo.inc)
 (include stanzas/test_keeper_event_queue_snapshot_identity.inc)
 (include stanzas/test_keeper_event_queue_receipt_preflight.inc)
 
@@ -1470,6 +1471,7 @@
   masc_test_deps
   test_operator_control_support
   dated_jsonl
+  masc.keeper_approval
   otel_metric_store
   eio.mock))
 
@@ -3092,6 +3094,7 @@
 (include stanzas/test_keeper_checkpoint_read_once.inc)
 (include stanzas/test_keeper_checkpoint_tail_save.inc)
 (include stanzas/test_keeper_turn_start_tail.inc)
+(include stanzas/test_keeper_recorded_generation.inc)
 
 (include stanzas/test_keeper_context_isolation.inc)
 
@@ -3542,7 +3545,7 @@
 (executable
  (name emit_account_check_contract)
  (modules emit_account_check_contract)
- (libraries masc.runtime_verification_contract yojson))
+ (libraries masc.agent_core.llm_provider masc.runtime_verification_contract yojson))
 
 (rule
  (target account-check-contract.json)
@@ -6000,7 +6003,9 @@
 (include stanzas/test_masc_result_list.inc)
 (include stanzas/test_addon_records.inc)
 (include stanzas/test_operator_quiz_log.inc)
+(include stanzas/test_trpg_table_asks.inc)
 (include stanzas/test_trpg_table_log.inc)
+(include stanzas/test_trpg_table_play.inc)
 (include stanzas/test_trpg_table_screen.inc)
 (include stanzas/test_trpg_table_worker.inc)
 (include stanzas/test_operator_quiz_projection.inc)

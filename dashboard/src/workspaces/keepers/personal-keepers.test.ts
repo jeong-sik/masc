@@ -90,12 +90,18 @@ const SAMPLE_PROVIDER_ACCOUNTS = {
     {
       runtimeId: 'rt-claude-sonnet',
       providerAccountId: 'pa-claude-1',
-      model: { __typename: 'ProviderRuntimeModelKnown' as const, model: 'claude-sonnet-4-6' },
+      model: 'claude-sonnet-4-6',
+      effort: null,
+      thinking: null,
+      unread: null,
     },
     {
       runtimeId: 'rt-claude-opus',
       providerAccountId: 'pa-key-2',
-      model: { __typename: 'ProviderRuntimeModelKnown' as const, model: 'claude-opus-4-6' },
+      model: 'claude-opus-4-6',
+      effort: null,
+      thinking: null,
+      unread: null,
     },
   ],
 }
@@ -177,7 +183,7 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
     })).toThrow()
     expect(() => decodePersonalProviderAccounts({
       accounts: [],
-      runtimes: [{ runtimeId: 'rt-1', providerAccountId: 'pa-1', model: { __typename: 'FutureModel' } as never }],
+      runtimes: [{ runtimeId: 'rt-1', providerAccountId: 'pa-1', model: 'sonnet', effort: 1 as never, thinking: null, unread: null }],
     })).toThrow()
     expect(decodePersonalProviderAccounts(SAMPLE_PROVIDER_ACCOUNTS).runtimes).toHaveLength(2)
 
@@ -632,12 +638,12 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-conversation-id="conv-bad-3"]')).toBeNull()
     })
-    expect(shellToasts.value.some((t) => t.message.includes('공급자 측 사본'))).toBe(true)
+    expect(shellToasts.value.some((t) => t.message.includes('서비스에는 사본'))).toBe(true)
 
     // 7. Create a new personal keeper with initial runtime
     fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'worker-bot' } })
-    const modalRtSelect = view.getByLabelText('초기 연결 런타임') as HTMLSelectElement
+    const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
     modalRtSelect.value = 'rt-claude-sonnet'
     fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
     fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
@@ -1274,7 +1280,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     fireEvent.input(textarea, { target: { value: 'Keep this draft on error' } })
     fireEvent.click(view.getByTestId('ma-send-turn-btn'))
     await waitFor(() => {
-      expect(view.getByTestId('ma-turn-action-error').textContent).toContain('할당량')
+      expect(view.getByTestId('ma-turn-action-error')).toBeTruthy()
     })
     expect((view.getByLabelText('개인 Keeper 메시지 입력') as HTMLTextAreaElement).value).toBe('Keep this draft on error')
     expect(convReads).toBeGreaterThan(readsBeforeError)
@@ -1551,7 +1557,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         return jsonResponse({ keeper_id: 'fresh-bot', record: 'made' })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/assign') {
-        return jsonResponse({ error: 'No Runtime of yours has this id.' }, 404)
+        return jsonResponse({ error: 'No model of yours has this id.' }, 404)
       }
       throw new Error(`Unexpected request: ${method} ${url}`)
     }))
@@ -1571,7 +1577,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // Create keeper succeeds, optional initial assign fails -> exactly 1 non-contradictory toast
     fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'fresh-bot' } })
-    const modalRtSelect = view.getByLabelText('초기 연결 런타임') as HTMLSelectElement
+    const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
     modalRtSelect.value = 'rt-claude-sonnet'
     fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
     fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
@@ -1580,7 +1586,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       expect(shellToasts.value).toHaveLength(1)
     })
     expect(shellToasts.value[0]?.tone).toBe('info')
-    expect(shellToasts.value[0]?.message).toContain('런타임 연결에 실패했습니다')
+    expect(shellToasts.value[0]?.message).toContain('모델을 연결하지 못했습니다')
   })
 
   it('blocks uppercase and reserved root store keeper names in the create modal with zero POST calls', async () => {

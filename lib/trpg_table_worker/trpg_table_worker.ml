@@ -10,7 +10,13 @@ module Web = Trpg_table_worker_web
 
 let ( let* ) = Result.bind
 
-type options = { state : string; port : int; manifest : Manifest.t; site : Site.t }
+type options = {
+  state : string;
+  port : int;
+  manifest : Manifest.t;
+  tools : Mcp_protocol.Mcp_types.tool list;
+  site : Site.t;
+}
 
 let usage = "usage: masc-addon-worker trpg-table --state-dir DIR --screen-port PORT"
 
@@ -24,8 +30,9 @@ let options_of_args arguments =
     | Some _ | None -> Error ("--screen-port needs a port number\n" ^ usage) in
   let started result = Result.map_error (fun why -> "the TRPG table worker cannot start: " ^ why) result in
   let* manifest = started (Manifest.load ()) in
+  let* tools = started (Tools.all manifest.package) in
   let* site = started (Site.load ()) in
-  Ok { state; port; manifest; site }
+  Ok { state; port; manifest; tools; site }
 
 module Server = Lane_worker_server.Make (Mcp_protocol_eio.Stdio_transport)
 
@@ -69,7 +76,7 @@ let run options (env : Eio_unix.Stdenv.base) =
      table gained. *)
   Eio.Fiber.first screen (fun () ->
       Server.run ~name:"masc-trpg-table" ~version:options.manifest.revision
-        ~max_reply_bytes:options.manifest.max_reply_bytes ~tools:(Tools.all options.manifest.package)
+        ~max_reply_bytes:options.manifest.max_reply_bytes ~tools:options.tools
         ~before_read:(fun () -> Frames.refresh frames)
         (fun ?id name arguments -> State.answer ?id worker name arguments)
         ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin:(Eio.Stdenv.stdin env)

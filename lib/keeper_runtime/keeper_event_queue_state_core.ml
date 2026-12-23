@@ -269,11 +269,7 @@ let resolve_pending_selection
 ;;
 
 let pending state =
-  List.fold_left
-    (fun queue entry ->
-       Keeper_event_queue.enqueue queue entry.source)
-    Keeper_event_queue.empty
-    state.pending_entries
+  List.map (fun entry -> entry.source) state.pending_entries |> Keeper_event_queue.of_list
 ;;
 
 let last_transition state = state.last_transition
@@ -908,10 +904,7 @@ let reprioritize_pending
           state.pending_entries
       in
       let state = { state with pending_entries } in
-      let sorted_pending =
-        pending state |> Keeper_event_queue.sort_by_urgency
-      in
-      Ok (with_pending sorted_pending state, next_revision)
+      Ok (with_pending (pending state) state, next_revision)
 ;;
 
 let defer_pending_batch ~selections state =
@@ -947,8 +940,7 @@ let defer_pending_batch ~selections state =
       let deferred = List.map (fun entry ->
         {entry with admitted_revision=next_revision}) deferred in
       let state = {state with pending_entries=remaining @ deferred} in
-      let sorted_pending = state |> pending |> Keeper_event_queue.sort_by_urgency in
-      Ok (with_pending sorted_pending state, next_revision)
+      Ok (with_pending (pending state) state, next_revision)
 ;;
 
 open Result.Syntax
@@ -1217,12 +1209,7 @@ let cancel_pending_accepted
      | [ source ] when not (Clock.exact source cancellation.source) ->
        Error "accepted cancellation source snapshot changed"
      | [ source ] ->
-       let pending =
-         List.fold_left
-           Keeper_event_queue.enqueue
-           Keeper_event_queue.empty
-           retained
-       in
+       let pending = Keeper_event_queue.of_list retained in
        apply_pending_transition
          ~applied_at
          ~transition
@@ -1276,12 +1263,7 @@ let transfer_pending_accepted
      | [ source ] when not (Clock.exact source transfer.source) ->
        Error "accepted transfer source snapshot changed"
      | [ source ] ->
-       let pending =
-         List.fold_left
-           Keeper_event_queue.enqueue
-           Keeper_event_queue.empty
-           retained
-       in
+       let pending = Keeper_event_queue.of_list retained in
        apply_pending_transition
          ~applied_at
          ~transition
@@ -1360,12 +1342,7 @@ let ack_pending_source_terminal
      | [ source ] when not (Clock.exact source source_terminal.source) ->
        Error "source-terminal ACK source snapshot changed"
      | [ source ] ->
-       let pending =
-         List.fold_left
-           Keeper_event_queue.enqueue
-           Keeper_event_queue.empty
-           retained
-       in
+       let pending = Keeper_event_queue.of_list retained in
        apply_pending_transition
          ~applied_at
          ~transition:ack

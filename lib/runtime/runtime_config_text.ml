@@ -35,14 +35,15 @@ let find_structural_index pred lines =
   loop 0 (lines, Toml_line_editor.structural_lines lines)
 ;;
 
+let parse_errors_text errors =
+  String.concat "; "
+    (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors)
+;;
 
 let edit_runtime_assignment_text content ~keeper_name ~runtime_id =
   let read_assignments source =
     let* document = Otoml.Parser.from_string_result source in
-    Runtime_toml.parse_keeper_assignments document
-    |> Result.map_error (fun errors ->
-      String.concat "; "
-        (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
+    Runtime_toml.parse_keeper_assignments document |> Result.map_error parse_errors_text
   in
   let edit =
     let* text = Toml_line_editor.edit_nested_scalar content
@@ -59,6 +60,26 @@ let edit_runtime_assignment_text content ~keeper_name ~runtime_id =
     else Error "the runtime loader reads different assignments after this edit"
   in
   Result.map_error (Printf.sprintf "keeper %S assignment: %s" keeper_name) edit
+;;
+
+(* The account and model of a step make a runtime id too, and it is not taken
+   here: it changes with the step, and the Keeper would be left on a name the
+   file no longer has. *)
+let put_on_order_text content ~keeper_name ~order =
+  let declared name =
+    let* (config : Runtime_schema.config) =
+      Runtime_toml.parse_string content |> Result.map_error parse_errors_text
+    in
+    match Runtime_schema.order_names config.orders with
+    | [] -> Error (Printf.sprintf "no order is called %S; the file declares none" name)
+    | orders when List.mem name orders -> Ok ()
+    | orders ->
+      Error
+        (Printf.sprintf "no order is called %S; the orders are %s" name
+           (String.concat ", " orders))
+  in
+  let* () = Option.fold ~none:(Ok ()) ~some:declared order in
+  edit_runtime_assignment_text content ~keeper_name ~runtime_id:order
 ;;
 
 (* [\[egress.keepers.<name>\]] as text, so a keeper's allowlist can be written

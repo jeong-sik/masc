@@ -90,6 +90,7 @@ type keeper_assignment_transaction =
       { path : string
       ; source_text : string
       ; keeper_name : string
+      ; orders : string list
       ; revision : keeper_assignment_revision
       }
 

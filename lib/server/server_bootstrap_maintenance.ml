@@ -429,9 +429,8 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
         ~state ~scope ~light:false shell;
       Server_dashboard_http_execution_surfaces.publish_shell_cache_success
         ~state ~scope ~light:true shell_light);
-  (* A3-2b (docs/design/multi-account-host-maintenance.md section 3): the two
-     workspace/process scoped loops start on every host shape. The Keeper build
-     maintenance stays single-account, because it reclaims per-Keeper build
+  (* The two workspace/process scoped loops start on every host shape. The Keeper
+     build maintenance stays single-account, because it reclaims per-Keeper build
      output and a multi-account host must not walk another person's home. *)
   List.iter
     (function

@@ -76,6 +76,9 @@ Their assertions check component rendering and interaction against fixture
 state. They do not exercise a server producer, a live Keeper conversation,
 SSE delivery or actual browser visibility.
 
+Dashboard harness scripts start and stop Vite through
+`scripts/harness/lib/dashboard_dev_server.sh`.
+
 A fixture DOM check does not prove the backend producer, live delivery,
 deployment or a current fleet.
 A production-path regression claim needs the actual producer/consumer evidence

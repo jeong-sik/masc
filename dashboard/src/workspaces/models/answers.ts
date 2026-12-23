@@ -24,12 +24,14 @@ export function verdictAt(settings: ModelSettings, { steps, answers, end }: Aske
   if (!service) return null
   if (answer) {
     const account = service.accounts.find(({ name }) => name === accountOf(answer))
-    return verdictOf(answer, {
+    const verdict = verdictOf(answer, {
       model: step.body.model,
       service,
       credential: credentialOf(service.kind, account?.billing),
       isInOrder: account !== undefined && callersIn(settings, account.name).orders.length > 0,
     }, settings)
+    // Another key or login does not bring a server into reach.
+    return answer.kind === 'silent' && answer.why === 'provider_unreachable' ? { ...verdict, mayGetIn: false } : verdict
   }
   switch (end?.kind) {
     case undefined:

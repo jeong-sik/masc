@@ -42,7 +42,6 @@ type command_id =
   | Cmd_skill
   | Cmd_prompt
   | Cmd_preset
-  | Cmd_lane
   | Cmd_addon
   | Cmd_browser
   | Cmd_tools
@@ -106,27 +105,6 @@ type preset_action =
   | Preset_restore of string
   | Preset_delete of string
 
-type lane_action =
-  | Lane_create of { lane : string; runtime_ids : string list }
-  | Lane_remove of string
-  | Lane_rename of { lane : string; to_lane : string }
-  | Lane_set of { lane : string; runtime_ids : string list }
-  | Lane_exact_append of { lane_id : string; runtime_id : string }
-  | Lane_exact_drop of { lane_id : string; runtime_id : string }
-  | Lane_exact_move of {
-      lane_id : string;
-      runtime_id : string;
-      direction : [ `Up | `Down | `First ];
-    }
-  | Lane_exact_replace of {
-      lane_id : string;
-      runtime_id : string;
-      replacement : string;
-    }
-  | Lane_run_inspect of string
-  | Lane_raw_preview
-  | Lane_api_concurrency of { runtime_id : string; max_concurrent : int }
-
 type addon_action =
   | Addon_attach of {
       manifest_path : string;
@@ -185,7 +163,7 @@ type parsed =
   | Runtime
   | Infra
   | Keeper of string option
-  | Model of string option
+  | Model
   | Config of string option
   | Incidents
   | Jump
@@ -211,7 +189,6 @@ type parsed =
   | Skill of skill_action
   | Prompt of prompt_action
   | Preset of preset_action
-  | Lane of lane_action
   | Addon of addon_action
   | Browser of browser_action
   | Tools of tools_mode option
@@ -251,7 +228,6 @@ val equal_gate_action : gate_action -> gate_action -> bool
 val equal_skill_action : skill_action -> skill_action -> bool
 val equal_prompt_action : prompt_action -> prompt_action -> bool
 val equal_preset_action : preset_action -> preset_action -> bool
-val equal_lane_action : lane_action -> lane_action -> bool
 val equal_addon_action : addon_action -> addon_action -> bool
 val equal_browser_action : browser_action -> browser_action -> bool
 val equal_music_action : music_action -> music_action -> bool

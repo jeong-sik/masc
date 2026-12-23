@@ -656,15 +656,10 @@ let populated_model ~cols ~rows ~lang =
   in
   let runtime_resolved : Wire_runtime.runtime_resolved_snapshot =
     {
-      generated_at_iso = "2026-11-21T02:12:00Z";
-      provider_admission = [];
-      config_path = Some ".masc/runtime.toml";
-      default_route = Some "sonnet-med-glm";
       lanes =
         [
           {
             id = "sonnet-med-glm";
-            declared = true;
             runtime_ids = [ "claude-sonnet"; "glm-5-3" ];
           };
         ];
@@ -676,9 +671,7 @@ let populated_model ~cols ~rows ~lang =
             provider = "anthropic";
             model = Some "claude-sonnet-4";
             declared_reasoning_effort = None;
-            transport = Some "http";
             is_local = false;
-            is_default = true;
             credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
@@ -689,42 +682,18 @@ let populated_model ~cols ~rows ~lang =
             provider = "zai";
             model = Some "glm-5.3-flash";
             declared_reasoning_effort = None;
-            transport = Some "http";
             is_local = false;
-            is_default = false;
             credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
         ];
-      media = None;
-    }
-  in
-  let runtime_probe : Wire_runtime.runtime_probe_snapshot =
-    {
-      generated_at = "2026-11-21T02:12:00Z";
-      cache_ttl_sec = 60.0;
-      cache_age_sec = Some 4.0;
-      cache_hit = true;
-      refresh_state = Wire_runtime.Probe_fresh;
-      status = Wire_runtime.Probe_ok;
-      default_runtime_id = Some "claude-sonnet";
-      runtimes_count = 16;
-      probed_count = 16;
-      reachable_count = 16;
-      failed_count = 0;
-      skipped_count = 0;
-      providers = [];
-      errors = [];
-      observations = [];
-      limitations = [];
     }
   in
   let runtime =
     Runtime_store.empty
     |> Runtime_store.apply_efficiency ~observed_at:Clock.Mono.zero efficiency
     |> Runtime_store.apply_runtime_resolved ~observed_at:Clock.Mono.zero runtime_resolved
-    |> Runtime_store.apply_runtime_probe ~observed_at:Clock.Mono.zero runtime_probe
   in
   let fleet_metrics : Wire_infra.tool_metrics_24h =
     Wire_infra.Tools_measured
@@ -822,9 +791,9 @@ let populated_model ~cols ~rows ~lang =
       sections =
         [
           {
-            id = "routing";
-            category = Wire_config.Cat_routing_failover;
-            title = "Routing & Failover";
+            id = "keepers_autonomy";
+            category = Wire_config.Cat_keepers_companies;
+            title = "Keepers & Autonomy";
             fields =
               [
                 {
@@ -845,11 +814,11 @@ let populated_model ~cols ~rows ~lang =
                   writable = true;
                 };
                 {
-                  table = "provider";
-                  key = "api_key";
-                  full_key = "provider.api_key";
-                  label = "Provider API Key";
-                  env = Some "ANTHROPIC_API_KEY";
+                  table = "turn";
+                  key = "signing_key";
+                  full_key = "turn.signing_key";
+                  label = "Signing Key";
+                  env = Some "TURN_SIGNING_KEY";
                   description = Some "Masked secret credential";
                   kind = Wire_config.Field_secret;
                   value =
@@ -890,7 +859,7 @@ let populated_model ~cols ~rows ~lang =
   in
   let config =
     Config_store.empty
-    |> Config_store.set_tab Nav.Settings_routing_failover
+    |> Config_store.set_tab Nav.Settings_keepers_companies
     |> Config_store.apply_schema ~observed_at:Clock.Mono.zero config_schema
     |> Config_store.stage_patch ~full_key:"turn.stream_idle_timeout_sec"
          (Wire_config.Set_int
@@ -995,8 +964,7 @@ let test_operator_account_viewport () =
       credential_source = Source_env "OPERATOR_TEST_KEY"; runtime_ids = [];
       credential_state = Some Credential_configured; providers = [];
       state = Account_reported (List.init 24 usage_window); cost_state = Format_val.Unreported;
-      standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None };
-      account_fact_noted_at = None }
+      standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None } }
   in
   let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
   let model =
@@ -1030,8 +998,7 @@ let test_short_account_overlay_draws_the_selected_group () =
       credential_source = Source_env "OPERATOR_TEST_KEY"; runtime_ids = [];
       credential_state = Some Credential_configured; providers = [];
       state = Account_reported []; cost_state = Format_val.Unreported;
-      standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None };
-      account_fact_noted_at = None }
+      standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None } }
   in
   let own index : Wire_account.provider_account =
     { provider_account_id = Printf.sprintf "own-%02d" index; integration_id = "claude";
@@ -1199,7 +1166,6 @@ let test_all_7_overlays () =
               (Model.Palette_commands, "");
               (Model.Palette_commands, "wkbl");
               (Model.Palette_keepers, "code");
-              (Model.Palette_models, "glm");
             ];
 
           (* 2. Settings: all 7 tabs + targets + secret masking + dry_run + snapshot *)
@@ -1240,7 +1206,7 @@ let test_all_7_overlays () =
             in
             {
               base with
-              nav = { base.nav with overlay = Some (Nav.Settings Nav.Settings_routing_failover) };
+              nav = { base.nav with overlay = Some (Nav.Settings Nav.Settings_keepers_companies) };
               config = cfg;
             }
           in
@@ -1457,7 +1423,7 @@ let test_palette_high_selection_and_sync () =
                 "palette_oob (%dx%d): expected clamped last entry %S:\n%s"
                 cols rows prefix_last (grid_all_text g_oob))))
     [ (140, 40); (90, 28) ];
-  (* Palette_keepers & Palette_models stay in sync with Update_nav *)
+  (* Palette_keepers stays in sync with Update_nav *)
   let m_keep =
     {
       base with
@@ -1468,26 +1434,12 @@ let test_palette_high_selection_and_sync () =
   let keepers = Update_nav.palette_filtered_keepers m_keep in
   let expected_keeper = (List.nth keepers 6).name in
   let g_keep, _ = render_full ~model:m_keep ~cols:140 ~rows:40 in
-  (match find_focused_row_containing ~needle:expected_keeper g_keep with
-   | Some _ -> ()
-   | None ->
-       Alcotest.fail
-         (Printf.sprintf "palette_keepers: expected focused %S:\n%s"
-            expected_keeper (grid_all_text g_keep)));
-  let m_mdl =
-    {
-      base with
-      nav = { base.nav with overlay = Some Nav.Palette };
-      palette = { mode = Model.Palette_models; query = ""; selected = 1 };
-    }
-  in
-  let g_mdl, _ = render_full ~model:m_mdl ~cols:140 ~rows:40 in
-  match find_focused_row_containing ~needle:"glm-5-3" g_mdl with
+  match find_focused_row_containing ~needle:expected_keeper g_keep with
   | Some _ -> ()
   | None ->
       Alcotest.fail
-        (Printf.sprintf "palette_models: expected focused glm-5-3:\n%s"
-           (grid_all_text g_mdl))
+        (Printf.sprintf "palette_keepers: expected focused %S:\n%s"
+           expected_keeper (grid_all_text g_keep))
 
 let test_incident_prefixed_and_truncated_redaction () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
@@ -1771,7 +1723,7 @@ let test_v25_pulse_4kpi_hero_and_5_companies () =
     ~rect:(Rect.make ~x:0 ~y:0 ~w:2 ~h:4)
     tiny_g
 
-let test_v25_settings_grouped_scroll_1subgroup () =
+let test_settings_scroll_keeps_the_focused_field () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
   let mk_f ~table ~key ~kind ~value ?(prov = Wire_config.Prov_global)
       ?(rel = Wire_config.Hot_reload) () : Wire_config.schema_field =
@@ -1793,7 +1745,6 @@ let test_v25_settings_grouped_scroll_1subgroup () =
       writable = true;
     }
   in
-  (* Model card with base fields (None) + 1 named subgroup (capabilities) + multiple int fields for error-scroll test *)
   let schema : Wire_config.config_schema =
     {
       target = Wire_config.Target_runtime;
@@ -1803,35 +1754,32 @@ let test_v25_settings_grouped_scroll_1subgroup () =
       sections =
         [
           {
-            id = "providers";
-            category = Wire_config.Cat_providers_models;
-            title = "Providers & Models";
+            id = "keepers_autonomy";
+            category = Wire_config.Cat_keepers_companies;
+            title = "Keepers & Autonomy";
             fields =
               [
-                mk_f ~table:"providers.alpha" ~key:"display_name"
+                mk_f ~table:"turn" ~key:"locale"
                   ~kind:Wire_config.Field_string
-                  ~value:(Wire_config.Val_string "Alpha Provider") ();
-                mk_f ~table:"providers.alpha" ~key:"timeout_sec"
+                  ~value:(Wire_config.Val_string "ko-KR") ();
+                mk_f ~table:"turn" ~key:"timeout_sec"
                   ~kind:(Wire_config.Field_int { min = Some 10; max = Some 300 })
                   ~value:(Wire_config.Val_int 60) ();
-                mk_f ~table:"providers.alpha" ~key:"max_retries"
+                mk_f ~table:"turn" ~key:"max_retries"
                   ~kind:(Wire_config.Field_int { min = Some 1; max = Some 10 })
                   ~value:(Wire_config.Val_int 3) ();
-                mk_f ~table:"providers.alpha" ~key:"concurrency"
+                mk_f ~table:"turn" ~key:"concurrency"
                   ~kind:(Wire_config.Field_int { min = Some 1; max = Some 64 })
                   ~value:(Wire_config.Val_int 8) ();
-                mk_f ~table:"providers.alpha" ~key:"rate_limit"
+                mk_f ~table:"turn" ~key:"rate_limit"
                   ~kind:(Wire_config.Field_int { min = Some 1; max = Some 1000 })
                   ~value:(Wire_config.Val_int 100) ();
-                mk_f ~table:"providers.alpha.capabilities" ~key:"max_images"
+                mk_f ~table:"turn" ~key:"max_images"
                   ~kind:(Wire_config.Field_int { min = Some 1; max = Some 20 })
                   ~value:(Wire_config.Val_int 4) ();
-                mk_f ~table:"providers.alpha.capabilities" ~key:"vision_sentinel"
+                mk_f ~table:"turn" ~key:"last_field"
                   ~kind:Wire_config.Field_string
                   ~value:(Wire_config.Val_string "FOCUSED_TARGET_OK") ();
-                mk_f ~table:"models.\"gpt-5.6\"" ~key:"context_window"
-                  ~kind:(Wire_config.Field_int { min = Some 1024; max = None })
-                  ~value:(Wire_config.Val_int 200000) ();
               ];
           };
         ];
@@ -1839,43 +1787,39 @@ let test_v25_settings_grouped_scroll_1subgroup () =
   in
   let cfg0 =
     Config_store.empty
-    |> Config_store.set_tab Nav.Settings_providers_models
+    |> Config_store.set_tab Nav.Settings_keepers_companies
     |> Config_store.apply_schema ~observed_at:Clock.Mono.zero schema
   in
-  (* P2 #4a: 1 named subgroup alongside base fields *)
-  let m_1sub =
+  let shown =
     {
       base with
       nav =
         {
           base.nav with
-          overlay = Some (Nav.Settings Nav.Settings_providers_models);
+          overlay = Some (Nav.Settings Nav.Settings_keepers_companies);
         };
       config = cfg0;
     }
   in
-  let g_1sub, _ = render_full ~model:m_1sub ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"v25_settings_1subgroup" g_1sub;
-
   (* P2 #4b: Height-aware scroll keeps focused last field visible even when 5 earlier fields have 2-row validation errors *)
   let cfg_err =
     cfg0
-    |> Config_store.stage_patch ~full_key:"providers.alpha.timeout_sec"
+    |> Config_store.stage_patch ~full_key:"turn.timeout_sec"
          (Wire_config.Set_int
-            { table = "providers.alpha"; key = "timeout_sec"; value = -1 })
-    |> Config_store.stage_patch ~full_key:"providers.alpha.max_retries"
+            { table = "turn"; key = "timeout_sec"; value = -1 })
+    |> Config_store.stage_patch ~full_key:"turn.max_retries"
          (Wire_config.Set_int
-            { table = "providers.alpha"; key = "max_retries"; value = -1 })
-    |> Config_store.stage_patch ~full_key:"providers.alpha.concurrency"
+            { table = "turn"; key = "max_retries"; value = -1 })
+    |> Config_store.stage_patch ~full_key:"turn.concurrency"
          (Wire_config.Set_int
-            { table = "providers.alpha"; key = "concurrency"; value = -1 })
-    |> Config_store.stage_patch ~full_key:"providers.alpha.rate_limit"
+            { table = "turn"; key = "concurrency"; value = -1 })
+    |> Config_store.stage_patch ~full_key:"turn.rate_limit"
          (Wire_config.Set_int
-            { table = "providers.alpha"; key = "rate_limit"; value = -1 })
-    |> Config_store.stage_patch ~full_key:"providers.alpha.capabilities.max_images"
+            { table = "turn"; key = "rate_limit"; value = -1 })
+    |> Config_store.stage_patch ~full_key:"turn.max_images"
          (Wire_config.Set_int
             {
-              table = "providers.alpha.capabilities";
+              table = "turn";
               key = "max_images";
               value = -1;
             })
@@ -1886,7 +1830,7 @@ let test_v25_settings_grouped_scroll_1subgroup () =
       selected_field_index = 6;
     }
   in
-  let m_err = { m_1sub with config = cfg_err } in
+  let m_err = { shown with config = cfg_err } in
   let g_err, _ = render_full ~model:m_err ~cols:90 ~rows:28 in
   assert_clean_grid ~label:"v25_settings_err_scroll_90x28" g_err;
   assert_contains ~label:"v25_settings_err_scroll_focused_visible"
@@ -2086,7 +2030,6 @@ let test_setup_key_inline_modal_masks_secret () =
       Nav.Goal_confirmation_proof;
       Nav.Memory_act_form;
       Nav.Wiki_edit_form;
-      Nav.Runtime_assign_form;
       Nav.Setup_account_key_form;
       Nav.Setup_login_start_form;
     ]
@@ -2278,11 +2221,11 @@ let test_pr54557_settings_secret_mask () =
   let secret_plain = "sk-ant-super-secret-999" in
   let secret_field : Wire_config.schema_field =
     {
-      table = "providers.anthropic";
+      table = "voice";
       key = "api_key";
-      full_key = "providers.anthropic.api_key";
+      full_key = "voice.api_key";
       label = "API Key";
-      env = Some "ANTHROPIC_API_KEY";
+      env = Some "VOICE_API_KEY";
       description = None;
       kind = Wire_config.Field_secret;
       value = Wire_config.Val_string secret_plain;
@@ -2304,9 +2247,9 @@ let test_pr54557_settings_secret_mask () =
       sections =
         [
           {
-            id = "providers.anthropic";
-            category = Wire_config.Cat_providers_models;
-            title = "Anthropic";
+            id = "economy_connectors";
+            category = Wire_config.Cat_voice_integrations;
+            title = "Voice & Integrations";
             fields = [ secret_field ];
           };
         ];
@@ -2315,12 +2258,12 @@ let test_pr54557_settings_secret_mask () =
   let cfg_editing =
     let c0 =
       Config_store.empty
-      |> Config_store.set_tab Nav.Settings_providers_models
+      |> Config_store.set_tab Nav.Settings_voice_integrations
       |> Config_store.apply_schema ~observed_at:Clock.Mono.zero schema
     in
     {
       c0 with
-      editing_field_key = Some "providers.anthropic.api_key";
+      editing_field_key = Some "voice.api_key";
       editing_buffer = secret_plain;
       editing_cursor = String.length secret_plain;
     }
@@ -2331,7 +2274,7 @@ let test_pr54557_settings_secret_mask () =
       nav =
         {
           base.nav with
-          overlay = Some (Nav.Settings Nav.Settings_providers_models);
+          overlay = Some (Nav.Settings Nav.Settings_voice_integrations);
           pane_index = 1;
         };
       config = cfg_editing;
@@ -2459,29 +2402,7 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
     Render_util.freshness_pill ~model:m_deg ~compact:false
   in
   Alcotest.(check bool) "freshness_pill uses Status_attention on fleet_degradation"
-    true (pill_tone = Theme.Status_attention);
-  let degraded_st : Wire_runtime_standing.t =
-    {
-      Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
-      cause = Some Wire_runtime_standing.Cause_window;
-      until = Some (1795260000.0, Wire_runtime_standing.Until_by_provider);
-    }
-  in
-  let rt_before =
-    Runtime_store.apply_runtime_standings [ ("rt-a", degraded_st) ] m0.runtime
-  in
-  Alcotest.(check bool) "a runtime with a deferred standing is held" true
-    (match Runtime_store.runtime_readiness ~runtime_id:"rt-a" rt_before with
-    | Runtime_store.Runtime_held _ -> true
-    | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_standing_unread ->
-        false);
-  Alcotest.(check bool)
-    "a runtime with no standing read is unread, not usable" true
-    (match
-       Runtime_store.runtime_readiness ~runtime_id:"rt-b" rt_before
-     with
-    | Runtime_store.Runtime_standing_unread -> true
-    | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_held _ -> false)
+    true (pill_tone = Theme.Status_attention)
 
 let test_terminal_blur_hides_hardware_cursor () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
@@ -2514,7 +2435,7 @@ let () =
         [
           Alcotest.test_case "Render_util redaction stays linear on pathological quotes & caps embedded JSON"
             `Quick test_render_util_redaction_linear_and_embedded_cap;
-          Alcotest.test_case "Layer 2: fleet_degradation freshness pill tone & runtime standings error"
+          Alcotest.test_case "Layer 2: fleet_degradation freshness pill tone"
             `Quick test_layer2_pulse_honesty_degradation_and_waiting_verifications;
           Alcotest.test_case "compact 3-row auto-fold and expand triggers" `Quick
             test_compact_chrome_auto_fold;
@@ -2550,8 +2471,8 @@ let () =
             `Quick test_palette_high_selection_and_sync;
           Alcotest.test_case "incident prefixed JSON and truncated/plain-text secret redaction"
             `Quick test_incident_prefixed_and_truncated_redaction;
-          Alcotest.test_case "v2.5 Settings 1-subgroup & 2-row error scroll"
-            `Quick test_v25_settings_grouped_scroll_1subgroup;
+          Alcotest.test_case "Settings keeps the focused field in view under 2-row errors"
+            `Quick test_settings_scroll_keeps_the_focused_field;
           Alcotest.test_case "An attention goal or held tool approval gets an approval strip"
             `Quick test_attention_reserves_an_approval_strip;
           Alcotest.test_case "Setup API key inline modal masks secret field on screen"

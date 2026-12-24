@@ -25,7 +25,7 @@ val handle_stats_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 (** Answer [GET /api/v1/keepers/<name>/tool-stats] with the per-tool statistics of
     the last [window_hours] (default 24, from 1 to 168) and the freshness of their
-    source, through the dashboard cache. A missing or invalid keeper name answers
+    source. A missing or invalid keeper name answers
     400. *)
 
 val handle_result_get :

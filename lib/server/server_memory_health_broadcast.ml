@@ -31,9 +31,8 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
     Graphql_api.invalidate_workspace_memory_cache ~base_path ();
     enqueue Workspace_dataset_event.World_memory
   in
-  (* The row goes first: the fleet answer is computed from the rows, and a
-     writer may run on another domain than the publisher, so a reader the
-     announcement wakes must already find both empty. *)
+  (* The row goes first: a writer may run on another domain than the
+     publisher, so a reader the announcement wakes must already find it empty. *)
   let invalidate =
     Server_dashboard_http_keeper_memory_health.watch_fleet
       ~base_path ~config_keepers_dir ~runtime_keepers_dir

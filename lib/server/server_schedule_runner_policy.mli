@@ -16,7 +16,4 @@ val status :
 val status_json : now:float -> Schedule_runner_status.snapshot -> Yojson.Safe.t
 (** [/health]'s [schedule_runner] object, whose [status] is {!status}. The two
     are computed with one threshold, so for the same snapshot and [now] they
-    say the same word. They can still disagree for a while: the fleet schedule
-    list is served from the dashboard cache, which the runner loop clears on
-    every tick it records, so while no tick is recorded the list can trail
-    [/health] by up to that cache's lifetime. *)
+    say the same word. *)

@@ -24,7 +24,7 @@ val install :
 
     Store callbacks enqueue typed metadata only: no filesystem resolution,
     HTTP, SSE fanout, or cache read runs on a writer's completion path.
-    Dependent REST caches are invalidated before publishing. In-flight input
+    The activity window is invalidated before publishing. In-flight input
     remains owed; successful idle has no timer. Epoch replacement releases
     every old subscription and cancels its publishers. The canonical
     publisher's own non-raising failure contract still applies. Initial

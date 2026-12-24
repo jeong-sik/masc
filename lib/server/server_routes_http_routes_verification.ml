@@ -180,7 +180,6 @@ let goal_confirmation_response result : Httpun.Status.t * Yojson.Safe.t =
    extra headers, so use an unconditionally emitted JSON body here. *)
 let respond_goal_confirmation ~cors reqd result =
   let status, json = goal_confirmation_response result in
-  let status = Http.Response.timeout_envelope_status_override ~status json in
   Http.Response.bytes ~status
     ~headers:(("cache-control", "private, no-store") :: cors)
     ~content_type:"application/json; charset=utf-8" (Yojson.Safe.to_string json) reqd

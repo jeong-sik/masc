@@ -1102,8 +1102,6 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
                            with
                            | Keeper_turn_up_update.Runtime_synced
                                { result; runtime_sync } ->
-                             invalidate_keeper_composite_cache
-                               ~base_path:config.base_path ~name;
                              Http.Response.json_value ~request:req
                                (`Assoc
                                   (( "runtime_sync"
@@ -1123,9 +1121,7 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
                                 Log.Keeper.error
                                   "dashboard keeper config runtime sync failed keeper=%s: %s"
                                   name
-                                  detail;
-                                invalidate_keeper_composite_cache
-                                  ~base_path:config.base_path ~name
+                                  detail
                               | Keeper_turn_up_update.Profile_resolution_refused _
                               | Keeper_turn_up_update.Group_refused _
                               | Keeper_turn_up_update.Shutdown_preflight_failed _
@@ -1256,7 +1252,6 @@ let handle_keeper_secrets_post state req reqd body_str =
            (match result with
             | Error msg -> respond_error reqd msg
             | Ok () ->
-              invalidate_keeper_composite_cache ~base_path:config.Workspace.base_path ~name;
               Http.Response.json_value ~compress:true ~request:req
                 (secret_projection_response_json config name)
                 reqd)

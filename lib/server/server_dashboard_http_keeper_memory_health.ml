@@ -121,28 +121,11 @@ let install ?sw () =
     sw
 ;;
 
-let fleet_key ~base_path ~keepers_dir instance_id =
-  Printf.sprintf "keeper_memory_health:%d:%s:%s:%s" (String.length base_path) base_path
-    (Option.value ~default:"offline" instance_id) keepers_dir
-;;
-
-let key_of_binding ~base_path (binding : Keeper_memory_writers.binding) =
-  fleet_key ~base_path ~keepers_dir:binding.keepers_dir binding.instance_id
-;;
-
-let fleet_cache_key ~base_path =
-  key_of_binding ~base_path (Keeper_memory_writers.binding ~base_path)
-;;
-
 (* The notifier captures the base and fallback before any store lock.
-   A writer can start or be replaced after the subscription is installed.
-   Evict the offline answer too, since the same file can outlive its table. *)
+   A writer can start or be replaced after the subscription is installed. *)
 let watch_fleet ~base_path ~config_keepers_dir ~runtime_keepers_dir =
   let installed = Keeper_memory_writers.watch_installed ~base_path in
   fun ~keepers_dir ~keeper_id ->
-    (* Drop the shared row before sampling the table. A same-path restart
-       can have copied that row into its own fleet entry up to this point.
-       Starts after the invalidation can only fill from a fresh row. *)
     invalidate_after_write ~keepers_dir ~keeper_id;
     let owner = installed () in
     (* A standalone read may have followed a changed alias after installation.
@@ -153,22 +136,9 @@ let watch_fleet ~base_path ~config_keepers_dir ~runtime_keepers_dir =
     in
     let runtime = String.equal keepers_dir runtime_keepers_dir in
     let served = String.equal keepers_dir config_keepers_dir || List.mem keepers_dir roots in
-    let active = runtime || match owner with
+    runtime || match owner with
       | Some current -> String.equal keepers_dir current.keepers_dir
       | None -> served
-    in
-    if active || served then (
-      let offline directory =
-        Dashboard_cache.invalidate (fleet_key ~base_path ~keepers_dir:directory None)
-      in
-      if runtime then (
-        if not (List.mem config_keepers_dir roots) then offline config_keepers_dir;
-        List.iter offline roots)
-      else offline keepers_dir;
-      match owner with
-      | Some current when active -> Dashboard_cache.invalidate (key_of_binding ~base_path current)
-      | Some _ | None -> ());
-    active
 ;;
 
 (* Both answers cache a Keeper's row under the config root, while a writer
@@ -188,7 +158,8 @@ let register_row_roots ~config ~keepers_dir =
   Stdlib.Mutex.protect health_cache_mutex (fun () -> add row_root; add runtime_root)
 ;;
 
-let read_fleet ~base_path (binding : Keeper_memory_writers.binding) () =
+let keeper_memory_health_http_json ~base_path =
+  let binding = Keeper_memory_writers.binding ~base_path in
   let generated_at = Time_compat.now () in
   let config = Workspace.default_config base_path in
   let keepers_dir = binding.keepers_dir in
@@ -211,16 +182,6 @@ let read_fleet ~base_path (binding : Keeper_memory_writers.binding) () =
     ; "totals", Keeper_memory_health_totals.totals_to_json totals
     ; "alert_summary", Keeper_memory_health_totals.alert_summary_to_json totals
     ]
-;;
-
-let fleet_request ~base_path =
-  let binding = Keeper_memory_writers.binding ~base_path in
-  key_of_binding ~base_path binding, read_fleet ~base_path binding
-;;
-
-let keeper_memory_health_http_json ~base_path =
-  let _, read = fleet_request ~base_path in
-  read ()
 ;;
 
 (* One Keeper's row, the way the fleet answer carries it under [keepers]. A

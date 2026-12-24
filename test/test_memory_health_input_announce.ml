@@ -52,7 +52,6 @@ let with_workspace f =
            then fail ("a keepers dir outside the test's scratch directory: " ^ dir);
            if Sys.file_exists dir then Fs_compat.remove_tree dir)
         [ config_keepers_dir; runtime_keepers_dir ];
-      let fleet_key = Server_dashboard_http_keeper_memory_health.fleet_cache_key ~base_path in
       let heard = ref [] in
       let notices = Eio.Stream.create 1 in
       let id = "memory-health-input-announce" in
@@ -60,43 +59,35 @@ let with_workspace f =
         ~callback:(fun (event : Sse.external_event) ->
           Option.iter
             (fun keeper ->
-               heard := (keeper, Option.is_some (Dashboard_cache.peek fleet_key)) :: !heard;
+               heard := keeper :: !heard;
                Eio.Stream.add notices ())
             (memory_health_keeper event.ext_payload))
         ();
       Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
         f ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env)
           ~await_health:(fun () -> Eio.Stream.take notices)
-          ~config ~fleet_key ~elsewhere ~config_keepers_dir ~runtime_keepers_dir
+          ~config ~elsewhere ~config_keepers_dir ~runtime_keepers_dir
           ~heard:(fun () -> List.rev !heard)))
 ;;
 
 let test_writes_under_the_workspace_announce_their_keeper () =
   with_workspace
-  @@ fun ~clock:_ ~mono_clock ~await_health ~config ~fleet_key ~elsewhere
+  @@ fun ~clock:_ ~mono_clock ~await_health ~config ~elsewhere
        ~config_keepers_dir ~runtime_keepers_dir ~heard ->
-  let keepers () = List.map fst (heard ()) in
-  let seed_fleet () =
-    Dashboard_cache.seed_stale_if_missing fleet_key ~stale_for:60.0 (`Assoc []);
-    check bool "the fleet answer is cached before the write" true
-      (Option.is_some (Dashboard_cache.peek fleet_key))
-  in
   Eio.Switch.run (fun sw ->
     (* Neither directory exists yet: the server names each under its
        resolved ancestor, where the first write creates it. *)
     Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
     Fs_compat.mkdir_p config_keepers_dir;
     Fs_compat.mkdir_p runtime_keepers_dir;
-    seed_fleet ();
     Keeper_memory_health_input.written ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
     await_health ();
-    check (list (pair string bool))
-      "a write under the runtime keepers dir names its Keeper, the fleet answer already gone"
-      [ "largo", false ] (heard ());
+    check (list string) "a write under the runtime keepers dir names its Keeper"
+      [ "largo" ] (heard ());
     Keeper_memory_health_input.written ~keepers_dir:config_keepers_dir ~keeper_id:"piano";
     await_health ();
     check (list string) "a write under the config keepers dir names its Keeper"
-      [ "largo"; "piano" ] (keepers ());
+      [ "largo"; "piano" ] (heard ());
     (* A writer that reached the directory through a symlink names the same
        directory once the signal resolves it. *)
     let alias = Filename.concat elsewhere "runtime-keepers-alias" in
@@ -104,8 +95,7 @@ let test_writes_under_the_workspace_announce_their_keeper () =
     Keeper_memory_health_input.written ~keepers_dir:alias ~keeper_id:"largo";
     await_health ();
     check (list string) "a write through a symlinked keepers dir names its Keeper"
-      [ "largo"; "piano"; "largo" ] (keepers ());
-    seed_fleet ();
+      [ "largo"; "piano"; "largo" ] (heard ());
     Keeper_memory_commit_notifications.notify_committed
       { Keeper_memory_commit_notifications.keepers_dir = Unix.realpath config_keepers_dir
       ; keeper_id = "forte"
@@ -113,9 +103,8 @@ let test_writes_under_the_workspace_announce_their_keeper () =
       ; revision = 3
       };
     await_health ();
-    check (list (pair string bool))
-      "a snapshot commit names its Keeper, the fleet answer already gone"
-      [ "largo", false; "piano", false; "largo", false; "forte", false ] (heard ());
+    check (list string) "a snapshot commit names its Keeper"
+      [ "largo"; "piano"; "largo"; "forte" ] (heard ());
     Keeper_memory_health_input.written ~keepers_dir:elsewhere ~keeper_id:"largo";
     Keeper_memory_commit_notifications.notify_committed
       { Keeper_memory_commit_notifications.keepers_dir = elsewhere
@@ -124,10 +113,10 @@ let test_writes_under_the_workspace_announce_their_keeper () =
       ; revision = 4
       };
     check (list string) "a write under another directory is not this workspace's"
-      [ "largo"; "piano"; "largo"; "forte" ] (keepers ()));
+      [ "largo"; "piano"; "largo"; "forte" ] (heard ()));
   Keeper_memory_health_input.written ~keepers_dir:runtime_keepers_dir ~keeper_id:"largo";
   check (list string) "once the server's switch is released nothing is announced"
-    [ "largo"; "piano"; "largo"; "forte" ] (keepers ())
+    [ "largo"; "piano"; "largo"; "forte" ] (heard ())
 ;;
 
 let require = function
@@ -140,7 +129,7 @@ let require = function
    other subscribers nor the writer. *)
 let test_a_failing_subscriber_stops_nothing () =
   with_workspace
-  @@ fun ~clock:_ ~mono_clock:_ ~await_health:_ ~config:_ ~fleet_key:_ ~elsewhere:_
+  @@ fun ~clock:_ ~mono_clock:_ ~await_health:_ ~config:_ ~elsewhere:_
        ~config_keepers_dir:_ ~runtime_keepers_dir ~heard:_ ->
   Fs_compat.mkdir_p runtime_keepers_dir;
   let told = ref 0 in
@@ -161,7 +150,7 @@ let test_a_failing_subscriber_stops_nothing () =
    records lost a day file, and about no other store's. *)
 let test_a_turn_record_prune_tells_its_keeper () =
   with_workspace
-  @@ fun ~clock:_ ~mono_clock:_ ~await_health:_ ~config ~fleet_key:_ ~elsewhere:_
+  @@ fun ~clock:_ ~mono_clock:_ ~await_health:_ ~config ~elsewhere:_
        ~config_keepers_dir:_ ~runtime_keepers_dir ~heard:_ ->
   let module Store = Dated_jsonl.Store in
   let masc_root = Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path in
@@ -214,7 +203,7 @@ let ledger_status ~config =
    kept from before. *)
 let test_world_writes_announce_what_a_reader_then_sees () =
   with_workspace
-  @@ fun ~clock:_ ~mono_clock ~await_health:_ ~config ~fleet_key:_ ~elsewhere ~config_keepers_dir:_
+  @@ fun ~clock:_ ~mono_clock ~await_health:_ ~config ~elsewhere ~config_keepers_dir:_
        ~runtime_keepers_dir:_ ~heard:_ ->
   let base_path = config.Workspace.base_path in
   let seen = ref [] in
@@ -262,7 +251,7 @@ let test_world_writes_announce_what_a_reader_then_sees () =
 
 let test_briefing_prompt_changes_invalidate_without_a_curator () =
   with_workspace
-  @@ fun ~clock:_ ~mono_clock ~await_health:_ ~config ~fleet_key:_ ~elsewhere:_ ~config_keepers_dir:_
+  @@ fun ~clock:_ ~mono_clock ~await_health:_ ~config ~elsewhere:_ ~config_keepers_dir:_
        ~runtime_keepers_dir:_ ~heard:_ ->
   let module Ledger = Workspace_memory_ledger in
   let module Briefing = Workspace_memory_briefing in
@@ -362,7 +351,7 @@ let test_briefing_prompt_changes_invalidate_without_a_curator () =
 
 let test_world_commit_keeps_its_result_when_a_subscriber_cancels () =
   with_workspace
-  @@ fun ~clock:_ ~mono_clock:_ ~await_health:_ ~config ~fleet_key:_ ~elsewhere:_ ~config_keepers_dir:_
+  @@ fun ~clock:_ ~mono_clock:_ ~await_health:_ ~config ~elsewhere:_ ~config_keepers_dir:_
        ~runtime_keepers_dir:_ ~heard:_ ->
   let base_path = config.Workspace.base_path in
   let reason = Failure "cancel World writer after its atomic commit" in
@@ -385,7 +374,7 @@ let test_world_commit_keeps_its_result_when_a_subscriber_cancels () =
 
 let test_world_writer_never_waits_for_sse_fanout () =
   with_workspace
-  @@ fun ~clock ~mono_clock ~await_health ~config ~fleet_key:_ ~elsewhere:_
+  @@ fun ~clock ~mono_clock ~await_health ~config ~elsewhere:_
        ~config_keepers_dir:_ ~runtime_keepers_dir ~heard:_ ->
   let base_path = config.Workspace.base_path in
   let started, mark_started = Eio.Promise.create () in

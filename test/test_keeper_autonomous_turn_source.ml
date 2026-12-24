@@ -711,7 +711,7 @@ let test_transcript_rows_keep_stream_contract () =
   | Error error -> Alcotest.fail (Server_keeper_chat_history_read.error_to_string error)
 ;;
 
-let test_failed_exact_run_never_caches_empty_history () =
+let test_failed_exact_run_never_becomes_empty_history () =
   with_workspace @@ fun config ->
   let path = trace_path config "strict-history-read" in
   let worker_run_id = "run-strict-history-read" in
@@ -723,15 +723,12 @@ let test_failed_exact_run_never_caches_empty_history () =
   let oc = open_out path in
   output_string oc "{unreadable exact run}\n";
   close_out oc;
-  let result = Server_keeper_chat_history_read.cached_json ~config ~keeper_name ~ttl:60.
+  let result = Server_keeper_chat_history_read.read_json ~config ~keeper_name
       ~render:(fun _ _ -> Alcotest.fail "failed exact run reached successful rendering") in
   (match result with
    | Error (Server_keeper_chat_history_read.History_unavailable _) -> ()
    | Error Server_keeper_chat_history_read.Unknown_keeper | Ok _ ->
      Alcotest.fail "failed exact run became a successful empty history");
-  let key = Printf.sprintf "keeper:chat-history:%s:%s" (Workspace.masc_dir config) keeper_name in
-  Alcotest.(check bool) "failed exact run publishes no cache" false
-    (Option.is_some (Dashboard_cache.peek key));
   Alcotest.(check int) "best-effort activity reader retains its skip behavior" 0
     (Keeper_autonomous_turn_source.load_recent ~config ~keeper_name () |> List.length);
   write_lines path lines;
@@ -741,42 +738,18 @@ let test_failed_exact_run_never_caches_empty_history () =
   | Error error -> Alcotest.fail (Server_keeper_chat_history_read.error_to_string error)
 ;;
 
-let require_snapshot = function
-  | Ok snapshot -> snapshot
-  | Error detail -> Alcotest.fail detail
-;;
-
-let test_snapshot_revalidation_keeps_current_records () =
+let test_a_broken_store_is_an_error () =
   with_workspace @@ fun config ->
   let module Source = Keeper_autonomous_turn_source in
   write_turn_record config ~absolute_turn:1 ~turn_kind:Turn_record.Autonomous
     ~raw_trace_run_ref:None;
-  let previous = Source.read_snapshot_result ~config ~keeper_name () |> require_snapshot in
-  let unchanged = Source.read_snapshot_result ~config ~keeper_name ~previous () |> require_snapshot in
-  Alcotest.(check string) "unchanged selected records retain their fingerprint"
-    (Source.snapshot_fingerprint previous) (Source.snapshot_fingerprint unchanged);
-  write_turn_record config ~absolute_turn:2 ~turn_kind:Turn_record.Autonomous
-    ~raw_trace_run_ref:None;
-  let changed = Source.read_snapshot_result ~config ~keeper_name ~previous () |> require_snapshot in
-  Alcotest.(check bool) "later committed record changes freshness" true
-    (not (String.equal (Source.snapshot_fingerprint previous) (Source.snapshot_fingerprint changed)));
-  let store = Dated_jsonl.open_store
-      (Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
-         ~keeper:keeper_name Dated_jsonl.Store.Keeper.Turn_records) in
-  Dated_jsonl.append store (`Assoc ["invalid_turn_record", `Bool true]);
-  match Source.read_snapshot_result ~config ~keeper_name ~previous:changed () with
-  | Error _ -> ()
-  | Ok _ -> Alcotest.fail "previous valid snapshot hid a current invalid record"
-;;
-
-let test_snapshot_revalidation_keeps_storage_errors () =
-  with_workspace @@ fun config ->
-  let module Source = Keeper_autonomous_turn_source in
-  write_turn_record config ~absolute_turn:1 ~turn_kind:Turn_record.Autonomous
-    ~raw_trace_run_ref:None;
-  let previous = Source.read_snapshot_result ~config ~keeper_name () |> require_snapshot in
+  let read () = Source.read_snapshot_result ~config ~keeper_name in
+  Alcotest.(check (result bool string)) "the record is read" (Ok true)
+    (Result.map Source.snapshot_has_records (read ()));
   let location = Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
       ~keeper:keeper_name Dated_jsonl.Store.Keeper.Turn_records in
+  Dated_jsonl.append (Dated_jsonl.open_store location) (`Assoc ["invalid_turn_record", `Bool true]);
+  Alcotest.(check bool) "an invalid record is an error" true (Result.is_error (read ()));
   let root = Dated_jsonl.Store.dir location in
   let retained = root ^ ".retained" in
   Unix.rename root retained;
@@ -784,9 +757,7 @@ let test_snapshot_revalidation_keeps_storage_errors () =
   Fun.protect
     ~finally:(fun () -> Unix.unlink root; Unix.rename retained root)
     (fun () ->
-      match Source.read_snapshot_result ~config ~keeper_name ~previous () with
-      | Error _ -> ()
-      | Ok _ -> Alcotest.fail "previous snapshot hid a current symbolic-link store")
+      Alcotest.(check bool) "a symbolic-link store is an error" true (Result.is_error (read ())))
 ;;
 
 let () =
@@ -832,12 +803,10 @@ let () =
             test_dashboard_history_autonomous_rows_carry_id
         ; Alcotest.test_case "transcript rows keep stream_contract" `Quick
             test_transcript_rows_keep_stream_contract
-        ; Alcotest.test_case "failed exact run never caches empty history" `Quick
-            test_failed_exact_run_never_caches_empty_history
-        ; Alcotest.test_case "snapshot revalidation keeps current records and errors" `Quick
-            test_snapshot_revalidation_keeps_current_records
-        ; Alcotest.test_case "snapshot revalidation keeps current storage errors" `Quick
-            test_snapshot_revalidation_keeps_storage_errors
+        ; Alcotest.test_case "failed exact run never becomes empty history" `Quick
+            test_failed_exact_run_never_becomes_empty_history
+        ; Alcotest.test_case "an invalid record or store is an error" `Quick
+            test_a_broken_store_is_an_error
         ] )
     ; ( "wake_prompt"
       , [ Alcotest.test_case "rejects blank and over-bound values" `Quick

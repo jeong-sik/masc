@@ -536,10 +536,8 @@ let test_get_file_activity_resolves_the_project_checkout_exactly () =
       (json_string_member "file activity" "schema" data))
 ;;
 
-let test_file_activity_cached_windows_keep_exact_query () =
+let test_file_activity_windows_keep_exact_query () =
   with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
-    Fun.protect ~finally:Dashboard_cache.invalidate_all (fun () ->
-    Dashboard_cache.invalidate_all ();
     let repository = repository_fixture ~id:"query-masc" ~url:masc_remote ~local_path:base_path in
     (match Repo_store.save_all ~base_path [repository] with
      | Ok () -> () | Error detail -> fail detail);
@@ -551,7 +549,7 @@ let test_file_activity_cached_windows_keep_exact_query () =
       let data = response |> response_body |> Yojson.Safe.from_string |> Json.member "data" in
       check (float 1e-12) "file activity retains the exact window"
         (float_of_string window) Json.(data |> member "window_hours" |> to_float))
-      ["1.01"; "1.04"; "1.010"]))
+      ["1.01"; "1.04"; "1.010"])
 ;;
 
 let test_repository_activity_covers_all_writers () =
@@ -890,7 +888,7 @@ let () =
         ; test_case "GET file activity resolves project checkout" `Quick
             test_get_file_activity_resolves_the_project_checkout_exactly
         ; test_case "file activity cache retains exact windows" `Quick
-            test_file_activity_cached_windows_keep_exact_query
+            test_file_activity_windows_keep_exact_query
         ; test_case "GET file activity without a token returns 401" `Quick
             test_file_activity_requires_auth
         ] )

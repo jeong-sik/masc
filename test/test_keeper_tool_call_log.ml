@@ -2563,8 +2563,6 @@ let test_async_append_guard_commit_boundary env =
       Keeper_tool_call_log.start_flush_fiber
         ~sw ~clock:(Eio.Stdenv.clock env);
       let keeper_name = "guard-k" in
-      let revision () = Keeper_tool_call_log.committed_revision ~keeper_name in
-      let before = revision () in
       Keeper_tool_call_log.log_call ~keeper_name ~tool_name:"masc_status"
         ~input:(`Assoc []) ~output_text:"ready" ~wire_outcome:Tool_result.Ok
         ~duration_ms:1.0 ();
@@ -2577,7 +2575,6 @@ let test_async_append_guard_commit_boundary env =
            | exception Dated_jsonl.Append_guard_skipped -> ());
           Alcotest.(check int) "uncommitted row remains queued" 1
             (Keeper_tool_call_log.queued_count_for_testing ());
-          Alcotest.(check int) "no revision without commit" before (revision ());
           Dated_jsonl.set_append_guard (fun run ->
             run (); raise Post_commit_guard_failure);
           (match Keeper_tool_call_log.flush_now () with
@@ -2585,12 +2582,8 @@ let test_async_append_guard_commit_boundary env =
            | exception Post_commit_guard_failure -> ());
           Alcotest.(check int) "committed row is not queued again" 0
             (Keeper_tool_call_log.queued_count_for_testing ());
-          Alcotest.(check int) "commit invalidates cache despite later failure"
-            (before + 1) (revision ());
           Dated_jsonl.set_append_guard (fun run -> run ());
           Keeper_tool_call_log.flush_now ();
-          Alcotest.(check int) "repeated flush does not republish revision"
-            (before + 1) (revision ());
           let rows = read_recent ~n:10 () |> List.filter (fun row ->
             Safe_ops.json_string_opt "keeper" row = Some keeper_name
             && Safe_ops.json_string_opt "tool" row = Some "masc_status") in
@@ -2608,11 +2601,11 @@ let test_committed_flush_distinguishes_post_commit_failure ~pending_failure env 
       Fun.protect
         ~finally:(fun () -> Dated_jsonl.set_append_guard (fun run -> run ()))
         (fun () ->
+          let committed = ref false in
           Dated_jsonl.set_append_guard (fun run ->
-            if pending_failure
-               && Keeper_tool_call_log.committed_revision ~keeper_name > 0
+            if pending_failure && !committed
             then ()
-            else (run (); raise Post_commit_guard_failure));
+            else (run (); committed := true; raise Post_commit_guard_failure));
           let flushed =
             try Ok (Keeper_tool_call_log.flush_committed ()) with
             | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -2638,38 +2631,6 @@ let test_committed_flush_distinguishes_post_commit_failure ~pending_failure env 
             (List.length (read_recent ~keeper_name ~n:10 ())))))
 ;;
 
-(* A keeper's revision moves with its own committed appends only, so one
-   keeper's tool calls do not make another keeper's derived caches stale. *)
-let test_a_keepers_revision_moves_with_its_own_appends_only env =
-  with_tmp_log_dir (fun _dir ->
-    Eio.Switch.run (fun sw ->
-      Keeper_tool_call_log.start_flush_fiber
-        ~sw
-        ~clock:(Eio.Stdenv.clock env);
-      let busy_before = Keeper_tool_call_log.committed_revision ~keeper_name:"busy-k" in
-      let quiet_before = Keeper_tool_call_log.committed_revision ~keeper_name:"quiet-k" in
-      let committed = ref 0 in
-      let append () =
-        Keeper_tool_call_log.log_call
-          ~keeper_name:"busy-k"
-          ~tool_name:"masc_status"
-          ~input:(`Assoc [])
-          ~output_text:"ready"
-          ~wire_outcome:Tool_result.Ok
-          ~duration_ms:1.0
-          ~on_committed:(fun () -> incr committed)
-          ()
-      in
-      append ();
-      append ();
-      Alcotest.(check int) "both appends committed" 2 !committed;
-      Alcotest.(check int) "the busy keeper's revision moved once per append"
-        (busy_before + 2)
-        (Keeper_tool_call_log.committed_revision ~keeper_name:"busy-k");
-      Alcotest.(check int) "the quiet keeper's revision did not move"
-        quiet_before
-        (Keeper_tool_call_log.committed_revision ~keeper_name:"quiet-k")))
-
 let test_commit_callback_bypasses_async_queue ~success env =
   with_tmp_log_dir (fun _dir ->
     Eio.Switch.run (fun sw ->
@@ -2677,7 +2638,6 @@ let test_commit_callback_bypasses_async_queue ~success env =
         ~sw
         ~clock:(Eio.Stdenv.clock env);
       let committed = ref false in
-      let before_revision = Keeper_tool_call_log.committed_revision ~keeper_name:"chat-k" in
       Keeper_tool_call_log.log_call
         ~keeper_name:"chat-k"
         ~tool_name:"masc_status"
@@ -2689,8 +2649,6 @@ let test_commit_callback_bypasses_async_queue ~success env =
           (* Publication may trigger an immediate history read from here. *)
           Alcotest.(check int) "row readable inside publication callback" 1
             (List.length (read_recent ~n:1 ()));
-          Alcotest.(check bool) "history revision advanced before publication" true
-            (Keeper_tool_call_log.committed_revision ~keeper_name:"chat-k" > before_revision);
           committed := true)
         ();
       Alcotest.(check bool) "callback observed committed row" true !committed;
@@ -4527,7 +4485,5 @@ let () =
             test_commit_observer_never_invents_failed_append_evidence
         ; eio_test "commit callback fails closed without store"
             test_commit_callback_fails_closed_without_store
-        ; eio_env_test "a keeper's revision moves with its own appends only"
-            test_a_keepers_revision_moves_with_its_own_appends_only
         ] )
     ]

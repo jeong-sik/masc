@@ -7560,7 +7560,7 @@ let hub_keeper_events_reach_only_their_readers () =
                });
           Masc.Workspace_dataset_event.announce
             (Masc.Workspace_dataset_event.Keeper_metrics { keeper = owned_name });
-          Masc.Keeper_registry_broadcast.composite_changed ~base_path:t.base ~name:owned_name ~ts_unix:1.0;
+          Masc.Keeper_registry_broadcast.composite_changed ~name:owned_name ~ts_unix:1.0;
           let after_events = "hub-topic-after-events" in
           sentinel after_events;
           let presence_marker = "hub-topic-presence-sentinel" in

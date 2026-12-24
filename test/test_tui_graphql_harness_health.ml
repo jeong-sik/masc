@@ -6,6 +6,7 @@
     [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
     through [Masc_tui_protocol.Wire_verification.decode_harness_health]. *)
 
+module Graphql_harness_health = Masc.Graphql_harness_health
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Wire_verification = Masc_tui_protocol.Wire_verification
@@ -35,7 +36,7 @@ let with_workspace f =
   let base_path = temp_dir () in
   Fun.protect
     ~finally:(fun () ->
-      Graphql_api.invalidate_harness_health_cache ~base_path ();
+      Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
       cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
@@ -177,7 +178,7 @@ let test_live_harness_health_roundtrip () =
   in
   Calibration.record_verdict ~base_path ~task_id:"task-hh-rej" ~req:req_rej
     ~result:res_rej ();
-  Graphql_api.invalidate_harness_health_cache ~base_path ();
+  Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
   List.iter
     (fun (label, query_text) ->
       let resp =

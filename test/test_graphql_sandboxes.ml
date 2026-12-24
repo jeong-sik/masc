@@ -140,16 +140,16 @@ let test_permissions_and_keeper_access_policy () =
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "sandboxes"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.keeperSandbox with CanReadState"
     true
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "keeperSandbox"
-         && perm = Graphql_api.Holds Masc_domain.CanReadState)
-       Graphql_api.field_permissions);
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
   Masc_test_rbac_fixture.with_fixture ~base_path
     ~operator_keepers:[ "op-keeper" ]
   @@ fun fx ->

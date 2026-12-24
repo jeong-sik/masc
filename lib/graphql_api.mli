@@ -1,26 +1,13 @@
-(** Graphql_api — GraphQL endpoint for MASC Dashboard and TUI
-    (RFC a-client-asks-by-name-and-the-shape-is-written-once).
+(** The GraphQL endpoint: reads a request, checks its document against the
+    schema, and runs it.
 
-    Exposes a single schema rooted at [Query] (Relay [Node] / [node(id:)],
-    [planning : PlanningResult!], [goals : GoalsResult!],
-    [keeperGroups : KeeperGroupsSnapshot!],
-    [verificationRuns : VerificationRunsSnapshot!],
-    [goalVerificationRuns : GoalVerificationRunsSnapshot!],
-    [runtimeObservables : RuntimeObservablesSnapshot!],
-    [mcpClients : McpClientsSnapshot!],
-    [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!],
-    [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
-    [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]
-    ([saveWikiPage], [savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
-    [setKeeperGroup], [changeSharedStorageGrant], [changeSharedStorageAddonGrant],
-    [registerSharedStoragePreset], [removeSharedStorage]), built with closed-sum enums and unions (no
-    payload-carrying enum types, no flat status strings). Mutations are
-    rejected whenever [~allow_mutations:false] (GET requests).
+    The types and resolvers of a subject are in the [Graphql_*] module of its
+    name. This module puts them on [Query] and [Mutation]. A mutation is
+    refused whenever [~allow_mutations:false] (GET requests).
 
-    SDL output ({!sdl}) and pre-execution document validation
-    ({!validate_document}) derive directly from the schema's own [__schema]
-    introspection so [schema.graphql] and runtime validation cannot drift from
-    the executable resolvers. *)
+    {!sdl} and {!validate_document} read the schema's own [__schema]
+    introspection, so [schema.graphql] and the check before a run cannot
+    drift from the resolvers. *)
 
 (** {1 Response shape} *)
 
@@ -31,20 +18,10 @@ type response = {
   body : string;
 }
 
-type preencoded_response = {
-  body : string;
-  etag : string;
-  digest : Digest.t;
-}
-(** Pre-serialized JSON response together with its content digest and weak ETag,
-    returned on hits (and fresh cacheable fills) of the generation-stamped
-    response fast path so HTTP handlers can validate [If-None-Match] or select
-    a cached compressed representation without re-serializing or re-hashing. *)
-
 type http_payload =
   | Response_json of Yojson.Basic.t
   | Response_error_body of string
-  | Response_preencoded of preencoded_response
+  | Response_preencoded of Graphql_response_cache.preencoded_response
 
 type http_response = {
   http_status : response_status;
@@ -52,58 +29,6 @@ type http_response = {
   has_data : bool;
   has_errors : bool;
 }
-
-(** {1 Authorization table} *)
-
-(** Who may enter a field. *)
-type field_gate =
-  | Any_caller
-      (** Every caller the route signed in. [Query.node] uses it: the Node
-          type an id names makes the check its root field makes. *)
-  | Holds of Masc_domain.permission
-      (** The caller holds the permission ({!Auth_gate.holds}), inheriting role
-          permissions, RFC #57350 permission-set narrowing, and PAT
-          effect-scope narrowing. *)
-  | Owns_provider
-      (** The caller manages providers of their own
-          ({!Auth_gate.owns_provider}): a human [Admin] or [Worker], whose PAT
-          scope allows it. A [Player] and a service own none, and hold
-          [CanReadState] all the same. *)
-  | Owns_keeper
-      (** The caller manages Keepers of their own ({!Auth_gate.owns_keeper}):
-          a human [Admin] or [Worker], whose PAT scope allows it. A [Player]
-          and a service own none, and hold [CanReadState] all the same. *)
-
-val field_permissions : (string * string * field_gate) list
-(** Declarative field-level authorization table:
-    [(parent_name, field_name, gate)]. Enforced on the caller every request
-    names. *)
-
-(** {1 Runtime observables metric coverage} *)
-
-val runtime_observable_served_metric_names : string list
-(** Every [Otel_metric_store] store-cell name served by
-    [Query.runtimeObservables]. Coverage tests assert that every sample the
-    [Otel_runtime_observables] store writer lands appears here so a new sample
-    family cannot ship invisible. *)
-
-(** {1 Planning value cache} *)
-
-val invalidate_planning_cache : ?base_path:string -> unit -> unit
-(** Drop the cached domain planning snapshot for [base_path], or for every
-    workspace when omitted. Called on Goal and Task mutations. *)
-
-val invalidate_harness_health_cache : ?base_path:string -> unit -> unit
-(** Drop cached domain harness-health snapshots for [base_path], or for every
-    workspace when omitted. Called from
-    [Server_runtime_bootstrap] via {!Eval_calibration.install_written_observer}
-    when verdict or human-label records are appended. *)
-
-val invalidate_workspace_memory_cache : ?base_path:string -> unit -> unit
-(** Drop cached workspace-memory ledger and context snapshots for [base_path],
-    or for every workspace when omitted. Called from
-    [Server_memory_health_broadcast] when Keeper memory stores or the world
-    memory ledger change. *)
 
 (** {1 Schema SDL & validation} *)
 
@@ -127,16 +52,6 @@ val validate_document :
     parent object or interface (even inside empty lists or unvisited union
     branches), leaf vs. composite selection sets, and known arguments on fields
     and directives ([@include], [@skip]). *)
-
-(** {1 Request entry points} *)
-
-val with_lane_cover_generator_for_test :
-  is_available:(unit -> bool) ->
-  generate:(base_path:string -> prompt:string -> (string * string, string) result) ->
-  (unit -> 'a) ->
-  'a
-(** Temporarily override the Patchbay lane cover image generator for offline
-    tests, restoring the previous override via [Fun.protect]. *)
 
 (** {1 Usage for Hive}
 
@@ -387,18 +302,3 @@ val handle_request :
     [documentId] is looked up with [find_document] ({!document_query});
     both fields together are refused ({!request_document}). Rejects
     non-object [variables]. *)
-
-module For_testing : sig
-  val with_memo_load_observer : (string -> unit) -> (unit -> 'a) -> 'a
-  (** Observe per-request memoization cache misses ([label] is one of
-      ["goals"], ["tasks"], ["task_goal_map"], ["verification_runs"],
-      ["goal_verification_runs"], ["keeper_groups"], ["keeper_reader"]).
-      Production never installs an observer. *)
-
-  val response_cache_hit_count : unit -> int
-  (** Total number of generation-stamped response cache hits since process
-      start. *)
-
-  val clear_response_cache : unit -> unit
-  (** Clear the generation-stamped response cache between isolated tests. *)
-end

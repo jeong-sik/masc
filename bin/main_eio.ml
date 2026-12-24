@@ -28,7 +28,6 @@ module Server_startup_state = Masc.Server_startup_state
 module Installed_dashboard = Masc.Installed_dashboard
 module Keeper_status_bridge = Masc.Keeper_status_bridge
 module Keeper_tool_call_log = Masc.Keeper_tool_call_log
-module Graphql_api = Masc.Graphql_api
 module Types = Masc_domain
 module Tempo = Masc.Tempo
 module Board = Masc.Board

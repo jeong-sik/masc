@@ -4,12 +4,13 @@
     [Query.runtimeObservables] must serve every family the writer lands, or a
     sample ships invisible. Coverage is asserted structurally — every sample
     name the writer produces must be in
-    [Masc.Graphql_api.runtime_observable_served_metric_names] — and
+    [Masc.Graphql_mounted_fields.runtime_observable_served_metric_names] — and
     behaviorally: after one writer pass the GraphQL snapshot carries the
     written values. *)
 
 open Alcotest
 module Obs = Masc.Otel_runtime_observables
+module Graphql_mounted_fields = Masc.Graphql_mounted_fields
 module Graphql_api = Masc.Graphql_api
 
 (* The operator caller {!Masc_test_deps.operator_caller} builds. This suite
@@ -104,7 +105,7 @@ let test_every_sample_name_is_served () =
     (fun (s : Otel_metrics.sample) ->
        check bool (Printf.sprintf "sample %s has a GraphQL projection" s.name) true
          (List.exists (String.equal s.name)
-            Graphql_api.runtime_observable_served_metric_names))
+            Graphql_mounted_fields.runtime_observable_served_metric_names))
     (Obs.For_testing.samples ())
 ;;
 

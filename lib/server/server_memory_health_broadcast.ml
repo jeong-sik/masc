@@ -28,7 +28,7 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
   let runtime_keepers_dir = physical (Workspace.keepers_runtime_dir config) in
   let world_directory = physical (Workspace_memory_ledger.directory ~base_path) in
   let world_changed () =
-    Graphql_api.invalidate_workspace_memory_cache ~base_path ();
+    Graphql_workspace_memory.invalidate_workspace_memory_cache ~base_path ();
     enqueue Workspace_dataset_event.World_memory
   in
   (* The row goes first: a writer may run on another domain than the

@@ -5,6 +5,7 @@
     [Masc.Graphql_api.handle_query] and decodes the server's JSON response
     through [Masc_tui_protocol.Wire_planning.decode_planning_graphql]. *)
 
+module Graphql_planning = Masc.Graphql_planning
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Wire_planning = Masc_tui_protocol.Wire_planning
@@ -38,7 +39,7 @@ let with_workspace f =
   let base_path = temp_dir () in
   Fun.protect
     ~finally:(fun () ->
-      Graphql_api.invalidate_planning_cache ~base_path ();
+      Graphql_planning.invalidate_planning_cache ~base_path ();
       cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
@@ -203,7 +204,7 @@ let test_live_graphql_snapshot_roundtrip () =
   ignore
     (Workspace.add_task config ~title:"TUI backlog task" ~priority:2
        ~description:"stage 4 parity");
-  Graphql_api.invalidate_planning_cache ~base_path ();
+  Graphql_planning.invalidate_planning_cache ~base_path ();
   let t0 = Clock.Mono.now () in
   List.iter
     (fun (label, query_text) ->
@@ -250,7 +251,7 @@ let test_live_graphql_unavailable_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
   let goals_file = Goal_store.goals_path config in
   Out_channel.with_open_bin goals_file (fun oc -> output_string oc "{broken");
-  Graphql_api.invalidate_planning_cache ~base_path ();
+  Graphql_planning.invalidate_planning_cache ~base_path ();
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ~query:Planning_query.compact_query ()

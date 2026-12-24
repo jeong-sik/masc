@@ -750,13 +750,13 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_turn_preview_broadcast.install ~sw ~clock;
   Workspace_dataset_event.install_store_observers
     ~before_backlog_announce:(fun ~base_path:_ ~committed_tasks_dir:_ ->
-      Graphql_api.invalidate_planning_cache ()) ();
+      Graphql_planning.invalidate_planning_cache ()) ();
   Lane_subscription_wake.install ();
   Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
   Keeper_memory_health.install ~sw ();
   Server_rocq_source_events.start ~sw ~mono_clock;
   Eval_calibration.install_written_observer (fun ~base_path ->
-    Graphql_api.invalidate_harness_health_cache ~base_path ();
+    Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
     Workspace_dataset_event.announce Workspace_dataset_event.Harness_verdicts);
   Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper ->
     Workspace_dataset_event.announce (Workspace_dataset_event.Keeper_oauth_attempts { keeper }));

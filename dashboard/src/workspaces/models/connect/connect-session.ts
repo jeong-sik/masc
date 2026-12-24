@@ -23,7 +23,7 @@ export interface ConnectSession {
   readonly account: string | null
   /** Unfolds a row and folds the one before. A login that runs in that one ends. */
   unfold(row: string | null): void
-  /** Reads the settings as well. */
+  /** Has the settings read again as well. */
   lookAgain(): Promise<void>
   close(): void
 }
@@ -87,13 +87,12 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
     return state !== undefined && (state.account !== null || state.outcome?.kind === 'undone' || state.outcome?.kind === 'perhaps')
   }
 
-  /** What is found is shown once the settings are there too, when they are read with it: a row goes by both. */
-  async function find(settings: Promise<unknown> = Promise.resolve()): Promise<void> {
+  async function find(): Promise<void> {
     looking?.abort()
     const mine = new AbortController()
     looking = mine
     look.value = { ...look.peek(), isLooking: true, trouble: null }
-    const [read] = await Promise.all([fetch(mine.signal), settings])
+    const read = await fetch(mine.signal)
     if (looking !== mine) return
     const { connections } = look.peek()
     // A service that is not among those to connect is a server of one's own.
@@ -116,8 +115,11 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
       if (unfolded.peek() !== row) flow.leave()
       unfolded.value = row
     },
-    // No notice comes of a program that was installed. Its accounts are judged again when the settings are read.
-    lookAgain: () => find(server.reread()),
+    // No notice comes of a program that was installed, and the screen behind goes by the settings. The window does not wait for them.
+    lookAgain() {
+      void server.reread()
+      return find()
+    },
     close() {
       looking?.abort()
       looking = null

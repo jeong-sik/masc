@@ -84,12 +84,6 @@ export const hasNoProgram = ({ enabled, standing }: Pick<ModelAccount, 'enabled'
 /** `service` is what the client is called. Each of those ends in a vowel, so the particle is always the same. */
 export const notHereWords = (service: string): BilingualCopy => ({ ko: `${service}가 이 컴퓨터에 없습니다`, en: `${service} is not on this computer` })
 
-/** The client is on the computer, but not where the account has it called. A new account goes by the one that is there. */
-export const notAtItsCommandWords = (service: string): BilingualCopy => ({
-  ko: `설정 파일의 command가 가리키는 자리에 ${service}가 없습니다. command를 고치세요.`,
-  en: `${service} is not where command in the settings file points. Correct command.`,
-})
-
 const labelIn = (settings: ModelSettings, serviceName: string): string => serviceNamed(settings, serviceName)?.label ?? serviceName
 
 /** What comes of a call: an answer, only another try since the last one failed, or this build does not know the state. */

@@ -2534,6 +2534,16 @@ let test_remote_editor_escape_hatch_blocked () =
       Alcotest.(check int) "and no empty editor opens over it" 0 !pause_calls;
       Alcotest.(check bool) "and the path is left as it was" true
         ((Unix.lstat keeper_path).Unix.st_kind = Unix.S_LNK);
+      (* A link whose target is gone opens as "no file", yet something is there. *)
+      let gone = keeper_path ^ ".gone" in
+      Unix.unlink keeper_path;
+      Unix.symlink gone keeper_path;
+      let dangling = open_local_keeper_toml () in
+      Alcotest.(check int) "a link to a missing file is reported" 1
+        (List.length dangling);
+      Alcotest.(check int) "and no empty editor opens over the link" 0 !pause_calls;
+      Alcotest.(check string) "and the link still points where it did" gone
+        (Unix.readlink keeper_path);
       (* No file at all is not a failed read: the editor starts empty and
          saving creates the file. The command line ends with the form's path. *)
       Unix.unlink keeper_path;

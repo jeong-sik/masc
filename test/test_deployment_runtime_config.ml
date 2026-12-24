@@ -129,6 +129,23 @@ let test_unknown_keeper_setting_refused exe () = with_workspace (fun root ->
   let output = refuses "an unknown Keeper setting is refused" (run_helper exe root []) in
   reports output "turn.temperatur:")
 
+(* The file v0.89.0 shipped, byte for byte. An installation made from it starts
+   without an edit, and the check names every line that no longer does
+   anything. *)
+let test_seed_of_0_89_passes exe () = with_workspace (fun root ->
+  write_runtime_config root (read (Sys.getenv "MASC_TEST_RUNTIME_SEED_0_89"));
+  let output = passes "the v0.89.0 seed is accepted" (run_helper exe root []) in
+  List.iter
+    (fun key -> reports output (key ^ ": no longer used; the line can be deleted"))
+    [ "bootstrap.listener_retry_interval_sec"
+    ; "operator.refresh_interval_sec"
+    ; "dashboard.execution_timeout_sec"
+    ; "dashboard.execution_trust_timeout_sec"
+    ; "dashboard.shell_light_timeout_sec"
+    ; "dashboard.shell_prewarm_inner_timeout_sec"
+    ; "dashboard.shell_prewarm_outer_timeout_sec"
+    ])
+
 let test_dev_origin_settings exe () = with_workspace (fun root ->
   let configure origins =
     match Toml_line_editor.edit_table_scalar (seed ())
@@ -455,6 +472,8 @@ let () =
         (test_relative_base_path_reads_the_file exe);
       test_case "an unknown Keeper setting is refused" `Quick
         (test_unknown_keeper_setting_refused exe);
+      test_case "the v0.89.0 seed passes with warnings" `Quick
+        (test_seed_of_0_89_passes exe);
       test_case "development Origins are checked before deployment" `Quick
         (test_dev_origin_settings exe);
       test_case "a degraded boot is refused" `Quick (test_degraded_boot_refused exe);

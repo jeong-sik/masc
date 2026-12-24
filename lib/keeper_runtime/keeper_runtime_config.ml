@@ -135,6 +135,7 @@ type validation_severity =
 type validation_issue_kind =
   | Invalid_schema_version
   | Unknown_key
+  | Retired_key
   | Type_mismatch
   | Out_of_range
 
@@ -201,6 +202,24 @@ let keys_other_readers_own =
   ; "slack.poll_interval_sec"
   ]
 ;;
+
+(* Settings the shipped runtime.toml used to carry and nothing reads any more.
+   A file that still holds one is accepted with a warning, so an installation
+   made from an earlier shipped file starts after an upgrade. A setting that
+   moved to another key does not belong here: ignoring it would silently put
+   the operator's value back to the default. *)
+let retired_keys =
+  [ "bootstrap.listener_retry_interval_sec"
+  ; "dashboard.execution_timeout_sec"
+  ; "dashboard.execution_trust_timeout_sec"
+  ; "dashboard.shell_light_timeout_sec"
+  ; "dashboard.shell_prewarm_inner_timeout_sec"
+  ; "dashboard.shell_prewarm_outer_timeout_sec"
+  ; "operator.refresh_interval_sec"
+  ]
+;;
+
+let is_retired_key key = List.exists (String.equal key) retired_keys
 
 let is_owned_key key =
   (not (List.exists (String.equal key) keys_other_readers_own))
@@ -399,7 +418,15 @@ let validate_doc doc =
   let issues =
     List.fold_left
       (fun issues (key, value) ->
-         if String.equal key schema_version_key || not (is_owned_key key)
+         if is_retired_key key
+         then
+           validation_issue
+             ~key
+             ~kind:Retired_key
+             ~severity:Warning
+             "no longer used; the line can be deleted"
+           :: issues
+         else if String.equal key schema_version_key || not (is_owned_key key)
          then issues
          else
            match Keeper_runtime_setting_registry.find_by_toml_key key with
@@ -463,6 +490,7 @@ let validation_severity_label = function
 let validation_issue_kind_label = function
   | Invalid_schema_version -> "invalid_schema_version"
   | Unknown_key -> "unknown_key"
+  | Retired_key -> "retired_key"
   | Type_mismatch -> "type_mismatch"
   | Out_of_range -> "out_of_range"
 ;;
@@ -787,6 +815,15 @@ let workspace_string ~base_path key =
        Result.Error
          { kind = Validate; message = Printf.sprintf "%s: %s: expected a string" path key })
 
+let validation_warnings report =
+  List.filter_map
+    (fun issue ->
+       match issue.severity with
+       | Warning -> Some (Printf.sprintf "%s: %s" issue.key issue.detail)
+       | Error -> None)
+    report.issues
+;;
+
 (* The file [load_and_apply] reads, judged as it judges the file before storing
    any value: [Ok None] when there is no file. *)
 let admitted_document ~base_path =
@@ -801,13 +838,14 @@ let admitted_document ~base_path =
          { kind = Validate
          ; message = Printf.sprintf "%s: %s: %s" path issue.key issue.detail
          }
-     | None -> Ok (Some doc))
+     | None -> Ok (Some (path, doc, validation_warnings report)))
 
 let load_and_apply_document ~base_path =
   match admitted_document ~base_path with
   | Result.Error failure -> Result.Error failure
   | Ok None -> Ok 0
-  | Ok (Some doc) ->
+  | Ok (Some (path, doc, warnings)) ->
+    List.iter (fun warning -> Log.Keeper.warn "%s: %s" path warning) warnings;
     Eio_guard.with_mutex apply_sequence_mutex (fun () ->
       let typed_pairs =
         List.filter_map

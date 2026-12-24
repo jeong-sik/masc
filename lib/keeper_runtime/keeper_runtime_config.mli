@@ -126,6 +126,9 @@ type validation_severity =
 type validation_issue_kind =
   | Invalid_schema_version
   | Unknown_key
+  | Retired_key
+      (** A setting an earlier shipped file carried and nothing reads any more.
+          Always a [Warning]: the file is accepted and the value ignored. *)
   | Type_mismatch
   | Out_of_range
 
@@ -161,6 +164,9 @@ val owned_namespaces : string list
     [wire_capture], [web_search], ...). No provider may take one of these
     names, since a provider's bindings are a top-level table too. *)
 val validation_report_is_valid : validation_report -> bool
+val validation_warnings : validation_report -> string list
+(** ["<key>: <detail>"] for each [Warning]. {!load_and_apply} logs them. *)
+
 val validation_report_to_yojson : validation_report -> Yojson.Safe.t
 
 val setting_schema_to_yojson : unit -> Yojson.Safe.t

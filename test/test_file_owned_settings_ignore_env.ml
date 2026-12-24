@@ -187,9 +187,7 @@ let file_owned_keys =
   ; "web_search.exa_url"
   ; "web_search.ollama_url"
   ; "web_search.zai_url"
-  ; "web_search.provider"
   ; "web_search.provider_order"
-  ; "web_search.fallbacks"
   ; "web_search.timeout_sec"
   ; "web_search.cache_ttl_sec"
   ; "web_search.searxng_image"
@@ -425,6 +423,7 @@ let refused_meanings =
   ; "sandbox.microvm_memory", "[sandbox]\nmicrovm_memory = \"8\"\n"
   ; "heartbeat.turn_tick_sec", "[heartbeat]\nturn_tick_sec = \"0\"\n"
   ; "sandbox.microvm_dns", "[sandbox]\nmicrovm_dns = \"127.0.0.1\"\n"
+  ; "web_search.provider_order", "[web_search]\nprovider_order = \"auto\"\n"
   ; "web_search.searxng_url", "[web_search]\nsearxng_url = \"ftp://search.example\"\n"
   ; ( "web_search.searxng_url"
     , "[web_search]\nsearxng_url = \"http://user:secret@search.example\"\n" )

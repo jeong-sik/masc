@@ -230,9 +230,7 @@ selected from its Docker bind host and port.
 | Key or variable | Default | Effect |
 | --- | --- | --- |
 | `[web_search] searxng_url` | `(none)` | Base address of a SearXNG instance. Setting it admits the `searxng` provider and gives it first priority in the default order. An explicit search through `searxng` reports this key when its address is unset. |
-| `[web_search] provider` | `auto` | Pins one provider instead of auto order selection. |
-| `[web_search] provider_order` | built-in order | Sets the provider order for auto mode. |
-| `[web_search] fallbacks` | built-in fallback order | Sets the fallback providers after the primary provider fails. |
+| `[web_search] provider_order` | `(none)` | The providers a search uses, comma separated and in order; no other is tried. Unset, a search tries every provider of the built-in order that has its key or address. A name no provider has is refused. |
 | `[web_search] timeout_sec` | `15` | Per-provider request timeout. |
 | `[web_search] cache_ttl_sec` | `900.0` | In-process WebSearch cache TTL. |
 | `[web_search] brave_url` | `(none)` | Base address of the Brave Search API, for `brave` and `brave_llm_context`. The shipped `runtime.toml` sets `https://api.search.brave.com`. |
@@ -244,7 +242,7 @@ selected from its Docker bind host and port.
 | `TAVILY_API_KEY` | `(none)` | Env-only credential; presence admits the `tavily` provider. |
 | `EXA_API_KEY` | `(none)` | Env-only credential; presence admits the `exa` provider. |
 | `OLLAMA_API_KEY` | `(none)` | Env-only credential; presence admits the `ollama` provider. |
-| `ZAI_API_KEY` | `(none)` | Env-only credential; the `zai` provider (z.ai Web Search MCP, GLM Coding Plan) reads it when named in `provider`, `provider_order` or `fallbacks`. It is not in the default order. A `zai` search is three requests, each under `timeout_sec`. The `glm-coding` model provider reads the same variable. |
+| `ZAI_API_KEY` | `(none)` | Env-only credential; the `zai` provider (z.ai Web Search MCP, GLM Coding Plan) reads it when named in `provider_order`. It is not in the default order. A `zai` search is three requests, each under `timeout_sec`. The `glm-coding` model provider reads the same variable. |
 
 Web artifact corpus: every truncation offload stores the full
 extraction as a content-addressed blob in the `Tool_blob_store`
@@ -265,9 +263,7 @@ Equivalent `runtime.toml` keys:
 ```toml
 [web_search]
 searxng_url = "http://127.0.0.1:8888"  # only where an instance answers
-provider = "auto"
 provider_order = "searxng,brave,tavily,exa"
-fallbacks = "tavily,exa"
 timeout_sec = 15
 cache_ttl_sec = 900.0
 brave_url = "https://api.search.brave.com"

@@ -212,6 +212,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     return adminLocked ? placed.filter((page) => memberPage(page.id) !== undefined) : placed
   }, [schemaData, uiLang, adminLocked])
   const allFields = useMemo(() => pages.flatMap((page) => page.fields), [pages])
+  const fieldOf = (fullKey: string) => allFields.find((field) => field.full_key === fullKey)
 
   const drafts = useMemo(() => Object.values(staged).map(({ draft }) => draft), [staged])
   // Edits wait across visits, and the file can change under them. The save bar names an edit whose setting is gone,
@@ -616,6 +617,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             reloadOnHeading=${sharedReload !== null}
             copied=${copiedKey === field.full_key}
             saving=${busy === 'apply'}
+            fieldOf=${fieldOf}
             onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)}
             onChange=${stageFieldChange}
             onTypedNumber=${stageTypedNumber}

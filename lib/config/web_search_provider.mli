@@ -32,11 +32,17 @@ val label : t -> string
 val of_label : string -> t option
 (** The provider a label names, case-insensitively and without surrounding
     blanks. Accepts the canonical labels and the aliases a provider has always
-    been read under ([searx], [brave-llm-context]). [auto], the empty
-    string and any unknown label all give [None]: a reader drops them without
-    saying so, which turns a typo in a provider list into the default order.
-    A writer therefore refuses on [None] instead of carrying the string
-    through. *)
+    been read under ([searx], [brave-llm-context]). Any other text is
+    [None]. *)
+
+val parse_order : string -> (t list, string) result
+(** What a [web_search.provider_order] value names, in its order: provider
+    labels separated by commas. Blanks are skipped and a repeat keeps its first
+    place. [Ok []] names none, so the default order applies. A name no provider
+    has is [Error], saying which without naming the key: dropping it would
+    search with an order nobody wrote. runtime.toml validation, the
+    [masc web-search-setup] option and the search itself all read the order by
+    this. *)
 
 (** What admits a provider into the default order. *)
 type admission =
@@ -103,8 +109,7 @@ val in_default_order : t -> bool
     key is the one the [glm-coding] model provider already reads, so the key is
     present on every install that talks to GLM, and a search spends the plan's
     MCP allowance and not a model call. A search joins that allowance only when
-    the operator names the provider in [provider], [provider_order] or
-    [fallbacks]. *)
+    the operator names the provider in [web_search.provider_order]. *)
 
 val default_order : t list
 (** The providers {!in_default_order} holds, in the order the chain tries them,

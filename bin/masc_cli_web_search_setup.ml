@@ -1,36 +1,17 @@
 let provider_names =
   String.concat ", " (List.map Web_search_provider.label Web_search_provider.all)
 
-let parse_provider raw =
-  match Web_search_provider.of_label raw with
-  | Some provider -> Ok provider
-  | None ->
+let parse_order raw =
+  match Web_search_provider.parse_order raw with
+  | Error detail -> Error ("--provider-order " ^ detail)
+  | Ok [] ->
     Error
-      (Printf.sprintf
-         "%S is not a web search provider. Use one of: %s. To go back to the \
-          default order, use --unset."
-         raw provider_names)
-
-let parse_providers ~flag raw =
-  let names =
-    String.split_on_char ',' raw
-    |> List.map String.trim
-    |> List.filter (fun name -> not (String.equal name ""))
-  in
-  let rec parse = function
-    | [] -> Ok []
-    | name :: rest ->
-      (match parse_provider name with
-       | Error message -> Error message
-       | Ok provider -> Result.map (fun others -> provider :: others) (parse rest))
-  in
-  match parse names with
-  | Error message -> Error (Printf.sprintf "--%s: %s" flag message)
-  | Ok [] -> Error (Printf.sprintf "--%s names no provider" flag)
+      "--provider-order names no provider. To go back to the default order, use \
+       --unset provider-order."
   | Ok (first :: rest) -> Ok (first, rest)
 
 let changes
-    ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec ~cache_ttl_sec ~unset =
+    ~searxng_url ~provider_order ~timeout_sec ~cache_ttl_sec ~unset =
   let open Result.Syntax in
   let optional parse wrap = function
     | None -> Ok []
@@ -39,16 +20,9 @@ let changes
   let* url =
     optional (fun url -> Ok url) (fun url -> Web_search_setup.Set_searxng_url url) searxng_url
   in
-  let* provider =
-    optional parse_provider (fun provider -> Web_search_setup.Set_provider provider) provider
-  in
   let* order =
-    optional (parse_providers ~flag:"provider-order")
+    optional parse_order
       (fun providers -> Web_search_setup.Set_provider_order providers) provider_order
-  in
-  let* fallbacks =
-    optional (parse_providers ~flag:"fallbacks")
-      (fun providers -> Web_search_setup.Set_fallbacks providers) fallbacks
   in
   let* timeout =
     optional (fun seconds -> Ok seconds)
@@ -59,7 +33,7 @@ let changes
       (fun seconds -> Web_search_setup.Set_cache_ttl_sec seconds) cache_ttl_sec
   in
   Ok
-    (url @ provider @ order @ fallbacks @ timeout @ ttl
+    (url @ order @ timeout @ ttl
      @ List.map (fun key -> Web_search_setup.Unset key) unset)
 
 let admission_names provider =
@@ -87,9 +61,7 @@ let show ~runtime_config_path (observation : Web_search_setup.observation) =
     (fun (key, value) -> Printf.printf "  %-15s %s\n" (Web_search_setup.key_name key) value)
     Web_search_setup.
       [ Searxng_url, text (Option.map Url_userinfo.redact settings.searxng_url)
-      ; Provider, text settings.provider
       ; Provider_order, text settings.provider_order
-      ; Fallbacks, text settings.fallbacks
       ; Timeout_sec, text (Option.map string_of_int settings.timeout_sec)
       ; Cache_ttl_sec, text (Option.map (Printf.sprintf "%g") settings.cache_ttl_sec)
       ];
@@ -103,7 +75,7 @@ let show ~runtime_config_path (observation : Web_search_setup.observation) =
        let note =
          if Web_search_provider.in_default_order provider
          then ""
-         else "  (used only when named in provider or provider_order)"
+         else "  (used only when named in provider_order)"
        in
        let status, names =
          match lacking provider with
@@ -114,13 +86,18 @@ let show ~runtime_config_path (observation : Web_search_setup.observation) =
          note)
     Web_search_provider.all;
   print_endline "";
-  let plan = Masc.Tool_misc_web_search.provider_plan () in
+  let plan =
+    match Masc.Tool_misc_web_search.provider_plan () with
+    | plan -> Ok plan
+    | exception Env_config_core.Config_error detail -> Error detail
+  in
   (match plan with
-   | [] ->
+   | Error detail -> Printf.printf "Search order now: refused. %s\n" detail
+   | Ok [] ->
      print_endline
        "Search order now: (empty). masc_web_search fails until one provider is \
         admitted: an API key, or a SearXNG address."
-   | _ :: _ -> Printf.printf "Search order now: %s\n" (String.concat ", " plan));
+   | Ok (_ :: _ as plan) -> Printf.printf "Search order now: %s\n" (String.concat ", " plan));
   List.iter
     (fun label ->
        match Option.map lacking (Web_search_provider.of_label label) with
@@ -129,7 +106,7 @@ let show ~runtime_config_path (observation : Web_search_setup.observation) =
            "  %s is in that order without %s, so every call to it fails.\n"
            label (String.concat " and " lacked)
        | Some [] | None -> ())
-    plan;
+    (Result.value plan ~default:[]);
   print_endline
     "SearXNG needs no API key: run an instance and pass its address with --searxng-url.";
   print_endline
@@ -359,13 +336,13 @@ let run_through_server ~clock ~refuse ~base_path server changes =
           0))
 
 let run
-    ~base_path ~port ~searxng_url ~searxng_url_if_unset ~check_searxng ~provider ~provider_order
-    ~fallbacks ~timeout_sec ~cache_ttl_sec ~unset =
+    ~base_path ~port ~searxng_url ~searxng_url_if_unset ~check_searxng ~provider_order
+    ~timeout_sec ~cache_ttl_sec ~unset =
   let refuse message = prerr_endline message; 1 in
   let operation =
     let open Result.Syntax in
     let* changes =
-      changes ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec ~cache_ttl_sec ~unset
+      changes ~searxng_url ~provider_order ~timeout_sec ~cache_ttl_sec ~unset
     in
     match check_searxng, searxng_url_if_unset, changes with
     | true, None, [] -> Ok Check_searxng

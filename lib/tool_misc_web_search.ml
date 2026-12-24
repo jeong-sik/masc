@@ -268,16 +268,6 @@ let parse_brave_llm_context_json payload =
 
 let provider_to_string = Web_search_provider.label
 
-let provider_of_string = Web_search_provider.of_label
-
-let parse_provider_csv raw =
-  raw
-  |> String.split_on_char ','
-  |> List.filter_map provider_of_string
-  |> List.map provider_to_string
-  |> Json_util.dedupe_keep_order
-  |> List.filter_map provider_of_string
-
 (* One source for both questions a provider asks about its credential: is it
    there, and what is it. [Web_search_provider] answers both from the same
    variable names, through [Env_config_core.raw_value_opt], which falls back to
@@ -320,27 +310,17 @@ let default_provider_order () =
   Web_search_provider.default_order
   |> List.filter provider_admitted
 
+(* The loader refuses an order that names an unknown provider, so [Error] is a
+   value that never passed it. *)
 let provider_order () =
   match Env_config.Tools.web_search_provider_order_opt () with
+  | None -> default_provider_order ()
   | Some raw ->
-      let configured = parse_provider_csv raw in
-      if Stdlib.List.length configured = 0 then default_provider_order ()
-      else configured
-  | None ->
-      let primary =
-        match Env_config.Tools.web_search_provider_opt () with
-        | Some raw -> parse_provider_csv raw
-        | None -> []
-      in
-      let fallbacks =
-        match Env_config.Tools.web_search_fallbacks_opt () with
-        | Some raw -> parse_provider_csv raw
-        | None -> []
-      in
-      primary @ fallbacks @ default_provider_order ()
-      |> List.map provider_to_string
-      |> Json_util.dedupe_keep_order
-      |> List.filter_map provider_of_string
+      (match Web_search_provider.parse_order raw with
+       | Ok [] -> default_provider_order ()
+       | Ok (_ :: _ as configured) -> configured
+       | Error detail ->
+           raise (Env_config_core.Config_error ("web_search.provider_order " ^ detail)))
 
 let provider_plan () =
   provider_order () |> List.map provider_to_string

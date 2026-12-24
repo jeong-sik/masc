@@ -691,6 +691,60 @@ describe('workspaces/settings', () => {
     expect(document.activeElement).toBe(container.querySelector('[data-field-key="server.log_level"] select'))
   })
 
+  it('reorders the search services, and an order left empty takes the setting out of the file', async () => {
+    const patchBodies: Record<string, unknown>[] = []
+    const base = { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'web_search', type: 'string', enum_values: undefined, default_value: null }
+    const fields = [
+      { ...base, key: 'provider_order', full_key: 'web_search.provider_order', current_value: 'Searx,own-service', provenance: 'project', value_state: 'written_unshipped' },
+      { ...base, key: 'searxng_url', full_key: 'web_search.searxng_url', current_value: 'http://127.0.0.1:8888' },
+      { ...base, table: '', key: 'EXA_API_KEY', full_key: 'EXA_API_KEY', type: 'secret', secret: true, writable: false, current_value: { kind: 'secret_state', configured: true } },
+      { ...base, key: 'exa_url', full_key: 'web_search.exa_url', current_value: '' },
+    ]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1 }
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ ...envelope, data: { ...SAMPLE_SCHEMA, categories: [{ id: 'web_search', title: 'Web search', fields }] } })
+      }
+      if (String(input) === '/api/v1/config/patch') patchBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return jsonResponse({ ...envelope, data: {} })
+    }) as typeof fetch
+    resetRouterForTests('/settings?section=web-search')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const row = () => container.querySelector('[data-field-key="web_search.provider_order"]')!
+    await vi.waitFor(() => expect(row()).not.toBeNull())
+    const services = () => [...row().querySelectorAll<HTMLElement>('[data-service]')].map((item) => item.dataset.service)
+    const buttons = (name: string) => [...row().querySelectorAll<HTMLButtonElement>(`[data-service="${name}"] button`)]
+    const lacks = (name: string) => row().querySelector(`[data-service="${name}"] .set-order-lack`) !== null
+    const preview = async () => {
+      const button = () => container.querySelector<HTMLButtonElement>('[data-testid="settings-save-bar"] button[aria-expanded]')!
+      await vi.waitFor(() => expect(button().disabled).toBe(false))
+      fireEvent.click(button())
+    }
+    // `searx` is the server's other spelling of SearXNG. A name this screen does not know stays in its place.
+    expect(services()).toEqual(['searxng', 'own-service'])
+
+    fireEvent.change(row().querySelector('select')!, { target: { value: 'exa' } })
+    // Its key is set, but no address is.
+    expect([lacks('searxng'), lacks('exa')]).toEqual([false, true])
+    fireEvent.click(buttons('exa')[0]!)
+    expect(services()).toEqual(['searxng', 'exa', 'own-service'])
+    expect(document.activeElement).toBe(buttons('exa')[0])
+    // At the top the up button cannot be pressed any more, so focus goes to the one beside it.
+    fireEvent.click(buttons('exa')[0]!)
+    expect(document.activeElement).toBe(buttons('exa')[1])
+    await preview()
+    await vi.waitFor(() => expect(patchBodies).toHaveLength(1))
+    expect(patchBodies[0]?.changes).toEqual([expect.objectContaining({ full_key: 'web_search.provider_order', value: 'exa,searxng,own-service' })])
+
+    for (const name of ['exa', 'searxng', 'own-service']) fireEvent.click(buttons(name)[2]!)
+    await preview()
+    await vi.waitFor(() => expect(patchBodies).toHaveLength(2))
+    expect(patchBodies[1]?.changes).toEqual([expect.objectContaining({ op: 'remove', full_key: 'web_search.provider_order' })])
+    // The emptied list still takes a service, so the only one can be swapped.
+    fireEvent.change(row().querySelector('select')!, { target: { value: 'zai' } })
+    expect(services()).toEqual(['zai'])
+  })
+
   it('reads a size the file holds as text in the unit picked, and keeps no size out of the patch', async () => {
     const patchBodies: Record<string, unknown>[] = []
     const base = { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'sandbox', type: 'string', enum_values: undefined }

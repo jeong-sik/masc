@@ -30,7 +30,7 @@ const EMPTY_TEXT = '비어 있음'
 /** Whether a secret field holds a value. The server sends a stored secret as
  *  `{ kind: 'secret_state', configured }`, set or not; an edit not saved yet is
  *  the typed text. */
-function secretIsSet(value: unknown): boolean {
+export function secretIsSet(value: unknown): boolean {
   if (isRecord(value) && value.kind === 'secret_state') return value.configured === true
   return typeof value === 'string' && value !== ''
 }

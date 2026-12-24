@@ -13,6 +13,7 @@ import { isChanged, isOwnValue } from './settings-field-state'
 import { scalesOf, unitWord } from './settings-number-format'
 import { invalidNumberText, NumberInScale, type TypedNumber } from './settings-number-input'
 import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
+import { SEARCH_ORDER_KEY, SearchOrder, searchOrderNames } from './settings-search-order'
 import { SIZE_ERROR, SIZE_SCALES, sizeInKibibytes, sizeText } from './settings-size-input'
 
 /** Text longer than this gets the whole width of the row under its name. */
@@ -55,6 +56,8 @@ interface FieldRowProps {
   readonly copied: boolean
   /** A save is on its way. */
   readonly saving: boolean
+  /** Another setting of this page's schema, by its key. */
+  readonly fieldOf: (fullKey: string) => ConfigField | undefined
   readonly onCopyKey: (fullKey: string) => void
   readonly onChange: (field: ConfigField, value: unknown, remove?: boolean) => void
   readonly onTypedNumber: (field: ConfigField, typed: TypedNumber) => void
@@ -70,7 +73,7 @@ export function revertButtonId(fieldId: string): string {
  *  means in a picture under the line once a person starts on it, and keeps the picture, so no control moves
  *  away from under a press. */
 export function SettingsFieldRow({
-  id, field, draft, showKey, reloadOnHeading, copied, saving, onCopyKey, onChange, onTypedNumber, onRevert,
+  id, field, draft, showKey, reloadOnHeading, copied, saving, fieldOf, onCopyKey, onChange, onTypedNumber, onRevert,
 }: FieldRowProps) {
   const [pictured, setPictured] = useState(false)
   const title = field.label || field.key
@@ -80,6 +83,7 @@ export function SettingsFieldRow({
   const isRemoved = draft?.op === 'remove'
   const invalidNumber = draft?.op === 'invalid_number'
   const kind = field.kind
+  const isSearchOrder = field.full_key === SEARCH_ORDER_KEY
   const errId = invalidNumber ? `${id}-error` : undefined
   // The word beside a number box (초, 바이트) is read with the number.
   // The stored text picks the box, so it does not change under what a person types.
@@ -191,6 +195,16 @@ export function SettingsFieldRow({
           </span>
         `
       case 'string':
+        if (isSearchOrder) {
+          return html`
+            <${SearchOrder} names=${isRemoved ? [] : searchOrderNames(display)} control=${control} disabled=${disabled} fieldOf=${fieldOf}
+              onOrder=${(names: readonly string[]) => {
+                if (names.length > 0) onChange(field, names.join(','))
+                else if (isOwnValue(field)) onChange(field, null, true)
+                else onRevert(field.full_key)
+              }} />
+          `
+        }
         return storedSize === null || unitId === undefined ? input(null) : html`
           <span className="set-number">
             <${NumberInScale}
@@ -271,21 +285,20 @@ export function SettingsFieldRow({
         `}
       </div>
       <div className="set-field-controls">
-        ${isRemoved
-          ? html`
-              <span className="set-field-removed">저장하면 기본값으로 돌아갑니다.</span>
-              ${variable?.kind === 'if_set' && html`
-                <span className="set-field-removed">
-                  환경변수 <span className="mono">${variable.env.name}</span> 가 설정돼 있으면 서버는 그 값을 씁니다.
-                </span>
-              `}
-              ${variable?.kind === 'holds' && html`
-                <span className="set-field-removed">
-                  파일에서 이 키를 지워도 서버는 환경변수 <span className="mono">${variable.env.name}</span> 값을 씁니다.
-                </span>
-              `}
-            `
-          : field.writable ? editor() : readOnly()}
+        ${isRemoved && html`
+          <span className="set-field-removed">저장하면 기본값으로 돌아갑니다.</span>
+          ${variable?.kind === 'if_set' && html`
+            <span className="set-field-removed">
+              환경변수 <span className="mono">${variable.env.name}</span> 가 설정돼 있으면 서버는 그 값을 씁니다.
+            </span>
+          `}
+          ${variable?.kind === 'holds' && html`
+            <span className="set-field-removed">
+              파일에서 이 키를 지워도 서버는 환경변수 <span className="mono">${variable.env.name}</span> 값을 씁니다.
+            </span>
+          `}
+        `}
+        ${(!isRemoved || isSearchOrder) && (field.writable ? editor() : readOnly())}
         ${draft?.op === 'invalid_number' && html`
           <span id=${errId} className="ap-field-error" role="alert">${storedSize !== null ? SIZE_ERROR : invalidNumberText(draft, isInt, numberUnit)}</span>
         `}

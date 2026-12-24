@@ -477,17 +477,16 @@ setup을 마친 뒤 Keeper에게 그 도구가 필요할 때 실행하세요.
   export 한 뒤에 다시 실행하세요. `masc web-search-setup --searxng-url <주소>` 는 다른 실행입니다.
   `runtime.toml` 의 `[web_search]` 에 씁니다. 바로 아래 두 항목이 이런 쓰기입니다.
 - **z.ai 웹 검색.** 서버는 자기 환경에서 `ZAI_API_KEY` 를 읽고, GLM 모델도 같은 변수를 읽습니다.
-  `masc web-search-setup --provider zai` 는 `web_search.provider = "zai"` 를 씁니다. 거기에 다른 공급자가 적혀 있었다면 바뀝니다. 그러면 z.ai 를
-  먼저 시도하고 나머지 공급자는 평소 순서로 시도합니다. `web_search.provider_order` 가 있으면 그
-  순서가 우선이라 이 선택은 아무것도 바꾸지 않습니다. 검색할 때마다 그 GLM Coding Plan 의 검색
-  한도가 줄어듭니다. 키는 저장하지 않고 서버가 자기 환경에서 읽습니다.
+  `masc web-search-setup --provider-order zai,searxng` 는 `web_search.provider_order` 를 쓰고,
+  전에 적힌 순서를 바꿉니다. 그러면 z.ai 를 먼저, SearXNG 를 다음으로 쓰고 다른 공급자는 쓰지
+  않습니다. 검색할 때마다 그 GLM Coding Plan 의 검색 한도가 줄어듭니다. 키는 저장하지 않고 서버가 자기 환경에서 읽습니다.
 - **SearXNG.** `masc web-search-setup --searxng-url <주소>` 는 JSON 검색이 가능한
   SearXNG 기본 주소를 저장하고, `--check-searxng` 는 저장된 주소에 HTTP 검색을 보내 확인합니다.
   API 키는 필요 없습니다. 이 컴퓨터의 Docker에 새로 띄우려면 명령 목록 아래 문단과
   [로컬 Docker 작업](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read)을 보세요.
 
-  주소를 저장하면 SearXNG 는 키가 필요한 공급자보다 먼저 시도하고, `web_search.provider` 로 이름
-  붙인 공급자 뒤에 둡니다. `web_search.provider_order` 가 있으면 둘 다 그 순서가 우선입니다.
+  주소를 저장하면 SearXNG 를 키가 필요한 공급자보다 먼저 씁니다. `web_search.provider_order` 가
+  있으면 거기 적은 공급자만 차례대로 씁니다.
 
 - **ego lite.** `masc browser-lane-setup --mode ego` 는 `[browser.live.ego]`에 저장된 브라우저를
   사용하고, 새로 연결할 때는 `ego-browser`를 찾습니다.
@@ -506,8 +505,8 @@ setup을 마친 뒤 Keeper에게 그 도구가 필요할 때 실행하세요.
 masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 # 웹 검색: 어느 공급자에 키가 있는지(아무것도 쓰지 않음)
 masc web-search-setup --base-path "$HOME/masc-workspace"
-# z.ai: 웹 검색에서 z.ai 를 먼저 시도(서버 환경의 ZAI_API_KEY 를 읽음)
-masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
+# z.ai: 웹 검색에 z.ai 만 쓰기(서버 환경의 ZAI_API_KEY 를 읽음)
+masc web-search-setup --provider-order zai --base-path "$HOME/masc-workspace"
 # 기존 SearXNG 주소를 저장하고 연결을 확인합니다.
 masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
 masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"
@@ -769,6 +768,10 @@ Goal 등)은 정리할 때까지 비어 있거나 오류를 반환합니다.
 거절하고 Keeper 없이 뜹니다. **설치하기 전에**
 [0.89.0에서 0.90.0으로 올리기](guides/upgrade-0.89-to-0.90.ko.md)대로 새로 적습니다. 새로 적을
 것이 있는지 보는 명령과 프롬프트 프리셋에서 달라지는 것도 거기에 있습니다.
+
+`v0.90.0`보다 새 버전은 `runtime.toml`의 `[web_search]`에 `provider`나 `fallbacks`가 있으면 켜지지
+않습니다. **설치하기 전에** [0.90.0에서 0.91.0으로 올리기](guides/upgrade-0.90-to-0.91.ko.md)대로
+고칩니다.
 
 실행 중인 서버는 설치만으로 교체되지 않습니다. 진행 중인 작업을 정리한 뒤 서버를
 재시작하고 `masc --version`, `/health?full=1`, 대시보드를 다시 확인합니다.

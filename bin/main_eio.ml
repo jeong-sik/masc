@@ -1786,23 +1786,13 @@ let web_search_setup_cmd =
     Arg.(value & flag & info [ "check-searxng" ]
           ~doc:"Print the saved SearXNG address and its JSON search status. Use without change options.")
   in
-  let provider =
-    Arg.(value & opt (some string) None
-         & info [ "provider" ] ~docv:"NAME"
-             ~doc:("The provider tried first; the others follow it. One of: "
-                   ^ provider_names ^ "."))
-  in
   let provider_order =
     Arg.(value & opt (some string) None
          & info [ "provider-order" ] ~docv:"NAMES"
-             ~doc:"Comma separated providers, the whole chain in order. A provider named \
-                   here without what admits it, its API key or SearXNG's address, fails \
-                   on every call, because only the default order filters by that.")
-  in
-  let fallbacks =
-    Arg.(value & opt (some string) None
-         & info [ "fallbacks" ] ~docv:"NAMES"
-             ~doc:"Comma separated providers tried after --provider.")
+             ~doc:("Comma separated providers to use, in order; no other is tried. A \
+                    provider named here without what admits it, its API key or SearXNG's \
+                    address, fails on every call, because only the default order filters \
+                    by that. Any of: " ^ provider_names ^ "."))
   in
   let timeout_sec =
     Arg.(value & opt (some int) None
@@ -1839,20 +1829,18 @@ let web_search_setup_cmd =
               environment of the process that starts the server."
          ])
     Term.(
-      const (fun base_path port searxng_url searxng_url_if_unset check_searxng provider provider_order
-                 fallbacks timeout_sec cache_ttl_sec unset ->
+      const (fun base_path port searxng_url searxng_url_if_unset check_searxng provider_order
+                 timeout_sec cache_ttl_sec unset ->
         let base_path = Env_config.normalize_masc_base_path_input base_path in
         Masc_cli_web_search_setup.run ~base_path ~port
-          ~searxng_url ~searxng_url_if_unset ~check_searxng ~provider ~provider_order ~fallbacks
+          ~searxng_url ~searxng_url_if_unset ~check_searxng ~provider_order
           ~timeout_sec ~cache_ttl_sec ~unset)
       $ base_path
       $ port
       $ searxng_url
       $ searxng_url_if_unset
       $ check_searxng
-      $ provider
       $ provider_order
-      $ fallbacks
       $ timeout_sec
       $ cache_ttl_sec
       $ unset)

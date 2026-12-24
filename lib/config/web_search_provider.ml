@@ -27,8 +27,28 @@ let of_label raw =
   | "exa" -> Some Exa
   | "ollama" -> Some Ollama
   | "zai" | "z.ai" -> Some Zai
-  | "auto" | "" -> None
   | _ -> None
+;;
+
+let parse_order raw =
+  let names =
+    String.split_on_char ',' raw
+    |> List.map String.trim
+    |> List.filter (fun name -> not (String.equal name ""))
+  in
+  match List.filter (fun name -> Option.is_none (of_label name)) names with
+  | [] ->
+    Ok
+      (List.fold_left
+         (fun kept provider -> if List.mem provider kept then kept else kept @ [ provider ])
+         []
+         (List.filter_map of_label names))
+  | _ :: _ as unknown ->
+    Error
+      (Printf.sprintf
+         "names no web search provider: %s. Use any of: %s"
+         (String.concat ", " (List.map (Printf.sprintf "%S") unknown))
+         (String.concat ", " (List.map label all)))
 ;;
 
 type admission =

@@ -19,9 +19,7 @@
 
 type key =
   | Searxng_url
-  | Provider
   | Provider_order
-  | Fallbacks
   | Timeout_sec
   | Cache_ttl_sec
 [@@deriving enumerate]
@@ -33,8 +31,8 @@ val key_name : key -> string
     list to it. *)
 
 val toml_key : key -> string
-(** The dotted key the registry names the setting by, [web_search.provider]
-    for {!Provider}. *)
+(** The dotted key the registry names the setting by,
+    [web_search.provider_order] for {!Provider_order}. *)
 
 type providers = Web_search_provider.t * Web_search_provider.t list
 (** A provider list that is never empty: the first element and the rest. An
@@ -49,14 +47,11 @@ type change =
           {!Section_invalid} otherwise. Refused before the edit, so a typo never
           reaches the file as a provider that reads as configured and fails
           each call. *)
-  | Set_provider of Web_search_provider.t
-      (** The provider tried first. The others follow. *)
   | Set_provider_order of providers
       (** The whole order. When set, the chain is exactly this list. A provider
           named here without what admits it ({!Web_search_provider.admission})
           fails on every call: the default order filters by it, a configured
           one does not. *)
-  | Set_fallbacks of providers
   | Set_timeout_sec of int
   | Set_cache_ttl_sec of float
   | Unset of key
@@ -64,14 +59,12 @@ type change =
 
 type settings =
   { searxng_url : string option
-  ; provider : string option
   ; provider_order : string option
-  ; fallbacks : string option
   ; timeout_sec : int option
   ; cache_ttl_sec : float option
   }
 (** What runtime.toml's [\[web_search\]] table holds now. Strings are as
-    written: an alias, or a label this binary does not know, is shown and not
+    written: an alias, or an order the loader refuses, is shown and not
     normalized. A key written with the wrong type reads as absent here and
     appears in the [problems] of {!observation}. *)
 

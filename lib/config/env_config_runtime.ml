@@ -611,14 +611,8 @@ module Tools = struct
     in
     max 10 (min 1024 v)
 
-  let web_search_provider_opt () =
-    raw_value_opt "MASC_WEB_SEARCH_PROVIDER" |> trim_opt
-
   let web_search_provider_order_opt () =
     raw_value_opt "MASC_WEB_SEARCH_PROVIDER_ORDER" |> trim_opt
-
-  let web_search_fallbacks_opt () =
-    raw_value_opt "MASC_WEB_SEARCH_FALLBACKS" |> trim_opt
 
   let web_search_timeout_env = "MASC_WEB_SEARCH_TIMEOUT_SEC"
   let web_search_timeout_toml_key = "web_search.timeout_sec"

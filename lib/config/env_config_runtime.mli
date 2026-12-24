@@ -335,9 +335,7 @@ module Tools : sig
   (** [transport.list_page_size]: items one MCP list page holds (tools,
       resources, resource templates, prompts), clamped to [10, 1024]. *)
 
-  val web_search_provider_opt : unit -> string option
   val web_search_provider_order_opt : unit -> string option
-  val web_search_fallbacks_opt : unit -> string option
   val web_search_timeout_env : string
   val web_search_timeout_toml_key : string
   val web_search_timeout_sec : unit -> int

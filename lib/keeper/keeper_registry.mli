@@ -1,8 +1,8 @@
-(** Keeper_registry — Single source of truth for keeper state.
+(** Keeper_registry — the live lane of each Keeper in this process: its phase,
+    fiber, switches and in-memory queue cell.
 
-    Replaces scattered state across keeper_keepalive Hashtbl,
-    keeper_supervisor Hashtbl, and file-based meta lookups.
-    All keeper state queries and mutations go through this module.
+    What a Keeper keeps across a restart is not here: {!Keeper_meta_store} reads
+    its meta file and {!Keeper_owner_registry} commits to it.
 
     Thread-safety: all operations are non-yielding (in-memory map/ref
     ops only).  In single-domain Eio, non-yielding code runs atomically

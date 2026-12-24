@@ -19,7 +19,8 @@ let to_wire = function
   | Invalid_turn_verdict -> "invalid_turn_verdict"
   | Approval_pending -> "approval_pending"
   | Paused_on_blocker | Paused -> "paused"
-  | Runtime_attempts_exhausted -> "runtime_attempts_exhausted"
+  | Runtime_attempts_exhausted ->
+    Keeper_turn_disposition.to_wire Keeper_turn_disposition.Runtime_attempts_exhausted
   | Provider_runtime_error -> "provider_runtime_error"
   | Effect_review_required -> Keeper_turn_disposition.effect_review_kind
   | Fiber_unresolved -> "fiber_unresolved"

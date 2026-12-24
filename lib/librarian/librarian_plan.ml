@@ -334,7 +334,7 @@ let screen
          (match Librarian_direct.remember_personal ~claim ~category observation with
           | Some (Remember { claim; category; basis }) when String.trim claim <> "" ->
             let origin = { kind = Injected; trace_id } in
-            let fact = { claim; category; first_seen = at; last_seen = at; origin; basis } in
+            let fact = { (observed ~claim ~category ~now:at ~origin) with basis } in
             (* Reserve the source even if a withdrawal vetoes this fact.
                The reservation pass uses the materialized scoped id. *)
             Ok (Some (New_personal { fact; offset; unredacted_claim_id }), None)

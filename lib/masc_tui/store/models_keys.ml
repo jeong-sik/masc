@@ -70,7 +70,7 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
   | Sending _ | Rereading _ | Settling _ -> []
 
 let connect =
-  on "a" ~ko:"계정 연결" ~en:"Connect account" Models_connect_keys.look
+  on "a" ~ko:"모델 계정 연결" ~en:"Model account" Models_connect_keys.look
 
 let anywhere (store : Models_store.t) (settings : Wire_models.t) =
   let keepers =

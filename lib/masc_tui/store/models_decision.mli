@@ -17,11 +17,12 @@ val images : Wire_models.t -> Models_choice.t -> Models_items.line -> ability
 
 val new_name : Wire_models.t -> string option -> Models_items.line -> string
 (** What a new order that starts with the line is called: {!Models_edit.first_order}
-    when it answers everybody, or else a name after the model that no other order
-    has. *)
+    when there is no other, or else a name after the model that no order has. *)
 
 val why_nothing : Wire_models.t -> Models_choice.t -> Say.t
 (** Why {!Models_choice.current} is [None]. *)
+
+val no_match : Say.t
 
 type facts = {
   size : int option;  (** [None] while a person has still to say it. *)

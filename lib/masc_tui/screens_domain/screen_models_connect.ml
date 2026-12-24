@@ -69,7 +69,7 @@ let choosing view connections (choosing : Models_connect.choosing) =
   {
     head =
       [
-        title view (Say.make ~ko:"계정 연결" ~en:"Connect an account");
+        title view (Say.make ~ko:"모델 계정 연결" ~en:"Connect a model account");
         written view ~hint:(say view ~ko:"서비스 이름" ~en:"Service name") choosing.query;
       ];
     items;
@@ -146,7 +146,7 @@ let says_only view title_words says =
   }
 
 let connect view (connect : Models_connect.t) =
-  let connecting = Say.make ~ko:"계정 연결" ~en:"Connect an account" in
+  let connecting = Say.make ~ko:"모델 계정 연결" ~en:"Connect a model account" in
   match connect with
   | Reading ->
       says_only view connecting

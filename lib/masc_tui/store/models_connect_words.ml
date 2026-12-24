@@ -244,10 +244,10 @@ let for_good settings account =
   | Some New_login ->
       Models_sentence.calm
         ~ko:
-          "되돌릴 수 없습니다. 로그인은 이 컴퓨터에 남아서 「계정 연결」에서 다시 고를 수 있습니다."
+          "되돌릴 수 없습니다. 로그인은 이 컴퓨터에 남아서 「모델 계정 연결」에서 다시 고를 수 있습니다."
         ~en:
           "This cannot be undone. The login stays on this computer, so you can connect it \
-           again under “Connect an account”."
+           again under “Connect a model account”."
   | Some (New_key | Its_environment) | None ->
       Models_sentence.calm ~ko:"되돌릴 수 없습니다. 다시 쓰려면 새로 연결하세요."
         ~en:"This cannot be undone. To use it again, connect it again."

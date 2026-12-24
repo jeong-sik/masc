@@ -414,9 +414,9 @@ class Work:
 
     def piece(self, channel: str) -> tuple[str, Request]:
         name = self.name("piece")
-        values = ", ".join(sql(value) for value in (name, channel, "voice", "queued", "ann", "a title", 30.0, self.now()))
+        values = (name, channel, "voice", "queued", "ann", "a title", 30.0, self.now())
         return name, ["run", "INSERT INTO segments(id, channel, kind, status, speaker, title, duration, created_at) "
-                             f"VALUES({values})"]
+                             f"VALUES({', '.join(map(sql, values))})"]
 
     def writes(self) -> list[Request]:
         """Somebody at the station writes a story. Some of them are for the air at once."""
@@ -457,8 +457,9 @@ class Work:
         name = self.name("script")
         copy = f'{{"text": "말", "newsroom": {{"id": "{story}"}}}}'
         return [queued,
-                ["run", "INSERT INTO radio_scripts(script_id, channel, author, programme, context_json, revision, state, "
-                        f"voice_segment_id) VALUES({sql(name)}, {sql(channel)}, 'ann', 'p', '{{}}', 2, 'queued', {sql(piece)})"],
+                ["run", "INSERT INTO radio_scripts(script_id, channel, author, programme, context_json, revision, "
+                        f"state, voice_segment_id) VALUES({sql(name)}, {sql(channel)}, 'ann', 'p', '{{}}', 2, 'queued', "
+                        f"{sql(piece)})"],
                 ["run", "INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at) "
                         f"VALUES({sql(name)}, 2, {sql(copy)}, {self.now()!r})"]]
 
@@ -474,7 +475,8 @@ class Work:
                 ["airs", name, now], ["story of", name]]
 
     def recommends(self) -> list[Request]:
-        rng, name, now = self.rng, self.story("status IN ('pending', 'approved') AND author = 'station-wire'"), self.now()
+        rng, name = self.rng, self.story("status IN ('pending', 'approved') AND author = 'station-wire'")
+        now = self.now()
         start = now + rng.choice((0.0, 0.0, -60.0, 1200.0))
         recommend: Request = ["recommend", name, rng.choice((None, "ed", "ed", "eve")), now, start,
                               start + rng.choice((600.0, 1800.0, 1800.0, 5400.0, 5400.0, 0.0))]

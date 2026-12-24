@@ -65,10 +65,13 @@ let found db where values =
 
 let find db id = Result.map (fun requests -> List.nth_opt requests 0) (found db "r.id = ?" [ Db.text id ])
 
+(* Only what is asked stands in the query, so that the index on both serves it. *)
 let some_of db ?channel ?state () =
-  let state = Option.map state_to_string state in
-  found db "(?1 IS NULL OR r.channel = ?1) AND (?2 IS NULL OR r.status = ?2) ORDER BY r.created_at, r.rowid"
-    [ Db.text_or_null channel; Db.text_or_null state ]
+  let of_channel = Option.map (fun channel -> "r.channel = ?", Db.text channel) channel in
+  let in_state = Option.map (fun state -> "r.status = ?", Db.text (state_to_string state)) state in
+  let asked = List.filter_map Fun.id [ of_channel; in_state ] in
+  let where = String.concat " AND " ("1" :: List.map fst asked) in
+  found db (where ^ " ORDER BY r.created_at, r.rowid") (List.map snd asked)
 
 (* -- Questions. -- *)
 

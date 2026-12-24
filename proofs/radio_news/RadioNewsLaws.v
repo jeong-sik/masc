@@ -365,8 +365,8 @@ Definition usable (now : nat) (l : standing) : bool :=
   (sd_held l || is_open (sd_state l) || aired (sd_state l))
   && (now <? sd_until l).
 
-(** What the copies of one address mean. [on_air]: a programme is on. [complete]:
-    every feed of the channel answered. *)
+(** What the copies of one address mean. [on_air]: a programme is on.
+    [complete]: every feed of the channel answered. *)
 Definition reconciles (now : nat) (on_air complete : bool) (k : known)
     (times : list nat) (live : list copy) : verdict :=
   match k with
@@ -528,7 +528,8 @@ Proof.
   destruct (credited (Some names) own others) as [d |] eqn:E.
   - destruct (in_time now d) eqn:Eu.
     + destruct (same_feed own d); discriminate H.
-    + unfold in_time in Eu. apply Nat.ltb_ge in Eu. apply no_chosen_feed_lasts_longer in E.
+    + unfold in_time in Eu. apply Nat.ltb_ge in Eu.
+      apply no_chosen_feed_lasts_longer in E.
       destruct E as [Hown Hothers]. destruct Hc as [Hc | Hc].
       * subst c. apply Hown in Ho. lia.
       * specialize (Hothers c Hc Ho). lia.
@@ -749,9 +750,10 @@ Proof.
   destruct Hs as [Hs | Hs]; rewrite Hs; reflexivity.
 Qed.
 
-Theorem a_dispute_ends_with_every_feed : forall now on_air complete d times live,
-  reconciles now on_air complete (First_disputed d) times live = First ->
-  complete = true /\ ds_withdrawn d = false.
+Theorem a_dispute_ends_with_every_feed :
+  forall now on_air complete d times live,
+    reconciles now on_air complete (First_disputed d) times live = First ->
+    complete = true /\ ds_withdrawn d = false.
 Proof.
   intros now on_air complete d times live H. unfold reconciles in H.
   destruct (on_air && negb (nobody live) && negb (ds_withdrawn d)) eqn:E;

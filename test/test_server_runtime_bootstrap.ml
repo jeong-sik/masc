@@ -5569,14 +5569,14 @@ let test_rm_rf_unlinks_symlinks () =
   Alcotest.(check bool) "the link target survived" true (Sys.file_exists kept);
   Alcotest.(check string) "the link target kept its contents" "kept" (read_file kept)
 
-(* The server's pool domains collect on the 4M-word heap ([Minor_heap.Tuned]);
+(* The server's pool domains collect on the 16M-word heap ([Minor_heap.Server]);
    a pool started from the plain manager would collect on the runtime's. *)
 let test_domain_pools_collect_on_the_server_heap env () =
   let words () = (Gc.get ()).Gc.minor_heap_size in
   let expected =
     match Sys.getenv_opt "OCAMLRUNPARAM" with
     | Some _ -> Domain.join (Domain.spawn words)
-    | None -> 4 * 1024 * 1024
+    | None -> 16 * 1024 * 1024
   in
   Eio.Switch.run @@ fun sw ->
   let shared, read =

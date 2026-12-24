@@ -249,10 +249,10 @@ let install_domain_pool_references ?read domain_pool =
 ;;
 
 (* The minor heap of every domain the server starts for its own work: the
-   pools, the snapshot codec, the systhread host and the serving domain.
-   [main_eio.ml] gives the main domain the same. Agent Core's codec pool
-   starts from the plain manager and keeps the runtime's size. *)
-let minor_heap = Minor_heap.Tuned
+   pools, the snapshot codec, the systhread host and the serving domain. The
+   boot applies it to the main domain too. Agent Core's codec pool starts
+   from the plain manager and keeps the runtime's size. *)
+let minor_heap = Minor_heap.Server
 
 (* Both pools start through one manager that names the heap, so neither
    pool can be created from the plain one. *)
@@ -674,6 +674,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
    | Error detail -> raise (Env_config_core.Config_error detail));
   apply_runtime_toml ~base_path;
   apply_gc_space_overhead ();
+  Minor_heap.apply minor_heap;
   Keeper_runtime_resolved.init ();
   (* Boot-time observability: emit the resolved runtime knobs once, right after
      they freeze. Without this line a knob that is CONFIGURED in runtime.toml but

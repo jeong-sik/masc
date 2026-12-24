@@ -721,7 +721,7 @@ let run
     let domain_mgr = Eio.Stdenv.domain_mgr env in
     let mono_clock = Eio.Stdenv.mono_clock env in
     Eio_context.set_switch sw;
-    Eio.Domain_manager.run (Minor_heap.domain_mgr Minor_heap.Tuned domain_mgr) (fun () ->
+    Eio.Domain_manager.run (Minor_heap.domain_mgr Minor_heap.Server domain_mgr) (fun () ->
       Eio.Switch.run (fun serving_sw ->
         Eio.Fiber.fork_daemon ~sw:serving_sw (fun () ->
           Eio.Switch.run (fun probe_sw ->

@@ -46,8 +46,12 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         in
         let chk_s =
           match Knowledge_documents_store.artifact_check_for ~id:a.id ~revision:eff_rev k with
-          | Some c when c.checked -> Glyph.to_utf8 Glyph.Check_mark ^ " "
-          | Some _ | None -> ""
+          | Knowledge_documents_store.Check_known (Some { checked = true; _ }) ->
+              Glyph.to_utf8 Glyph.Check_mark ^ " "
+          | Knowledge_documents_store.Check_known (Some { checked = false; _ } | None)
+          | Knowledge_documents_store.Check_unreadable _
+          | Knowledge_documents_store.Check_not_read ->
+              ""
         in
         let share_s =
           match sharing with
@@ -103,20 +107,24 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         let fmt = Wire_artifacts.artifact_format_of_entry eff_art in
         let band_h = if inner.h >= 7 then 2 else 1 in
         let eff_rev = eff_art.revision in
-        let check_opt =
-          Knowledge_documents_store.artifact_check_for ~id:eff_art.id ~revision:eff_rev k
-        in
         let check_label =
-          match (check_opt, Observed.to_option k.artifact_checks) with
-          | Some { checked = true; _ }, _ ->
+          match
+            Knowledge_documents_store.artifact_check_for ~id:eff_art.id ~revision:eff_rev k
+          with
+          | Knowledge_documents_store.Check_known (Some { checked = true; _ }) ->
               Some
                 (Glyph.to_utf8 Glyph.Check_mark ^ " "
                  ^ Say.resolve lang (Say.make ~ko:"확인됨" ~en:"Checked"))
-          | Some { checked = false; _ }, _ | None, Some _ ->
+          | Knowledge_documents_store.Check_known (Some { checked = false; _ } | None) ->
               Some
                 (Glyph.to_utf8 Glyph.Live_idle ^ " "
                  ^ Say.resolve lang (Say.make ~ko:"미확인" ~en:"Unchecked"))
-          | None, None -> None
+          | Knowledge_documents_store.Check_unreadable _ ->
+              Some
+                (Glyph.to_utf8 Glyph.Missing_unreported ^ " "
+                 ^ Say.resolve lang
+                     (Say.make ~ko:"확인 여부 모름" ~en:"Check unknown"))
+          | Knowledge_documents_store.Check_not_read -> None
         in
         let share_label =
           Option.map
@@ -496,21 +504,22 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
                     if String.trim a.author <> "" then a.author
                     else Glyph.to_utf8 Glyph.Missing_absent
                   in
-                  let checked =
+                  let chk_cell =
                     match
                       Knowledge_documents_store.artifact_check_for ~id:a.id
                         ~revision:a.revision k
                     with
-                    | Some c -> c.checked
-                    | None -> false
-                  in
-                  let chk_cell =
-                    if checked then
-                      Table.text_cell ~fg:(Color.of_rgb theme.status_ok)
-                        ~attrs:Attr.bold (Glyph.to_utf8 Glyph.Check_mark)
-                    else
-                      Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                        (Glyph.to_utf8 Glyph.Live_idle)
+                    | Knowledge_documents_store.Check_known (Some { checked = true; _ }) ->
+                        Table.text_cell ~fg:(Color.of_rgb theme.status_ok)
+                          ~attrs:Attr.bold (Glyph.to_utf8 Glyph.Check_mark)
+                    | Knowledge_documents_store.Check_known
+                        (Some { checked = false; _ } | None) ->
+                        Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
+                          (Glyph.to_utf8 Glyph.Live_idle)
+                    | Knowledge_documents_store.Check_unreadable _
+                    | Knowledge_documents_store.Check_not_read ->
+                        Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
+                          (Glyph.to_utf8 Glyph.Missing_unreported)
                   in
                   let fmt_s =
                     Printf.sprintf "%s r%d"

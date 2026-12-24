@@ -492,14 +492,14 @@ let artifact_detail ~now
           err { m with knowledge }
 
 let artifact_checks ~now
-    (result : (Wire_artifacts.artifact_check list, Msg.http_error) result)
+    (result : (Wire_artifacts.artifact_check_listing, Msg.http_error) result)
     (m : Model.t) =
   match result with
-  | Ok checks ->
+  | Ok listing ->
       ( {
           m with
           knowledge =
-            Knowledge_documents_store.apply_artifact_checks ~observed_at:now checks
+            Knowledge_documents_store.apply_artifact_checks ~observed_at:now listing
               m.knowledge;
         }
       , [] )

@@ -255,7 +255,7 @@ type t = {
   active_artifact_detail_target : string option;
   pending_artifact_revision : (string * int option) option;
   artifact_view_mode : [ `Document | `Raw_source ];
-  artifact_checks : Wire_artifacts.artifact_check list Observed.t;
+  artifact_checks : Wire_artifacts.artifact_check_listing Observed.t;
   artifact_search_query : string;
   artifact_search_match_idx : int;
   wiki_doc_tabs : doc_tabs;

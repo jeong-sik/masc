@@ -231,10 +231,29 @@ let context_primary_action ~now (m : Model.t) =
         | Some d -> (d.artifact.revision, d.artifact.body.sha256)
         | None -> (art.revision, art.body.sha256)
       in
-      let cur_check =
+      match
         Knowledge_documents_store.artifact_check_for ~id:art.id ~revision:rev
           m.knowledge
-      in
+      with
+      | Knowledge_documents_store.Check_not_read ->
+          ( Model.with_toast ~now ~level:Model.Toast_info
+              (Say.make
+                 ~ko:"확인 기록을 불러오는 중입니다. 잠시 후 [c]를 다시 누르세요."
+                 ~en:"Loading the check records — press [c] again once loaded")
+              m
+          , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_artifact_checks } ] )
+      | Knowledge_documents_store.Check_unreadable { file; error } ->
+          let summary =
+            Say.make ~ko:"확인 기록을 읽지 못해 표시를 바꾸지 않았습니다"
+              ~en:"A check record could not be read, so the mark was not changed"
+          in
+          (* The toast has no room left for a file name. The incident has. *)
+          ( m
+            |> Model.with_incident ~source:Health.Source_client_http ~summary
+                 ~detail:(file ^ ": " ^ error) ~status:Health.Resolved
+            |> Model.with_toast ~now ~level:Model.Toast_warning summary
+          , [] )
+      | Knowledge_documents_store.Check_known cur_check ->
       let checked =
         match cur_check with Some c -> not c.checked | None -> true
       in

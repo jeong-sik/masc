@@ -402,23 +402,19 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette",
             "seconds": 218, "album": "Palette", "release_year": 2017, "isrc": ISRC,
             "url": f"https://open.spotify.com/track/{SPOTIFY_TRACK.split(':')[-1]}",
-            "duration_measured": True,
         }
         yt_cands = [
             {
                 "id": "ZZZZZZZZZZZ", "artist": "IU", "title": "Palette (Live)", "seconds": 217,
                 "channel": "IU", "album": "", "release_year": 2018, "raw_title": "Palette (Live)",
-                "duration_measured": True,
             },
             {
                 "id": "YYYYYYYYYYY", "artist": "IU", "title": "Palette", "seconds": 250,
                 "channel": "IU - Topic", "album": "", "release_year": 2017, "raw_title": "Palette",
-                "duration_measured": True,
             },
             {
                 "id": YT_ID, "artist": "IU", "title": "Palette", "seconds": 221,
                 "channel": "IU - Topic", "album": "Palette", "release_year": 2017, "raw_title": "Palette",
-                "duration_measured": True,
             },
         ]
 
@@ -507,7 +503,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:100000001", "apple_song": "100000001", "source": "apple_music",
             "artist": "Artist A", "title": "Track A", "seconds": 178,
             "album": "A", "release_year": 2024, "isrc": "KRAAA2400001",
-            "url": "https://music.apple.com/kr/song/100000001", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/100000001",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_a]),
@@ -526,7 +522,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:100000002", "apple_song": "100000002", "source": "apple_music",
             "artist": "Artist B", "title": "Track B", "seconds": 250,
             "album": "B", "release_year": 2024, "isrc": "KRBBB2400002",
-            "url": "https://music.apple.com/kr/song/100000002", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/100000002",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_b]),
@@ -547,7 +543,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "title": "Yumeji's Theme - Theme from 'In the Mood for Love'",
             "seconds": 145, "album": "In the Mood for Love", "release_year": 2000,
             "isrc": "JPCCC0000003", "url": "https://music.apple.com/kr/song/100000003",
-            "duration_measured": True,
         }
         sp_c = {
             "id": "spotify:track:4444444444444444444444", "source": "spotify",
@@ -555,7 +550,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "seconds": 152, "album": "In the Mood for Love", "release_year": 2000,
             "isrc": "JPCCC0000003",
             "url": "https://open.spotify.com/track/4444444444444444444444",
-            "duration_measured": True,
         }
         ap_queries: list[str] = []
 
@@ -584,7 +578,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:100000004", "apple_song": "100000004", "source": "apple_music",
             "artist": "CHIC", "title": "Good Times", "seconds": 495,
             "album": "Risque", "release_year": 1979, "isrc": "USDDD7900004",
-            "url": "https://music.apple.com/kr/song/100000004", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/100000004",
         }
         chic_queries: list[str] = []
 
@@ -611,19 +605,19 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:100000099", "apple_song": "100000099", "source": "apple_music",
             "artist": "Nirvana", "title": "The Man Who Sold The World", "seconds": 218,
             "album": "Studio", "release_year": 1994, "isrc": "USSTU9400099",
-            "url": "https://music.apple.com/kr/song/100000099", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/100000099",
         }
         ap_cover = {
             "id": "apple:100000098", "apple_song": "100000098", "source": "apple_music",
             "artist": "Nirvana", "title": "The Man Who Sold The World (Cover)", "seconds": 218,
             "album": "Cover", "release_year": 1994, "isrc": "USCOV9400098",
-            "url": "https://music.apple.com/kr/song/100000098", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/100000098",
         }
         ap_live = {
             "id": "apple:100000005", "apple_song": "100000005", "source": "apple_music",
             "artist": "Nirvana", "title": "The Man Who Sold the World (Live Acoustic)", "seconds": 261,
             "album": "MTV Unplugged", "release_year": 1994, "isrc": "USEEE9400005",
-            "url": "https://music.apple.com/kr/song/100000005", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/100000005",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_studio, ap_cover, ap_live]),
@@ -645,14 +639,14 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": APPLE_TRACK, "apple_song": APPLE_ID, "source": "apple_music",
             "artist": "IU", "title": "Palette", "seconds": 217,
             "album": "Palette", "release_year": 2017, "isrc": ISRC,
-            "url": f"https://music.apple.com/kr/song/{APPLE_ID}", "duration_measured": True,
+            "url": f"https://music.apple.com/kr/song/{APPLE_ID}",
         }
         # Compatible reissue with divergent ISRC within <= 5s keeps both providers.
         sp_reissue = {
             "id": SPOTIFY_TRACK, "source": "spotify",
             "artist": "IU", "title": "Palette", "seconds": 220,
             "album": "Compilation", "release_year": 2018, "isrc": "KRDIFF000002",
-            "url": f"https://open.spotify.com/track/{SPOTIFY_TRACK.split(':')[-1]}", "duration_measured": True,
+            "url": f"https://open.spotify.com/track/{SPOTIFY_TRACK.split(':')[-1]}",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[apple_match]),
@@ -698,7 +692,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:200000001", "apple_song": "200000001", "source": "apple_music",
             "artist": "Beach House", "title": "Space Song", "seconds": 321,
             "album": "Depression Cherry", "release_year": 2015, "isrc": "USBBB1500001",
-            "url": "https://music.apple.com/kr/song/200000001", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/200000001",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_space]),
@@ -730,13 +724,13 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:200000002", "apple_song": "200000002", "source": "apple_music",
             "artist": "Henry Mancini", "title": "Moon River", "seconds": 162,
             "album": "Breakfast at Tiffany's", "release_year": 1961, "isrc": "USMRC6100002",
-            "url": "https://music.apple.com/kr/song/200000002", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/200000002",
         }
         sp_moon = {
             "id": "spotify:track:6666666666666666666666", "source": "spotify",
             "artist": "헨리 맨시니", "title": "문 리버", "seconds": 162,
             "album": "티파니에서 아침을", "release_year": 1961, "isrc": "USMRC6100002",
-            "url": "https://open.spotify.com/track/6666666666666666666666", "duration_measured": True,
+            "url": "https://open.spotify.com/track/6666666666666666666666",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_moon]),
@@ -759,13 +753,13 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "spotify:track:7777777777777777777777", "source": "spotify",
             "artist": "The Delfonics", "title": "Didn't I (Blow Your Mind This Time)", "seconds": 199,
             "album": "Compilation", "release_year": 2005, "isrc": "FR6V82593539",
-            "url": "https://open.spotify.com/track/7777777777777777777777", "duration_measured": True,
+            "url": "https://open.spotify.com/track/7777777777777777777777",
         }
         ap_delf = {
             "id": "apple:200000003", "apple_song": "200000003", "source": "apple_music",
             "artist": "The Delfonics", "title": "Didn't I (Blow Your Mind This Time)", "seconds": 199,
             "album": "The Delfonics", "release_year": 1970, "isrc": "USAR19700271",
-            "url": "https://music.apple.com/kr/song/200000003", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/200000003",
         }
         ap_delf_queries: list[str] = []
 
@@ -795,13 +789,13 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:200000099", "apple_song": "200000099", "source": "apple_music",
             "artist": "Slowdive", "title": "Sugar for the Pill (Remix)", "seconds": 294,
             "album": "Remix", "release_year": 2017, "isrc": "GBREM1700099",
-            "url": "https://music.apple.com/kr/song/200000099", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/200000099",
         }
         ap_slow = {
             "id": "apple:200000004", "apple_song": "200000004", "source": "apple_music",
             "artist": "Slowdive", "title": "Sugar for the Pill", "seconds": 271,
             "album": "Slowdive", "release_year": 2017, "isrc": "GBSLD1700004",
-            "url": "https://music.apple.com/kr/song/200000004", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/200000004",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_slow_remix, ap_slow]),
@@ -822,7 +816,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:200000005", "apple_song": "200000005", "source": "apple_music",
             "artist": "IU", "title": "너의 의미 (feat. 김창완)", "seconds": 195,
             "album": "꽃갈피", "release_year": 2014, "isrc": "KRAIU1400005",
-            "url": "https://music.apple.com/kr/song/200000005", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/200000005",
         }
         iu_queries: list[str] = []
 
@@ -848,7 +842,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:200000097", "apple_song": "200000097", "source": "apple_music",
             "artist": "John Coltrane", "title": "Naima", "seconds": 265,
             "album": "Giant Steps", "release_year": 1960, "isrc": "USJAZ6000097",
-            "url": "https://music.apple.com/kr/song/200000097", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/200000097",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_naima]),
@@ -866,7 +860,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:200000006", "apple_song": "200000006", "source": "apple_music",
             "artist": "Bad Company", "title": "Bad Company", "seconds": 290,
             "album": "Bad Company", "release_year": 1974, "isrc": "USBC74000006",
-            "url": "https://music.apple.com/kr/song/200000006", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/200000006",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_badco]),
@@ -888,7 +882,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:300000001", "apple_song": "300000001", "source": "apple_music",
             "artist": "The Marvelettes", "title": "Please Mr. Postman (Single Version / Mono)",
             "seconds": 149, "album": "Motown", "release_year": 1961, "isrc": "USMOT6100001",
-            "url": "https://music.apple.com/kr/song/300000001", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/300000001",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_postman]),
@@ -908,7 +902,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:208118932", "apple_song": "208118932", "source": "apple_music",
             "artist": "Michael Andrews & Gary Jules", "title": "Mad World",
             "seconds": 190, "album": "Donnie Darko", "release_year": 2001, "isrc": "USMAD0100001",
-            "url": "https://music.apple.com/kr/song/208118932", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/208118932",
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_mad]),
@@ -964,7 +958,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:1738889871", "apple_song": "1738889871", "source": "apple_music",
             "artist": "Nerd Connection", "title": "좋은 밤 좋은 꿈",
             "seconds": 266, "album": "New Century Masterpiece Cinema", "release_year": 2020, "isrc": "KRNRD2000001",
-            "url": "https://music.apple.com/kr/song/1738889871", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/1738889871",
         }
         nerd_queries: list[str] = []
 
@@ -1000,7 +994,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "id": "apple:1738889899", "apple_song": "1738889899", "source": "apple_music",
             "artist": "ThirdPartyChannel", "title": "Mad World",
             "seconds": 190, "album": "Single", "release_year": 2020, "isrc": "US3RD2000099",
-            "url": "https://music.apple.com/kr/song/1738889899", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/1738889899",
         }
         self.store.upsert_track(
             track_id="THIRDPARTY1", source=TrackSource.YOUTUBE,
@@ -1328,8 +1322,8 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             recording_decider=decider,
         )
         rows = [
-            {"apple_song": "111", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None, "duration_measured": True},
-            {"apple_song": "222", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None, "duration_measured": True},
+            {"apple_song": "111", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None},
+            {"apple_song": "222", "artist": "IU", "title": "Palette", "seconds": 217, "isrc": None},
         ]
         with patch.object(search, "_search_apple_catalog_sync", return_value=rows):
             self.assertIsNone(await search.resolve_apple_song_for_storefront_async(track, country="KR", exclude_song_id="111"))
@@ -1360,7 +1354,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         }
         recovered = [{
             "apple_song": "556677", "seconds": 200, "isrc": track["isrc"],
-            "duration_measured": True,
         }]
         with (
             patch.object(program, "plan", return_value={"rejected": "Unmeasured_reference_duration"}) as plan,
@@ -1384,16 +1377,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                                               us_bridge_query="BridgeErr Song"),
         )
 
-        # P2-2: Unmeasured track with placeholder duration must NOT match via Step 1 ISRC.
-        unmeasured = self.store.upsert_track(
-            track_id="spotify:track:1111111111111111111111", source=TrackSource.SPOTIFY,
-            artist="Artist", title="Song", seconds=210, isrc="KRA382400099",
-        )
-        search._unmeasured_ids.add(unmeasured["id"])
-        with patch.object(search, "_lookup_apple_by_isrc_checked_sync") as mock_isrc:
-            self.assertIsNone(await search.resolve_apple_song_for_storefront_async(unmeasured, country="KR"))
-            mock_isrc.assert_not_called()
-
         # P2-1 (Step 1): transient HTTP/network error in ISRC lookup must NOT cache negative miss.
         err_track = self.store.upsert_track(
             track_id="spotify:track:2222222222222222222222", source=TrackSource.SPOTIFY,
@@ -1406,7 +1389,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             isrc_calls += 1
             if isrc_calls == 1:
                 return None
-            return [{"apple_song": "556677", "seconds": 200, "isrc": "KRA382400088", "duration_measured": True}]
+            return [{"apple_song": "556677", "seconds": 200, "isrc": "KRA382400088"}]
 
         with (
             patch.object(search, "_lookup_apple_by_isrc_checked_sync", side_effect=fake_isrc_then_ok),
@@ -1429,11 +1412,11 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             bridge_calls += 1
             if bridge_calls == 1:
                 return None
-            return [{"apple_song": "889900", "seconds": 180, "isrc": "USBRG0000001", "duration_measured": True}]
+            return [{"apple_song": "889900", "seconds": 180, "isrc": "USBRG0000001"}]
 
         def fake_search_bridge(_q, _lim, cc, *, exact_storefront=False):
             if cc.upper() == "US":
-                return [{"apple_song": "999000", "artist": "BridgeErr", "title": "Song", "seconds": 180, "isrc": "USBRG0000001", "duration_measured": True}]
+                return [{"apple_song": "999000", "artist": "BridgeErr", "title": "Song", "seconds": 180, "isrc": "USBRG0000001"}]
             return []
 
         with (
@@ -1449,7 +1432,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         code = "KRA382400077"
         reissue = {
             "apple_song": "777001", "artist": "IU", "title": "Palette", "seconds": 217,
-            "isrc": "KRA382400099", "duration_measured": True,
+            "isrc": "KRA382400099",
         }
         live = {**reissue, "apple_song": "777002", "title": "Palette (Live)", "isrc": "KRA382400100"}
         longer = {**reissue, "apple_song": "777003", "seconds": 260, "isrc": "KRA382400101"}
@@ -1487,7 +1470,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_nothing_is_chosen_without_an_answer_and_the_track_is_asked_about_again(self):
         found = {"id": "apple:222", "apple_song": "222", "source": "apple_music", "artist": "IU", "title": "Palette",
-                 "seconds": 217, "isrc": None, "url": "https://music.apple.com/kr/song/222", "duration_measured": True}
+                 "seconds": 217, "isrc": None, "url": "https://music.apple.com/kr/song/222"}
         for n, (missing, spotify) in enumerate((("plan", False), ("select", False), ("select", True), ("program", False))):
             with self.subTest(missing=missing, spotify=spotify):
                 track = self.store.upsert_track(track_id=f"NOANSWER{n:03d}", source=TrackSource.YOUTUBE, artist="IU",
@@ -1524,11 +1507,9 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_recording_found_before_a_lost_answer_is_not_kept(self):
         apple = {"id": "apple:222", "apple_song": "222", "source": "apple_music", "artist": "IU", "title": "Palette",
-                 "seconds": 225, "isrc": "KRA381700222", "url": "https://music.apple.com/kr/song/222",
-                 "duration_measured": True}
+                 "seconds": 225, "isrc": "KRA381700222", "url": "https://music.apple.com/kr/song/222"}
         spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 216,
-                   "isrc": "KRA381700333", "url": "https://open.spotify.com/track/3333333333333333333333",
-                   "duration_measured": True}
+                   "isrc": "KRA381700333", "url": "https://open.spotify.com/track/3333333333333333333333"}
         track = self.store.upsert_track(track_id="LOSTANSWER1", source=TrackSource.YOUTUBE, artist="IU",
                                         title="Palette", seconds=217, channel="IU - Topic")
         program = ScriptedProgram({"apple:222": "tier_1", SPOTIFY_TRACK: "tier_1"}, pair=Pair.SECOND)
@@ -1567,7 +1548,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                                                 title="Palette", seconds=217, channel="IU - Topic")
                 apple = {"id": f"apple:22{n}", "apple_song": f"22{n}", "source": "apple_music", "artist": "IU",
                          "title": "Palette", "seconds": 216, "isrc": f"KRA38170022{n}",
-                         "url": f"https://music.apple.com/kr/song/22{n}", "duration_measured": True}
+                         "url": f"https://music.apple.com/kr/song/22{n}"}
                 spotify_id = f"spotify:track:{str(n + 4) * 22}"
                 spotify = {**apple, "id": spotify_id, "source": "spotify", "seconds": 218, "isrc": f"KRA38170033{n}",
                            "url": f"https://open.spotify.com/track/{str(n + 4) * 22}"}
@@ -1587,10 +1568,9 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.store.upsert_track(track_id=APPLE_TRACK, source=TrackSource.APPLE_MUSIC, artist="IU", title="Palette",
                                 seconds=217, isrc=ISRC)
         spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 218,
-                   "isrc": ISRC, "url": "https://open.spotify.com/track/3333333333333333333333",
-                   "duration_measured": True}
+                   "isrc": ISRC, "url": "https://open.spotify.com/track/3333333333333333333333"}
         video = {"id": YT_ID, "artist": "IU", "title": "Palette", "raw_title": "IU - Palette (Official Audio)",
-                 "channel": "IU - Topic", "seconds": 219, "album": "", "release_year": 2017, "duration_measured": True}
+                 "channel": "IU - Topic", "seconds": 219, "album": "", "release_year": 2017}
         program = ScriptedProgram({SPOTIFY_TRACK: "tier_isrc", YT_ID: "tier_1"})
         search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_youtube=True, allow_live_network=True,
                                apple_token_file=self.apple_file, apple_origin="https://radio.example.org",
@@ -1658,8 +1638,8 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         search = self.video_search(ScriptedProgram({}), [everyone])
         with patch("search.youtube_metadata", return_value={"title": "Everyone - Together", "author_name": "Label"}):
             row, = (await search._look_up_youtube(YT_ID, measure=True)).rows
-            self.assertEqual((row["id"], row["artist"], row["title"], row["seconds"], row["duration_measured"]),
-                             (YT_ID, "Artist", "Everyone - Together", 300, True))
+            self.assertEqual((row["id"], row["artist"], row["title"], row["seconds"]),
+                             (YT_ID, "Artist", "Everyone - Together", 300))
             address = f"https://www.youtube.com/watch?v={YT_ID}"
             with patch.object(search._recording_decider, "split", AsyncMock(return_value=None)):
                 self.assertEqual(await search.discover_public(address), [])
@@ -1679,16 +1659,14 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_video_titled_like_a_cover_finds_the_song_its_code_names(self):
         track = self.store.upsert_track(track_id="COVERME0001", source=TrackSource.YOUTUBE, artist="Björk",
                                         title="Cover Me", seconds=127, channel="Björk - Topic")
-        sold = {"apple_song": "1440857781", "artist": "Björk", "title": "Cover Me", "seconds": 126, "isrc": ISRC,
-                "duration_measured": True}
+        sold = {"apple_song": "1440857781", "artist": "Björk", "title": "Cover Me", "seconds": 126, "isrc": ISRC}
         with patch.object(self.search, "_lookup_apple_by_isrc_checked_sync", return_value=[sold]):
             found = await self.search.resolve_apple_song_for_storefront_async(track, country="JP", isrc_hint=ISRC)
         self.assertEqual(found, {"apple_song": "1440857781", "seconds": 126, "storefront": "jp"})
 
     async def test_a_storefront_that_cannot_be_reached_is_tried_again(self):
         spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 217,
-                   "isrc": None, "url": "https://open.spotify.com/track/3333333333333333333333",
-                   "duration_measured": True}
+                   "isrc": None, "url": "https://open.spotify.com/track/3333333333333333333333"}
         # The query, or the storefront, that the network loses. `kr` is the station's own.
         for n, (lost, found, status) in enumerate((
             (None, [spotify], "resolved"), (None, [], "single_source"),
@@ -1747,8 +1725,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                                 seconds=217, isrc=ISRC)
         self.store.upsert_track(track_id=YT_ID, source=TrackSource.YOUTUBE, artist="IU", title="Palette", seconds=217)
         spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 218,
-                   "isrc": ISRC, "url": "https://open.spotify.com/track/3333333333333333333333",
-                   "duration_measured": True}
+                   "isrc": ISRC, "url": "https://open.spotify.com/track/3333333333333333333333"}
         app = build_app(self.store, self.live, self.search, self.air,
                         allowed_origin="http://127.0.0.1:8080", local_only=True)
 
@@ -1778,6 +1755,40 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([self.store.get_resolution(tid)["status"] for tid in (APPLE_TRACK, YT_ID)], ["error", "error"])
         self.assertEqual(asked["structuredContent"]["unanswered"], ["apple_music", "spotify", "youtube"])
         self.assertEqual([item["title"] for item in again["items"]], ["Together"])
+
+    async def test_a_length_that_nobody_read_is_told_and_not_stored(self):
+        yt_dlp = self.root / "yt-dlp"
+        yt_dlp.write_text("""#!/bin/sh
+case "$*" in
+  *soundcloud.com*) echo '{"title": "Tape", "duration": 253.886}' ;;
+  *) echo '{"title": "Rain", "track": "Rain", "artist": "Nature", "duration": 36000}' ;;
+esac
+""", encoding="utf-8")
+        yt_dlp.chmod(0o700)
+        self.search.yt_dlp = str(yt_dlp)
+        tape, rain, song = ("https://soundcloud.com/artist/tape", f"https://www.youtube.com/watch?v={YT_ID}",
+                            "https://open.spotify.com/track/3333333333333333333333")
+
+        async def call(tool: str, **arguments: object) -> dict:
+            reply = await self.worker.call("lane_call", {
+                "tool": tool, "arguments": arguments, "caller": {"kind": "keeper", "name": "host-a"},
+            })
+            return reply["structuredContent"]
+
+        page = {"title": "Tape", "author_name": "Artist", "html": "https://api.soundcloud.com/tracks/1"}
+        with (
+            patch("search._http_get_json_sync", return_value=page),
+            patch.object(self.search, "_verify_spotify_api_sync", return_value=None),
+        ):
+            found = [await call("radio_search", query=link, channel="main") for link in (tape, rain, song)]
+            unread = await call("radio_media", action="register", title="Tape", url=song)
+            self.assertEqual([t["seconds"] for t in self.store.list_tracks()], [254])
+            given = await call("radio_media", action="register", title="Tape", url=song, duration=231)
+        self.assertEqual([[t["seconds"] for t in reply["tracks"]] for reply in found], [[254], [], []])
+        self.assertEqual([[(s["source"], s["seconds"]) for s in reply.get("unregistered", [])]
+                          for reply in (*found, unread, given)],
+                         [[], [("youtube", 36000)], [("spotify", None)], [("spotify", None)], []])
+        self.assertEqual(given["track"]["seconds"], 231)
 
     async def test_health_says_whether_the_program_runs(self):
         program = self.root / "matcher"
@@ -1854,17 +1865,17 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         ap_t2 = {
             "id": "apple:501", "apple_song": "501", "source": "apple_music",
             "artist": "Artist", "title": "Track", "seconds": 218, "isrc": "USAAA2400501",
-            "url": "https://music.apple.com/kr/song/501", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/501",
         }
         ap_t1 = {
             "id": "apple:502", "apple_song": "502", "source": "apple_music",
             "artist": "Artist", "title": "Track", "seconds": 200, "isrc": "USAAA2400502",
-            "url": "https://music.apple.com/kr/song/502", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/502",
         }
         sp_pref = {
             "id": "spotify:track:5555555555555555555555", "source": "spotify",
             "artist": "Artist", "title": "Track", "seconds": 201, "isrc": "USAAA2400502",
-            "url": "https://open.spotify.com/track/5555555555555555555555", "duration_measured": True,
+            "url": "https://open.spotify.com/track/5555555555555555555555",
         }
 
         def main_select(ref, cands, pref):
@@ -1912,12 +1923,12 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         ap_clean_seed = {
             "id": "apple:601", "apple_song": "601", "source": "apple_music",
             "artist": "CleanArt", "title": "CleanSong", "seconds": 180, "isrc": "USCLN2400601",
-            "url": "https://music.apple.com/kr/song/601", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/601",
         }
         sp_clean_hit = {
             "id": "spotify:track:6666666666666666666666", "source": "spotify",
             "artist": "CleanArt", "title": "CleanSong", "seconds": 180, "isrc": "USCLN2400601",
-            "url": "https://open.spotify.com/track/6666666666666666666666", "duration_measured": True,
+            "url": "https://open.spotify.com/track/6666666666666666666666",
         }
 
         def clean_select(ref, cands, _pref):
@@ -1963,7 +1974,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         us_ap_cand = {
             "id": "apple:701", "apple_song": "701", "source": "apple_music",
             "artist": "BridgeArt", "title": "BridgeSong", "seconds": 190, "isrc": "USBRG2400701",
-            "url": "https://music.apple.com/us/song/701", "duration_measured": True,
+            "url": "https://music.apple.com/us/song/701",
         }
 
         def bridge_select(ref, cands, _pref):
@@ -2008,12 +2019,12 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         sp_rev_seed = {
             "id": "spotify:track:7777777777777777777778", "source": "spotify",
             "artist": "RevArt", "title": "RevSong", "seconds": 185, "isrc": "USREV2400701",
-            "url": "https://open.spotify.com/track/7777777777777777777778", "duration_measured": True,
+            "url": "https://open.spotify.com/track/7777777777777777777778",
         }
         ap_rev_hit = {
             "id": "apple:702", "apple_song": "702", "source": "apple_music",
             "artist": "RevArt", "title": "RevSong", "seconds": 185, "isrc": "USREV2400702",
-            "url": "https://music.apple.com/kr/song/702", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/702",
         }
 
         def rev_select(ref, cands, pref):
@@ -2095,12 +2106,12 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         ap_tier2 = {
             "id": "apple:903", "apple_song": "903", "source": "apple_music",
             "artist": "IU", "title": "Palette", "seconds": 218, "isrc": "KRA381700903",
-            "url": "https://music.apple.com/kr/song/903", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/903",
         }
         ap_tier1 = {
             "id": "apple:904", "apple_song": "904", "source": "apple_music",
             "artist": "IU", "title": "Palette", "seconds": 238, "isrc": "KRA381700904",
-            "url": "https://music.apple.com/kr/song/904", "duration_measured": True,
+            "url": "https://music.apple.com/kr/song/904",
         }
         calls = 0
 

@@ -299,6 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
     media_p.add_argument("--file-path", default="")
     media_p.add_argument("--url", default="")
     media_p.add_argument("--artist", default="")
+    media_p.add_argument("--duration", type=float, default=None)
     media_p.add_argument("--channel", default="")
     media_p.add_argument("--asset-id", default="")
     media_p.add_argument("--kind", default="")
@@ -524,6 +525,8 @@ def main():
                 for k, v in (("file_path", args.file_path), ("url", args.url), ("artist", args.artist)):
                     if v:
                         payload[k] = v
+                if args.duration is not None:
+                    payload["duration"] = args.duration
                 if args.channel:
                     payload["channel"] = _slug(args.channel, "channel")
             out = client.invoke("radio_media", payload)

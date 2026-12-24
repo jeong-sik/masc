@@ -485,7 +485,7 @@ val grouped_keeper_spend_rows : t -> company_spend_group list
 
 val keeper_spend_display_rows : t -> keeper_spend_row list
 (** Flattened visual display order of {!grouped_keeper_spend_rows}, shared by
-    both [Screen_runtime.render_efficiency_spend] and [move_selection]. *)
+    both [Runtime_efficiency_view.render] and [move_selection]. *)
 
 val selected_keeper_spend_row : t -> keeper_spend_row option
 (** Currently selected keeper row in {!keeper_spend_display_rows}. *)

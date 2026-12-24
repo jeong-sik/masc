@@ -312,11 +312,15 @@ let decode_seen_primary config =
    tick reads it, and a tick that neither emits nor prunes writes nothing, so
    most ticks find the file unchanged. [write_seen] forgets it after it
    writes. The Memory backend is not a file, so its reads decode every
-   time, as [Schedule_store] does for the ledger. *)
+   time, as [Schedule_store] does for the ledger. A read that decodes does so
+   on the pool. *)
 let decoded_seen_primary : string list File_version_cache.t = File_version_cache.create ()
 
 let load_seen_primary config =
-  let decode () = decode_seen_primary config in
+  let decode () =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      decode_seen_primary config)
+  in
   match config.Workspace_utils.backend with
   | Workspace_utils.FileSystem _ ->
     File_version_cache.load decoded_seen_primary (signal_seen_path config) ~decode
@@ -366,15 +370,25 @@ let read_seen config =
    only the recovery copy is stale until the next write. *)
 let write_seen config keys =
   Workspace_utils.mkdir_p (schedules_dir config);
-  let json = `List (List.map (fun key -> `String key) keys) in
-  let written = Workspace_utils.write_json_result config (signal_seen_path config) json in
+  let content =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Workspace_utils.encode_json_pretty
+        (`List (List.map (fun key -> `String key) keys)))
+  in
+  let written =
+    Workspace_utils.write_encoded_json_result config (signal_seen_path config) content
+  in
   (* Landed or not, the file may no longer be the version that was read. *)
   File_version_cache.forget decoded_seen_primary (signal_seen_path config);
   let* () = written in
   (* The primary already committed above; a failed mirror write only means
      the next corrupt-primary read has no recovery source. *)
   (* fire-and-forget: a mirror write failure does not fail this commit. *)
-  ignore (Workspace_utils.write_json_result config (signal_seen_recovery_path config) json);
+  ignore
+    (Workspace_utils.write_encoded_json_result
+       config
+       (signal_seen_recovery_path config)
+       content);
   Ok ()
 ;;
 
@@ -448,10 +462,14 @@ let append_new_signals config ~(state : Schedule_store.state) candidates =
     let* seen = read_seen config in
     (* Dedupe against the whole list read from disk, pruned keys included, so
        this tick's candidates are judged exactly as before the prune. *)
-    let seen_set = Occurrence_key_set.of_list seen in
-    let current = current_occurrence_keys state in
-    let kept = List.filter (fun key -> Occurrence_key_set.mem key current) seen in
-    let pruned = List.compare_lengths kept seen < 0 in
+    let seen_set, kept, pruned =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        let current = current_occurrence_keys state in
+        let kept = List.filter (fun key -> Occurrence_key_set.mem key current) seen in
+        ( Occurrence_key_set.of_list seen
+        , kept
+        , List.compare_lengths kept seen < 0 ))
+    in
     (* The file is rewritten only when this tick changed its contents: it
        pruned a key or emitted a signal. A tick that does neither writes
        nothing.

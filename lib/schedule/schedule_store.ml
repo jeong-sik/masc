@@ -1185,13 +1185,15 @@ let prune_wakes ~now ~schedules wakes =
   live @ List.rev retained_rev
 ;;
 
+(* Every mutation prunes the wakes of the whole ledger, so the work grows with
+   the history the ledger holds and runs on the pool. *)
 let bump_state state ~schedules ~wakes =
   let stamp = now () in
-  { version = state.version + 1
-  ; updated_at = stamp
-  ; schedules
-  ; wakes = prune_wakes ~now:stamp ~schedules wakes
-  }
+  let wakes =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      prune_wakes ~now:stamp ~schedules wakes)
+  in
+  { version = state.version + 1; updated_at = stamp; schedules; wakes }
 ;;
 
 let retention_anchor ~finished_by_instance (request : schedule_request) =
@@ -1767,14 +1769,20 @@ let refresh_due config ~now ~retention_days =
         let prepared = prepared_of_state state in
         let oldest =
           if changed = 0 then prepared.oldest_retention_anchor
-          else oldest_retention_anchor ~finished_by_instance:prepared.finished_by_instance schedules
+          else
+            Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+              oldest_retention_anchor
+                ~finished_by_instance:prepared.finished_by_instance
+                schedules)
         in
         match oldest with
         | Some at when past_retention ~now ~retention_days at ->
           (match load_notes_index config with
            | Ok notes ->
-             forget_finished_schedules ~now ~retention_days
-               ~finished_by_instance:prepared.finished_by_instance ~notes schedules state.wakes
+             Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+               forget_finished_schedules ~now ~retention_days
+                 ~finished_by_instance:prepared.finished_by_instance ~notes schedules
+                 state.wakes)
            | Error detail ->
              Log.Misc.warn
                "schedule_store: retention skipped because schedule notes could not be read: %s"

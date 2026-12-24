@@ -63,7 +63,7 @@ let resolve ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation ~de
   let base_path = config.Workspace.base_path and keeper_name = meta.name in
   let resolve = function
     | Effect.Surface action ->
-      (match Keeper_tool_in_process_runtime.surface_target ~config ~meta
+      (match Keeper_surface_target.surface_target ~config ~meta
                ~continuation_channel:continuation ~args action with
        | Error refusal -> Error refusal.Keeper_tool_execution.raw_output
        | Ok (`Target target) ->

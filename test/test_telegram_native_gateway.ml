@@ -348,9 +348,9 @@ let test_autonomous_wake_native_reply () = with_token (fun clock ->
       ~slack_reach:no_slack ()));
   let input = `Assoc ["connector",`String "telegram";"channel_id",`String (Native.channel_id native);
     "native_route",Native.to_yojson native;"content",`String "answer";"mention_user_ids",`List []] in
-  let replay = Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+  let replay = Keeper_connector_post_replay.connector_post_replay_of_gate_input
     (Yojson.Safe.from_string (Yojson.Safe.to_string input)) |> ok in
-  let replay_target = Keeper_tool_in_process_runtime.connector_post_replay_target replay in
+  let replay_target = Keeper_connector_post_replay.connector_post_replay_target replay in
   let delivery_json post_target = Keeper_surface_post.delivery_target_to_yojson
     (Keeper_surface_post.delivery_target_of_post_target post_target) in
   check bool "Gate replay retains native route" true
@@ -380,9 +380,9 @@ let test_autonomous_wake_native_reply () = with_token (fun clock ->
   check (option (pair string string)) "configured iMessage destination used" (Some ("self-guid","answer")) !sent;
   let native_input = `Assoc ["connector",`String "imessage";"channel_id",`String "source";
     "native_route",Native.to_yojson native;"content",`String "answer";"mention_user_ids",`List []] in
-  let replay = Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input native_input |> ok in
+  let replay = Keeper_connector_post_replay.connector_post_replay_of_gate_input native_input |> ok in
   check (option string) "approval names the actual configured destination" (Some "imessage self-guid: answer")
-    (Keeper_tool_in_process_runtime.connector_post_call_summary replay);
+    (Keeper_connector_post_replay.connector_post_call_summary replay);
   let json = Keeper_surface_post.delivery_target_to_yojson
     (Keeper_surface_post.Delivered_to_native native) in
   check bool "duplicate receipt field is refused" true

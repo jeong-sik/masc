@@ -11,7 +11,6 @@ open Alcotest
 open Masc
 module F = Masc_test_rbac_fixture
 module Route = Keeper_continuation_channel
-module Tool = Keeper_tool_in_process_runtime
 
 let keeper_name = "luna"
 let team = "T0TEAM1"
@@ -223,7 +222,7 @@ let strings fields = List.map (fun (name, value) -> name, `String value) fields
 let release_post _ ~draft:_ = fail "a post that was not going out asked its answer cable"
 
 let post ?(to_ = []) keeper conversation =
-  Tool.handle_surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta ~release_post
+  Keeper_surface_post_tool.surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta ~release_post
     ~continuation_channel:conversation
     ~args:(`Assoc (strings ([ "surface", "slack"; "content", "hello" ] @ to_)))
     ()
@@ -231,7 +230,7 @@ let post ?(to_ = []) keeper conversation =
 ;;
 
 let thread_session keeper conversation fields =
-  Tool.handle_surface_slack_session_with_outcome ~config:keeper.config ~meta:keeper.meta
+  Keeper_surface_slack_session_tool.handle_surface_slack_session_with_outcome ~config:keeper.config ~meta:keeper.meta
     ~release_post ~continuation_channel:conversation ~args:(`Assoc (strings fields)) ()
   |> ended
 ;;
@@ -521,7 +520,7 @@ let resolve_post ?(source = Keeper_approval_queue_rules_types.Human_operator)
     (Keeper_approval_queue.resolve_with_policy ~base_path ~id ~source ~created_by
        ~decision:Keeper_approval_queue_rules_types.Decision.Approve ()
      |> require Keeper_approval_queue.resolve_error_to_string);
-  let post = Tool.connector_post_replay_of_gate_input pending.input |> require Fun.id in
+  let post = Keeper_connector_post_replay.connector_post_replay_of_gate_input pending.input |> require Fun.id in
   let grant () =
     match Keeper_gate.cycle_grant_of_resolution { approval_id = id; decision = Hitl_approved; channel = route } with
     | Some grant -> grant
@@ -529,7 +528,7 @@ let resolve_post ?(source = Keeper_approval_queue_rules_types.Human_operator)
   in
   let sent = ref [] in
   let replay ?(origin = route) ?(change = Fun.id) () =
-    Tool.For_testing.replay_connector_post_with_senders ~config:keeper.config ~meta:keeper.meta
+    Keeper_surface_post_send.For_testing.replay_connector_post_with_senders ~config:keeper.config ~meta:keeper.meta
       ~continuation_channel:origin ~gate_grant:(grant ())
       ~slack_send:(fun ~thread_ts:_ ~channel ~content ~blocks:_ ~mention_user_ids:_ ->
         sent := (channel, content) :: !sent;
@@ -605,9 +604,9 @@ let a_reviewed_destination_cannot_be_swapped () =
     with_keeper (fun keeper ->
       let replay, sent = reviewed_post keeper in
       let change = function
-        | Tool.Replay_slack_post post ->
+        | Keeper_connector_post_replay.Replay_slack_post post ->
           let channel_id, content = change keeper in
-          Tool.Replay_slack_post { post with channel_id; content }
+          Keeper_connector_post_replay.Replay_slack_post { post with channel_id; content }
         | Replay_discord_post _ | Replay_discord_ask_post _ | Replay_native_post _ ->
           fail "expected an approved Slack post"
       in
@@ -639,7 +638,7 @@ let a_guest_s_conversation_takes_no_post () =
       refused;
     case "another channel" ~at:direct_message ~to_:[ "channel_id", "C0ELSE1" ] held;
     let lookup =
-      Tool.handle_surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta ~release_post
+      Keeper_surface_post_tool.surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta ~release_post
         ~continuation_channel:(direct_message keeper.guest)
         ~args:(`Assoc [ "surface", `String "slack"; "channel_id", `String "C0ELSE1"
                      ; "content", `String "hello"; "mention_user_ids", `List [ `String "U0SILENT" ] ])

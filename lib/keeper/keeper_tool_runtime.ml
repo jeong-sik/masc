@@ -423,7 +423,7 @@ let handle_in_process ctx descriptor args =
          ~args)
   | Tool_surface_read ->
     Some
-      (Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+      (Keeper_surface_read_tool.handle_surface_read_with_outcome
          ~config:ctx.config
          ~continuation_channel:ctx.continuation_channel
          ~meta:ctx.meta
@@ -434,7 +434,7 @@ let handle_in_process ctx descriptor args =
          ~args)
   | Tool_surface_post ->
     Some
-      (Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+      (Keeper_surface_post_tool.surface_post_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
          ~release_post:ctx.release_post
@@ -446,7 +446,7 @@ let handle_in_process ctx descriptor args =
          ())
   | Tool_surface_start_thread ->
     Some
-      (Keeper_tool_in_process_runtime.handle_surface_start_thread_with_outcome
+      (Keeper_surface_thread_tool.handle_surface_start_thread_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
          ~release_post:ctx.release_post
@@ -457,7 +457,7 @@ let handle_in_process ctx descriptor args =
          ())
   | Tool_surface_react ->
     Some
-      (Keeper_tool_in_process_runtime.handle_surface_react_with_outcome
+      (Keeper_surface_react_tool.handle_surface_react_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
          ?continuation_channel:ctx.continuation_channel
@@ -467,7 +467,7 @@ let handle_in_process ctx descriptor args =
          ())
   | Tool_surface_slack_session ->
     Some
-      (Keeper_tool_in_process_runtime.handle_surface_slack_session_with_outcome
+      (Keeper_surface_slack_session_tool.handle_surface_slack_session_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
          ~release_post:ctx.release_post

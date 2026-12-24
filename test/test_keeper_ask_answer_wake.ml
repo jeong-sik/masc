@@ -763,7 +763,7 @@ let replay_held_question ?slack_question_edit ~config ~slack_send () =
   in
   let id = pending.id and continuation_channel = pending.continuation_channel in
   let replay =
-    match Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input pending.input with
+    match Keeper_connector_post_replay.connector_post_replay_of_gate_input pending.input with
     | Ok replay -> replay
     | Error detail -> fail detail
   in
@@ -777,7 +777,7 @@ let replay_held_question ?slack_question_edit ~config ~slack_send () =
       { approval_id = id; decision = Keeper_event_queue.Hitl_approved; channel = continuation_channel }
     |> Option.get
   in
-  let result = Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+  let result = Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
       ~config ~meta ~continuation_channel ~gate_grant ~slack_send ?slack_question_edit replay in
   check bool "the exact approval reached replay" true
     (Approval.approved_resolution_state ~base_path ~id = Ok Keeper_approval_queue_result.Resolution_consumed);

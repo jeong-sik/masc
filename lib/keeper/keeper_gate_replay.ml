@@ -227,7 +227,7 @@ let network_read_of_gate_input =
 ;;
 
 let connector_post_of_gate_input =
-  Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+  Keeper_connector_post_replay.connector_post_replay_of_gate_input
 ;;
 
 let connector_reaction_of_gate_input = Keeper_surface_reaction.of_gate_input
@@ -1123,7 +1123,7 @@ let compose_model_message
 
 let connector_post_terminal_effect_receipt connector_post =
   Keeper_tool_execution.Surface_post_completed
-    (Keeper_tool_in_process_runtime.connector_post_replay_target connector_post)
+    (Keeper_connector_post_replay.connector_post_replay_target connector_post)
 ;;
 
 let terminal_effect_receipt_of_durable_replay request replay_outcome =
@@ -1485,7 +1485,7 @@ let replay_approved_effect_with_receipt_using
          connector_post_operation
          connector_post_of_gate_input
          (fun connector_post ->
-            Keeper_tool_in_process_runtime.replay_connector_post_with_outcome
+            Keeper_surface_post_send.replay_connector_post_with_outcome
               ~config
               ~meta
               ~release_post
@@ -1496,7 +1496,7 @@ let replay_approved_effect_with_receipt_using
      | Some Replay_connector_reaction ->
        replay connector_reaction_operation connector_reaction_of_gate_input
          (fun reaction ->
-            Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
+            Keeper_surface_react_tool.replay_connector_reaction_with_outcome
               ~config
               ~meta
               ?continuation_channel
@@ -1506,7 +1506,7 @@ let replay_approved_effect_with_receipt_using
      | Some Replay_connector_thread ->
        replay connector_thread_operation connector_thread_of_gate_input
          (fun thread ->
-            Keeper_tool_in_process_runtime.replay_connector_thread_with_outcome
+            Keeper_surface_thread_tool.replay_connector_thread_with_outcome
               ~config
               ~meta
               ~release_post
@@ -1517,7 +1517,7 @@ let replay_approved_effect_with_receipt_using
      | Some Replay_connector_slack_session ->
        replay connector_slack_session_operation connector_slack_session_of_gate_input
          (fun session_control ->
-            Keeper_tool_in_process_runtime.replay_connector_slack_session_with_outcome
+            Keeper_surface_slack_session_tool.replay_connector_slack_session_with_outcome
               ~config
               ~meta
               ~release_post

@@ -980,7 +980,7 @@ let a_queued_operation_cannot_cross_registrations () =
       (`Assoc [ "name", `String keeper; "trace_id", `String "previous-slack-app" ])) in
     let refused label fields =
       let result =
-        Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+        Keeper_surface_read_tool.handle_surface_read_with_outcome
           ~config ~meta ~continuation_channel:(Some old)
           ~principal:(Outside_text_laws.Person t.admin_user_id)
           ~args:(`Assoc (("surface", `String "slack") :: fields))
@@ -997,7 +997,7 @@ let a_queued_operation_cannot_cross_registrations () =
     refused "local history" [ mode "local" ];
     refused "default history" [];
     let post =
-      Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+      Keeper_surface_post_tool.surface_post_with_outcome
         ~config ~meta ~release_post:(fun _ ~draft:_ -> Ok ()) ~continuation_channel:old
         ~args:(`Assoc [ "surface", `String "slack"; channel; "content", `String "hello"
                      ; "mention_user_ids", `List [ `String "U0SILENT" ] ])
@@ -1170,7 +1170,7 @@ let slack_read_modes_share_the_verification_deadline () =
     let timed_out (label, fields) =
       Eio.Switch.run @@ fun sw ->
       let result = Eio.Fiber.fork_promise ~sw (fun () ->
-        Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+        Keeper_surface_read_tool.handle_surface_read_with_outcome
           ~config ~meta ~continuation_channel
           ~principal:(Outside_text_laws.Person t.admin_user_id)
           ~args:(`Assoc (("surface", `String "slack") :: fields))) in

@@ -1,0 +1,17 @@
+(** What a [keeper_surface_read] call asks for, from its [mode] argument. *)
+
+type surface_read_mode =
+  | Local_lane
+  | Discord_channel
+  | Messages  (** A Discord channel's or a Slack channel's, by [surface]. *)
+  | Discord_members
+  | Discord_member
+  | Emojis  (** A Discord server's or the Slack workspace's, by [surface]. *)
+  | Discord_roles
+  | Discord_channels
+  | Slack_thread
+
+val surface_read_mode_of_args : Yojson.Safe.t -> (surface_read_mode, string) result
+(** [Local_lane] when the call names no mode. *)
+
+val surface_read_mode_label : surface_read_mode -> string

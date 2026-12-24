@@ -696,7 +696,7 @@ let test_discord_surface_read_remains_available_during_inbox_failure () =
       in
       let handled () =
         let result =
-          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+          Masc.Keeper_surface_read_tool.handle_surface_read_with_outcome
             ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
             ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
         in
@@ -737,7 +737,7 @@ let test_discord_surface_read_remains_available_during_inbox_failure () =
 let test_discord_surface_read_rest_failure_causes () =
   let module Rest = Discord_rest_client in
   let check_failure label error expected_code expected_class =
-    let result = Masc.Keeper_tool_in_process_runtime.discord_rest_error error in
+    let result = Masc.Keeper_surface_call.discord_rest_error error in
     let code =
       Yojson.Safe.Util.(member "error_code" (parse_json result.raw_output) |> to_string)
     in
@@ -771,7 +771,7 @@ let test_discord_surface_read_rest_failure_causes () =
     ]
 
 let test_discord_server_lists_join_ids_and_names () =
-  let view = Masc.Keeper_tool_in_process_runtime.For_testing.discord_live_read_view in
+  let view = Masc.Keeper_surface_discord_read.For_testing.discord_live_read_view in
   let check_view mode data expected =
     match view ~mode (Yojson.Safe.from_string data) with
     | Ok actual ->
@@ -799,7 +799,7 @@ let test_discord_live_read_names_its_writers () =
   let module L = Outside_text_laws in
   let check_writers label mode data expected =
     match
-      Masc.Keeper_tool_in_process_runtime.For_testing.discord_live_read_writers ~mode
+      Masc.Keeper_surface_discord_read.For_testing.discord_live_read_writers ~mode
         (Yojson.Safe.from_string data)
     with
     | Ok writers -> check bool label true (writers = expected)
@@ -841,7 +841,7 @@ let test_discord_surface_read_channel_selection_causes () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let path = discord_bindings_file ~base_path:config.base_path in
       let run fields =
-        Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+        Masc.Keeper_surface_read_tool.handle_surface_read_with_outcome
           ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
           ~args:(`Assoc (("surface", `String "discord") :: ("mode", `String "channel") :: fields))
       in
@@ -885,7 +885,7 @@ let test_slack_thread_read_refuses_bad_input_before_any_io () =
     "keeper_surface_read_slack_thread_validation"
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let run fields =
-        Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+        Masc.Keeper_surface_read_tool.handle_surface_read_with_outcome
           ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
           ~args:(`Assoc (("mode", `String "thread") :: fields))
       in
@@ -919,7 +919,7 @@ let test_emoji_read_goes_to_the_surface_it_names () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let refusal surface =
         let result =
-          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+          Masc.Keeper_surface_read_tool.handle_surface_read_with_outcome
             ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
             ~args:
               (`Assoc [ "mode", `String "emojis"; "surface", `String surface; "query", `Int 1 ])
@@ -940,7 +940,7 @@ let test_messages_read_goes_to_the_surface_it_names () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let refusal fields =
         let result =
-          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+          Masc.Keeper_surface_read_tool.handle_surface_read_with_outcome
             ~continuation_channel:None ~config ~meta
             ~principal:Outside_text_laws.Nobody
             ~args:(`Assoc (("mode", `String "messages") :: fields))

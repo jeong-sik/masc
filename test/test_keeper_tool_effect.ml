@@ -224,7 +224,7 @@ let test_effect_at_destination () =
   post [ "channel_id", `String "C2" ] (Some L.Posts_elsewhere);
   let args = `Assoc [ "surface", `String "slack" ] in
   let refusal =
-    Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
+    Keeper_surface_post_tool.surface_post_with_outcome ~config ~meta
       ~release_post:(fun _ ~draft:_ -> Ok ()) ~continuation_channel:here ~args ()
   in
   (match Keeper_outside_text_target.resolve ~config ~meta ~continuation:(Some here)

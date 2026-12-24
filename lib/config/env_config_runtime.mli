@@ -219,6 +219,13 @@ module Transport : sig
   (** [transport.connector_preview_interval_sec] batches Slack and Discord
       preview edits. Terminal delivery is independent of this interval. *)
 
+  val mcp_task_after_store_name : string
+  val mcp_task_after_toml_key : string
+  val mcp_task_after_sec : unit -> float
+  (** [transport.mcp_task_after_sec]: how long a [tools/call] from a client that
+      declared the MCP task extension may run before it is answered with a
+      [taskId]. It chooses the shape of the answer and ends nothing. *)
+
   val max_body_bytes_env : string
   val max_body_bytes_toml_key : string
 

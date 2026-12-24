@@ -29,54 +29,89 @@ let record_outcome ~base_path ~task_id ~now status =
     Log.Mcp.warn "MCP task %s outcome not recorded: %s" task_id
       (S.error_to_string e)
 
-let start ?(on_settled = fun () -> ()) ~sw ~base_path ~owner ~tool_name ~now ~id run =
+exception Caller_left
+
+type outcome =
+  | Returned of Yojson.Safe.t
+  | Raised of exn * Printexc.raw_backtrace
+
+let status_of_outcome = function
+  | Returned response -> status_of_response response
+  | Raised (Eio.Cancel.Cancelled _, _) -> S.interrupted
+  | Raised (exn, _) ->
+    internal_failure (Printf.sprintf "tool call raised %s" (Printexc.to_string exn))
+
+(* Persist a [Working] record and leave a fiber behind that writes the outcome.
+   That fiber holds the task's work lock from before the id is known here until
+   after the outcome was written, or could not be. *)
+let hand_out ~sw ~base_path ~owner ~tool_name ~now finished =
   Eio.Switch.check sw;
   let created, set_created = Eio.Promise.create () in
-  let work () =
-    (* This switch holds the task's work lock: from before the id is handed out
-       until after the outcome was written, or could not be. *)
-    Eio.Switch.run @@ fun lock_sw ->
-    match S.create ~sw:lock_sw ~base_path ~owner ~tool_name ~now:(now ()) with
-    | exception exn ->
-      Eio.Promise.resolve_error set_created exn;
-      `Not_started
-    | Error _ as refused ->
-      Eio.Promise.resolve_ok set_created refused;
-      `Not_started
-    | Ok record as accepted ->
-      Eio.Promise.resolve_ok set_created accepted;
-      let settle status =
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Eio.Switch.run (fun lock_sw ->
+      match S.create ~sw:lock_sw ~base_path ~owner ~tool_name ~now:(now ()) with
+      | exception exn -> Eio.Promise.resolve_error set_created exn
+      | Error _ as refused -> Eio.Promise.resolve_ok set_created refused
+      | Ok record as accepted ->
+        Eio.Promise.resolve_ok set_created accepted;
+        (* A shutdown cancels the work too, so this wait ends with it. *)
         Eio.Cancel.protect (fun () ->
-          record_outcome ~base_path ~task_id:record.task_id ~now status)
-      in
-      (match
-         Eio.Fiber.yield ();
-         Eio.Switch.run run
-       with
-       | response ->
-         settle (status_of_response response);
-         `Settled
-       | exception Eio.Cancel.Cancelled _ ->
-         settle S.interrupted;
-         `Interrupted
-       | exception exn ->
-         settle
-           (internal_failure
-              (Printf.sprintf "tool call raised %s" (Printexc.to_string exn)));
-         `Settled)
-  in
-  Eio.Fiber.fork ~sw (fun () ->
-    match work () with
-    | `Settled -> on_settled ()
-    | `Interrupted | `Not_started -> ());
+          record_outcome ~base_path ~task_id:record.task_id ~now
+            (status_of_outcome (Eio.Promise.await finished))));
+    `Stop_daemon);
   (* The fiber above is already running and always resolves this. *)
-  match Eio.Cancel.protect (fun () -> Eio.Promise.await_exn created) with
-  | Error e ->
-    (* Internal_error: the request was valid; the server could not persist
-       the task, so it hands out no id and runs nothing. *)
-    Mcp_transport_protocol.make_error ~id
-      (Mcp_error_code.to_wire_code Mcp_error_code.Internal_error)
-      (S.error_to_string e)
-  | Ok record ->
-    Mcp_transport_protocol.make_response ~id
-      (`Assoc (("resultType", `String "task") :: S.task_fields record))
+  match Eio.Cancel.protect (fun () -> Eio.Promise.await created) with
+  | Ok (Ok record) -> Some record
+  | Ok (Error e) ->
+    Log.Mcp.warn "MCP task for %s not created, answering when the call ends: %s" tool_name
+      (S.error_to_string e);
+    None
+  | Error exn ->
+    Log.Mcp.warn "MCP task for %s not created, answering when the call ends: %s" tool_name
+      (Printexc.to_string exn);
+    None
+
+let answer ~sw ~clock ~within ~base_path ~owner ~tool_name ~now ~id work =
+  Eio.Switch.check sw;
+  let finished, finish = Eio.Promise.create () in
+  let stop_work = ref ignore in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let outcome =
+      match
+        Eio.Cancel.sub (fun context ->
+          stop_work := (fun () -> Eio.Cancel.cancel context Caller_left);
+          (* A context that has ended cannot be cancelled. *)
+          Fun.protect ~finally:(fun () -> stop_work := ignore) work)
+      with
+      | response -> Returned response
+      | exception exn -> Raised (exn, Printexc.get_raw_backtrace ())
+    in
+    Eio.Promise.resolve finish outcome;
+    `Stop_daemon);
+  let answer_of = function
+    | Returned response -> response
+    | Raised (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
+  in
+  let wait () = answer_of (Eio.Promise.await finished) in
+  try
+    Eio.Fiber.first
+      (fun () -> ignore (Eio.Promise.await finished))
+      (fun () -> Eio.Time.sleep clock within);
+    if Eio.Promise.is_resolved finished
+    then wait ()
+    else (
+      match hand_out ~sw ~base_path ~owner ~tool_name ~now finished with
+      | None -> wait ()
+      | Some record ->
+        (* Nobody has the id yet, so a caller that left meanwhile still stops
+           the work. *)
+        Eio.Fiber.check ();
+        Mcp_transport_protocol.make_response ~id
+          (`Assoc (("resultType", `String "task") :: S.task_fields record)))
+  with
+  | Eio.Cancel.Cancelled _ as cancelled ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    !stop_work ();
+    (* The caller must not return while its call still runs. *)
+    Eio.Cancel.protect (fun () -> ignore (Eio.Promise.await finished));
+    Printexc.raise_with_backtrace cancelled backtrace

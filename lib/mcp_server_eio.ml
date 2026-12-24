@@ -106,6 +106,7 @@ let clear_resource_subscriptions_for_session =
 let handle_request
       ~(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t)
       ~sw
+      ?task_sw
       ?(profile = Full)
       ?mcp_session_id
       ?otel_mcp_protocol_version
@@ -147,6 +148,7 @@ let handle_request
     ~handle_read_resource_eio:Mcp_server_eio_resource.handle_read_resource_eio
     ~clock
     ~sw
+    ?task_sw
     ~profile
     ?mcp_session_id
     ?otel_mcp_protocol_version
@@ -278,7 +280,7 @@ let stdio_admission ~zone ~auth_token ~now_ms request_str =
 ;;
 
 let run_stdio ~zone ?auth_token ~sw ~env state =
-  let handle_request ~clock ~sw ~mcp_session_id state request_str =
+  let handle_request ~clock ~sw ~task_sw ~mcp_session_id state request_str =
     let authorization =
       stdio_admission
         ~zone
@@ -303,7 +305,7 @@ let run_stdio ~zone ?auth_token ~sw ~env state =
     in
     match authorization with
     | Ok (principal, keeper_caller, named_request) ->
-      handle_request ~clock ~sw ?mcp_session_id ~sender:principal ~keeper_caller
+      handle_request ~clock ~sw ~task_sw ?mcp_session_id ~sender:principal ~keeper_caller
         ?auth_token state named_request
     | Error (code, message) ->
       (match rejection ~code ~message with

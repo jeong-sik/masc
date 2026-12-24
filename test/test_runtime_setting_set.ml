@@ -462,6 +462,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "transport.rate_limit_per_sec", "10.1234567"
         ; "transport.agent_rate_limit_per_sec", "20.1234567"
         ; "transport.connector_preview_interval_sec", "1.7234567"
+        ; "transport.mcp_task_after_sec", "2.1234567"
         ; "transport.rate_limit_cleanup_interval_sec", "60.1234567"
         ; "transport.rate_limit_entry_max_age_sec", "300.1234567"
         ; "transport.rate_limit_full_entry_max_age_sec", "30.1234567"

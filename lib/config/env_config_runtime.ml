@@ -458,6 +458,13 @@ module Transport = struct
       ~toml_key:connector_preview_interval_toml_key
   ;;
 
+  let mcp_task_after_store_name = "MASC_MCP_TASK_AFTER_SEC"
+  let mcp_task_after_toml_key = Runtime_toml_namespace.path Transport "mcp_task_after_sec"
+
+  let mcp_task_after_sec () =
+    positive_float ~env_name:mcp_task_after_store_name ~toml_key:mcp_task_after_toml_key
+  ;;
+
   let max_body_bytes_env = "MASC_MAX_BODY_BYTES"
   let max_body_bytes_toml_key = "transport.max_body_bytes"
 

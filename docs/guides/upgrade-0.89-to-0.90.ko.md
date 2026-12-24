@@ -407,8 +407,8 @@ echo '== 끝'
   다시 실행합니다.
 - 「3-1」에는 대개 열한 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던 키입니다. 「1-3」에 나오는
   `no longer used`도 이 키를 말합니다.
-- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「3-7」, 「3-8」, 「5-3」은 나온 것만 해당합니다. 적어 두세요. 3-4는
-  서버를 멈춘 뒤에 봅니다.
+- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「3-7」, 「3-8」, 「5-3」은 나온 것만 해당합니다. 적어 두세요. 3-4와
+  3-9는 서버를 멈춘 뒤에 봅니다.
 - **「3-8」에 나온 선언은 바꾸지 않으면 0.90.0에서 켜지지 않습니다.** 화살표 뒤의 절에서 바꿉니다.
   폴더 이름이 패키지 이름과 달라도 나오므로, 「3-2」, 「3-5」, 「3-7」에 없던 선언이 여기에만 나올 수
   있습니다.
@@ -1436,6 +1436,57 @@ PY
 
 사본 폴더는 되돌릴 때 쓰므로 아직 지우지 않습니다.
 
+### 3-9. 결과 없이 끝난 백그라운드 명령의 기록
+
+Keeper가 백그라운드로 돌린 명령이 결과를 남기지 못하고 끝나면 0.89.0은 그 기록에 `lost`,
+`cancelled`, `persistence_failed` 가운데 하나를 적습니다. 0.90.0은 이 세 가지를 읽지 못합니다. 남아 있으면
+그 결과를 기다리던 대화가 계속 기다리고, 주기마다 경고가 남을 수 있습니다 (#62579). 서버를 멈출 때도
+생기므로 **멈추고 백업한 지금** 찾습니다. [찾기-1]에는 나오지 않습니다.
+
+```sh
+# [찾기-실행]
+old_runs() {
+  python3 - "${M:?[준비-1]부터 실행하세요}/keeper_msg_requests/terminal" "$@" <<'PY'
+import json, os, sys, time
+
+folder, delete = sys.argv[1], sys.argv[2:] == ["delete"]
+count = 0
+for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+    path = os.path.join(folder, name)
+    if not name.endswith(".json"):
+        continue
+    try:
+        with open(path, encoding="utf-8") as f:
+            run = json.load(f)
+        status, keeper = run["status"], run["keeper_name"]
+        at = time.strftime("%Y-%m-%d %H:%M", time.localtime(run["submitted_at"]))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print("읽지 못했습니다: %s (%s)" % (path, error))
+        continue
+    if status in ("lost", "cancelled", "persistence_failed"):
+        if delete:
+            os.remove(path)
+        print("지웠습니다:" if delete else "지울 것:", at, keeper, status, name)
+        count += 1
+print("== 끝: %d개" % count)
+PY
+}
+old_runs
+```
+
+`== 끝: 0개`이면 4단계로 갑니다. 나온 줄은 명령을 시작한 시각, Keeper, 상태, 파일입니다. 그 명령은 끝까지
+돌았을 수도, 중간에 멈췄을 수도 있습니다. 0.90.0이 다시 돌리지는 않습니다. 같은 셸에서 지웁니다.
+
+```sh
+# [고치기-실행]
+: "${BACKUP:?[백업-1]부터 실행하세요}" && test -s "$BACKUP" && old_runs delete
+```
+
+- [찾기-실행]과 같은 수가 나와야 합니다. 다른 상태의 파일은 건드리지 않습니다.
+- 지운 기록을 기다리던 대화는 0.90.0을 켠 뒤 `unfinished`라는 답을 받고 이어집니다.
+- 「읽지 못했습니다」가 나온 파일은 지우지 않습니다. 권한 때문이면 풀고 다시 실행합니다. JSON이 깨진
+  파일은 0.89.0도 읽지 못하던 것이라 그대로 두어도 됩니다.
+
 ## 4. 검사하고 설치하기
 
 **서버: 멈춤.** 검사는 잃는 것이 없습니다.
@@ -1788,6 +1839,8 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
   적습니다. `operator_authority`를 `false`에서 바꿨다면 그것도 되돌립니다. 0.89.0은 선언의
   `arguments`를 모르므로 남기면 그 선언을 거절합니다.
 - 1-5에서 Operator Quiz의 선언을 지웠다면 복사해 둔 파일을 제자리에 둡니다.
+- 3-9에서 지운 기록은 되돌리지 않아도 됩니다. 0.89.0도 기록이 없으면 기다리던 대화에 `unfinished`라고
+  답합니다. 아래 순서로 백업을 풀면 지운 파일도 돌아옵니다.
 
 **사본을 가리키는 옛 선언은 0.89.0을 다시 설치한 뒤에만 켜집니다.** 아래 순서로 백업을 풀면 옛
 선언도 돌아오지만, 0.90.0이 설치된 채로 시작하면 거절합니다. 3번을 마친 뒤에 서버를 켭니다.

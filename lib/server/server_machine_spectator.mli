@@ -11,6 +11,8 @@ val start :
   sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> stop_promise:unit Eio.Promise.t ->
   machine:Machine_lane.t -> config:Workspace.config -> unit
 (** Run the selected machine's time only while its observer stream is open.
+    Streams open on one machine of a workspace share its time: one of them
+    runs it, and the next goes on when that one closes.
     Retry [Unavailable], but never replay [Outcome_unknown] or [Host_refusal]. *)
 
 module For_testing : sig

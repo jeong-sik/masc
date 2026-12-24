@@ -28,6 +28,21 @@ let step = ref (fun ~config ~machine ->
             | Lane_addon_call_context.Activity_unobserved detail) -> Host_refusal detail)
   | Machine_lane.Dos -> Ok ())
 
+(* One lock for each machine of a workspace. The stream that holds it runs the
+   machine's time; the others wait, and the next one goes on when it closes. *)
+let turns : (string * Machine_lane.t, Eio.Mutex.t) Hashtbl.t = Hashtbl.create 2
+let turns_mutex = Stdlib.Mutex.create ()
+
+let turn ~config ~machine =
+  let key = config.Workspace.base_path, machine in
+  Stdlib.Mutex.protect turns_mutex (fun () ->
+    match Hashtbl.find_opt turns key with
+    | Some turn -> turn
+    | None ->
+        let turn = Eio.Mutex.create () in
+        Hashtbl.add turns key turn;
+        turn)
+
 let start ~sw ~clock ~stop_promise ~machine ~config =
   if Eio.Promise.is_resolved stop_promise then ()
   else
@@ -47,7 +62,10 @@ let start ~sw ~clock ~stop_promise ~machine ~config =
         in
         ignore (Eio.Fiber.first
           (fun () -> Eio.Promise.await stop_promise; `Observer_closed)
-          (fun () -> Eio.Fiber.yield (); tick (); `Tick_stopped))
+          (fun () ->
+            Eio.Mutex.use_ro (turn ~config ~machine) (fun () ->
+              Eio.Fiber.yield (); tick ());
+            `Tick_stopped))
       with
       | Eio.Cancel.Cancelled _ as e -> raise e
       | exn ->

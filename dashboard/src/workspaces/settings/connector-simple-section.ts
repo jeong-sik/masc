@@ -65,7 +65,7 @@ function simpleConnectorKindOf(connectorId: string): SimpleConnectorKind {
 }
 
 // Safe read-only immutable SQLite command to discover opaque iMessage group `chat_identifier`
-// values without contending with Messages.app's live WAL locks on macOS Sequoia/Tahoe.
+// values without contending with Messages.app's live WAL locks.
 export const IMESSAGE_CHAT_LOOKUP_CMD =
   'sqlite3 -readonly "file:$HOME/Library/Messages/chat.db?mode=ro&immutable=1" "SELECT chat_identifier, display_name FROM chat ORDER BY ROWID DESC LIMIT 20;"'
 
@@ -180,7 +180,7 @@ function renderSetupGuide(
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">
               <li>
-                macOS <strong>시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한</strong>에서 MASC 서버를 실행하는 <strong>터미널/런처 앱</strong>을 허용하세요. (Sequoia/Tahoe에서 권한이 반영되지 않으면 토글을 껐다 켜세요.)
+                macOS <strong>시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한</strong>에서 MASC 서버를 실행하는 <strong>터미널/런처 앱</strong>을 허용하세요. (권한이 반영되지 않으면 토글을 껐다 켜세요.)
               </li>
               <li>
                 답장 전송을 위해 <strong>개인정보 보호 및 보안 → 자동화</strong>에서 <strong>메시지(Messages.app)</strong> 제어를 허용하고, 이 Mac의 메시지 앱을 Apple 계정에 로그인된 상태로 유지하세요.

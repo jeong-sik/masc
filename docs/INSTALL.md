@@ -838,6 +838,10 @@ anew with [the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90
 The guide has the command that says whether there is anything to write anew, and what
 changes in the prompt presets.
 
+Versions after `v0.90.0` refuse `provider` and `fallbacks` in `[web_search]` of
+`runtime.toml` and do not boot while they are there. **Before you install one**, follow
+[the guide from 0.90.0 to 0.91.0 (Korean)](guides/upgrade-0.90-to-0.91.ko.md).
+
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,
 and the dashboard again. To go back to an earlier version, use that tag's

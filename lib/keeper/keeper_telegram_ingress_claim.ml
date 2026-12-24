@@ -24,11 +24,12 @@ let decode body =
   let* json = match Yojson.Safe.from_string body with
     | value -> Ok value
     | exception Yojson.Json_error _ -> Error Invalid_claim in
-  match json with
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = ["identity";"operation_id";"schema_version"]
-      && List.assoc_opt "schema_version" fields = Some (`Int 1)
-      && (match List.assoc_opt "operation_id" fields with Some (`String id) -> String.trim id <> "" | _ -> false)
-      && (match List.assoc_opt "identity" fields with Some (`Assoc _) -> true | _ -> false) ->
+  let* fields =
+    Json_decode_fields.object_fields ~context:"Telegram prepared claim"
+      ~required:["schema_version";"operation_id";"identity"] json
+    |> Result.map_error (fun _ -> Invalid_claim) in
+  match List.assoc "schema_version" fields, List.assoc "operation_id" fields, List.assoc "identity" fields with
+  | `Int 1, `String id, `Assoc _ when String.trim id <> "" ->
     Keeper_chat_operation.canonical_json_string json |> Result.map_error (fun _ -> Invalid_claim)
   | _ -> Error Invalid_claim
 let read path =

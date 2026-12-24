@@ -1723,26 +1723,6 @@ let test_terminal_mirror_failure ~retry_memory () =
   check (list int) "only the first Keeper accepted" [ 1; 0 ] (List.map rows [ "alpha"; "beta" ])
 ;;
 
-let test_pending_replacement_survives_notification () =
-  with_workspace @@ fun config ->
-  with_broadcast_handler config [ "alpha" ] @@ fun () ->
-  let request_id = Workspace_request_id.(create () |> to_string) in
-  let path = marker_file config request_id in
-  let replace config ~request_id ~mention_delivery =
-    if mention_delivery = Masc_domain.Mention_accepted then
-      Workspace_utils.write_json config (receipt_file config request_id)
-        (Workspace_utils.read_json config path) in
-  let observer = Workspace_hooks.on_workspace_message_mutation_fn in
-  let previous = Atomic.exchange observer replace in
-  Fun.protect ~finally:(fun () -> Atomic.set observer previous)
-    (fun () -> ignore (Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
-          ~content:"@alpha interrupted notification" |> committed));
-  check bool "a pending replacement still needs the marker" true (Sys.file_exists path);
-  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
-  check int "the same Keeper can repair it" 1 report.already_accepted;
-  check bool "the repaired row is terminal" false (Sys.file_exists path)
-;;
-
 let test_divergent_receipt_mirror ~during_recovery () =
   with_workspace @@ fun disk ->
   let config = delivery_memory disk in
@@ -2454,62 +2434,6 @@ let test_explicit_fleet_and_plain_announcement () =
     (count_delivery_rows ~base_path:config.base_path ~keeper_name:"all" ~request_id:receipt.request_id)
 ;;
 
-let test_workspace_message_mutation_invalidates_the_workspace () =
-  with_workspace @@ fun config ->
-  Eio.Switch.run @@ fun sw ->
-  let unrelated_projection = ref 0 in
-  let read key counter =
-    Dashboard_cache.get_or_compute key ~ttl:120.0 (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      incr counter;
-      `Int !counter))
-  in
-  let recent ~posted_only =
-    let payload = Dashboard_workspace.payload ~config ~posted_only ~limit:1 ~ttl:120.0 () in
-    Yojson.Safe.from_string payload.raw_json
-    |> Yojson.Safe.Util.member "messages"
-    |> Yojson.Safe.Util.to_list
-    |> List.map (fun row -> Yojson.Safe.Util.(row |> member "request_id" |> to_string))
-  in
-  ignore (read "unrelated:message-mutation" unrelated_projection);
-  let previous = Atomic.get Workspace_hooks.on_workspace_message_mutation_fn in
-  Fun.protect
-    ~finally:(fun () ->
-      Atomic.set Workspace_hooks.on_workspace_message_mutation_fn previous;
-      Dashboard_cache.invalidate_all ())
-    (fun () ->
-      Broadcast_wakeup.install_workspace_message_mutation_invalidation ~sw;
-      (Atomic.get Workspace_hooks.on_workspace_message_mutation_fn)
-        config
-        ~request_id:"wmsg-00message0000001"
-        ~mention_delivery:Masc_domain.Mention_accepted;
-      ignore (read "unrelated:message-mutation" unrelated_projection);
-      check int "unrelated projection preserved" 1 !unrelated_projection;
-      check (list string) "full log starts empty" [] (recent ~posted_only:false);
-      check (list string) "post view starts empty" [] (recent ~posted_only:true);
-      let content = "Original committed system-record observation" in
-      let delivery = match Workspace.broadcast ~audience:Workspace_broadcast.System_record
-          config ~from_agent:"source-writer" ~content with
-        | Ok delivery -> delivery
-        | Error _ -> fail "the original workspace message did not commit" in
-      (match Workspace.find_broadcast ~request_id:delivery.request_id config
-          ~from_agent:"source-writer" ~content with
-       | Ok (Some stored) -> check string "hint retains the exact committed message"
-           delivery.request_id stored.request_id
-       | Ok None | Error _ -> fail "hint had no matching original message");
-      check (list string) "commit replaces the cached full log" [delivery.request_id]
-        (recent ~posted_only:false);
-      check (list string) "system record stays out of posts" [] (recent ~posted_only:true);
-      let posted =
-        Workspace.broadcast ~audience:Workspace_broadcast.Fleet_conversation
-          ~sender_origin:Masc_domain.External_request config ~from_agent:"source-writer" ~content
-        |> Result.get_ok
-      in
-      check (list string) "post replaces the cached post view" [posted.request_id]
-        (recent ~posted_only:true);
-      check (list string) "the same commit also replaces the full log" [posted.request_id]
-        (recent ~posted_only:false))
-;;
-
 let test_durable_fleet_recipient_projection_is_idempotent () =
   with_workspace @@ fun config ->
   persist_meta config "beta";
@@ -2781,8 +2705,6 @@ let () =
             (test_terminal_mirror_failure ~retry_memory:true)
         ; test_case "a current assignment mirror needs no write" `Quick
             test_assigned_retry_preserves_current_mirrors
-        ; test_case "recheck terminal state after mutation observers" `Quick
-            test_pending_replacement_survives_notification
         ; test_case "preserve a divergent local receipt on settlement" `Quick
             (test_divergent_receipt_mirror ~during_recovery:false)
         ; test_case "preserve a divergent local receipt on reconstruction" `Quick
@@ -2803,7 +2725,5 @@ let () =
             test_external_public_notice_and_replay
         ; test_case "explicit fleet, Keeper and operator announcements stay ambient" `Quick
             test_explicit_fleet_and_plain_announcement
-        ; test_case "message mutation invalidates the workspace" `Quick
-            test_workspace_message_mutation_invalidates_the_workspace
         ] )
     ]

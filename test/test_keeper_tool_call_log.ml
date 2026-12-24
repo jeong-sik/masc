@@ -3,7 +3,7 @@
 open Masc
 
 (* [Keeper_tool_call_log.read_recent] and
-   [Dashboard_http_tool_quality.aggregate] answer [Error Index_unavailable]
+   [Dashboard_http_tool_quality.aggregate_summary] answer [Error Index_unavailable]
    when the read index cannot be read (audit F397). Every case in this file
    exercises rows, so the failure is the case's failure. *)
 let read_recent ?keeper_name ?n () =
@@ -13,7 +13,7 @@ let read_recent ?keeper_name ?n () =
 
 let aggregate ?n ?window_hours () =
   let sampling = Dashboard_http_tool_quality.select_sampling ?n ?window_hours () in
-  match Dashboard_http_tool_quality.aggregate sampling with
+  match Dashboard_http_tool_quality.aggregate_summary sampling with
   | Ok summary -> summary
   | Error (Keeper_tool_call_log.Index_unavailable detail) -> Alcotest.fail detail
 
@@ -1732,11 +1732,11 @@ let test_non_object_input_still_logs_action_radius () =
          | _ -> false)
     | _ -> Alcotest.fail "expected exactly one entry")
 
-let find_bucket name json =
-  json
-  |> Yojson.Safe.Util.to_list
-  |> List.find (fun item ->
-         Safe_ops.json_string_opt "name" item = Some name)
+let calls_of name rows =
+  (List.find
+     (fun (row : Dashboard_http_tool_quality.Summary.rate_row) -> String.equal row.name name)
+     rows)
+    .calls
 
 let test_dashboard_aggregate_groups_runtime_fields () =
   with_tmp_log (fun () ->
@@ -1759,54 +1759,17 @@ let test_dashboard_aggregate_groups_runtime_fields () =
       ~thinking_enabled:true
       ~runtime_profile:"local_qwen3_27b_only" ();
     let summary = aggregate ~n:10 () in
-    Alcotest.(check (option string)) "sampling mode present"
-      (Some "recent_n")
-      (Safe_ops.json_string_opt "sampling_mode" summary);
-    Alcotest.(check int) "sample limit echoed" 10
-      (Safe_ops.json_int ~default:0 "sample_limit" summary);
-    Alcotest.(check (option string)) "dashboard source"
-      (Some "tool_call_io")
-      (Safe_ops.json_string_opt "source" summary);
-    Alcotest.(check (option string)) "dashboard producer"
-      (Some "keeper_hooks_agent_core|mcp_server_eio_call_tool")
-      (Safe_ops.json_string_opt "producer" summary);
-    Alcotest.(check (option string)) "dashboard surface"
-      (Some "/api/v1/dashboard/tool-quality")
-      (Safe_ops.json_string_opt "dashboard_surface" summary);
-    Alcotest.(check bool) "dashboard durable store present" true
-      (Safe_ops.json_string ~default:"" "durable_store" summary <> "");
-    Alcotest.(check int) "source entry count" 2
-      (Safe_ops.json_int ~default:0 "entry_count" summary);
-    Alcotest.(check bool) "source store exists" true
-      (Safe_ops.json_bool ~default:false "exists" summary);
-    Alcotest.(check (option string)) "source health ok"
-      (Some "ok")
-      (Safe_ops.json_string_opt "health" summary);
-    Alcotest.(check bool) "latest age present" true
-      (Safe_ops.json_float_opt "latest_age_s" summary |> Option.is_some);
-    let by_model = Yojson.Safe.Util.member "by_model" summary in
-    let by_runtime = Yojson.Safe.Util.member "by_runtime" summary in
-    let by_lane = Yojson.Safe.Util.member "by_lane" summary in
-    let by_thinking = Yojson.Safe.Util.member "by_thinking_mode" summary in
-    let by_tool_choice = Yojson.Safe.Util.member "by_tool_choice" summary in
-    let runtime_bucket = find_bucket "runtime" by_model in
-    let primary_runtime_bucket = find_bucket "primary" by_runtime in
-    let local_runtime_bucket = find_bucket "local_qwen3_27b_only" by_runtime in
-    let retry_bucket = find_bucket "retry" by_lane in
-    let enabled_bucket = find_bucket "enabled" by_thinking in
-    let auto_bucket = find_bucket "auto" by_tool_choice in
-    Alcotest.(check int) "runtime bucket calls" 2
-      (Safe_ops.json_int ~default:0 "calls" runtime_bucket);
+    Alcotest.(check int) "both calls are counted" 2 summary.total;
+    Alcotest.(check int) "runtime bucket calls" 2 (calls_of "runtime" summary.by_model);
     Alcotest.(check int) "primary runtime bucket calls" 1
-      (Safe_ops.json_int ~default:0 "calls" primary_runtime_bucket);
+      (calls_of "primary" summary.by_runtime);
     Alcotest.(check int) "local runtime bucket calls" 1
-      (Safe_ops.json_int ~default:0 "calls" local_runtime_bucket);
-    Alcotest.(check int) "retry bucket calls" 1
-      (Safe_ops.json_int ~default:0 "calls" retry_bucket);
+      (calls_of "local_qwen3_27b_only" summary.by_runtime);
+    Alcotest.(check int) "retry bucket calls" 1 (calls_of "retry" summary.by_lane);
     Alcotest.(check int) "enabled thinking calls" 1
-      (Safe_ops.json_int ~default:0 "calls" enabled_bucket);
+      (calls_of "enabled" summary.by_thinking_mode);
     Alcotest.(check int) "auto tool_choice calls" 2
-      (Safe_ops.json_int ~default:0 "calls" auto_bucket))
+      (calls_of "auto" summary.by_tool_choice))
 
 let test_dashboard_aggregate_missing_runtime_profile_is_unknown () =
   with_tmp_log (fun () ->
@@ -1820,14 +1783,11 @@ let test_dashboard_aggregate_missing_runtime_profile_is_unknown () =
       ~duration_ms:1.0
       ();
     let summary = aggregate ~n:10 () in
-    let by_runtime = Yojson.Safe.Util.member "by_runtime" summary in
-    let unknown_bucket =
-      find_bucket Dashboard_http_tool_quality.unknown_runtime_profile_bucket by_runtime
-    in
     Alcotest.(check int)
       "missing runtime profile goes to unknown bucket"
       1
-      (Safe_ops.json_int ~default:0 "calls" unknown_bucket))
+      (calls_of Dashboard_http_tool_quality.unknown_runtime_profile_bucket
+         summary.by_runtime))
 
 let test_dashboard_aggregate_excludes_typed_deferred_from_failure_rate () =
   with_tmp_log (fun () ->
@@ -1852,19 +1812,19 @@ let test_dashboard_aggregate_excludes_typed_deferred_from_failure_rate () =
     Alcotest.(check int)
       "deferred remains visible as typed neutral outcome"
       1
-      (Safe_ops.json_int ~default:0 "deferred" summary);
+      summary.deferred;
     Alcotest.(check int)
       "deferred excluded from settled quality total"
       0
-      (Safe_ops.json_int ~default:(-1) "total" summary);
+      summary.total;
     Alcotest.(check int)
       "deferred is not a failure"
       0
-      (Safe_ops.json_int ~default:(-1) "failure" summary);
+      summary.failure;
     Alcotest.(check bool)
       "deferred is absent from settled per-tool rates"
       true
-      Yojson.Safe.Util.(member "by_tool" summary |> to_list |> List.is_empty))
+      (List.is_empty summary.by_tool))
 
 let test_dashboard_aggregate_separates_unsettled_from_malformed () =
   with_tmp_log_dir (fun dir ->
@@ -1896,11 +1856,11 @@ let test_dashboard_aggregate_separates_unsettled_from_malformed () =
          ]);
     let summary = aggregate ~n:10 () in
     Alcotest.(check int) "known unknown wire outcomes stay readable" 2
-      (Safe_ops.json_int ~default:(-1) "unsettled" summary);
+      summary.unsettled;
     Alcotest.(check int) "unknown disposition token is malformed" 1
-      (Safe_ops.json_int ~default:(-1) "malformed" summary);
+      summary.malformed;
     Alcotest.(check int) "unsettled rows stay out of settled total" 0
-      (Safe_ops.json_int ~default:(-1) "total" summary))
+      summary.total)
 
 (* A composition writes one [tool_call] row per step and one [composition_run]
    summary row for the whole run. The summary is not another call: counting it
@@ -1933,14 +1893,14 @@ let test_dashboard_aggregate_does_not_count_the_composition_summary () =
          ~wire_outcome:"ok");
     let summary = aggregate ~n:10 () in
     Alcotest.(check int) "the two steps are the calls" 2
-      (Safe_ops.json_int ~default:(-1) "total" summary);
+      summary.total;
     Alcotest.(check int) "only a step's success counts" 1
-      (Safe_ops.json_int ~default:(-1) "success" summary);
+      summary.success;
     Alcotest.(check int) "the summary is not malformed" 0
-      (Safe_ops.json_int ~default:(-1) "malformed" summary);
+      summary.malformed;
     let tools =
-      Yojson.Safe.Util.(member "by_tool" summary |> to_list)
-      |> List.filter_map (Safe_ops.json_string_opt "name")
+      summary.by_tool
+      |> List.map (fun (row : Dashboard_http_tool_quality.Summary.tool_row) -> row.rate.name)
       |> List.sort String.compare
     in
     Alcotest.(check (list string)) "the summary row is not a tool's call"
@@ -1965,9 +1925,14 @@ let test_dashboard_aggregate_names_an_unknown_record_kind_malformed () =
          ]);
     let summary = aggregate ~n:10 () in
     Alcotest.(check int) "a record kind nothing writes is malformed" 1
-      (Safe_ops.json_int ~default:(-1) "malformed" summary);
+      summary.malformed;
     Alcotest.(check int) "and enters no total" 0
-      (Safe_ops.json_int ~default:(-1) "total" summary))
+      summary.total)
+
+let hour_row hour (summary : Dashboard_http_tool_quality.Summary.t) =
+  List.find
+    (fun (row : Dashboard_http_tool_quality.Summary.hour_row) -> String.equal row.hour hour)
+    summary.hourly_trend
 
 let test_dashboard_hourly_trend_numeric_ts () =
   with_tmp_log_dir (fun dir ->
@@ -1994,20 +1959,9 @@ let test_dashboard_hourly_trend_numeric_ts () =
         tm.Unix.tm_mday
         tm.Unix.tm_hour
     in
-    let hourly =
-      aggregate ~n:10 ()
-      |> Yojson.Safe.Util.member "hourly_trend"
-      |> Yojson.Safe.Util.to_list
-    in
-    let bucket =
-      List.find (fun item ->
-        Safe_ops.json_string_opt "hour" item = Some expected_hour
-      ) hourly
-    in
-    Alcotest.(check int) "hour bucket calls" 1
-      (Safe_ops.json_int ~default:0 "calls" bucket);
-    Alcotest.(check int) "hour bucket success" 1
-      (Safe_ops.json_int ~default:0 "success" bucket))
+    let bucket = hour_row expected_hour (aggregate ~n:10 ()) in
+    Alcotest.(check int) "hour bucket calls" 1 bucket.hour_calls;
+    Alcotest.(check int) "hour bucket success" 1 bucket.hour_success)
 
 (* The trend carries the bytes each hour's results returned: the sum of the
    rows' [result_bytes]. A row without [result_bytes] is malformed, dropped
@@ -2039,11 +1993,6 @@ let test_dashboard_hourly_trend_sums_result_bytes () =
       ; row ~result_bytes:7 hour_b
       ];
     let summary = aggregate ~n:10 () in
-    let hourly =
-      summary
-      |> Yojson.Safe.Util.member "hourly_trend"
-      |> Yojson.Safe.Util.to_list
-    in
     let hour_key ts =
       let tm = Unix.gmtime (Float.of_int ts) in
       Printf.sprintf "%04d-%02d-%02dT%02d"
@@ -2052,19 +2001,15 @@ let test_dashboard_hourly_trend_sums_result_bytes () =
         tm.Unix.tm_mday
         tm.Unix.tm_hour
     in
-    let bucket ts =
-      List.find
-        (fun item -> Safe_ops.json_string_opt "hour" item = Some (hour_key ts))
-        hourly
-    in
+    let bucket ts = hour_row (hour_key ts) summary in
     Alcotest.(check int) "first hour sums its two results" 42
-      (Safe_ops.json_int ~default:(-1) "result_bytes" (bucket hour_a));
+      (bucket hour_a).hour_result_bytes;
     Alcotest.(check int) "first hour counts only the two sized calls" 2
-      (Safe_ops.json_int ~default:(-1) "calls" (bucket hour_a));
+      (bucket hour_a).hour_calls;
     Alcotest.(check int) "second hour" 7
-      (Safe_ops.json_int ~default:(-1) "result_bytes" (bucket hour_b));
+      (bucket hour_b).hour_result_bytes;
     Alcotest.(check int) "the row without result_bytes is malformed" 1
-      (Safe_ops.json_int ~default:(-1) "malformed" summary))
+      summary.malformed)
 
 let test_dashboard_aggregate_window_hours () =
   with_tmp_log_dir (fun dir ->
@@ -2098,14 +2043,13 @@ let test_dashboard_aggregate_window_hours () =
          ]);
     List.iter (fun (window_hours, total) ->
       let summary = aggregate ~n:1 ~window_hours () in
-      Alcotest.(check (option string)) "window sampling mode"
-        (Some "window_hours") (Safe_ops.json_string_opt "sampling_mode" summary);
       Alcotest.(check int) "window retains the matching rows without a recent cap" total
-        (Safe_ops.json_int ~default:0 "total" summary);
-      Alcotest.(check (option int)) "sample limit omitted" None
-        (Safe_ops.json_int_opt "sample_limit" summary);
+        summary.total;
       Alcotest.(check (option (float 0.0001))) "direct windows are not route-clamped"
-        (Some window_hours) (Safe_ops.json_float_opt "window_hours" summary))
+        (Some window_hours)
+        (match summary.sampling with
+         | Dashboard_http_tool_quality.Window_hours hours -> Some hours
+         | Dashboard_http_tool_quality.Recent_n _ -> None))
       [0.01, 0; 24., 1; 200., 2])
 
 let test_dashboard_aggregate_drops_rows_without_result_bytes () =
@@ -2138,18 +2082,18 @@ let test_dashboard_aggregate_drops_rows_without_result_bytes () =
          ]);
     let summary = aggregate ~n:10 () in
     Alcotest.(check int) "malformed row counted" 1
-      (Safe_ops.json_int ~default:(-1) "malformed" summary);
+      summary.malformed;
     Alcotest.(check int) "malformed row excluded from total" 1
-      (Safe_ops.json_int ~default:(-1) "total" summary);
+      summary.total;
     Alcotest.(check int) "malformed row excluded from failures" 0
-      (Safe_ops.json_int ~default:(-1) "failure" summary);
-    let masc_status =
-      find_bucket "masc_status" (Yojson.Safe.Util.member "by_tool" summary)
-    in
+      summary.failure;
     Alcotest.(check int) "malformed row excluded from per-tool calls" 1
-      (Safe_ops.json_int ~default:(-1) "calls" masc_status);
+      (calls_of "masc_status"
+         (List.map
+            (fun (row : Dashboard_http_tool_quality.Summary.tool_row) -> row.rate)
+            summary.by_tool));
     Alcotest.(check bool) "malformed row excluded from failure categories" true
-      Yojson.Safe.Util.(member "failure_categories" summary |> to_list |> List.is_empty))
+      (List.is_empty summary.failure_categories))
 
 let test_dashboard_aggregate_only_malformed_rows_is_empty_summary () =
   with_tmp_log_dir (fun dir ->
@@ -2168,9 +2112,9 @@ let test_dashboard_aggregate_only_malformed_rows_is_empty_summary () =
          ]);
     let summary = aggregate ~n:10 () in
     Alcotest.(check int) "malformed row counted" 1
-      (Safe_ops.json_int ~default:(-1) "malformed" summary);
+      summary.malformed;
     Alcotest.(check int) "nothing aggregated" 0
-      (Safe_ops.json_int ~default:(-1) "total" summary))
+      summary.total)
 
 let test_append_failure_records_coverage_gap () =
   with_tmp_corrupt_tool_call_store (fun ~dir:_ ~masc_root ->
@@ -2196,59 +2140,6 @@ let test_append_failure_records_coverage_gap () =
         (Some "trace-gap")
       (Safe_ops.json_string_opt "trace_id" gap)
     | _ -> Alcotest.fail "expected exactly one coverage gap")
-
-let test_dashboard_aggregate_surfaces_coverage_gap () =
-  with_tmp_log_dir (fun dir ->
-    let masc_root = Filename.concat dir ".masc" in
-    Telemetry_coverage_gap.record
-      ~masc_root
-      ~source:"tool_call_io"
-      ~producer:"keeper_hooks_agent_core"
-      ~durable_store:(Filename.concat masc_root "tool_calls")
-      ~dashboard_surface:"/api/v1/keepers/:name/tool-calls"
-      ~stale_reason:"tool_call_io_append_failed"
-      ~keeper_name:"k"
-      ~trace_id:"trace-gap"
-      ();
-    let summary = aggregate ~n:10 () in
-    Alcotest.(check (option string)) "coverage gap health"
-      (Some "coverage_gap")
-      (Safe_ops.json_string_opt "health" summary);
-    Alcotest.(check (option string)) "coverage gap stale reason"
-      (Some "tool_call_io_append_failed")
-      (Safe_ops.json_string_opt "stale_reason" summary);
-    Alcotest.(check int) "coverage gap count" 1
-      (Safe_ops.json_int ~default:0 "coverage_gap_count" summary))
-
-let test_dashboard_aggregate_ignores_recovered_coverage_gap () =
-  with_tmp_log_dir (fun dir ->
-    let masc_root = Filename.concat dir ".masc" in
-    Telemetry_coverage_gap.record
-      ~masc_root
-      ~source:"tool_call_io"
-      ~producer:"keeper_hooks_agent_core"
-      ~durable_store:(Filename.concat masc_root "tool_calls")
-      ~dashboard_surface:"/api/v1/keepers/:name/tool-calls"
-      ~stale_reason:"tool_call_io_append_failed"
-      ~keeper_name:"k"
-      ~trace_id:"trace-gap"
-      ();
-    Keeper_tool_call_log.log_call
-      ~keeper_name:"k" ~tool_name:"masc_status"
-      ~input:(`Assoc []) ~output_text:"ok" ~result_bytes:2
-      ~wire_outcome:Tool_result.Ok ~duration_ms:2.0
-      ~trace_id:"trace-recovered" ();
-    let summary = aggregate ~n:10 () in
-    Alcotest.(check (option string)) "recovered gap health"
-      (Some "ok")
-      (Safe_ops.json_string_opt "health" summary);
-    Alcotest.(check (option string)) "recovered gap stale reason cleared"
-      None
-      (Safe_ops.json_string_opt "stale_reason" summary);
-    Alcotest.(check int) "historical gap count" 1
-      (Safe_ops.json_int ~default:0 "coverage_gap_count" summary);
-    Alcotest.(check int) "active gap count" 0
-      (Safe_ops.json_int ~default:(-1) "active_coverage_gap_count" summary))
 
 (* ── UTF-8 sanitization ────────────────────────────── *)
 
@@ -4488,10 +4379,6 @@ let () =
             test_dashboard_aggregate_only_malformed_rows_is_empty_summary
         ; eio_test "append failure records coverage gap"
             test_append_failure_records_coverage_gap
-        ; eio_test "dashboard aggregate surfaces coverage gap"
-            test_dashboard_aggregate_surfaces_coverage_gap
-        ; eio_test "dashboard aggregate ignores recovered coverage gap"
-            test_dashboard_aggregate_ignores_recovered_coverage_gap
         ] )
     ; ( "utf8_sanitize",
         [ eio_test "invalid UTF-8 bytes scrubbed before persist"

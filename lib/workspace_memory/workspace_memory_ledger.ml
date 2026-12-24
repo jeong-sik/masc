@@ -551,12 +551,6 @@ let read_current ~base_path =
     | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
       Error (ledger_path ^ ": not a regular file")
 
-let check_readable ~base_path =
-  try Result.map (fun _ -> ()) (read_current ~base_path) with
-  | Unix.Unix_error (Unix.ENOENT, _, _) -> io (fun () -> require_base ~base_path)
-  | Unix.Unix_error (error, fn, arg) ->
-    Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message error))
-
 let observe_world_memory ~base_path =
   match io (fun () -> require_base ~base_path) with
   | Error detail -> Unavailable detail

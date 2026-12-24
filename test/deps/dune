@@ -148,8 +148,6 @@
   (re_export masc.keeper_execution_scope)
   (re_export masc.keeper_contract)
   (re_export masc.keeper_tool_call_index)
-  ;; Attribution leaf sub-library.
-  (re_export masc.attribution)
   ;; Execution policy leaf sub-library.
   (re_export masc.exec_policy)
   (re_export masc.keeper_registry)

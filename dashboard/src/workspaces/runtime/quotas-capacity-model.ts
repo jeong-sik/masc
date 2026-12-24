@@ -1,9 +1,9 @@
 /**
  * Pure turn economics and 7-day sustainable concurrent Keeper capacity model.
  *
- * All numbers derive strictly from observed ledger metrics (`GET /api/v1/runtime/metrics`,
+ * All numbers derive strictly from observed ledger metrics (`Query.runtimeMetrics`,
  * `GET /api/v1/dashboard/keeper-costs?window=1440`) and provider-reported quota windows
- * (`GET /api/v1/runtime/accounts`, `GET /api/v1/dashboard/provider-usage-history`).
+ * (`GET /api/v1/runtime/accounts`, `Query.providerUsageHistory`).
  *
  * Quota windows do NOT roll over unused percentage across resets: `computePoolEnvelope`
  * models each window cycle as a bounded interval `[start, end, amountPct]` clipped to

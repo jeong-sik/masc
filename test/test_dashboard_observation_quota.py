@@ -155,8 +155,8 @@ def main():
                 assert status == 429 and json.loads(raw)['message'] == 'Per-agent rate limit exceeded', (status, raw)
                 status, raw = http('/api/v1/dashboard/browser-lane/interact', {})
                 assert status == 429 and json.loads(raw)['message'] == 'Per-agent rate limit exceeded', (status, raw)
-                permission_reads = ('/api/v1/dashboard/workspace-memory-context',
-                                    '/api/v1/dashboard/standalone-lanes')
+                permission_reads = ('/api/v1/dashboard/workspace-memory-curator',
+                                    '/api/v1/operator/digest')
                 for path in permission_reads:
                     status, raw = http(path)
                     assert status == 200, (path, status, raw)

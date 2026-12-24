@@ -1,4 +1,4 @@
-(** Precondition, attribution, and snapshot invariant tests for
+(** Precondition and snapshot invariant tests for
     [test_keeper_state_machine].
 
     This module is compiled into the [test_keeper_state_machine] executable;
@@ -8,32 +8,11 @@ open Alcotest
 
 module SM = Keeper_state_machine
 module IC = Masc.Keeper_invariant_check
-module A = Attribution
 
 (** Healthy running conditions. *)
 let running_conditions : SM.conditions =
   { SM.default_conditions with fiber_alive = true }
 ;;
-
-(** Apply event and extract the result, failing on error. *)
-let apply_ok ~current_phase ~conditions ~event =
-  match SM.apply_event ~current_phase ~conditions ~event ~now:1000.0 with
-  | Ok tr -> tr
-  | Error e -> fail (SM.transition_error_to_string e)
-;;
-
-(** Apply event and extract the error, failing on success. *)
-let apply_err ~current_phase ~conditions ~event =
-  match SM.apply_event ~current_phase ~conditions ~event ~now:1000.0 with
-  | Ok tr ->
-    fail
-      (Printf.sprintf
-         "expected error but got transition %s -> %s"
-         (SM.phase_to_string tr.prev_phase)
-         (SM.phase_to_string tr.new_phase))
-  | Error e -> e
-;;
-
 
 (* ── Event precondition coverage ───────────────────────── *)
 
@@ -93,111 +72,6 @@ let test_no_precondition_fires_from_healthy_running () =
       | Some reason ->
         failf "%s hit a precondition from healthy Running: %s" (event_tag event) reason)
     all_events
-;;
-
-let outcome_kind_of = function
-  | A.Passed -> "passed"
-  | A.Policy_failed _ -> "policy_failed"
-  | A.Transition_blocked _ -> "transition_blocked"
-  | A.Partial_pass _ -> "partial_pass"
-;;
-
-let test_attribution_ok_passed () =
-  let tr =
-    apply_ok
-      ~current_phase:SM.Running
-      ~conditions:running_conditions
-      ~event:SM.Operator_pause
-  in
-  let attr = SM.attribution_of_transition ~event:SM.Operator_pause (Ok tr) in
-  check string "gate" "keeper_fsm" attr.gate;
-  check bool "origin=Det" true (attr.origin = A.Det);
-  check string "outcome kind" "passed" (outcome_kind_of attr.outcome);
-  (* Evidence carries event + phase info. *)
-  match attr.evidence with
-  | `Assoc fields ->
-    check bool "evidence has event" true (List.mem_assoc "event" fields);
-    check bool "evidence has from_phase" true (List.mem_assoc "from_phase" fields);
-    check bool "evidence has to_phase" true (List.mem_assoc "to_phase" fields);
-    check bool "evidence has timestamp" true (List.mem_assoc "timestamp" fields)
-  | _ -> Alcotest.fail "evidence must be object"
-;;
-
-let test_attribution_invalid_transition_blocked () =
-  (* Build a synthetic transition_error (no legitimate apply_event path
-     in this FSM emits Invalid_transition outside guard violations — we
-     test the converter directly). *)
-  let err =
-    SM.Invalid_transition
-      { from_phase = SM.Running
-      ; to_phase = SM.Draining
-      ; reason = "guard violation: cannot drain while running"
-      }
-  in
-  let attr = SM.attribution_of_transition ~event:SM.Stop_requested (Error err) in
-  match attr.outcome with
-  | A.Transition_blocked { from_state; to_state; reason } ->
-    check string "from_state" "running" from_state;
-    check string "to_state" "draining" to_state;
-    check string "reason" "guard violation: cannot drain while running" reason
-  | other -> Alcotest.fail ("expected Transition_blocked, got " ^ outcome_kind_of other)
-;;
-
-let test_attribution_terminal_policy_failed () =
-  let terminal_cond =
-    { SM.default_conditions with
-      stop_requested = true
-    ; fiber_alive = false
-    }
-  in
-  let result =
-    SM.apply_event
-      ~current_phase:SM.Stopped
-      ~conditions:terminal_cond
-      ~event:SM.Operator_resume
-      ~now:0.0
-  in
-  let attr = SM.attribution_of_transition ~event:SM.Operator_resume result in
-  (match result with
-   | Error (SM.Terminal_state _) -> ()
-   | _ -> Alcotest.fail "expected Terminal_state for event on Stopped phase");
-  match attr.outcome with
-  | A.Policy_failed { reason } ->
-    check
-      bool
-      "reason mentions terminal"
-      true
-      (Astring.String.is_infix ~affix:"terminal" reason);
-    check
-      bool
-      "reason mentions stopped phase"
-      true
-      (Astring.String.is_infix ~affix:"stopped" reason)
-  | other -> Alcotest.fail ("expected Policy_failed, got " ^ outcome_kind_of other)
-;;
-
-let test_attribution_gate_and_origin_invariant () =
-  (* Every attribution produced by this gate must carry gate="keeper_fsm"
-     and origin=Det, regardless of the outcome branch. *)
-  let cases : (SM.event * (SM.transition_result, SM.transition_error) result) list =
-    [ ( SM.Operator_pause
-      , Ok
-          (apply_ok
-             ~current_phase:SM.Running
-             ~conditions:running_conditions
-             ~event:SM.Operator_pause) )
-    ; ( SM.Stop_requested
-      , Error
-          (SM.Invalid_transition
-             { from_phase = SM.Running; to_phase = SM.Draining; reason = "test" }) )
-    ]
-  in
-  List.iter
-    (fun (event, result) ->
-       let attr = SM.attribution_of_transition ~event result in
-       check string "gate invariant" "keeper_fsm" attr.gate;
-       check bool "origin=Det invariant" true (attr.origin = A.Det))
-    cases
 ;;
 
 let test_pre_operator_clear_no_extra_precondition () =

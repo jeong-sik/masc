@@ -6,7 +6,6 @@
     no-ops; the runtime overrides each ref via the wiring in
     [lib/workspace.ml]. *)
 
-
 type activity_entity = { kind: string; id: string }
 
 type operator_actor_source =
@@ -171,15 +170,6 @@ val confirm_workspace_mention_fn :
   (base_path:string -> recipient:Keeper_id.Keeper_name.t -> request_id:string ->
    (unit, string) result) Atomic.t
 
-(** A workspace message's authoritative row was committed or its delivery
-    state changed. Runtime wiring invalidates the workspace message view. *)
-val on_workspace_message_mutation_fn :
-  (Workspace_utils_backend_setup.config ->
-   request_id:string ->
-   mention_delivery:Masc_domain.message_mention_delivery ->
-   unit)
-    Atomic.t
-
 val operator_pending_confirm_trace_id_fn : (string -> string) Atomic.t
 
 val operator_pending_confirm_upsert_fn :
@@ -335,7 +325,6 @@ val verification_notify_verdict_fn :
    verification_id:string ->
    decision:[ `Approve of string | `Reject of string ] ->
    unit) Atomic.t
-
 
 (** Acceleration hint for either verdict after its delivery obligation commits.
     The runtime owns retries; an absent callback never loses the obligation. *)

@@ -285,7 +285,7 @@ type runtime_history_ready =
   ; rh_runtimes : runtime_history_row list
   }
 
-(** The typed history behind {!runtime_metrics_json}. A failed decision-log
+(** What [Query.runtimeMetrics] answers from. A failed decision-log
     read is [Runtime_history_unavailable], never empty or partial totals
     labelled as ready. *)
 type runtime_history =
@@ -294,31 +294,3 @@ type runtime_history =
 
 val runtime_history :
   bucket_minutes:int -> Model_inference_metrics_kept.reading -> runtime_history
-
-(** Operator-only runtime history of a reading
-    ({!Model_inference_metrics_kept.refresh}). A decision counts as one turn
-    of the exact runtime that answered it. A reading no decision describes
-    (an earlier request of the turn, every request of a failed turn) counts
-    for the runtime its attempt ran on: it adds to that runtime's usage and
-    cache totals and to its [reading_count], never to its turns, outcomes,
-    latency or cost. A decision whose turn row the ledger lacks counts as a
-    turn without usage: the ledger records that spend, if at all, as
-    readings. Unpaired turn cost rows and decisions without an answerer
-    remain unattributed. Each runtime carries [bucket_minutes] buckets
-    counted the same way; a row falls in the bucket of the time the ledger
-    or the decision log wrote it, so a turn's usage lands when the turn
-    settled. A non-positive [bucket_minutes] leaves the buckets empty. The
-    window and store diagnostics accompany the samples. A failed
-    decision-log read returns an unavailable history, never empty or
-    partial totals labelled as ready. *)
-val runtime_metrics_json :
-  observed_at:float
-  -> window_minutes:int
-  -> bucket_minutes:int
-  -> Model_inference_metrics_kept.reading
-  -> Yojson.Safe.t
-
-(** {!runtime_metrics_json} of a reading from nothing kept: every file the
-    window touches read whole. *)
-val compute_runtime_metrics_json :
-  base_path:string -> window_minutes:int -> bucket_minutes:int -> Yojson.Safe.t

@@ -508,7 +508,7 @@ val human_runtime_slot_label :
 
 (** {1 Exact Lanes} *)
 
-(** [/api/v1/dashboard/exact-lane-runs] merges three registries. Each names
+(** [Query.laneRuns] merges three registries. Each names
     its statuses with its own [status_label]: [Exact_lane_run_registry],
     [Verification_run_registry] and [Goal_verification_run_registry]. *)
 type exact_output_status =

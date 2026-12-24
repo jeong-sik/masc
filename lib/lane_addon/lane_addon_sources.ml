@@ -35,8 +35,7 @@ let kind_to_string = function
 
 let kind_of_string s = List.find_opt (fun v -> String.equal (kind_to_string v) s) all_of_kind
 
-(* Which Browser Lane backend can be read as a [browser_document] source, and
-   how. [offers] and [parse] both read this one match. *)
+(* How each Browser Lane backend is read as a [browser_document] source. *)
 type document_observer =
   | Operator_client_observer
 
@@ -46,24 +45,6 @@ let document_observer = function
 let kind_of_machine = function
   | Machine_lane.Msx -> Msx_capture_kind
   | Machine_lane.Dos -> Dos_capture_kind
-
-let offers : Lane_id.builtin -> kind list = function
-  | Lane_id.Exact
-      ( Standalone_lane.Librarian | Standalone_lane.Hitl_auto_judge
-      | Standalone_lane.Board_attention
-      | Standalone_lane.Verifier
-      | Standalone_lane.Candle_appraiser
-      | Standalone_lane.Librarian_memory
-      | Standalone_lane.Workspace_memory_curator ) -> []
-  | Lane_id.Browser lane ->
-    (match document_observer lane with
-     | Operator_client_observer -> [ Browser_document_kind ])
-  | Lane_id.Machine machine -> [ kind_of_machine machine ]
-
-let observable_browser_lanes =
-  List.filter
-    (fun lane -> List.mem Browser_document_kind (offers (Lane_id.Browser lane)))
-    Browser_lane.Lane_name.all
 
 let text fields key = match List.assoc_opt key fields with
   | Some (`String value) when String.trim value <> "" -> Ok value
@@ -109,7 +90,7 @@ let parse_source = function
            let* selection = match lane with
              | None ->
                Error ("browser source requires "
-                      ^ String.concat " or " (List.map Browser_lane.Lane_name.to_wire observable_browser_lanes)
+                      ^ String.concat " or " (List.map Browser_lane.Lane_name.to_wire Browser_lane.Lane_name.all)
                       ^ " lane")
              | Some lane ->
                (match document_observer lane, client_id with

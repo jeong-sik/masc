@@ -635,16 +635,6 @@ type inventory_instance = {
   configuration : configuration_owner option;
   presence : inventory_presence; phase : Lane_addon_types.phase;
 }
-(** Why one retained binding record cannot be read. [Store_unreadable] is a
-    file or directory the store could not read; the others describe a record
-    that was read and does not parse. *)
-type retained_fault_reason =
-  | Store_unreadable of string
-  | Read_authority_absent
-  | Visibility_invalid
-  | Source_access_invalid
-  | Record_invalid of string
-val retained_fault_message : retained_fault_reason -> string
 val check_retained_binding : Yojson.Safe.t -> (unit, string) result
 (** The reads configuration application, Inspect and restart recovery make of
     one retained binding record (its instance id and sequence, then
@@ -654,7 +644,7 @@ val check_retained_binding : Yojson.Safe.t -> (unit, string) result
     evidence. A per-instance read of that one instance (Inspect by id, Observe,
     Detach, the evidence freeze) still refuses it. Reads and writes nothing. *)
 val check_inventory_record : path:string -> Yojson.Safe.t -> (unit, string) result
-(** The record decoder {!inventory} applies to the retained binding file at
+(** The record decoder the operator's Inspect applies to the retained binding file at
     [path], including its filename identity, with the same exemption for a
     detached record that names its declaration. Reads and writes nothing. *)
 val native_claims_directory : string
@@ -665,57 +655,14 @@ val is_installation_slot : string -> bool
     installation's claim slot as this module creates it. The host recovering
     an installation reads its cleanup descriptor through
     {!Browser_addon_socket}. *)
-type retained_owner = Owned_by of configuration_owner | Unowned | Owner_unreadable
-(** Whose record it is. [Unowned] is a manual attach, which belongs to no
-    declaration. [Owner_unreadable] is a record whose configuration cannot be
-    read, so it could belong to any declaration. *)
-type inventory_issue = {
-  issue_path : string;
-  issue_owner : retained_owner;
-  issue_terminal : bool;
-  issue_reason : retained_fault_reason;
-}
-(** One retained record the inventory could not list. [issue_owner] is the
-    owner the record names. [issue_terminal] is true for a detached record that
-    names its declaration: it holds no worker, so nothing waits on it. *)
-type configuration_application = {
-  owner : configuration_owner;
-  source_revision : string;
-  enabled : bool;
-  application : Lane_addon_application.t;
-}
-(** Application observed against the original reconciled declaration, including
-    its file bytes and desired package/binding revision. A newer file must not
-    borrow this observation merely because its installation ID is unchanged. *)
-type inventory = {
-  owner_present : bool;
-  instances : inventory_instance list;
-  issues : inventory_issue list;
-  complete : bool;
-  applications : configuration_application list;
-}
-val inventory : config:Workspace.config -> inventory
-(** Operator-only metadata source; the HTTP caller must enforce CanAdmin.
-    Runs live reads on the existing owner domain and offloads retained file reads.
-    Does not create a manager/store, start workers, reconcile or clean resources.
-    [owner_present=false] means no manager has been observed in this process,
-    not that there are no retained bindings or declarations. *)
+val live_instances : config:Workspace.config -> inventory_instance list
+(** The instances this process holds, by instance id. Reads memory only: no
+    retained record is read and nothing is reconciled. *)
 
-type inventory_change = Observation_commit | Configuration_changed | Retained_changed
+val install_change_observer : (base_path:string -> unit) -> unit
+(** Called after an instance's record was committed, a retained record was
+    published or removed, or the declarations were reconciled. *)
 
-val install_inventory_change_observer :
-  (base_path:string -> inventory_change -> unit) -> unit
-(** Install the server projection bridge after a durable visible change.
-    Observation commits carry no rows or image bytes. *)
-
-val inventory_live : config:Workspace.config -> inventory
-(** Read only live, in-memory instance metadata. No retained file read or
-    reconciliation is performed. *)
-
-val configuration_applications :
-  config:Workspace.config -> inventory:inventory -> configuration_application list
-(** Project the last reconciled declarations against the supplied live and
-    retained inventory without rereading that inventory. *)
 val read_declaration : ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
   (Yojson.Safe.t, Lane_addon_declaration.error) result
 val save_declaration : ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
@@ -931,9 +878,17 @@ val host_issue_to_json : host_issue -> Yojson.Safe.t
 (** The [issue] of an instance's [host_requests] in the inspect payload. *)
 
 module For_testing : sig
-  val machine_live_changed : previous:Yojson.Safe.t option -> current:Yojson.Safe.t -> bool
-  val with_inventory_change_observer :
-    (base_path:string -> inventory_change -> unit) -> (unit -> 'a) -> 'a
+  type machine_view = (string * (Yojson.Safe.t option, Lane_addon_unready.reason) result) list
+  (** Each installation offering a machine's screen, with the screen it last
+      published or why it cannot serve one. *)
+
+  val machine_view_change :
+    previous:machine_view -> current:machine_view ->
+    [ `Unchanged | `Screen | `Screen_and_seats ]
+  (** What the machine's viewers are told between two views. The seats are
+      told too when an installation began or stopped showing a screen. *)
+
+  val with_change_observer : (base_path:string -> unit) -> (unit -> 'a) -> 'a
   val with_action_settled_observer :
     (base_path:string -> instance_id:string -> request_id:string -> requester:string -> unit) ->
     (unit -> 'a) -> 'a
@@ -1085,9 +1040,6 @@ type export_refusal =
       (** More than one visible installation serves the name. *)
 val export_refusal_message : export_refusal -> string
 (** The refusal for any caller; see {!Lane_addon_unready.message}. *)
-val export_refusal_operator_message : export_refusal -> string
-(** The refusal with each failure rendered, for a surface that serves the
-    operator alone; see {!Lane_addon_unready.operator_message}. *)
 val observation_for_export :
   config:Workspace.config -> access:Lane_addon_sources.access -> name:string ->
   (export_observation option, export_refusal) result
@@ -1095,18 +1047,5 @@ val observation_for_export :
     [name], without an RPC or starting a worker. No installation is [None];
     the refusal tells a starting or failed installation from one that is
     serving and not yet observed, and from an ambiguous name. *)
-type browser_observation = {
-  backend : Browser_lane.Backend.t;
-  observation : (export_observation option, export_refusal) result;
-}
-val browser_observations : config:Workspace.config -> access:Lane_addon_sources.access ->
-  browser_observation list
-(** The cached observations of each browser installation the caller may
-    read, found by its package's service. Each installation keeps its own
-    producer identity; live clients are merged only after identity checks. A released
-    installation is left out, and a detaching incarnation gives way to its
-    replacement. Runs on the Lane
-    Add-on owner domain and waits for no browser command. *)
-
 val kept_files_dirname : string
 (** The directory native kept files sit in below the Lane add-on store. *)

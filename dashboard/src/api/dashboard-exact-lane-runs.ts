@@ -209,9 +209,7 @@ export interface ExactLaneRunSummary {
   slotObservations?: SlotObservationState
 }
 
-// The payload half of an opened run. Exact and Verifier runs share it: the
-// server serves both through the same detail route
-// (lib/lane_registry/standalone_lane_projection.ml retained_run_detail_json).
+// The payload half of an opened run. Exact and Verifier runs share it.
 export interface LaneRunPayloads {
   input: ExactLaneRunInput
   output?: unknown
@@ -536,8 +534,7 @@ function verifierStatus<Status extends string>(
   return status as Status
 }
 
-// The fields both Verifier kinds share
-// (standalone_lane_projection.ml task_/goal_verification_summary_fields).
+// The fields both Verifier kinds share.
 // A running review has no elapsed_s or selected_slot; a completed one has both,
 // and its opened detail adds the registry record as `output`.
 function parseVerifierFields(

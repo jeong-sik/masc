@@ -3,25 +3,6 @@ open Server_utils
 
 module Http = Http_server_eio
 
-(* Declarations remain separate from the catalog limit and effective context.
-   Official clients do not expose an original capability catalog here. *)
-let runtime_specification_json (runtime : Runtime_instance.t) =
-  let catalog = match runtime.execution with
-    | Runtime_execution.Agent_core sealed ->
-      Llm_provider.Provider_config.capabilities_for_config_model
-        { (Runtime_account_access.api_declaration sealed) with model_capabilities_override = None }
-    | Runtime_execution.Codex_app_server _ | Runtime_execution.Claude_code _
-    | Runtime_execution.Acp _ -> None in
-  `Assoc [ "runtime_id", `String runtime.id;
-    "catalog_context", Json_util.int_opt_to_json
-      (Option.bind catalog (fun caps -> caps.Llm_provider.Capabilities.max_context_tokens));
-    "catalog_max_output", Json_util.int_opt_to_json
-      (Option.bind catalog (fun caps -> caps.Llm_provider.Capabilities.max_output_tokens));
-    "model_context", Json_util.int_opt_to_json runtime.model.max_context;
-    "provider_context", Json_util.int_opt_to_json runtime.provider.max_context;
-    "binding_context", Json_util.int_opt_to_json runtime.binding.max_context ]
-
-exception Provider_usage_history_unavailable of string
 exception Keeper_cost_inventory_unavailable of string
 
 let is_standard_keeper_costs_window = function
@@ -180,22 +161,6 @@ let add_routes ~sw router =
          | Error detail -> Http.Response.json_value ~status:`Service_unavailable ~request:req
              (`Assoc ["error", `String detail]) reqd
        )
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/metrics" (fun state _agent req reqd ->
-         let base_path = (Mcp_server.workspace_config state).base_path in
-         (* The history shares the workspace's single-flight kept cursors with
-            model-metrics readers and offloads disk/CPU work onto the pool
-            after coalescing concurrent callers. *)
-         match Runtime_metrics_history.read_now ~base_path with
-         | history ->
-           let _, _, runtimes = Runtime.get_default_route_and_runtimes () in
-           let json = `Assoc [ "history", history;
-             "specifications", `List (List.map runtime_specification_json runtimes) ] in
-           Http.Response.json_value ~compress:true ~request:req json reqd
-         | exception exn ->
-           Llm_provider.Reserved_exn.reraise_if_reserved exn;
-           Log.Server.warn "runtime history read failed: %s" (Printexc.to_string exn);
-           Http.Response.json_value ~status:`Service_unavailable ~request:req
-             (`Assoc [ "error", `String "runtime history unavailable" ]) reqd)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/keeper-costs" (fun state req reqd ->
          match
            Dashboard_http_keeper_feeds.keeper_costs_window_of_query
@@ -207,70 +172,3 @@ let add_routes ~sw router =
                reqd
          | Ok window ->
              serve_keeper_costs ~config:(Mcp_server.workspace_config state) ~window req reqd)
-  (* Usage history of the operator's accounts: admin only, like the account
-     read it joins by [scope_id] (RFC operator-quota-under-accounts §4.2). *)
-  |> Server_route.get (Server_route.Token_permission Server_provider_usage_history.read_permission) "/api/v1/dashboard/provider-usage-history" (fun state _agent_name req reqd ->
-         (* The window is parsed here, once; [read] takes the variant and has
-            no count of its own to check. *)
-         let window =
-           match query_param req "days" with
-           | None -> Some Server_provider_usage_history.Fourteen_days
-           | Some raw ->
-               Option.bind (int_of_string_opt raw)
-                 Server_provider_usage_history.window_of_days
-         in
-         match window with
-         | None ->
-             Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
-               (`Assoc [ "ok", `Bool false
-                       ; "error", `String "days must be 1, 7, or 14" ])
-               reqd
-         | Some window ->
-             let now = Unix.gettimeofday () in
-             if Server_provider_usage_history.has_failure_in_window ~now ~window then
-               Http.Response.json_value ~status:`OK ~compress:true ~request:req
-                 (`Assoc
-                    [ "state", `String "unavailable"
-                    ; "reason", `String "provider usage history incomplete: a report could not be stored"
-                    ])
-                 reqd
-             else
-               let config = Mcp_server.workspace_config state in
-               let utc_day = int_of_float (floor (now /. Masc_time_constants.day)) in
-               let write_gen = Server_provider_usage_history.write_generation () in
-               let key =
-                 Printf.sprintf "provider_usage_history:%s:%d:%d:%d"
-                   config.base_path
-                   (Server_provider_usage_history.days_of_window window)
-                   utc_day
-                   write_gen
-               in
-               (match
-                  Dashboard_cache.get_or_compute_payload
-                    ~preparation:Dashboard_cache.Http_encodings
-                    key ~ttl:Server_dashboard_http_core_cache.live_cache_ttl_s
-                    (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                       (* NDT-OK: request-time clock for a read-only history window. *)
-                       match
-                         Server_provider_usage_history.read config
-                           ~now:(Unix.gettimeofday ()) ~window
-                       with
-                       | Ok json -> json
-                       | Error detail -> raise (Provider_usage_history_unavailable detail)))
-                with
-                | payload -> Server_cached_read_http.respond ~request:req reqd payload
-                | exception Provider_usage_history_unavailable detail ->
-                    Http.Response.json_value ~status:`OK ~compress:true ~request:req
-                      (`Assoc [ "state", `String "unavailable"; "reason", `String detail ])
-                      reqd
-                | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-                | exception exn ->
-                    Log.Server.warn "provider usage history crashed: %s"
-                      (Printexc.to_string exn);
-                    Http.Response.json_value ~status:`OK ~compress:true ~request:req
-                      (`Assoc
-                         [ "state", `String "unavailable"
-                         ; "reason", `String "provider usage history store unavailable"
-                         ])
-                      reqd)
-       )

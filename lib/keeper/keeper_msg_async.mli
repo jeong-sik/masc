@@ -450,14 +450,6 @@ val submit_error_to_json : submit_error -> Yojson.Safe.t
 val submit_outcome_to_json : submit_outcome -> Yojson.Safe.t
 val cancel_result_to_json : request_id:string -> cancel_result -> Yojson.Safe.t
 
-(** JSON encoding with [request_id], [keeper_name], [status],
-    [submitted_at], and — depending on state — [completed_at] /
-    [elapsed_sec] / [ok] + [result]. *)
-val entry_to_json : entry -> Yojson.Safe.t
-
-(** The fields of {!entry_to_json}, for callers that add fields of their own. *)
-val entry_to_fields : entry -> (string * Yojson.Safe.t) list
-
 module For_testing : sig
   type request_ops
 

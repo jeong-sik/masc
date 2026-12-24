@@ -1,6 +1,11 @@
 open Alcotest
 module R = Masc.Exact_lane_run_registry
 
+(* Everything the registry serves of one run, compared whole. *)
+let run_t = testable (fun ppf (run : R.run) -> Format.pp_print_string ppf run.run_id) ( = )
+
+let status_label status = Masc.Lane_run_status.(label (fst (of_exact status)))
+
 let remove_if_exists path =
   try Sys.remove path with
   | Sys_error _ -> ()
@@ -80,15 +85,12 @@ let test_round_trip_preserves_exact_evidence () =
     ~elapsed_s:0.5
     ~selected_slot:(Some "librarian-primary")
     ~output:(`Assoc [ "fact_count", `Int 3 ]);
-  let original = R.get registry ~run_id:"run-1" |> Option.get |> R.run_to_yojson in
+  let original = R.get registry ~run_id:"run-1" |> Option.get in
   let replayed = R.replay path in
-  let restored = R.get replayed ~run_id:"run-1" |> Option.get |> R.run_to_yojson in
-  check string "round trip" (Yojson.Safe.to_string original) (Yojson.Safe.to_string restored);
+  check run_t "round trip" original (R.get replayed ~run_id:"run-1" |> Option.get);
   let replayed_again = R.replay path in
-  check string "second restart keeps the same original evidence"
-    (Yojson.Safe.to_string original)
-    (R.get replayed_again ~run_id:"run-1" |> Option.get |> R.run_to_yojson
-     |> Yojson.Safe.to_string);
+  check run_t "second restart keeps the same original evidence" original
+    (R.get replayed_again ~run_id:"run-1" |> Option.get);
   List.iter (fun retained ->
     match R.get retained ~run_id:"run-1" |> Option.get with
     | { status = R.Completed
@@ -116,15 +118,13 @@ let test_replay_selects_latest_payloads_across_blank_rows () =
   mark_completed_exn registry ~run_id:"same-id"
     ~outcome:(R.Failed { code = "cancelled"; detail = "operator cancelled" })
     ~elapsed_s:0.8 ~output:(`Assoc [ "result", `String "취소된 실행의 원문" ]);
-  let expected = R.get registry ~run_id:"same-id" |> Option.get |> R.run_to_yojson in
+  let expected = R.get registry ~run_id:"same-id" |> Option.get in
   let rows = Fs_compat.load_file path |> String.split_on_char '\n' in
   Fs_compat.save_file path ("\n \n" ^ String.concat "\n\n \n" rows);
   for _ = 1 to 2 do
     let replayed = R.replay path in
-    check string "latest registration and completion remain paired"
-      (Yojson.Safe.to_string expected)
-      (R.get replayed ~run_id:"same-id" |> Option.get |> R.run_to_yojson
-       |> Yojson.Safe.to_string)
+    check run_t "latest registration and completion remain paired" expected
+      (R.get replayed ~run_id:"same-id" |> Option.get)
   done;
   let retained =
     Fs_compat.load_file path |> String.split_on_char '\n'
@@ -203,11 +203,9 @@ let test_usage_is_recorded_and_survives_replay () =
      check int "cache read tokens" 900 usage.cache_read_input_tokens;
      check bool "provider charge" true (usage.cost_usd = Some 0.0042)
    | _ -> fail "usage did not reach the completed status");
-  let summary =
-    R.get registry ~run_id:"run-usage" |> Option.get |> R.run_summary_to_yojson
-  in
-  check bool "summary carries usage for cost measurement" true
-    Yojson.Safe.Util.(member "usage" summary <> `Null);
+  (match R.list_runs registry with
+   | [ { status = R.Completed { usage = Some _; _ }; _ } ] -> ()
+   | _ -> fail "a listed run must carry its usage for cost measurement");
   let replayed = R.replay path in
   (match R.get replayed ~run_id:"run-usage" with
    | Some
@@ -308,7 +306,7 @@ let test_malformed_usage_is_rejected_not_read () =
     "negative token count is refused and the run restart-fails"
     (Some "failed")
     (R.get replayed ~run_id:"run-bad-usage"
-     |> Option.map (fun run -> R.status_label run.R.status));
+     |> Option.map (fun run -> status_label run.R.status));
   remove_if_exists path
 ;;
 
@@ -356,7 +354,7 @@ let test_missing_selected_slot_completion_is_not_replayed_as_success () =
     (option string)
     "pre-v4 completion is rejected and its registration is restart-failed"
     (Some "failed")
-    (R.get replayed ~run_id:"legacy-run" |> Option.map (fun run -> R.status_label run.R.status));
+    (R.get replayed ~run_id:"legacy-run" |> Option.map (fun run -> status_label run.R.status));
   remove_if_exists path
 ;;
 
@@ -383,7 +381,7 @@ let test_hard_cut_artifact_does_not_poison_compaction_forever () =
     ~outcome:R.Succeeded
     ~elapsed_s:0.5
     ~output:(`Assoc [ "decision", `String "retained judgment" ]);
-  let expected = R.get registry ~run_id:"live-run" |> Option.get |> R.run_to_yojson in
+  let expected = R.get registry ~run_id:"live-run" |> Option.get in
   let live_lines =
     Fs_compat.load_file path
     |> String.split_on_char '\n'
@@ -418,7 +416,7 @@ let test_hard_cut_artifact_does_not_poison_compaction_forever () =
     "the readable run still replays"
     (Some "succeeded")
     (R.get replayed ~run_id:"live-run"
-     |> Option.map (fun run -> R.status_label run.R.status));
+     |> Option.map (fun run -> status_label run.R.status));
   let after_replay : Run_registry_core.cut_report =
     R.cut_replay_log ~execute:false path
   in
@@ -431,17 +429,15 @@ let test_hard_cut_artifact_does_not_poison_compaction_forever () =
   in
   check int "nothing unreadable is left" 0 after_cut.malformed_lines;
   check int "the readable run survived the cut" 1 after_cut.retained_entries;
-  check string "cut preserves the original payload beside an unreadable row"
-    (Yojson.Safe.to_string expected)
-    (R.replay path |> R.get ~run_id:"live-run" |> Option.get |> R.run_to_yojson
-     |> Yojson.Safe.to_string);
+  check run_t "cut preserves the original payload beside an unreadable row" expected
+    (R.replay path |> R.get ~run_id:"live-run" |> Option.get);
   check
     (option string)
     "and still replays"
     (Some "succeeded")
     (R.replay path
      |> R.get ~run_id:"live-run"
-     |> Option.map (fun run -> R.status_label run.R.status));
+     |> Option.map (fun run -> status_label run.R.status));
   remove_if_exists path
 ;;
 
@@ -511,7 +507,7 @@ let test_blank_selected_slot_is_rejected_before_write () =
      | Error R.Unknown_run | Error R.Invalid_elapsed_duration
      | Error (R.Persistence_failed _) | Ok () -> false);
   check string "invalid completion leaves the registered run running" "running"
-    (R.get registry ~run_id:"blank-slot" |> Option.get |> fun run -> R.status_label run.R.status)
+    (R.get registry ~run_id:"blank-slot" |> Option.get |> fun run -> status_label run.R.status)
 ;;
 
 let test_running_shape_has_no_invented_completion () =
@@ -524,12 +520,8 @@ let test_running_shape_has_no_invented_completion () =
     ~started_at:20.0
     ~input:(R.Exact_input `Null);
   let run = R.get registry ~run_id:"run-live" |> Option.get in
-  check string "status" "running" (R.status_label run.status);
-  match R.run_to_yojson run with
-  | `Assoc fields ->
-    check bool "no elapsed" false (List.mem_assoc "elapsed_s" fields);
-    check bool "no output" false (List.mem_assoc "output" fields)
-  | _ -> fail "run serializer must emit an object"
+  check string "status" "running" (status_label run.status);
+  check bool "no output" true (Option.is_none run.output_availability)
 ;;
 
 let test_replay_settles_running_as_server_restart_failure () =
@@ -577,7 +569,7 @@ let test_replay_settles_running_as_server_restart_failure () =
        "server_restarted"
        (Yojson.Safe.Util.member "reason" output |> Yojson.Safe.Util.to_string)
    | Some run ->
-     failf "replayed run stayed non-terminal: %s" (R.status_label run.status)
+     failf "replayed run stayed non-terminal: %s" (status_label run.status)
    | None -> fail "replayed running exact lane disappeared");
   let replayed_again = R.replay path in
   let second = R.get replayed_again ~run_id:"interrupted-run" |> Option.get in
@@ -594,7 +586,7 @@ let test_replay_settles_running_as_server_restart_failure () =
     "the synthesized terminal event survives another replay"
     (Some "failed")
     (R.get replayed_again ~run_id:"interrupted-run"
-     |> Option.map (fun run -> R.status_label run.R.status));
+     |> Option.map (fun run -> status_label run.R.status));
   remove_if_exists path
 ;;
 
@@ -707,7 +699,7 @@ let test_invalid_measured_duration_cannot_mutate_a_run () =
     ~actor:"keeper-a" ~started_at:10.0 ~input:(R.Exact_input `Null);
   let verify_invalid () =
     let before = Fs_compat.load_file path in
-    let original = R.get registry ~run_id:"duration" |> Option.get |> R.run_to_yojson in
+    let original = R.get registry ~run_id:"duration" |> Option.get in
     let payloads = Sys.readdir (payload_run_dir path ~run_id:"duration")
       |> Array.to_list |> List.sort String.compare in
     List.iter (fun elapsed_s ->
@@ -717,8 +709,8 @@ let test_invalid_measured_duration_cannot_mutate_a_run () =
        | Error (R.Unknown_run | R.Invalid_selected_slot | R.Persistence_failed _) | Ok () ->
          fail "invalid measured duration was not refused before publication");
       check string "invalid measurement cannot append a completion" before (Fs_compat.load_file path);
-      check bool "invalid measurement cannot change the original run" true
-        (Yojson.Safe.equal original (R.get registry ~run_id:"duration" |> Option.get |> R.run_to_yojson));
+      check run_t "invalid measurement cannot change the original run" original
+        (R.get registry ~run_id:"duration" |> Option.get);
       check (list string) "invalid measurement cannot publish an output payload" payloads
         (Sys.readdir (payload_run_dir path ~run_id:"duration")
          |> Array.to_list |> List.sort String.compare))
@@ -763,16 +755,16 @@ let test_store_version_pins_the_registration_shape () =
     (1, 1) (malformed_lines inline_input_registration_row)
 ;;
 
-(* The retained-run bound exists to serve the internal-agents monitor, which
-   pages backwards through this store with a cursor. A bound below that route's
-   maximum page size would let the operator's "older" request walk off the end
-   of the store, so the relation is pinned here rather than left to the comment
-   that derives it: raising exact_lane_run_page_max without revisiting the
-   retention fails this. *)
+(* The retained-run bound exists to serve the lane run screens, which page
+   backwards through this store with a cursor. A bound below the largest page
+   would let the operator's "older" request walk off the end of the store, so
+   the relation is pinned here rather than left to the comment that derives it:
+   raising [Retained_lane_runs.page_max] without revisiting the retention fails
+   this. *)
 let monitor_pages_retained = 10
 
 let test_retention_is_derived_from_the_monitor_page_size () =
-  let page_max = Server_routes_http_routes_dashboard.exact_lane_run_page_max in
+  let page_max = Masc.Retained_lane_runs.page_max in
   check bool "retention holds whole pages, not a fraction of one" true
     (R.max_completed_retained >= page_max);
   check int "retention is the page maximum times the pages the monitor keeps"
@@ -1066,7 +1058,7 @@ let test_failed_durable_completion_is_explicitly_visible () =
   check bool "the input is still read from its payload file" true
     (run.input_availability = R.Available);
   check bool "failed completion is not reported as running" true
-    (not (String.equal "running" (R.status_label run.status)));
+    (not (String.equal "running" (status_label run.status)));
   (match run.status with
    | R.Completion_persistence_failed
        { intended_outcome = R.Failed { code; detail }
@@ -1080,21 +1072,6 @@ let test_failed_durable_completion_is_explicitly_visible () =
      check bool "persistence failure remains explicit" true
        (String.trim failure.detail <> "")
    | _ -> fail "expected explicit completion persistence failure");
-  (match R.run_to_yojson run with
-   | `Assoc fields ->
-     check bool "serialized persistence error" true
-       (List.mem_assoc "persistence_error" fields);
-     check bool "serialized persistence state" true
-       (List.mem_assoc "persistence_state" fields);
-     check (option string) "serialized intended failure code" (Some "model_error")
-       (Option.bind
-          (List.assoc_opt "intended_code" fields)
-          (function `String value -> Some value | _ -> None));
-     check (option string) "serialized intended failure detail" (Some "typed failure detail")
-       (Option.bind
-          (List.assoc_opt "intended_detail" fields)
-          (function `String value -> Some value | _ -> None))
-   | _ -> fail "run serializer must emit an object");
   Unix.rmdir path
 ;;
 
@@ -1166,73 +1143,6 @@ let test_observation_reads_do_not_wait_for_durable_writer () =
          check int "pre-commit projection remains unchanged" 0 (List.length visible);
          check bool "Atomic projection read does not wait for durable writer" true
            (read_elapsed_s < 0.2))
-;;
-
-(* Paging exists because listing everything serialized 5,908 runs to 246 MB on
-   every load. The properties that make a page trustworthy are that it is a
-   total order (so a boundary cannot lose a run) and that a summary carries no
-   payload (so the size that forced paging cannot creep back). *)
-let test_pages_are_a_total_order_over_equal_timestamps () =
-  let registry = R.create () in
-  List.iter
-    (fun run_id ->
-       R.register_running
-         registry
-         ~run_id
-         ~lane:R.Librarian
-         ~actor:"keeper-a"
-         ~started_at:10.0
-         ~input:(R.Exact_input (`Assoc [ "n", `Int 1 ])))
-    [ "run-a"; "run-b"; "run-c"; "run-d" ];
-  let first = R.recent_runs registry ~limit:2 ~before:None in
-  check int "page size honoured" 2 (List.length first.runs);
-  check int "total counts every retained run, not the page" 4 first.total;
-  check bool "more remains" true first.has_more;
-  let last = List.nth first.runs 1 in
-  let second =
-    R.recent_runs registry ~limit:2 ~before:(Some (last.R.started_at, last.R.run_id))
-  in
-  check int "second page size" 2 (List.length second.runs);
-  check bool "no more after the last page" false second.has_more;
-  let ids page = List.map (fun (run : R.run) -> run.R.run_id) page in
-  let seen = ids first.runs @ ids second.runs in
-  check int "every run appears exactly once across pages" 4 (List.length (List.sort_uniq String.compare seen));
-  check
-    (list string)
-    "identical started_at is ordered by run_id, newest first"
-    [ "run-d"; "run-c"; "run-b"; "run-a" ]
-    seen
-;;
-
-let test_summary_carries_no_payload () =
-  let registry = R.create () in
-  R.register_running
-    registry
-    ~run_id:"run-1"
-    ~lane:R.Librarian
-    ~actor:"keeper-a"
-    ~started_at:10.0
-    ~input:(R.Exact_input (`Assoc [ "conversation_history", `String "…megabytes…" ]));
-  mark_completed_exn
-    registry
-    ~run_id:"run-1"
-    ~outcome:R.Succeeded
-    ~elapsed_s:0.5
-    ~output:(`Assoc [ "fact_count", `Int 3 ]);
-  let run = R.get registry ~run_id:"run-1" |> Option.get in
-  let field name json =
-    match json with
-    | `Assoc fields -> List.assoc_opt name fields
-    | _ -> None
-  in
-  let summary = R.run_summary_to_yojson run in
-  let detail = R.run_to_yojson run in
-  check bool "summary omits input" true (Option.is_none (field "input" summary));
-  check bool "summary omits output" true (Option.is_none (field "output" summary));
-  check bool "summary does not invent a subject" true (field "subject_id" summary = Some `Null);
-  check bool "detail keeps input" true (Option.is_some (field "input" detail));
-  check bool "detail keeps output" true (Option.is_some (field "output" detail));
-  check bool "summary still identifies the run" true (Option.is_some (field "run_id" summary))
 ;;
 
 (* The projection dropping the payload was never the question -- it already
@@ -1327,11 +1237,6 @@ let test_projected_runs_omit_payload_in_memory () =
     (match listed_run.R.input with R.Exact_input `Null -> true | _ -> false);
   check bool "listed run output is stripped" true
     (match listed_run.R.status with R.Completed { output = `Null; _ } -> true | _ -> false);
-  let paged_run = List.hd (R.recent_runs registry ~limit:1 ~before:None).runs in
-  check bool "paged run input is stripped" true
-    (match paged_run.R.input with R.Exact_input `Null -> true | _ -> false);
-  check bool "paged run output is stripped" true
-    (match paged_run.R.status with R.Completed { output = `Null; _ } -> true | _ -> false);
   (* Non-existent run fast-rejects to None *)
   check bool "non-existent run returns None" true
     (Option.is_none (R.get registry ~run_id:"run-nonexistent"));
@@ -1361,12 +1266,10 @@ let test_memory_only_and_disk_null_are_available_values () =
     let completed = R.get registry ~run_id |> Option.get in
     check bool "completed JSON null output is available" true
       (completed.output_availability = Some R.Available);
-    check string "completion lifecycle retained" "succeeded" (R.status_label completed.status);
-    (match R.run_to_yojson completed with
-     | `Assoc fields ->
-       check bool "null output remains explicitly present" true
-         (List.assoc_opt "output" fields = Some `Null)
-     | _ -> fail "expected a run object");
+    check string "completion lifecycle retained" "succeeded" (status_label completed.status);
+    (match completed.status with
+     | R.Completed { output = `Null; _ } -> ()
+     | _ -> fail "a null output must stay the run's output");
     let projected = List.hd (R.list_runs registry) in
     check bool "listing has not loaded payloads" true
       (projected.input_availability = R.Not_loaded
@@ -1483,7 +1386,7 @@ let test_missing_payload_files_do_not_erase_terminal_identity () =
     Sys.remove input;
     Sys.remove output;
     let run = R.get registry ~run_id:"payload-run" |> Option.get in
-    check string "original run remains failed" "failed" (R.status_label run.status);
+    check string "original run remains failed" "failed" (status_label run.status);
     check string "original identity remains" "payload-run" run.run_id;
     check bool "input and output report their missing files" true
       (run.input_availability = R.Unavailable R.Missing_registration
@@ -1510,7 +1413,7 @@ let test_each_payload_file_reports_its_own_availability () =
     check bool "input survives a missing output file" true
       (run.input_availability = R.Available
        && run.output_availability = Some (R.Unavailable R.Missing_completion));
-    check string "missing output is not a running run" "failed" (R.status_label run.status);
+    check string "missing output is not a running run" "failed" (status_label run.status);
     Fs_compat.save_file output output_bytes;
     Sys.remove input;
     let run = R.get registry ~run_id:"payload-run" |> Option.get in
@@ -1533,7 +1436,7 @@ let test_a_changed_payload_file_is_refused_not_served () =
          | _ -> false);
       check bool (label ^ ": no value is served") true
         (match run.status with R.Completed { output = `Null; _ } -> true | _ -> false);
-      check string (label ^ ": terminal status is kept") "failed" (R.status_label run.status)
+      check string (label ^ ": terminal status is kept") "failed" (status_label run.status)
     in
     refused "a different size" (original ^ " ");
     refused "the same size, other bytes"
@@ -1956,20 +1859,18 @@ let test_completing_run_older_than_cap_evicts_self_cleanly () =
       ~input:(R.Exact_input `Null);
     mark_completed_exn registry ~run_id ~outcome:R.Succeeded ~elapsed_s:0.1 ~output:`Null
   done;
-  let before_page = R.recent_runs registry ~limit:5 ~before:None in
   check int "running entry survives alongside capped completed history"
     (R.max_completed_retained + 1)
-    before_page.total;
+    (List.length (R.list_runs registry));
   mark_completed_exn
     registry
     ~run_id:"older-running"
     ~outcome:R.Succeeded
     ~elapsed_s:0.2
     ~output:`Null;
-  let after_page = R.recent_runs registry ~limit:5 ~before:None in
   check int "self-evicted older completion reduces total back to cap"
     R.max_completed_retained
-    after_page.total;
+    (List.length (R.list_runs registry));
   check bool "self-evicted run is absent from get" true
     (Option.is_none (R.get registry ~run_id:"older-running"));
   check bool "self-evicted run is absent from list_runs" false
@@ -1997,12 +1898,7 @@ let test_reregistering_run_with_new_timestamp_updates_projection_order () =
   register "run-b" 20.0 "second";
   register "run-c" 30.0 "third";
   register "run-a" 40.0 "re-registered";
-  let page = R.recent_runs registry ~limit:10 ~before:None in
-  check int "re-registration keeps exact total count" 3 page.total;
   check (list string) "projection order reflects updated timestamp without stale key"
-    [ "run-a"; "run-c"; "run-b" ]
-    (List.map (fun (run : R.run) -> run.run_id) page.runs);
-  check (list string) "list_runs agrees with recent_runs"
     [ "run-a"; "run-c"; "run-b" ]
     (List.map (fun (run : R.run) -> run.run_id) (R.list_runs registry));
   (match R.get registry ~run_id:"run-a" with
@@ -2015,7 +1911,7 @@ let test_reregistering_run_with_new_timestamp_updates_projection_order () =
   remove_if_exists path
 ;;
 
-let test_recent_runs_cursor_pagination_and_synthetic_cursor () =
+let test_listing_is_a_total_order_over_equal_timestamps () =
   let registry = R.create () in
   let entries =
     [ "old-1", 100.0
@@ -2037,33 +1933,12 @@ let test_recent_runs_cursor_pagination_and_synthetic_cursor () =
          ~started_at
          ~input:(R.Exact_input `Null))
     entries;
-  let zero = R.recent_runs registry ~limit:0 ~before:None in
-  check int "limit=0 returns empty runs" 0 (List.length zero.runs);
-  check int "limit=0 still reports total" 7 zero.total;
-  check bool "limit=0 reports has_more=false" false zero.has_more;
-  let rec collect acc before =
-    let page = R.recent_runs registry ~limit:2 ~before in
-    check int "every page reports full total" 7 page.total;
-    let ids = List.map (fun (run : R.run) -> run.run_id) page.runs in
-    let acc = acc @ ids in
-    if not page.has_more
-    then acc
-    else (
-      let last = List.hd (List.rev page.runs) in
-      collect acc (Some (last.started_at, last.run_id)))
-  in
-  let expected = [ "new-1"; "eq-e"; "eq-d"; "eq-c"; "eq-b"; "eq-a"; "old-1" ] in
-  check (list string) "cursor pagination yields exact total order without gaps or dups"
-    expected
-    (collect [] None);
-  let synthetic = R.recent_runs registry ~limit:3 ~before:(Some (500.0, "eq-c-mid")) in
-  check (list string) "synthetic cursor resumes strictly older without skipping eq-c"
-    [ "eq-c"; "eq-b"; "eq-a" ]
-    (List.map (fun (run : R.run) -> run.run_id) synthetic.runs);
-  check bool "synthetic cursor sees remaining older run" true synthetic.has_more
+  check (list string) "newest first, and equal timestamps by run id"
+    [ "new-1"; "eq-e"; "eq-d"; "eq-c"; "eq-b"; "eq-a"; "old-1" ]
+    (List.map (fun (run : R.run) -> run.run_id) (R.list_runs registry))
 ;;
 
-let test_incremental_mutation_and_page_allocations_stay_sublinear () =
+let test_incremental_mutation_allocations_stay_sublinear () =
   let seed n =
     let reg = R.create () in
     for i = 1 to n do
@@ -2094,14 +1969,6 @@ let test_incremental_mutation_and_page_allocations_stay_sublinear () =
     done;
     Gc.allocated_bytes () -. b0
   in
-  let measure_page reg =
-    let b0 = Gc.allocated_bytes () in
-    for _ = 1 to 50 do
-      let page = R.recent_runs reg ~limit:25 ~before:None in
-      check int "page size" 25 (List.length page.runs)
-    done;
-    Gc.allocated_bytes () -. b0
-  in
   let small = seed 50 in
   let large = seed 1000 in
   let small_mut = measure_mutation small "small" in
@@ -2110,14 +1977,7 @@ let test_incremental_mutation_and_page_allocations_stay_sublinear () =
     (Printf.sprintf "20x retained runs must stay O(log N) for mutation (small=%.0fB large=%.0fB)"
        small_mut large_mut)
     true
-    (large_mut < small_mut *. 5.0);
-  let small_page = measure_page small in
-  let large_page = measure_page large in
-  check bool
-    (Printf.sprintf "20x retained runs must stay O(log N + limit) for recent_runs (small=%.0fB large=%.0fB)"
-       small_page large_page)
-    true
-    (large_page < small_page *. 5.0)
+    (large_mut < small_mut *. 5.0)
 ;;
 
 let test_online_compaction_preserves_running_retained_and_retired () =
@@ -2164,7 +2024,7 @@ let test_online_compaction_preserves_running_retained_and_retired () =
     check bool "retained run payloads stay readable" true
       (kept.input_availability = R.Available && kept.output_availability = Some R.Available);
     let active = R.get registry ~run_id:"rereg" |> Option.get in
-    check string "active re-registered run stays running" "running" (R.status_label active.status);
+    check string "active re-registered run stays running" "running" (status_label active.status);
     check bool "active re-registered input preserved" true
       (active.input = R.Exact_input (`String "active input"));
     (match R.compact_retained_log registry with
@@ -2281,9 +2141,8 @@ let () =
             test_failed_durable_completion_is_explicitly_visible
         ; test_case "observation reads do not wait for durable writer" `Quick
             test_observation_reads_do_not_wait_for_durable_writer
-        ; test_case "pages are a total order over equal timestamps" `Quick
-            test_pages_are_a_total_order_over_equal_timestamps
-        ; test_case "summary carries no payload" `Quick test_summary_carries_no_payload
+        ; test_case "listing is a total order over equal timestamps" `Quick
+            test_listing_is_a_total_order_over_equal_timestamps
         ; test_case "projected runs omit payload in memory" `Quick
             test_projected_runs_omit_payload_in_memory
         ; test_case "the store does not hold the payloads it retains" `Quick
@@ -2292,9 +2151,7 @@ let () =
             test_completing_run_older_than_cap_evicts_self_cleanly
         ; test_case "re-registering run with new timestamp updates projection order" `Quick
             test_reregistering_run_with_new_timestamp_updates_projection_order
-        ; test_case "recent_runs cursor pagination and synthetic cursor" `Quick
-            test_recent_runs_cursor_pagination_and_synthetic_cursor
-        ; test_case "incremental mutation and page allocations stay sublinear" `Quick
-            test_incremental_mutation_and_page_allocations_stay_sublinear
+        ; test_case "incremental mutation allocations stay sublinear" `Quick
+            test_incremental_mutation_allocations_stay_sublinear
         ] )
     ]

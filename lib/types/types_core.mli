@@ -367,8 +367,6 @@ type message_mention_delivery =
   | Mention_rejected
 [@@deriving yojson, show]
 
-val message_mention_delivery_to_string : message_mention_delivery -> string
-
 (** The kinds of message this codebase writes. {!message.msg_type} stays the
     string on disk; read it with {!message_kind_of_string}. *)
 type message_kind =

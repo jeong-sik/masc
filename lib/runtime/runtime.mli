@@ -811,11 +811,6 @@ val turned_off_ids : unit -> string list
     preflight judge the loaded file with these; a save preview judges its
     own text's set instead. *)
 
-val exact_slot_kind_of_id : string -> Runtime_schema.exact_slot_kind
-(** What an exact-lane slot id is, read from the loaded runtime table (RFC
-    exact-lane-walks-one-slot-list §3.2): the kind of the runtime it names,
-    enabled or turned off. Load refuses a slot whose id no binding carries; such
-    an id reads as an HTTP slot here. *)
 (** The immutable declaration list from the same atomic loaded state.
     [None] means no configuration is published; [Some []] is a valid published
     configuration with no media reader declarations. A returned list remains

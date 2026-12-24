@@ -869,7 +869,6 @@ describe('workspaces/knowledge', () => {
     expect(fetchedUrls.some((u) => graphqlOperation(u) === 'BoardTabPostsQuery')).toBe(true)
     expect(fetchedUrls.some((u) => graphqlOperation(u) === 'BoardTabSubBoardsQuery')).toBe(true)
     expect(fetchedUrls.some((u) => graphqlOperation(u) === 'BoardTabPostQuery')).toBe(true)
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/board'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board/'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board?'))).toBe(false)
     expect(container.textContent).toContain('Unified RBAC Design Sync')
@@ -3157,7 +3156,6 @@ describe('workspaces/knowledge', () => {
     render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
     expect(seenUrls.some((u) => isWorldMemoryGraphql(u))).toBe(true)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/workspace-memory-inventory'))).toBe(false)
 
     // 2. Worker: Board hides Pin & Delete (CanAdmin) while allowing member reads/writes, and reads Artifacts
     seenUrls.length = 0

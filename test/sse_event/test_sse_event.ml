@@ -162,13 +162,13 @@ let dataset_names : (Dataset.kind * string) list =
   ; `Keeper_costs, "keeper_costs"
   ; `Runtime_probe, "runtime_probe"
   ; `Runtime_metrics, "runtime_metrics"
-  ; `Lanes, "lanes"
   ; `Machine_live, "machine_live"
   ; `Memory_health, "memory_health"
   ; `World_memory, "world_memory"
   ; `Play_seats, "play_seats"
   ; `Play_room, "play_room"
   ; `Lane_addons, "lane_addons"
+  ; `Lane_addon_declarations, "lane_addon_declarations"
   ; `Browser_observation, "browser_observation"
   ; `Patchbay, "patchbay"
   ; `Dashboard_observation, "dashboard_observation"
@@ -196,13 +196,13 @@ let _ : Dataset.kind -> unit = function
   | `Keeper_costs
   | `Runtime_probe
   | `Runtime_metrics
-  | `Lanes
   | `Machine_live
   | `Memory_health
   | `World_memory
   | `Play_seats
   | `Play_room
   | `Lane_addons
+  | `Lane_addon_declarations
   | `Browser_observation
   | `Patchbay
   | `Dashboard_observation -> ()

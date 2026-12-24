@@ -104,7 +104,6 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     }
     expect(requestedUrls).toContain('/health')
     expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(false)
-    expect(requestedUrls).not.toContain('/api/v1/dashboard/nav-event')
     // Zero hidden DashboardHealthStrip, zero CopilotDock FAB
     expect(container.querySelector('[data-testid="dashboard-health-strip"]')).toBeNull()
     expect(container.querySelector('.copilot-dock')).toBeNull()
@@ -304,7 +303,6 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/graphql'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
   })
 
   it('wires global shortcuts: [b] rail toggle, [1]-[6] trunks, [,] settings, [i] incidents, [⌘T] queue, and [⌘K] palette', async () => {

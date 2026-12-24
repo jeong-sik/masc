@@ -9,8 +9,7 @@
     a [canonical_queued_error].
     [list_for_keeper] lists the unsettled pending entries of one caller,
     newest first, for all Keepers or for one. [worker_ownership_resolver]
-    tells which disk records this process holds. [entry_to_fields] and
-    [entry_to_json] render an entry.
+    tells which disk records this process holds.
     [Keeper_msg_async] includes this module. *)
 open Keeper_msg_async_types
 open Keeper_msg_async_state
@@ -49,7 +48,3 @@ val worker_ownership_resolver :
     of every lane that submitted one of [entries] once, and answers for each
     entry whether this process holds it. A lane whose pending entries cannot
     be listed owns nothing. *)
-
-val entry_to_fields : entry -> (string * Yojson.Safe.t) list
-
-val entry_to_json : entry -> Yojson.Safe.t

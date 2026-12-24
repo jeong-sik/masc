@@ -552,24 +552,19 @@ end
 let enqueue_due_wakes ~config =
   try
     match For_testing.enqueue_due_wakes_detailed ~config () with
-    | Error detail ->
-      Log.Keeper.warn "lane subscription wake scan failed: %s" detail;
-      0
+    | Error detail -> Log.Keeper.warn "lane subscription wake scan failed: %s" detail
     | Ok outcomes ->
-      List.fold_left
-        (fun count outcome ->
-           match outcome with
-           | For_testing.Enqueued _ -> count + 1
-           | For_testing.Already_enqueued _
-           | For_testing.Cancelled_stale _
-           | For_testing.Skipped_unregistered _ -> count
-           | For_testing.Failed (schedule_id, detail) ->
-             Log.Keeper.warn
-               "lane subscription wake enqueue failed schedule_id=%s error=%s"
-               schedule_id
-               detail;
-             count)
-        0
+      List.iter
+        (function
+          | For_testing.Enqueued _
+          | For_testing.Already_enqueued _
+          | For_testing.Cancelled_stale _
+          | For_testing.Skipped_unregistered _ -> ()
+          | For_testing.Failed (schedule_id, detail) ->
+            Log.Keeper.warn
+              "lane subscription wake enqueue failed schedule_id=%s error=%s"
+              schedule_id
+              detail)
         outcomes
   with
   | Eio.Cancel.Cancelled _ as exn ->
@@ -578,6 +573,11 @@ let enqueue_due_wakes ~config =
   | exn ->
     Log.Keeper.warn
       "lane subscription wake raised unexpectedly: %s"
-      (Printexc.to_string exn);
-    0
+      (Printexc.to_string exn)
+;;
+
+let install () =
+  Lane_addon_runtime.install_change_observer (fun ~base_path ->
+    enqueue_due_wakes ~config:(Workspace.default_config base_path));
+  Lane_addon_subscription.install_save_observer enqueue_due_wakes
 ;;

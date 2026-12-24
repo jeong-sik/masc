@@ -12,10 +12,6 @@ type stage =
   | After_completion
   | After_failed_completion
 
-let check_json label expected actual =
-  Alcotest.(check string) label
-    (Yojson.Safe.to_string expected) (Yojson.Safe.to_string actual)
-
 let test_cancel ?(observer_checks = true) ?(closed_pool = false) ~base_path ~registry stage () =
   Eio_main.run @@ fun env ->
   let previous_pool = Domain_pool_ref.get () in
@@ -122,19 +118,18 @@ let test_cancel ?(observer_checks = true) ?(closed_pool = false) ~base_path ~reg
     | [ run ] -> Runs.get registry ~run_id:run.run_id |> Option.get
     | _ -> Alcotest.fail "one Librarian run must be retained" in
   Alcotest.(check string) "the live registry retains the actual terminal outcome" expected_status
-    (Runs.status_label run.status);
+    (Lane_run_status.(label (fst (of_exact run.status))));
   let replayed = Runs.replay (Filename.concat base_path Runs.storage_filename) in
   let replayed_run = Runs.get replayed ~run_id:run.run_id |> Option.get in
   Alcotest.(check string) "restart retains the actual terminal outcome"
-    expected_status (Runs.status_label replayed_run.status);
+    expected_status (Lane_run_status.(label (fst (of_exact replayed_run.status))));
   Option.iter (fun completed ->
-    check_json "late cancellation preserves the complete stored run byte for byte"
-      (Runs.run_to_yojson completed) (Runs.run_to_yojson replayed_run))
+    Alcotest.(check bool) "late cancellation preserves the complete stored run" true
+      (completed = replayed_run))
     !completed_before_cancellation;
   (match previous_pool with
    | None -> Domain_pool_ref.clear_for_tests ()
-   | Some pool -> Domain_pool_ref.set pool);
-  Librarian_run_tui_reading.check replayed_run
+   | Some pool -> Domain_pool_ref.set pool)
 
 let () =
   let base_path = Filename.temp_dir "librarian-cancellation-" "" in

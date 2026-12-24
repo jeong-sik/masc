@@ -17,4 +17,3 @@ val entry_of_record_json : base_path:string -> request_id:string -> Yojson.Safe.
     its exact origin. Only the client projection omits private route data. *)
 val background_context_key : string
 val background_origin_field : string
-val entry_to_fields : now:float -> entry -> (string * Yojson.Safe.t) list

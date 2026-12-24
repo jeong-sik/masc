@@ -97,63 +97,6 @@ let payload_read_error_to_string = function
   | Snapshot_changed -> "The selected run changed while its payload was being read"
 ;;
 
-let availability_to_yojson = function
-  | Available -> `Assoc [ "state", `String "available" ]
-  | Not_loaded -> `Assoc [ "state", `String "not_loaded" ]
-  | Unavailable error ->
-    let code, extra =
-      match error with
-      | Source_unavailable _ -> "source_unavailable", []
-      | Missing_registration -> "missing_registration", []
-      | Missing_completion -> "missing_completion", []
-      | Invalid_payload _ -> "invalid_payload", []
-      | Snapshot_changed -> "snapshot_changed", []
-    in
-    `Assoc
-      [ "state", `String "unavailable"
-      ; "error", `Assoc
-          ([ "code", `String code
-           ; "message", `String (payload_read_error_to_string error) ] @ extra)
-      ]
-;;
-
-let availability_of_yojson json =
-  let ( let* ) = Result.bind in
-  let module Json = Run_registry_core.Json in
-  let* state = Json_decode_fields.required_string_field json "state" in
-  let exactly required =
-    Json_decode_fields.object_fields ~context:"payload availability" ~required json
-  in
-  let state_only availability =
-    let* _ = exactly [ "state" ] in
-    Ok availability
-  in
-  match state with
-  | "available" -> state_only Available
-  | "not_loaded" -> state_only Not_loaded
-  | "unavailable" ->
-    let* fields = exactly [ "state"; "error" ] in
-    let* fields =
-      Json_decode_fields.object_fields
-        ~context:"payload error"
-        ~required:[ "code"; "message" ]
-        (List.assoc "error" fields)
-    in
-    let* code = Json.string_field "code" fields in
-    let* message = Json.string_field "message" fields in
-    let* error =
-      match code with
-      | "source_unavailable" -> Ok (Source_unavailable message)
-      | "missing_registration" -> Ok Missing_registration
-      | "missing_completion" -> Ok Missing_completion
-      | "invalid_payload" -> Ok (Invalid_payload message)
-      | "snapshot_changed" -> Ok Snapshot_changed
-      | _ -> Error (Printf.sprintf "unknown payload error code %S" code)
-    in
-    Ok (Unavailable error)
-  | _ -> Error (Printf.sprintf "unknown payload availability %S" state)
-;;
-
 type run =
   { run_id : string
   ; lane : lane
@@ -318,11 +261,10 @@ module Payload = struct
 
      The bound is derived from the consumer rather than copied from the
      verification registries (which use 64 and have no paging UI).
-     [GET /api/v1/dashboard/exact-lane-runs] serves the internal-agents monitor
-     with cursor pagination and [exact_lane_run_page_max = 200], so a bound has
-     to be a multiple of that page size or the operator's "older" button walks
-     off the end of the store. 2 000 is ten full pages at the maximum size, or
-     forty at the default of 50.
+     GraphQL [Query.laneRunsPage] serves the lane run screens with a cursor and
+     [Retained_lane_runs.page_max = 200], so a bound has to be a multiple of
+     that page size or the operator's "older" button walks off the end of the
+     store. 2 000 is ten full pages at the maximum size.
 
      [Run_registry_core.prune] keeps every in-process running entry regardless.
      On replay, the vanished fiber is converted to a durable
@@ -572,7 +514,6 @@ module Projected_order_map = Map.Make (Run_order)
 type projection_state =
   { by_id : (Run_order.t * run) String_map.t
   ; ordered : run Projected_order_map.t
-  ; count : int
   ; cached_list : run list option Atomic.t
   }
 
@@ -853,7 +794,6 @@ let remove_payload_dir ~log_path ~run_id ~on_unlink ~on_directory_removed =
 let empty_projection =
   { by_id = String_map.empty
   ; ordered = Projected_order_map.empty
-  ; count = 0
   ; cached_list = Atomic.make (Some [])
   }
 ;;
@@ -868,7 +808,6 @@ let remove_run_from_projection proj run_id =
   | Some (old_key, _old_run) ->
     { by_id = String_map.remove run_id proj.by_id
     ; ordered = Projected_order_map.remove old_key proj.ordered
-    ; count = proj.count - 1
     ; cached_list = Atomic.make None
     }
 ;;
@@ -879,7 +818,6 @@ let upsert_run_in_projection proj (run : run) =
   | None ->
     { by_id = String_map.add run.run_id (key, run) proj.by_id
     ; ordered = Projected_order_map.add key run proj.ordered
-    ; count = proj.count + 1
     ; cached_list = Atomic.make None
     }
   | Some (old_key, _old_run) ->
@@ -893,7 +831,6 @@ let upsert_run_in_projection proj (run : run) =
     in
     { by_id = String_map.add run.run_id (key, run) proj.by_id
     ; ordered
-    ; count = proj.count
     ; cached_list = Atomic.make None
     }
 ;;
@@ -1232,14 +1169,6 @@ let mark_completed_unmeasured t ~run_id ~outcome ~selected_slot ?usage ?slot_obs
     mark_completed_internal t ~run_id ~outcome ~elapsed_s:None ~selected_slot ~usage ~slot_observations ~output
 ;;
 
-(* [total] counts every retained run, not the page, so a caller can say
-   "50 of 5,908" without asking for the rest. *)
-type run_page =
-  { runs : run list
-  ; total : int
-  ; has_more : bool
-  }
-
 let list_runs t =
   let proj = Atomic.get t.projection in
   match Atomic.get proj.cached_list with
@@ -1251,34 +1180,6 @@ let list_runs t =
     in
     Atomic.set proj.cached_list (Some runs);
     runs
-;;
-
-let recent_runs t ~limit ~before =
-  let proj = Atomic.get t.projection in
-  if limit <= 0
-  then { runs = []; total = proj.count; has_more = false }
-  else (
-    let seq =
-      match before with
-      | None -> Projected_order_map.to_seq proj.ordered
-      | Some (started_at, run_id) ->
-        let bound = { Run_order.started_at; run_id } in
-        let s = Projected_order_map.to_seq_from bound proj.ordered in
-        (match s () with
-         | Seq.Nil -> Seq.empty
-         | Seq.Cons ((key, _run), rest) when Run_order.compare key bound = 0 -> rest
-         | Seq.Cons (first, rest) -> fun () -> Seq.Cons (first, rest))
-    in
-    let rec take taken count seq =
-      match seq () with
-      | Seq.Nil -> List.rev taken, false
-      | Seq.Cons ((_key, run), rest) ->
-        if count >= limit
-        then List.rev taken, true
-        else take (run :: taken) (count + 1) rest
-    in
-    let runs, has_more = take [] 0 seq in
-    { runs; total = proj.count; has_more })
 ;;
 
 (* A detail read opens the run's payload file and checks it against the size
@@ -1400,120 +1301,6 @@ let get t ~run_id =
          ; status
          ; output_availability
          })
-;;
-
-let status_label = function
-  | Running -> "running"
-  | Completed { outcome; _ } -> outcome_label outcome
-  | Completion_persistence_failed { failure = { state = Not_persisted; _ }; _ } ->
-    "completion_persistence_failed"
-  | Completion_persistence_failed
-      { failure = { state = Durability_unknown; _ }; _ } ->
-    "completion_durability_unknown"
-;;
-
-(* Identity and outcome of a run, without either exact payload. A lane run
-   embeds the captured template and actual input material that reconstructs
-   the rendered prompt — on this host one field,
-   [rendered_prompt_variables.conversation_history], was 136.6 MB of a 286 MB
-   store — so a list that carried payloads shipped hundreds of megabytes to
-   draw a table of timestamps. The payloads live behind {!run_to_yojson}, which
-   the detail route serves for one run at a time. *)
-let run_summary_fields run =
-  let base =
-    [ "run_id", `String run.run_id
-    ; "lane", `String (lane_id run.lane)
-    ; ( "subject_id"
-      , `Null
-        (* This registry has no generic subject identity. Keep absence explicit
-           instead of deriving one from a lane-specific payload. *) )
-    ; "actor", `String run.actor
-    ; "started_at", `Float run.started_at
-    ; "status", `String (status_label run.status)
-    ; "slot_observations", (match run.slot_observations with
-        | None -> `Assoc ["state",`String "unobserved"]
-        | Some (Error detail) -> `Assoc ["state",`String "unavailable";"detail",`String detail]
-        | Some (Ok observations) -> `Assoc ["state",`String "available";
-            "observations",slot_observations_to_json observations])
-    ]
-  in
-  let completion =
-    match run.status with
-    | Running -> []
-    | Completed { outcome; origin; elapsed_s; output = _; selected_slot; usage } ->
-      let detail =
-        match outcome with
-        | Succeeded | Cancelled -> []
-        | Failed { code; detail } ->
-          [ "code", `String code; "detail", `String detail ]
-      in
-      [ "completion_origin", `String (match origin with Producer -> "producer" | Restart_replay -> "restart_replay")
-      ; "elapsed_s", (match elapsed_s with None -> `Null | Some value -> `Float value)
-      ; ( "selected_slot"
-        , match selected_slot with
-          | None -> `Null
-          | Some selected_slot -> `String selected_slot )
-      ; ( "usage"
-        , match usage with
-          | None -> `Null
-          | Some usage -> Exact_lane_usage.to_yojson usage )
-      ]
-      @ detail
-    | Completion_persistence_failed
-        { intended_outcome; elapsed_s; output = _; selected_slot; usage; failure } ->
-      let intended_failure =
-        match intended_outcome with
-        | Succeeded | Cancelled -> []
-        | Failed { code; detail } ->
-          [ "intended_code", `String code; "intended_detail", `String detail ]
-      in
-      [ "intended_status", `String (outcome_label intended_outcome)
-      ; "completion_origin", `String "producer"
-      ; "elapsed_s", (match elapsed_s with None -> `Null | Some value -> `Float value)
-      ; ( "selected_slot"
-        , match selected_slot with
-          | None -> `Null
-          | Some selected_slot -> `String selected_slot )
-      ; ( "usage"
-        , match usage with
-          | None -> `Null
-          | Some usage -> Exact_lane_usage.to_yojson usage )
-      ; "persistence_error", `String failure.detail
-      ; ( "persistence_state"
-        , `String
-            (match failure.state with
-             | Not_persisted -> "not_persisted"
-             | Durability_unknown -> "durability_unknown") )
-      ]
-      @ intended_failure
-  in
-  base @ completion
-;;
-
-let run_summary_to_yojson run = `Assoc (run_summary_fields run)
-
-(* The whole record, exact payloads included. Served one run at a time by the
-   detail route; a list never carries these. *)
-let run_to_yojson run =
-  let output_field =
-    match run.status with
-    | Running -> []
-    | Completed { output; _ } | Completion_persistence_failed { output; _ } ->
-      [ "output", output ]
-  in
-  let payload_availability =
-    `Assoc
-      [ "input", availability_to_yojson run.input_availability
-      ; "output", (match run.output_availability with
-                   | None -> `Null
-                   | Some availability -> availability_to_yojson availability)
-      ]
-  in
-  `Assoc
-    (run_summary_fields run
-     @ [ "input", input_to_yojson run.input
-       ; "payload_availability", payload_availability ]
-     @ output_field)
 ;;
 
 module Global = Run_registry_core.Global (struct

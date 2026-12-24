@@ -71,7 +71,7 @@ let clear_dashboard_runtime_probe_cache_for_tests () =
 
 let set_dashboard_runtime_probe_cache_for_tests ~probe ~age_sec () =
   (* Seed the probe cache with a value [age_sec] seconds old so tests can drive
-     the fresh / recent-window / stale branches of [dashboard_runtime_probe_http_json]
+     the fresh / recent-window / stale branches of [dashboard_runtime_probe_view]
      deterministically. Unit tests have no Eio switch to fork a real background
      refresh into, so the cache must be seeded directly. The [age_sec] is
      translated to an absolute [refreshed_at] here so callers do not depend on
@@ -80,7 +80,6 @@ let set_dashboard_runtime_probe_cache_for_tests ~probe ~age_sec () =
     dashboard_runtime_probe_cache
     (Some { probe; refreshed_at = Time_compat.now () -. age_sec })
 ;;
-
 
 let dashboard_runtime_probe_timeout_sec_float =
   Float.of_int dashboard_runtime_probe_timeout_sec
@@ -468,8 +467,6 @@ let dashboard_runtime_probe_of_runtimes ?default_id runtimes : Runtime_probe_vie
     probes
 ;;
 
-let dashboard_runtime_probe_payload_json_of_runtimes ?default_id runtimes =
-  Runtime_probe_view.probe_to_json (dashboard_runtime_probe_of_runtimes ?default_id runtimes)
 ;;
 
 let run_dashboard_runtime_probe () =
@@ -642,10 +639,6 @@ let dashboard_runtime_probe_view ?(force = false) () : Runtime_probe_view.envelo
   ; refresh_state
   ; probe
   }
-;;
-
-let dashboard_runtime_probe_http_json ?force () =
-  Runtime_probe_view.to_json (dashboard_runtime_probe_view ?force ())
 ;;
 
 let runtime_endpoint_url_of_transport = function

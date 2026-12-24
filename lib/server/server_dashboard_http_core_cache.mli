@@ -2,17 +2,9 @@
 
 val standard_cache_ttl_s : float
 
-val workspace_memory_inventory_cache_key : base_path:string -> string
-(** The inventory's read and commit invalidation share this exact cache key. *)
-
-val workspace_memory_ledger_cache_key : base_path:string -> string
-(** The ledger view's read and commit invalidation share this exact cache key. *)
-
 val freshness_slo_s : float
-val config_cache_ttl_s : float
 val live_cache_ttl_s : float
 val realtime_cache_ttl_s : float
-val dashboard_projection_cache_ttl_s : float
 
 val invalidate_planning_projections : ?base_path:string -> unit -> unit
 (** Invalidate the GraphQL [Query.planning] snapshot cache for the given

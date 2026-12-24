@@ -63,16 +63,10 @@ let get_pending_entry_for_workspace ~base_path ~id =
        | Some _ | None -> Ok None))
 ;;
 
-let list_pending_json ~input ~base_path =
+let list_pending_dashboard_json_for_workspace ~base_path =
   list_pending_entries_for_workspace ~base_path
   |> Result.map
-       (List.map (fun entry -> `Assoc (pending_entry_json_fields ~input entry)))
-;;
-
-let list_pending_dashboard_json_for_workspace = list_pending_json ~input:Masked_input
-
-let list_pending_decider_json_for_workspace ~decides =
-  list_pending_json ~input:(Masked_and_original_input { decides })
+       (List.map (fun entry -> `Assoc (pending_entry_json_fields ~input:Masked_input entry)))
 ;;
 
 let pending_count_for_keeper_in_workspace ~base_path ~keeper_name =

@@ -810,6 +810,7 @@ let test_toml_name_override_uses_canonical_identity () =
 ;;
 
 let test_workspace_context_path_errors_and_source_snapshot () =
+  let module Context = Masc.Workspace_memory_context in
   let base = fresh_dir "workspace-memory-context-paths" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
@@ -818,30 +819,39 @@ let test_workspace_context_path_errors_and_source_snapshot () =
     let source_path = SourceCurrent.path_for_keepers_dir ~keepers_dir ~keeper_id:"loop" in
     Unix.symlink (Filename.basename ordinary_path) ordinary_path;
     Unix.symlink (Filename.basename source_path) source_path;
-    write_source_snapshot ~keepers_dir ~keeper_id:"source-only"
-      ~facts:[ { SourceCurrent.claim = "Keep the source attribution"
-               ; first_seen = test_now
-               ; source = { path = "evidence/current.txt"; sha256 = source_sha256 } } ]
-      ~invalidations:[ { SourceCurrent.source_path = "evidence/old.txt"
-                       ; invalidated_at = test_now
-                       ; reason = SourceCurrent.Source_changed } ];
-    let expected_source =
-      Fs_compat.load_file (SourceCurrent.path_for_keepers_dir ~keepers_dir ~keeper_id:"source-only")
-      |> Yojson.Safe.from_string
+    let facts =
+      [ { SourceCurrent.claim = "Keep the source attribution"
+        ; first_seen = test_now
+        ; source = { path = "evidence/current.txt"; sha256 = source_sha256 } } ]
+    and invalidations =
+      [ { SourceCurrent.source_path = "evidence/old.txt"
+        ; invalidated_at = test_now
+        ; reason = SourceCurrent.Source_changed } ]
     in
-    let context = Health.workspace_memory_context_http_json ~base_path:base in
-    let field = Yojson.Safe.Util.member in
-    List.iter (fun store ->
-      let unavailable = keeper_obj "loop" context |> field store in
-      Alcotest.(check string) (store ^ " loop is unavailable") "unavailable"
-        (string_field "status" unavailable);
-      Alcotest.(check bool) "failure detail retained" true
-        (String.length (string_field "detail" unavailable) > 0)) [ "ordinary"; "source_bound" ];
-    let source = keeper_obj "source-only" context |> field "source_bound" in
-    Alcotest.(check string) "source snapshot available" "available" (string_field "status" source);
-    Alcotest.(check string) "all source bindings and invalidations preserved"
-      (Yojson.Safe.to_string expected_source)
-      (Yojson.Safe.to_string (field "snapshot" source));
+    write_source_snapshot ~keepers_dir ~keeper_id:"source-only" ~facts ~invalidations;
+    let keepers =
+      match (Context.observe ~base_path:base).discovery with
+      | Ok keepers -> keepers
+      | Error detail -> Alcotest.fail detail
+    in
+    let keeper id =
+      List.find (fun (keeper : Context.keeper) -> String.equal keeper.keeper_id id) keepers in
+    let refused label : _ Context.observation -> unit = function
+      | Context.Unavailable detail ->
+        Alcotest.(check bool) (label ^ ": failure detail retained") true
+          (String.length detail > 0)
+      | Context.Missing | Context.Available _ ->
+        Alcotest.failf "%s: a link to itself read as a store" label
+    in
+    let loop = keeper "loop" in
+    refused "ordinary" loop.ordinary;
+    refused "source_bound" loop.source_bound;
+    (match (keeper "source-only").source_bound with
+     | Context.Available snapshot ->
+       Alcotest.(check bool) "all source bindings and invalidations preserved" true
+         (snapshot.facts = facts && snapshot.invalidations = invalidations)
+     | Context.Missing | Context.Unavailable _ ->
+       Alcotest.fail "the source snapshot is available");
     (* Remove the deliberately malformed links before recursive cleanup. *)
     Unix.unlink ordinary_path;
     Unix.unlink source_path)
@@ -853,10 +863,8 @@ let test_workspace_context_discovery_not_directory () =
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
     Fs_compat.mkdir_p (Filename.dirname keepers_dir);
     Fs_compat.save_file keepers_dir "not a directory";
-    let context = Health.workspace_memory_context_http_json ~base_path:base in
-    Alcotest.(check string) "invalid discovery path is unavailable" "unavailable"
-      (Yojson.Safe.Util.member "discovery" context |> string_field "status");
-    Alcotest.(check (list string)) "no invented owners" [] (keeper_ids context))
+    Alcotest.(check bool) "an invalid discovery path invents no owners" true
+      (Result.is_error (Masc.Workspace_memory_context.observe ~base_path:base).discovery))
 ;;
 
 let test_curator_inventory_canonical_owner_discovery () =

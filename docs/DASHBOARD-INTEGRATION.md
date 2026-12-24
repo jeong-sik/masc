@@ -45,11 +45,11 @@ status: reference
     Models screen ([Accounts, orders and models](guides/models.md))
 - `GET /api/v1/providers`, `GET /api/v1/runtime/resolved`
   - The accounts and models the server loaded, and what each Keeper calls
-- `GET /api/v1/runtime/accounts`, `GET /api/v1/dashboard/provider-usage-history`
+- `GET /graphql?query=...` (`Query.runtimeAccounts`, `Query.providerUsageHistory`)
   - Admin-protected (`CanAdmin`) operator account usage: current windows per account, with where its credential lives (`credential_source`) and the runtimes that use it (`runtime_ids`), and the daily history
 - `GET /api/v1/runtime/config/raw`
   - runtime config inspector read models
-- `GET /api/v1/dashboard/exact-lane-runs`
+- `GET /graphql?query=...` (`Query.laneRunsPage`, `Query.laneRun`)
   - Run history of MASC's own jobs
 - [Patchbay](guides/patchbay-walkthrough.md) provides Fusion presets and panel wiring.
   The command palette opens Patchbay for both `Fusion` and `퓨전`.
@@ -59,7 +59,7 @@ status: reference
   - operations read model
 - GraphQL `gateConnectors`, `GET /api/v1/gate/connector/status?name=<connector>`
   - connector list, and one connector's live state
-- `GET /api/v1/dashboard/board`
+- `GET /graphql?query=...` (`Query.boardPosts`, `Query.boardPost`)
   - workspace board
 - `POST /api/v1/tools/masc_board_post`, `masc_board_comment`, `masc_board_vote`, `masc_board_comment_vote`
   - Each Board write accepts optional `"expected_workspace": {"base_path": "...", "masc_root": "..."}` using the canonical paths observed in `/health`. Invalid or mismatched identities return 400 before a write, including comment votes. The route consumes this precondition before dispatching the Board tool; omitting it preserves the authenticated write behavior.
@@ -73,6 +73,8 @@ status: reference
   - per-Keeper facts (`merged_from` provenance), journal, OS internals, and personal Memory, each a private read of that Keeper (personal Memory is also never kept in the browser cache)
 - `GET /graphql?query=...` (`Query.keeperToolApprovals`)
   - held tool approvals in Shell, Pulse and Inbox, and the TUI approvals screen
+- `GET /graphql?query=...` (`Query.dashboardGate`)
+  - the Gate queue, its standing rules and recent decisions
 - `GET /graphql?query=...` (`Query.planning`, `Query.goals`), `GET /api/v1/candle/ledger`
   - planning + goals GraphQL reads and fleet Candle ledger
 - `GET /api/v1/repositories`, `GET /api/v1/ide/repository-activity`
@@ -83,7 +85,7 @@ status: reference
   - workspace verification table
 - `GET /graphql?query=...` (`Query.dashboardTools`), `GET /api/v1/skills`
   - lab tools inventory and skills catalog/editor
-- `GET /api/v1/dashboard/tool-quality`, `GET /api/v1/prompts`
+- `GET /graphql?query=...` (`Query.toolQuality`), `GET /api/v1/prompts`
   - lab tool quality aggregates, unified usage metrics, and prompt registry read model
 - `GraphQL Query.harnessHealth` (`POST /api/v1/dashboard/harness-label` for operator labels)
   - lab harness health
@@ -92,12 +94,7 @@ status: reference
 - `GET /graphql?query=...` (`Query.dashboardLogs`), `GET /api/v1/dashboard/logs/stream`
   - log viewer snapshot and live stream
 
-## Additional Dashboard Read Models
-- `GET /api/v1/dashboard/gate`
-- `GET /api/v1/dashboard/config`
-
 ## Additional Server Read Models (not queried by current dashboard screens)
-- `GET /api/v1/attribution/summary` — fleet-health attribution view
 - `GET /api/v1/board/karma/ledger` — server karma ledger (not a dashboard contract; see [10-dashboard.md](spec/10-dashboard.md#5-task-goal-board-and-fusion))
 - `GET /api/v1/dashboard/transport-health` — runtime transport health + connection freshness
 - `GET /api/v1/diagnostics/heap-roots` — admin-only reachable size of each registered heap root; stalls the process for the walk

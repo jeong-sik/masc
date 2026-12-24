@@ -1652,21 +1652,6 @@ let () =
             `Quick
             test_setclear_coverage
         ] )
-    ; ( "attribution"
-      , [ test_case "successful transition → Passed" `Quick KSP.test_attribution_ok_passed
-        ; test_case
-            "Invalid_transition → Transition_blocked"
-            `Quick
-            KSP.test_attribution_invalid_transition_blocked
-        ; test_case
-            "Terminal_state → Policy_failed"
-            `Quick
-            KSP.test_attribution_terminal_policy_failed
-        ; test_case
-            "gate=keeper_fsm origin=Det invariant"
-            `Quick
-            KSP.test_attribution_gate_and_origin_invariant
-        ] )
     ; ( "precondition_layer"
       , [ test_case
             "every event constructor has a witness"

@@ -16,7 +16,7 @@ let invalidates ~machine (event : Sse.external_event) =
                        Some (`String Workspace_dataset_event.event_type) ->
       (match Workspace_dataset_event.of_fields fields with
        | Ok dataset ->
-           dataset = Machine_live { machine } || dataset = Lanes || dataset = Play_seats
+           dataset = Machine_live { machine } || dataset = Play_seats
        | Error _ -> false)
   | `Assoc _ | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> false
 

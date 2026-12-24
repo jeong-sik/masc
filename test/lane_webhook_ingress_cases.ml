@@ -282,7 +282,6 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
   let module Outcome = Keeper_approval_queue_result in
   let personal = "/api/v1/external-activity/mine/gate" in
   let operators = "/api/v1/external-activity/gate" in
-  let dashboard = "/api/v1/dashboard/gate" in
   let worker = Masc_test_rbac_fixture.worker_headers fx in
   let admin = Masc_test_rbac_fixture.admin_headers fx in
   let admin_keeper = "admin-private" in
@@ -358,10 +357,9 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     let admins = [stranger; admin_keeper] in
     check_rows ~inputs:true ~originals:[admin_keeper] [admin_keeper] (read personal admin);
     check_rows ~inputs:true ~originals:admins admins (read (operators ^ "?force=1") admin);
-    (* An admin sees that another person's own Keeper waits, and that person
-       alone decides, so the row holds no original. *)
-    let all = [target; stranger; admin_keeper] in
-    check_rows ~inputs:true ~originals:admins all (read dashboard admin);
+    (* GraphQL lists every Keeper's request. An admin sees that another
+       person's own Keeper waits, and that person alone decides, so the row
+       holds no original. *)
     let graphql headers =
       let open Yojson.Safe.Util in
       let query =
@@ -378,16 +376,12 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
           (member "originalInputJson" row |> to_string_option))
       |> List.sort String.compare in
     check (list string) "GraphQL: an admin's originals" (List.sort String.compare admins) (graphql admin);
-    (* A pre-warmed admin snapshot must never be reused by a member. *)
-    check_rows ~inputs:false [target] (read dashboard worker);
-    (* Nor by another admin, who decides for other Keepers. *)
+    (* Another admin decides for other Keepers. *)
     (match Masc_test_rbac_fixture.grant_worker_admin fx with
      | Ok (_ : Authz_zone.committed) -> ()
      | Error error -> fail (Authz_zone.error_detail error));
-    let others = [target; stranger] in
-    check_rows ~inputs:true ~originals:others all (read dashboard worker);
-    check (list string) "GraphQL: the other admin's originals" (List.sort String.compare others) (graphql worker);
-    check_rows ~inputs:true ~originals:admins all (read dashboard admin))
+    check (list string) "GraphQL: the other admin's originals"
+      (List.sort String.compare [target; stranger]) (graphql worker))
 
 let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
   let open Yojson.Safe.Util in

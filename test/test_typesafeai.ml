@@ -501,35 +501,24 @@ let test_only_destinations_with_a_key_are_armed () =
           (List.length (C.unarmed_destinations ())))))
 ;;
 
-let test_config_readiness_is_typed_and_credential_free () =
-  with_key None (fun () ->
-    with_policy (policy ()) (fun () ->
-      match C.readiness () with
-      | C.Off -> ()
-      | C.Configured _ -> Alcotest.fail "a missing key reported JEV configured"));
+(* A destination is named by its observation URL: whatever the configured
+   endpoint carries in userinfo or query stays out of it. *)
+let test_a_destination_is_named_without_its_credentials () =
+  let configured =
+    destination
+      ~endpoint:"https://user:url-secret@fixture.invalid/systemone?token=url-secret"
+      ~model:"jev-next"
+      ()
+  in
   with_key (Some "secret-not-for-projection") (fun () ->
-    with_policy (policy ~enabled:false ()) (fun () ->
-      match C.readiness () with
-      | C.Off -> ()
-      | C.Configured _ -> Alcotest.fail "a lane turned off reported JEV configured");
-    (* The projection names a destination by its observation URL: whatever the
-       configured endpoint carries in userinfo or query stays out of it. *)
-    let configured =
-      destination
-        ~endpoint:"https://user:url-secret@fixture.invalid/systemone?token=url-secret"
-        ~model:"jev-next"
-        ()
-    in
     with_policy (policy ~destinations:(configured, []) ()) (fun () ->
-      match C.readiness () with
-      | C.Off -> Alcotest.fail "an enabled configuration reported JEV off"
-      | C.Configured { destinations } ->
-        Alcotest.(check (list (pair string string)))
-          "readiness carries the armed destinations, never a key"
-          [ "https://fixture.invalid/systemone", "jev-next" ]
-          (List.map
-             (fun (d : Masc.Typesafeai_client.destination_id) -> d.destination_uri, d.model)
-             destinations)))
+      match C.lane_destinations ~account_request:Runtime_account_access.Operator_call with
+      | Error reason -> Alcotest.fail (C.unavailable_reason_to_string reason)
+      | Ok (armed, _) ->
+        let named = Masc.Typesafeai_client.identify armed in
+        Alcotest.(check (pair string string)) "the armed destination's name"
+          ("https://fixture.invalid/systemone", "jev-next")
+          (named.destination_uri, named.model)))
 ;;
 
 (* Each gate has its own switch on top of the lane's: a key turns the lane
@@ -545,9 +534,6 @@ let test_each_gate_has_its_own_switch () =
         "a key with the default table turns the board gate on and leaves context review off"
         (true, false) (gates ()));
     with_policy (policy ~board_attention:false ~context_review:true ()) (fun () ->
-      (match C.readiness () with
-       | C.Off -> ()
-       | C.Configured _ -> Alcotest.fail "a disabled Board gate reported JEV configured");
       Alcotest.(check (pair bool bool)) "each switch reaches only its own gate"
         (false, true) (gates ()));
     with_policy (policy ~context_review:true ()) (fun () ->
@@ -710,8 +696,8 @@ let () =
     ; ( "config"
       , [ Alcotest.test_case "before any load, the shipped table" `Quick
             test_config_before_any_load_is_the_shipped_table
-        ; Alcotest.test_case "typed credential-free readiness" `Quick
-            test_config_readiness_is_typed_and_credential_free
+        ; Alcotest.test_case "a destination is named without its credentials" `Quick
+            test_a_destination_is_named_without_its_credentials
         ; Alcotest.test_case "reads the published policy" `Quick
             test_config_reads_the_published_policy
         ; Alcotest.test_case "only destinations with a key are armed" `Quick

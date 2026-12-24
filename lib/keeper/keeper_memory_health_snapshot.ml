@@ -375,35 +375,11 @@ let totals_row (h : keeper_health) : Keeper_memory_health_totals.Row.t =
   }
 ;;
 
-let zero_pass_changes_json =
-  `Assoc
-    [ "added", `Int 0
-    ; "absorbed", `Int 0
-    ; "superseded", `Int 0
-    ; "dropped", `Int 0
-    ]
-;;
-
-let empty_changes_since_start_json =
-  `Assoc
-    [ "admission", zero_pass_changes_json
-    ; "durable", zero_pass_changes_json
-    ; "continuity", zero_pass_changes_json
-    ; "cleanup", zero_pass_changes_json
-    ; "keeper_write", zero_pass_changes_json
-    ; "keeper_delete", zero_pass_changes_json
-    ; "operator_delete", zero_pass_changes_json
-    ]
+let age_bins ~now (h : keeper_health) =
+  Option.map (Keeper_memory_age_bins.of_first_seen ~now) h.first_seen
 ;;
 
 let keeper_health_entry_to_json ~now ~writer (h : keeper_health) =
-  let age_bins_json =
-    match h.first_seen with
-    | None -> `Null
-    | Some timestamps ->
-      Keeper_memory_age_bins.to_json
-        (Keeper_memory_age_bins.of_first_seen ~now timestamps)
-  in
   `Assoc
     [ "keeper_id", `String h.keeper_id
     ; "revision", `Int h.revision
@@ -416,11 +392,11 @@ let keeper_health_entry_to_json ~now ~writer (h : keeper_health) =
     ; "added", `Int h.added
     ; "removed", `Int h.removed
     ; "snapshot_present", `Bool h.snapshot_present
-    ; "age_bins", age_bins_json
+    ; ( "age_bins"
+      , Option.fold ~none:`Null ~some:Keeper_memory_age_bins.to_json (age_bins ~now h) )
     ; ( "facts_by_hour"
       , Keeper_memory_journal_outcome.(facts_by_hour_to_json (within ~now h.facts_by_hour)) )
-    ; "changes_since_start", empty_changes_since_start_json
-    ; "writer", writer h.keeper_id
+    ; "writer", writer
     ; "librarian_failures", `Int h.librarian_failures
     ; "vision_ingest_errors", `Int h.vision_ingest_errors
     ; ( "vision_ingest_error_reasons"

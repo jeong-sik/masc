@@ -198,7 +198,8 @@ let test_kata_log_inventory_and_stream_use_one_execution_context () =
         ~config ~meta ~backend ~ambient ~cwd ~timeout_sec:1. ~tail:12 in
     let check_observed ambient expected = match collect ambient "/workspace" with
       | Error _ -> fail "valid explicit context did not read logs"
-      | Ok json ->
+      | Ok logs ->
+        let json = C.logs_to_json logs in
         check string "selector comparison is a separate observation" expected
           (field "kata_host_environment_alignment" json |> Yojson.Safe.Util.to_string);
         let rows = field "instances" json |> Yojson.Safe.Util.to_list in
@@ -235,8 +236,8 @@ let test_kata_log_inventory_and_stream_use_one_execution_context () =
     (match C.Sandbox_logs_for_testing.collect ~list_containers ~read_logs:failed_log
         ~config ~meta ~backend ~ambient:base ~cwd:"/workspace" ~timeout_sec:1. ~tail:12 with
      | Error _ -> fail "failed log command lost its observation"
-     | Ok json ->
-       let row = field "instances" json |> Yojson.Safe.Util.to_list |> List.hd in
+     | Ok logs ->
+       let row = field "instances" (C.logs_to_json logs) |> Yojson.Safe.Util.to_list |> List.hd in
        check bool "failed log command carries an error" true (field "error" row <> `Null);
        check string "partial stdout preserved" "partial-stdout"
          (field "stdout" row |> Yojson.Safe.Util.to_string);

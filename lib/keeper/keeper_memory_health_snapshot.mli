@@ -1,9 +1,6 @@
-(** Shared Memory OS current-health projection and alert engine.
-
-    Single source of truth consumed by both the REST route
-    ([Server_dashboard_http_keeper_memory_health]) and GraphQL
-    ([Graphql_logs_and_keeper_memory]) so snapshot reading, keeper discovery,
-    alert thresholds/messages, and totals rows never diverge. *)
+(** One Keeper's current Memory health: the counts read from its stores, the
+    alerts they raise and the row an answer shows. {!Keeper_memory_health}
+    keeps the read rows and puts them into answers. *)
 
 type alert =
   { code : string
@@ -52,9 +49,11 @@ val keeper_health :
 
 val alerts : keeper_health -> alert list
 
-val alert_to_json : alert -> Yojson.Safe.t
-
 val totals_row : keeper_health -> Keeper_memory_health_totals.Row.t
 
+val age_bins : now:float -> keeper_health -> Keeper_memory_age_bins.t option
+(** How old the facts are at [now], or [None] when the snapshot could not say. *)
+
 val keeper_health_entry_to_json :
-  now:float -> writer:(string -> Yojson.Safe.t) -> keeper_health -> Yojson.Safe.t
+  now:float -> writer:Yojson.Safe.t -> keeper_health -> Yojson.Safe.t
+(** [writer] is the row's [writer] member. *)

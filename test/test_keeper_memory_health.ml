@@ -5,7 +5,10 @@ module Current = Masc.Keeper_memory_os_current
 module SourceCurrent = Masc.Keeper_memory_source_current
 module Metrics = Masc.Otel_metric_store
 module KeeperMetrics = Keeper_metrics
-module Health = Server_dashboard_http_keeper_memory_health
+module Health = Masc.Keeper_memory_health
+
+let fleet_json ~base_path = Health.(read_fleet ~base_path |> fleet_to_json)
+let row_json ~base_path ~keeper = Health.(read_row ~base_path ~keeper |> row_to_json)
 
 let test_now = 1_700_000_000.0
 let fresh_dir prefix = Filename.temp_dir prefix ""
@@ -272,7 +275,7 @@ let test_uses_explicit_base_path_not_ambient_resolver () =
        ~keeper_id:"ambient"
        [ fact "ambient fact" ]);
   Masc_test_deps.with_workspace ambient_base (fun () ->
-    let json = Health.keeper_memory_health_http_json ~base_path:target_base in
+    let json = fleet_json ~base_path:target_base in
     Alcotest.(check (list string)) "explicit base path" [ "target" ] (keeper_ids json))
 ;;
 
@@ -284,7 +287,7 @@ let test_reports_revision_snapshot_bytes_and_latest_delta () =
   let second = fact "B" in
   ignore (write_snapshot ~keepers_dir ~keeper_id:"solo" [ first ]);
   ignore (write_snapshot ~keepers_dir ~keeper_id:"solo" [ changed; second ]);
-  let json = Health.keeper_memory_health_http_json ~base_path:base in
+  let json = fleet_json ~base_path:base in
   let keeper = keeper_obj "solo" json in
   Alcotest.(check string)
     "schema"
@@ -318,7 +321,7 @@ let test_reports_derived_facts_and_support_invalidations () =
   let premise = fact "dependency is healthy" in
   let conclusion = derived_fact ~claim:"rollout can proceed" ~premise in
   ignore (write_snapshot ~keepers_dir ~keeper_id:"support" [ premise; conclusion ]);
-  let supported = Health.keeper_memory_health_http_json ~base_path:base in
+  let supported = fleet_json ~base_path:base in
   let supported_keeper = keeper_obj "support" supported in
   Alcotest.(check int) "one observed fact" 1
     (int_field "observed_facts" supported_keeper);
@@ -331,7 +334,7 @@ let test_reports_derived_facts_and_support_invalidations () =
        ~keepers_dir
        ~keeper_id:"support"
        []);
-  let invalidated = Health.keeper_memory_health_http_json ~base_path:base in
+  let invalidated = fleet_json ~base_path:base in
   let invalidated_keeper = keeper_obj "support" invalidated in
   Alcotest.(check int) "unsupported conclusion is absent" 0
     (int_field "facts" invalidated_keeper);
@@ -368,7 +371,7 @@ let test_source_only_snapshot_is_enumerated_and_counted () =
     ~labels:[ "keeper", "source-only"; "site", "memory_os_librarian" ]
     ~delta:1.0
     ();
-  let json = Health.keeper_memory_health_http_json ~base_path:base in
+  let json = fleet_json ~base_path:base in
   Alcotest.(check (list string))
     "source snapshot contributes identity"
     [ "source-only" ]
@@ -413,7 +416,7 @@ let test_corrupt_source_snapshot_is_visible () =
   in
   Fs_compat.mkdir_p keepers_dir;
   Fs_compat.save_file path {|{"schema":"wrong"}|};
-  let json = Health.keeper_memory_health_http_json ~base_path:base in
+  let json = fleet_json ~base_path:base in
   let keeper = keeper_obj "source-broken" json in
   Alcotest.(check (list string))
     "source read alert"
@@ -459,7 +462,7 @@ let test_journal_failure_keeps_evidence_and_recovers_without_another_commit () =
     ignore (write_snapshot ~now:(Unix.gettimeofday ()) ~keepers_dir ~keeper_id facts)
   in
   let row () =
-    Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:keeper_id
+    row_json ~base_path:base ~keeper:keeper_id
     |> member "keeper"
   in
   let latest_facts row =
@@ -488,7 +491,7 @@ let test_journal_failure_keeps_evidence_and_recovers_without_another_commit () =
         (latest_facts unavailable);
       Alcotest.(check bool) "retained journal points are marked incomplete" false
         (is_null (member "read_error" unavailable));
-      let fleet = Health.keeper_memory_health_http_json ~base_path:base in
+      let fleet = fleet_json ~base_path:base in
       Alcotest.(check int) "the journal failure contributes to the read-error total" 1
         (int_field "read_errors" (totals fleet)));
   let recovered = row () in
@@ -558,7 +561,7 @@ let test_legacy_times_preserve_the_trend () =
   let current = Option.get (require_ok (Current.read_for_keepers_dir ~keepers_dir ~keeper_id)) in
   Fs_compat.save_file snapshot
     (Yojson.Safe.to_string (Current.to_json { current with facts = [ old; two; three ] }));
-  let row = Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:keeper_id
+  let row = row_json ~base_path:base ~keeper:keeper_id
             |> member "keeper" in
   Alcotest.(check int) "no missing claims" 3 (int_field "facts" row);
   Alcotest.(check bool) "no complete age histogram can be claimed" true
@@ -624,7 +627,7 @@ let test_journal_skips_reported_rows_and_keeps_valid_commits () =
     String.sub good_log first_bad_offset (String.length good_log - first_bad_offset)
   in
   let row () =
-    Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:keeper_id
+    row_json ~base_path:base ~keeper:keeper_id
     |> member "keeper"
   in
   let invalid_read = match Masc.Librarian_log_store.decode first with
@@ -661,7 +664,7 @@ let test_corrupt_snapshot_is_visible_as_read_error () =
     Current.path_for_keepers_dir ~keepers_dir ~keeper_id:"broken"
   in
   Fs_compat.save_file broken_path {|{"schema":"wrong"}|};
-  let json = Health.keeper_memory_health_http_json ~base_path:base in
+  let json = fleet_json ~base_path:base in
   Alcotest.(check (list string))
     "both keepers stay visible"
     [ "broken"; "good" ]
@@ -685,13 +688,13 @@ let test_sorts_by_snapshot_bytes_and_handles_empty_store () =
        [ fact "a much longer current memory claim"
        ; fact "another much longer current memory claim"
        ]);
-  let json = Health.keeper_memory_health_http_json ~base_path:base in
+  let json = fleet_json ~base_path:base in
   Alcotest.(check (list string))
     "largest snapshot first"
     [ "large"; "small" ]
     (keeper_ids json);
   let empty_base = fresh_dir "masc-memory-health-empty" in
-  let empty = Health.keeper_memory_health_http_json ~base_path:empty_base in
+  let empty = fleet_json ~base_path:empty_base in
   Alcotest.(check (list string)) "empty keepers" [] (keeper_ids empty);
   Alcotest.(check int) "empty facts" 0 (int_field "facts" (totals empty));
   Alcotest.(check int) "empty bytes" 0 (int_field "snapshot_bytes" (totals empty))
@@ -716,7 +719,7 @@ let test_configured_keeper_without_snapshot_gets_row () =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
   let keeper_id = "configured-" ^ Filename.basename base in
   write_keeper_config ~keepers_dir ~keeper_id ();
-  let json = Health.keeper_memory_health_http_json ~base_path:base in
+  let json = fleet_json ~base_path:base in
   let keeper = keeper_obj keeper_id json in
   Alcotest.(check bool) "snapshot_present" false (bool_field "snapshot_present" keeper);
   Alcotest.(check int) "facts" 0 (int_field "facts" keeper);
@@ -736,7 +739,7 @@ let test_librarian_starvation_is_error_alert () =
     ~labels:[ "keeper", keeper_id; "site", "memory_os_librarian" ]
     ~delta:4.0
     ();
-  let json = Health.keeper_memory_health_http_json ~base_path:base in
+  let json = fleet_json ~base_path:base in
   let keeper = keeper_obj keeper_id json in
   Alcotest.(check int) "failures" 4 (int_field "librarian_failures" keeper);
   let alerts = list_field "alerts" keeper in
@@ -768,7 +771,7 @@ let test_librarian_failures_with_snapshot_is_warn_alert () =
     ~labels:[ "keeper", keeper_id; "site", "memory_os_librarian" ]
     ~delta:2.0
     ();
-  let json = Health.keeper_memory_health_http_json ~base_path:base in
+  let json = fleet_json ~base_path:base in
   let keeper = keeper_obj keeper_id json in
   Alcotest.(check bool) "snapshot_present" true (bool_field "snapshot_present" keeper);
   let alerts = list_field "alerts" keeper in
@@ -799,7 +802,7 @@ let test_toml_name_override_uses_canonical_identity () =
     ~labels:[ "keeper", canonical; "site", "memory_os_librarian" ]
     ~delta:1.0
     ();
-  let json = Health.keeper_memory_health_http_json ~base_path:base in
+  let json = fleet_json ~base_path:base in
   Alcotest.(check (list string)) "canonical row only" [ canonical ] (keeper_ids json);
   let keeper = keeper_obj canonical json in
   Alcotest.(check int) "failures visible" 1 (int_field "librarian_failures" keeper);
@@ -927,14 +930,14 @@ let test_one_keepers_row_is_its_fleet_row () =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
   ignore (write_snapshot ~keepers_dir ~keeper_id:"solo" [ fact "A"; fact "B" ]);
   ignore (write_snapshot ~keepers_dir ~keeper_id:"other" [ fact "C" ]);
-  let fleet = Health.keeper_memory_health_http_json ~base_path:base in
-  let answer = Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:"solo" in
+  let fleet = fleet_json ~base_path:base in
+  let answer = row_json ~base_path:base ~keeper:"solo" in
   Alcotest.(check string) "the row answer names the fleet schema"
     "keeper.memory_os.current_health.v19" (string_field "schema" answer);
   Alcotest.(check bool) "the row is the fleet's row for the Keeper" true
     (Yojson.Safe.equal (keeper_obj "solo" fleet) (member "keeper" answer));
   let row_of keeper =
-    member "keeper" (Health.keeper_memory_health_row_http_json ~base_path:base ~keeper)
+    member "keeper" (row_json ~base_path:base ~keeper)
   in
   Alcotest.(check bool) "an unlisted Keeper answers no row" true
     (Yojson.Safe.equal `Null (row_of "absent"));
@@ -989,17 +992,17 @@ let test_a_merged_row_is_the_fleet_read_after_the_write () =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
   ignore (write_snapshot ~keepers_dir ~keeper_id:"alpha" [ fact "A" ]);
   ignore (write_snapshot ~keepers_dir ~keeper_id:"beta" [ fact "B1"; fact "B2" ]);
-  let fleet_before = Health.keeper_memory_health_http_json ~base_path:base in
+  let fleet_before = fleet_json ~base_path:base in
   Alcotest.(check int) "initial alpha facts" 1 (int_field "facts" (keeper_obj "alpha" fleet_before));
   ignore (write_snapshot ~keepers_dir ~keeper_id:"alpha" [ fact "A"; fact "A2"; fact "A3" ]);
-  let row_answer = Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:"alpha" in
-  let fleet_after = Health.keeper_memory_health_http_json ~base_path:base in
+  let row_answer = row_json ~base_path:base ~keeper:"alpha" in
+  let fleet_after = fleet_json ~base_path:base in
   Alcotest.(check int) "single-keeper row reflects updated facts" 3
     (int_field "facts" (member "keeper" row_answer));
   Alcotest.(check int) "fleet answer reflects updated facts" 3
     (int_field "facts" (keeper_obj "alpha" fleet_after));
   Alcotest.(check bool) "unlisted keeper returns null row" true
-    (is_null (member "keeper" (Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:"absent")))
+    (is_null (member "keeper" (row_json ~base_path:base ~keeper:"absent")))
 ;;
 
 let test_health_uses_one_writer_binding () =
@@ -1025,10 +1028,10 @@ let test_health_uses_one_writer_binding () =
   let started = ref false in
   let keeper_health ~config ~keepers_dir name =
     if not !started then (started := true; start ());
-    Health.For_testing.keeper_health ~config ~keepers_dir name
+    Masc.Keeper_memory_health_snapshot.keeper_health ~config ~keepers_dir name
   in
-  let fleet () = keeper_obj keeper_id (Health.keeper_memory_health_http_json ~base_path) in
-  let row () = member "keeper" (Health.keeper_memory_health_row_http_json ~base_path ~keeper:keeper_id) in
+  let fleet () = keeper_obj keeper_id (fleet_json ~base_path) in
+  let row () = member "keeper" (row_json ~base_path ~keeper:keeper_id) in
   let check revision writer json =
     Alcotest.(check int) "revision belongs to the captured directory" revision (int_field "revision" json);
     Alcotest.(check string) "table captured with the directory" writer (string_field "kind" (member "writer" json))
@@ -1074,19 +1077,19 @@ let test_memory_health_reloads_only_the_changed_keeper () =
   Health.For_testing.with_runtime
     ~keeper_health:(fun ~config ~keepers_dir keeper_id ->
       count keeper_id;
-      Health.For_testing.keeper_health ~config ~keepers_dir keeper_id)
+      Masc.Keeper_memory_health_snapshot.keeper_health ~config ~keepers_dir keeper_id)
     (fun () ->
-      ignore (Health.keeper_memory_health_http_json ~base_path:base);
-      ignore (Health.keeper_memory_health_http_json ~base_path:base);
+      ignore (fleet_json ~base_path:base);
+      ignore (fleet_json ~base_path:base);
       Alcotest.(check int) "alpha is cold once" 1 (read_count "alpha");
       Alcotest.(check int) "beta is cold once" 1 (read_count "beta");
       ignore (write_snapshot ~keepers_dir ~keeper_id:"alpha" [fact "alpha one"; fact "alpha two"]);
-      let json = Health.keeper_memory_health_http_json ~base_path:base in
+      let json = fleet_json ~base_path:base in
       Alcotest.(check int) "only alpha is refreshed" 2 (read_count "alpha");
       Alcotest.(check int) "beta is not reloaded" 1 (read_count "beta");
       Alcotest.(check int) "the committed alpha revision is visible" 2
         (int_field "revision" (keeper_obj "alpha" json));
-      ignore (Health.keeper_memory_health_http_json ~base_path:base);
+      ignore (fleet_json ~base_path:base);
       Alcotest.(check int) "alpha is warm too" 2 (read_count "alpha");
       Alcotest.(check int) "beta remains warm" 1 (read_count "beta"))
 ;;
@@ -1099,15 +1102,15 @@ let test_row_health_reads_use_cache_and_invalidate () =
   Health.For_testing.with_runtime
     ~keeper_health:(fun ~config ~keepers_dir keeper_id ->
       incr attempts;
-      Health.For_testing.keeper_health ~config ~keepers_dir keeper_id)
+      Masc.Keeper_memory_health_snapshot.keeper_health ~config ~keepers_dir keeper_id)
     (fun () ->
-      ignore (Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:"alpha");
-      ignore (Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:"alpha");
+      ignore (row_json ~base_path:base ~keeper:"alpha");
+      ignore (row_json ~base_path:base ~keeper:"alpha");
       Alcotest.(check int) "the row is cold once and then warm" 1 !attempts;
       ignore (write_snapshot ~keepers_dir ~keeper_id:"alpha" [fact "alpha one"; fact "alpha two"]);
-      ignore (Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:"alpha");
+      ignore (row_json ~base_path:base ~keeper:"alpha");
       Alcotest.(check int) "only the committed row is refreshed" 2 !attempts;
-      ignore (Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:"alpha");
+      ignore (row_json ~base_path:base ~keeper:"alpha");
       Alcotest.(check int) "the refreshed row is warm" 2 !attempts)
 ;;
 
@@ -1115,7 +1118,7 @@ let test_cold_health_read_and_commit_do_not_deadlock () =
   let base = fresh_dir "masc-memory-health-lock-order" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
   ignore (write_snapshot ~keepers_dir ~keeper_id:"alpha" [fact "before commit"]);
-  let cold_health = Health.For_testing.keeper_health
+  let cold_health = Masc.Keeper_memory_health_snapshot.keeper_health
       ~config:(Masc.Workspace.default_config base) ~keepers_dir "alpha" in
   let read_started = Atomic.make false in
   let allow_return = Atomic.make false in
@@ -1138,10 +1141,10 @@ let test_cold_health_read_and_commit_do_not_deadlock () =
         while not (Atomic.get allow_return) do Unix.sleepf 0.001 done;
         cold_health
       end else
-        Health.For_testing.keeper_health ~config ~keepers_dir keeper_id)
+        Masc.Keeper_memory_health_snapshot.keeper_health ~config ~keepers_dir keeper_id)
     (fun () ->
       let reader = Domain.spawn (fun () ->
-        Health.keeper_memory_health_http_json ~base_path:base)
+        fleet_json ~base_path:base)
       in
       while not (Atomic.get read_started) do Unix.sleepf 0.001 done;
       let writer = Domain.spawn (fun () ->

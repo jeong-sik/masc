@@ -299,7 +299,9 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
            ; "retrieval_heat", retrieval_heat
            ; "revisions", `List ticks; "added", body added; "updated", body updated; "retracted", body retracted
            ; "invalidated", body invalidated; "unresolved_links", body unresolved
-           ; "writer_status", Keeper_memory_writer_health.keeper_rows_for_binding ~config binding keeper_id ]))
+           ; ( "writer_status"
+             , Keeper_memory_writer_health.(
+                 keeper_writer ~config binding keeper_id |> keeper_writer_to_json) ) ]))
 ;;
 
 (* Reuse the shared warm-read File_version_cache from Memory_diff_projection so

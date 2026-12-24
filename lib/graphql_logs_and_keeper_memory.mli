@@ -8,11 +8,15 @@
     - [Query.keeperMemoryHealth] (backing [/api/v1/dashboard/keeper-memory-health])
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
-    [masc.server]. Blocking disk reads offload via
-    {!Domain_pool_ref.submit_io_or_inline}; [Query.keeperSandboxLogs] and
-    server-cached [Query.keeperMemoryHealth] execute Eio-aware work directly on
-    the caller's request fiber (main domain) so main-domain [Eio.Switch.t] is
-    never touched from a worker domain. *)
+    [masc.server]. Disk reads run on the pool. [Query.keeperSandboxLogs]
+    starts processes on the caller's request fiber (main domain), so the
+    main domain's [Eio.Switch.t] is never touched from a worker domain.
+
+    The readings themselves live beside their stores
+    ({!Keeper_memory_facts}, {!Keeper_memory_journal},
+    {!Keeper_memory_internals}, {!Keeper_personal_memory},
+    {!Keeper_memory_health}, {!Keeper_sandbox_control.logs}); the REST routes
+    print the same values as JSON. *)
 
 type authorized =
   { config : Workspace.config
@@ -20,17 +24,6 @@ type authorized =
   ; reads_keeper : (string -> bool) option
   ; authz_state : Authz_state.t option
   }
-
-type server_memory_health_reader =
-  { read_fleet : base_path:string -> Yojson.Safe.t
-  ; read_row : base_path:string -> keeper:string -> Yojson.Safe.t
-  }
-
-val install_server_memory_health_reader :
-  server_memory_health_reader option -> unit
-(** Register (or clear with [None]) the live server's memory-health
-    readers from [masc.server] without introducing a library dependency cycle.
-    Called on the request fiber; a reader hands its own work to the pool. *)
 
 val make_fields :
   authorize:
@@ -53,15 +46,14 @@ val make_fields :
     {!Gql_field_error.Forbidden} when the caller is unauthorized. *)
 
 module For_testing : sig
-  val with_server_memory_health_reader :
-    server_memory_health_reader option -> (unit -> 'a) -> 'a
-
   val with_sandbox_logs_reader :
     (config:Workspace.config ->
     keeper_name:string ->
     timeout_sec:float ->
     tail:int ->
-    (Yojson.Safe.t, Keeper_sandbox_control.sandbox_logs_error) result)
+    ( Keeper_sandbox_control.sandbox_logs
+    , Keeper_sandbox_control.sandbox_logs_error )
+    result)
     option ->
     (unit -> 'a) ->
     'a

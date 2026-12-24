@@ -318,7 +318,7 @@ type keeper_diff =
   ; retracted : keeper_diff_retracted list
   ; invalidated : keeper_diff_invalidated list
   ; unresolved_links : keeper_diff_unresolved list
-  ; writer_status : Keeper_memory_writer_health.keeper_writer_status
+  ; writer_status : Keeper_memory_writer_health.keeper_writer
   }
 
 type diff_result =

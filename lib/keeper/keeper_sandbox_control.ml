@@ -1225,10 +1225,16 @@ let read_kata_name_with ~observe ~config ~(meta : keeper_meta) ~context ~timeout
 
 let read_kata_name = read_kata_name_with ~observe:Keeper_sandbox_microvm.observe_kata_name
 
+let kata_alignment = function
+  | Some (Ok { host_alignment; _ }) -> Some host_alignment
+  | Some (Error ()) -> Some Kata_selectors_unavailable
+  | None -> None
+;;
+
 let kata_alignment_json = function
-  | Some (Ok {host_alignment = Kata_selectors_match; _}) -> `String "selectors_match"
-  | Some (Ok {host_alignment = Kata_selectors_differ; _}) -> `String "selectors_differ"
-  | Some (Ok {host_alignment = Kata_selectors_unavailable; _}) | Some (Error ()) -> `String "selectors_unavailable"
+  | Some Kata_selectors_match -> `String "selectors_match"
+  | Some Kata_selectors_differ -> `String "selectors_differ"
+  | Some Kata_selectors_unavailable -> `String "selectors_unavailable"
   | None -> `Null
 ;;
 
@@ -1396,7 +1402,7 @@ let live_status_json ?(include_preflight = true)
       ("keeper", `String meta.name);
       ("sandbox_profile", `String (sandbox_profile_to_string meta.sandbox_profile));
       ("configured_network_mode", `String (network_mode_to_string meta.network_mode));
-      ("kata_host_environment_alignment", kata_alignment_json kata_context);
+      ("kata_host_environment_alignment", kata_alignment_json (kata_alignment kata_context));
       (* The image the Keeper names, the build the host catalog has for it
          now, or why the catalog has none -- the reason its next container
          will not start. Remote_ssh runs on a host rather than from an image,
@@ -1484,6 +1490,32 @@ type sandbox_log_source =
   | Local_backend of sandbox_log_backend
   | No_local_stream of string
 
+type sandbox_log_instance =
+  { instance_id : string
+  ; instance_name : string
+  ; running : bool option
+  ; stdout : string
+  ; stderr : string
+  ; error : string option
+  }
+
+type sandbox_logs_found =
+  | Streams of
+      { backend : sandbox_log_backend
+      ; kata_alignment : kata_host_environment_alignment option
+      ; instances : sandbox_log_instance list
+      }
+  | Kept_elsewhere of
+      { reason : string
+      ; reason_code : string option
+      }
+
+type sandbox_logs =
+  { keeper : string
+  ; tail : int
+  ; found : sandbox_logs_found
+  }
+
 type sandbox_logs_error =
   | Sandbox_logs_meta_read_failed of string
   | Sandbox_logs_keeper_not_found
@@ -1563,42 +1595,35 @@ let sandbox_log_commands_with ~list_containers ~read_logs ~(config : Workspace.c
     list_containers ~env ~cwd ~backend ~config ~keeper_name:meta.name ~timeout_sec
     |> Result.map_error (fun detail -> Sandbox_logs_backend_failed detail)
   in
-  Ok (
-         let rows =
-           List.map
-             (fun (container : Keeper_sandbox_runtime.live_container) ->
-               let status, stdout, stderr =
-                 read_logs ~env ~cwd ~timeout_sec
-                   ~argv:(sandbox_log_argv backend ~tail ~container_id:container.id)
-               in
-               let error =
-                 match status with
-                 | Unix.WEXITED 0 -> `Null
-                 | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status ->
-                   `String
-                     (Printf.sprintf "log command failed (%s)"
-                        (Keeper_sandbox_exec_failure.status_label status))
-               in
-               `Assoc
-                 [ "instance_id", `String container.id
-                 ; "instance_name", `String container.name
-                 ; "running", Json_util.bool_opt_to_json container.running
-                 ; "stdout", `String stdout
-                 ; "stderr", `String stderr
-                 ; "error", error
-                 ])
-             containers
-         in
-         `Assoc
-           [ "keeper", `String meta.name
-           ; "backend", `String (sandbox_log_backend_label backend)
-           ; "state", `String (if rows = [] then "no_instance" else "available")
-           ; "reason", `Null
-           ; "reason_code", `Null
-           ; "kata_host_environment_alignment", kata_alignment_json context
-           ; "tail", `Int tail
-           ; "instances", `List rows
-           ])
+  let read_instance (container : Keeper_sandbox_runtime.live_container) =
+    let status, stdout, stderr =
+      read_logs ~env ~cwd ~timeout_sec
+        ~argv:(sandbox_log_argv backend ~tail ~container_id:container.id)
+    in
+    { instance_id = container.id
+    ; instance_name = container.name
+    ; running = container.running
+    ; stdout
+    ; stderr
+    ; error =
+        (match status with
+         | Unix.WEXITED 0 -> None
+         | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status ->
+           Some
+             (Printf.sprintf "log command failed (%s)"
+                (Keeper_sandbox_exec_failure.status_label status)))
+    }
+  in
+  Ok
+    { keeper = meta.name
+    ; tail
+    ; found =
+        Streams
+          { backend
+          ; kata_alignment = kata_alignment context
+          ; instances = List.map read_instance containers
+          }
+    }
 ;;
 
 let sandbox_log_list_containers ~env ~cwd ~backend ~(config : Workspace.config)
@@ -1628,24 +1653,58 @@ module Sandbox_logs_for_testing = struct
       ~timeout_sec ~tail
 end
 
-let logs_json ~(config : Workspace.config) ~keeper_name ~timeout_sec ~tail () =
-  let tail = max 1 (min 500 tail) in
+let default_log_tail = 200
+let max_log_tail = 500
+
+let logs ~(config : Workspace.config) ~keeper_name ~timeout_sec ~tail =
+  let tail = max 1 (min max_log_tail tail) in
   match resolve_sandbox_log_target_with_reason_code ~config ~keeper_name with
   | Error resolve_error -> Error resolve_error
   | Ok (No_local_stream reason, meta, reason_code) ->
-    Ok
-      (`Assoc
-        [ "keeper", `String meta.name
-        ; "backend", `Null
-        ; "state", `String "no_local_stream"
-        ; "reason", `String reason
-        ; "reason_code", Json_util.string_opt_to_json reason_code
-        ; "kata_host_environment_alignment", `Null
-        ; "tail", `Int tail
-        ; "instances", `List []
-        ])
+    Ok { keeper = meta.name; tail; found = Kept_elsewhere { reason; reason_code } }
   | Ok (Local_backend backend, meta, _reason_code) ->
     let context = kata_execution_context meta in
     sandbox_log_commands_with ~list_containers:sandbox_log_list_containers
       ~read_logs:sandbox_log_read ~config ~meta ~backend ~context ~timeout_sec ~tail
+;;
+
+let sandbox_log_instance_json { instance_id; instance_name; running; stdout; stderr; error } =
+  `Assoc
+    [ "instance_id", `String instance_id
+    ; "instance_name", `String instance_name
+    ; "running", Json_util.bool_opt_to_json running
+    ; "stdout", `String stdout
+    ; "stderr", `String stderr
+    ; "error", Json_util.string_opt_to_json error
+    ]
+;;
+
+let logs_to_json { keeper; tail; found } =
+  let backend, state, reason, reason_code, alignment, instances =
+    match found with
+    | Streams { backend; kata_alignment; instances } ->
+      ( `String (sandbox_log_backend_label backend)
+      , (if List.is_empty instances then "no_instance" else "available")
+      , `Null
+      , `Null
+      , kata_alignment_json kata_alignment
+      , instances )
+    | Kept_elsewhere { reason; reason_code } ->
+      ( `Null
+      , "no_local_stream"
+      , `String reason
+      , Json_util.string_opt_to_json reason_code
+      , `Null
+      , [] )
+  in
+  `Assoc
+    [ "keeper", `String keeper
+    ; "backend", backend
+    ; "state", `String state
+    ; "reason", reason
+    ; "reason_code", reason_code
+    ; "kata_host_environment_alignment", alignment
+    ; "tail", `Int tail
+    ; "instances", `List (List.map sandbox_log_instance_json instances)
+    ]
 ;;

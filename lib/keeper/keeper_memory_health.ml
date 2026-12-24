@@ -1,17 +1,10 @@
-(** Read-only fleet health for the current Memory OS snapshot. *)
-
-type keeper_health = Keeper_memory_health_snapshot.keeper_health
-
-let health_keeper_ids = Keeper_memory_health_snapshot.health_keeper_ids
-let keeper_health = Keeper_memory_health_snapshot.keeper_health
-let keeper_health_entry_to_json = Keeper_memory_health_snapshot.keeper_health_entry_to_json
-let totals_row = Keeper_memory_health_snapshot.totals_row
-let schema = Keeper_memory_health_snapshot.schema
+module Snapshot = Keeper_memory_health_snapshot
+module Writer = Keeper_memory_writer_health
 
 type cached_keeper_health = {
   mutex : Mutex.t;
   mutable generation : int;
-  mutable value : keeper_health option;
+  mutable value : Snapshot.keeper_health option;
 }
 
 let health_cache : (string * string, cached_keeper_health) Hashtbl.t = Hashtbl.create 16
@@ -21,7 +14,7 @@ let health_cache_mutex = Mutex.create ()
    under. Both are resolved when a read registers them, so emptying a row
    from a write signal needs no filesystem lookup. *)
 let row_roots : (string, string list) Hashtbl.t = Hashtbl.create 4
-let health_reader = ref keeper_health
+let health_reader = ref Snapshot.keeper_health
 
 let health_directory_identity path =
   let abs_path =
@@ -48,12 +41,12 @@ let cached_keeper_health ~config ~keepers_dir keeper_id =
       entry.value, entry.generation)
     in
     match cached with
-    | Some health when health.read_error = None -> health
+    | Some health when Option.is_none health.read_error -> health
     | Some _ | None ->
         let health = !health_reader ~config ~keepers_dir keeper_id in
         let current = Stdlib.Mutex.protect entry.mutex (fun () ->
           if entry.generation = generation then begin
-            entry.value <- (if health.read_error = None then Some health else None);
+            entry.value <- (if Option.is_none health.read_error then Some health else None);
             true
           end else
             false)
@@ -158,59 +151,90 @@ let register_row_roots ~config ~keepers_dir =
   Stdlib.Mutex.protect health_cache_mutex (fun () -> add row_root; add runtime_root)
 ;;
 
-let keeper_memory_health_http_json ~base_path =
-  let binding = Keeper_memory_writers.binding ~base_path in
-  let generated_at = Time_compat.now () in
+type row =
+  { health : Snapshot.keeper_health
+  ; writer : Writer.keeper_writer
+  }
+
+type 'rows reading =
+  { generated_at : float
+  ; rows : 'rows
+  }
+
+(* The rows of the Keepers [select] keeps from those the fleet has. One
+   binding and one clock reading serve the whole answer. *)
+let read ~base_path ~select =
   let config = Workspace.default_config base_path in
+  let binding = Keeper_memory_writers.binding ~base_path in
   let keepers_dir = binding.keepers_dir in
+  let generated_at = Time_compat.now () in
   register_row_roots ~config ~keepers_dir;
-  let entries =
-    health_keeper_ids ~keepers_dir
+  let healths =
+    Snapshot.health_keeper_ids ~keepers_dir
+    |> List.filter select
     |> List.map (cached_keeper_health ~config ~keepers_dir)
-    |> List.sort (fun (left : keeper_health) (right : keeper_health) ->
-      compare
-        (right.snapshot_bytes + right.source_snapshot_bytes)
-        (left.snapshot_bytes + left.source_snapshot_bytes))
   in
-  let totals = Keeper_memory_health_totals.of_rows (List.map totals_row entries) in
-  let writer = Keeper_memory_writer_health.keeper_rows_for_binding ~config binding in
+  let writer = Writer.keeper_writer ~config binding in
+  { generated_at
+  ; rows =
+      List.map
+        (fun (health : Snapshot.keeper_health) -> { health; writer = writer health.keeper_id })
+        healths
+  }
+;;
+
+let stored_bytes { health; writer = (_ : Writer.keeper_writer) } =
+  health.snapshot_bytes + health.source_snapshot_bytes
+;;
+
+let read_fleet ~base_path =
+  let reading = read ~base_path ~select:(Fun.const true) in
+  { reading with
+    rows =
+      List.sort
+        (fun left right -> Int.compare (stored_bytes right) (stored_bytes left))
+        reading.rows
+  }
+;;
+
+(* The name is matched against the Keepers the fleet would list, so it never
+   names a file on its own. *)
+let read_row ~base_path ~keeper =
+  let { generated_at; rows } = read ~base_path ~select:(String.equal keeper) in
+  { generated_at; rows = List.nth_opt rows 0 }
+;;
+
+let totals rows =
+  Keeper_memory_health_totals.of_rows
+    (List.map (fun { health; writer = (_ : Writer.keeper_writer) } -> Snapshot.totals_row health) rows)
+;;
+
+let row_json ~now { health; writer } =
+  Snapshot.keeper_health_entry_to_json ~now ~writer:(Writer.keeper_writer_to_json writer) health
+;;
+
+let fleet_to_json { generated_at; rows } =
+  let totals = totals rows in
   `Assoc
-    [ "schema", `String schema
+    [ "schema", `String Snapshot.schema
     ; "generated_at", `Float generated_at
-    ; ( "keepers"
-      , `List (List.map (keeper_health_entry_to_json ~now:generated_at ~writer) entries) )
+    ; "keepers", `List (List.map (row_json ~now:generated_at) rows)
     ; "totals", Keeper_memory_health_totals.totals_to_json totals
     ; "alert_summary", Keeper_memory_health_totals.alert_summary_to_json totals
     ]
 ;;
 
-(* One Keeper's row, the way the fleet answer carries it under [keepers]. A
-   Keeper the fleet answer has no row for, one that left included, answers
-   [null]: the answer says so itself, under the same workspace receipt as a
-   row, instead of leaving it to a status a proxy could also send. The name is
-   matched against the Keepers the fleet would list, so it never names a file
-   on its own. *)
-let keeper_memory_health_row_http_json ~base_path ~keeper =
-  let config = Workspace.default_config base_path in
-  let binding = Keeper_memory_writers.binding ~base_path in
-  let keepers_dir = binding.keepers_dir in
-  let generated_at = Time_compat.now () in
-  register_row_roots ~config ~keepers_dir;
-  let row =
-    if List.exists (String.equal keeper) (health_keeper_ids ~keepers_dir)
-    then
-      keeper_health_entry_to_json
-        ~now:generated_at
-        ~writer:(Keeper_memory_writer_health.keeper_rows_for_binding ~config binding)
-        (cached_keeper_health ~config ~keepers_dir keeper)
-    else `Null
-  in
-  `Assoc [ "schema", `String schema; "generated_at", `Float generated_at; "keeper", row ]
+(* A Keeper without a row answers [null] under the same schema as a row,
+   instead of leaving it to a status a proxy could also send. *)
+let row_to_json { generated_at; rows = row } =
+  `Assoc
+    [ "schema", `String Snapshot.schema
+    ; "generated_at", `Float generated_at
+    ; "keeper", Option.fold ~none:`Null ~some:(row_json ~now:generated_at) row
+    ]
 ;;
 
 module For_testing = struct
-  let keeper_health = keeper_health
-
   let invalidate ~base_path ~keeper =
     invalidate_after_store_write
       ~keepers_dir:(Keeper_memory_writers.binding ~base_path).keepers_dir

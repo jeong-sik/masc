@@ -111,25 +111,6 @@ module For_testing = struct
 end
 
 let add_routes ~sw ~clock router =
-  Graphql_logs_and_keeper_memory.install_server_memory_health_reader
-    (Some
-       { Graphql_logs_and_keeper_memory.read_fleet =
-           (fun ~base_path ->
-             Pool_work.submit
-               (Pool_work.cpu
-                  ~name:"Graphql_logs_and_keeper_memory.keeperMemoryHealth"
-                  (fun () ->
-                    Server_dashboard_http_keeper_memory_health
-                    .keeper_memory_health_http_json ~base_path)))
-       ; read_row =
-           (fun ~base_path ~keeper ->
-             Pool_work.submit
-               (Pool_work.cpu
-                  ~name:"Graphql_logs_and_keeper_memory.keeperMemoryHealthRow"
-                  (fun () ->
-                    Server_dashboard_http_keeper_memory_health
-                    .keeper_memory_health_row_http_json ~base_path ~keeper)))
-       });
   router
   (* POST /api/v1/broadcast - HTTP API for external tools *)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanBroadcast) "/api/v1/broadcast" (fun state agent_name _req reqd ->
@@ -269,7 +250,7 @@ let add_routes ~sw ~clock router =
          | None ->
            Http.Response.json_value_of_work ~request:req
              (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                `OK, Server_dashboard_http_keeper_memory_health.keeper_memory_health_http_json ~base_path))
+                `OK, Keeper_memory_health.(read_fleet ~base_path |> fleet_to_json)))
              reqd
          | Some "" ->
            respond_json_value_with_cors ~status:`Bad_request req reqd
@@ -278,8 +259,7 @@ let add_routes ~sw ~clock router =
            Http.Response.json_value ~compress:true ~request:req
              (Pool_work.submit
                 (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                   Server_dashboard_http_keeper_memory_health.keeper_memory_health_row_http_json
-                     ~base_path ~keeper)))
+                   Keeper_memory_health.(read_row ~base_path ~keeper |> row_to_json))))
              reqd)
   |> Server_routes_http_routes_keeper_gate.add_routes
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/schedule/prune" (fun state operator_name request reqd ->

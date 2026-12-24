@@ -143,14 +143,6 @@ val wire_json_field
   -> (string * Yojson.Safe.t) list
   -> (Yojson.Safe.t, wire_error) result
 
-(** A current memory a new claim now says: [absorbed] leaves the snapshot and
-    its removal is recorded in the commit log ({!Librarian_log}); [into] is the
-    new claim's identity. No reason: the new claim is the reason. *)
-type absorbed_statement =
-  { absorbed : string
-  ; into : string
-  }
-
 (** The observations of the librarian's input a new claim says it relied on:
     conversation messages by the position the prompt shows as [turn=N], tool
     observations by their 0-based index in the prompt's tool observation

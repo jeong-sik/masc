@@ -15,31 +15,17 @@ val handle_working_context_get :
 
 val handle_facts_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-(** Answer [GET /api/v1/keepers/<name>/memory-facts] with the ordinary and the
-    source-bound fact stores, each with its own read error, and the count of
-    event lines that could not be decoded. Ordinary facts carry per-turn search
-    counts from the current decision log, with its coverage in [search_history].
-    An invalid keeper name answers 400. *)
+(** Answer [GET /api/v1/keepers/<name>/memory-facts] with
+    {!Keeper_memory_facts.to_json}. An invalid keeper name answers 400. *)
 
 val handle_journal_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-(** Answer [GET /api/v1/keepers/<name>/memory-journal] with the last [limit]
-    journal entries (default 50, from 1 to 500) and the count of lines this build
-    cannot decode. With [activity=1], also return a bounded, read-only change
-    projection, including committed absorption/revision endpoints. Ordinary
-    journal reads do not read the absorption archive. An invalid keeper name
-    answers 400. A journal that exists and cannot be read answers 500 with
-    [read_error]. *)
-
-val memory_os_internals_json :
-  config:Workspace.config -> keeper_id:string -> Yojson.Safe.t
-(** Read-only Memory OS internals projection for [keeper_id]:
-    {!Keeper_compaction}, {!Keeper_canonical_turn_store},
-    {!Keeper_memory_digest}, and {!Librarian_machine} pending molt state.
-    Never creates missing database or digest files. *)
+(** Answer [GET /api/v1/keepers/<name>/memory-journal] with
+    {!Keeper_memory_journal.to_json} of the last [limit] lines, and their
+    memory changes with [activity=1]. An invalid keeper name answers 400. A
+    journal that exists and cannot be read answers 500 with [read_error]. *)
 
 val handle_memory_os_internals_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-(** Answer [GET /api/v1/keepers/<name>/memory-os-internals] with read-only
-    compaction, canonical turn store, frozen memory digest, and librarian molt
-    metadata. An invalid keeper name answers 400. *)
+(** Answer [GET /api/v1/keepers/<name>/memory-os-internals] with
+    {!Keeper_memory_internals.to_json}. An invalid keeper name answers 400. *)

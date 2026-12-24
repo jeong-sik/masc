@@ -1,9 +1,8 @@
 (** The fleet totals and alert summary of the Keeper memory health answer
     ([GET /api/v1/dashboard/keeper-memory-health]), counted from its rows.
 
-    The server counts them when it answers the fleet, and the TUI counts them
-    from the rows it holds, both through {!of_rows}: the two cannot disagree
-    on how a row is counted. *)
+    An answer over part of the fleet counts the rows it shows, through the
+    same {!of_rows}. *)
 
 type alert_severity =
   | Alert_warn

@@ -13,6 +13,9 @@ val of_surface : account:Connector_account_ref.t -> Surface_ref.t -> t option
     Display names and cached parent metadata do not change the scope.
     A missing guild stays distinct from any identified guild. *)
 
+val destination_kind : t -> string
+(** Which connector the destination belongs to. *)
+
 val destination_to_json : t -> Yojson.Safe.t
 (** The destination coordinates. The question carries account identity
     separately, alongside the actor's observed display name. *)

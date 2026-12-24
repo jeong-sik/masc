@@ -470,13 +470,13 @@ instructions = "Run on the endpoint."
     Alcotest.(check string) "operator is told where the logs are"
       expected_no_local_stream_reason reason
 
-(* The one [logs_json] branch that starts no process, and the branch this fix
+(* The one [logs] branch that starts no process, and the branch this fix
    exists for. It pins the wire the TUI decoder parses: the same keys in
    the same order as the two local shapes, a null backend, an empty instance
    list, and the reason carried through. Without it the payload is asserted
    only by a hand-written fixture on the reader's side, which cannot notice
    the producer moving. *)
-let test_logs_json_answers_no_local_stream_for_remote_ssh () =
+let test_logs_answer_no_local_stream_for_remote_ssh () =
   with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
   let name = "remote-logs-json" in
   write_file
@@ -489,14 +489,14 @@ instructions = "Run on the endpoint."
   let config = Workspace.default_config base in
   ignore (seed_runtime_meta config name : Masc.Keeper_meta_contract.keeper_meta);
   match
-    Sandbox_control.logs_json ~config ~keeper_name:name ~timeout_sec:5.0
-      ~tail:200 ()
+    Sandbox_control.logs ~config ~keeper_name:name ~timeout_sec:5.0 ~tail:200
+    |> Result.map Sandbox_control.logs_to_json
   with
   | Error Sandbox_control.Sandbox_logs_keeper_not_found ->
     Alcotest.fail "expected seeded keeper meta"
   | Error (Sandbox_control.Sandbox_logs_meta_read_failed detail)
   | Error (Sandbox_control.Sandbox_logs_backend_failed detail) ->
-    Alcotest.failf "remote_ssh logs_json failed: %s" detail
+    Alcotest.failf "remote_ssh logs failed: %s" detail
   | Ok
       (`Assoc
         [ ("keeper", `String keeper)
@@ -515,7 +515,7 @@ instructions = "Run on the endpoint."
     Alcotest.(check int) "the requested tail is echoed" 200 tail;
     Alcotest.(check int) "no instances" 0 (List.length instances)
   | Ok payload ->
-    Alcotest.failf "logs_json answered an unexpected shape: %s"
+    Alcotest.failf "logs answered an unexpected shape: %s"
       (Yojson.Safe.to_string payload)
 
 (* The direct-turn path holds profile defaults it loaded once and overlays with
@@ -2133,8 +2133,8 @@ let () =
             "remote_ssh sandbox logs answer no local stream"
             `Quick test_sandbox_log_target_reports_no_local_stream_for_remote_ssh;
           Alcotest.test_case
-            "remote_ssh logs_json answers the no-local-stream payload"
-            `Quick test_logs_json_answers_no_local_stream_for_remote_ssh;
+            "remote_ssh logs answer the no-local-stream payload"
+            `Quick test_logs_answer_no_local_stream_for_remote_ssh;
           Alcotest.test_case
             "turn_profile_and_meta applies the declared sandbox profile"
             `Quick test_turn_profile_and_meta_applies_the_declared_profile;

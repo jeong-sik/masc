@@ -59,6 +59,8 @@ type snapshot_file =
 type row =
   { state : state
   ; available_acts : act list
+  ; pending_molt : Librarian_lifecycle.molt_trigger option
+  ; pending_molt_categories : Keeper_memory_os_types.category list
   ; snapshot_file : snapshot_file option
   }
 
@@ -369,27 +371,30 @@ let available_acts_of_machine ~alarms (machine : Machine.t) : act list =
     ]
 ;;
 
-let molt_fields (machine : Machine.t) =
-  let pending_molt =
-    (* The label the next molt ask will carry; the other held reasons are
-       discharged by the same ask. *)
-    Option.fold
-      ~none:`Null
-      ~some:Librarian_lifecycle.molt_trigger_to_json
-      (Pending_molt_lattice.primary machine.pending_molt)
-  in
-  let pending_molt_categories =
-    match machine.pending_molt_categories with
-    | None -> `List []
-    | Some (_trigger, categories) ->
-      `List
+let acts_field (row : row) =
+  "available_acts", `List (List.map (fun act -> `String (act_token act)) row.available_acts)
+;;
+
+let molt_fields (row : row) =
+  [ ( "pending_molt"
+    , Option.fold ~none:`Null ~some:Librarian_lifecycle.molt_trigger_to_json row.pending_molt )
+  ; ( "pending_molt_categories"
+    , `List
         (List.map
-           (fun c -> `String (Keeper_memory_os_types.category_to_string c))
-           categories)
-  in
-  [ "pending_molt", pending_molt
-  ; "pending_molt_categories", pending_molt_categories
+           (fun category -> `String (Keeper_memory_os_types.category_to_string category))
+           row.pending_molt_categories) )
   ]
+;;
+
+(* The row of a writer that holds no machine: nothing can be done to it and
+   it holds no molt request. *)
+let without_machine state =
+  { state
+  ; available_acts = []
+  ; pending_molt = None
+  ; pending_molt_categories = []
+  ; snapshot_file = None
+  }
 ;;
 
 (* The row passes the view it shows to the standing, so the standing is
@@ -409,24 +414,19 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
   : Librarian_writer.held -> Level.level * Yojson.Safe.t * row
   = function
   | Held_booting ->
+    let row = without_machine State_booting in
     shown
-      ~row:{ state = State_booting; available_acts = []; snapshot_file = None }
+      ~row
       ~alarms:(Level.alarms Booting)
       ~request:(Request_start.standing ~config ~keeper_name:keeper None)
-      [ "unread", `Null
-      ; "available_acts", `List []
-      ; "pending_molt", `Null
-      ; "pending_molt_categories", `List []
-      ]
+      (("unread", `Null) :: acts_field row :: molt_fields row)
   | Held_retired ->
+    let row = without_machine State_retired in
     shown
-      ~row:{ state = State_retired; available_acts = []; snapshot_file = None }
+      ~row
       ~alarms:(Level.alarms Retired)
       ~request:(Request_start.standing ~config ~keeper_name:keeper None)
-      [ "available_acts", `List []
-      ; "pending_molt", `Null
-      ; "pending_molt_categories", `List []
-      ]
+      (acts_field row :: molt_fields row)
   | Held machine ->
     (* An open store shows where reading stands and Memory; a stopped one
        shows why it stopped. *)
@@ -458,9 +458,21 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
         false
     in
     let alarms = Level.alarms (Running { machine; unread; request_behind }) in
-    let available_acts = available_acts_of_machine ~alarms machine in
+    let row =
+      { state
+      ; available_acts = available_acts_of_machine ~alarms machine
+        (* The label the next molt ask will carry; the other held reasons are
+           discharged by the same ask. *)
+      ; pending_molt = Pending_molt_lattice.primary machine.pending_molt
+      ; pending_molt_categories =
+          (match machine.pending_molt_categories with
+           | None -> []
+           | Some ((_ : Librarian_lifecycle.molt_trigger option), categories) -> categories)
+      ; snapshot_file
+      }
+    in
     shown
-      ~row:{ state; available_acts; snapshot_file }
+      ~row
       ~alarms
       ~request
       ([ "unread", (match store with Some _ -> `Bool unread | None -> `Null)
@@ -469,10 +481,9 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
        ; "last_read", Option.fold ~none:`Null ~some:(read_json machine) machine.last_read
        ; "last_room", Option.fold ~none:`Null ~some:(room_json machine) machine.last_room
        ; "read_alone", `Bool machine.read_alone
-       ; ( "available_acts"
-         , `List (List.map (fun act -> `String (act_token act)) available_acts) )
+       ; acts_field row
        ]
-       @ molt_fields machine
+       @ molt_fields row
        @ place)
 ;;
 
@@ -565,25 +576,15 @@ let section ~visible ~config =
       }
 ;;
 
-let keeper_rows_for_binding ~config { Keeper_memory_writers.keepers_dir; table; _ } =
-  match table with
-  | None -> fun (_ : string) -> `Assoc [ "kind", `String "none_in_process" ]
-  | Some writers ->
-    let held = held_by_keeper ~config writers in
-    fun keeper ->
-      (match List.assoc_opt keeper held with
-       | Some held ->
-         let (_ : Level.level), row, (_ : row) = row_with_level ~check:Fun.id ~config ~keepers_dir ~keeper held in
-         `Assoc [ "kind", `String "writer"; "row", row ]
-       | None -> `Assoc [ "kind", `String "no_writer" ])
-;;
-
-type keeper_writer_status =
+type keeper_writer =
   | Keeper_writer_none_in_process
   | Keeper_writer_none
-  | Keeper_writer_active of row
+  | Keeper_writer_active of
+      { row : row
+      ; row_json : Yojson.Safe.t
+      }
 
-let keeper_row_for_binding ~config { Keeper_memory_writers.keepers_dir; table; _ } =
+let keeper_writer ~config { Keeper_memory_writers.keepers_dir; table; _ } =
   match table with
   | None -> fun (_ : string) -> Keeper_writer_none_in_process
   | Some writers ->
@@ -591,13 +592,27 @@ let keeper_row_for_binding ~config { Keeper_memory_writers.keepers_dir; table; _
     fun keeper ->
       (match List.assoc_opt keeper held with
        | Some held ->
-         let (_ : Level.level), (_ : Yojson.Safe.t), row =
+         let (_ : Level.level), row_json, row =
            row_with_level ~check:Fun.id ~config ~keepers_dir ~keeper held
          in
-         Keeper_writer_active row
+         Keeper_writer_active { row; row_json }
        | None -> Keeper_writer_none)
 ;;
 
-let keeper_rows ~config =
-  keeper_rows_for_binding ~config (Keeper_memory_writers.binding ~base_path:config.Workspace.base_path)
+let keeper_writer_kind = function
+  | Keeper_writer_none_in_process -> "none_in_process"
+  | Keeper_writer_none -> "no_writer"
+  | Keeper_writer_active { row = (_ : row); row_json = (_ : Yojson.Safe.t) } -> "writer"
+;;
+
+let keeper_writer_row = function
+  | Keeper_writer_none_in_process | Keeper_writer_none -> None
+  | Keeper_writer_active { row; row_json = (_ : Yojson.Safe.t) } -> Some row
+;;
+
+let keeper_writer_to_json writer =
+  let kind = "kind", `String (keeper_writer_kind writer) in
+  match writer with
+  | Keeper_writer_none_in_process | Keeper_writer_none -> `Assoc [ kind ]
+  | Keeper_writer_active { row = (_ : row); row_json } -> `Assoc [ kind; "row", row_json ]
 ;;

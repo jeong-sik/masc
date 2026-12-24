@@ -64,6 +64,10 @@ type snapshot_file =
 type row =
   { state : state
   ; available_acts : act list
+  ; pending_molt : Librarian_lifecycle.molt_trigger option
+      (** The label the next molt ask will carry. *)
+  ; pending_molt_categories : Keeper_memory_os_types.category list
+      (** The categories a molt still has to go through one by one. *)
   ; snapshot_file : snapshot_file option  (** Present only for a stopped store. *)
   }
 
@@ -81,36 +85,40 @@ type section =
     that it raised an error or a warning. *)
 val section : visible:(string -> bool) -> config:Workspace.config -> section
 
-(** [keeper_rows ~config] reads the writer table once and answers, for a
-    Keeper name, the [writer] member of that Keeper's [keeper-memory-health]
-    row (§12.3). One of three, told apart by ["kind"]:
+(** The words the rows above carry for a state and an act. *)
+val state_token_of : state -> string
 
-    - ["writer"], with the same row {!section_json} carries for the Keeper
-      under ["row"]: the writer the table holds, or the [booting] row of a
-      registered Keeper whose writer is not made yet.
-    - ["no_writer"]: the Keeper is not in the registry, so no writer is
-      made for it (§11.1).
-    - ["none_in_process"]: this process runs no writer table.
+val act_token : act -> string
 
-    Reading it makes no writer. The table and the registry are read when
-    [keeper_rows ~config] is applied; each row is computed when the Keeper
-    is asked for. *)
-val keeper_rows : config:Workspace.config -> string -> Yojson.Safe.t
+(** The acts and the held molt requests of a row, as fields of its JSON. *)
+val acts_field : row -> string * Yojson.Safe.t
 
-val keeper_rows_for_binding
-  :  config:Workspace.config -> Keeper_memory_writers.binding -> string -> Yojson.Safe.t
-(** Use the same table as the caller's snapshot and journal reads.
-    Pass the binding captured for [config.base_path]. *)
+val molt_fields : row -> (string * Yojson.Safe.t) list
 
-type keeper_writer_status =
-  | Keeper_writer_none_in_process
+(** The writer of one Keeper. *)
+type keeper_writer =
+  | Keeper_writer_none_in_process  (** This process runs no writer table. *)
   | Keeper_writer_none
-  | Keeper_writer_active of row
+      (** The Keeper is not in the registry, so no writer is made for it (§11.1). *)
+  | Keeper_writer_active of
+      { row : row
+      ; row_json : Yojson.Safe.t  (** The same row {!section_json} carries for the Keeper. *)
+      }
+      (** The writer the table holds, or the [booting] row of a registered
+          Keeper whose writer is not made yet. *)
 
-val keeper_row_for_binding
-  :  config:Workspace.config
-  -> Keeper_memory_writers.binding
-  -> string
-  -> keeper_writer_status
-(** Typed projection matching {!keeper_rows_for_binding} for GraphQL readers.
-    Reading it makes no writer. *)
+(** Reading it makes no writer. The table and the registry are read when the
+    binding is applied; each row is computed when the Keeper is asked for.
+    Pass the binding captured for [config.base_path], so the answer is about
+    the same table as the caller's snapshot and journal reads. *)
+val keeper_writer
+  :  config:Workspace.config -> Keeper_memory_writers.binding -> string -> keeper_writer
+
+val keeper_writer_row : keeper_writer -> row option
+
+(** ["none_in_process"], ["no_writer"] or ["writer"]. *)
+val keeper_writer_kind : keeper_writer -> string
+
+(** The [writer] member of a Keeper's [keeper-memory-health] row (§12.3):
+    [{"kind"}], with the row under ["row"] when there is a writer. *)
+val keeper_writer_to_json : keeper_writer -> Yojson.Safe.t

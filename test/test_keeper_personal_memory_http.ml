@@ -398,7 +398,7 @@ let test_searches_join_the_turn_that_returned_each_fact () =
   check int "missing address" 1 (coverage |> member "unlinked_searches" |> to_int);
   check int "invalid address or owner" 2 (coverage |> member "unreadable_rows" |> to_int);
   check int "private search evidence follows facts access" 403 (fst (get ~router ~headers:worker facts_path));
-  write (String.make Dashboard_http_keeper_types.decision_tail_max_bytes 'x' ^ "\n"
+  write (String.make Masc.Keeper_memory_search_history.decision_tail_max_bytes 'x' ^ "\n"
          ^ row ~turn:turn_b 11 [id] ^ "\n");
   let coverage, turns = read () in
   check string "omitted prefix is visible" "partial" (coverage |> member "status" |> to_string);

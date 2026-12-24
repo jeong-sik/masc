@@ -258,6 +258,9 @@ val remove_file : string -> (unit, string) result
 val read_json : allowed:string list -> string -> ((string * Yojson.Safe.t) list option, string) result
 (** [Ok None] is only a path that does not exist. *)
 
+val object_fields :
+  allowed:string list -> path:string -> Yojson.Safe.t -> ((string * Yojson.Safe.t) list, string) result
+
 val required_string :
   path:string -> (string * Yojson.Safe.t) list -> string -> (string, string) result
 

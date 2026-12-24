@@ -102,6 +102,9 @@ val start :
   ?registration_post:Keeper_oauth_registration.post ->
       (** Transport for the RFC 7591 request. Defaults to a clock-bound
           HTTP POST. *)
+  ?others:string list ->
+      (** Keepers that are to use the login too. Asked of {!may_use} now, so
+          that nobody signs in for nothing, and again when the login is stored. *)
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   config:Workspace.config ->
   keeper:string ->
@@ -135,11 +138,20 @@ val write_finished_credential :
   finished:Keeper_oauth_session.finished ->
   Keeper_oauth_pending.credential_write ->
   (unit, string) result
-(** One stage of storing a finished login, as the callback runs it inside
-    {!Keeper_oauth_pending.publish_credentials}. The refresh-token stage also
+(** One stage of storing a finished login in the Keeper's own secrets, as the
+    callback runs it inside {!Keeper_oauth_pending.publish_login}. The refresh-token stage also
     removes the record of the client an earlier login used, so an interrupted
     publication never leaves a new token beside an old client. The client
     stage records the client that redeemed this login's code. *)
+
+type shared_with = {
+  users : string list;  (** The other Keepers that use the login now. *)
+  not_added : string list;  (** Chosen, and not using it after all. *)
+  stopped : string option;  (** Why the change stopped before they were added. *)
+  without_tools : (string * string) list;
+      (** They use the login, but its tool list was not written down for them,
+          and why. *)
+}
 
 type attached = {
   keeper : string;
@@ -164,6 +176,8 @@ type attached = {
           know whether it took, and a first tool call is a slow way to find
           out. A failure does not undo the attachment: the credentials are
           written either way, and {!refresh_tools} can be asked again. *)
+  shared : shared_with option;
+      (** [None] for a login that only this Keeper uses. *)
 }
 
 val refresh_tools :
@@ -194,7 +208,9 @@ val attached_tools_json :
     not read included, also carries [app_state], the default account's, and
     [apps] (with [apps_problem] when the apps directory cannot be listed), as
     {!declarations_json} gives them, so a screen can say which app each
-    attached account logs in with, and [several_accounts], whether the
+    attached account logs in with, [shared_logins] (or
+    [shared_logins_problem]), every login of the service that Keepers can
+    share with the Keepers that use it, and [several_accounts], whether the
     service keeps logins under several account names apart
     ({!Keeper_oauth_provider.takes_several_accounts}). A provider declared
     [callback = "loopback"] or [callback = "https"] carries its own
@@ -349,8 +365,46 @@ val account_named : string option -> (Keeper_oauth_account.t, string) result
 (** The account a request names: absent is {!Keeper_oauth_account.default},
     present and malformed is an [Error] that says why. *)
 
+val may_use : config:Workspace.config -> Keeper_login_sharing.may_use
+(** Whether an operator may put a login on the Keeper: it exists, and it is not
+    somebody's own Keeper. *)
+
+val revoke_login :
+  ?transports:Keeper_identity_tools.transports ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  config:Workspace.config ->
+  provider:Keeper_oauth_provider.t ->
+  refresh_token:string option ->
+  client:(Keeper_oauth_client_store.binding option, string) result ->
+  client_issuer:string option ->
+  now:float ->
+  unit ->
+  revocation
+(** Ask the service to revoke a login whose files are already gone here. *)
+
+val revocation_to_json : revocation -> Yojson.Safe.t
+
+val write_disconnect_receipt :
+  base_path:string ->
+  keeper_name:string ->
+  provider_id:string ->
+  account:Keeper_oauth_account.t ->
+  Yojson.Safe.t ->
+  (unit, string) result
+(** What {!disconnect} leaves for an operator to read later. It replaces the
+    last one of this Keeper, provider and account. *)
+
+val forget_drive_quota :
+  base_path:string -> provider:Keeper_oauth_provider.t -> account:Keeper_oauth_account.t ->
+  string list -> unit
+(** For these Keepers, when the provider is Google Drive. *)
+
 val provider_of_id : string -> (Keeper_oauth_provider.t, string) result
 (** Resolve a declared provider using the same registry as identity setup. *)
+
+val keepers_in_body : Yojson.Safe.t -> (string list, string) result
+(** A JSON request body's ["keepers"]: the Keepers that are to use the login
+    too. Absent is none; anything but a list of names is an [Error]. *)
 
 val account_in_body : Yojson.Safe.t -> (Keeper_oauth_account.t, string) result
 (** {!account_named} for a JSON request body's ["account"] member. A member

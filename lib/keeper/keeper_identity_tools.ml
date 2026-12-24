@@ -1547,7 +1547,10 @@ let to_its_end f =
 let send_renewal ~attachment ~token_post ~discover ~base_path ~(provider : Provider.t) ~now () =
   let login_ended message =
     Keeper_oauth_pending.note_login_ended attachment ~at:now;
-    Renew_permanent message
+    Renew_permanent
+      (match Keeper_login_files.one_login_for_all ~provider attachment with
+       | None -> message
+       | Some shared -> message ^ ". " ^ shared)
   in
   let* refresh_token =
     match Keeper_login_files.refresh_token ~provider attachment with

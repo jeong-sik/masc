@@ -325,6 +325,131 @@ let test_the_route_hands_over_the_revoke_choice () =
     (revocation false = Some (`Assoc [ "kind", `String "not_asked" ]))
 ;;
 
+(* ---- a login that several Keepers use ---- *)
+
+(* By hand: [Masc_test_deps] has a builder, but a program that links it
+   publishes the single-user access, and this one runs with real roles. *)
+let new_keeper_meta name =
+  let module Schema = Masc.Keeper_meta_json_current_schema in
+  let value = function
+    | Schema.Schema -> `String "masc.keeper_meta.v2"
+    | Schema.Name -> `String name
+    | Schema.Trace_id -> `String ("trace-" ^ name)
+    | Schema.Created_at | Schema.Updated_at -> `String "1970-01-01T00:00:00Z"
+    | Schema.Last_proactive_outcome -> `String "never_started"
+    | Schema.Instructions | Schema.Last_proactive_reason | Schema.Last_proactive_preview ->
+      `String ""
+    | Schema.Paused -> `Bool false
+    | Schema.Total_cost_usd | Schema.Last_turn_ts | Schema.Last_proactive_ts
+    | Schema.Last_visible_proactive_ts -> `Float 0.
+    | Schema.Message_scope_ack_id | Schema.Usage_cursor | Schema.Last_usage_resolution
+    | Schema.Latched_reason | Schema.Current_task_id | Schema.Keeper_id -> `Null
+    | Schema.Total_turns | Schema.Total_input_tokens | Schema.Total_output_tokens
+    | Schema.Total_tokens | Schema.Last_input_tokens | Schema.Last_output_tokens
+    | Schema.Last_total_tokens | Schema.Last_latency_ms | Schema.Proactive_count_total
+    | Schema.Proactive_visible_count_total | Schema.Last_turn_id -> `Int 0
+  in
+  Masc.Keeper_meta_json_parse.meta_of_json
+    (Schema.object_of_field_values
+       (List.map (fun field -> field, value field) Schema.all_fields))
+;;
+
+let make_keeper name =
+  let config =
+    match Server_auth.current_server_state () with
+    | Some state -> Masc.Mcp_server.workspace_config state
+    | None -> Alcotest.fail "the fixture server state is not installed"
+  in
+  match
+    Result.bind (new_keeper_meta name) (Masc.Keeper_meta_store.replace_snapshot config)
+  with
+  | Ok () -> ()
+  | Error message -> Alcotest.failf "the Keeper %s was not made: %s" name message
+;;
+
+let strings = function
+  | Some (`List values) ->
+    List.map (function `String value -> value | _ -> Alcotest.fail "not a string") values
+  | Some _ | None -> Alcotest.fail "the answer has no such list"
+;;
+
+let test_the_routes_share_a_login_and_delete_it () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock:_ ~router ~headers ->
+  let provider = provider_or_fail "slack" in
+  let provider_id = provider.Keeper_oauth_provider.id in
+  let account = Keeper_oauth_account.default in
+  seed_attachment base_path provider;
+  (match
+     Keeper_oauth_client_store.save_binding ~issuer:"https://auth.example.com"
+       ~path:
+         (Masc.Keeper_identity_tools.client_binding_path ~account ~base_path ~keeper_name:keeper
+            ~provider_id)
+       (Keeper_oauth_client_store.Bound_to_registered
+          { client_id = "the-client"; client_secret = None; secret_expires_at = None })
+   with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "seeding the client failed: %s" message);
+  make_keeper keeper;
+  make_keeper "second";
+  let post path fields =
+    dispatch_json ~router ~headers
+      ~path:("/api/v1/keepers/oauth/" ^ path)
+      ~body:(Yojson.Safe.to_string (`Assoc (("provider", `String provider_id) :: fields)))
+      ()
+  in
+  let share keepers =
+    post "share"
+      [ "keeper", `String keeper; "keepers", `List (List.map (fun name -> `String name) keepers) ]
+  in
+  let status, answer = share [ "nobody" ] in
+  check int "a Keeper that is not there gets no login" 400 status;
+  check bool "and the reason names it" true
+    (match member answer "error" with
+     | Some (`String reason) -> Str.string_match (Str.regexp ".*nobody") reason 0
+     | Some _ | None -> false);
+  check int "keepers that are not names are refused" 400
+    (fst (post "share" [ "keeper", `String keeper; "keepers", `String "second" ]));
+  let status, answer = share [ "second" ] in
+  check int "sharing answers 200" 200 status;
+  check (list string) "with the Keepers that use the login" [ keeper; "second" ]
+    (strings (member answer "keepers"));
+  check (list string) "and nobody left out" [] (strings (member answer "not_added"));
+  check bool "the second Keeper has the tool list, without asking the service" true
+    (match
+       Masc.Keeper_identity_tools.load ~account ~base_path ~keeper_name:"second" ~provider_id
+     with
+     | Ok (Some _) -> true
+     | Ok None | Error _ -> false);
+  let row =
+    match Server_keeper_oauth.attached_tools_json ~base_path ~keeper:"second" () with
+    | `List rows ->
+      List.find (fun row -> member row "provider" = Some (`String provider_id)) rows
+    | _ -> Alcotest.fail "the listing is not a list"
+  in
+  check bool "the screen is told that its login is shared" true
+    (match member row "accounts" with
+     | Some (`List [ held ]) -> member held "shared" = Some (`Bool true)
+     | Some _ | None -> false);
+  check bool "and with whom" true
+    (match member row "shared_logins" with
+     | Some (`List [ shared ]) -> strings (member shared "keepers") = [ keeper; "second" ]
+     | Some _ | None -> false);
+  let status, _ =
+    post "disconnect" [ "keeper", `String "second"; "revoke", `Bool true ]
+  in
+  check int "one Keeper cannot have it revoked for the others" 400 status;
+  let status, answer = post "logins/delete" [] in
+  check int "deleting it answers 200" 200 status;
+  check (list string) "with the Keepers that lost it" [ keeper; "second" ]
+    (strings (member answer "keepers"));
+  check bool "the service was not asked to revoke" true
+    (member answer "revocation" = Some (`Assoc [ "kind", `String "not_asked" ]));
+  check bool "no token is in the answer" false
+    (Str.string_match (Str.regexp ".*a-refresh-token") (Yojson.Safe.to_string answer) 0);
+  check int "there is nothing to delete then" 400 (fst (post "logins/delete" []))
+;;
+
 let refresh_token_of base_path provider ~account =
   match
     Masc.Keeper_secret_projection.read_file_entry ~base_path ~keeper_name:keeper
@@ -518,6 +643,7 @@ let test_a_finished_login_records_the_client_that_redeemed_it () =
     ; access_token = "new-access"
     ; expiry = Keeper_oauth_session.Renewable { expires_at = Some 100.; refresh_token = "new-refresh" }
     ; client = Store.Registered (registered "this-login")
+    ; others = []
     }
   in
   let write stage =
@@ -871,8 +997,11 @@ let test_logins_survive_a_moved_callback_and_each_keeper_renews () =
           (Keeper_oauth_session.finish_error_to_string err)
     in
     match
-      Keeper_oauth_pending.publish_credentials pending ~state:started.Keeper_oauth_session.state
-        ~write:(Server_keeper_oauth.write_finished_credential ~base_path ~provider ~finished)
+      Keeper_oauth_pending.publish_login pending ~state:started.Keeper_oauth_session.state
+        ~decide:(fun () ->
+          Masc.Keeper_login_sharing.store_finished ~base_path ~provider ~finished
+            ~may_use:(fun _ -> Alcotest.fail "a login for one Keeper asked about the operator")
+            ~its_own:(Server_keeper_oauth.write_finished_credential ~base_path ~provider ~finished))
     with
     | Keeper_oauth_pending.Published _ ->
       ignore
@@ -2040,6 +2169,8 @@ let () =
             test_a_malformed_revoke_choice_deletes_nothing;
           Alcotest.test_case "the route hands over the revoke choice" `Quick
             test_the_route_hands_over_the_revoke_choice;
+          Alcotest.test_case "the routes share a login and delete it" `Quick
+            test_the_routes_share_a_login_and_delete_it;
           Alcotest.test_case "a finished login records the client that redeemed it" `Quick
             test_a_finished_login_records_the_client_that_redeemed_it;
           Alcotest.test_case "disconnect revokes with the login's client and forgets it"

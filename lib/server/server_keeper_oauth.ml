@@ -288,6 +288,16 @@ let provider_of_id provider_id =
 
 let identity_dir = Keeper_identity_tools.identity_dir
 
+(* A login reaches the accounts of whoever made it, so a Keeper gets one only
+   from somebody who may change that Keeper, and only a Keeper that is there. *)
+let may_use ~(config : Workspace.config) keeper =
+  let* () = Server_settings_secrets.operators ~config keeper in
+  let* meta = Keeper_meta_store.read_meta config keeper in
+  match meta with
+  | Some (_ : Keeper_meta_contract.keeper_meta) -> Ok ()
+  | None -> Error "there is no keeper of this name"
+;;
+
 (* A request that names no account means the first one: the account every
    login was before a Keeper could hold several. A name that is there and
    malformed is refused, not read as the first account. *)
@@ -304,6 +314,15 @@ let account_in_body (args : Yojson.Safe.t) =
      | Some (`String name) -> account_named (Some name)
      | Some _ -> Error "account is not a string")
   | _ -> account_named None
+;;
+
+let keepers_in_body body =
+  match Json_util.assoc_member_opt "keepers" body with
+  | None -> Ok []
+  | Some _ ->
+    Option.to_result
+      (Json_util.json_string_list_member_strict "keepers" body)
+      ~none:"keepers must be a list of keeper names"
 ;;
 
 (* Whether an operator app is on file for a provider and account. Three
@@ -501,7 +520,7 @@ let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scope
 ;;
 
 let start ?request_authority ?registration_client_name ?transports ?registration_post
-    ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now () =
+    ?(others = []) ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now () =
   let base_path = config.Workspace.base_path in
   let* provider = provider_of_id provider_id in
   let transports =
@@ -510,6 +529,10 @@ let start ?request_authority ?registration_client_name ?transports ?registration
     | None -> Keeper_identity_tools.http_transports ~clock
   in
   let* () = Provider.accepts_account provider account in
+  let* () =
+    Keeper_login_sharing.before_login ~base_path ~may_use:(may_use ~config) ~keeper ~provider
+      ~account ~others
+  in
   let* client_name =
     Provider.registration_name provider ~default:(Settings.registration_name.read ())
       ~requested:registration_client_name
@@ -606,7 +629,7 @@ let start ?request_authority ?registration_client_name ?transports ?registration
            ~client_name ~redirect_uri)
         (Session.start ?metadata_client_id ~discover:transports.Keeper_identity_tools.discover
            ~register ~provider ~app ~client_name
-           ~redirect_uri ~keeper ~account ~pending:(pending_for_base_path base_path) ~now
+           ~redirect_uri ~keeper ~others ~account ~pending:(pending_for_base_path base_path) ~now
            ~ttl_sec:login_window_sec ())
     in
     Ok
@@ -655,6 +678,37 @@ let keywords_json (provider : Provider.t) =
   `List (List.map (fun word -> `String word) provider.Provider.keywords)
 ;;
 
+let login_kept_here (provider : Provider.t) =
+  match provider.credential_source with
+  | Provider.Oauth_exchange -> true
+  | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> false
+;;
+
+(* Every login of the service that Keepers can share, also one that this
+   Keeper does not use: it may join it, and one that nobody uses can be deleted. *)
+let shared_logins_field ~base_path (provider : Provider.t) =
+  let provider_id = provider.id in
+  let row account =
+    let users =
+      match Keeper_shared_login.users ~base_path ~provider_id ~account with
+      | Ok keepers -> "keepers", Json_util.json_string_list keepers
+      | Error problem -> "problem", `String problem
+    in
+    let ended =
+      match
+        Keeper_oauth_pending.shared_login_ended_at (pending_for_base_path base_path) ~provider_id
+          ~account
+      with
+      | None -> []
+      | Some at -> [ "login_ended_at", `Float at ]
+    in
+    `Assoc ([ "account", `String (Keeper_oauth_account.to_string account); users ] @ ended)
+  in
+  match Keeper_shared_login.accounts ~base_path ~provider_id with
+  | Ok accounts -> "shared_logins", `List (List.map row accounts)
+  | Error problem -> "shared_logins_problem", `String problem
+;;
+
 let attached_tools_json ?request_authority ~base_path ~keeper () =
   (* Read once for the listing. The screen this feeds carries the on/off
      switch, so what it shows must be the store's answer — an unreadable
@@ -701,20 +755,24 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                           | Some at -> [ "login_ended_at", `Float at ]
                         in
                         match
-                          Keeper_identity_tools.load ~base_path ~keeper_name:keeper
-                            ~provider_id:provider.Provider.id ~account
+                          ( Keeper_identity_tools.load ~base_path ~keeper_name:keeper
+                              ~provider_id:provider.Provider.id ~account
+                          , Keeper_shared_login.used_by ~base_path ~keeper
+                              ~provider_id:provider.Provider.id ~account )
                         with
-                        | Ok (Some catalog) ->
+                        | Ok (Some catalog), Ok shared ->
                           Some
                             (`Assoc
                               ([ name
                                ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
                                ; "discovered_at", `Float catalog.Keeper_identity_tools.discovered_at
+                               ; "shared", `Bool shared
                                ]
                                @ ended))
                         (* Detached between the listing and this read. *)
-                        | Ok None -> None
-                        | Error problem -> Some (`Assoc ([ name; "problem", `String problem ] @ ended)))
+                        | Ok None, (Ok _ | Error _) -> None
+                        | Error problem, (Ok _ | Error _) | Ok (Some _), Error problem ->
+                          Some (`Assoc ([ name; "problem", `String problem ] @ ended)))
                       accounts) )
              | Error problem -> "accounts_problem", `String problem
            in
@@ -734,11 +792,8 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  |> app_state_to_json )
              ; accounts
              ; "several_accounts", `Bool (Provider.takes_several_accounts provider)
-             ; ( "login_kept_here"
-               , `Bool
-                   (match provider.Provider.credential_source with
-                    | Provider.Oauth_exchange -> true
-                    | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> false) )
+             ; "login_kept_here", `Bool (login_kept_here provider)
+             ; shared_logins_field ~base_path provider
              ]
              @ apps_fields ~base_path ~provider
            in
@@ -808,6 +863,13 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
        (Declarations.all ()))
 ;;
 
+type shared_with = {
+  users : string list;
+  not_added : string list;
+  stopped : string option;
+  without_tools : (string * string) list;
+}
+
 type attached = {
   keeper : string;
   provider_id : string;
@@ -816,10 +878,11 @@ type attached = {
   expires_at : float option;
   warning : string option;
   tool_discovery : (int, string) result;
+  shared : shared_with option;
 }
 
 (* One credential write of a finished login, by stage. The order is
-   {!Keeper_oauth_pending.publish_credentials}'s: refresh token, client, access
+   {!Keeper_oauth_pending.publish_login}'s: refresh token, client, access
    token, expiry.
 
    The refresh token first. Every other write can be repeated by logging in
@@ -843,12 +906,7 @@ let write_finished_credential ~base_path ~(provider : Provider.t)
     Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
       ~scope:Keeper_secret_projection.Keeper_secret ~name ~value
   in
-  let refresh_token, expires_at =
-    match finished.Session.expiry with
-    | Session.Never -> None, None
-    | Session.Renewable { expires_at; refresh_token } -> Some refresh_token, expires_at
-    | Session.Expiring_without_renewal expires_at -> None, Some expires_at
-  in
+  let refresh_token, expires_at = Session.renewal_parts finished.Session.expiry in
   match stage with
   | Keeper_oauth_pending.Refresh_token ->
     let* () = Store.delete_binding ~path:binding_path in
@@ -910,10 +968,15 @@ let google_drive_quota_cache_key ~base_path ~keeper ~account =
   base_path, Workspace_utils.safe_filename keeper, Keeper_oauth_account.to_string account
 ;;
 
-let invalidate_google_drive_quota_cache ~base_path ~keeper ~account =
-  let key = google_drive_quota_cache_key ~base_path ~keeper ~account in
-  Stdlib.Mutex.protect google_drive_quota_cache_mu (fun () ->
-    Hashtbl.remove google_drive_quota_cache key)
+let forget_drive_quota ~base_path ~(provider : Provider.t) ~account keepers =
+  if String.equal provider.id google_drive_provider_id
+  then
+    Stdlib.Mutex.protect google_drive_quota_cache_mu (fun () ->
+      List.iter
+        (fun keeper ->
+          Hashtbl.remove google_drive_quota_cache
+            (google_drive_quota_cache_key ~base_path ~keeper ~account))
+        keepers)
 ;;
 
 let read_google_drive_quota_cache ~base_path ~keeper ~account ~now =
@@ -1176,35 +1239,45 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
      this login. *)
   let* provider = provider_of_id finished.Session.provider_id in
   let keeper_name = finished.Session.keeper in
-  let expires_at =
-    match finished.Session.expiry with
-    | Session.Never | Session.Renewable { expires_at = None; _ } -> None
-    | Session.Renewable { expires_at = Some at; _ } | Session.Expiring_without_renewal at -> Some at
-  in
-  (* All credential writes run inside [publish_credentials]: a newer start for this
+  let _, expires_at = Session.renewal_parts finished.Session.expiry in
+  (* All credential writes run inside [publish_login]: a newer start for this
      Keeper and provider supersedes the admitted callback only between two
      publications, never in the middle of one, and a publication that was
      superseded before its first write writes nothing. Superseding the table
      entry alone would only make the final [finish] a no-op after the older
      exchange had already overwritten the newer attempt's tokens. *)
-  let write = write_finished_credential ~base_path ~provider ~finished in
-  let* attachment =
+  let its_own stage =
+    write_finished_credential ~base_path ~provider ~finished stage
+    |> Result.map_error (fun detail ->
+      "credential publication did not complete; stored values may have changed: " ^ detail)
+  in
+  let* attachment, joined =
     match
-      Keeper_oauth_pending.publish_credentials (pending_for_base_path base_path)
-        ~state ~write
+      Keeper_oauth_pending.publish_login (pending_for_base_path base_path) ~state
+        ~decide:(fun () ->
+          Keeper_login_sharing.store_finished ~base_path ~may_use:(may_use ~config) ~provider
+            ~finished ~its_own)
     with
-    | Keeper_oauth_pending.Published attachment -> Ok attachment
-    | Keeper_oauth_pending.Publication_failed detail ->
-        Error ("credential publication did not complete; stored values may have changed: " ^ detail)
+    | Keeper_oauth_pending.Published published -> Ok published
+    | Keeper_oauth_pending.Publication_failed detail -> Error detail
     | Keeper_oauth_pending.Publication_superseded ->
       Error
         "this login was superseded by disconnect or a newer attempt for the same Keeper and \
          provider; its credentials were not written"
   in
-  if String.equal provider.Provider.id google_drive_provider_id
-  then
-    invalidate_google_drive_quota_cache ~base_path ~keeper:keeper_name
-      ~account:finished.Session.account;
+  let* users =
+    match joined with
+    | None -> Ok [ keeper_name ]
+    | Some { Keeper_login_sharing.users; _ } when List.mem keeper_name users -> Ok users
+    | Some { Keeper_login_sharing.stopped; _ } ->
+      Error
+        (Printf.sprintf
+           "the shared login is stored, but %s could not be added to it: %s; add it from the \
+            keeper's settings, without a new login"
+           keeper_name
+           (Option.value stopped ~default:"no reason was given"))
+  in
+  forget_drive_quota ~base_path ~provider ~account:finished.Session.account users;
   (match finished.Session.client with
    | Store.Metadata_document _ ->
      ignore (Store.clear_cimd_rejected ~identity_dir:(identity_dir ~base_path) ~provider)
@@ -1212,20 +1285,36 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
   (* The credentials are on disk by now, so this can fail without undoing
      the attachment. Its outcome is carried rather than logged: the operator
      is looking at a page right now. *)
-  let tool_discovery =
-    Result.map
-      (fun catalog -> List.length catalog.Keeper_identity_tools.tools)
-      (match Keeper_identity_tools.refresh ~attachment
-         ~transports:(Keeper_identity_tools.http_transports ~clock)
-         ~config ~keeper_name ~provider ~now () with
-       | result -> result
-       | exception exn ->
-           let backtrace = Printexc.get_raw_backtrace () in
-           (* All credential writes completed before discovery began. Keep
-              that fact even if discovery is cancelled or raises. *)
-           ignore (Keeper_oauth_pending.finish (pending_for_base_path base_path) ~state
-             (Ok Keeper_oauth_pending.Credentials_published_discovery_failed));
-           Printexc.raise_with_backtrace exn backtrace)
+  let discovered =
+    match
+      Keeper_identity_tools.refresh ~attachment
+        ~transports:(Keeper_identity_tools.http_transports ~clock)
+        ~config ~keeper_name ~provider ~now ()
+    with
+    | result -> result
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      (* All credential writes completed before discovery began. Keep
+         that fact even if discovery is cancelled or raises. *)
+      ignore (Keeper_oauth_pending.finish (pending_for_base_path base_path) ~state
+        (Ok Keeper_oauth_pending.Credentials_published_discovery_failed));
+      Printexc.raise_with_backtrace exn backtrace
+  in
+  let shared =
+    Option.map
+      (fun (joined : Keeper_login_sharing.joined) ->
+        let others = List.filter (fun user -> not (String.equal user keeper_name)) joined.users in
+        { users = others
+        ; not_added = Keeper_login_sharing.not_joined joined finished.Session.others
+        ; stopped = joined.stopped
+        ; without_tools =
+            (match discovered with
+             | Error _ -> []
+             | Ok catalog ->
+               Keeper_login_sharing.give_tools ~base_path ~account:finished.Session.account
+                 ~catalog others)
+        })
+      joined
   in
   Ok
     { keeper = keeper_name
@@ -1234,7 +1323,9 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
     ; provider_label = provider.Provider.label
     ; expires_at
     ; warning = Session.expiry_warning finished.Session.expiry
-    ; tool_discovery
+    ; tool_discovery =
+        Result.map (fun catalog -> List.length catalog.Keeper_identity_tools.tools) discovered
+    ; shared
     }
 ;;
 
@@ -1532,8 +1623,7 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
   let* detached =
     Keeper_identity_tools.detach_local ~base_path ~keeper_name ~provider ~account ~revoke
   in
-  if String.equal provider.Provider.id google_drive_provider_id
-  then invalidate_google_drive_quota_cache ~base_path ~keeper:keeper_name ~account;
+  forget_drive_quota ~base_path ~provider ~account [ keeper_name ];
   ignore (Store.clear_cimd_rejected ~identity_dir:(identity_dir ~base_path) ~provider);
   let refresh_token = detached.Keeper_identity_tools.refresh_token in
   let tools_removed = detached.Keeper_identity_tools.tools_removed in

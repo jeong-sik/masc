@@ -18,7 +18,12 @@
     to -- file names and labels that ship with the binary -- and
     [GET /api/v1/keepers/oauth/attached-tools?keeper=<name>] lists what each
     of them currently offers that Keeper. Tool names only: a screen has no
-    use for a credential and every use for knowing whether one is there. *)
+    use for a credential and every use for knowing whether one is there.
+
+    [POST /api/v1/keepers/oauth/share] gives a login that was made already to
+    more Keepers: the [keeper]'s own, or without it the shared one of that
+    name. [POST /api/v1/keepers/oauth/logins/delete] deletes a shared login for
+    everybody. *)
 
 val add_routes :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

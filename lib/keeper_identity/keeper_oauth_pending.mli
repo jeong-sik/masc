@@ -33,6 +33,8 @@ type in_flight = {
       (** Declared token endpoint authentication preference captured at start. *)
   allow_missing_callback_iss : bool;
       (** Declared RFC 9207 callback compatibility flag captured at start. *)
+  others : string list;
+      (** The other Keepers that are to use the login once it is finished. *)
 }
 
 type t
@@ -156,12 +158,16 @@ val login_ended_at :
   t -> keeper:string -> provider_id:string -> account:Keeper_oauth_account.t -> float option
 (** When {!note_login_ended} first said so of the credential held now. *)
 
+val shared_login_ended_at :
+  t -> provider_id:string -> account:Keeper_oauth_account.t -> float option
+(** {!login_ended_at} of the login that Keepers share under this name. *)
+
 val install_change_observer : (base_path:string -> keeper:string -> unit) -> unit
 (** Called with the table's [base_path] and the Keeper whose attempts a status
     reader would now see differently: {!remember} held a new attempt,
     {!take} admitted a callback, {!finish} recorded an outcome,
     {!note_login_ended} marked a credential,
-    {!publish_credentials} was interrupted, or {!change}/{!retire_keeper} ran.
+    {!publish_login} was interrupted, or {!change}/{!retire_keeper} ran.
     A credential that several Keepers share is reported for each of them that
     this table has met. It gets no provider, state, verifier, code or URL. Expiry is a deadline, not a
     change, and is not reported; a read, a refused start, a repeated
@@ -285,17 +291,31 @@ val status :
     Terminal metadata, including incomplete publication progress, is retired
     when the next attempt for the same scope is remembered. It is not a
     persistent credential journal and does not survive a server restart. *)
-val publish_credentials :
-  t -> state:string ->
-  write:(credential_write -> (unit, string) result) ->
-  attachment publication
-(** Run refresh-token, client, access-token and expiry writes in order, only for an
-    admitted callback. The table remains locked through the writes and failure
-    recording; a newer start cannot interleave its publication. An error records
-    [Credential_publication_incomplete] before returning it. An exception records
-    the same progress and is re-raised unchanged, including cancellation.
-    [Publication_superseded] means superseded or never admitted, and no write runs. [write] must
-    be short, must not call this table and must not perform network discovery. *)
+
+type 'a storing =
+  | Its_own_login of (credential_write -> (unit, string) result)
+      (** Runs the refresh-token, client, access-token and expiry writes in
+          order. An error records [Credential_publication_incomplete] before it
+          is returned. An exception records the same progress and is re-raised
+          unchanged, including cancellation. *)
+  | A_shared_login of ('a, string) result change
+      (** As {!change}, except that the login being finished here stays admitted
+          when its Keeper is one of the [relinked]. The [write] returns an
+          [Error] only when the login itself was not written. *)
+
+val publish_login :
+  t -> state:string -> decide:(unit -> ('a storing, string) result) ->
+  (attachment * 'a option) publication
+(** Store the tokens of an admitted callback. Where they go is decided here and
+    not when the login began: another login may have taken the name meanwhile.
+    An [Error] of [decide] writes nothing and is a [Publication_failed].
+
+    The table remains locked through the decision, the writes and the failure
+    recording; a newer start cannot interleave its publication.
+    [Publication_superseded] means superseded or never admitted, and neither
+    [decide] nor a write runs. Both must be short, must not call this table and
+    must not perform network discovery. The ['a] is what the [write] of a shared
+    login returned. *)
 
 type settlement = Recorded | Not_admitted
 val finish : t -> state:string -> (completion, unit) result -> settlement

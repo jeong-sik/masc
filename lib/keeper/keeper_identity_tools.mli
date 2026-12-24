@@ -73,6 +73,14 @@ val attached_accounts :
     account whose catalog file cannot be checked is listed, and {!load}
     says why. *)
 
+val forget_catalog_file :
+  base_path:string ->
+  keeper_name:string ->
+  provider_id:string ->
+  account:Keeper_oauth_account.t ->
+  (bool, string) result
+(** Whether there was one to delete. Run under {!Keeper_oauth_pending.change}. *)
+
 val save :
   publication:Keeper_oauth_pending.catalog_publication -> catalog ->
   unit Keeper_oauth_pending.publication

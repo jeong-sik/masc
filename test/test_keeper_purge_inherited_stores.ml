@@ -539,7 +539,22 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
   (match Switch.is_disabled ~base_path ~keeper_name:purged ~provider_id with
    | Ok disabled -> check bool "before purge switch is off" true disabled
    | Error detail -> failf "is_disabled before purge: %s" detail);
+  (* A login that both use: the record is what gives the Keeper its token. *)
+  let shared_account = Keeper_oauth_account.default in
+  let shared_provider_id = "a-shared-service" in
+  List.iter
+    (fun keeper ->
+      match
+        Keeper_shared_login.write_use ~base_path ~keeper ~provider_id:shared_provider_id
+          ~account:shared_account
+      with
+      | Ok () -> ()
+      | Error detail -> failf "write_use: %s" detail)
+    [ purged; kept ];
   purge_exn config purged;
+  check bool "only the other Keeper uses the shared login now" true
+    (Keeper_shared_login.users ~base_path ~provider_id:shared_provider_id ~account:shared_account
+     = Ok [ kept ]);
   (* Recreated Keeper with the same name sees no secrets, no catalogs, no
      client bindings, and no inherited off-switches. *)
   check bool "purged secrets directory removed" false

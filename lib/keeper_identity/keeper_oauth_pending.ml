@@ -7,6 +7,7 @@ type in_flight = {
   client : Keeper_oauth_client_store.login_client;
   token_auth_method : Keeper_oauth_provider.token_endpoint_auth_method;
   allow_missing_callback_iss : bool;
+  others : string list;
 }
 
 type completion = Tools_discovered of int | Credentials_published_discovery_failed
@@ -439,6 +440,11 @@ let login_ended_at t ~keeper ~provider_id ~account =
     Option.bind (List.assoc_opt (credential_key_of link.place key) t.credentials)
       (fun credential -> credential.login_ended_at))
 
+let shared_login_ended_at t ~provider_id ~account =
+  with_lock t (fun () ->
+    Option.bind (List.assoc_opt (Held_by_all, provider_id, account) t.credentials)
+      (fun credential -> credential.login_ended_at))
+
 let supersede_open_entries t ~concerns =
   t.entries <- List.map (fun (entry : entry) ->
     if concerns entry then
@@ -462,12 +468,13 @@ type 'a change = {
   write : unit -> 'a;
 }
 
-let make_change t ~provider_id ~account change =
+let make_change ?(kept = fun (_ : entry) -> false) t ~provider_id ~account change =
   let shared = Held_by_all, provider_id, account in
   let shown = if change.replaces_shared_login then shown_to t shared else [] in
   List.iter (fun keeper -> retire_link t (keeper, provider_id, account)) change.relinked;
   supersede_open_entries t ~concerns:(fun (entry : entry) ->
-    List.exists (String.equal entry.keeper) change.relinked
+    not (kept entry)
+    && List.exists (String.equal entry.keeper) change.relinked
     && String.equal entry.provider_id provider_id
     && Keeper_oauth_account.equal entry.account account);
   if change.replaces_shared_login then set_credential t shared (fresh_credential ());
@@ -637,30 +644,52 @@ let waiting t ~now = with_lock t (fun () ->
     | Expired | Superseded -> count)
     0 t.entries)
 
-let publish_credentials t ~state ~write =
+let write_its_own_login t (published : entry) ~write =
+  let key = published.keeper, published.provider_id, published.account in
+  set_credential t (Held_by published.keeper, published.provider_id, published.account)
+    (fresh_credential ());
+  let interrupted completed_writes interrupted_write =
+    let progress = {completed_writes=List.rev completed_writes; interrupted_write} in
+    t.entries <- List.map (fun (entry : entry) ->
+      if entry.state=published.state && entry.status=Callback_admitted
+      then {entry with status=Credential_publication_incomplete progress}
+      else entry) t.entries;
+    notify_changed t ~keeper:published.keeper in
+  let rec publish completed = function
+    | [] -> Published (attachment_for t key)
+    | stage :: rest ->
+        (match write stage with
+         | Ok () -> publish (stage :: completed) rest
+         | Error detail -> interrupted completed stage; Publication_failed detail
+         | exception exn ->
+             let backtrace = Printexc.get_raw_backtrace () in
+             interrupted completed stage;
+             Printexc.raise_with_backtrace exn backtrace) in
+  publish [] [Refresh_token; Client; Access_token; Expiry]
+
+type 'a storing =
+  | Its_own_login of (credential_write -> (unit, string) result)
+  | A_shared_login of ('a, string) result change
+
+let publish_login t ~state ~decide =
   with_lock t (fun () ->
-    match List.find_opt (fun entry -> entry.state=state && entry.status=Callback_admitted)
+    match List.find_opt (fun (entry : entry) -> entry.state=state && entry.status=Callback_admitted)
       t.entries with
     | None -> Publication_superseded
     | Some entry ->
-      let key = entry.keeper, entry.provider_id, entry.account in
-      set_credential t (Held_by entry.keeper, entry.provider_id, entry.account)
-        (fresh_credential ());
-      let interrupted completed_writes interrupted_write =
-        let progress = {completed_writes=List.rev completed_writes; interrupted_write} in
-        t.entries <- List.map (fun entry ->
-          if entry.state=state && entry.status=Callback_admitted
-          then {entry with status=Credential_publication_incomplete progress}
-          else entry) t.entries;
-        notify_changed t ~keeper:entry.keeper in
-      let rec publish completed = function
-        | [] -> Published (attachment_for t key)
-        | stage :: rest ->
-            (match write stage with
-             | Ok () -> publish (stage :: completed) rest
-             | Error detail -> interrupted completed stage; Publication_failed detail
-             | exception exn ->
-                 let backtrace = Printexc.get_raw_backtrace () in
-                 interrupted completed stage;
-                 Printexc.raise_with_backtrace exn backtrace) in
-      publish [] [Refresh_token; Client; Access_token; Expiry])
+      match decide () with
+      | Error reason -> Publication_failed reason
+      | Ok (Its_own_login write) ->
+          (match write_its_own_login t entry ~write with
+           | Published attachment -> Published (attachment, None)
+           | Publication_superseded -> Publication_superseded
+           | Publication_failed detail -> Publication_failed detail)
+      | Ok (A_shared_login change) ->
+          (match
+             make_change t ~provider_id:entry.provider_id ~account:entry.account change
+               ~kept:(fun other -> String.equal other.state state)
+           with
+           | Error detail -> Publication_failed detail
+           | Ok written ->
+               Published
+                 (attachment_for t (entry.keeper, entry.provider_id, entry.account), Some written)))

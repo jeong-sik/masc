@@ -98,7 +98,7 @@ let receipt_to_json (r : registration_receipt) =
 
 let github_api_base = "https://api.github.com"
 let linear_graphql_url = "https://api.linear.app/graphql"
-let linear_access_token_env = "LINEAR_ACCESS_TOKEN"
+let linear_provider_id = "linear"
 
 let github_allowed_events =
   [ "push"
@@ -751,13 +751,15 @@ let register_linear_direct ?(http_post = default_http_post) ~token ~endpoint_url
                     { status; message = "Linear response omitted data.webhookCreate" }))))
 ;;
 
-let projected_keeper_env_value ~base_path ~keeper_name ~name =
-  match Keeper_secret_projection.env_entries_named ~base_path ~keeper_name ~names:[ name ] with
-  | Error _ -> None
-  | Ok entries ->
-    (match List.assoc_opt name entries with
-     | Some value when String.trim value <> "" -> Some (String.trim value)
-     | Some _ | None -> None)
+(* The Keeper's own login, or the shared one it uses. *)
+let linear_token ~base_path ~keeper_name =
+  match Keeper_oauth_declarations.find linear_provider_id with
+  | None -> Error "Linear 연동 선언이 없습니다"
+  | Some (Keeper_oauth_declarations.Unreadable { problem; _ }) -> Error problem
+  | Some (Keeper_oauth_declarations.Declared provider) ->
+    Keeper_login_files.token_now ~base_path ~keeper_name ~provider
+      ~account:Keeper_oauth_account.default
+    |> Result.map String.trim
 ;;
 
 let keeper_has_github_host_token ~config ~keeper_name =
@@ -934,19 +936,16 @@ let register_linear ?(http_post = default_http_post) ~config ~installation_id
     in
     match
       Systhread_host.run ~label:"webhook-linear-selection" (fun () ->
-        projected_keeper_env_value
-          ~base_path:config.Workspace.base_path
-          ~keeper_name:request.keeper
-          ~name:linear_access_token_env)
+        linear_token ~base_path:config.Workspace.base_path ~keeper_name:request.keeper)
     with
-    | None ->
+    | Error problem ->
       Error
         (Credential_unavailable
            (Printf.sprintf
-              "Keeper %s 에 Linear OAuth 토큰(%s)이 연결되어 있지 않습니다. Keeper Identity에서 먼저 Linear를 연결하세요."
+              "Keeper %s 의 Linear 로그인을 쓸 수 없습니다. Keeper Identity에서 먼저 Linear를 연결하세요. (%s)"
               request.keeper
-              linear_access_token_env))
-    | Some token ->
+              problem))
+    | Ok token ->
       let label =
         sanitize_label
           ~fallback:(Printf.sprintf "MASC (%s/%s)" installation_id binding_id)
@@ -1043,14 +1042,9 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
       Systhread_host.run ~label:"webhook-linear-targets" (fun () ->
         List.filter_map
           (fun keeper_name ->
-             match
-               projected_keeper_env_value
-                 ~base_path:config.Workspace.base_path
-                 ~keeper_name
-                 ~name:linear_access_token_env
-             with
-             | Some token -> Some (keeper_name, token)
-             | None -> None)
+             match linear_token ~base_path:config.Workspace.base_path ~keeper_name with
+             | Ok token -> Some (keeper_name, token)
+             | Error _ -> None)
           sorted_keepers)
     in
     let credentials =

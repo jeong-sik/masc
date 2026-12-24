@@ -55,7 +55,6 @@ let cost_usd_of_aggregate (agg : Model_inference_metrics.aggregate) : float opti
 
 type cached_aggregate =
   { reading : Model_inference_metrics_kept.reading
-  ; kept : Model_inference_metrics_kept.t
   ; observed_at : float
   ; aggregate : Model_inference_metrics.aggregate
   ; cost_opt : float option
@@ -116,7 +115,7 @@ let aggregate_and_keep ~key ~(request : request) ~now ~kept
          if not retry_read
          then (
            let entry =
-             { reading; kept; observed_at = now; aggregate; cost_opt; next_change_at; frame }
+             { reading; observed_at = now; aggregate; cost_opt; next_change_at; frame }
            in
            Stdlib.Mutex.protect aggregate_cache_mu (fun () ->
              if not (Hashtbl.mem aggregate_cache key)
@@ -138,7 +137,6 @@ let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
       match Hashtbl.find_opt aggregate_cache key with
       | Some entry
         when entry.reading == reading
-             && entry.kept == kept
              && now >= entry.observed_at
              && (match entry.next_change_at with
                  | None -> true

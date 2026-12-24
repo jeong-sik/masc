@@ -51,5 +51,10 @@ val refresh :
     partial result. [f] can run before an error and must leave previously
     returned accumulators unchanged. *)
 
+val same_values : 'a t -> 'a t -> bool
+(** Whether both keep files of the same days with physically the same folds.
+    It holds across a {!refresh} whose [f] returned its accumulator unchanged
+    for every new row. *)
+
 val fold : 'a t -> init:'b -> f:('b -> day -> 'a -> 'b) -> 'b
 (** Every kept file's fold with its day, oldest day first. *)

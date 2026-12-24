@@ -27,7 +27,11 @@ type reading =
 val refresh : base_path:string -> now:float -> window_minutes:int -> t -> t * reading
 (** Read what the files gained since [t] read them, and answer the window
     that ends at [now]. A decision log that does not read this time keeps what
-    it said before and makes the reading [Decision_files_unreadable]. *)
+    it said before and makes the reading [Decision_files_unreadable].
+
+    The reading is physically the one before it while the files gained only
+    rows it does not count and no row left the window, so what a caller
+    computed from it still holds. *)
 
 val next_change : t -> window_minutes:int -> after:float -> float option
 (** The first instant after [after] at which a kept row leaves the window, a

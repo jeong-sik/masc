@@ -366,8 +366,9 @@ let test_a_worker_that_ends_on_its_own_is_replaced () =
 (* The patchbay hears an output only when the rows it selects changed. The
    fixture worker returns the same rows every time, so only the first
    observation, which had no rows before it, announces the output. *)
-let test_an_unchanged_observation_announces_no_output () =
-  with_fixture (fun env _ config directory packages _ ->
+let an_unchanged_observation_announces_no_output ~around () =
+  with_fixture (fun env sw config directory packages _ ->
+    around env sw @@ fun () ->
     let clock = Eio.Stdenv.clock env in
     let manifest = package packages "ready" in
     write manifest
@@ -395,6 +396,29 @@ let test_an_unchanged_observation_announces_no_output () =
           "the output is announced once, by the observation that brought its rows"
           ["observer", 1, ["frames"]] (List.rev !announced);
         detach clock config id))
+
+let test_an_unchanged_observation_announces_no_output =
+  an_unchanged_observation_announces_no_output ~around:(fun _ _ run -> run ())
+
+let commit_pool_jobs () =
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> values "by_name")
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:"Lane_addon_runtime.commit_output" (text "name" job))
+  |> List.fold_left (fun total job -> total + number "count" job) 0
+
+(* The same three observations with a worker domain: each is measured, named
+   and compared by a pool job, and what is announced does not change. *)
+let test_an_observation_is_named_on_the_pool =
+  an_unchanged_observation_announces_no_output ~around:(fun env sw run ->
+    Domain_pool_ref.set
+      (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+    let before = commit_pool_jobs () in
+    run ();
+    check bool "each of the three observations is a pool job" true
+      (commit_pool_jobs () - before >= 3))
 
 let test_install_idempotence_rename_and_public_detach () =
   with_fixture (fun env _ config directory packages state ->
@@ -2683,6 +2707,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_only_the_operator_restarts_a_declared_worker;
   test_case "an unchanged observation announces no output" `Quick
     test_an_unchanged_observation_announces_no_output;
+  test_case "an observation is named on the pool" `Quick
+    test_an_observation_is_named_on_the_pool;
   test_case "Detach keeps the declaration when cleanup fails" `Quick
     test_detach_keeps_the_declaration_when_cleanup_fails;
   test_case "Detach of a retained record keeps the declaration when cleanup fails" `Quick

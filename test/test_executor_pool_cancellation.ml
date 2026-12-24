@@ -79,6 +79,45 @@ let test_waiting_job () =
         Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () -> ());
         check int "cancelled waiting compute never starts" 0 (Atomic.get calls)))
 
+(* A caller that must have the answer is cancelled while its job still waits
+   for the only worker. The job runs all the same and the caller receives what
+   it returned. The cancellation is still there: the caller's next wait sees
+   it. *)
+let test_a_job_run_to_its_end () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+      Domain_pool_ref.set pool;
+      Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+        let occupied, occupy = Eio.Promise.create () in
+        let release, release_job = Eio.Promise.create () in
+        let blocker =
+          Eio.Fiber.fork_promise ~sw (fun () ->
+            Domain_pool.submit_cpu ~name:"occupying" pool (fun () ->
+              Eio.Promise.resolve occupy ();
+              Eio.Promise.await release))
+        in
+        Eio.Promise.await occupied;
+        let caller = ref None in
+        let answer = ref None in
+        Eio.Fiber.both
+          (fun () ->
+            match
+              Eio.Cancel.sub (fun context ->
+                caller := Some context;
+                answer :=
+                  Some (Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () -> 7));
+                Eio.Fiber.check ())
+            with
+            | () -> Alcotest.fail "the caller went on after it was cancelled"
+            | exception Eio.Cancel.Cancelled Stdlib.Exit -> ())
+          (fun () ->
+            check (option int) "the caller still waits" None !answer;
+            Option.iter (fun context -> Eio.Cancel.cancel context Stdlib.Exit) !caller;
+            Eio.Promise.resolve release_job ());
+        Eio.Promise.await_exn blocker;
+        check (option int) "the cancelled caller has the job's answer" (Some 7) !answer)))
+
 let test_success_and_nested () =
   with_pool (fun _env _sw _pool ->
     let value =
@@ -97,4 +136,6 @@ let () =
     [ "compute",
       [ test_case "running worker stops with its caller" `Quick test_running_job;
         test_case "waiting work does not run after cancellation" `Quick test_waiting_job;
+        test_case "a job run to its end answers a cancelled caller" `Quick
+          test_a_job_run_to_its_end;
         test_case "successful, nested and inline compute" `Quick test_success_and_nested ] ]

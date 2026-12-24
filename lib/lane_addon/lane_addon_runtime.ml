@@ -1327,20 +1327,20 @@ let rec stop_entry ~sw ~backend m e =
           match e.state with
           | Lifecycle.Detaching _ -> stop_entry ~sw ~backend m e
           | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Failed _ | Lifecycle.Detached _ -> ())
-let namespace e seq output =
-  let prefix value = e.instance_id ^ "/" ^ string_of_int seq ^ "/" ^ value in
+let namespace ~instance_id seq output =
+  let prefix value = instance_id ^ "/" ^ string_of_int seq ^ "/" ^ value in
   { output with rows = List.map (fun (row : row) -> { row with
-      id = prefix row.id; lane_id = e.instance_id ^ "/" ^ row.lane_id;
+      id = prefix row.id; lane_id = instance_id ^ "/" ^ row.lane_id;
       related_ids = List.map prefix row.related_ids }) output.rows }
 let add_output_bytes left right =
   if left > Int64.sub Int64.max_int right
   then Error "namespaced observation size overflow"
   else Ok (Int64.add left right)
-let namespace_allowance e seq output =
+let namespace_allowance ~instance_id seq output =
   let escaped_bytes value =
     Int64.of_int (String.length (Yojson.Safe.to_string (`String value)) - 2) in
-  let lane_prefix = escaped_bytes (e.instance_id ^ "/") in
-  let row_prefix = escaped_bytes (e.instance_id ^ "/" ^ string_of_int seq ^ "/") in
+  let lane_prefix = escaped_bytes (instance_id ^ "/") in
+  let row_prefix = escaped_bytes (instance_id ^ "/" ^ string_of_int seq ^ "/") in
   List.fold_left (fun total (row : row) ->
     let* total = total in
     let* total = add_output_bytes total lane_prefix in
@@ -1441,36 +1441,48 @@ let finalize_actions m e =
 type observation_writer = store:Lane_addon_store.t -> instance_id:string -> seq:int ->
   sources:Yojson.Safe.t -> output -> (unit, Lane_addon_store.observation_write_error) result
 let observation_writer_key : observation_writer Eio.Fiber.key = Eio.Fiber.create_key ()
+(* [output] as the instance's observation [seq], and the [ports] whose rows it
+   changes. The committed observation is [committed], of [committed_seq]. *)
+let named_observation ~instance_id ~max_bytes ~ports ~committed_seq ~committed ~seq output =
+  (* The declared observation envelope also bounds the host representation:
+     package-controlled relation lists cannot manufacture extra retained
+     capacity. The allowance is never negative, so this one check also covers
+     the package's own bytes. *)
+  let* allowance = namespace_allowance ~instance_id seq output in
+  let* namespaced_bytes = add_output_bytes
+    (Int64.of_int (String.length (Yojson.Safe.to_string (output_to_json output)))) allowance in
+  let* () =
+    if namespaced_bytes <= Int64.of_int max_bytes
+    then Ok () else Error "namespaced observation exceeds the declared host observation envelope" in
+  (* Judged against the committed observation, which the write that follows does
+     not move. A row id carries its observation's sequence, so the new rows
+     take the committed sequence to be compared. *)
+  let changed = match ports with
+    | [] -> []
+    | _ :: _ ->
+        changed_outputs ~instance_id ports ~committed
+          ~next:(namespace ~instance_id committed_seq output).rows in
+  Ok (changed, namespace ~instance_id seq output)
 let commit_output ?(refresh_dependents = true) m e ~sources output =
   (* A held observation is committed before another is written, so at most
      one is held and the next sequence follows the committed one. *)
   let* () = match e.held with None -> Ok () | Some _ -> persist m e in
   let seq = e.seq + 1 in
-  (* The declared observation envelope also bounds the host representation:
-     package-controlled relation lists cannot manufacture extra retained
-     capacity. The allowance is never negative, so this one check also covers
-     the package's own bytes. *)
-  let* allowance = namespace_allowance e seq output in
-  let* namespaced_bytes = add_output_bytes
-    (Int64.of_int (String.length (Yojson.Safe.to_string (output_to_json output)))) allowance in
-  let* () =
-    if namespaced_bytes <= Int64.of_int (Lane_addon_types.max_reply_bytes e.package)
-    then Ok () else Error "namespaced observation exceeds the declared host observation envelope" in
-  (* Judged against the committed observation, which the write below does not
-     move. A row id carries its observation's sequence, so the new rows take
-     the committed sequence to be compared. *)
-  let changed = match e.configuration, observed_outputs e with
-    | None, _ | Some _, [] -> []
-    | Some _, (_ :: _ as ports) ->
-        changed_outputs ~instance_id:e.instance_id ports
-          ~committed:e.output.rows ~next:(namespace e e.seq output).rows in
-  let output = namespace e seq output in
+  let instance_id = e.instance_id in
   let write = match Eio.Fiber.get observation_writer_key with
     | Some write -> write
     | None -> (fun ~store ~instance_id ~seq ~sources output ->
         Lane_addon_store.append_observation store ~instance_id ~seq ~sources output) in
-  let published = offload (fun () -> write ~store:m.store
-    ~instance_id:e.instance_id ~seq ~sources output) in
+  (* Only the entry's own loop commits rows, so [e.seq] and [e.output] stay
+     what they are here until this commit is written. A loop cancelled while its
+     answer is named, or during the write below, never publishes it. *)
+  let* changed, output =
+    let committed_seq = e.seq and committed = e.output.rows in
+    let max_bytes = Lane_addon_types.max_reply_bytes e.package in
+    let ports = match e.configuration with None -> [] | Some _ -> observed_outputs e in
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      named_observation ~instance_id ~max_bytes ~ports ~committed_seq ~committed ~seq output) in
+  let published = offload (fun () -> write ~store:m.store ~instance_id ~seq ~sources output) in
   (* A renamed file reserves its sequence: it is held, never rewritten, and
      published by the binding write that names it. *)
   let hold settle =

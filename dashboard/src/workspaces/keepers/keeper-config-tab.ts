@@ -60,7 +60,7 @@ import { KeeperSchedulesCard } from './keeper-schedules-card'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import { SlackGuestsCard } from './slack-guests-card'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
-import { AddIdentityAccount, IdentityAccountChips, accountChoicesOf } from './keeper-identity-accounts'
+import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf } from './keeper-identity-accounts'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
@@ -202,6 +202,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const addAccountFormId = useId()
   /** The account chip whose refresh or detach is under way. */
   const [accountBusy, setAccountBusy] = useState<string | null>(null)
+  /** The services whose detach also asks the service to revoke the login. */
+  const [revokeToo, setRevokeToo] = useState<ReadonlySet<string>>(new Set())
   const oauthFocus = useOAuthFocus(providers, clientDrawer)
   const captureProviderFocus = oauthFocus.capture
   const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
@@ -361,7 +363,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     if (account !== undefined) setAccountBusy(account)
-    const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account)
+    const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account, revokeToo.has(prov.provider))
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
     if (account !== undefined) setAccountBusy(null)
     if (!isEpochCurrent(startEpoch)) return
@@ -908,6 +910,18 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                               onDetach: (account: string) => void detachIdentity(prov, account),
                             }
                           : undefined}
+                      />
+                    `}
+                    ${canMutateOAuth && prov.login_kept_here && heldUnderAnyAccount(prov) && html`
+                      <${RevokeChoice}
+                        providerLabel=${prov.provider_label}
+                        checked=${revokeToo.has(prov.provider)}
+                        onChange=${(checked: boolean) => setRevokeToo(current => {
+                          const next = new Set(current)
+                          if (checked) next.add(prov.provider)
+                          else next.delete(prov.provider)
+                          return next
+                        })}
                       />
                     `}
                     ${canMutateOAuth && addingAccountFor === prov.provider && html`

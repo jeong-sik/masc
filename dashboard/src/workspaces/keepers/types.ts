@@ -717,6 +717,8 @@ export interface KeeperAttachedProvider {
   readonly registration_client_names?: readonly string[]
   /** Whether the service keeps logins under several account names apart; a gh login is one account. */
   readonly several_accounts: boolean
+  /** Whether masc made the login in the browser and keeps its tokens. A `gh` login and an operator's own token are not. */
+  readonly login_kept_here: boolean
   /** The operator apps filed for this service's group, `default` first. */
   readonly apps: readonly OAuthProviderApp[]
   /** Why the apps directory could not be listed; [apps] then holds `default` alone. */

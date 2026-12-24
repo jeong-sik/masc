@@ -851,8 +851,13 @@ asked to revoke what it still holds. The two are different facts:
   expiry environment entries are deleted, and the tool catalog for that
   Keeper and service goes with them, so the next turn stops being handed
   those tools.
-- **Provider revoke.** If the service publishes a revocation endpoint, masc
-  posts the refresh token to it, best effort. The answer's `revocation.kind`
+- **Provider revoke.** masc asks the service to forget the token only when the
+  request says `"revoke":true` (the check box beside the service in the
+  dashboard). Google [ends every login of a project][google-revoke] when one
+  of its tokens is revoked, so the request can cut off other Keepers that
+  logged in with the same app. Without it `revocation.kind` is `not_asked`.
+  With it, masc posts the refresh token to the service's revocation endpoint,
+  best effort, and `revocation.kind`
   is `revoked` when the service answered; `failed` when it refused or could
   not be reached, and the local deletion still stands; `not_published` when
   there was nowhere to send it or nothing to send -- the service publishes no
@@ -862,9 +867,11 @@ asked to revoke what it still holds. The two are different facts:
   name the client the token was issued to, so no request went out.
 
 Deleting locally and revoking at the service are not the same act. A detach
-always deletes; it can only *ask* the service. If the answer says `failed`,
-`not_published` or `not_sent` and the service must forget the token now,
+always deletes; it can only *ask* the service. If the answer says `not_asked`,
+`failed`, `not_published` or `not_sent` and the service must forget the token now,
 revoke it from the service's own account settings.
+
+[google-revoke]: https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke
 
 A detach is not the switch. The switch (`끄기` / `켜기` on the dashboard) turns
 a service off for a Keeper and keeps its token, so turning it back on needs no

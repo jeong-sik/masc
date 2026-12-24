@@ -788,16 +788,21 @@ export function saveKeeperOAuthClient(params: {
   return apiMutate<Record<string, unknown>>('POST', '/api/v1/keepers/oauth/client', body)
 }
 
-/** Detaches one account of a service from a Keeper; absent is `default`. The others stay. */
+/**
+ * Detaches one account of a service from a Keeper; absent is `default`. The others stay. The service is asked to
+ * revoke the login only with [revoke]: some end every login made with the same app.
+ */
 export function disconnectKeeperOAuth(
   keeper: string,
   provider: string,
   account?: string,
+  revoke = false,
 ): Promise<Result<Record<string, unknown>, ApiError>> {
   return apiMutate<Record<string, unknown>>('POST', '/api/v1/keepers/oauth/disconnect', {
     keeper,
     provider,
     ...accountFields(account),
+    ...(revoke ? { revoke: true } : {}),
   }).then(markingIdentityChange)
 }
 

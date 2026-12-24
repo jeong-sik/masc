@@ -479,6 +479,30 @@ describe('Keeper connections', () => {
     ])
   })
 
+  it('asks the service to revoke only when that is chosen, and says then what it may cut off', async () => {
+    const row = { ...slack, attached: true, enabled: true, tools: ['a'], accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }] }
+    const { view, writes } = setupAccounts(() => [{ ...row, login_kept_here: true }])
+    const choice = await view.findByRole('checkbox', { name: 'Slack 해제할 때 서비스에도 폐기 요청' })
+    expect(view.queryByText('같은 앱으로 로그인한 다른 Keeper도 끊길 수 있습니다.')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Slack 연결 해제' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    fireEvent.click(choice)
+    expect(view.getByText('같은 앱으로 로그인한 다른 Keeper도 끊길 수 있습니다.')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Slack 연결 해제' }))
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes.map(write => write.body)).toEqual([
+      { keeper: 'alpha', provider: 'slack' },
+      { keeper: 'alpha', provider: 'slack', revoke: true },
+    ])
+  })
+
+  it('offers no revoke choice for a login that masc does not keep', async () => {
+    const row = { ...slack, attached: true, enabled: true, tools: ['a'], accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }] }
+    const { view } = setupAccounts(() => [{ ...row, login_kept_here: false }])
+    await view.findByRole('button', { name: 'Slack 연결 해제' })
+    expect(view.queryByRole('checkbox', { name: 'Slack 해제할 때 서비스에도 폐기 요청' })).toBeNull()
+  })
+
   it('says which app each account logs in with and files an app under the account typed', async () => {
     const accounts = [
       { account: 'default', tool_count: 1, discovered_at: 1 },

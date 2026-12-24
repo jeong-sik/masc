@@ -207,6 +207,8 @@ let test_the_route_removes_the_token_the_catalog_and_writes_a_receipt () =
       ()
   in
   check int "the route answers 200" 200 status;
+  check bool "and says the service was not asked to revoke" true
+    (member answer "revocation" = Some (`Assoc [ "kind", `String "not_asked" ]));
   check bool "and the answer names the provider" true
     (member answer "provider" = Some (`String provider.Keeper_oauth_provider.id));
   (* The refresh token is gone from the Keeper's secret scope. *)
@@ -263,6 +265,36 @@ let test_an_unknown_keeper_or_provider_is_refused () =
   in
   check int "an undeclared provider is a bad request" 400 status;
   check bool "with a reason" true (member answer "error" <> None)
+;;
+
+(* A choice that is not a yes or a no stops the request before anything is
+   deleted: read as "no" it would keep a token alive at the service that the
+   operator asked to have revoked. *)
+let test_a_malformed_revoke_choice_deletes_nothing () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock:_ ~router ~headers ->
+  let provider = provider_or_fail "slack" in
+  seed_attachment base_path provider;
+  let status, _ =
+    dispatch_json ~router ~headers
+      ~path:"/api/v1/keepers/oauth/disconnect"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+             [ "keeper", `String keeper
+             ; "provider", `String provider.Keeper_oauth_provider.id
+             ; "revoke", `String "yes"
+             ]))
+      ()
+  in
+  check int "a bad request" 400 status;
+  check bool "the attachment is still there" true
+    (match
+       Masc.Keeper_identity_tools.load ~account:Keeper_oauth_account.default ~base_path
+         ~keeper_name:keeper ~provider_id:provider.Keeper_oauth_provider.id
+     with
+     | Ok (Some _) -> true
+     | Ok None | Error _ -> false)
 ;;
 
 let refresh_token_of base_path provider ~account =
@@ -401,7 +433,7 @@ let test_a_gh_service_refuses_another_account_at_every_door () =
        ~account:work ~now:0.);
   refused "disconnect"
     (Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id:"github"
-       ~account:work ~now:0. ())
+       ~account:work ~revoke:false ~now:0. ())
 ;;
 
 (* The status read names its account in the query. A malformed one is a bad
@@ -528,7 +560,7 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
   in
   (match
      Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock ~config:(workspace_config ())
-       ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~now:0. ()
+       ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~revoke:true ~now:0. ()
    with
    | Ok _ -> ()
    | Error message -> Alcotest.failf "disconnect failed: %s" message);
@@ -595,7 +627,7 @@ let test_disconnect_sends_no_revoke_without_the_logins_client () =
     let receipt =
       match
         Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock ~config:(workspace_config ())
-          ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~now:0. ()
+          ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~revoke:true ~now:0. ()
       with
       | Ok receipt -> receipt
       | Error message -> Alcotest.failf "disconnect failed: %s" message
@@ -659,7 +691,7 @@ let test_disconnect_records_not_sent_when_discovery_fails () =
   let receipt =
     match
       Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock ~config:(workspace_config ())
-        ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~now:0. ()
+        ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~revoke:true ~now:0. ()
     with
     | Ok receipt -> receipt
     | Error message -> Alcotest.failf "disconnect failed: %s" message
@@ -1272,7 +1304,7 @@ let test_detaching_an_operator_bearer_keeps_the_operators_token () =
    | Error message -> Alcotest.failf "attach failed: %s" message);
   (match
      Server_keeper_oauth.disconnect ~transports ~clock ~config:(workspace_config ()) ~keeper
-       ~provider_id:operator_bearer_id ~account:Keeper_oauth_account.default ~now:2_000. ()
+       ~provider_id:operator_bearer_id ~account:Keeper_oauth_account.default ~revoke:true ~now:2_000. ()
    with
    | Ok _ -> ()
    | Error message -> Alcotest.failf "disconnect failed: %s" message);
@@ -1545,7 +1577,7 @@ let test_google_drive_quota_route_and_cache () =
   let calls_before_disconnect = !fetch_calls in
   let _ =
     Server_keeper_oauth.disconnect ~transports ~clock ~config ~keeper
-      ~provider_id:"googledrive" ~account:Keeper_oauth_account.default ~now:1050. ()
+      ~provider_id:"googledrive" ~account:Keeper_oauth_account.default ~revoke:false ~now:1050. ()
   in
   let after_disconnect =
     Server_keeper_oauth.google_drive_quota_json ~transports ~fetch ~clock ~config
@@ -1732,7 +1764,7 @@ let test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect
   (* 4. Disconnect clears the CIMD rejection marker so CIMD is tried again. *)
   (match
      Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock
-       ~config:(workspace_config ()) ~keeper ~provider_id:"linear" ~now:12.0 ()
+       ~config:(workspace_config ()) ~keeper ~provider_id:"linear" ~revoke:false ~now:12.0 ()
    with
    | Ok _ -> ()
    | Error msg -> Alcotest.failf "disconnect failed: %s" msg);
@@ -1955,7 +1987,7 @@ let test_disconnect_refuses_revoke_when_discovered_issuer_changes () =
     match
       Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock
         ~config:(workspace_config ()) ~keeper ~provider_id:provider.Keeper_oauth_provider.id
-        ~now:0. ()
+        ~revoke:true ~now:0. ()
     with
     | Ok r -> r
     | Error msg -> Alcotest.failf "disconnect failed: %s" msg
@@ -1976,6 +2008,8 @@ let () =
             `Quick test_the_route_removes_the_token_the_catalog_and_writes_a_receipt;
           Alcotest.test_case "an undeclared provider is refused" `Quick
             test_an_unknown_keeper_or_provider_is_refused;
+          Alcotest.test_case "a malformed revoke choice deletes nothing" `Quick
+            test_a_malformed_revoke_choice_deletes_nothing;
           Alcotest.test_case "a finished login records the client that redeemed it" `Quick
             test_a_finished_login_records_the_client_that_redeemed_it;
           Alcotest.test_case "disconnect revokes with the login's client and forgets it"

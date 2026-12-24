@@ -4404,6 +4404,7 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
       client_group: asStr(p.client_group) ?? undefined,
       registration_client_names: registrationClientNames(p.registration_client_names),
       several_accounts: p.several_accounts === true,
+      login_kept_here: p.login_kept_here === true,
       apps: decodeProviderApps(p.apps),
       apps_problem: asStr(p.apps_problem) ?? undefined,
     }

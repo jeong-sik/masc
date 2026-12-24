@@ -56,5 +56,4 @@ val of_hex : string -> (t, hex_error) result
     spelling in a file name, a key and a stored record. *)
 
 val hex_error_to_string : hex_error -> string
-val consistent_of_hex_opt : string -> t option
 val to_raw_string : t -> string

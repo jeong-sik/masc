@@ -317,7 +317,7 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
 ;;
 
 let runtime_reader ~now ~admission_of ~catalog ~antigravity_rows =
-  let read_standing = Runtime_standing.reader ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec in
+  let read_standing = Runtime_standing.reader ~now ~rest_sec:Keeper_walk_order.rate_limit_rest_sec in
   let finds_program = Runtime_credential_state.look_for_programs () in
   read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravity_rows
 ;;
@@ -387,7 +387,7 @@ let next_standing_change_at ~now =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let visit earliest (rt : Runtime_instance.t) =
     match
-      Runtime_standing.next_change ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
+      Runtime_standing.next_change ~now ~rest_sec:Keeper_walk_order.rate_limit_rest_sec
         ~scope:(Runtime_instance.quota_scope_of_runtime rt) rt.candidate_backpressure
     with
     | None -> earliest

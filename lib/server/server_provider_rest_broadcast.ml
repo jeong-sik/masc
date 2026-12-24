@@ -51,7 +51,7 @@ let recompute ~config ~now =
             else walk :: walks)
          []
     |> List.filter_map (fun (route, spill) ->
-      Keeper_turn_driver.assignment_next_dated_release ~now ~spill route)
+      Keeper_walk_rest.assignment_next_dated_release ~now ~spill route)
     |> earliest
   in
   shown, next_release

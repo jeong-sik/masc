@@ -1392,7 +1392,7 @@ max-context = 200000
              Keeper_turn_driver.run_named
                ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
                ~raw_trace:None
-               ~walk_owner:Keeper_turn_driver.One_shot_walk
+               ~walk_owner:Keeper_walk_owner.One_shot_walk
                ~runtime_id:(Runtime.get_default_route ())
                ~keeper_name
                ~base_path
@@ -1410,8 +1410,8 @@ max-context = 200000
 ;;
 
 let ended_for_review error =
-  match Keeper_turn_driver.classify_masc_internal_error error with
-  | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _) -> true
+  match Keeper_internal_error.classify_masc_internal_error error with
+  | Some (Keeper_internal_error.Provider_attempt_effect_fenced _) -> true
   | Some _ | None -> false
 ;;
 

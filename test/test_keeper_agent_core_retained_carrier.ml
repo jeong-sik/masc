@@ -173,7 +173,7 @@ streaming = false
     ~this_turn_opening:Keeper_turn_continuity.Opened_before_its_input
     ?initial_messages ~accept
     ~checkpoint_progress:progress ~checkpoint_sink:sink
-    ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk ~sw ~net:env#net ()));
+    ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk ~sw ~net:env#net ()));
   inspect
     { requests = !requests; inline; sha256; loaded_ids
     ; pending_ids = Outbox.receipt_ids (pending ())

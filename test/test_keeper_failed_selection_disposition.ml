@@ -47,9 +47,9 @@ let rested_outcome meta =
   Cycle.Rested
     { meta
     ; rest =
-        { Masc.Keeper_turn_driver.release_at = 1060.0
+        { Masc.Keeper_walk_rest.release_at = 1060.0
         ; waiting_on = "lane-a"
-        ; basis = Masc.Keeper_turn_driver.Failure_response
+        ; basis = Masc.Keeper_walk_rest.Failure_response
         }
     ; deferred_runtime_lane = None
     }
@@ -98,7 +98,7 @@ let check_decision label expected actual =
 
 let wait ~after =
   Some (Loop.Wait_for_path_release
-    { release_at = now +. after; waiting_on = "lane-a"; basis = Masc.Keeper_turn_driver.Failure_response })
+    { release_at = now +. after; waiting_on = "lane-a"; basis = Masc.Keeper_walk_rest.Failure_response })
 ;;
 
 (* #34653: with no other path for the input, a rate limit or quota waits for
@@ -142,23 +142,23 @@ let test_a_suffix_on_a_serving_path_continues_without_waiting () =
 (* [deferred_lane], left by a turn that may have changed something outside. Its
    input could do that a second time, so no cycle starts for it at once. *)
 let test_a_suffix_after_a_possible_effect_keeps_the_cadence () =
-  let module Driver = Masc.Keeper_turn_driver in
+  let module Keeper_turn_driver = Masc.Keeper_turn_driver in
   List.iter
     (fun (label, effect_disposition, fence) ->
        let fenced_lane =
-         Driver.For_testing.make_deferred_runtime_lane
+         Keeper_turn_driver.For_testing.make_deferred_runtime_lane
            ~assignment_id:"assignment-1"
            ~failed_runtime_id:"lane-a"
            ~next_runtime_id:"lane-b"
            ~later_runtime_ids:[]
            ~failure:
-             (Driver.core_error_of_masc_internal_error
-                (Driver.Provider_attempt_effect_fenced
+             (Keeper_internal_error.core_error_of_masc_internal_error
+                (Keeper_internal_error.Provider_attempt_effect_fenced
                    { runtime_id = "lane-a"
                    ; effect_disposition
                    ; cause =
-                       Driver.Fenced_masc
-                         (Driver.Internal_contract_rejected { reason = "test runtime failure" })
+                       Keeper_internal_error.Fenced_masc
+                         (Keeper_internal_error.Internal_contract_rejected { reason = "test runtime failure" })
                    }))
        in
        let decision =
@@ -240,15 +240,15 @@ let test_a_stall_retries_at_the_interval_up_to_the_limit () =
        match after with
        | Some
            (Loop.Wait_for_path_release
-              { release_at; waiting_on; basis = Masc.Keeper_turn_driver.Failure_response }) ->
+              { release_at; waiting_on; basis = Masc.Keeper_walk_rest.Failure_response }) ->
          check (float 0.001) "the input runs again after the interval" (now +. 10.0) release_at;
          check string "the wait names the stalled runtime" "lane-a" waiting_on
        | Some
            ( Loop.Wait_for_path_release
                { basis =
-                   ( Masc.Keeper_turn_driver.Observed_path_rest
-                   | Masc.Keeper_turn_driver.Retry_floor _
-                   | Masc.Keeper_turn_driver.Stated_walk_wait _ )
+                   ( Masc.Keeper_walk_rest.Observed_path_rest
+                   | Masc.Keeper_walk_rest.Retry_floor _
+                   | Masc.Keeper_walk_rest.Stated_walk_wait _ )
                ; _
                }
            | Loop.Continue_on_deferred_lane _
@@ -300,7 +300,7 @@ let test_a_serving_deferred_suffix_starts_the_next_cycle_without_a_stimulus () =
       (Loop.Wait_for_path_release
          { release_at = now +. 60.0
          ; waiting_on = "lane-a"
-         ; basis = Masc.Keeper_turn_driver.Failure_response
+         ; basis = Masc.Keeper_walk_rest.Failure_response
          })
   in
   let pending_calls = ref 0 in
@@ -560,7 +560,7 @@ let test_rested_cycle_waits_for_its_rest () =
       Cycle.Rested
         { meta = test_meta ()
         ; rest =
-            { Masc.Keeper_turn_driver.release_at = 1060.0
+            { Masc.Keeper_walk_rest.release_at = 1060.0
             ; waiting_on = "lane-a"
             ; basis = expected_basis
             }
@@ -575,9 +575,9 @@ let test_rested_cycle_waits_for_its_rest () =
     | Some (Loop.Continue_on_deferred_lane _ | Loop.Turn_stalled _) | None ->
       fail (label ^ ": a rested cycle did not wait for its rest")
   in
-  check_basis Masc.Keeper_turn_driver.Failure_response "failure response";
-  check_basis Masc.Keeper_turn_driver.Observed_path_rest "observed path rest";
-  check_basis (Masc.Keeper_turn_driver.Stated_walk_wait []) "stated walk wait"
+  check_basis Masc.Keeper_walk_rest.Failure_response "failure response";
+  check_basis Masc.Keeper_walk_rest.Observed_path_rest "observed path rest";
+  check_basis (Masc.Keeper_walk_rest.Stated_walk_wait []) "stated walk wait"
 ;;
 
 let test_nonterminal_outcomes_preserve_batch () =

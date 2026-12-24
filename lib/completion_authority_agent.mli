@@ -131,7 +131,7 @@ module For_testing : sig
       lane id, shared by every judgement so verdicts aggregate by actor. *)
 
   val retry_delay_of_paths :
-    retry_interval_sec:float -> now:float -> Keeper_turn_driver.path_rest list -> float
+    retry_interval_sec:float -> now:float -> Keeper_walk_rest.path_rest list -> float
   (** How long a retryable review waits: the maintenance pulse, or until the
       first retryable candidate can serve again. *)
 

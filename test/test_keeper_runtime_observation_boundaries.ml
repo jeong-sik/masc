@@ -1,7 +1,6 @@
 open Masc
 
 module KPB = Keeper_provider_runtime_boundary
-module KTD = Keeper_turn_driver
 module EC = Keeper_error_classify
 module KUF = Keeper_unified_turn_failure
 module R = Keeper_registry
@@ -39,9 +38,9 @@ let raw_api_timeout_error () =
        { message = "Per-provider timeout after 90.0s"; phase = None })
 
 let tls_handshake_internal_error () =
-  KTD.core_error_of_masc_internal_error
-    (KTD.Internal_unhandled_exception
-       { site = KTD.runtime_runner_execute_site
+  Keeper_internal_error.core_error_of_masc_internal_error
+    (Keeper_internal_error.Internal_unhandled_exception
+       { site = Keeper_internal_error.runtime_runner_execute_site
        ; exn_repr = "TLS alert from peer: handshake failure"
        ; transport_error_kind = Some Llm_provider.Http_error.Tls_error
        })
@@ -248,9 +247,9 @@ let test_provider_network_timeout_without_phase_reaches_registry () =
    that a TLS handshake failure takes. *)
 let test_reset_internal_error_is_not_transient_runner () =
   let err =
-    KTD.core_error_of_masc_internal_error
-      (KTD.Internal_unhandled_exception
-         { site = KTD.runtime_runner_execute_site
+    Keeper_internal_error.core_error_of_masc_internal_error
+      (Keeper_internal_error.Internal_unhandled_exception
+         { site = Keeper_internal_error.runtime_runner_execute_site
          ; exn_repr = "Unix.Unix_error(Unix.ECONNRESET, \"read\", \"\")"
          ; transport_error_kind = Some Llm_provider.Http_error.Connection_reset
          })
@@ -561,8 +560,8 @@ let test_failed_chat_turn_counts_one_turn_failure () =
 
 let test_expired_k3_stated_wait_stays_zero_duration_rest () =
   let err =
-    KTD.core_error_of_masc_internal_error
-      (KTD.Provider_paths_waiting
+    Keeper_internal_error.core_error_of_masc_internal_error
+      (Keeper_internal_error.Provider_paths_waiting
          { runtime_id = "provider:a"; release_at = 199.5 })
   in
   let route = KUF.failure_route err in
@@ -575,15 +574,15 @@ let test_expired_k3_stated_wait_stays_zero_duration_rest () =
        ~err
        None
    with
-   | KUF.Quota_rest { KTD.release_at; waiting_on; basis } ->
+   | KUF.Quota_rest { Keeper_walk_rest.release_at; waiting_on; basis } ->
      (match basis with
-      | KTD.Stated_walk_wait _ ->
+      | Keeper_walk_rest.Stated_walk_wait _ ->
         Alcotest.(check (float 0.0))
           "zero-duration rest clamps release_at to now"
           200.0
           release_at;
         Alcotest.(check string) "waiting_on preserved" "provider:a" waiting_on
-      | KTD.Failure_response | KTD.Observed_path_rest | KTD.Retry_floor _ ->
+      | Keeper_walk_rest.Failure_response | Keeper_walk_rest.Observed_path_rest | Keeper_walk_rest.Retry_floor _ ->
         Alcotest.fail "expected Stated_walk_wait basis")
    | KUF.Seat_contention_rest _ | KUF.Not_a_rest ->
      Alcotest.fail "expected zero-duration Quota_rest for expired K3 wait");
@@ -596,8 +595,8 @@ let test_expired_k3_stated_wait_stays_zero_duration_rest () =
     (fun () ->
        ignore (R.For_testing.register ~base_path meta.name meta);
        let expired_err =
-         KTD.core_error_of_masc_internal_error
-           (KTD.Provider_paths_waiting
+         Keeper_internal_error.core_error_of_masc_internal_error
+           (Keeper_internal_error.Provider_paths_waiting
               { runtime_id = "provider:a"; release_at = 1.0 })
        in
        KUF.record_chat_turn_failure
@@ -684,9 +683,9 @@ let test_failed_ticks_preserve_current_runtime_cause () =
   Fun.protect ~finally:(fun () -> R.For_testing.clear ()) (fun () ->
     ignore (R.For_testing.register ~base_path meta.name meta);
     let exhausted =
-      KTD.core_error_of_masc_internal_error
-        (KTD.Runtime_exhausted
-           { runtime_id = "runtime.test"; reason = KTD.No_providers_available })
+      Keeper_internal_error.core_error_of_masc_internal_error
+        (Keeper_internal_error.Runtime_exhausted
+           { runtime_id = "runtime.test"; reason = Keeper_internal_error.No_providers_available })
     in
     record_failed_turn ~config ~meta exhausted;
     refresh_failure_reason ~base_path ~keeper_name:meta.name;
@@ -855,8 +854,8 @@ let test_settlement_span () =
   check None (Ok (Turn.Turn_checkpointed { meta }), Some "next");
   check (Some label) (Error error, None);
   check (Some label) (Error error, Some "next");
-  let err = KTD.core_error_of_masc_internal_error
-    (KTD.Provider_paths_waiting { runtime_id = "provider:a"; release_at = 199.5 }) in
+  let err = Keeper_internal_error.core_error_of_masc_internal_error
+    (Keeper_internal_error.Provider_paths_waiting { runtime_id = "provider:a"; release_at = 199.5 }) in
   let rest = KUF.rest_of_turn_failure ~keeper_name:meta.name ~now:200.
     ~assignment_id:"assign-a" ~route:(KUF.failure_route err) ~err None in
   match rest with

@@ -3781,7 +3781,7 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
              | Error detail -> failf "deferred meta fixture failed: %s" detail
            in
            let hint =
-             Keeper_turn_driver.restore_deferred_runtime_lane
+             Keeper_walk_order.restore_deferred_runtime_lane
                ~assignment_id:"ollama_cloud.deferred-big"
                ~failed_runtime_id:"ollama_cloud.deferred-big"
                ~next_runtime_id:"ollama_cloud.deferred-mid-temperature-0.35"
@@ -3789,7 +3789,7 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
                ~failure:(Agent_core.Error.Internal "first candidate failed")
            in
            let hint_with_unknown_later =
-             Keeper_turn_driver.restore_deferred_runtime_lane
+             Keeper_walk_order.restore_deferred_runtime_lane
                ~assignment_id:"ollama_cloud.deferred-big"
                ~failed_runtime_id:"ollama_cloud.deferred-big"
                ~next_runtime_id:"ollama_cloud.deferred-mid-temperature-0.35"

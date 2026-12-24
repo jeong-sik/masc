@@ -8,7 +8,7 @@ open Alcotest
 
 module Probe = Masc.Keeper_capability_probe
 module Descriptor = Masc.Keeper_tool_descriptor
-module Turn_driver = Masc.Keeper_turn_driver
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 let verdict = testable (Fmt.of_to_string Probe.verdict_to_string) ( = )
 
@@ -411,7 +411,7 @@ let test_probe_and_turn_agree_on_the_seed () =
           in
           let probe = Runtime_thinking_seed.apply seed binding in
           let turn =
-            Turn_driver.For_testing.attempt_inference_policy
+            Keeper_turn_driver.For_testing.attempt_inference_policy
               ~runtime_id:seed_free_runtime_id
               ~fallback_enable_thinking:binding_enable
               ()

@@ -32,31 +32,31 @@ let update_metrics_from_failure (meta : keeper_meta) ~(latency_ms : int)
   let public_reason =
     match core_error with
     | Some err -> (
-        match Keeper_turn_driver.classify_masc_internal_error err with
-        | Some (Keeper_turn_driver.Resumable_cli_session { detail; _ }) ->
+        match Keeper_internal_error.classify_masc_internal_error err with
+        | Some (Keeper_internal_error.Resumable_cli_session { detail; _ }) ->
             let trimmed = String.trim detail in
             if trimmed = "" then reason else trimmed
-        | Some (Keeper_turn_driver.Runtime_exhausted _ as err) -> (
-            match Keeper_turn_driver.summary_of_masc_internal_error err with
+        | Some (Keeper_internal_error.Runtime_exhausted _ as err) -> (
+            match Keeper_internal_error.summary_of_masc_internal_error err with
             | Some summary -> summary
             | None -> reason)
         | Some
-            (( Keeper_turn_driver.Accept_rejected _
-             | Keeper_turn_driver.Internal_unhandled_exception _
-             | Keeper_turn_driver.Internal_bridge_exception _
-             | Keeper_turn_driver.Internal_contract_rejected _
-             | Keeper_turn_driver.Incomplete_tool_transcript _
-             | Keeper_turn_driver.Terminal_effect_failed _
-             | Keeper_turn_driver.Provider_attempt_effect_fenced _
-             | Keeper_turn_driver.Tool_correction_lost _
-             | Keeper_turn_driver.Host_stopped_turn _
-             | Keeper_turn_driver.Runtime_connection_closed _
-             | Keeper_turn_driver.Receipt_persistence_failed _
-             | Keeper_turn_driver.Gate_replay_repair_required _
-             | Keeper_turn_driver.Provider_paths_waiting _ ) as err) ->
+            (( Keeper_internal_error.Accept_rejected _
+             | Keeper_internal_error.Internal_unhandled_exception _
+             | Keeper_internal_error.Internal_bridge_exception _
+             | Keeper_internal_error.Internal_contract_rejected _
+             | Keeper_internal_error.Incomplete_tool_transcript _
+             | Keeper_internal_error.Terminal_effect_failed _
+             | Keeper_internal_error.Provider_attempt_effect_fenced _
+             | Keeper_internal_error.Tool_correction_lost _
+             | Keeper_internal_error.Host_stopped_turn _
+             | Keeper_internal_error.Runtime_connection_closed _
+             | Keeper_internal_error.Receipt_persistence_failed _
+             | Keeper_internal_error.Gate_replay_repair_required _
+             | Keeper_internal_error.Provider_paths_waiting _ ) as err) ->
             Option.value
               ~default:reason
-              (Keeper_turn_driver.summary_of_masc_internal_error err)
+              (Keeper_internal_error.summary_of_masc_internal_error err)
         | None -> reason)
     | None -> reason
   in

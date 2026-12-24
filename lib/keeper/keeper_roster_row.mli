@@ -16,10 +16,10 @@ type path_rest =
   | Path_resting of {
       runtime_id : string;
       release_at : Finite_float.t option;
-      release_basis : Keeper_turn_driver.release_basis;
+      release_basis : Keeper_walk_rest.release_basis;
     }
 
-val path_rest_of_walk : Keeper_turn_driver.walk_rest -> path_rest
+val path_rest_of_walk : Keeper_walk_rest.walk_rest -> path_rest
 
 (** A Keeper's turn pulse. A pulse whose [known_since] is not finite is not
     a reading, and the row carries no pulse. *)
@@ -165,7 +165,7 @@ val unreadable_next_action : string
 
 val path_rest_to_json : path_rest -> Yojson.Safe.t
 
-val walk_rest_to_json : Keeper_turn_driver.walk_rest -> Yojson.Safe.t
+val walk_rest_to_json : Keeper_walk_rest.walk_rest -> Yojson.Safe.t
 (** {!path_rest_to_json} of {!path_rest_of_walk}. *)
 
 val short_to_json : short -> Yojson.Safe.t

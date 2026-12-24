@@ -96,7 +96,7 @@ type slot =
 type place =
   { walks_at : int
   ; declared_at : int option
-  ; rest : Keeper_turn_driver.path_rest
+  ; rest : Keeper_walk_rest.path_rest
   }
 
 type walk =
@@ -104,9 +104,9 @@ type walk =
   ; declared : string list
   }
 
-type walk_refusal = Keeper_turn_driver.assignment_refusal
+type walk_refusal = Keeper_walk_order.assignment_refusal
 
-let walk_refusal_to_string = Keeper_turn_driver.assignment_refusal_to_string
+let walk_refusal_to_string = Keeper_walk_order.assignment_refusal_to_string
 
 type candidate =
   { runtime_id : string
@@ -812,15 +812,15 @@ let forecast ~config ~keeper_name =
          (* The walk this Keeper's next turn takes: a failed attempt it
             recorded itself does not move the head. *)
          let walk =
-           Keeper_turn_driver.Fresh_walk_by
+           Keeper_walk_owner.Fresh_walk_by
              (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:meta.name)
          in
          match
-           Keeper_turn_driver.assignment_walk_order ~now ~walk
+           Keeper_walk_order.assignment_walk_order ~now ~walk
              ~spill:(Runtime.spill_of_keeper ~keeper_name:meta.name) assignment_id
          with
          | Error refusal -> Error refusal, []
-         | Ok { Keeper_turn_driver.lane_id; declared; order } ->
+         | Ok { Keeper_walk_order.lane_id; declared; order } ->
            ( Ok { lane_id; declared }
            , List.mapi
                (fun walks_at runtime_id ->
@@ -835,7 +835,7 @@ let forecast ~config ~keeper_name =
                     ~place:
                       { walks_at
                       ; declared_at = declared_at ~declared runtime_id
-                      ; rest = Keeper_turn_driver.path_rest ~now runtime_id
+                      ; rest = Keeper_walk_rest.path_rest ~now runtime_id
                       }
                     runtime_id)
                order )
@@ -897,12 +897,12 @@ let place_to_json (place : place) =
     ; "declared_at", option_json (fun n -> `Int n) place.declared_at
     ; ( "rest"
       , match place.rest with
-        | Keeper_turn_driver.Path_serving -> `Assoc [ "kind", `String "serving" ]
-        | Keeper_turn_driver.Path_resting { release_at; release_basis } ->
+        | Keeper_walk_rest.Path_serving -> `Assoc [ "kind", `String "serving" ]
+        | Keeper_walk_rest.Path_resting { release_at; release_basis } ->
           `Assoc
             [ "kind", `String "resting"
             ; "release_at", `Float release_at
-            ; "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis)
+            ; "release_basis", `String (Keeper_walk_rest.release_basis_to_wire release_basis)
             ] )
     ]
 ;;

@@ -500,7 +500,7 @@ let run_keeper_turn ?(tools = []) ?(initial_messages = []) ?event_bus
                     let run () =
                       Result.map
                         (fun selected -> selected.Keeper_turn_driver.run_result)
-                        (Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+                        (Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
                            ~runtime_id:(Runtime.get_default_route ())
                            ~keeper_name:"claude-fixture"
                            ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
@@ -3480,7 +3480,7 @@ let test_dated_quota_refusal_rests_the_keeper seconds () =
        (match cycle with
         | Ok (Keeper_unified_turn.Turn_rested { rest; meta; deferred_runtime_lane = _ }) ->
           check (float 0.) "the rest ends at the reset the CLI stated"
-            (float_of_int resets_at) rest.Keeper_turn_driver.release_at;
+            (float_of_int resets_at) rest.Keeper_walk_rest.release_at;
           let scope =
             match Runtime.quota_scope_of_runtime_id "claude.claude-fixture" with
             | Some scope -> scope
@@ -7056,7 +7056,7 @@ let run_claude_failover_lane_with_stream
                 Runtime.init_default ~config_path |> Result.get_ok;
                 let outcome =
                   Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "claude-fixture" })
-                    ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+                    ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
                     ~runtime_id:"claude_failover"
                     ~keeper_name:"claude-fixture"
                     ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

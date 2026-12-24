@@ -943,13 +943,13 @@ let test_the_json_carries_the_walk_and_each_place () =
           { lane_id = "glm"; declared = [ "glm"; "claude_code" ] }
     ; candidates =
         [ candidate "claude_code"
-            { walks_at = 0; declared_at = Some 1; rest = Keeper_turn_driver.Path_serving }
+            { walks_at = 0; declared_at = Some 1; rest = Keeper_walk_rest.Path_serving }
         ; candidate "glm"
             { walks_at = 1
             ; declared_at = Some 0
             ; rest =
-                Keeper_turn_driver.Path_resting
-                  { release_at = 60_000.; release_basis = Keeper_turn_driver.Stated_by_provider }
+                Keeper_walk_rest.Path_resting
+                  { release_at = 60_000.; release_basis = Keeper_walk_rest.Stated_by_provider }
             }
         ]
     }
@@ -979,8 +979,8 @@ let test_the_json_carries_the_walk_and_each_place () =
               { walks_at = 0
               ; declared_at = Some 0
               ; rest =
-                  Keeper_turn_driver.Path_resting
-                    { release_at = 60_000.; release_basis = Keeper_turn_driver.Bounded_by_masc }
+                  Keeper_walk_rest.Path_resting
+                    { release_at = 60_000.; release_basis = Keeper_walk_rest.Bounded_by_masc }
               }
           ]
       }
@@ -990,7 +990,7 @@ let test_the_json_carries_the_walk_and_each_place () =
      |> member "release_basis" |> to_string);
   let refused =
     Keeper_next_request_forecast.to_json
-      { forecast with walk = Error Keeper_turn_driver.Assignment_missing; candidates = [] }
+      { forecast with walk = Error Keeper_walk_order.Assignment_missing; candidates = [] }
   in
   Alcotest.(check string) "a refused walk says why"
     "the assignment names neither an order nor a person's runtime"

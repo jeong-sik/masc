@@ -146,13 +146,13 @@ val owner_turn_rejection_cycle_status :
     belongs to the path that received the rate limit or quota answer; the
     keeper waits only while the path it would send next rests.
     [Continue_on_deferred_lane] names the head of the walk that resumes the
-    deferred suffix ({!Keeper_turn_driver.resumed_head}), which is not
+    deferred suffix ({!Keeper_walk_order.resumed_head}), which is not
     resting; a pending input runs on it without a sleep. A resumed turn leaves
     a suffix only after attempting a candidate of the suffix it resumed, and
     that suffix names only the candidates of it the turn did not reach, so
     consecutive immediate cycles walk a shrinking candidate set and end when
     it is empty. A suffix that opens no turn
-    ({!Keeper_turn_driver.deferred_lane_opens_a_turn}) gives no such cycle.
+    ({!Keeper_walk_order.deferred_lane_opens_a_turn}) gives no such cycle.
     [Wait_for_path_release] sleeps until [release_at]; [waiting_on] names the
     runtime or assignment whose release that is. A wakeup does not cut it
     short (#34653).
@@ -168,7 +168,7 @@ type after_failure =
   | Wait_for_path_release of
       { release_at : float
       ; waiting_on : string
-      ; basis : Keeper_turn_driver.wait_basis
+      ; basis : Keeper_walk_rest.wait_basis
       }
   | Turn_stalled of { runtime_id : string }
 
@@ -347,7 +347,7 @@ val after_failure_of_cycle_outcome :
   Keeper_heartbeat_loop_cycle.cycle_outcome option ->
   after_failure option
 (** What a cycle leaves the next one. A failed turn's next dispatch is decided
-    at [now] from its route ({!Keeper_turn_driver.next_dispatch_after_failure}).
+    at [now] from its route ({!Keeper_walk_rest.next_dispatch_after_failure}).
     A rested turn waits for the release its rest names, decided when the turn
     ended. Every other outcome keeps the plain cadence ([None]). *)
 
@@ -393,10 +393,10 @@ val run_keepalive_unified_turn :
   proactive_warmup_elapsed:bool ->
   shared_context:Agent_core.Context.t ->
   deferred_runtime_lane:
-    (assignment_id:string -> Keeper_turn_driver.deferred_runtime_lane option) ->
-  on_deferred_runtime_consumed:(Keeper_turn_driver.deferred_runtime_lane -> unit) ->
+    (assignment_id:string -> Keeper_walk_order.deferred_runtime_lane option) ->
+  on_deferred_runtime_consumed:(Keeper_walk_order.deferred_runtime_lane -> unit) ->
   settle_deferred_runtime_lane:
-    (Keeper_turn_driver.deferred_runtime_lane option -> unit) ->
+    (Keeper_walk_order.deferred_runtime_lane option -> unit) ->
   keepalive_turn_outcome
 
 val refresh_work_as_heartbeat :
@@ -460,8 +460,8 @@ module For_testing : sig
     keeper_name:string ->
     dispatch_snapshot:Runtime.keeper_dispatch_snapshot ->
     assignment_id:string ->
-    deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option ->
-    basis:Keeper_turn_driver.wait_basis ->
+    deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option ->
+    basis:Keeper_walk_rest.wait_basis ->
     (now:float -> bool)
   (** Revalidate a provider wait against its dispatch and observed path rest. *)
   (** The production checkpoint retention pass. Counts are observations only.
@@ -498,7 +498,7 @@ module For_testing : sig
       queue source is acknowledged. *)
   val batch_disposition_records_continuation : batch_disposition -> bool
 
-  (** {!Keeper_turn_driver.next_dispatch_after_failure} mapped onto the
+  (** {!Keeper_walk_rest.next_dispatch_after_failure} mapped onto the
       heartbeat sleep. [assignment_id] is what a turn without a deferred suffix
       walks. The walk names no Keeper, so it keeps to the assignment; the loop
       itself walks as the failed turn's Keeper. *)
@@ -539,12 +539,12 @@ module For_testing : sig
       runtime suffix takes precedence over cadence because it is unfinished
       input. It carries the periodic due fact through the decision and the
       cadence transition so both duties are served in the same cycle. A suffix
-      that opens no turn ({!Keeper_turn_driver.deferred_lane_opens_a_turn})
+      that opens no turn ({!Keeper_walk_order.deferred_lane_opens_a_turn})
       leaves the cadence as it is without a suffix, and the turn that something
       else opens resumes it. *)
   val cycle_wake :
     periodic_due:bool ->
-    deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option ->
+    deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option ->
     Keeper_world_observation.cycle_wake
 
   val periodic_cadence_after_cycle :
@@ -620,18 +620,18 @@ module For_testing : sig
 
   (** Persist, then hold, the suffix a failed cycle left behind. *)
   val record_deferred_lane :
-    deferred_lane_slot -> Keeper_turn_driver.deferred_runtime_lane -> unit
+    deferred_lane_slot -> Keeper_walk_order.deferred_runtime_lane -> unit
 
   (** Dispatch consumed [expected]: the in-process hint is cleared when it is
       still the held one, but its file stays until the cycle settles, so a
       restart while the next runtime runs resumes on it. *)
   val consume_deferred_lane :
-    deferred_lane_slot -> Keeper_turn_driver.deferred_runtime_lane -> unit
+    deferred_lane_slot -> Keeper_walk_order.deferred_runtime_lane -> unit
 
   (** End of cycle: the suffix the cycle left behind replaces the file, or,
       when it left none, the file of a suffix it dispatched is removed. *)
   val settle_deferred_lane :
-    deferred_lane_slot -> Keeper_turn_driver.deferred_runtime_lane option -> unit
+    deferred_lane_slot -> Keeper_walk_order.deferred_runtime_lane option -> unit
 
   (** The held hint when it was recorded for [assignment_id]. A hint for
       another assignment is dropped and its file removed, as a lane restart
@@ -639,7 +639,7 @@ module For_testing : sig
   val deferred_lane_for_assignment :
     deferred_lane_slot ->
     assignment_id:string ->
-    Keeper_turn_driver.deferred_runtime_lane option
+    Keeper_walk_order.deferred_runtime_lane option
 
   (** Run one cycle and settle the deferred lane from its outcome. A raising
       cycle settles [None] so the slot and its durable file agree that no

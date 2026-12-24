@@ -5,10 +5,10 @@ type principal = Outside_text_writer.principal
 (* A guest's turn of a person's Keeper is not its owner's, and no other walk
    has an owner. *)
 let owner_of = function
-  | Keeper_turn_driver.Person_keeper_turn { owner; _ } -> Some owner
-  | Keeper_turn_driver.Person_keeper_guest_turn _
-  | Keeper_turn_driver.Fleet_keeper_turn _ | Keeper_turn_driver.Fork_walk _
-  | Keeper_turn_driver.Patch_walk _ | Keeper_turn_driver.One_shot_walk -> None
+  | Keeper_walk_owner.Person_keeper_turn { owner; _ } -> Some owner
+  | Keeper_walk_owner.Person_keeper_guest_turn _
+  | Keeper_walk_owner.Fleet_keeper_turn _ | Keeper_walk_owner.Fork_walk _
+  | Keeper_walk_owner.Patch_walk _ | Keeper_walk_owner.One_shot_walk -> None
 ;;
 
 (* One constructor for one, as [input_of] in

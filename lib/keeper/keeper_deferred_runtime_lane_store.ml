@@ -22,7 +22,7 @@ let failure_to_json failure =
   match Keeper_internal_error.classify_masc_internal_error failure with
   | Some internal ->
     (* Kept whole: after a restart too, a fence in it says whether the suffix is
-       a reason for a turn ([Keeper_turn_driver.deferred_lane_opens_a_turn]). *)
+       a reason for a turn ([Keeper_walk_order.deferred_lane_opens_a_turn]). *)
     `Assoc
       [ "kind", `String "masc_internal"
       ; "value", Keeper_internal_error.masc_internal_error_to_json internal
@@ -52,7 +52,7 @@ let failure_of_json = function
   | _ -> Error (Malformed "failure is not an object")
 ;;
 
-let to_json (hint : Keeper_turn_driver.deferred_runtime_lane) =
+let to_json (hint : Keeper_walk_order.deferred_runtime_lane) =
   `Assoc
     [ "schema", `String schema
     ; "assignment_id", `String hint.assignment_id
@@ -118,7 +118,7 @@ let of_json = function
     in
     let* failure = failure_of_json (member "failure" fields) in
     Ok
-      (Keeper_turn_driver.restore_deferred_runtime_lane
+      (Keeper_walk_order.restore_deferred_runtime_lane
          ~assignment_id
          ~failed_runtime_id
          ~next_runtime_id

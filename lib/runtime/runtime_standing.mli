@@ -66,7 +66,7 @@ val runtime :
   standing * Runtime_candidate_backpressure.answered option
 (** The runtime's standing and its last answer, from one read of its cell.
     [rest_sec] is the Keeper walk's rate-limit rest
-    ([Keeper_turn_driver.rate_limit_rest_sec]); the state is defined by the
+    ([Keeper_walk_order.rate_limit_rest_sec]); the state is defined by the
     class that walk gives the candidate. *)
 
 val account : now:float -> scope_reading -> standing list -> standing option

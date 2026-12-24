@@ -11,7 +11,8 @@ module Account = Runtime_official_account
 module B = Authz_bootstrap
 module Batch = Masc.Keeper_chat_operation_batch
 module Channel_k = Keeper_continuation_channel
-module Driver = Masc.Keeper_turn_driver
+module Keeper_walk_owner = Masc.Keeper_walk_owner
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 module E = Authz_invite_event
 module Eq = Keeper_event_queue
 module Keeper_registry = Masc.Keeper_registry
@@ -621,7 +622,7 @@ let test_a2_2_person_turn_seams () =
                  ~person_caller)
           in
           let expect_person ~channel ~owner label = function
-            | Ok (Driver.Person_keeper_turn turn) ->
+            | Ok (Keeper_walk_owner.Person_keeper_turn turn) ->
               Alcotest.(check bool)
                 (label ^ ": channel")
                 true
@@ -862,7 +863,7 @@ let test_a2_2_person_turn_seams () =
                     purging Alice's account while Fiber 2 waits in the call queue causes
                     post-wait authorize_account to refuse before launching CLI. *)
               let alice_walk =
-                Driver.Person_keeper_turn
+                Keeper_walk_owner.Person_keeper_turn
                   { owner = alice.user_id
                   ; keeper_id = alice.keeper_id
                   ; engine_name = alice.engine_name
@@ -885,7 +886,7 @@ let test_a2_2_person_turn_seams () =
                   Eio.Fiber.both
                     (fun () ->
                       let res =
-                        Driver.run_named
+                        Keeper_turn_driver.run_named
                           ~input_source:
                             (Masc.Keeper_request_source.Keeper_history { trace_id = "trace-order" })
                           ~raw_trace:None
@@ -931,7 +932,7 @@ let test_a2_2_person_turn_seams () =
 
               (* 7. Eio.Cancel.Cancelled propagates cleanly while queued on call slot. *)
               let bob_walk =
-                Driver.Person_keeper_turn
+                Keeper_walk_owner.Person_keeper_turn
                   { owner = bob.user_id
                   ; keeper_id = bob.keeper_id
                   ; engine_name = bob.engine_name
@@ -955,7 +956,7 @@ let test_a2_2_person_turn_seams () =
                     (fun () ->
                       try
                         ignore
-                          (Driver.run_named
+                          (Keeper_turn_driver.run_named
                              ~input_source:
                                (Masc.Keeper_request_source.Keeper_history { trace_id = "trace-cancel" })
                              ~raw_trace:None
@@ -1202,7 +1203,7 @@ streaming = true
               get_text (Runtime.init_default ~config_path:http_toml_path);
               let run_http_keeper ~keeper_id ~engine_name ~runtime_id ~trace_id =
                 let walk =
-                  Driver.Person_keeper_turn
+                  Keeper_walk_owner.Person_keeper_turn
                     { owner = alice.user_id
                     ; keeper_id
                     ; engine_name
@@ -1211,7 +1212,7 @@ streaming = true
                     ; pat = Pat_binding.Not_pat
                     }
                 in
-                Driver.run_named
+                Keeper_turn_driver.run_named
                   ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id })
                   ~raw_trace:None
                   ~keeper_name:engine_name
@@ -1248,7 +1249,7 @@ streaming = true
               Alcotest.(check bool)
                 "lane_should_retry rotates past Person_api Key_refused"
                 true
-                (Driver.For_testing.lane_should_retry
+                (Keeper_turn_driver.For_testing.lane_should_retry
                    ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched
                    ~is_last:false
                    ~allow_retry:true
@@ -1290,9 +1291,9 @@ streaming = true
               in
               let tried_candidates = ref [] in
               let rotated_res =
-                Driver.For_testing.attempt_runtime_candidates
+                Keeper_turn_driver.For_testing.attempt_runtime_candidates
                   ~walk_owner:
-                    (Driver.Person_keeper_turn
+                    (Keeper_walk_owner.Person_keeper_turn
                        { owner = alice.user_id
                        ; keeper_id = kp_401
                        ; engine_name = "kp-http-401"
@@ -1421,8 +1422,8 @@ streaming = true
                  && masc_tools ~masc_tools_enabled:true alice.engine_name
                     = Masc.Keeper_masc_tools.Board_reads);
               let delivered ?(effects = Effect_scope.all) tools =
-                Driver.delivers_masc_tools
-                  (Driver.Person_keeper_turn
+                Keeper_walk_owner.delivers_masc_tools
+                  (Keeper_walk_owner.Person_keeper_turn
                      { owner = alice.user_id
                      ; keeper_id = alice.keeper_id
                      ; engine_name = alice.engine_name
@@ -1447,8 +1448,8 @@ streaming = true
                 "a guest's turn of her Keeper gets none of them"
                 [ false; false; false ]
                 (List.map
-                   (Driver.delivers_masc_tools
-                      (Driver.Person_keeper_guest_turn
+                   (Keeper_walk_owner.delivers_masc_tools
+                      (Keeper_walk_owner.Person_keeper_guest_turn
                          { owner = alice.user_id
                          ; keeper_id = alice.keeper_id
                          ; engine_name = alice.engine_name

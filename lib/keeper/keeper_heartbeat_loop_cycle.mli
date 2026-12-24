@@ -16,8 +16,8 @@ type cycle_outcome =
       }
   | Rested of
       { meta : Keeper_meta_contract.keeper_meta
-      ; rest : Keeper_turn_driver.provider_rest
-      ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+      ; rest : Keeper_walk_rest.provider_rest
+      ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
       }
       (** {!Keeper_unified_turn.Turn_rested}: the Keeper rests until
           [rest.release_at] and records no turn status. *)
@@ -35,7 +35,7 @@ val meta : cycle_outcome -> Keeper_meta_contract.keeper_meta
     projection alone is never completion evidence. *)
 
 val deferred_runtime_lane :
-  cycle_outcome -> Keeper_turn_driver.deferred_runtime_lane option
+  cycle_outcome -> Keeper_walk_order.deferred_runtime_lane option
 
 val recorded_pulse : turn_started:bool -> cycle_outcome -> bool
 (** Whether an opened turn with this disposition has a terminal pulse. *)
@@ -44,7 +44,7 @@ val run_keeper_cycle
   :  admission_token:Keeper_turn_dispatch_authority.token
   -> ?on_turn_started:(unit -> unit)
   -> ?record_pulse:bool
-  -> ?deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane
+  -> ?deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane
   -> ?on_deferred_runtime_consumed:(unit -> unit)
   -> ?event_bus:Agent_core.Event_bus.t
   -> ?hitl_resolutions:Keeper_hitl_resolution_batch.t

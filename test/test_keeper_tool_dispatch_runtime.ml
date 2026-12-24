@@ -8248,7 +8248,7 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
         output_string channel "retention destination is not a directory";
         close_out channel);
       let runtime_lane = if runtime_failure then Some
-        (Masc.Keeper_turn_driver.restore_deferred_runtime_lane ~assignment_id:"frozen-direct-assignment"
+        (Masc.Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"frozen-direct-assignment"
           ~failed_runtime_id:"primary.fixture" ~next_runtime_id:"alternate.fixture"
           ~later_runtime_ids:["final.fixture"]
           ~failure:(Agent_core.Error.Internal "fixture typed runtime failure")) else None in

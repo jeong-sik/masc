@@ -257,7 +257,7 @@ streaming = true
       Masc.Keeper_turn_driver.run_named
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "connection-recovery" })
         ~raw_trace:None
-        ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+        ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
         ~system_prompt:"Answer once."
         ~runtime_id:"loopback.sample-model"
         ~keeper_name:"connection-recovery"

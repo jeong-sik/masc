@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -7,9 +7,9 @@ import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { defaultPatchbayTransport } from '../lanes/patchbay-relay'
-import { makeAccount, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeOrder, makeStep } from '../../test-support/model-settings'
 import type { ModelSettings } from '../models/model-types'
-import { modelsLine } from '../models/models-read'
+import { modelsLine, modelsRead } from '../models/models-read'
 import { modulesOf, rackOf } from './addon-rack'
 import { AddonRolePatch } from './addon-role-panel'
 import { glm, installed, opus, sonnet, Studio } from './addon-role-panel.test-fixture'
@@ -275,6 +275,23 @@ it('says why the plugin did not take a list that followed a save, also when it i
   expect(studio.wrote).toEqual(['models', 'panel', 'panel'])
 })
 
+it('keeps saying why the list of one role was not taken after another role was saved', async () => {
+  const { studio, calls } = mount(team())
+  const why = '플러그인이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.'
+  await press('설계 검수', /claude-sonnet-5-6/)
+  studio.refuses = '지금은 명단을 바꿀 수 없습니다.'
+  await choose(/^gemini-4-carbon-high/)
+  await says(why)
+  await press('사실 대조', /glm-6/)
+  calls.length = 0
+  await choose(/^kimi-4/)
+  await (await role('사실 대조')).findByRole('button', { name: /kimi-4/ })
+  // The plugin is asked for what it has when the save is followed, and once more after that.
+  await waitFor(() => expect(calls.filter((call) => call === '/api/v1/lane-addons/operator').length).toBeGreaterThanOrEqual(4))
+  await waitFor(async () => expect(await canAssign()).toBe(true))
+  await says(why)
+})
+
 it('tells the plugin nothing it could not hold a team to, and says why', async () => {
   const { studio } = mount(team())
   await press('설계 검수', /claude-sonnet-5-6/)
@@ -284,6 +301,20 @@ it('tells the plugin nothing it could not hold a team to, and says why', async (
   await says(HELD)
   await says(/계정이나 추론 강도만 다르면 같은 모델입니다/)
   expect(studio.wrote).toEqual(['models'])
+})
+
+it('gives no old reason for a list that was written down though its answer was lost', async () => {
+  const { studio } = mount(team())
+  await press('설계 검수', /claude-sonnet-5-6/)
+  studio.isUnheard = true
+  await choose(/^gemini-4-carbon-high/)
+  await waitFor(() => expect(studio.wrote).toEqual(['models', 'panel']))
+  await says(TWO)
+  studio.give('outline_peer', [glm])
+  studio.settings = { ...studio.settings, revision: 'elsewhere' }
+  await act(() => modelsRead.refresh('manual'))
+  await says(HELD)
+  expect((await role('설계 검수')).queryByRole('alert')).toBeNull()
 })
 
 it('leaves a model that was changed elsewhere for a person to assign', async () => {
@@ -319,6 +350,9 @@ it('names the roles whose reviews it stops, has their lists follow in one go, an
   mount(studio)
   await says(TWO)
   await every()
+  // What reviews in “사실 대조” already.
+  fireEvent.click((await editor()).getByRole('option', { name: /^glm-6/ }))
+  expect((await editor()).getByText(/\. 설계 검수 역할은 /)).toBeTruthy()
   fireEvent.click((await editor()).getByRole('option', { name: /^kimi-4/ }))
   expect((await editor()).getByText(/설계 검수, 사실 대조 역할은 진행 중인 검수가 멈춥니다\.$/)).toBeTruthy()
   await choose(/^kimi-4/)
@@ -333,6 +367,28 @@ it('names the roles whose reviews it stops, has their lists follow in one go, an
   await waitFor(() => expect(studio.wrote).toEqual(['models', 'panel', 'models', 'panel']))
   await says(TWO)
   expect(studio.settings.jobs.map(({ name, steps }) => [name, steps.map(({ model }) => model)])).toEqual(expect.arrayContaining(before))
+})
+
+it.each<[string, (studio: Studio) => Studio, boolean]>([
+  ['had thinking turned off', (studio) => studio.give('check', [{ ...glm, thinking: false }]), true],
+  ['had a request value', (studio) => studio.give('check', [{ ...glm, request: [{ key: 'top-k', valueJson: '40' }] }]), true],
+  ['calls it by the default order', (studio) => studio.give('check', [glm], { followsDefault: true }), false],
+  ['calls it in the window of the default order', (studio) => {
+    studio.settings = { ...studio.settings, orders: [makeOrder('main', [glm], { contextLimit: 100_000 })] }
+    return studio.give('check', [glm], { followsDefault: true })
+  }, true],
+])('says that the reviews of a role stop just when its calls change, where the role %s', async (_, give, isStopped) => {
+  const studio = give(team().give('check_peer', [sonnet]))
+  const [held] = studio.slots('check')
+  studio.plan = { ...studio.plan, check: [voter(studio, 'check', glm.model), voter(studio, 'check_peer', sonnet.model)] }
+  mount(studio)
+  await says(TWO)
+  await every()
+  fireEvent.click((await editor()).getByRole('option', { name: /^glm-6/ }))
+  expect((await editor()).queryByText(/사실 대조 역할은 진행 중인/) !== null).toBe(isStopped)
+  await choose(/^glm-6/)
+  await waitFor(() => expect(studio.wrote).toContain('models'))
+  expect(studio.slots('check')[0] !== held).toBe(isStopped)
 })
 
 it('says before one model is saved for every role which team could not go on with it', async () => {
@@ -375,6 +431,9 @@ it.each([
   await says(`2번 검수자: ${why}`)
   await assign()
   await press('설계 검수', /claude-opus-5-6/)
+  fireEvent.click((await editor()).getByRole('option', { name: /^gemini-4-carbon-high/ }))
+  expect((await editor()).getByText(why)).toBeTruthy()
+  expect((await editor()).queryByText(/새 의뢰/)).toBeNull()
   await choose(/^gemini-4-carbon-high/)
   expect((await editor()).getByText(why)).toBeTruthy()
   expect(studio.wrote).toEqual([])

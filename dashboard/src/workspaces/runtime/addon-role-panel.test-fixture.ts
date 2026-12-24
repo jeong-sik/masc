@@ -53,6 +53,15 @@ const families = ['gemini-4-neon', 'gemini-4-carbon'].map((identity) => ({
 const identityOf = (model: string): string =>
   families.find(({ variant_model_ids }) => variant_model_ids.includes(model))?.model_identity ?? model
 
+/** The id of a runtime as the server spells it. `window` is the one an order states for itself. */
+const idOf = (account: string, { model, effort, thinking, request }: ModelStep, window: number | null): string => `${account}.${[
+  model,
+  ...(effort ? [effort] : []),
+  ...(typeof thinking === 'boolean' ? ['thinking', thinking] : []),
+  ...(window === null ? [] : ['max-context', window]),
+  ...request.flatMap(({ key, valueJson }) => [key, JSON.parse(valueJson) as unknown]),
+].join('-')}`
+
 /** What the server keeps and answers for one plugin with three roles, each asked through one job until more are added. */
 export class Studio {
   settings: ModelSettings = makeSettings({ services })
@@ -71,6 +80,8 @@ export class Studio {
   isRestarted = false
   /** Why it takes no list. */
   refuses?: string
+  /** Whether it writes a list down and the answer is lost. */
+  isUnheard = false
   worker = installed
   legacy = false
   /** What the server says of a model as a reviewer, where that is not that it is one. */
@@ -100,12 +111,15 @@ export class Studio {
   private calls(seat: string, settings = this.settings) {
     const job = settings.jobs.find(({ name }) => name === jobOf(seat))
     if (!job?.enabled) return []
-    return job.steps.flatMap(({ service, model, effort, ownAccounts }) =>
-      accountsOfJob(settings, service, ownAccounts).map(({ name }) => ({
-        id: `${name}.${model}${effort ? `-${effort}` : ''}`, provider_id: name, provider: name, model, declared_reasoning_effort: effort,
+    const window = job.followsDefault ? settings.orders.find(({ name }) => name === settings.defaultOrder)?.contextLimit ?? null : null
+    return job.steps.flatMap((step) => {
+      const { service, model, effort, ownAccounts } = step
+      return accountsOfJob(settings, service, ownAccounts).map(({ name }) => ({
+        id: idOf(name, step, window), provider_id: name, provider: name, model, declared_reasoning_effort: effort,
         review_model: { model_identity: identityOf(model), status: this.judged[model] },
         exact_slot_kind: service === 'zai' ? 'http' : 'cli', exact_body_deadline_missing: service !== 'zai',
-      })))
+      }))
+    })
   }
 
   private resolved() {
@@ -130,7 +144,9 @@ export class Studio {
     const undo = changes.map((change) => {
       if (change.change !== 'set_job') throw new Error(`unexpected change ${change.change}`)
       const before = this.settings.jobs.find(({ name }) => name === change.job)
-      const steps = (change.steps ?? []).map(({ service, model, effort = null, accounts = null }) => makeStep(service, model, { effort, ownAccounts: accounts }))
+      const steps = (change.steps ?? []).map(({ service, model, effort = null, thinking = null, accounts = null, request = {} }) => makeStep(service, model, {
+        effort, thinking, ownAccounts: accounts, request: Object.entries(request).map(([key, value]) => ({ key, valueJson: JSON.stringify(value) })),
+      }))
       const limit = change.max_output_tokens === undefined ? before?.maxOutputTokens ?? null : change.max_output_tokens
       this.give(change.job.slice(change.job.indexOf('/') + 1), steps, { enabled: before?.enabled ?? true, maxOutputTokens: limit })
       return { change: 'set_job', job: change.job, steps: before?.steps.map(stepBody) ?? null }
@@ -152,6 +168,7 @@ export class Studio {
       }
       this.approval += '1'
       this.plan = cmd.arguments.plan as Record<string, unknown>
+      if (this.isUnheard) throw new TypeError('Failed to fetch')
     }
     const layout = roles.map(r => r.images ? { ...r, single_user_message: this.singleMessageImages } : r)
     return { status: 'confirmed', result: { protocol: 'masc.lane.review-panel.v1',

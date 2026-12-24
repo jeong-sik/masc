@@ -20,7 +20,7 @@ import { Fields, SaveButton, useSaving, type Save } from './saving'
 import { alsoChanged, isUnfinished, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft } from './step-draft'
 import { StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
-import { leftBehindWords, modelWords, say } from './words'
+import { GONE, leftBehindWords, modelWords, say } from './words'
 
 export interface StepEditorProps {
   readonly label: string
@@ -130,6 +130,7 @@ export function StepEditor(props: StepEditorProps) {
   // have what is chosen. What a person has begun to say of a model is not in it until all of it is said.
   const isUntouched = !many && (drafts === begun || unfinished.length === 0) && (edit === null || isHeldBy(stored, edit))
   const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0, edit)
+  const isSaid = saving.unsaved?.why.kind === 'gone' && resolveCopy(saving.unsaved.edit.gone ?? GONE) === reach
   const leftBehind = many ? [] : props.first.flatMap((entry) => (draft && entry.service !== draft.service ? entry.request : []))
 
   return html`
@@ -164,7 +165,7 @@ export function StepEditor(props: StepEditorProps) {
           <//>
           ${readyDraft && html`<${AlsoChanged} edit=${edit} model=${readyDraft} here=${props.caller} />`}
           <${ContextDrops} edit=${edit} />
-          ${reach && html`<p className="mdl-reach">${reach}</p>`}
+          ${reach && !isSaid && html`<p className="mdl-reach">${reach}</p>`}
           <${FormNote} saving=${saving} />
           <div className="mdl-editor-acts">
             ${props.acts?.(saving.save)}

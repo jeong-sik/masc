@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useId, useRef, useState } from 'react'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ModelParts } from '../keepers/model-parts'
 import { Blocked, Banner } from '../models/blocked'
@@ -19,8 +20,8 @@ import { say } from '../models/words'
 import { AddonPatchTargets } from './addon-patch-targets'
 import type { RackModule } from './addon-rack'
 import { RoleCard } from './addon-role-card'
-import { jobNamed, setReviewers, troubleAfter, type Seat } from './addon-role-edit'
-import { followSave, lastSent } from './addon-role-lists'
+import { changesCalls, jobNamed, setReviewers, troubleAfter, type Seat } from './addon-role-edit'
+import { followSave, lastSent, troubleOf } from './addon-role-lists'
 import { isBound, takesPictures, teamOf, wordsOf, type ReviewRole } from './addon-role-plan'
 import { currentAdmin, jobOf, loadOutputLabels, loadRoles, roleTarget, type Owner, type RoleReading, type RoleTarget } from './addon-role-store'
 import './addon-role-panel.css'
@@ -48,16 +49,17 @@ function EveryRole({ owner, reading }: { readonly owner: Owner; readonly reading
   const [first, second] = seats
   if (!first || !second) return null
   const titles = (some: readonly Seat[]) => some.map(({ role }) => role.title).join(', ')
-  const held = seats.filter(({ isHeld }) => isHeld)
   const label = say('모든 역할의 첫 모델을 한 번에 고르기', 'Choose the first model of every role')
   const reach = (edit: Edit | null) => {
+    if (edit?.gone) return resolveCopy(edit.gone)
     const first = say(`역할 ${seats.length}개의 첫 검수자가 됩니다: ${titles(seats)}.`, `Becomes the first reviewer of ${seats.length} roles: ${titles(seats)}.`)
-    if (held.length === 0) return first
-    const troubles = held.flatMap(({ role }) => {
+    const stopped = seats.filter((seat) => seat.isHeld && changesCalls(edit, stored, seat))
+    if (stopped.length === 0) return first
+    const troubles = stopped.flatMap(({ role }) => {
       const why = troubleAfter(edit, stored, reading, seats, { role, team: teamOf(panel, role) })
       return why === null ? [] : [`${say(`이대로 저장하면 「${role.title}」 역할은 새 의뢰도 검수하지 못합니다.`, `Saved like this, new commissions are not reviewed either in “${role.title}”.`)} ${why}`]
     })
-    return [first, say(`${titles(held)} 역할은 진행 중인 검수가 멈춥니다.`, `The reviews under way stop in: ${titles(held)}.`), ...troubles].join(' ')
+    return [first, say(`${titles(stopped)} 역할은 진행 중인 검수가 멈춥니다.`, `The reviews under way stop in: ${titles(stopped)}.`), ...troubles].join(' ')
   }
   const close = () => {
     setIsOpen(false)
@@ -111,18 +113,19 @@ function Roles({ target, epoch, onRead }: Omit<Props, 'module' | 'expanded'> & {
   const { reading } = read
   const owner = { target, epoch }
   // A list follows a save only where the plugin holds the role to one.
-  const isAssigned = (role: ReviewRole) => sent?.isOut === true && sent.roles.includes(role.id) && (sent.isAsked || isBound(teamOf(reading.panel, role)))
+  const out = sent?.out ?? null
+  const isAssigned = (role: ReviewRole) => out !== null && out.roles.includes(role.id) && (out.isAsked || isBound(teamOf(reading.panel, role)))
   const isAssigning = reading.panel.roles.some(isAssigned)
   const waits = isAssigning ? say('다른 역할의 검수자를 배정하는 중입니다.', 'Assigning the reviewers of another role.')
     : trouble !== null ? say('명단을 읽지 못했습니다.', 'Could not read the list.')
-    : sent?.isOut || read.asOf !== asOf ? say('명단을 읽는 중입니다.', 'Reading the list.')
+    : out !== null || read.asOf !== asOf ? say('명단을 읽는 중입니다.', 'Reading the list.')
     : null
   return html`
     <${Blocked} />
     ${readAgain}
     <${EveryRole} owner=${owner} reading=${reading} />
     ${reading.panel.roles.map((role) => html`<${RoleCard}
-      key=${role.id} role=${role} owner=${owner} reading=${reading} trouble=${sent?.roles.includes(role.id) ? sent.trouble : null}
+      key=${role.id} role=${role} owner=${owner} reading=${reading} trouble=${troubleOf(sent, reading.panel, role)}
       waits=${isAssigned(role) ? say('검수자를 배정하는 중입니다.', 'Assigning the reviewers.') : waits}
     />`)}
     <p className="mdl-hint">${say(

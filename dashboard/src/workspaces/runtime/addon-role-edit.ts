@@ -3,7 +3,7 @@
 import type { BilingualCopy } from '../../lib/copy'
 import { stepBody } from '../models/changes'
 import type { Edit } from '../models/edit'
-import { accountsOfJob, offerOf, ownSteps, serviceNamed, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
+import { accountsOfJob, offerOf, orderNamed, ownSteps, serviceNamed, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
 import { describeChanges, drawDescribed, drawStep, offersSaid, type StepDraft } from '../models/step-draft'
 import { takesPictures, unfitOf, unfitWords, votersOf, type Called, type ReviewRole, type Team } from './addon-role-plan'
 
@@ -39,6 +39,29 @@ export function stepsOfJob(settings: ModelSettings, name: string): readonly Mode
 export function withAccountsOn(settings: ModelSettings, draft: StepDraft): StepDraft {
   const names = accountsOfJob(settings, draft.service, draft.accounts).map(({ name }) => name)
   return names.length === 0 || names.length === draft.accounts?.length ? draft : { ...draft, accounts: names }
+}
+
+/**
+ * What a job calls, each call by the account and all that the server spells into the id the plugin holds it to. A job that
+ * follows the default order calls the steps of that order, in the window the order states, and passes accounts that take no
+ * jobs.
+ */
+function callsOfJob(settings: ModelSettings, name: string): readonly string[] {
+  const job = jobNamed(settings, name)
+  if (!job) return []
+  const window = job.followsDefault && settings.defaultOrder ? orderNamed(settings, settings.defaultOrder)?.contextLimit ?? null : null
+  return job.steps.flatMap((step) => {
+    const { accounts: _named, ...asked } = stepBody(step)
+    return accountsOfJob(settings, step.service, step.ownAccounts)
+      .filter(({ takesJobs }) => takesJobs || !job.followsDefault)
+      .map((account) => JSON.stringify([account.name, asked, window]))
+  })
+}
+
+/** Whether an edit has a reviewer call something else than it calls now. One that is not complete yet may. */
+export function changesCalls(edit: Edit | null, stored: ModelSettings, { job }: Seat): boolean {
+  const drawn = edit?.draw(stored)
+  return !drawn || callsOfJob(drawn, job).join() !== callsOfJob(stored, job).join()
 }
 
 /** Why the plugin could not hold a role to its reviewers once an edit of some of them is saved, or `null`. */

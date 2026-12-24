@@ -9,39 +9,74 @@ import { isEpochCurrent, sessionEpoch } from '../../core/auth'
 import type { Edit } from '../models/edit'
 import { modelsLine } from '../models/models-read'
 import type { Seat } from './addon-role-edit'
-import { isApart, teamOf, votersOf, wordsOf } from './addon-role-plan'
-import { loadRoles, saveVoters, type Owner } from './addon-role-store'
+import { isApart, samePlan, teamOf, votersOf, wordsOf, type ReviewPanel, type ReviewRole, type Voter } from './addon-role-plan'
+import { loadRoles, saveVoters, type Owner, type RoleReading } from './addon-role-store'
 
-interface Sent {
+/** Lists on their way to a plugin. */
+interface Lists {
   readonly roles: readonly string[]
   /** Whether a person asked for it. What follows a save has to read first whether there is a list to write. */
   readonly isAsked: boolean
-  /** Goes up when the plugin was told something: what it has is to be read again. */
-  readonly round: number
-  readonly isOut: boolean
-  /** Why the plugin did not write it down. */
-  readonly trouble: string | null
 }
 
-/** The last thing each plugin was sent, by its installation. */
+/** The reviewers a plugin is to write down, by the role, with what was read of it. `null` for a role it is to hold to none. */
+interface Drawn {
+  readonly reading: RoleReading
+  readonly voters: ReadonlyMap<string, readonly Voter[] | null>
+}
+
+/** A list of a role the plugin did not say it wrote down. */
+interface Trouble {
+  readonly why: string
+  /** What was sent, or `undefined` where it did not come to that. */
+  readonly voters: readonly Voter[] | null | undefined
+}
+
+interface Sent {
+  /** `null` while nothing is out. */
+  readonly out: Lists | null
+  /** Goes up when the plugin was told something: what it has is to be read again. */
+  readonly round: number
+  /** What went wrong with the last list of a role, by the role. */
+  readonly troubles: ReadonlyMap<string, Trouble>
+}
+
+/** What became of the lists each plugin was sent, by its installation. */
 export const lastSent = signal<ReadonlyMap<string, Sent>>(new Map())
 const running = new Map<string, Promise<void>>()
 
-export function sendLists({ target: { installationId }, epoch }: Owner, what: Pick<Sent, 'roles' | 'isAsked'>, write: () => Promise<void>): void {
+/** Why the plugin did not write down the last list of a role, or `null`. It may have written it down without an answer. */
+export function troubleOf(sent: Sent | undefined, { plan }: ReviewPanel, { id }: ReviewRole): string | null {
+  const trouble = sent?.troubles.get(id)
+  if (!trouble) return null
+  const only = (voters: readonly Voter[] | null | undefined) => (voters ? { [id]: voters } : {})
+  return trouble.voters !== undefined && samePlan(only(plan[id]), only(trouble.voters)) ? null : trouble.why
+}
+
+export function sendLists(owner: Owner, what: Lists, draw: () => Promise<Drawn>): void {
+  const { target: { installationId }, epoch } = owner
   const put = (sent: Sent) => {
     if (isEpochCurrent(epoch)) lastSent.value = new Map(lastSent.peek()).set(installationId, sent)
   }
   running.set(installationId, (running.get(installationId) ?? Promise.resolve()).then(async () => {
     if (!isEpochCurrent(epoch)) return
-    const round = lastSent.peek().get(installationId)?.round ?? 0
-    put({ ...what, round, isOut: true, trouble: null })
-    const trouble = await write().then(() => null, wordsOf)
-    put({ ...what, round: round + 1, isOut: false, trouble })
+    const { round = 0, troubles } = lastSent.peek().get(installationId) ?? {}
+    const others = [...(troubles ?? [])].filter(([role]) => !what.roles.includes(role))
+    put({ out: what, round, troubles: new Map(others) })
+    let voters: Drawn['voters'] = new Map()
+    const write = async () => {
+      const drawn = await draw()
+      voters = drawn.voters
+      if (voters.size > 0) await saveVoters(owner, drawn.reading, voters)
+    }
+    const why = await write().then(() => null, wordsOf)
+    const added = why === null ? [] : what.roles.map((role) => [role, { why, voters: voters.get(role) }] as const)
+    put({ out: null, round: round + 1, troubles: new Map([...others, ...added]) })
   }))
 }
 
-/** Writes down what the server calls now for the roles where one of these reviewers is on the list with something else. */
-async function catchUp(owner: Owner, seats: readonly string[]): Promise<void> {
+/** What the server calls now for the roles where one of these reviewers is on the list with something else. */
+async function catchUp(owner: Owner, seats: readonly string[]): Promise<Drawn> {
   const reading = await loadRoles(owner)
   const { panel, admitted } = reading
   const lists = panel.roles.flatMap((role) => {
@@ -50,7 +85,7 @@ async function catchUp(owner: Owner, seats: readonly string[]): Promise<void> {
     const voters = votersOf(role, teamOf(panel, role), reading)
     return voters.ok ? [[role.id, voters.value] as const] : []
   })
-  if (lists.length > 0) await saveVoters(owner, reading, new Map(lists))
+  return { reading, voters: new Map(lists) }
 }
 
 /** By what the edit is about: that stays the same thing when the edit is sent once more with something else in it. */

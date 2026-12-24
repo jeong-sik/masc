@@ -21,7 +21,7 @@ import { counted, say } from '../models/words'
 import { jobNamed, seatWords, setReviewers, stepsOfJob, troubleAfter, withAccountsOn, type Seat } from './addon-role-edit'
 import { followSave, sendLists } from './addon-role-lists'
 import { isApart, isBound, RoleError, takesPictures, teamOf, teamsOf, unfitOf, unfitWords, votersOf, type Called, type ReviewRole, type Team } from './addon-role-plan'
-import { jobOf, loadCalled, saveVoters, type Owner, type RoleReading } from './addon-role-store'
+import { jobOf, loadCalled, type Owner, type RoleReading } from './addon-role-store'
 
 interface RoleCardProps {
   readonly role: ReviewRole
@@ -62,6 +62,7 @@ function Reviewer({ seat, owner, saved, called }: {
     return step.refusal || unfit === null ? step : { ...step, refusal: resolveCopy(unfitWords(unfit)) }
   }
   const reach = (edit: Edit | null) => {
+    if (edit?.gone) return resolveCopy(edit.gone)
     if (!isListed) return say('아래에서 이 인원으로 배정해야 이 모델이 검수합니다.', 'It reviews once it is assigned below.')
     if (!isBound(saved)) return say('다음 검수부터 이 모델을 부릅니다.', 'Called from the next review on.')
     const why = troubleAfter(edit, stored, called, [seat], { role, team: saved })
@@ -142,7 +143,7 @@ function List({ role, owner, reading, waits, trouble, team, onPick }: RoleCardPr
     if (canAssign) sendLists(owner, { roles: [role.id], isAsked: true }, async () => {
       const now = votersOf(role, team, await loadCalled(owner.target))
       if (!now.ok) throw new RoleError(now.error)
-      await saveVoters(owner, reading, new Map([[role.id, now.value]]))
+      return { reading, voters: new Map([[role.id, now.value]]) }
     })
   }
   if (teams.length < 2 && !written) return null

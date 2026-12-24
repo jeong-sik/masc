@@ -1,6 +1,7 @@
 /**
- * Who reviews in each role of a plugin, as the plugin keeps it (`masc.lane.review-panel.v1`). The models themselves are
- * the steps of internal jobs, one for each seat, and are read and saved like those of any other job.
+ * Who reviews in each role of a plugin, as the plugin keeps it (`masc.lane.review-panel.v2`). It names a model for each
+ * seat. Which accounts are called for it, and how, are the steps of internal jobs, one for each seat, and are read and
+ * saved like those of any other job.
  */
 
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
@@ -31,11 +32,12 @@ export interface Voter {
   readonly pinned?: true
   readonly output: string
   readonly model: string
-  readonly slots: readonly string[]
 }
 export type ReviewPlan = Readonly<Record<string, readonly Voter[]>>
 export interface ReviewPanel {
   readonly singleModelGuard?: true
+  /** The plugin cannot read what it wrote down, and starts no review until it is told anew. The plan is empty till then. */
+  readonly unreadable?: true
   readonly revision: string | null
   readonly roles: readonly ReviewRole[]
   readonly outputs: ReadonlyMap<string, string>
@@ -48,8 +50,8 @@ export const takesPictures = (role: ReviewRole): boolean => role.images !== fals
 /** Why the server says that a call cannot review. */
 export type Unfit = Extract<RuntimeReviewModelStatus, 'model_unsupported' | 'effort_invalid'>
 
-/** The calls the server makes for each seat now, in their order. The plugin writes down their ids as they are. */
-export type Admitted = ReadonlyMap<string, readonly { readonly id: string; readonly model: string; readonly unfit: Unfit | null }[]>
+/** The calls the server makes for each seat now, in their order. */
+export type Admitted = ReadonlyMap<string, readonly { readonly model: string; readonly unfit: Unfit | null }[]>
 
 /** What the server says of the models: which it calls, which of all its calls cannot review, and what their names mean. */
 export interface Called {
@@ -78,7 +80,7 @@ export function unfitWords(unfit: Unfit): BilingualCopy {
 /** How many models review in a role. All of them have to agree. */
 export interface Team {
   readonly size: number
-  /** One model, which the plugin writes down with each commission. */
+  /** One reviewer, whose model the list names. Without it the plugin takes whoever the job calls. */
   readonly pinned: boolean
 }
 
@@ -155,7 +157,7 @@ export function modelLabelForId(model: string, labels?: ModelLabelIndex): string
 const namesNoModel = (model: string, { unspecified }: ModelNames): boolean => unspecified.has(bare(model))
 
 export function decodePanel(raw: unknown, approved: readonly string[], names: ModelNames): ReviewPanel {
-  if (!isJsonRecord(raw) || raw.protocol !== 'masc.lane.review-panel.v1' || raw.agreement !== 'all'
+  if (!isJsonRecord(raw) || raw.protocol !== 'masc.lane.review-panel.v2' || raw.agreement !== 'all'
     || !label(raw.revision) || !Array.isArray(raw.roles) || !raw.roles.length
     || !isJsonRecord(raw.plan) || !isJsonRecord(raw.outputs)) return invalid()
   const taken = new Set<string>()
@@ -182,18 +184,13 @@ export function decodePanel(raw: unknown, approved: readonly string[], names: Mo
     const pinned = value.length === 1
     if (pinned && raw.single_model_guard !== true) return invalid()
     const models = new Set<string>()
-    const slots = new Set<string>()
     plan[id] = value.map((v: unknown, i): Voter => {
-      if (!isJsonRecord(v) || !label(v.output) || role.seats[i] !== v.output || !label(v.model) || !strings(v.slots)) return invalid()
+      if (!isJsonRecord(v) || !label(v.output) || role.seats[i] !== v.output || !label(v.model)) return invalid()
       if (pinned ? v.pinned !== true || namesNoModel(v.model, names) : Object.hasOwn(v, 'pinned')) return invalid()
       const model = modelIdentity(v.model, names.identities)
       if (models.has(model)) return invalid()
       models.add(model)
-      for (const slot of v.slots) {
-        if (slots.has(slot)) return invalid()
-        slots.add(slot)
-      }
-      return { output: v.output, model: v.model, slots: v.slots, ...(pinned ? { pinned: true as const } : {}) }
+      return { output: v.output, model: v.model, ...(pinned ? { pinned: true as const } : {}) }
     })
   }
   // Validate existing enrollment against the worker's contract, then restrict
@@ -204,16 +201,22 @@ export function decodePanel(raw: unknown, approved: readonly string[], names: Mo
     return gap < 0 ? r : { ...r, seats: r.seats.slice(0, gap), limited: true }
   }).filter(r => r.seats.length || Object.hasOwn(plan, r.id))
   if (!roles.length) return invalid()
-  return { revision: raw.revision, outputs, roles, plan, ...(raw.single_model_guard === true ? { singleModelGuard: true as const } : {}) }
+  return {
+    revision: raw.revision, outputs, roles, plan,
+    ...(raw.single_model_guard === true && { singleModelGuard: true as const }),
+    ...(raw.unreadable === true && { unreadable: true as const }),
+  }
 }
 
 export function samePlan(a: ReviewPlan, b: ReviewPlan) {
   return Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([id, votes]) =>
     votes.length === b[id]?.length && votes.every((v, i) => {
       const peer = b[id]?.[i]
-      return peer && v.pinned === peer.pinned && v.output === peer.output && v.model === peer.model && sameSlots(v.slots, peer.slots)
+      return peer && v.pinned === peer.pinned && v.output === peer.output && v.model === peer.model
     }))
 }
+
+export const teamKey = ({ size, pinned }: Team): string => (pinned ? 'pinned' : String(size))
 
 export const teamOf = (panel: ReviewPanel, role: ReviewRole): Team => {
   const saved = panel.plan[role.id]
@@ -223,11 +226,11 @@ export const teamOf = (panel: ReviewPanel, role: ReviewRole): Team => {
 /** Whether the plugin holds its reviews to the models it wrote down. A single one that is not pinned goes by the job. */
 export const isBound = ({ size, pinned }: Team): boolean => size > 1 || pinned
 
-/** Whether the plugin wrote down something else than what the server calls now. The reviews of the role wait until both agree. */
+/** Whether the server calls nobody for a reviewer now, or another model than the plugin wrote down. The reviews of the role wait until both agree. */
 export function isApart(saved: readonly Voter[], admitted: Admitted): boolean {
-  return saved.some(({ output, model, slots }) => {
+  return saved.some(({ output, model }) => {
     const calls = admitted.get(output) ?? []
-    return !sameSlots(slots, calls.map(({ id }) => id)) || calls.some((call) => call.model !== model)
+    return calls.length === 0 || calls.some((call) => call.model !== model)
   })
 }
 
@@ -267,11 +270,7 @@ export function votersOf(role: ReviewRole, team: Team, { admitted, names }: Call
         'Choose a different model for each reviewer. Another account or effort is still the same model.',
       ))
     }
-    voters.push({ output, model: first.model, slots: calls.map(({ id }) => id), ...(team.pinned && { pinned: true as const }) })
+    voters.push({ output, model: first.model, ...(team.pinned && { pinned: true as const }) })
   }
   return ok(voters)
-}
-
-function sameSlots(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((slot, index) => slot === b[index])
 }

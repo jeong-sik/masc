@@ -9,8 +9,8 @@ import { isEpochCurrent, sessionEpoch } from '../../core/auth'
 import type { Edit } from '../models/edit'
 import { modelsLine } from '../models/models-read'
 import type { Seat } from './addon-role-edit'
-import { isApart, samePlan, teamOf, votersOf, wordsOf, type ReviewPanel, type ReviewRole, type Voter } from './addon-role-plan'
-import { loadRoles, saveVoters, type Owner, type RoleReading } from './addon-role-store'
+import { isApart, RoleError, samePlan, teamOf, votersOf, wordsOf, type ReviewPanel, type ReviewRole, type Team, type Voter } from './addon-role-plan'
+import { loadCalled, loadRoles, saveVoters, type Owner, type RoleReading } from './addon-role-store'
 
 /** Lists on their way to a plugin. */
 interface Lists {
@@ -46,14 +46,14 @@ export const lastSent = signal<ReadonlyMap<string, Sent>>(new Map())
 const running = new Map<string, Promise<void>>()
 
 /** Why the plugin did not write down the last list of a role, or `null`. It may have written it down without an answer. */
-export function troubleOf(sent: Sent | undefined, { plan }: ReviewPanel, { id }: ReviewRole): string | null {
+export function troubleOf(sent: Sent | undefined, { plan, unreadable }: ReviewPanel, { id }: ReviewRole): string | null {
   const trouble = sent?.troubles.get(id)
   if (!trouble) return null
   const only = (voters: readonly Voter[] | null | undefined) => (voters ? { [id]: voters } : {})
-  return trouble.voters !== undefined && samePlan(only(plan[id]), only(trouble.voters)) ? null : trouble.why
+  return !unreadable && trouble.voters !== undefined && samePlan(only(plan[id]), only(trouble.voters)) ? null : trouble.why
 }
 
-export function sendLists(owner: Owner, what: Lists, draw: () => Promise<Drawn>): void {
+function sendLists(owner: Owner, what: Lists, draw: () => Promise<Drawn>): void {
   const { target: { installationId }, epoch } = owner
   const put = (sent: Sent) => {
     if (isEpochCurrent(epoch)) lastSent.value = new Map(lastSent.peek()).set(installationId, sent)
@@ -73,6 +73,21 @@ export function sendLists(owner: Owner, what: Lists, draw: () => Promise<Drawn>)
     const added = why === null ? [] : what.roles.map((role) => [role, { why, voters: voters.get(role) }] as const)
     put({ out: null, round: round + 1, troubles: new Map([...others, ...added]) })
   }))
+}
+
+/**
+ * Has the plugin write down these teams. The models are read once more for it, and the plugin refuses when somebody
+ * changed its lists since they were read.
+ */
+export function assignTeams(owner: Owner, reading: RoleReading, teams: readonly (readonly [ReviewRole, Team])[]): void {
+  sendLists(owner, { roles: teams.map(([{ id }]) => id), isAsked: true }, async () => {
+    const called = await loadCalled(owner.target)
+    return { reading, voters: new Map(teams.map(([role, team]) => {
+      const now = votersOf(role, team, called)
+      if (!now.ok) throw new RoleError(teams.length === 1 ? now.error : `「${role.title}」 ${now.error}`)
+      return [role.id, now.value] as const
+    })) }
+  })
 }
 
 /** What the server calls now for the roles where one of these reviewers is on the list with something else. */

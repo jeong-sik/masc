@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { defaultPatchbayTransport } from '../lanes/patchbay-relay'
-import { makeAccount, makeOrder, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeStep } from '../../test-support/model-settings'
 import type { ModelSettings } from '../models/model-types'
 import { modelsLine, modelsRead } from '../models/models-read'
 import { modulesOf, rackOf } from './addon-rack'
@@ -57,10 +57,10 @@ async function choose(model: RegExp) {
   fireEvent.click(form.getByRole('option', { name: model }))
   fireEvent.click(form.getByRole('button', { name: /^저장/ }))
 }
-const voter = (studio: Studio, output: string, model: string) => ({ output, model, slots: studio.slots(output) })
+const voter = (output: string, model: string) => ({ output, model })
 const team = (studio = new Studio()) => {
   studio.give('outline_peer', [sonnet])
-  studio.plan = { outline: [voter(studio, 'outline', opus.model), voter(studio, 'outline_peer', sonnet.model)] }
+  studio.plan = { outline: [voter('outline', opus.model), voter('outline_peer', sonnet.model)] }
   return studio
 }
 const TWO = '검수자 2명을 정했습니다. 모두 통과시켜야 다음으로 넘어갑니다.'
@@ -95,19 +95,15 @@ it('saves the model of a second reviewer alone, and has the plugin write both do
   await press('설계 검수', '「설계 검수」 2번 검수자 모델 고르기')
   await choose(/^claude-sonnet-5-6/)
   await says('명단에는 없습니다.')
-  // The account that is off is none of those the plugin will hold it to.
   expect(studio.sent).toEqual([[
-    { change: 'set_job', job: 'atlas/outline_peer', steps: [{ service: 'claude-code', model: 'claude-sonnet-5-6', accounts: ['a', 'b'] }], max_output_tokens: 32_768 },
+    { change: 'set_job', job: 'atlas/outline_peer', steps: [{ service: 'claude-code', model: 'claude-sonnet-5-6' }], max_output_tokens: 32_768 },
   ]])
   expect(studio.wrote).toEqual(['models'])
   await waitFor(async () => expect(await canAssign()).toBe(true))
   await assign()
   await says(TWO)
   expect(studio.wrote).toEqual(['models', 'panel'])
-  expect(studio.plan).toEqual({ outline: [
-    { output: 'outline', model: 'claude-opus-5-6', slots: ['a.claude-opus-5-6-high', 'b.claude-opus-5-6-high'] },
-    { output: 'outline_peer', model: 'claude-sonnet-5-6', slots: ['a.claude-sonnet-5-6', 'b.claude-sonnet-5-6'] },
-  ] })
+  expect(studio.plan).toEqual({ outline: [voter('outline', opus.model), voter('outline_peer', sonnet.model)] })
   expect(await canAssign()).toBe(false)
 })
 
@@ -116,7 +112,8 @@ it('has the list of a team follow the model that is saved for it, and follow it 
   const before = studio.plan
   await says(TWO)
   await press('설계 검수', /claude-sonnet-5-6/)
-  expect((await editor()).getByText('모델이나 계정이 바뀌면 진행 중인 검수가 멈춥니다. 새 의뢰는 바뀐 모델이 검수합니다.')).toBeTruthy()
+  fireEvent.click((await editor()).getByRole('option', { name: /^gemini-4-carbon-high/ }))
+  expect((await editor()).getByText('다음 검수부터 이 모델을 부릅니다. 답을 기다리던 검수는 멈춥니다. 멈춘 의뢰를 다시 열면 이 모델이 처음부터 검수합니다.')).toBeTruthy()
   const open = hold(studio)
   await choose(/^gemini-4-carbon-high/)
   await says(ASSIGNING)
@@ -125,7 +122,7 @@ it('has the list of a team follow the model that is saved for it, and follow it 
   open()
   await says(TWO)
   expect(studio.wrote).toEqual(['models', 'panel'])
-  expect(studio.plan).toEqual({ outline: [voter(studio, 'outline', opus.model), voter(studio, 'outline_peer', 'gemini-4-carbon-high')] })
+  expect(studio.plan).toEqual({ outline: [voter('outline', opus.model), voter('outline_peer', 'gemini-4-carbon-high')] })
 
   fireEvent.click(await screen.findByRole('button', { name: /^되돌리기/ }))
   await waitFor(() => expect(studio.wrote).toEqual(['models', 'panel', 'models', 'panel']))
@@ -146,19 +143,19 @@ it('has the list follow when a model is taken back that was saved before the rol
   await says(/^이 모델로 고정했습니다/)
   fireEvent.click(await screen.findByRole('button', { name: /^되돌리기/ }))
   await waitFor(() => expect(studio.wrote).toEqual(['models', 'panel', 'models', 'panel']))
-  expect(studio.plan).toEqual({ outline: [{ ...voter(studio, 'outline', opus.model), pinned: true }] })
+  expect(studio.plan).toEqual({ outline: [{ ...voter('outline', opus.model), pinned: true }] })
   await says(/^이 모델로 고정했습니다/)
 })
 
 it('has the list follow where somebody else made a team since the roles were read', async () => {
   const { studio } = mount(new Studio().give('outline_peer', [sonnet]))
   await says('검수할 때마다 1번 검수자의 지금 모델을 부릅니다.')
-  studio.plan = { outline: [voter(studio, 'outline', opus.model), voter(studio, 'outline_peer', sonnet.model)] }
+  studio.plan = { outline: [voter('outline', opus.model), voter('outline_peer', sonnet.model)] }
   await press('설계 검수', /claude-opus-5-6/)
   await choose(/^glm-6/)
   await says(TWO)
   expect(studio.wrote).toEqual(['models', 'panel'])
-  expect(studio.plan).toEqual({ outline: [voter(studio, 'outline', glm.model), voter(studio, 'outline_peer', sonnet.model)] })
+  expect(studio.plan).toEqual({ outline: [voter('outline', glm.model), voter('outline_peer', sonnet.model)] })
 })
 
 it('sends no list to a plugin that was started again after the model was saved', async () => {
@@ -198,9 +195,9 @@ it.each([
 })
 
 it.each([
-  ['a client', 'antigravity', 'gemini-4-carbon-high', 'g'],
-  ['an API service', 'zai', 'glm-6', 'z'],
-])('goes past an account of %s that takes no jobs and what is said of its calls, where nobody chose the accounts', async (_, name, model, account) => {
+  ['a client', 'antigravity', 'gemini-4-carbon-high'],
+  ['an API service', 'zai', 'glm-6'],
+])('goes past what is said of the calls of an account of %s that takes no jobs', async (_, name, model) => {
   const studio = team()
   studio.settings = { ...studio.settings, services: studio.settings.services.map((service) => (service.name === name
     ? { ...service, accounts: [...service.accounts, makeAccount('for-keepers', 1, { takesJobs: false })] } : service)) }
@@ -209,7 +206,7 @@ it.each([
   await press('설계 검수', /claude-sonnet-5-6/)
   await choose(new RegExp(`^${model}`))
   await waitFor(() => expect(studio.wrote).toEqual(['models', 'panel']))
-  expect(studio.sent[0]).toEqual([{ change: 'set_job', job: 'atlas/outline_peer', steps: [{ service: name, model, accounts: [account] }] }])
+  expect(studio.sent[0]).toEqual([{ change: 'set_job', job: 'atlas/outline_peer', steps: [{ service: name, model }] }])
 })
 
 it('assigns what the server calls when the button is pressed, and not what it called when the list was read', async () => {
@@ -218,7 +215,7 @@ it('assigns what the server calls when the button is pressed, and not what it ca
   await waitFor(async () => expect(await canAssign()).toBe(true))
   studio.give('outline_peer', [glm])
   await assign()
-  await waitFor(() => expect(studio.plan).toEqual({ outline: [voter(studio, 'outline', opus.model), voter(studio, 'outline_peer', glm.model)] }))
+  await waitFor(() => expect(studio.plan).toEqual({ outline: [voter('outline', opus.model), voter('outline_peer', glm.model)] }))
 })
 
 it('cuts off nothing that a plugin was asked when it is closed', async () => {
@@ -255,7 +252,7 @@ it('finishes the save and the list when it is closed meanwhile', async () => {
   await waitFor(() => expect(studio.wrote).toEqual(['models', 'panel']))
   fold()
   await says(TWO)
-  expect(studio.plan).toEqual({ outline: [voter(studio, 'outline', opus.model), voter(studio, 'outline_peer', 'gemini-4-carbon-high')] })
+  expect(studio.plan).toEqual({ outline: [voter('outline', opus.model), voter('outline_peer', 'gemini-4-carbon-high')] })
 })
 
 it('says why the plugin did not take a list that followed a save, also when it is opened later, and assigns it when asked to', async () => {
@@ -296,7 +293,7 @@ it('tells the plugin nothing it could not hold a team to, and says why', async (
   const { studio } = mount(team())
   await press('설계 검수', /claude-sonnet-5-6/)
   fireEvent.click((await editor()).getByRole('option', { name: /^claude-opus-5-6/ }))
-  expect((await editor()).getByText(/이대로 저장하면 새 의뢰도 검수하지 못합니다\. 검수자마다 다른 모델을 고르세요/)).toBeTruthy()
+  expect((await editor()).getByText(/이대로 저장하면 이 역할의 검수가 멈춥니다\. 검수자마다 다른 모델을 고르세요/)).toBeTruthy()
   await choose(/^claude-opus-5-6/)
   await says(HELD)
   await says(/계정이나 추론 강도만 다르면 같은 모델입니다/)
@@ -317,9 +314,24 @@ it('gives no old reason for a list that was written down though its answer was l
   expect((await role('설계 검수')).queryByRole('alert')).toBeNull()
 })
 
-it('leaves a model that was changed elsewhere for a person to assign', async () => {
+it('says that a review waits where nobody is left to call for a reviewer', async () => {
+  const studio = team()
+  studio.settings = { ...studio.settings, services: studio.settings.services.map((service) => ({
+    ...service, accounts: service.accounts.map((account) => (account.name === 'a' ? { ...account, enabled: false } : account)),
+  })) }
+  mount(studio)
+  await says(HELD)
+  await says('2번 검수자가 지금 부를 모델이 없습니다.')
+  expect(await canAssign()).toBe(false)
+})
+
+it('leaves a model that was changed elsewhere for a person to assign, or to take back without stopping a review', async () => {
   const { studio } = mount(team().give('outline_peer', [glm]))
   await says(HELD)
+  await press('설계 검수', /glm-6/)
+  fireEvent.click((await editor()).getByRole('option', { name: /^claude-sonnet-5-6/ }))
+  expect((await editor()).getByText('다음 검수부터 이 모델을 부릅니다.')).toBeTruthy()
+  fireEvent.click((await editor()).getByRole('button', { name: '취소' }))
   expect((await role('사실 대조')).queryByText(HELD)).toBeNull()
   expect(studio.wrote).toEqual([])
   await assign()
@@ -345,21 +357,21 @@ it('gives every role its first model in one save, also a role that had none', as
 
 it('names the roles whose reviews it stops, has their lists follow in one go, and is taken back the same way', async () => {
   const studio = team().give('check_peer', [sonnet])
-  studio.plan = { ...studio.plan, check: [voter(studio, 'check', glm.model), voter(studio, 'check_peer', sonnet.model)] }
+  studio.plan = { ...studio.plan, check: [voter('check', glm.model), voter('check_peer', sonnet.model)] }
   const before = studio.settings.jobs.map(({ name, steps }) => [name, steps.map(({ model }) => model)])
   mount(studio)
   await says(TWO)
   await every()
   // What reviews in “사실 대조” already.
   fireEvent.click((await editor()).getByRole('option', { name: /^glm-6/ }))
-  expect((await editor()).getByText(/\. 설계 검수 역할은 /)).toBeTruthy()
+  expect((await editor()).getByText(/\. 설계 검수: 답을 기다리던 검수는 멈춥니다/)).toBeTruthy()
   fireEvent.click((await editor()).getByRole('option', { name: /^kimi-4/ }))
-  expect((await editor()).getByText(/설계 검수, 사실 대조 역할은 진행 중인 검수가 멈춥니다\.$/)).toBeTruthy()
+  expect((await editor()).getByText(/\. 설계 검수, 사실 대조: 답을 기다리던 검수는 멈춥니다/)).toBeTruthy()
   await choose(/^kimi-4/)
   await waitFor(() => expect(studio.wrote).toEqual(['models', 'panel']))
   expect(studio.plan).toEqual({
-    outline: [voter(studio, 'outline', 'kimi-4'), voter(studio, 'outline_peer', sonnet.model)],
-    check: [voter(studio, 'check', 'kimi-4'), voter(studio, 'check_peer', sonnet.model)],
+    outline: [voter('outline', 'kimi-4'), voter('outline_peer', sonnet.model)],
+    check: [voter('check', 'kimi-4'), voter('check_peer', sonnet.model)],
   })
   expect(studio.sent[0]?.map((change) => 'job' in change && change.job)).toEqual(['atlas/outline', 'atlas/image', 'atlas/check'])
   expect(studio.settings.jobs.find(({ name }) => name === 'atlas/outline_peer')?.steps[0]?.model).toBe(sonnet.model)
@@ -369,36 +381,28 @@ it('names the roles whose reviews it stops, has their lists follow in one go, an
   expect(studio.settings.jobs.map(({ name, steps }) => [name, steps.map(({ model }) => model)])).toEqual(expect.arrayContaining(before))
 })
 
-it.each<[string, (studio: Studio) => Studio, boolean]>([
-  ['had thinking turned off', (studio) => studio.give('check', [{ ...glm, thinking: false }]), true],
-  ['had a request value', (studio) => studio.give('check', [{ ...glm, request: [{ key: 'top-k', valueJson: '40' }] }]), true],
-  ['calls it by the default order', (studio) => studio.give('check', [glm], { followsDefault: true }), false],
-  ['calls it in the window of the default order', (studio) => {
-    studio.settings = { ...studio.settings, orders: [makeOrder('main', [glm], { contextLimit: 100_000 })] }
-    return studio.give('check', [glm], { followsDefault: true })
-  }, true],
-])('says that the reviews of a role stop just when its calls change, where the role %s', async (_, give, isStopped) => {
-  const studio = give(team().give('check_peer', [sonnet]))
-  const [held] = studio.slots('check')
-  studio.plan = { ...studio.plan, check: [voter(studio, 'check', glm.model), voter(studio, 'check_peer', sonnet.model)] }
-  mount(studio)
+it('neither stops the reviews of a team nor writes its list again when only the account, the effort or a request value changes', async () => {
+  const { studio } = mount(team())
   await says(TWO)
-  await every()
-  fireEvent.click((await editor()).getByRole('option', { name: /^glm-6/ }))
-  expect((await editor()).queryByText(/사실 대조 역할은 진행 중인/) !== null).toBe(isStopped)
-  await choose(/^glm-6/)
-  await waitFor(() => expect(studio.wrote).toContain('models'))
-  expect(studio.slots('check')[0] !== held).toBe(isStopped)
+  await press('설계 검수', /claude-sonnet-5-6/)
+  fireEvent.click((await editor()).getByRole('option', { name: /^claude-sonnet-5-6/ }))
+  expect((await editor()).getByText('다음 검수부터 이 모델을 부릅니다.')).toBeTruthy()
+  studio.give('outline_peer', [{ ...sonnet, ownAccounts: ['b'], effort: 'low', thinking: false, request: [{ key: 'top-k', valueJson: '40' }] }])
+  studio.settings = { ...studio.settings, revision: 'elsewhere' }
+  await act(() => modelsRead.refresh('manual'))
+  await says(/low/)
+  await says(TWO)
+  expect(studio.wrote).toEqual([])
 })
 
 it('says before one model is saved for every role which team could not go on with it', async () => {
   const studio = new Studio().give('outline_peer', [glm])
-  studio.plan = { outline: [voter(studio, 'outline', opus.model), voter(studio, 'outline_peer', glm.model)] }
+  studio.plan = { outline: [voter('outline', opus.model), voter('outline_peer', glm.model)] }
   mount(studio)
   await says(TWO)
   await every()
   fireEvent.click((await editor()).getByRole('option', { name: /^glm-6/ }))
-  expect((await editor()).getByText(/이대로 저장하면 「설계 검수」 역할은 새 의뢰도 검수하지 못합니다\. 검수자마다 다른 모델을 고르세요/)).toBeTruthy()
+  expect((await editor()).getByText(/이대로 저장하면 「설계 검수」 역할의 검수가 멈춥니다\. 검수자마다 다른 모델을 고르세요/)).toBeTruthy()
 })
 
 it('gives no role a model that one of them cannot use, and says which', async () => {
@@ -466,19 +470,54 @@ it('makes a team smaller with the plugin alone, and leaves the model of the one 
   expect(studio.plan).toEqual({})
 })
 
-it('pins one model and lets go of it, and says when an account that comes later would stop its reviews', async () => {
-  const studio = new Studio().give('outline', [{ ...opus, ownAccounts: null }])
+it('pins one model and lets go of it', async () => {
+  const studio = new Studio()
   studio.supportsPin = true
   mount(studio)
   await pick('설계 검수', '1명, 모델 고정')
-  await says(/^계정을 새로 연결하거나 켜면 검수가 멈춥니다/)
+  await waitFor(async () => expect(await canAssign()).toBe(true))
   await assign()
   await says(/^이 모델로 고정했습니다/)
-  expect(studio.plan).toEqual({ outline: [{ ...voter(studio, 'outline', opus.model), pinned: true }] })
+  expect(studio.plan).toEqual({ outline: [{ ...voter('outline', opus.model), pinned: true }] })
   await pick('설계 검수', '1명')
   await assign()
   await waitFor(() => expect(studio.plan).toEqual({}))
   expect(studio.wrote).toEqual(['panel', 'panel'])
+})
+
+const ANEW = '모든 역할을 이 인원으로 배정'
+
+it('writes every list anew in one press where the plugin cannot read them, with as many as have a model', async () => {
+  const studio = team().give('check_peer', [sonnet])
+  studio.isUnreadable = true
+  mount(studio)
+  expect((await screen.findByRole('alert')).textContent).toContain('검수를 시작하지 않습니다.')
+  expect((await role('설계 검수')).queryByRole('button', { name: /지금 모델로 배정/ })).toBeNull()
+  await pick('사실 대조', '1명')
+  studio.refuses = '지금은 명단을 바꿀 수 없습니다.'
+  fireEvent.click(screen.getByRole('button', { name: ANEW }))
+  expect(await screen.findByText('플러그인이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')).toBeTruthy()
+  studio.refuses = undefined
+  await waitFor(() => expect(screen.getByRole('button', { name: ANEW }).getAttribute('aria-disabled')).toBe('false'))
+  fireEvent.click(screen.getByRole('button', { name: ANEW }))
+  await says(TWO)
+  expect(studio.plan).toEqual({ outline: [voter('outline', opus.model), voter('outline_peer', sonnet.model)] })
+  expect(screen.queryByRole('button', { name: ANEW })).toBeNull()
+  await says('검수할 때마다 1번 검수자의 지금 모델을 부릅니다.', '사실 대조')
+})
+
+it('writes no list anew while a reviewer has nobody to call, and lets nobody go without being told', async () => {
+  const studio = team().give('outline_peer', [{ ...sonnet, ownAccounts: ['off'] }])
+  studio.isUnreadable = true
+  mount(studio)
+  await says('2번 검수자가 지금 부를 모델이 없습니다.')
+  fireEvent.click(screen.getByRole('button', { name: ANEW }))
+  expect(studio.wrote).toEqual([])
+  await pick('설계 검수', '1명')
+  await says('명단에는 없습니다.')
+  studio.refuses = '지금은 명단을 바꿀 수 없습니다.'
+  fireEvent.click(screen.getByRole('button', { name: ANEW }))
+  expect(await screen.findByText('플러그인이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')).toBeTruthy()
 })
 
 it('offers no pin to a plugin that does not know it', async () => {
@@ -608,9 +647,9 @@ it('checks the order of seats that are not allowed too, before anything can be c
 
 it.each([
   ['the server does not say which names are one model', { omitsNames: true }],
-  ['one is pinned to a name that leaves the model open', { plan: { outline: [{ output: 'outline', model: 'default', slots: ['a.default'], pinned: true }] } }],
+  ['one is pinned to a name that leaves the model open', { plan: { outline: [{ output: 'outline', model: 'default', pinned: true }] } }],
   ['two of a team are one model', { plan: { outline: [
-    { output: 'outline', model: 'gemini-4-neon-high', slots: ['g.high'] }, { output: 'outline_peer', model: 'gemini-4-neon-medium', slots: ['g.medium'] },
+    voter('outline', 'gemini-4-neon-high'), voter('outline_peer', 'gemini-4-neon-medium'),
   ] } }],
 ])('shows no roles when %s', async (_, said) => {
   mount(Object.assign(new Studio(), { supportsPin: true, ...said }))

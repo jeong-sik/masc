@@ -53,15 +53,6 @@ const families = ['gemini-4-neon', 'gemini-4-carbon'].map((identity) => ({
 const identityOf = (model: string): string =>
   families.find(({ variant_model_ids }) => variant_model_ids.includes(model))?.model_identity ?? model
 
-/** The id of a runtime as the server spells it. `window` is the one an order states for itself. */
-const idOf = (account: string, { model, effort, thinking, request }: ModelStep, window: number | null): string => `${account}.${[
-  model,
-  ...(effort ? [effort] : []),
-  ...(typeof thinking === 'boolean' ? ['thinking', thinking] : []),
-  ...(window === null ? [] : ['max-context', window]),
-  ...request.flatMap(({ key, valueJson }) => [key, JSON.parse(valueJson) as unknown]),
-].join('-')}`
-
 /** What the server keeps and answers for one plugin with three roles, each asked through one job until more are added. */
 export class Studio {
   settings: ModelSettings = makeSettings({ services })
@@ -84,6 +75,8 @@ export class Studio {
   isUnheard = false
   worker = installed
   legacy = false
+  /** Whether it cannot read the lists it has. */
+  isUnreadable = false
   /** What the server says of a model as a reviewer, where that is not that it is one. */
   judged: Readonly<Record<string, RuntimeReviewModelStatus>> = {}
   /** The calls that orders of Keepers make beside the jobs, and what the server says of them. */
@@ -103,23 +96,15 @@ export class Studio {
     return this
   }
 
-  /** The calls the server makes for a seat, as the plugin has to write them down. */
-  slots(seat: string): string[] {
-    return this.calls(seat).map(({ id }) => id)
-  }
-
   private calls(seat: string, settings = this.settings) {
     const job = settings.jobs.find(({ name }) => name === jobOf(seat))
     if (!job?.enabled) return []
-    const window = job.followsDefault ? settings.orders.find(({ name }) => name === settings.defaultOrder)?.contextLimit ?? null : null
-    return job.steps.flatMap((step) => {
-      const { service, model, effort, ownAccounts } = step
-      return accountsOfJob(settings, service, ownAccounts).map(({ name }) => ({
-        id: idOf(name, step, window), provider_id: name, provider: name, model, declared_reasoning_effort: effort,
+    return job.steps.flatMap(({ service, model, effort, ownAccounts }) =>
+      accountsOfJob(settings, service, ownAccounts).map(({ name }) => ({
+        id: [name, model, ...(effort ? [effort] : [])].join('.'), provider_id: name, provider: name, model, declared_reasoning_effort: effort,
         review_model: { model_identity: identityOf(model), status: this.judged[model] },
         exact_slot_kind: service === 'zai' ? 'http' : 'cli',
-      }))
-    })
+      })))
   }
 
   private resolved() {
@@ -163,16 +148,22 @@ export class Studio {
     if (cmd.arguments.operation === 'save') {
       this.wrote.push('panel')
       if (this.refuses) return { status: 'failed_before_effect', result: { code: 'refused', message: this.refuses } }
-      if (cmd.arguments.expected_revision !== this.approval) {
+      if (cmd.arguments.expected_revision !== this.revision()) {
         return { status: 'failed_before_effect', result: { code: 'stale_settings', message: '그 사이에 명단이 바뀌었습니다.' } }
       }
       this.approval += '1'
+      this.isUnreadable = false
       this.plan = cmd.arguments.plan as Record<string, unknown>
       if (this.isUnheard) throw new TypeError('Failed to fetch')
     }
     const layout = roles.map(r => r.images ? { ...r, single_user_message: this.singleMessageImages } : r)
-    return { status: 'confirmed', result: { protocol: 'masc.lane.review-panel.v1',
-      roles: layout, ...(this.supportsPin ? { single_model_guard: true } : {}), outputs: { draft: '제작 시작', filed: '최종 승인' }, agreement: 'all', revision: this.approval, plan: this.plan } }
+    return { status: 'confirmed', result: { protocol: 'masc.lane.review-panel.v2',
+      roles: layout, ...(this.supportsPin ? { single_model_guard: true } : {}), outputs: { draft: '제작 시작', filed: '최종 승인' }, agreement: 'all',
+      revision: this.revision(), ...(this.isUnreadable ? { unreadable: true, plan: {} } : { plan: this.plan }) } }
+  }
+
+  private revision(): string {
+    return this.isUnreadable ? 'unreadable' : this.approval
   }
 
   /** `null` for a request that is about something else. */

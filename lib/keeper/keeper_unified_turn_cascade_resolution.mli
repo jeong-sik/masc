@@ -5,9 +5,8 @@
     keeper cycle ends without another lane candidate to try, with the reason
     it stopped. Direct [masc_keeper_msg] turns do not publish it.
 
-    [keeper_telemetry_consumer] observes [Custom("telemetry_event", _)]
-    on the bus and increments
-    [masc_keeper_telemetry_events_consumed_total].
+    [Keeper_event_bridge] stores the event under [.masc/agent-core-events/]
+    and relays it to dashboard subscribers.
 
     @since task-786 *)
 

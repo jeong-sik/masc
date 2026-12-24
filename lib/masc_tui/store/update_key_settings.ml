@@ -112,7 +112,7 @@ let settings_dry_run_max_scroll (m : Model.t) =
           in
           let has_save_banner =
             match m.config.save_state with
-            | Config_store.Save_in_flight
+            | Config_store.Save_in_flight _
             | Config_store.Save_succeeded _
             | Config_store.Save_failed _ ->
                 true

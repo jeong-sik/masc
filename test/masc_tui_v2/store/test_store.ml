@@ -37168,14 +37168,42 @@ let () =
               let stage key value =
                 Config_store.stage_patch ~full_key:("keeper." ^ key) (set key value)
               in
-              let sent = [ set "group" "g1"; set "model" "m1" ] in
+              let toggle key config =
+                let field : Wire_config.schema_field =
+                  {
+                    table = "keeper";
+                    key;
+                    full_key = "keeper." ^ key;
+                    label = key;
+                    env = None;
+                    description = None;
+                    kind = Wire_config.Field_bool;
+                    value = Wire_config.Val_bool false;
+                    default_value = Some (Wire_config.Val_bool false);
+                    provenance = Wire_config.Prov_default;
+                    value_state = Wire_config.Inherited;
+                    shipped_value = None;
+                    reload_scope = Wire_config.Hot_reload;
+                    secret = false;
+                    writable = true;
+                  }
+                in
+                match Config_store.step_field ~delta:1 field config with
+                | Ok (next, _) -> next
+                | Error reason -> Alcotest.fail reason
+              in
+              let enabled value =
+                Wire_config.Set_bool { table = "keeper"; key = "enabled"; value }
+              in
+              let sent = [ enabled true; set "group" "g1"; set "model" "m1" ] in
               let m0 = Model.initial ~auth_session:Rbac.admin_session () in
               let config =
                 Config_store.empty
                 |> Config_store.set_target (Wire_config.Target_keeper "alpha")
-                |> stage "group" "g1" |> stage "model" "m1"
+                |> toggle "enabled" |> stage "group" "g1" |> stage "model" "m1"
                 |> Config_store.mark_save_in_flight
-                |> stage "model" "m2" |> stage "voice" "v1"
+                |> toggle "enabled" |> stage "model" "m2" |> stage "voice" "v1"
+                |> toggle "mute" |> toggle "mute"
               in
               let resp : Wire_config.patch_response =
                 {
@@ -37211,15 +37239,21 @@ let () =
               let staged (config : Config_store.t) =
                 List.map fst (Config_store.String_map.bindings config.dirty_fields)
               in
-              Alcotest.(check (list string)) "the saved edit is gone, the later two stay"
-                [ "keeper.model"; "keeper.voice" ] (staged saved.config);
+              let later = [ "keeper.enabled"; "keeper.model"; "keeper.voice" ] in
+              Alcotest.(check (list string)) "the saved edit is gone, the later ones stay"
+                later (staged saved.config);
+              Alcotest.(check bool) "a field put back during the save is staged as it was"
+                true
+                (Config_store.String_map.find_opt "keeper.enabled"
+                   saved.config.dirty_fields
+                 = Some (enabled false));
               let returned =
                 saved.config
                 |> Config_store.set_target (Wire_config.Target_keeper "beta")
                 |> Config_store.set_target (Wire_config.Target_keeper "alpha")
               in
               Alcotest.(check (list string)) "they are still there after another target"
-                [ "keeper.model"; "keeper.voice" ] (staged returned));
+                later (staged returned));
           Alcotest.test_case
             "a Board feed asked with another filter does not replace the list" `Quick
             (fun () ->

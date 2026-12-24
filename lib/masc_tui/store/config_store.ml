@@ -54,7 +54,7 @@ type dry_run_state =
 
 type save_state =
   | Save_idle
-  | Save_in_flight
+  | Save_in_flight of Wire_config.patch_op String_map.t
   | Save_succeeded of Wire_config.patch_response
   | Save_failed of string
 
@@ -1110,7 +1110,8 @@ let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t
 
 let mark_dry_run_loading t =
   { t with dry_run_preview = Dry_run_loading; dry_run_scroll_offset = 0 }
-let mark_save_in_flight t = { t with save_state = Save_in_flight }
+let mark_save_in_flight t =
+  { t with save_state = Save_in_flight t.dirty_fields }
 
 let clear_in_flight t =
   let dry_run_preview =
@@ -1120,7 +1121,7 @@ let clear_in_flight t =
   in
   let save_state =
     match t.save_state with
-    | Save_in_flight -> Save_idle
+    | Save_in_flight _ -> Save_idle
     | Save_idle | Save_succeeded _ | Save_failed _ -> t.save_state
   in
   { t with dry_run_preview; save_state }
@@ -1528,6 +1529,33 @@ let unstage_patch ~full_key t =
     dry_run_scroll_offset = 0;
   }
 
+let op_restoring (f : Wire_config.schema_field) =
+  let { Wire_config.table; key; _ } = f in
+  match f.value with
+  | Wire_config.Val_string value ->
+      Some (Wire_config.Set_scalar { table; key; value })
+  | Wire_config.Val_bool value -> Some (Wire_config.Set_bool { table; key; value })
+  | Wire_config.Val_int value -> Some (Wire_config.Set_int { table; key; value })
+  | Wire_config.Val_float value ->
+      Some (Wire_config.Set_float { table; key; value })
+  | Wire_config.Val_string_list values ->
+      Some (Wire_config.Set_string_array { table; key; values })
+  | Wire_config.Val_null -> Some (Wire_config.Remove_key { table; key })
+  | Wire_config.Val_structured _ | Wire_config.Val_secret _ -> None
+
+(* A field put back to the value last read from the file normally needs no
+   edit. While a save that changes this field is out, the file is about to hold
+   the sent value, so the old value has to be staged as an edit of its own. *)
+let revert_field (f : Wire_config.schema_field) t =
+  let restoring =
+    match t.save_state with
+    | Save_in_flight sent when String_map.mem f.full_key sent -> op_restoring f
+    | Save_in_flight _ | Save_idle | Save_succeeded _ | Save_failed _ -> None
+  in
+  match restoring with
+  | Some op -> stage_patch ~full_key:f.full_key op t
+  | None -> unstage_patch ~full_key:f.full_key t
+
 let clear_dirty t =
   let dirty_by_target =
     List.filter (fun (tg, _) -> not (equal_config_target tg t.target))
@@ -1629,7 +1657,7 @@ let step_field ~delta (f : Wire_config.schema_field) t =
               Option.value (List.nth_opt allowed next_idx) ~default:first
             in
             if Option.equal String.equal (Some next_val) orig_val then
-              Ok (unstage_patch ~full_key:f.full_key t, true)
+              Ok (revert_field f t, true)
             else
               let op =
                 Wire_config.Set_scalar
@@ -1663,7 +1691,7 @@ let step_field ~delta (f : Wire_config.schema_field) t =
         in
         let next_val = not current_val in
         if Option.equal Bool.equal (Some next_val) orig_val then
-          Ok (unstage_patch ~full_key:f.full_key t, true)
+          Ok (revert_field f t, true)
         else
           let op =
             Wire_config.Set_bool
@@ -1703,7 +1731,7 @@ let step_field ~delta (f : Wire_config.schema_field) t =
           match max_v with Some hi -> min hi lo | None -> lo
         in
         if Option.equal Int.equal (Some next_val) orig_val then
-          Ok (unstage_patch ~full_key:f.full_key t, true)
+          Ok (revert_field f t, true)
         else
           let op =
             Wire_config.Set_int
@@ -1763,7 +1791,7 @@ let step_field ~delta (f : Wire_config.schema_field) t =
           | Some ov -> Float.abs (next_val -. ov) < 1e-6
           | None -> false
         in
-        if matches_orig then Ok (unstage_patch ~full_key:f.full_key t, true)
+        if matches_orig then Ok (revert_field f t, true)
         else (
           match float_range_miss ~lower ~upper next_val with
           | Some reason -> Error reason
@@ -1922,7 +1950,7 @@ let stage_remove_field (f : Wire_config.schema_field) t =
   else
     match String_map.find_opt f.full_key t.dirty_fields with
     | Some (Wire_config.Remove_key _) ->
-        Ok (unstage_patch ~full_key:f.full_key t)
+        Ok (revert_field f t)
     | Some
         ( Wire_config.Set_scalar _
         | Wire_config.Set_int _
@@ -2278,7 +2306,7 @@ let commit_edit_field t =
           | Ok op ->
               let staged =
                 if op_matches_field_value op f.value then
-                  unstage_patch ~full_key:f.full_key t
+                  revert_field f t
                 else stage_patch ~full_key:f.full_key op t
               in
               let staged_fields =

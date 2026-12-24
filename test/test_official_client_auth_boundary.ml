@@ -315,7 +315,7 @@ let acp_argv ?(skip_permissions = false) driver posture =
     { (Runtime_acp_client.default_config ~driver ~cwd:"/acp-cwd-unused") with
       dangerously_skip_permissions = skip_permissions
     }
-    ~temp_gemini_dir:None
+    ~gemini_dir:None
 ;;
 
 let acp_env driver posture =

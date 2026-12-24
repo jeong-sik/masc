@@ -61,6 +61,7 @@ let private_workspaces = function
 
 let codex_homes = "codex-homes"
 let muse_homes = "muse-homes"
+let antigravity_dirs = "antigravity-dirs"
 
 let client_label = function
   | Codex_app_server -> "Codex"
@@ -197,6 +198,12 @@ let muse_home ~config_dir ~base_path ~keeper_name =
     private_folder ~config_dir ~base_path ~keeper_name ~what:"Muse home" ~folder:muse_homes)
 ;;
 
+let antigravity_dir ~config_dir ~base_path ~keeper_name =
+  catching_file_errors (fun () ->
+    private_folder ~config_dir ~base_path ~keeper_name ~what:"Antigravity folder"
+      ~folder:antigravity_dirs)
+;;
+
 let muse_empty_workspace ~temp_dir ~base_path ~keeper_name =
   catching_file_errors (fun () ->
     let name =
@@ -228,4 +235,11 @@ let base_folder ~config_dir ~canonical_base =
                 Filename.concat
                 root
                 [ official_clients_dirname; sha256_hex canonical_base ])))
+;;
+
+let antigravity_dir_path ~config_dir ~canonical_base ~keeper_name =
+  base_folder ~config_dir ~canonical_base
+  |> Result.map
+       (Option.map (fun base ->
+          List.fold_left Filename.concat base [ antigravity_dirs; sha256_hex keeper_name ]))
 ;;

@@ -369,6 +369,7 @@ let keeper_artifact_path config keeper_name artifact =
          ~base_path:config.Workspace.base_path
          ~keeper_name)
   | Keeper_path_store_artifact _
+  | Keeper_antigravity_dir_artifact
   | Keeper_tool_approval_artifact
   | Keeper_approval_rules_artifact
   | Keeper_identity_and_secrets_artifact
@@ -573,6 +574,21 @@ let purge_keeper_identity_and_secrets config keeper_name =
            (List.length removed)
            keeper_name;
        Ok ())
+;;
+
+(* The Keeper's hosts are closed before the plan runs, so none writes there. *)
+let purge_keeper_antigravity_dir config keeper_name =
+  let base_path = config.Workspace.base_path in
+  match Unix.realpath base_path with
+  | exception Unix.Unix_error (error, _, _) ->
+    Error (Printf.sprintf "%s: %s" base_path (Unix.error_message error))
+  | canonical_base ->
+    Result.bind
+      (Keeper_native_cwd.antigravity_dir_path
+         ~config_dir:(Env_config_core.masc_config_dir_opt ())
+         ~canonical_base
+         ~keeper_name)
+      (fun folder -> remove_paths_strict (Option.to_list folder))
 ;;
 
 let path_is_absent_blocking path =
@@ -1024,6 +1040,10 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
            (match lock_result with
             | Error _ as error -> error
             | Ok () -> remove rest))
+      | Keeper_antigravity_dir_artifact :: rest ->
+        (match purge_keeper_antigravity_dir config keeper_name with
+         | Error _ as error -> error
+         | Ok () -> remove rest)
       | Keeper_tool_approval_artifact :: rest ->
         (match revoke_tool_approval_override config keeper_name with
          | Error _ as error -> error
@@ -1077,6 +1097,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
             | Keeper_board_attention_candidates_artifact
             | Keeper_board_attention_partitions_artifact
             | Keeper_path_store_artifact _
+            | Keeper_antigravity_dir_artifact
             | Keeper_tool_approval_artifact
             | Keeper_approval_rules_artifact
             | Keeper_identity_and_secrets_artifact
@@ -1128,6 +1149,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
              | Keeper_board_attention_candidates_artifact
              | Keeper_board_attention_partitions_artifact
              | Keeper_path_store_artifact _
+             | Keeper_antigravity_dir_artifact
              | Keeper_tool_approval_artifact
              | Keeper_approval_rules_artifact
              | Keeper_identity_and_secrets_artifact
@@ -1158,6 +1180,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                | Keeper_board_attention_candidates_artifact
                | Keeper_board_attention_partitions_artifact
                | Keeper_path_store_artifact _
+               | Keeper_antigravity_dir_artifact
                | Keeper_tool_approval_artifact
                | Keeper_approval_rules_artifact
                | Keeper_identity_and_secrets_artifact

@@ -180,9 +180,14 @@ is, stays the account home; a login kept in the OS keyring
 (`cli_auth_credentials_store = "keyring"` or `"auto"`) was not tried with this
 `HOME`. The commands the Keeper runs through Codex see the same `HOME`, so
 settings they find through `HOME` (git, `gh`, `rustup`, `opam`) are not the
-operator's. When that config directory is inside the base
-path (a base path of `$HOME`), these Keepers, and every Codex Keeper, do not
-start; set
+operator's. An Antigravity Keeper's hosts all start with the same
+`--gemini-dir`, `antigravity-dirs/<SHA-256 of the Keeper name>` beside it: agy
+1.6.3 finds a conversation only in the folder it was started with. When a host
+ends, MASC leaves only the conversations there and removes the settings, the
+MCP address and the copy of the login it wrote. Deleting the Keeper removes the
+folder. When that config directory is inside the base
+path (a base path of `$HOME`), these Keepers, and every Codex and Antigravity
+Keeper, do not start; set
 `XDG_CONFIG_HOME` to a folder outside the base path. At `read` and
 `full` the host also gets the `skills-dirs` folders, and no other: Kimi as
 `--skills-dir`, Vibe as session folders, Muse and Antigravity as session

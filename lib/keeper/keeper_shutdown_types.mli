@@ -65,6 +65,9 @@ type dashboard_purge_artifact =
   | Keeper_board_attention_candidates_artifact
   | Keeper_board_attention_partitions_artifact
   | Keeper_path_store_artifact of keeper_path_store
+  | Keeper_antigravity_dir_artifact
+      (** The folder the Keeper's Antigravity hosts keep their conversations in
+          ({!Keeper_native_cwd.antigravity_dir}), outside the base path. *)
   | Keeper_tool_approval_artifact
       (** The Keeper's tool approval override: its row in the gate file and
           its entry in the process registry that turns read. *)

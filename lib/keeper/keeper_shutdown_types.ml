@@ -82,6 +82,7 @@ type dashboard_purge_artifact =
   | Keeper_board_attention_candidates_artifact
   | Keeper_board_attention_partitions_artifact
   | Keeper_path_store_artifact of keeper_path_store
+  | Keeper_antigravity_dir_artifact
   | Keeper_tool_approval_artifact
   | Keeper_approval_rules_artifact
   | Keeper_identity_and_secrets_artifact
@@ -662,6 +663,10 @@ let dashboard_purge_artifact_plan ~keeper_name context =
   ; Keeper_path_store_artifact Turn_events_dir
   ; Keeper_path_store_artifact Host_exchange_dir
   ; Keeper_path_store_artifact Volume_repairs_dir
+    (* The Antigravity conversations are in the user config directory, by the
+       Keeper's name. Left behind, they are the old Keeper's words in the
+       folder a same-name successor's host starts with. *)
+  ; Keeper_antigravity_dir_artifact
     (* Turns read the tool approval stance by Keeper name. Left behind, a
        successor of a Keeper that ran without approval runs without it too. *)
   ; Keeper_tool_approval_artifact

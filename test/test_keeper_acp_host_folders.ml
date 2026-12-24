@@ -30,6 +30,16 @@ with open(cwd_marker + ".vibe-home", "w") as given:
     given.write(os.environ.get("VIBE_HOME", ""))
 with open(cwd_marker + ".home", "w") as given:
     given.write(os.environ.get("HOME", ""))
+# agy keeps its conversations and its own files in the folder it is given.
+if "--gemini-dir" in sys.argv:
+    gemini_dir = sys.argv[sys.argv.index("--gemini-dir") + 1]
+    with open(cwd_marker + ".gemini-dir", "w") as given:
+        given.write(gemini_dir)
+    for name in ("conversations", "brain", "log"):
+        folder = os.path.join(gemini_dir, "antigravity-cli", name)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "of-a-host"), "a") as written:
+            written.write("host\n")
 
 def stamp(event):
     with open(cwd_marker + ".events", "a") as log:
@@ -472,6 +482,68 @@ let test_only_a_keepers_turn_keeps_its_muse_home host_switch () =
     check bool "the Keeper's home stays" true (exists turn);
     check string "the next turn has the same one" turn
       (home_of (Keeper_history { trace_id = keeper_name })))
+;;
+
+let entries folder = Sys.readdir folder |> Array.to_list |> List.sort String.compare
+
+(* agy finds a conversation only in the folder it was started with. The
+   Keeper's own stays, holding the conversations and nothing else; a review
+   gets one that goes with its host. *)
+let test_only_a_keepers_turn_keeps_its_antigravity_folder host_switch () =
+  let keeper_name = "agy-folder" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    let folder_of input_source =
+      Eio_main.run (fun env ->
+        ignore
+          (run_turn
+             ~input_source
+             ~env
+             ~base_path
+             ~keeper_name
+             ~script
+             ~cwd_marker
+             ~lock:false
+             ~posture:Runtime_native_tools.Native_none
+             ~check_attempt:(fun (_ : Keeper_official_client_attempt.outcome) -> ())
+             host_switch));
+      let given = cwd_marker ^ ".gemini-dir" in
+      let folder = read_file given in
+      Sys.remove given;
+      folder
+    in
+    let open Keeper_request_source in
+    check bool "a review's folder goes with its host" false
+      (exists (folder_of (Sessionless Completion_review)));
+    let turn = folder_of (Keeper_history { trace_id = keeper_name }) in
+    check (list string) "what MASC wrote for the host is gone" [ "antigravity-cli" ]
+      (entries turn);
+    check (list string) "the conversations stay" [ "brain"; "conversations" ]
+      (entries (Filename.concat turn "antigravity-cli"));
+    check string "the next turn has the same folder" turn
+      (folder_of (Keeper_history { trace_id = keeper_name }));
+    check string "with the first host's conversation in it" "host\nhost\n"
+      (read_file (Filename.concat turn "antigravity-cli/conversations/of-a-host")))
+;;
+
+(* A Keeper's new host starts before the one it replaces is closed, so the
+   earlier one ends while the folder holds the later one's files. *)
+let test_a_replaced_host_leaves_the_files_of_the_next () =
+  let module Kept = Runtime_antigravity_kept_dir in
+  let folder = Filename.temp_dir "masc-agy-kept-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree folder) @@ fun () ->
+  Eio_main.run (fun _env ->
+    let left_by host =
+      Kept.leave host (List.map Filename.basename) |> List.sort String.compare
+    in
+    let first = Kept.take folder in
+    let second = Kept.take folder in
+    Unix.mkdir (Filename.concat folder "config") 0o700;
+    Unix.mkdir (Filename.concat folder "antigravity-cli/conversations") 0o700;
+    Unix.mkdir (Filename.concat folder "antigravity-cli/mcp") 0o700;
+    check (list string) "the replaced host takes nothing away" [] (left_by first);
+    check (list string) "the last one takes all but the conversations" [ "config"; "mcp" ]
+      (left_by second);
+    check (list string) "once" [] (left_by second))
 ;;
 
 (* A [Native_none] host's folder that its removal cannot empty is what the
@@ -1317,6 +1389,8 @@ let () =
                 (test_a_sessionless_run_saves_in_a_home_of_its_own host_switch)
             ; test_case "only a Keeper's turn keeps its Muse Code home" `Quick
                 (test_only_a_keepers_turn_keeps_its_muse_home host_switch)
+            ; test_case "only a Keeper's turn keeps its Antigravity folder" `Quick
+                (test_only_a_keepers_turn_keeps_its_antigravity_folder host_switch)
             ; test_case "a sessionless run continues no session" `Quick
                 (test_a_sessionless_run_continues_no_session host_switch)
             ; test_case "the Keeper's folder stays" `Quick
@@ -1358,6 +1432,10 @@ let () =
      @ [ "declared folders"
          , [ test_case "declared folders stay out of private folders" `Quick
                test_declared_folders_stay_out_of_private_folders
+           ] ]
+     @ [ "an Antigravity folder"
+         , [ test_case "a replaced host leaves the files of the next" `Quick
+               test_a_replaced_host_leaves_the_files_of_the_next
            ] ]
      @ [ "handoff list"
          , [ test_case "a fresh start sends every turn Memory has not read" `Quick

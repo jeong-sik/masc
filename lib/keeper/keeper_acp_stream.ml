@@ -29,6 +29,7 @@ let should_fence_tool_call_started
           ( Acp.Plan_list
           | Acp.Mcp_tool_search
           | Acp.Session_wait
+          | Acp.Saved_result_read
           | Acp.Context_compaction )
       ; name = _
       } -> false
@@ -426,7 +427,13 @@ let make_stream_projection
       observe_session_work ~call_id:tool_call_id
     | Some
         (Acp.Host_session_tool
-           { tool = Acp.Plan_list | Acp.Mcp_tool_search | Acp.Session_wait; name = _ }) ->
+           { tool =
+               ( Acp.Plan_list
+               | Acp.Mcp_tool_search
+               | Acp.Session_wait
+               | Acp.Saved_result_read )
+           ; name = _
+           }) ->
       observe_session_work ~call_id:tool_call_id;
       observe_activity ()
     | Some (Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _ | Acp.Native_tool _) ->

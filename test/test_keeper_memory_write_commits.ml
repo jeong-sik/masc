@@ -1027,14 +1027,7 @@ let test_source_snapshot_commit_notifications () =
   let revalidate () = match Source.revalidate ~config ~meta ~keepers_dir ~now:200. () with
     | Ok projection -> projection | Error detail -> Alcotest.fail detail
   in
-  let for_this_keeper f ~keepers_dir ~keeper_id =
-    if String.equal keepers_dir physical_keepers_dir && String.equal keeper_id meta.name then f ()
-  in
-  let observed_commits_at_attempt = ref [] in
-  let restore = Source.install_commit_observer (for_this_keeper (fun () ->
-    observed_commits_at_attempt := List.length !observed :: !observed_commits_at_attempt))
-  in
-  Fun.protect ~finally:(fun () -> restore (); stop ()) (fun () ->
+  Fun.protect ~finally:stop (fun () ->
     ignore (revalidate ());
     Alcotest.(check int) "absent revalidation is not a write" 0 (List.length !observed);
     write_bytes "first source\n";
@@ -1048,28 +1041,10 @@ let test_source_snapshot_commit_notifications () =
     write ();
     ignore (revalidate ());
     Alcotest.(check int) "unchanged revalidation emits nothing" 1 (List.length !observed);
-    Alcotest.(check (list int)) "attempt observer sees the commits already announced"
-      [0; 0; 0; 1; 1] (List.rev !observed_commits_at_attempt);
-    let override_calls = ref 0 in
-    let release_from_callback = ref (fun () -> ()) in
-    let override = for_this_keeper (fun () -> incr override_calls; !release_from_callback ()) in
-    let release_older = Source.install_commit_observer override in
-    let release_newer = Source.install_commit_observer override in
-    release_from_callback := release_newer;
-    Fun.protect ~finally:(fun () -> release_newer (); release_older ()) (fun () ->
-      release_older ();
-      release_older ();
-      let previous_attempts = !observed_commits_at_attempt in
-      write_bytes "changed source\n";
-      let invalidated = revalidate () in
-      Alcotest.(check int) "source change persists invalidation" 1 (List.length invalidated.invalidations);
-      Alcotest.(check int) "newer registration of the same callback is still active" 1 !override_calls;
-      Alcotest.(check (list int)) "only the newest registration receives the attempt"
-        previous_attempts !observed_commits_at_attempt;
-      ignore (revalidate ());
-      Alcotest.(check int) "a released registration stays retired" 1 !override_calls;
-      Alcotest.(check (list int)) "the original observer resumes after the override"
-        (2 :: previous_attempts) !observed_commits_at_attempt);
+    write_bytes "changed source\n";
+    let invalidated = revalidate () in
+    Alcotest.(check int) "source change persists invalidation" 1 (List.length invalidated.invalidations);
+    ignore (revalidate ());
     Alcotest.(check int) "pending invalidation recheck emits nothing" 2 (List.length !observed);
     write ();
     Sys.remove absolute;
@@ -1105,20 +1080,20 @@ let test_source_tool_persistence_evidence () =
   Fs_compat.mkdir_p sandbox;
   Fs_compat.mkdir_p keepers_dir;
   Fs_compat.save_file (Filename.concat sandbox source_path) "bytes";
-  let attempt expected =
+  let check_refused () =
     let args = make_source_args ~title:"Observation" ~content:"read the file" ~source_path in
     let result = Runtime.keeper_memory_write_with_outcome ~config ~meta ~args in
     let json = Yojson.Safe.from_string result.raw_output in
+    let expected = Tool_result.Proven_pre_effect in
     Alcotest.(check bool) "failed" true (json_field "ok" json = `Bool false);
     Alcotest.(check string) "wire error kind" "persistence_failed" (string_field "error_kind" json);
     Alcotest.(check bool) "execution effect" true (result.failure_effect_disposition = expected);
     Alcotest.(check string) "wire effect"
-      (Tool_result.failure_effect_disposition_to_string expected) (string_field "effect_disposition" json);
-    json
+      (Tool_result.failure_effect_disposition_to_string expected) (string_field "effect_disposition" json)
   in
   let lock = File_lock_eio.lock_file_path path in
   Unix.mkdir lock 0o700;
-  ignore (attempt Tool_result.Proven_pre_effect);
+  check_refused ();
   Alcotest.(check bool) "no file after lock refusal" false (Sys.file_exists path);
   Unix.rmdir lock;
   let refused =
@@ -1130,22 +1105,26 @@ let test_source_tool_persistence_evidence () =
    | Error (Store_write_failed _, Pre) -> ()
    | _ -> Alcotest.fail "failed rename did not resolve to pre-effect");
   Unix.rmdir path;
-  let stop = Source.install_commit_observer (fun ~keepers_dir:_ ~keeper_id:_ -> raise Exit) in
-  let json = Fun.protect ~finally:stop (fun () -> attempt Tool_result.Proven_post_effect) in
-  Alcotest.(check int) "confirmed revision" 1 (Yojson.Safe.Util.to_int (json_field "revision" json));
-  (match Source.read_for_keepers_dir ~keepers_dir ~keeper_id with
-   | Ok (Some row) ->
-     Alcotest.(check int) "actual installed revision" 1 row.revision;
+  (match
+     Source.upsert_file_fact ~ordinary_facts:(fun ~keepers_dir:_ -> Ok [])
+       ~config ~meta ~keepers_dir ~now:1. ~claim:"read the file" ~source_path ()
+   with
+   | Ok row ->
+     Alcotest.(check int) "refused writes used no revision" 1 row.revision;
      Fs_compat.save_file path (Yojson.Safe.to_string (Source.to_json { row with revision = Int.max_int }))
-   | Ok None | Error _ -> Alcotest.fail "missing write after observer failure");
+   | Error failure -> Alcotest.fail (Source.write_error_to_string failure));
   let before = Fs_compat.load_file path in
-  ignore (attempt Tool_result.Proven_pre_effect);
+  check_refused ();
   Alcotest.(check string) "exhaustion cannot change the file" before (Fs_compat.load_file path);
-  let evidence =
-    fst (Masc.Keeper_tool_memory_validation.memory_write_failure_effect (Source_persistence_failed Unknown))
+  let effect_of evidence =
+    fst
+      (Masc.Keeper_tool_memory_validation.memory_write_failure_effect
+         (Source_persistence_failed evidence))
   in
+  Alcotest.(check bool) "a confirmed replacement is committed" true
+    (effect_of (Post 1) = Tool_result.Proven_post_effect);
   Alcotest.(check bool) "an unconfirmed replacement stays unknown" true
-    (evidence = Tool_result.Effect_outcome_unknown)
+    (effect_of Unknown = Tool_result.Effect_outcome_unknown)
 ;;
 
 let test_source_tool_preserves_cancellation () =

@@ -696,16 +696,6 @@ let isolated_cases =
     (match save left 600 with
      | Error (Source.Store_write_failed _) -> ()
      | _ -> fail "expected a typed acquisition failure");
-    let attempts = ref 0 in
-    let release = Source.install_commit_observer (fun ~keepers_dir:_ ~keeper_id:_ ->
-      incr attempts;
-      raise (Eio.Cancel.Cancelled Exit)) in
-    Fun.protect ~finally:release (fun () ->
-      match save left 600 with
-      | exception Eio.Exn.Multiple
-          [ (Unix.Unix_error (Unix.ENXIO, _, _), _); (Eio.Cancel.Cancelled Exit, _) ] -> ()
-      | _ -> fail "both acquisition and notification failures must propagate");
-    check int "one final observer" 1 !attempts;
     check bool "no source was published" false (Sys.file_exists path);
     check (list int) "no source notification" [] !seen;
     check bool "no growth notification" true (List.is_empty (Writers.statuses active));
@@ -750,81 +740,62 @@ let test_after_save_recheck () =
 ;;
 
 let test_source_wake_survives_callback_failure () =
-  let exercise interrupt_notification =
-    with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped ~save ->
-    let module Events = Masc.Keeper_memory_commit_notifications in
-    let cancelled = Eio.Cancel.Cancelled Exit in
-    let observed = ref 0 in
-    let unsubscribe =
-      Events.subscribe (fun event ->
-        if event.store = Source_bound && String.equal event.keeper_id keeper_id then (
-          incr observed;
-          if interrupt_notification then raise cancelled))
-    in
-    let release =
-      Source.install_commit_observer (fun ~keepers_dir:_ ~keeper_id:_ ->
-        if not interrupt_notification then raise Exit)
-    in
-    Fun.protect ~finally:(fun () -> release (); unsubscribe ()) @@ fun () ->
-    check_raises "callback exception is preserved" (if interrupt_notification then cancelled else Exit)
-      (fun () -> ignore (save left 600));
-    check int "one committed notification" 1 !observed;
-    check (list string) "a committed source still wakes its writer"
-      [ keeper_id ] (List.map fst (Writers.statuses active));
-    check bool "no other mailbox" true (List.is_empty (Writers.statuses stopped));
-    let _ = Writers.resume active keeper_id in
-    match List.assoc_opt keeper_id (Writers.held active) with
-    | Some (Held { pending_molt = { growth = Some _; _ }; _ }) -> ()
-    | _ -> fail "a saved signal was dropped on unwind"
+  with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped ~save ->
+  let module Events = Masc.Keeper_memory_commit_notifications in
+  let cancelled = Eio.Cancel.Cancelled Exit in
+  let observed = ref 0 in
+  let unsubscribe =
+    Events.subscribe (fun event ->
+      if event.store = Source_bound && String.equal event.keeper_id keeper_id then (
+        incr observed;
+        raise cancelled))
   in
-  exercise false;
-  exercise true
+  Fun.protect ~finally:unsubscribe @@ fun () ->
+  check_raises "callback exception is preserved" cancelled
+    (fun () -> ignore (save left 600));
+  check int "one committed notification" 1 !observed;
+  check (list string) "a committed source still wakes its writer"
+    [ keeper_id ] (List.map fst (Writers.statuses active));
+  check bool "no other mailbox" true (List.is_empty (Writers.statuses stopped));
+  let _ = Writers.resume active keeper_id in
+  match List.assoc_opt keeper_id (Writers.held active) with
+  | Some (Held { pending_molt = { growth = Some _; _ }; _ }) -> ()
+  | _ -> fail "a saved signal was dropped on unwind"
 ;;
 
-(* Both failures retain their original causes when dispatch or a source
-   read is cancelled. A failed observer never prevents the source wake. *)
+(* When two subscribers are interrupted, both causes reach the caller, and the
+   saved source still wakes its writer. *)
 let test_source_mixed_failures () =
   let module Events = Masc.Keeper_memory_commit_notifications in
   let rec causes = function
     | Eio.Exn.Multiple failures -> List.concat_map (fun (exn, _) -> causes exn) failures
     | exn -> [ exn ]
   in
-  let exercise saved =
-    with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
-    let only_source f (event : Events.event) =
-      if event.store = Source_bound && String.equal event.keeper_id keeper_id then f ()
-    in
-    let announced = ref 0 and attempts = ref 0 in
-    let cancelled = Eio.Cancel.Cancelled Not_found in
-    let wrapped = Fun.Finally_raised cancelled in
-    let stop = Events.subscribe (only_source (fun () -> incr announced)) in
-    let first = Events.subscribe (only_source (fun () -> raise cancelled)) in
-    let second = Events.subscribe (only_source (fun () -> raise wrapped)) in
-    let release =
-      Source.install_commit_observer (fun ~keepers_dir:_ ~keeper_id:_ ->
-        incr attempts;
-        raise (if saved then Exit else cancelled))
-    in
-    Fun.protect ~finally:(fun () -> release (); second (); first (); stop ()) @@ fun () ->
-    let ordinary_facts ~keepers_dir:_ = if saved then Ok [] else raise Exit in
-    let failures =
-      match save ~ordinary_facts left 600 with
-      | _ -> fail "mixed failure did not reach the caller"
-      | exception exn ->
-        check bool "nested cancellation is visible" true
-          (Llm_provider.Reserved_exn.contains_cancellation exn);
-        causes exn
-    in
-    check int "all failures once" (if saved then 3 else 2) (List.length failures);
-    check bool "primary and cleanup failure preserved" true
-      (List.memq Exit failures && List.memq cancelled failures && (not saved || List.memq wrapped failures));
-    check int "all subscribers see a saved row" (if saved then 1 else 0) !announced;
-    check int "attempt observer runs once" 1 !attempts;
-    check (list string) "growth follows a successful save only"
-      (if saved then [ keeper_id ] else []) (List.map fst (Writers.statuses active))
+  with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
+  let only_source f (event : Events.event) =
+    if event.store = Source_bound && String.equal event.keeper_id keeper_id then f ()
   in
-  exercise false;
-  exercise true
+  let announced = ref 0 in
+  let cancelled = Eio.Cancel.Cancelled Not_found in
+  let wrapped = Fun.Finally_raised cancelled in
+  let stop = Events.subscribe (only_source (fun () -> incr announced)) in
+  let first = Events.subscribe (only_source (fun () -> raise cancelled)) in
+  let second = Events.subscribe (only_source (fun () -> raise wrapped)) in
+  Fun.protect ~finally:(fun () -> second (); first (); stop ()) @@ fun () ->
+  let failures =
+    match save left 600 with
+    | _ -> fail "mixed failure did not reach the caller"
+    | exception exn ->
+      check bool "nested cancellation is visible" true
+        (Llm_provider.Reserved_exn.contains_cancellation exn);
+      causes exn
+  in
+  check int "all failures once" 2 (List.length failures);
+  check bool "both causes preserved" true
+    (List.memq cancelled failures && List.memq wrapped failures);
+  check int "all subscribers see a saved row" 1 !announced;
+  check (list string) "growth follows the save" [ keeper_id ]
+    (List.map fst (Writers.statuses active))
 ;;
 
 let check_pinned_tools ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~source_path ~a ~b =
@@ -1515,16 +1486,29 @@ let test_context_status_writer_change_outcomes () =
     List.iter
       (fun source_path -> Fs_compat.save_file (Filename.concat sandbox source_path) "after")
       source_paths;
-    let release =
-      Source.install_commit_observer (fun ~keepers_dir:_ ~keeper_id:observed_id ->
-        if String.equal observed_id keeper_id
-        then
-          ignore
-            (Host.start ~sw ~config ~ask:Masc_test_deps.never_asks
-               ~ask_room:Masc_test_deps.never_makes_room ~start_turn_log:(fun _ -> Ok ())))
+    let keepers_dir = (Host.binding ~base_path:config.base_path).keepers_dir in
+    Fs_compat.mkdir_p keepers_dir;
+    let lock_path = Source.path_for_keepers_dir ~keepers_dir ~keeper_id in
+    (* The call has taken its writer when it waits for the source store, so a
+       start at that moment replaces the writer the call began with. *)
+    let status =
+      File_lock_eio.with_lock lock_path (fun () ->
+        let status =
+          Eio.Fiber.fork_promise ~sw (fun () ->
+            Runtime.keeper_context_status_with_outcome ~config ~meta ~ctx_work)
+        in
+        while
+          (not (Eio.Promise.is_resolved status))
+          && File_lock_eio.For_testing.holders_and_waiters ~lock_path < 2
+        do
+          Eio.Fiber.yield ()
+        done;
+        ignore
+          (Host.start ~sw ~config ~ask:Masc_test_deps.never_asks
+             ~ask_room:Masc_test_deps.never_makes_room ~start_turn_log:(fun _ -> Ok ()));
+        status)
     in
-    Fun.protect ~finally:release @@ fun () ->
-    let execution = Runtime.keeper_context_status_with_outcome ~config ~meta ~ctx_work in
+    let execution = Eio.Promise.await_exn status in
     let output = Yojson.Safe.from_string execution.raw_output in
     check string "memory_store_changed error kind" "memory_store_changed"
       (member "error_kind" output |> to_string);

@@ -569,15 +569,6 @@ let update_locked ?(stage = ref Replacement.Preparing) ~store_error ~keepers_dir
     snapshot, outcome
 ;;
 
-type commit_observer = keepers_dir:string -> keeper_id:string -> unit
-
-let health_commit_observers : (unit ref * commit_observer) list Atomic.t = Atomic.make []
-
-let install_commit_observer observer =
-  let token = ref () in
-  Lockfree_atomic.update health_commit_observers (fun active -> (token, observer) :: active);
-  fun () -> Lockfree_atomic.update health_commit_observers (List.remove_assq token)
-
 module Publication = Keeper_memory_budget_laws.Publication
 
 let with_cleanup = Keeper_memory_commit_notifications.with_cleanup
@@ -603,15 +594,10 @@ let with_commit_notification
           | Eio_fiber -> Eio.Cancel.protect (fun () -> on_saved outcome)
           | Non_eio -> on_saved outcome)
     in
-    let attempt () =
-      match Atomic.get health_commit_observers with
-      | [] -> ()
-      | (_, observer) :: _ -> observer ~keepers_dir ~keeper_id
-    in
-    with_cleanup (fun () -> Option.iter notify receipt) attempt
+    Option.iter notify receipt
   in
   (* Only a confirmed rename under the source lock marks the receipt.
-     The observer can reenter this store after the mark is taken. *)
+     A subscriber can reenter this store after the mark is taken. *)
   let on_commit revision outcome =
     committed := Publication.Saved (revision, outcome)
   in

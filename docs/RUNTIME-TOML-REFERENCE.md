@@ -36,10 +36,9 @@ An unknown key in any of these tables refuses the file. A table of another name 
 `[runtime]`, such as `[runtime.order.main]`, is passed over without a word. The server
 also reads files that say which model answers in `[models]`, `[<account>.<model>]` and
 `[runtime.lanes]` tables. Their keys, and what refuses them, are in
-[this page as of 0.88.0](https://github.com/jeong-sik/masc/blob/v0.88.0/docs/RUNTIME-TOML-REFERENCE.md).
-That page leaves out three:
+[this page as of 0.89.0](https://github.com/jeong-sik/masc/blob/v0.89.0/docs/RUNTIME-TOML-REFERENCE.md).
+That page leaves out two:
 
-- `accepted-reasoning-efforts`, under `capabilities`, is the key of §3.
 - `efforts`, in `[models.<id>]` or `[<account>.<model>]`, makes one entry for each level
   it lists, named `<id>-<level>`. With `include-base = true` the plain `<id>` stays too.
 - `model-set` gives an account the models of a `[model_sets.<name>]` table. The

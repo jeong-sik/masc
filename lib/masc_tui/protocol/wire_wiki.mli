@@ -8,7 +8,7 @@ val wiki_log_path : limit:int -> string
 val wiki_search_path : query:string -> limit:int -> string
 val wiki_lint_path : string
 
-(** {1 Wiki ([/api/v1/wiki*])} *)
+(** {1 Pages and their answers} *)
 
 type wiki_source =
   | Source_direct_experience

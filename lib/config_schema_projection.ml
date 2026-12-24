@@ -605,7 +605,8 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
     let is_hot_reload_section =
       match segs_norm with
       | ("providers" | "models" | "runtime" | "media_readers"
-        | "browser" | "machines" | "typesafeai") :: _ -> true
+        | "browser" | "machines" | "typesafeai" | "keeper_readers"
+        | "fusion") :: _ -> true
       | "lsp" :: "servers" :: _ -> true
       | _ ->
         (match segs with

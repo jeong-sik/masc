@@ -744,6 +744,25 @@ let test_a_setting_says_what_it_holds () =
       ])
 ;;
 
+(* The settings screen says when a save applies. Who reads Operator Keepers is
+   answered from the configuration the save publishes, and a deliberation reads
+   [fusion] from the file, so neither waits for a restart. A save does not
+   publish the Skill snapshot. *)
+let test_a_save_names_when_its_table_applies () =
+  List.iter
+    (fun (key, expected) ->
+       Alcotest.(check string)
+         key
+         (Candle_cfg_api.reload_scope_to_string expected)
+         (Candle_cfg_api.reload_scope_to_string
+            (Candle_cfg_api.classify_runtime_key_reload_scope key)))
+    [ "keeper_readers.operator_keepers", Candle_cfg_api.Hot_reload
+    ; "fusion.enabled", Candle_cfg_api.Hot_reload
+    ; "fusion.presets.trio.judge", Candle_cfg_api.Hot_reload
+    ; "skills.available-list", Candle_cfg_api.Restart_required
+    ]
+;;
+
 (* A numeric row's default reaches the settings screen as a number, so the
    screen can mark it. A phrase in its place, such as "(failsafe 600)", would
    travel as text and leave the number unmarked; "(none)" reads as no default. *)
@@ -1412,6 +1431,10 @@ let () =
             "a setting says what it holds"
             `Quick
             test_a_setting_says_what_it_holds
+        ; Alcotest.test_case
+            "a save names when its table applies"
+            `Quick
+            test_a_save_names_when_its_table_applies
         ; Alcotest.test_case
             "every numeric registry default is a number or none"
             `Quick

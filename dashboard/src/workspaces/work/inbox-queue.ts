@@ -6,15 +6,15 @@
 // about to time out looked like any other row.
 //
 // A tool approval and a Keeper Ask say when they were asked. A Gate row says
-// how long it had waited when the server answered. A Goal awaiting
-// confirmation says neither, so it has no wait to show and keeps its place
-// after the rows that do.
+// how long it had waited when the server answered. A Goal says when it was
+// proven, which is when it began to wait for the operator. A row whose time
+// cannot be read keeps its place after the rows that have one.
 
 import { html } from '../../lib/html'
 import { earliestFirst } from '../../lib/earliest-first'
-import { formatDuration } from '../../lib/format-time'
+import { formatDuration, readInstantMs } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
-import { toolApprovalTimeout, type GatePendingItem, type InboxEntry } from './types'
+import { toolApprovalTimeout, type GatePendingItem, type GoalItem, type InboxEntry } from './types'
 
 const MS_PER_SECOND = 1000
 
@@ -33,6 +33,13 @@ export function waitingSinceGateRead(
 ): number | null {
   if (item.requestedAt !== null) return item.requestedAt * MS_PER_SECOND
   return item.waitingSec === null || readAtMs === null ? null : readAtMs - item.waitingSec * MS_PER_SECOND
+}
+
+/** When a Goal began to wait for the operator to confirm it. */
+export function waitingSinceProven(goal: Pick<GoalItem, 'verification'>): number | null {
+  if (goal.verification?.state !== 'current') return null
+  const timing = goal.verification.timing
+  return timing?.stage === 'awaiting_operator' ? readInstantMs(timing.provenAt) : null
 }
 
 /** Longest wait first. An entry with no time comes after those, in the place it had. */

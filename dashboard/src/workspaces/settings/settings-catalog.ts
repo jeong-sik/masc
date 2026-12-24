@@ -107,10 +107,10 @@ export const SETTINGS_PAGES = [
     title: { ko: '샌드박스', en: 'Sandbox' },
     about: { ko: 'Keeper가 일하는 실행 환경의 크기와 격리를 정합니다.', en: 'Set the size and isolation of the environment a Keeper works in.' },
     sections: [
-      { id: 'microvm', title: { ko: 'microVM', en: 'microVM' }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
-      { id: 'container', title: { ko: '컨테이너', en: 'Containers' }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
+      { id: 'microvm', title: { ko: 'microVM에서 일하는 Keeper', en: 'Keepers in a microVM' }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
+      { id: 'container', title: { ko: 'Docker 컨테이너에서 일하는 Keeper', en: 'Keepers in a Docker container' }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
       { id: 'isolation', title: { ko: '격리와 시작 전 확인', en: 'Isolation and checks before start' }, holds: ['sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },
-      { id: 'ssh', title: { ko: 'SSH', en: 'SSH' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'exec.ssh.pools', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
+      { id: 'ssh', title: { ko: 'SSH 서버', en: 'SSH servers' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'exec.ssh.pools', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
       { id: 'lsp', title: { ko: '언어 서버 (LSP)', en: 'Language servers (LSP)' }, holds: ['lsp', 'lsp.servers'], closed: true },
       { id: 'tools', title: { ko: '도구와 프로그램', en: 'Tools and programs' }, holds: ['sandbox', 'official_clients', 'result_filter', 'lane_addons', 'browser', 'machines'], closed: true },
     ],

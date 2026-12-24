@@ -25,7 +25,7 @@ function choiceOf({ order, followsDefault }: ModelKeeper): OrderChoice | null {
 function KeeperOrder({ name }: { readonly name: string }) {
   const { shown, mayChange, canChange, change } = useModels()
   const keeper = shown.keepers.find((entry) => entry.name === name)
-  if (!keeper) return html`<p>${say('모델 설정에서 이 Keeper를 찾지 못했습니다.', 'The model settings do not list this Keeper.')}</p>`
+  if (!keeper) return html`<p>${say('이 Keeper를 한 번 켜면 여기서 모델 순서를 고를 수 있습니다.', 'Turn this Keeper on once, and its model order can be chosen here.')}</p>`
   if (shown.orders.length === 0) {
     return html`
       ${haltOf(shown) !== null && html`<${KeeperReason} name=${name} />`}

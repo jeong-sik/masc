@@ -115,7 +115,9 @@ function ChangedValues({ page, onOpenField, showKeyPath, copiedKey, onCopyKey }:
                 : entity !== null && html`<span className="set-change-category">${entity}</span>`}
             </button>
             <div className="set-change-card-actions">
-              ${field.provenance === 'env_override' && html`<span className="set-pill set-pill--env">환경변수</span>`}
+              ${field.provenance === 'env_override'
+                ? html`<span className="set-pill set-pill--env">환경변수</span>`
+                : html`<span className="set-pill set-pill--changed">기본값과 다름</span>`}
               ${showKeyPath && html`<button
                 type="button"
                 className="btn-ghost btn-sm set-copy-key-btn"

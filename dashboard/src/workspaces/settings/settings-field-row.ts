@@ -8,10 +8,12 @@ import { html } from '../../lib/html'
 import { RUNTIME_TOML_PATH } from '../../routes/paths'
 import { changeValueText, numberAfterSave, ReloadPill, secretValueText, variableAfterSave } from './settings-change-preview'
 import type { FieldDraft } from './settings-drafts'
+import { SIZES_IN_TEXT } from './settings-field-names'
 import { isChanged, isOwnValue } from './settings-field-state'
 import { scalesOf, unitWord } from './settings-number-format'
 import { invalidNumberText, NumberInScale, type TypedNumber } from './settings-number-input'
 import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
+import { SIZE_ERROR, SIZE_SCALES, sizeInKibibytes, sizeText } from './settings-size-input'
 
 /** Text longer than this gets the whole width of the row under its name. */
 const LONG_TEXT = 40
@@ -80,7 +82,10 @@ export function SettingsFieldRow({
   const kind = field.kind
   const errId = invalidNumber ? `${id}-error` : undefined
   // The word beside a number box (초, 바이트) is read with the number.
-  const unitId = (kind.type === 'integer' || kind.type === 'float') && kind.unit !== null && unitWord(kind.unit) !== null
+  // The stored text picks the box, so it does not change under what a person types.
+  const storedSize = SIZES_IN_TEXT.has(field.full_key) ? sizeInKibibytes(field.current_value) : null
+  const unitId = storedSize !== null
+    || ((kind.type === 'integer' || kind.type === 'float') && kind.unit !== null && unitWord(kind.unit) !== null)
     ? `${id}-unit`
     : undefined
   const control = {
@@ -186,6 +191,29 @@ export function SettingsFieldRow({
           </span>
         `
       case 'string':
+        return storedSize === null || unitId === undefined ? input(null) : html`
+          <span className="set-number">
+            <${NumberInScale}
+              unit="kibibytes"
+              scales=${SIZE_SCALES}
+              integer=${true}
+              written=${draft === undefined ? storedSize : invalidNumber ? null : sizeInKibibytes(draft.value)}
+              invalid=${draft?.op === 'invalid_number' ? draft : null}
+              defaultNumber=${sizeInKibibytes(field.default_value)}
+              emptyLabel=${tCommon('empty')}
+              control=${control}
+              unitId=${unitId}
+              unitLabel=${`${title} 단위`}
+              disabled=${disabled}
+              onStage=${(typed: TypedNumber) => {
+                const text = typed.stored === null ? null : sizeText(typed.stored)
+                if (text === null) onTypedNumber(field, { ...typed, stored: null })
+                // `2g` typed over a stored `2048m` is no change.
+                else onChange(field, typed.stored === storedSize ? field.current_value : text)
+              }}
+            />
+          </span>
+        `
       case 'structured':
       case 'secret':
         return input(null)
@@ -259,7 +287,7 @@ export function SettingsFieldRow({
             `
           : field.writable ? editor() : readOnly()}
         ${draft?.op === 'invalid_number' && html`
-          <span id=${errId} className="ap-field-error" role="alert">${invalidNumberText(draft, isInt, numberUnit)}</span>
+          <span id=${errId} className="ap-field-error" role="alert">${storedSize !== null ? SIZE_ERROR : invalidNumberText(draft, isInt, numberUnit)}</span>
         `}
         ${canReset && html`
           <button

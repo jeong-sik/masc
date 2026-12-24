@@ -691,6 +691,53 @@ describe('workspaces/settings', () => {
     expect(document.activeElement).toBe(container.querySelector('[data-field-key="server.log_level"] select'))
   })
 
+  it('reads a size the file holds as text in the unit picked, and keeps no size out of the patch', async () => {
+    const patchBodies: Record<string, unknown>[] = []
+    const base = { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'sandbox', type: 'string', enum_values: undefined }
+    const fields = [
+      { ...base, key: 'memory', full_key: 'sandbox.memory', current_value: '512m', default_value: '2g' },
+      // Written in a form the unit list does not have, so it is shown as it is.
+      { ...base, key: 'tmpfs_size', full_key: 'sandbox.tmpfs_size', current_value: '1.5g', default_value: '256m' },
+    ]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1 }
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ ...envelope, data: { ...SAMPLE_SCHEMA, categories: [{ id: 'sandbox_infra', title: 'Sandbox', fields }] } })
+      }
+      if (String(input) === '/api/v1/config/patch') patchBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return jsonResponse({ ...envelope, data: {} })
+    }) as typeof fetch
+    resetRouterForTests('/settings?section=sandbox')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const row = (key: string) => container.querySelector(`[data-field-key="${key}"]`)!
+    await vi.waitFor(() => expect(row('sandbox.memory')).not.toBeNull())
+    expect(row('sandbox.tmpfs_size').querySelector('select')).toBeNull()
+    expect(row('sandbox.tmpfs_size').querySelector('input')!.value).toBe('1.5g')
+
+    const amount = () => row('sandbox.memory').querySelector('input')!
+    const unit = () => row('sandbox.memory').querySelector('select')!
+    const preview = () => container.querySelector<HTMLButtonElement>('[data-testid="settings-save-bar"] button[aria-expanded]')!
+    // Another unit reads the same size another way.
+    fireEvent.change(unit(), { target: { value: 'GiB' } })
+    expect([amount().value, unit().value]).toEqual(['0.5', 'GiB'])
+    expect(row('sandbox.memory').classList.contains('is-modified')).toBe(false)
+    fireEvent.input(amount(), { target: { value: '' } })
+    expect(amount().getAttribute('aria-invalid')).toBe('true')
+    expect(preview().disabled).toBe(true)
+    fireEvent.input(amount(), { target: { value: '0' } })
+    expect(amount().getAttribute('aria-invalid')).toBe('true')
+    fireEvent.input(amount(), { target: { value: '1.5' } })
+    expect([amount().value, unit().value]).toEqual(['1.5', 'GiB'])
+    fireEvent.click(preview())
+    await vi.waitFor(() => expect(patchBodies).toHaveLength(1))
+    expect(patchBodies[0]?.changes).toEqual([expect.objectContaining({ full_key: 'sandbox.memory', value: '1536m' })])
+
+    // Text that comes to look like a size keeps the box it is typed in.
+    const plain = row('sandbox.tmpfs_size').querySelector('input')!
+    fireEvent.input(plain, { target: { value: '2g' } })
+    expect(row('sandbox.tmpfs_size').querySelector('input')).toBe(plain)
+  })
+
   it('says where a value this page cannot write is set', async () => {
     const base = { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'otel', enum_values: undefined, writable: false, value_state: 'inherited', shipped_value: null, provenance: 'default' }
     const fields = [

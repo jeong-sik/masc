@@ -22,12 +22,13 @@ type t = {
   route : Config.route;
   since : Mtime.t;
   mutable budget : Flow.budget;
+  mutable drops : bool;
 }
 
 let clock_now env = Eio.Time.Mono.now (Eio.Stdenv.mono_clock env)
 
 let create env web route =
-  { env; web; route; since = clock_now env; budget = { Flow.left_over = burst; counted = 0 } }
+  { env; web; route; since = clock_now env; budget = { Flow.left_over = burst; counted = 0 }; drops = false }
 
 let env t = t.env
 let web t = t.web
@@ -97,11 +98,26 @@ let send t signal =
 let tell t signal = match send t signal with
   | Ok () | Error _ -> ()
 
-type 'about left = { refused : 'about list; waiting : 'about list }
+let passes t =
+  let passes = admit t in
+  if passes then begin
+    (* It is the first after a while that could have taken a whole burst. *)
+    if t.budget.left_over = burst - signal_cost then t.drops <- false
+  end
+  else if not t.drops then begin
+    t.drops <- true;
+    say t "more signals come than pass (%d at once, then %d a second), and the rest is turned away"
+      (burst / signal_cost) (1_000_000_000 / signal_cost)
+  end;
+  passes
+
+let pass t signal = if passes t then tell t signal
+
+type content = New of signal | Again of letter
+type 'about left = { refused : 'about list; waiting : 'about list; unanswered : letter option }
 
 let offers t =
   let known = ref [] in
-  let unanswered = ref None in
   fun signals ->
     let before = !known in
     let now = ref [] in
@@ -111,23 +127,23 @@ let offers t =
         if not (List.mem why before) then say t "not delivered, and told again later: %s" why
       end in
     let rec go refused = function
-      | [] -> known := !now; { refused; waiting = [] }
-      | (about, signal) :: rest as left ->
-        let stop () =
+      | [] -> known := !now; { refused; waiting = []; unanswered = None }
+      | (about, content) :: rest as left ->
+        let stop unanswered =
           (* What was not offered may still have its trouble. *)
           known := List.sort_uniq String.compare (!now @ before);
-          { refused; waiting = List.map fst left } in
-        let letter = match !unanswered with
-          | Some (same, letter) when same = signal -> Ok letter
-          | Some _ | None -> write t signal in
+          { refused; waiting = List.map fst left; unanswered } in
+        let letter, sent_before = match content with
+          | New signal -> write t signal, None
+          | Again letter -> Ok letter, Some letter in
         (match letter with
          | Error why -> trouble why; go (about :: refused) rest
          | Ok letter ->
-           if not (admit t) then stop ()
+           if not (admit t) then stop sent_before
            else match post t letter with
-             | Took status -> unanswered := None; say t "delivered (%d)" status; go refused rest
-             | Refused why -> unanswered := None; trouble why; go (about :: refused) rest
-             | Silent why -> unanswered := Some (signal, letter); trouble why; stop ()) in
+             | Took status -> say t "delivered (%d)" status; go refused rest
+             | Refused why -> trouble why; go (about :: refused) rest
+             | Silent why -> trouble why; stop (Some letter)) in
     go [] signals
 
 let must t signal = Trouble.or_fail (send t signal)

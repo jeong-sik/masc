@@ -47,6 +47,4 @@ val settle :
 
 type battery = { plugged_in : bool; charge : int option }
 
-val battery_step : int -> int -> bool option -> battery -> bool * bool option
-
-val battery_told : bool -> int -> int -> bool option -> battery -> bool option
+val battery_low : int -> int -> bool -> battery -> bool

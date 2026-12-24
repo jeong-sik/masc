@@ -112,14 +112,14 @@ type violation =
 type step =
   | Reply_close of string  (** Send this frame, an empty close, and end the connection. *)
   | Reply_pong of string
-      (** A ping. Ask the rate limiter: refused, end the connection;
-          allowed, send this frame, a pong of the ping's payload. *)
-  | Pong_seen  (** Ask the rate limiter: refused, end the connection. *)
+      (** A ping. Send this frame, a pong of the ping's payload. The frames of
+          a connection are few ({!finished}), so pings need no limit of their
+          own. *)
+  | Pong_seen
   | Held  (** A fragment, kept until the message's last. *)
   | Message of message
-      (** A whole message. Ask the rate limiter: allowed, it is a
-          [websocket] signal ({!signal}); refused, it is dropped and the
-          connection goes on. *)
+      (** A whole message, a [websocket] signal ({!signal}). When it cannot be
+          passed on, end the connection with {!try_again_later}. *)
   | Violation of { cause : violation; close : string }
       (** Send [close], a close frame, and end the connection (RFC 6455
           7.1.7). Its status is 1007 for text or a close reason that is not
@@ -143,6 +143,10 @@ val step : session -> frame -> session * step
 val finished : session -> bool
 (** 256 frames handled ([max_frames_per_connection]): the listener ended
     the connection once it had acted on the last of them. *)
+
+val try_again_later : string
+(** The close frame with status 1013: the last message was not taken, and the
+    client may connect and send it again. Python dropped it without a word. *)
 
 val refusal_close : error -> string
 (** The close frame to send before the connection ends on a frame

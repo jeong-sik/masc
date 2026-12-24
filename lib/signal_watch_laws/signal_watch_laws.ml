@@ -151,10 +151,9 @@ let settle compare takes told = function
 
 type battery = { plugged_in : bool; charge : int option }
 
-(** val battery_step :
-    int -> int -> bool option -> battery -> bool * bool option **)
+(** val battery_low : int -> int -> bool -> battery -> bool **)
 
-let battery_step low well warned now =
+let battery_low low well was now =
   let is_low =
     match now.charge with
     | Some percent -> (<=) percent low
@@ -166,18 +165,4 @@ let battery_step low well warned now =
        | Some percent -> (<=) well percent
        | None -> false)
   in
-  (match warned with
-   | Some warned0 ->
-     if is_well
-     then (false, (Some false))
-     else if is_low
-          then ((negb warned0), (Some true))
-          else (false, (Some warned0))
-   | None -> (false, (Some ((&&) (negb is_well) is_low))))
-
-(** val battery_told :
-    bool -> int -> int -> bool option -> battery -> bool option **)
-
-let battery_told took low well warned now =
-  let (rings, next) = battery_step low well warned now in
-  if (&&) rings (negb took) then warned else next
+  (&&) (negb is_well) ((||) is_low was)

@@ -129,7 +129,8 @@ let websocket env ~token address text =
       | first :: fields when String.starts_with ~prefix:"HTTP/1.1 101" first && List.exists accepts fields ->
         Eio.Flow.copy_string (message ^ close) flow;
         (* What the server says until it closes: the message has arrived then. *)
-        let (_ : string) = Buf_read.take_all reader in ()
+        if String.equal (Buf_read.take_all reader) Websocket.try_again_later then
+          failwith "the server did not take the message and says to try again later"
       | first :: _ -> failwith ("the server answered " ^ first)
       | [] -> failwith "the server answered nothing"))
 

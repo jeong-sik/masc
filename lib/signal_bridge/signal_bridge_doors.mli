@@ -22,4 +22,5 @@ val call_poke : Delivery.t -> Signal_bridge_source.door -> Address.t -> unit
 
 val websocket : Delivery.t -> Signal_bridge_source.door -> Address.t -> unit
 (** A signal for each message. A connection ends after 256 frames or a minute
-    without one. *)
+    without one. When masc did not take a message, or no more signals pass, the
+    connection ends with status 1013, "try again later". *)

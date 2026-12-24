@@ -334,12 +334,25 @@ Proof.
   rewrite (settled_finds wanted told now T A). reflexivity.
 Qed.
 
+(** A signal that masc did not answer still says what there is to tell of its
+    things from that look, once the other news of the look are settled. So the
+    bridge can send the same one again before it tells more. *)
+Theorem an_unanswered_signal_says_the_same wanted told now :
+  ascending told -> ascending now -> takes wanted = false ->
+  filter (about wanted) (changes (settled told now) now) = filter (about wanted) (changes told now).
+Proof.
+  intros T A N. rewrite (the_next_look_tells_the_rest wanted told now now T A A), N.
+  symmetry. exact (each_difference_is_told_once wanted told now T A).
+Qed.
+
 End Settling.
 
 (* -- A whole run. -- *)
 
 (** A look, [None] when it failed, whose news come first, and of which things
-    masc took them. *)
+    masc took them. A signal that masc did not answer is sent again before
+    anything else is told, and when masc takes it, that is a round about the
+    look that it came from. *)
 Record round := Round { seen : option look; turn : option key; took : key -> bool }.
 
 (** What the bridge keeps after the rounds. *)
@@ -486,73 +499,46 @@ End Watch.
 (** [charge] is in percent, when the computer told it. *)
 Record battery := Battery { plugged_in : bool; charge : option nat }.
 
-(** Low at or under [low]; well again from [well] on, or on the mains. [warned]
-    is [None] before the first look, which only finds out where things stand. *)
-Definition battery_step (low well : nat) (warned : option bool) (now : battery) : bool * option bool :=
+(** Low at or under [low], and then until it is well again: from [well] on, or
+    on the mains. [was] is what the look before found, [false] at the start.
+    The bridge tells of a low battery as of any other thing that is there or
+    not, so once until it is well again. *)
+Definition battery_low (low well : nat) (was : bool) (now : battery) : bool :=
   let is_low := match charge now with None => false | Some percent => percent <=? low end in
   let is_well := plugged_in now ||
     match charge now with None => false | Some percent => well <=? percent end in
-  match warned with
-  | None => (false, Some (negb is_well && is_low))
-  | Some warned =>
-    if is_well then (false, Some false)
-    else if is_low then (negb warned, Some true)
-    else (false, Some warned)
-  end.
-
-(** What is kept of a look at the battery: a warning that masc did not take was
-    not given. *)
-Definition battery_told (took : bool) (low well : nat) (warned : option bool) (now : battery) : option bool :=
-  let (rings, next) := battery_step low well warned now in
-  if rings && negb took then warned else next.
-
-Fixpoint battery_run (low well : nat) (warned : option bool) (looks : list battery) : list bool :=
-  match looks with
-  | [] => []
-  | now :: rest =>
-    fst (battery_step low well warned now) :: battery_run low well (snd (battery_step low well warned now)) rest
-  end.
+  negb is_well && (is_low || was).
 
 Definition well_again (well : nat) (now : battery) : Prop :=
   plugged_in now = true \/ exists percent, charge now = Some percent /\ well <= percent.
 
-(** After a warning there is no other one until the battery was well again. *)
-Theorem no_second_warning_without_a_recovery low well looks :
-  Forall (fun now => ~ well_again well now) looks ->
-  Forall (fun rings => rings = false) (battery_run low well (Some true) looks).
+Lemma charged (test : nat -> bool) now :
+  match charge now with None => false | Some percent => test percent end = true <->
+  exists percent, charge now = Some percent /\ test percent = true.
 Proof.
-  induction looks as [|now rest IH]; intros F; [constructor|].
-  pose proof (Forall_inv F) as N. cbn beta in N. specialize (IH (Forall_inv_tail F)).
-  assert (W : plugged_in now ||
-    match charge now with None => false | Some percent => well <=? percent end = false).
-  { apply orb_false_iff. split.
-    - destruct (plugged_in now) eqn:P; [|reflexivity]. exfalso. apply N. left. exact P.
-    - destruct (charge now) as [percent|] eqn:C; [|reflexivity].
-      apply Nat.leb_gt. destruct (Nat.lt_ge_cases percent well) as [L|G]; [exact L|].
-      exfalso. apply N. right. exists percent. split; [exact C|exact G]. }
-  cbn [battery_run]. unfold battery_step at 1 2. rewrite W.
-  destruct (match charge now with None => false | Some percent => percent <=? low end);
-    cbn [fst snd negb]; constructor; try reflexivity; exact IH.
+  destruct (charge now) as [seen|]; split.
+  - intros H. exists seen. split; [reflexivity|exact H].
+  - intros [percent [E H]]. injection E as E. subst percent. exact H.
+  - intros H. discriminate H.
+  - intros [percent [E _]]. discriminate E.
 Qed.
 
-(** A battery that was not low and runs low is told. *)
-Theorem a_battery_that_runs_low_is_told low well now percent :
-  low < well -> plugged_in now = false -> charge now = Some percent -> percent <= low ->
-  battery_step low well (Some false) now = (true, Some true).
+Theorem when_a_battery_is_low low well was now :
+  battery_low low well was now = true <->
+  ~ well_again well now /\
+  (was = true \/ exists percent, charge now = Some percent /\ percent <= low).
 Proof.
-  intros B P C L. unfold battery_step. rewrite P, C.
-  assert (W : (well <=? percent) = false) by (apply Nat.leb_gt; lia).
-  assert (Z : (percent <=? low) = true) by (apply Nat.leb_le; exact L).
-  rewrite W, Z. reflexivity.
-Qed.
-
-(** A warning that masc did not take comes again while the battery is low. *)
-Theorem a_missed_warning_comes_again low well now later percent :
-  low < well -> plugged_in later = false -> charge later = Some percent -> percent <= low ->
-  fst (battery_step low well (Some false) now) = true ->
-  fst (battery_step low well (battery_told false low well (Some false) now) later) = true.
-Proof.
-  intros B P C L. unfold battery_told.
-  destruct (battery_step low well (Some false) now) as [rings next]. cbn [fst]. intros R. subst rings.
-  cbn [andb negb]. rewrite (a_battery_that_runs_low_is_told low well later percent B P C L). reflexivity.
+  unfold battery_low, well_again. cbv zeta.
+  pose proof (charged (fun percent => percent <=? low) now) as L.
+  pose proof (charged (fun percent => well <=? percent) now) as W. cbn beta in L, W.
+  rewrite andb_true_iff, orb_true_iff, negb_true_iff, <- not_true_iff_false, orb_true_iff, L, W.
+  split; intros [N K]; split.
+  - intros [P|[percent [C G]]]; apply N; [left; exact P|].
+    right. exists percent. split; [exact C|]. apply Nat.leb_le. exact G.
+  - destruct K as [[percent [C G]]|K]; [|left; exact K].
+    right. exists percent. split; [exact C|]. apply Nat.leb_le. exact G.
+  - intros [P|[percent [C G]]]; apply N; [left; exact P|].
+    right. exists percent. split; [exact C|]. apply Nat.leb_le. exact G.
+  - destruct K as [K|[percent [C G]]]; [right; exact K|].
+    left. exists percent. split; [exact C|]. apply Nat.leb_le. exact G.
 Qed.

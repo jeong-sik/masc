@@ -31,17 +31,32 @@ let looking t look =
 let watch t ~every ~compare ~same look say =
   let look = looking t look in
   let offer = Delivery.offers t in
-  let told = ref None and turn = ref None in
+  let told = ref None and turn = ref None and unanswered = ref None in
+  let settle takes seen = told := Laws.settle (order compare) takes !told seen in
+  (* masc may have taken this one without saying so. Until that is known, there
+     is no telling what else it has to hear. *)
+  let clear_up (about, letter, seen) =
+    let { Delivery.refused; waiting; unanswered = _ } = offer [ about, Delivery.Again letter ] in
+    if List.is_empty waiting then begin
+      unanswered := None;
+      if List.is_empty refused then settle (fun key -> List.mem key about) seen
+    end in
+  let tell now =
+    let news = Laws.in_turn (order compare) !turn (Laws.to_tell (order compare) same !told now) in
+    let { Delivery.refused; waiting; unanswered = letter } =
+      offer (List.map (fun (about, signal) -> about, Delivery.New signal) (say news)) in
+    (match waiting with
+     | (first :: _ as about) :: _ ->
+       turn := Some first;
+       unanswered := Option.map (fun letter -> about, letter, now) letter
+     | [] :: _ | [] -> ());
+    let missed = Hashtbl.create 8 in
+    List.iter (List.iter (fun key -> Hashtbl.replace missed key ())) (refused @ waiting);
+    settle (fun key -> not (Hashtbl.mem missed key)) now in
   each t ~every (fun () ->
       let now = Option.map (List.sort_uniq (fun (one, _) (other, _) -> compare one other)) (look ()) in
-      let news = Laws.to_tell (order compare) same !told now in
-      let { Delivery.refused; waiting } = offer (say (Laws.in_turn (order compare) !turn news)) in
-      let missed = Hashtbl.create 8 in
-      List.iter (List.iter (fun key -> Hashtbl.replace missed key ())) (refused @ waiting);
-      (match waiting with
-       | (first :: _) :: _ -> turn := Some first
-       | [] :: _ | [] -> ());
-      told := Laws.settle (order compare) (fun key -> not (Hashtbl.mem missed key)) !told now)
+      Option.iter clear_up !unanswered;
+      if Option.is_none !unanswered then tell now)
 
 let text_or_null = function Some text -> `String text | None -> `Null
 let number_or_null = function Some number -> `Int number | None -> `Null
@@ -316,31 +331,21 @@ let power_now t () =
 
 let source mains = `String (if mains then "ac" else "battery")
 
-type power_news = Mains | Low
+type power_part = Mains | Low
 
 let power t ~low ~every =
-  let look = looking t (power_now t) in
-  let offer = Delivery.offers t in
-  let well = low + recovery in
-  let told = ref None in
-  let warned = ref None in
-  each t ~every (fun () -> match look () with
-      | None -> ()
-      | Some (mains, (seen : Readings.power)) ->
-        let signal about name fields =
-          about, event Kind.Power_battery name
+  let is_low = ref false in
+  let look () =
+    let mains, (seen : Readings.power) = power_now t () in
+    is_low := Laws.battery_low low (low + recovery) !is_low { Laws.plugged_in = mains; charge = seen.percent };
+    (Mains, (mains, seen)) :: (if !is_low then [ Low, (mains, seen) ] else []) in
+  let signal about name fields (mains, (seen : Readings.power)) =
+    Some ([ about ], event Kind.Power_battery name
             (fields @ [ "source", source mains; "percent", number_or_null seen.percent;
-                        "charging_status", text_or_null seen.charging ]) in
-        let now = Some [ (), mains ] in
-        let battery = { Laws.plugged_in = mains; charge = seen.percent } in
-        let changed = List.filter_map (function
-            | Laws.Changed ((), before, _) ->
-              Some (signal Mains "power_source_changed" [ "previous_source", source before ])
-            | Laws.Appeared ((), _) | Laws.Gone ((), _) -> None)
-            (Laws.to_tell (order Unit.compare) Bool.equal !told now) in
-        let rings, _ = Laws.battery_step low well !warned battery in
-        let warning = if rings then [ signal Low "battery_low" [ "threshold", `Int low ] ] else [] in
-        let { Delivery.refused; waiting } = offer (changed @ warning) in
-        let took about = not (List.mem about (refused @ waiting)) in
-        told := Laws.settle (order Unit.compare) (fun () -> took Mains) !told now;
-        warned := Laws.battery_told (took Low) low well !warned battery)
+                        "charging_status", text_or_null seen.charging ])) in
+  watch t ~every ~compare:Stdlib.compare ~same:(fun (mains, _) (mains', _) -> Bool.equal mains mains') look
+    (List.filter_map (function
+         | Laws.Changed (Mains, (before, _), now) ->
+           signal Mains "power_source_changed" [ "previous_source", source before ] now
+         | Laws.Appeared (Low, now) -> signal Low "battery_low" [ "threshold", `Int low ] now
+         | Laws.Changed (Low, _, _) | Laws.Appeared (Mains, _) | Laws.Gone ((Mains | Low), _) -> None))

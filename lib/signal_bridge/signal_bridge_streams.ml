@@ -91,7 +91,7 @@ let mqtt_connection t (broker : Address.t) subscription ~worked =
         (match or_say packet_problem (Mqtt.receive subscription packet) with
          | Mqtt.Publish_received publish ->
            (match Mqtt.signal ~broker:(Address.to_string broker) subscription publish with
-            | Some signal -> if Delivery.admit t then Delivery.tell t signal
+            | Some signal -> Delivery.pass t signal
             | None -> ())
          | Mqtt.Reply_received Mqtt.Suback -> worked := true
          | Mqtt.Reply_received
@@ -128,7 +128,7 @@ let sse_connection t url ~token parser ~worked =
     | Sse.Event event ->
       worked := true;
       (match Sse.signal ~url:(Web.shown url) ~filter:None event with
-       | Some signal -> if Delivery.admit t then Delivery.tell t signal
+       | Some signal -> Delivery.pass t signal
        | None -> ()) in
   let read (answer : Web.answer) =
     answered := true;

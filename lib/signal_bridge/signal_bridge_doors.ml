@@ -127,7 +127,7 @@ let cut_at mark text = match String.index_opt text mark with
 let called t clock reader head =
   let* length = body_length head in
   let* body = read_body clock reader length in
-  if not (Delivery.admit t) then Error (refused 429 "there are too many calls")
+  if not (Delivery.passes t) then Error (refused 429 "there are too many calls")
   else
     let path, query = cut_at '?' (fst (cut_at '#' head.target)) in
     let content_type = String.concat "," (given head "content-type") in
@@ -166,12 +166,11 @@ let rec frames t clock flow reader ~peer session =
          (match step with
           | Websocket.Reply_close bytes -> write bytes
           | Websocket.Violation { cause = _; close } -> write close
-          | Websocket.Reply_pong bytes -> if Delivery.admit t then begin write bytes; go_on () end
-          | Websocket.Pong_seen -> if Delivery.admit t then go_on ()
-          | Websocket.Held -> go_on ()
+          | Websocket.Reply_pong bytes -> write bytes; go_on ()
+          | Websocket.Pong_seen | Websocket.Held -> go_on ()
           | Websocket.Message message ->
-            if Delivery.admit t then Delivery.tell t (Websocket.signal ~peer message);
-            go_on ()))
+            let took = Delivery.passes t && Result.is_ok (Delivery.send t (Websocket.signal ~peer message)) in
+            if took then go_on () else write Websocket.try_again_later))
 
 let websocket t door address =
   serve t door address ~meth:"GET" (fun clock flow reader ~peer head -> match accepted head with

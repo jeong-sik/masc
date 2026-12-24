@@ -66,9 +66,14 @@ val fact_claim_text : ko:bool -> chart -> fact -> string
 (** Resolve the observed claim body for [fact.memory_id] within [chart], or an
     explicit unreported marker when no non-empty claim was observed. *)
 
-val fact_status : ko:bool -> chart -> fact -> string * string
-(** Returns [(machine_status, localized_badge)] where [machine_status] is one of
-    ["retained"], ["consumed"], or ["unconfirmed"]. *)
+type fact_status =
+  | Retained  (** The last change that names the memory kept it. *)
+  | Consumed  (** The last change replaced the memory or took it away. *)
+  | Unconfirmed
+      (** Its claim, its change or the relation of that change is not reported. *)
+
+val fact_status : ko:bool -> chart -> fact -> fact_status * string
+(** The status of the memory in [chart] and its localized badge. *)
 
 val dedup_notes : string list -> string list
 (** Sanitize and deduplicate observation notes while preserving first-seen order. *)

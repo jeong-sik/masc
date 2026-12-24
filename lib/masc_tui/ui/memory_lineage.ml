@@ -331,6 +331,21 @@ let fact_claim_text ~ko (chart : chart) (f : fact) =
   | Some claim -> claim
   | None -> if ko then "? 본문 보고 안 됨" else "? Claim not reported"
 
+type fact_status =
+  | Retained
+  | Consumed
+  | Unconfirmed
+
+let fact_status_to_string = function
+  | Retained -> "retained"
+  | Consumed -> "consumed"
+  | Unconfirmed -> "unconfirmed"
+
+let mermaid_class_of_fact_status = function
+  | Retained -> "retained"
+  | Consumed -> "prior"
+  | Unconfirmed -> "unconfirmed"
+
 let fact_status ~ko (chart : chart) (f : fact) =
   let touches =
     List.filter_map
@@ -353,12 +368,12 @@ let fact_status ~ko (chart : chart) (f : fact) =
   let last_touch = List.fold_left (fun _ x -> Some x) None touches in
   match resolved_claim chart f, last_touch with
   | None, _ ->
-      ("unconfirmed", if ko then "본문 보고 안 됨" else "Claim not reported")
+      (Unconfirmed, if ko then "본문 보고 안 됨" else "Claim not reported")
   | Some _, Some (`After ev | `Before ev)
     when equal_event_kind ev.kind Relation_unavailable ->
-      ("unconfirmed", if ko then "관계 보고 안 됨" else "Relation not reported")
+      (Unconfirmed, if ko then "관계 보고 안 됨" else "Relation not reported")
   | Some _, Some (`After _) ->
-      ("retained", if ko then "유지됨" else "Retained")
+      (Retained, if ko then "유지됨" else "Retained")
   | Some _, Some (`Before ev) ->
       let badge =
         match ev.kind with
@@ -368,9 +383,9 @@ let fact_status ~ko (chart : chart) (f : fact) =
         | Created | Reobserved | Revised | Absorbed | Relation_unavailable ->
             if ko then "이전 기억" else "Prior"
       in
-      ("consumed", badge)
+      (Consumed, badge)
   | Some _, None ->
-      ("unconfirmed", if ko then "변화 보고 안 됨" else "Change not reported")
+      (Unconfirmed, if ko then "변화 보고 안 됨" else "Change not reported")
 
 let event_tone_name = function
   | Created -> "ok"
@@ -670,7 +685,7 @@ let formation_graph_json ?(tz_offset_sec = 0) ~ko ?now ?palette
             ("kind", `String "fact");
             ("tag", `String (Printf.sprintf "F%d" (i + 1)));
             ("memoryId", `String (sanitize_single_line f.memory_id));
-            ("status", `String status);
+            ("status", `String (fact_status_to_string status));
             ("badge", `String badge);
             ("lines", `List (List.map (fun l -> `String l) lines));
           ])
@@ -822,17 +837,11 @@ let mermaid ?(tz_offset_sec = 0) ~ko ?now (chart : chart) =
     (fun i (f : fact) ->
       Hashtbl.replace index f.memory_id i;
       let status, badge = fact_status ~ko chart f in
-      let cls =
-        match status with
-        | "retained" -> "retained"
-        | "consumed" -> "prior"
-        | _ -> "unconfirmed"
-      in
       let header = Printf.sprintf "[F%d · %s · %s]" (i + 1) badge f.memory_id in
       let body = fact_claim_text ~ko chart f in
       add "F%d(\"%s<br/>%s\"):::%s\n" i (escape_mermaid header)
         (mermaid_label ~max_cells:46 body)
-        cls)
+        (mermaid_class_of_fact_status status))
     facts;
   let edge_idx = ref 0 in
   let dotted_edges = ref [] in
@@ -1660,16 +1669,6 @@ let category_graph_json ?(tz_offset_sec = 0) ~ko ?now ?palette
   in
   Yojson.Safe.to_string payload
 
-type pipeline_fact_status =
-  | Pipeline_retained
-  | Pipeline_consumed
-  | Pipeline_unconfirmed
-
-let pipeline_fact_status_to_string = function
-  | Pipeline_retained -> "retained"
-  | Pipeline_consumed -> "consumed"
-  | Pipeline_unconfirmed -> "unconfirmed"
-
 let merge_pipeline_fact_status ~ko (mg : merge_graph) (f : fact) =
   let touches =
     List.filter_map
@@ -1690,12 +1689,12 @@ let merge_pipeline_fact_status ~ko (mg : merge_graph) (f : fact) =
   let last_touch = List.fold_left (fun _ x -> Some x) None touches in
   match non_empty_claim f.claim, last_touch with
   | None, (Some _ | None) ->
-      (Pipeline_unconfirmed, if ko then "본문 보고 안 됨" else "Claim not reported")
+      (Unconfirmed, if ko then "본문 보고 안 됨" else "Claim not reported")
   | Some _, Some (`After ev | `Before ev)
     when equal_event_kind ev.kind Relation_unavailable ->
-      (Pipeline_unconfirmed, if ko then "관계 보고 안 됨" else "Relation not reported")
+      (Unconfirmed, if ko then "관계 보고 안 됨" else "Relation not reported")
   | Some _, Some (`After _) ->
-      (Pipeline_retained, if ko then "유지됨" else "Retained")
+      (Retained, if ko then "유지됨" else "Retained")
   | Some _, Some (`Before ev) ->
       let badge =
         match ev.kind with
@@ -1707,9 +1706,9 @@ let merge_pipeline_fact_status ~ko (mg : merge_graph) (f : fact) =
         | Created | Reobserved | Relation_unavailable ->
             if ko then "이전 기억" else "Prior"
       in
-      (Pipeline_consumed, badge)
+      (Consumed, badge)
   | Some _, None ->
-      (Pipeline_unconfirmed, if ko then "변화 보고 안 됨" else "Change not reported")
+      (Unconfirmed, if ko then "변화 보고 안 됨" else "Change not reported")
 
 let merge_pipeline_json ?(tz_offset_sec = 0) ~ko ?now ?palette
     (mg : merge_graph) =
@@ -1747,7 +1746,7 @@ let merge_pipeline_json ?(tz_offset_sec = 0) ~ko ?now ?palette
              ("kind", `String "fact");
              ("tag", `String (Printf.sprintf "F%d" (i + 1)));
              ("memoryId", `String (short_memory_tag f.memory_id));
-             ("status", `String (pipeline_fact_status_to_string status));
+             ("status", `String (fact_status_to_string status));
              ("badge", `String badge);
              ("lines", `List (List.map (fun l -> `String l) lines));
            ]
@@ -2341,12 +2340,6 @@ let merge_pipeline_mermaid ?(tz_offset_sec = 0) ~ko ?now (mg : merge_graph) =
     (fun i (f : fact) ->
       Hashtbl.replace index f.memory_id i;
       let status, badge = merge_pipeline_fact_status ~ko mg f in
-      let cls =
-        match status with
-        | Pipeline_retained -> "retained"
-        | Pipeline_consumed -> "prior"
-        | Pipeline_unconfirmed -> "unconfirmed"
-      in
       let cat_tag =
         match Hashtbl.find_opt cat_tbl f.memory_id with
         | Some c -> " · " ^ normalize_category c
@@ -2362,7 +2355,8 @@ let merge_pipeline_mermaid ?(tz_offset_sec = 0) ~ko ?now (mg : merge_graph) =
         | None -> text "? 본문 보고 안 됨" "? Claim not reported"
       in
       add "F%d(\"%s<br/>%s\"):::%s\n" i (escape_mermaid header)
-        (mermaid_label ~max_cells:42 body) cls)
+        (mermaid_label ~max_cells:42 body)
+        (mermaid_class_of_fact_status status))
     mg.facts;
   let edge_idx = ref 0 in
   let dotted_edges = ref [] in

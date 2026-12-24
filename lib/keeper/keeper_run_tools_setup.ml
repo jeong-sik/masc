@@ -137,14 +137,23 @@ let base_model_tool_names
   descriptor_names @ instruction_names
 ;;
 
-let project_model_tool_names ?(deferred_names = []) ~base_names ~identity_names () =
+let projected_names ?(deferred_names = []) ~base_names ~identity_names () =
   (* Deferred builtins are judged against the actual assembled surface: a
      schema carried by conversation history is present even when its original
      declaration permits deferral. Attached tools belong to their own axis;
      the builtin deferral list must not remove those names. *)
-  let is_deferred name = List.exists (String.equal name) deferred_names in
-  List.sort_uniq String.compare
-    (List.filter (fun name -> not (is_deferred name)) base_names @ identity_names)
+  let is_deferred = Set_util.mem_of_list deferred_names in
+  List.filter (fun name -> not (is_deferred name)) base_names @ identity_names
+;;
+
+(* Every attempt of a turn asks this about a few hundred names, so it reads each
+   list once instead of sorting both. *)
+let holds_each_projected_name_once ~projected actual =
+  let held = Hashtbl.create (List.length actual) in
+  List.iter (fun (name : string) -> Hashtbl.replace held name ()) actual;
+  Hashtbl.length held = List.length actual
+  && List.for_all (Hashtbl.mem held) projected
+  && List.for_all (Set_util.mem_of_list projected) actual
 ;;
 
 let expected_model_tool_names
@@ -157,7 +166,8 @@ let expected_model_tool_names
   =
   let base_names = base_model_tool_names ~transient_drafts
       ~skill_catalog ~model_visible_descriptors () in
-  project_model_tool_names ~deferred_names ~base_names ~identity_names ()
+  projected_names ~deferred_names ~base_names ~identity_names ()
+  |> List.sort_uniq String.compare
 ;;
 
 (* One question, asked from both sides: of the names this surface was built to
@@ -178,7 +188,7 @@ let expected_model_tool_names
    An unknown actual name stays outside either answer, so the projection check
    still reports it. *)
 let partition_by_presence ~names ~actual_names =
-  List.partition (fun name -> List.mem name actual_names) names
+  List.partition (Set_util.mem_of_list actual_names) names
 ;;
 
 (* Present: the listing plus whatever attached schemas were carried in. The
@@ -718,12 +728,8 @@ let prepare_agent_setup
   let active_model_surface = ref None in
   let check_projection ?deferred_names ~base_names ~surface ~identity_names tools =
     let actual = List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name) tools in
-    let expected =
-      project_model_tool_names ?deferred_names
-        ~base_names ~identity_names ()
-    in
-    let deduped = List.sort_uniq String.compare actual in
-    if not (expected = deduped && List.length deduped = List.length actual)
+    let projected = projected_names ?deferred_names ~base_names ~identity_names () in
+    if not (holds_each_projected_name_once ~projected actual)
     then
       Log.Keeper.emit
         Log.Error
@@ -733,7 +739,8 @@ let prepare_agent_setup
           (`Assoc
              [ "error_kind", `String "keeper_model_tool_projection_mismatch"
              ; "surface", `String surface
-             ; "expected_names", Json_util.json_string_list expected
+             ; ( "expected_names"
+               , Json_util.json_string_list (List.sort_uniq String.compare projected) )
              ; "actual_names", Json_util.json_string_list actual
              ])
         "Keeper model tool bundle differs from the descriptor projection"

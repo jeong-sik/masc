@@ -41,6 +41,17 @@ type deferred =
         (** The one line the listing shows beside the name. *)
   }
 
+(** The tools a conversation called since its latest compaction anchor, and the
+    tools it holds a typed reference to. *)
+type conversation
+
+val conversation_of_history : Agent_core.Types.message list -> conversation
+(** Reads the whole history once, on the pool. A turn asks it once and every
+    view of that turn reads the answer. *)
+
+val no_conversation : conversation
+(** What a history with no messages answers. *)
+
 type surface =
   { deferred : deferred list
         (** Every tool held back from the request. Attached-service tools by
@@ -54,7 +65,7 @@ type surface =
             agent creation -- which is before any tool of that agent can
             execute. The fields travel in one record because deferred tools
             without a cell are tools this can name and never make callable. *)
-  ; history : Agent_core.Types.message list
+  ; conversation : conversation
         (** The conversation this turn continues, read for {!already_used}. *)
   ; receipts : Keeper_tool_load_receipts.t
         (** Successful outstanding loads restored from Checkpoint Context and

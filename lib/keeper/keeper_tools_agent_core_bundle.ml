@@ -922,7 +922,10 @@ let make_tool_bundle_for_capability_surface
               (Keeper_compaction.store_error_to_string err);
             history)
       in
-      Some (surface, receipts, history_carry_tail)
+      let conversation =
+        Keeper_identity_tool_search.conversation_of_history history_carry_tail
+      in
+      Some (surface, receipts, conversation)
   in
   let listings = ref [] in
   let make_identity_listing ?held_schemas ?(identity_tools = identity_agent_tools)
@@ -930,21 +933,21 @@ let make_tool_bundle_for_capability_surface
         ~admitted ~carried () =
     match identity_listing_data with
     | None -> None
-    | Some (surface, receipts, history_carry_tail) ->
+    | Some (surface, receipts, conversation) ->
       let deferred = List.map deferred_entry (identity_tools @ deferred_builtin_tools) in
       let listing = Keeper_identity_tool_search.make ~placement_policy ~carried ?held_schemas
         ~keeper_name:meta.Keeper_meta_contract.name
         { Keeper_identity_tool_search.deferred = List.filter
             (fun (entry : Keeper_identity_tool_search.deferred) -> admitted entry.tool) deferred
         ; agent_cell = surface.Keeper_tools_agent_core.agent_cell
-        ; history =
+        ; conversation =
             (match placement_policy with
              (* Native reference admission is recomputed by Agent_turn from the
                 exact projected request. This initial view supplies only the
                 eager tools, never a reference retained by canonical history. *)
-             | Keeper_identity_tool_search.Tool_references -> []
-             | Keeper_identity_tool_search.History_carry ->
-               history_carry_tail)
+             | Keeper_identity_tool_search.Tool_references ->
+               Keeper_identity_tool_search.no_conversation
+             | Keeper_identity_tool_search.History_carry -> conversation)
         ; receipts
         } in
       (* The listing tells what attached services say of their tools, and it
@@ -979,11 +982,15 @@ let make_tool_bundle_for_capability_surface
      known only here, so finish collision admission before publishing either
      lane's bundle. A policy and a callable must never resolve the same name
      to different owners. *)
+  let times_offered = Hashtbl.create (List.length offered_names) in
+  List.iter (fun name ->
+    Hashtbl.replace times_offered name
+      (1 + Option.value (Hashtbl.find_opt times_offered name) ~default:0)) offered_names;
   List.iter (fun (descriptor : Keeper_tool_descriptor.t) ->
     match Keeper_tool_descriptor.lane_addon_export descriptor.runtime_handler with
     | Some _ ->
         let name = descriptor.public_name in
-        if List.length (List.filter (String.equal name) offered_names) <> 1 then
+        if Hashtbl.find_opt times_offered name <> Some 1 then
           invalid_arg ("Lane Add-on tool collides with the assembled Keeper surface: " ^ name)
     | None -> ()) descriptors;
   let result_bounds =
@@ -1025,10 +1032,11 @@ let make_tool_bundle_for_capability_surface
   let placement deferred = function
     | None -> No_listing
     | Some (listing : Keeper_identity_tool_search.placement) ->
-      let carried = List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name) listing.already_used in
+      let is_carried = Set_util.mem_of_list
+          (List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name) listing.already_used) in
       Listing {
         deferred_builtin_names = List.filter_map (fun (tool : Agent_core.Tool.t) ->
-          if List.mem tool.schema.name carried then None else Some tool.schema.name) deferred}
+          if is_carried tool.schema.name then None else Some tool.schema.name) deferred}
   in
   let project_for_runtime ~runtime ~carried : model_tool_surface =
     let accepts_image_input = Runtime_agent.runtime_accepts_image_input ~runtime in
@@ -1082,13 +1090,14 @@ let make_tool_bundle_for_capability_surface
       | Runtime_execution.Acp _ -> Keeper_identity_tool_search.History_carry
     in
     let listing = make_identity_listing ~placement_policy ~held_schemas ~identity_tools ~admitted ~carried () in
-    let names = List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name) tools in
+    let is_offered = Set_util.mem_of_list
+        (List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name) tools) in
     assemble_model_tool_surface
       ~image_admission ~tools
       ~agent_core_tools:(agent_core_view ~admitted ~deferred listing)
       ~on_demand_tool_names:(List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name)
         (deferred @ identity_tools))
-      ~result_bounds:(List.filter (fun (name, _) -> List.mem name names) result_bounds)
+      ~result_bounds:(List.filter (fun (name, _) -> is_offered name) result_bounds)
       ~listing:(placement deferred listing)
     |> with_image_generation_admitted image_generation_admitted
   in

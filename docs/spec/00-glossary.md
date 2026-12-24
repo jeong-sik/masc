@@ -6,6 +6,28 @@ status: reference
 
 이 문서는 현재 코드와 운영 표면에 존재하는 용어만 정의한다.
 
+## 먼저 구분할 말
+
+자주 섞어 쓰는 말이다. 자세한 뜻은 같은 이름의 항목에 있다.
+
+| 말 | 한 줄 뜻 | 예 |
+| --- | --- | --- |
+| **Lane Add-on** (애드온, 플러그인) | MASC에 설치해서 붙이는 기능 | 라디오, Music Studio, 웹훅, 카메라 |
+| **Connector** (커넥터) | 메신저와 Keeper의 대화를 잇는 서버 안의 부분 | Slack, Discord, Telegram, iMessage |
+| **Patchbay** (패치베이) | 어떤 일이 생기면 어디로 보낼지 케이블로 잇는 곳 | 작업이 제출되면 리뷰 Keeper에게 보내기 |
+| **Internal Job** (내부 작업) | Keeper 턴 밖에서 MASC가 모델에게 맡기는 일 | 기억 정리, 완료 검증, 도구 승인 판정 |
+| **Exact output** | 답을 정해진 JSON 꼴로만 받는 모델 호출 방식 | 내부 작업 대부분이 쓴다 |
+| **Lane** (레인) | 혼자 쓰면 뜻이 정해지지 않는 말 | 앞에 무엇의 lane인지 적는다 |
+
+- 애드온과 플러그인은 같은 것이다. 메뉴와 문서는 Add-on, 화면의 한국어 안내는 플러그인이라고 쓴다.
+- 웹훅은 커넥터가 아니라 Add-on이다. 대시보드의 「외부 연결」 화면은 커넥터와 MCP 서비스의
+  연결을 다루고, 웹훅은 주고받은 기록만 보여 준다.
+- 대시보드의 「Lanes」 메뉴는 패치베이와 Add-on을 함께 담는다. 이 화면에서 Lane은 함께 일할
+  도구와 담당자를 모은 작업 공간이다. 코드의 lane과 다르다.
+- 내부 작업은 **무슨 일인가**이고 Exact output은 **어떻게 묻는가**다. 설정 표 이름이
+  `exact_output_lanes`라서 섞이기 쉽다. 그 표에 있는 `verifier_exact`는 내부 작업이지만
+  Exact output으로 묻지 않는다.
+
 ## Core
 
 **MASC**
@@ -545,7 +567,7 @@ status: reference
 **Provider Admission (제공자 동시 요청 진입)**
 : 소비자가 `max_concurrent_requests`를 선언한 제공자 계정의 동시 완료 요청 수를
   제한하는 Agent Core의 진입 절차. 같은 `kind`·`base_url`·API 키 식별자를 쓰는
-  Keeper turn과 Exact-output route의 발송이 프로세스 전체에서 허용량을 공유한다.
+  Keeper turn과 내부 작업의 발송이 프로세스 전체에서 허용량을 공유한다.
   자리가 차면 선언한 계급의 엄격 순서(`Priority` → `Standard` → `Background`,
   같은 계급 안에서는 도착 순서 FIFO)로 허가를 기다리고, 선언이 없으면 이 절차를
   적용하지 않는다. 계정이 `admission_priority_run_limit`을 선택적으로 선언하면
@@ -1277,8 +1299,7 @@ status: reference
   `ECONNRESET`은 요청을 보낸 뒤(`sent`) 발생한 연결 단절로, 연결 수립 전 거부(`connection_refused`)와
   구분되는 `connection_reset`으로 기록된다(#38518). 재시도 가능 여부·Librarian 크기 판정 제외 등
   처리 정책은 `connection_refused`와 같으나 wire 및 운영자 요약 라벨이 분리된다.
-  `Exact-output route`·`Fusion Route`
-  (실행 경로 이름)와 이름이 겹치지만 다른 축이다.
+  `Fusion Route`(경로 이름)와 이름이 겹치지만 다른 축이다.
   → [keeper_runtime_failure_route](../../lib/keeper_runtime/keeper_runtime_failure_route.mli)
 
 **Candidate Fault (후보 귀속 판정)**
@@ -1302,7 +1323,7 @@ status: reference
     타임아웃·`AcceptRejected`·`ProviderTerminal`·`ProviderFailure`)도 이 값이다. 다시 보내도
     되는지는 이 판정이 아니라 순회의 효과 규칙이 정한다.
   판정은 누구 쪽 일인지만 답하고, 다음 후보로 넘길지는 순회가 정한다 — exact 후보 순회는
-  Exact-output route의 슬롯 전진 조건이, Keeper 후보 순회는 `lane_should_retry`의 predicate가
+  **Internal Job**의 슬롯 전진 조건이, Keeper 후보 순회는 `lane_should_retry`의 predicate가
   정한다. 공식 클라이언트가 만드는 provider 오류(`Llm_provider.Error.provider_error`)는 이
   판정 밖이다(#38776). 영수증에 적히는 Failure Route도 API 오류(`Retry.api_error`)의 class를
   이 판정에서 끌어온다(#38958) — route와 순회가 같은 사실표를 읽어서,
@@ -1658,30 +1679,26 @@ status: reference
   Keeper turn이 실패했을 때 다음 부름을 고르는 **Model Order**와는 다른 장치다.
   → [Runtime.media_overrides](../../lib/runtime/runtime.mli) · [Runtime_agent.vision_reader_candidates_of](../../lib/runtime/runtime_agent.mli) · [keeper_vision_tool](../../lib/keeper/keeper_vision_tool.mli)
 
-**Lane**
-: 모델이 도는 exact-output 작업을 위한 고정 실행 경로. 일곱
-  (`Librarian`·`Hitl_auto_judge`·`Board_attention`·`Verifier`·`Candle_appraiser`·
-  `Librarian_memory`·`Workspace_memory_curator`)은 닫힌 타입 `Standalone_lane.t` 하나다.
-  `Standalone_lane.all`이 열거하고 `to_id`가 이름을 적는다. `Runtime.exact_lane`은
-  이 타입을 그대로 쓴다. 실행 기록의 `Exact_lane_run_registry.lane`은 `Librarian`·
-  `Hitl_auto_judge`·`Board_attention`·`Candle_appraiser` 넷이고,
-  `lane_of_standalone`이 `Standalone_lane.t`를 이 타입으로 바꾼다(`Verifier`·
-  `Librarian_memory`·`Workspace_memory_curator`는 `None`). Verifier 검토는
-  Task·Goal 검증 기록에 남는다. `Librarian_memory`와 `Workspace_memory_curator`는
-  실행 기록을 남기지 않는다(`Lane_run_identity.keeps_run_records`). 그 경로를 선언하는 설정은
-  `Exact-output route`이고, Keeper turn이 모델을 부르는 순서
-  (**Model Order**)와 다른 층이다.
-  경계: 코드와 문서가 lane이라는 말을 네 곳에 더 쓴다. 뜻이 모두 다르다.
-  `Runtime_lane.t`는 **Model Order**의 칸을 계정마다 풀어 놓은 값이다.
-  공식 클라이언트가 turn을 도는 경로는 **Official Client Lane**이다.
-  `Keeper_memory_lane`은 Keeper 하나의 Librarian 작업을 줄 세우는 **Memory queue**다.
-  `Keeper_lane.t`는 Keeper 하나가 turn을 도는 fiber다. 넷 다 이름만 같고 이 항목의
-  Lane과는 다른 개념이다. Keeper 레인은 turn이나 request보다 오래 살아야 하는 서버
+**Lane (레인)**
+: 혼자 쓰면 뜻이 정해지지 않는 말이다. 코드와 문서가 서로 다른 것을 lane이라고 부르므로,
+  무엇의 lane인지 앞에 적는다.
+  - **화면의 Lane**: 함께 일할 도구와 담당자를 모은 작업 공간. 대시보드의 「Lanes」 메뉴가 이 뜻이다.
+  - **exact lane** (`Standalone_lane.t`): **Internal Job** 하나가 도는 경로. 사람에게 보이는
+    글에는 내부 작업이라고 쓴다.
+  - **model order의 lane** (`Runtime_lane.t`): **Model Order**의 칸을 계정마다 풀어 놓은 값.
+  - **Official Client Lane**: 공식 클라이언트가 turn을 도는 경로.
+  - **Keeper lane** (`Keeper_lane.t`): Keeper 하나가 turn을 도는 fiber.
+  - **Memory queue** (`Keeper_memory_lane`): Keeper 하나의 Librarian 작업을 줄 세우는 곳.
+    기다리던 일은 나중에 `Librarian` exact lane에서 돈다.
+  - **Chat Lane**: Keeper에게 대화가 들어오고 결과가 배달되는 표면.
+  - **Browser Lane**·**MSX Lane**·**DOS Lane**: Add-on worker가 붙여 둔 브라우저와 기계.
+  - **Lane family**: 운영자 목록이 행을 나누는 분류.
+
+  Keeper lane은 turn이나 request보다 오래 살아야 하는 서버
   소유(server-owned) 자원으로, 호출자의 switch가 아니라 서버 root switch에만 매달린다
   (`fork_server_owned`). 서버 root switch가 없거나 종료 중일 때는 turn switch로
   fallback하지 않고 typed 시작 오류 `Server_root_switch_unavailable`로 거절된다(#38426).
-  Memory queue에서 기다리던 일은 나중에 `Librarian` lane에서 돈다.
-  → [Standalone_lane](../../lib/runtime/standalone_lane.mli) · [Exact_lane_run_registry](../../lib/exact_lane_run_registry.mli)
+  → [Standalone_lane](../../lib/runtime/standalone_lane.mli) · [Keeper_lane](../../lib/keeper/keeper_lane.mli)
 
 **Lane family (Lane 종류)**
 : 운영자가 한 목록에서 함께 읽는 Lane 종류의 묶음. 닫힌 타입 `Lane_id.family` 하나이고
@@ -1691,7 +1708,7 @@ status: reference
   `Lane_id.family`가 그 id를 가족으로 접는다. wire id는 `family/name` 꼴이다
   (`Lane_id.to_wire`, 구분자 `/`). TUI의 `Lanes` 개요는 모든 Lane family를 한 목록으로
   읽고, 각 가족은 따로 읽히므로 이 목록은 가족을 가로지르는 원자적 트랜잭션이 아니다
-  (`docs/guides/lane-inventory.md`). 위의 **Lane**(고정 실행 경로)이나 **Standalone Lane**
+  (`docs/guides/lane-inventory.md`). exact lane(**Internal Job**의 경로)이나 **Standalone Lane**
   (그 경로의 관찰)과 다른 층이다 — 이쪽은 운영자 목록의 행 분류다.
   → [Lane_id](../../lib/lane_registry/lane_id.ml) · [lane-inventory guide](../guides/lane-inventory.md)
 
@@ -1701,8 +1718,8 @@ status: reference
   `Keeper_chat_store`가 Keeper마다 append-only JSONL
   (`.masc/keeper_chat/<sanitized-name>.jsonl`)로 남긴다. Keeper는 다음 turn에서
   최근 직접 대화 층(`Keeper_world_observation_message_scope`)으로 이 대화를 읽는다.
-  경계: 위의 **Lane**(고정 실행 경로)과 다른 층이다 — Lane은 모델이 도는
-  exact-output 작업의 경로이고, chat lane은 Keeper에게 대화가 들어오고 결과가
+  경계: exact lane과 다른 층이다 — exact lane은 **Internal Job**이
+  도는 경로이고, chat lane은 Keeper에게 대화가 들어오고 결과가
   배달되는 표면이다. **Official Client Lane**(공식 클라이언트 실행 경로)과도
   다르다. heartbeat가 여는 자율 turn과 함께 Keeper turn을 시작하는 두 진입
   경로를 이룬다. 다른 축: Play Room 공용 대화는 Keeper chat store에
@@ -1745,7 +1762,7 @@ status: reference
   저장은 `POST /api/v1/runtime/models`가 받는다. 읽을 때의 revision이 바뀌었으면 충돌로
   거절해 새 순서를 덮어쓰지 않는다. 칸이 없는 순서는 거절하고, 순서를 지우는 것은 별도
   동작이다.
-  `[runtime.media]`의 칸과 내부 작업의 칸(**Exact-output route**)은 이 순서와 별개 축이다.
+  `[runtime.media]`의 칸과 내부 작업의 칸(**Internal Job**)은 이 순서와 별개 축이다.
   다만 쉬는 근거는 공유한다 — exact lane은 `Runtime_candidate_backpressure.candidate`를
   읽고 자기 관측을 되돌려 써서, 쉬는 슬롯을 형제 뒤로 강등한다(`Demotion`의 후보 강등과
   같은 불변식; #39077).
@@ -1781,8 +1798,8 @@ status: reference
 
 **Standalone Lane**
 : 서버가 내는 읽기 전용 LLM lane 관찰(`Standalone_lane_projection.snapshot_json`). 기존
-  admission·run registry를 서술할 뿐 제어 동작을 싣지 않는다. 위의 Lane
-  (고정 실행 경로) 일곱을 그린다 — Lane은 그 작업이 무엇을 실행할 수 있는지의 고정
+  admission·run registry를 서술할 뿐 제어 동작을 싣지 않는다. **Internal Job** 일곱의
+  exact lane을 그린다 — exact lane은 그 작업이 무엇을 실행할 수 있는지의 고정
   경로이고, Standalone Lane은 그 lane이 무엇을 실행할 수 있고 무엇을
   실행했는지의 관찰이다. 두 축을 함께 갖는다:
   - `status`(상태): `running`·`idle`·`degraded`·`no_retained_observation`·
@@ -2222,8 +2239,10 @@ status: reference
   자원은 그 자리에 남고 host가 제거하지 않는다(#45216).
   → [Lane_addon_lifecycle](../../lib/lane_addon/lane_addon_lifecycle.mli)
 
-**Lane Add-on**
-: 기존 MASC 원장과 실행 환경 위에 붙는 선택적 관측·관계·머신 호스팅 레이어. `msx-machine`·`dos-machine` Add-on worker가 호스팅하는 MSX·DOS 머신,
+**Lane Add-on (애드온, 플러그인)**
+: MASC에 설치해서 붙이는 기능 패키지. 화면의 한국어 안내는 플러그인이라고 부른다. 같은 것이다.
+  출력은 **Patchbay**의 잭으로도 나온다.
+  기존 MASC 원장과 실행 환경 위에 붙는 선택적 관측·관계·머신 호스팅 레이어. `msx-machine`·`dos-machine` Add-on worker가 호스팅하는 MSX·DOS 머신,
   Browser Lane의 세션, Keeper의 도구와 턴 소유권을 결합·재사용한다. 패키지 하나가 여러
   Lane 행을 제공할 수 있다. 패키지는 `lane.toml`의 `contributions`로 observe·derive·act
   기여를 선언하며, act 기여 패키지(예: `dos-world`·`operator-quiz`)는 `masc_lane_act` 도구로
@@ -2330,14 +2349,35 @@ status: reference
 : 모델·도구·재개 상태를 Agent Core가 소유하는지 공식 클라이언트가 소유하는지의 구분.
   → [Runtime_execution.t](../../lib/runtime/runtime_execution.mli)
 
-**Exact-output route**
-: Keeper의 목적별 단독 모델 작업(Librarian, Workspace memory curator, HITL auto judge,
-  Board attention)이 쓰는 실행 경로(`Agent_core.Exact_output`). 설정은 작업마다 칸의 목록을
+**Exact output**
+: 모델의 답을 정해진 JSON 꼴로만 받는 호출 방식(`Agent_core.Exact_output`). 도구를 주지 않고
+  완결된 답 하나를 받는다. "exact"는 답의 꼴을 두고 하는 말이고, 답의 내용이 맞다는 뜻이 아니다.
+  MASC는 원하는 schema를 프롬프트에 적어 보내고 답을 JSON으로 엄격하게 읽는다(`Json_syntax`).
+  둘러싼 글을 떼거나 고쳐 읽지 않는다. JSON으로 읽힌 답이 쓸 만한지는 부른 쪽의 도메인
+  검증기가 판정한다. API 계정과 공식 클라이언트에 같은 규칙을 쓴다.
+  경계: 이 말은 호출 방식이다. 그 방식으로 묻는 일은 **Internal Job**이고, Add-on의 작업도
+  이 방식으로 묻는다.
+  → [Exact_output](../../packages/agent_core/lib/llm_provider/exact_output.mli),
+  [Keeper_lane_cli_oneshot](../../lib/keeper/keeper_lane_cli_oneshot.mli)
+
+**Internal Job (내부 작업)**
+: Keeper 턴 밖에서 MASC가 모델에게 맡기는 정해진 일. 일곱이고(`Librarian`·`Hitl_auto_judge`·
+  `Board_attention`·`Verifier`·`Candle_appraiser`·`Librarian_memory`·
+  `Workspace_memory_curator`), 닫힌 타입 `Standalone_lane.t` 하나다. `Standalone_lane.all`이
+  열거하고 `to_id`가 이름을 적는다. `Runtime.exact_lane`은 이 타입을 그대로 쓴다.
+  Add-on이 가져오는 작업은 이 일곱과 별도로 `[runtime.addon_exact_lanes]`에 적는다.
+  코드와 설정은 이 작업이 도는 경로를 exact lane이라고 부른다. 화면은 내부 작업(Internal
+  jobs)이라고 쓴다. 설정은 작업마다 칸의 목록을
   `[runtime.exact_output_lanes.<작업>]`의 `steps`에 적고(`exact_output_lane_decl`), 적지 않은
   작업은 **Default Order**를 따른다. 칸 하나에 계정 하나가 답하는 부름을 슬롯이라고 부른다.
-  대부분의 exact route는 도구를 쓰지
-  않고 단일 완결 응답을 받아 도메인 검증기가 유효성을 판정하며, Keeper turn의
-  **Model Order**와는 다른 층이다. 단 **verifier_exact은 예외로 도구를 호출한다** —
+  Keeper turn의 **Model Order**와는 다른 층이다.
+  실행 기록의 `Exact_lane_run_registry.lane`은 `Librarian`·`Hitl_auto_judge`·
+  `Board_attention`·`Candle_appraiser` 넷이고, `lane_of_standalone`이 `Standalone_lane.t`를 이
+  타입으로 바꾼다(`Verifier`·`Librarian_memory`·`Workspace_memory_curator`는 `None`).
+  Verifier 검토는 Task·Goal 검증 기록에 남는다. `Librarian_memory`와
+  `Workspace_memory_curator`는 실행 기록을 남기지 않는다
+  (`Lane_run_identity.keeps_run_records`).
+  내부 작업은 **Exact output**으로 묻는다. 단 **verifier_exact은 예외로 도구를 호출한다** —
   판정(verdict)을 `report_review_verdict` 도구 호출 한 번으로 낸다
   (`lib/task/anti_rationalization.ml`: "The verdict channel is the
   report_review_verdict tool call, so every slot needs a tool-calling model"). 이 lane의
@@ -2354,8 +2394,8 @@ status: reference
     도구가 없어서 넘겨도 효과가 겹치지 않는다. 결과를 모르는 요청을 제공자가 이미 처리했다면
     한 번 더 과금된다(RFC-exact-lane-walks-one-slot-list Q1).
   - **공유 rate-limit 휴식**: 한 Exact-output slot의 runtime이 `Rate_limited` 응답으로
-    쉬는 동안 그 slot을 쉬지 않는 형제 뒤로 보낸다. Keeper turn walk와 Exact-output
-    route는 같은 runtime의 후보별 휴식 근거를 읽고 쓴다. 유효한 제공자 `Retry-After`는
+    쉬는 동안 그 slot을 쉬지 않는 형제 뒤로 보낸다. Keeper turn walk와 내부
+    작업은 같은 runtime의 후보별 휴식 근거를 읽고 쓴다. 유효한 제공자 `Retry-After`는
     그대로 보존하고, 쓸 수 있는 힌트가 없을 때만 설정된 바닥 시간을 fallback으로 쓰며
     fallback 상한을 적용한다. 선언 순서 또는 운영자 선호 순서는 각 무리 안에서 유지한다.
     이후 응답을 받으면 수락된 답과 의미 검증 거절 모두 휴식 근거를 지운다. CLI slot에는
@@ -2412,7 +2452,7 @@ status: reference
   - **안 읽히는 서비스 표 (`service_tables_unread`)**: 계정에도 카탈로그에도 없는 이름으로
     적은 `[runtime.services.<이름>]`. 거기 적은 계정 순서와 모델 창은 쓰이지 않는다. 부팅은
     막지 않고 startup report 에 올린다.
-  → [Exact_output](../../packages/agent_core/lib/llm_provider/exact_output.mli),
+  → [Standalone_lane](../../lib/runtime/standalone_lane.mli),
   [Exact_lane_run_registry](../../lib/exact_lane_run_registry.mli),
   [Runtime_exact_lane_backpressure](../../lib/runtime/runtime_exact_lane_backpressure.mli),
   [Keeper_board_attention_exact_flow](../../lib/keeper/keeper_board_attention_exact_flow.mli)
@@ -2429,6 +2469,16 @@ status: reference
   provider catalog의 `supports_parallel_tool_suppression`이며, 미선언이면 억제를
   요청할 수 없다. 이 요청 정책은 도구를 실행할 때의 동시성이나
   spawn으로 시작한 별도 에이전트의 동시 실행과 다르다.
+
+**Connector (커넥터)**
+: 메신저의 대화를 Keeper에게 들여오고 Keeper의 답을 내보내는 서버 안의 부분. Slack·Discord·
+  Telegram·iMessage 넷이고, 서버 프로세스 안에서 돈다. 대시보드 설정의 「외부 연결」 화면에서
+  연결한다. 같은 화면에 MCP 서비스의 연결도 있지만 MCP 서비스는 커넥터가 아니라 Keeper가
+  쓰는 도구의 출처다.
+  경계: 설치해서 붙이는 **Lane Add-on**이 아니다. 웹훅은 Add-on이다. 커넥터는 대화를
+  주고받는다. 초대한 손님의 글처럼 케이블을 따라 전하는 길은 **Patchbay**에서 잇는다.
+  → [Channel_gate_connector](../../lib/gate/channel_gate_connector.mli) ·
+  [커넥터 설정](../CONNECTOR-CONFIG-SCHEMA.md)
 
 **Connector Connection (커넥터 연결)**
 : TUI Runtime 화면의 Tools & Connectors 탭이 커넥터 하나의 연결에 대해 그리는 닫힌 다섯 값
@@ -2784,6 +2834,34 @@ status: reference
     반복은 `One_shot`·`Interval`·`Daily`·`Cron`이다.
   → [Schedule_domain](../../lib/schedule/schedule_domain.mli) · [Schedule_store](../../lib/schedule/schedule_store.mli) · [Schedule_runner](../../lib/schedule/schedule_runner.mli)
 
+**Patchbay (패치베이)**
+: 어떤 일이 생기면 어디로 보낼지 정하는 곳. 사건을 내보내는 출력 **Jack**에서 받을 입력
+  **Jack**으로 **Cable**을 잇는다. 이은 것은 **Patch** 파일에 저장되고, 사건이 생기면 서버가 맞는
+  케이블을 따라 전한다. 케이블마다 통과 기록이 남아 전했는지와 전하지 못한 까닭을 볼 수 있다.
+  대시보드에서는 **Lanes → Workflows → 패치베이**다.
+  경계: 패치베이는 보낼 곳을 정할 뿐 일을 하지 않는다. 일은 받은 Keeper·**Lane Add-on**·
+  **Fusion**이 한다. 바깥 서비스와 연결하는 것은 **Connector**와 웹훅 Add-on이다.
+  → [패치베이 연결하기](../guides/patchbay-walkthrough.md) ·
+  [Patchbay_signal](../../lib/patchbay/patchbay_signal.mli)
+
+**Patch (패치)**
+: 함께 켜고 끄는 케이블 한 묶음. 설정 폴더의 `patches/<id>.toml` 파일 하나이고, 머리글 `[patch]`의
+  `enabled`로 켜고 끈다. 주인은 셋 중 하나다(`Patchbay_toml.authority`) — 운영자가 보증한 것
+  (`operator_authority = true`), 한 사람의 것(`owner`), 둘 다 적지 않은 공유 패치.
+  → [Patchbay_toml](../../lib/patchbay/patchbay_toml.mli)
+
+**Jack (잭)**
+: 케이블을 꽂는 단자. `keeper:luna.out.turn_closed`처럼 모듈 주소, 방향(`out`·`in`), 포트 이름으로
+  적는다. 모듈은 Keeper·그룹·Task·Goal·Board·예약·도구·Add-on·Fusion처럼 사건을 내거나 받는
+  대상이다. 모듈마다 낼 수 있는 포트와 받을 수 있는 포트가 정해져 있다.
+  → [Patchbay_first_class](../../lib/patchbay_stage/patchbay_first_class.mli)
+
+**Cable (케이블)**
+: 출력 잭 하나에서 입력 잭 하나로 이은 선(`Patchbay_signal.cable`). `wake`는 받는 Keeper를 언제
+  깨울지 정한다 — `steer`·`now`·`at_tick`은 깨우고, `carry`는 깨우지 않고 다음 턴에 싣는다.
+  `when`은 통과시킬 사건을 고르고, `gate`는 조건이 맞을 때만 케이블을 연다.
+  → [Patchbay_signal](../../lib/patchbay/patchbay_signal.mli)
+
 **Fusion**
 : 여러 독립 판단을 모아 하나의 결론으로 합성하는 실행. 패널 구성원
   (panelist)들이 각자 답하고, 심판(judge)이 하나의 종합을 낸다. 실행 단위는 preset이며,
@@ -2836,7 +2914,7 @@ status: reference
   적으면 그 런타임 하나만 부른다. 적힌 이름이 순서도 런타임도 아니면 `Unknown_route`, 런타임의
   카탈로그 행이 없으면 `Route_unavailable` typed 실패다. 배포 preset 의 자리 이름은 같은 파일이
   선언한 순서여야 하며, 아니면 첫 실행이 아니라 빌드에서 잡힌다.
-  용어집 `Exact-output route`(Librarian 같은 단독 모델 작업의 목적별 실행 경로)와 다른
+  **Internal Job**(Librarian 같은 단독 모델 작업)의 칸과 다른
   층이다 — 이쪽은 **Model Order**를 지목한다.
   → [Fusion_seat](../../lib/fusion/fusion_seat.mli)
 

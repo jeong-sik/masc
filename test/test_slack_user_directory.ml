@@ -100,25 +100,25 @@ let test_mention_rewrite () =
   in
   check string "resolved mention becomes a name"
     "@KinoBot 뭔데"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U060QL6SV1V> 뭔데");
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U060QL6SV1V> 뭔데");
   check string "multiple mentions in one message"
     "@Vincent님, @KinoBot 확인 부탁"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U09L0RHPW7P>님, <@U060QL6SV1V> 확인 부탁");
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U09L0RHPW7P>님, <@U060QL6SV1V> 확인 부탁");
   check string "labelled escape uses the supplied label without a fetch"
     "@alice 안녕"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U000UNKNOWN0|alice> 안녕");
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U000UNKNOWN0|alice> 안녕");
   check string "unresolvable mention keeps its exact wire form"
     "<@U000UNKNOWN0> ping"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U000UNKNOWN0> ping");
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U000UNKNOWN0> ping");
   check string "channel, special and link escapes read as Slack shows them"
     "#general @here [link](https://example.com)"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "<#C123|general> <!here> <https://example.com|link>");
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "<#C123|general> <!here> <https://example.com|link>");
   check string "entities decode after the mentions are named"
     "a < b && @KinoBot > c"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "a &lt; b &amp;&amp; <@U060QL6SV1V> &gt; c");
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "a &lt; b &amp;&amp; <@U060QL6SV1V> &gt; c");
   check string "text without mentions is unchanged"
     "plain @text < unrelated >"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "plain @text < unrelated >")
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "plain @text < unrelated >")
 
 let test_empty_user_id_never_fetches () =
   let now_ref = ref 0.0 in
@@ -135,11 +135,11 @@ let test_mention_rewrite_malformed_tokens_pass_through () =
   let now_ref = ref 0.0 in
   let t, calls = directory ~now_ref [] in
   check string "unterminated mention stays verbatim" "<@U123"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U123");
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U123");
   check string "empty label keeps the wire form" "<@U000UNKNOWN0|> hi"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U000UNKNOWN0|> hi");
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U000UNKNOWN0|> hi");
   check string "short id stays verbatim" "<@U> hi"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U> hi");
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U> hi");
   check int "malformed tokens never fetch" 0 !calls
 
 let test_mention_rewrite_other_keeper_app_bot () =
@@ -151,13 +151,13 @@ let test_mention_rewrite_other_keeper_app_bot () =
   in
   check string "other Keeper app bot mention rewrites without users.info"
     "@sol 및 @luna 확인"
-    (D.render_text t ~channel:no_channels
+    (D.render_text (Some t) ~channel:no_channels
        ~self:(D.Bound_keeper { bot_user_id = "USELFBOT"; keeper_name = "sol" })
        ~known_keeper_of_bot
        "<@USELFBOT> 및 <@UOTHERBOT> 확인");
   check string "labelled other Keeper app bot mention prefers Keeper name"
     "@luna 안녕"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown ~known_keeper_of_bot
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown ~known_keeper_of_bot
        "<@UOTHERBOT|LunaSlackBot> 안녕");
   check int "known keeper bots never call users.info" 0 !calls
 
@@ -175,11 +175,25 @@ let test_mention_reads_by_what_the_host_remembers () =
   in
   check string "looked up, stored, or left as written"
     "@Vincent @Ada <@U3>"
-    (D.render_text t ~channel:no_channels ~self:D.Bot_user_id_unknown ~remembered
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown ~remembered
        "<@U1> <@U2> <@U3>");
   check (list (pair string (option string))) "each lookup is told, a failure as none"
     [ ("U1", Some "Vincent"); ("U2", None); ("U3", None) ]
     (List.rev !told)
+
+(* With no directory there is nobody to ask, and what is known without asking
+   still names a mention. *)
+let test_mentions_without_a_directory () =
+  let remembered ~user_id = function
+    | Some _ -> fail "nobody was looked up"
+    | None -> if String.equal user_id "U2" then Some "Ada" else None
+  in
+  check string "itself, another Keeper, a stored name, Slack's label, and an id"
+    "@sol @luna @Ada @alice <@U4>"
+    (D.render_text None ~channel:no_channels
+       ~self:(D.Bound_keeper { bot_user_id = "USELFBOT"; keeper_name = "sol" })
+       ~known_keeper_of_bot:(fun id -> if String.equal id "UOTHERBOT" then Some "luna" else None)
+       ~remembered "<@USELFBOT> <@UOTHERBOT> <@U2> <@U3|alice> <@U4>")
 
 let () =
   run "slack_user_directory"
@@ -198,6 +212,7 @@ let () =
           test_case "rewrite" `Quick test_mention_rewrite;
           test_case "host remembers names" `Quick
             test_mention_reads_by_what_the_host_remembers;
+          test_case "no directory" `Quick test_mentions_without_a_directory;
           test_case "rewrite other keeper app bot" `Quick
             test_mention_rewrite_other_keeper_app_bot;
           test_case "malformed tokens pass through" `Quick

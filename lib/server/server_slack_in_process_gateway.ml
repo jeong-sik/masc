@@ -187,8 +187,9 @@ let fork_conversation ~conversation ~is_app_mention =
   | None, false -> false
 
 (* A guest enters the Keeper's ordinary queue. Forks cannot carry guest
-   authority, and only an owner's message may use the Keeper's directory,
-   previous viewing context or receipt reaction. *)
+   authority, and only an owner's message brings what its writer was viewing,
+   gets a receipt reaction, or makes the app ask Slack for a name. A guest's
+   reads by the names on record. *)
 type writer = Owner_message | Guest_message
 
 let slack_delivery ~app ~writer ~registration ~bot_user_id ~conversation ~is_app_mention ~team_id ~channel_id
@@ -695,7 +696,7 @@ let record_inbound ~(app : gateway_app) ~writer ~registration ~context_cache ~cl
   let channel_name =
     match writer with
     | Owner_message -> resolve_channel_name ~clock ~base_dir ~app ~channel_id
-    | Guest_message -> None
+    | Guest_message -> Keeper_slack_channel_names.recall ~keeper_name ~channel_id
   in
   record_external_attention ~admission ~base_dir ~keeper_name ~team_id ~channel_id
     ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
@@ -895,37 +896,36 @@ let remembered_user_name ~base_dir ~user_id user_name =
    [decode_event], so [mentions_bot] was already detected on the raw wire
    text. A mention [users.info] does not name reads by the name seen before,
    as the author's does, because what is written here is what the transcript
-   keeps. Without a directory a mention is named by the label Slack wrote
-   into it or by that stored name. *)
-let render_text ~(app : gateway_app) ~base_dir ?user_directory ?bot_user_id text =
+   keeps. On a guest's account nobody is asked, and the names on record are
+   the ones that stand. *)
+let render_text ~(app : gateway_app) ~base_dir ~writer ?user_directory ?bot_user_id text =
   let keeper_name = app.keeper_name in
+  let directory =
+    match writer with
+    | Owner_message -> user_directory
+    | Guest_message -> None
+  in
+  let self : Slack_user_directory.self =
+    match bot_user_id with
+    | None -> Slack_user_directory.Bot_user_id_unknown
+    | Some bot_user_id -> Slack_user_directory.Bound_keeper { bot_user_id; keeper_name }
+  in
   (* A channel mention Slack left unlabelled is named by the channels this
      app's bot is in, never another app's (RFC
-     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4). *)
-  let channel ~channel_id = Keeper_slack_channel_names.recall ~keeper_name ~channel_id in
+     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4).
+     A guest may not be in that channel, and Slack hides a private one's name
+     from whoever is not (D5), so theirs stays an id. *)
+  let channel ~channel_id =
+    match writer with
+    | Owner_message -> Keeper_slack_channel_names.recall ~keeper_name ~channel_id
+    | Guest_message -> None
+  in
   let usergroup ~usergroup_id =
     Keeper_slack_usergroup_names.recall ~base_dir ~usergroup_id
   in
-  let remembered = remembered_user_name ~base_dir in
-  match user_directory with
-  | None ->
-    let user ~user_id ~label =
-      match label with
-      | Some _ -> label
-      | None -> remembered ~user_id None
-    in
-    Slack_wire_text.render ~user ~channel ~usergroup text
-  | Some directory ->
-    let self : Slack_user_directory.self =
-      match bot_user_id with
-      | None -> Slack_user_directory.Bot_user_id_unknown
-      | Some bot_user_id ->
-        Slack_user_directory.Bound_keeper { bot_user_id; keeper_name }
-    in
-    Slack_user_directory.render_text directory ~self
-      ~known_keeper_of_bot:(fun user_id ->
-        Slack_apps.keeper_name_of_bot_user_id ~user_id)
-      ~remembered ~usergroup ~channel text
+  Slack_user_directory.render_text directory ~self
+    ~known_keeper_of_bot:(fun user_id -> Slack_apps.keeper_name_of_bot_user_id ~user_id)
+    ~remembered:(remembered_user_name ~base_dir) ~usergroup ~channel text
 
 let remember_resolved_names ~base_dir ev =
   map_event_name (remembered_user_name ~base_dir) ev
@@ -1899,11 +1899,12 @@ let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_direct
   let submit ~channel_id ~conversation ~event_team_id ~event_id ~user_id ~thread_ts
       ~sender_team_id ~text =
     let admit writer registration =
-      let ev, render =
+      let ev =
         match writer with
-        | Owner_message -> named ev, render_text ~app ~base_dir ?user_directory ?bot_user_id
-        | Guest_message -> ev, Fun.id
+        | Owner_message -> named ev
+        | Guest_message -> ev
       in
+      let render = render_text ~app ~base_dir ~writer ?user_directory ?bot_user_id in
       match record_event ~app ~writer ~registration ~render ~context_cache ~clock ~base_dir ~team_id ev with
       | None -> Ok (Gw.Intentionally_ignored Gw.Bot_echo)
       | Some (Error detail) -> ingress_refusal detail
@@ -2210,7 +2211,8 @@ let handle_ambient ~(app : gateway_app) ~ingress ~dispatch_for_delivery ?user_di
        remembered_user_name ~base_dir ~user_id
          (resolved_user_name ?user_directory ~user_id user_name)
      in
-     let render = render_text ~app ~base_dir ?user_directory ?bot_user_id in
+     let render =
+       render_text ~app ~base_dir ~writer:Owner_message ?user_directory ?bot_user_id in
      let authored_text = render text in
      let written_text = Keeper_chat_slack.shown_text ~render ~text blocks in
      let text = Gw.text_with_files ~text:written_text ~files in

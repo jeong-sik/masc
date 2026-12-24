@@ -751,6 +751,49 @@ let test_history_names_the_held_tool () =
     | Ok _ | Error _ -> Alcotest.fail "the decision history does not hold one row")
 ;;
 
+(* The arguments of a held call are a text the server printed. A field of that
+   name in another request is the caller's, and so is a command: what a shell runs
+   in it stays in sight. *)
+let test_only_a_review_reads_its_arguments_as_json () =
+  with_workspace (fun config keeper_name ->
+    let commands =
+      [ {|{"db_password":1} // ; run1|}
+      ; {|{"db_password":1} /* ; run1 ; */|}
+      ; "{\"db_password\":\n\"run1\"\n}"
+      ]
+    in
+    let text command password =
+      Yojson.Safe.to_string (`Assoc [ "command", `String command; "db_password", password ])
+    in
+    List.iter
+      (fun command ->
+         let arguments = text command (`String "fake one") in
+         let input = `Assoc [ "tool", `String "Execute"; "arguments", `String arguments ] in
+         let call = { (judged_request config keeper_name) with input } in
+         let entry = pending ~base_path:call.base_path (park call) in
+         let shown tool_name =
+           (Masc.Keeper_approval_queue_projection.shown_input { entry with tool_name }).input
+           |> Json_util.assoc_string_opt "arguments"
+         in
+         List.iter
+           (fun review ->
+              Alcotest.(check (option string)) "the held call's password is masked, its command is not"
+                (Some (text command (`String "[REDACTED]")))
+                (shown (Gate.scoped_review_operation review)))
+           [ Gate.Person_only; Gate.Judge_first ];
+         Alcotest.(check (option string)) "another request's text stays" (Some arguments)
+           (shown "identity_call");
+         let direct = `Assoc [ "command", `String command ] in
+         let shown =
+           Masc.Keeper_approval_queue_projection.shown_input
+             { entry with tool_name = "tool_execute"; input = direct }
+         in
+         Alcotest.(check string) "a command stays" (Yojson.Safe.to_string direct)
+           (Yojson.Safe.to_string shown.input);
+         Alcotest.(check bool) "and is not said to be masked" false shown.masked)
+      commands)
+;;
+
 let test_judge_answer_runs_once () =
   with_workspace (fun config keeper_name ->
     ignore (Mode.set config ~actor:"operator" Mode.Always_allow |> get Fun.id);
@@ -829,6 +872,8 @@ let () =
         ; Alcotest.test_case "the judge's answer runs one call" `Quick test_judge_answer_runs_once
         ; Alcotest.test_case "the history names the held tool" `Quick
             test_history_names_the_held_tool
+        ; Alcotest.test_case "only a review reads its arguments as JSON" `Quick
+            test_only_a_review_reads_its_arguments_as_json
         ; Alcotest.test_case "a person answers what the judge left" `Quick
             test_a_person_answers_what_the_judge_left ] )
     ; ( "external services lane in Manual"

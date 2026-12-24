@@ -47,22 +47,14 @@ let rec mask_json ~under_secret = function
             key, mask_json ~under_secret:(under_secret || is_secret key) value)
          fields)
   | `List items -> `List (List.map (mask_json ~under_secret) items)
-  | (`String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) when under_secret ->
-    `String "[REDACTED]"
-  | `String text -> `String (mask_json_text text)
-  | (`Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) as leaf -> leaf
-
-(* A call held over outside text keeps its arguments as the text of an object.
-   A text with nothing to mask stays as it was written. *)
-and mask_json_text text =
-  let trimmed = String.trim text in
-  if not (String.starts_with ~prefix:"{" trimmed || String.starts_with ~prefix:"[" trimmed)
-  then text
-  else (
-    match Yojson.Safe.from_string trimmed with
-    | exception Yojson.Json_error _ -> text
-    | json ->
-      let masked = Yojson.Safe.to_string (mask_json ~under_secret:false json) in
-      if String.equal masked (Yojson.Safe.to_string json) then text else masked)
+  | (`String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) as leaf ->
+    if under_secret then `String "[REDACTED]" else leaf
 
 let mask_json json = mask_json ~under_secret:false json
+
+let mask_json_text text =
+  match Yojson.Safe.from_string text with
+  | exception Yojson.Json_error _ -> text
+  | json ->
+    let masked = mask_json json in
+    if Yojson.Safe.equal masked json then text else Yojson.Safe.to_string masked

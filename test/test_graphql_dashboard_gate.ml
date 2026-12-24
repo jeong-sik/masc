@@ -296,7 +296,8 @@ let test_only_a_decider_gets_the_original_input () =
   in
   let held password = `Assoc [ "arguments", `String (Yojson.Safe.to_string (call password)) ] in
   let named = submit_input "migrates" (call "fake one") in
-  let wrapped = submit_input "held" (held "fake one") in
+  let review = Keeper_gate_types.(scoped_review_operation Person_only) in
+  let wrapped = submit_input review (held "fake one") in
   let rows ?authz_state caller =
     let open Yojson.Safe.Util in
     exec_ok ~config ~caller ?authz_state ~reads_keeper:(String.equal "mine-keeper")
@@ -330,7 +331,7 @@ let test_only_a_decider_gets_the_original_input () =
            (to_string_option (field tool "originalInputJson"));
          Alcotest.(check bool) (who ^ ": its preview, " ^ tool) false
            (contains_substring ~needle:"fake one" (to_string (field tool "inputPreview"))))
-      [ "migrates", call "[REDACTED]", named; "held", held "[REDACTED]", wrapped ];
+      [ "migrates", call "[REDACTED]", named; review, held "[REDACTED]", wrapped ];
     Alcotest.(check string) (who ^ ": a call without a secret is as it was") plain
       (to_string (field "lists" "inputJson"));
     Alcotest.(check bool) (who ^ ": and is not said to be masked") false

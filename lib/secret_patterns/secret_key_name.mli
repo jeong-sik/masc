@@ -13,5 +13,11 @@ val is_secret : string -> bool
 
 val mask_json : Yojson.Safe.t -> Yojson.Safe.t
 (** Every string, number, boolean and null at or below such a name as
-    [[REDACTED]]. The names, the objects and the lists stay. A string that is
-    itself the text of an object or a list is masked the same way inside. *)
+    [[REDACTED]]. The names, the objects and the lists stay, and so does every
+    other string: a command can read as JSON and still run what is in it. *)
+
+val mask_json_text : string -> string
+(** {!mask_json} of the JSON a text holds. A text with nothing to mask, or that
+    is no JSON, stays as written. Only for a text the server printed from JSON
+    itself. In a command it would hide what runs: the parser drops comments, and
+    in [{"db_password":1} // ; ./run.sh] the shell runs what is behind one. *)

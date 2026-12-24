@@ -191,11 +191,22 @@ let test_a_key_name_says_its_value_is_a_secret () =
   check string "every value below the name"
     {|{"db_password":"[REDACTED]","credentials":{"user":"[REDACTED]","pins":["[REDACTED]"]},"run":"./next.sh"}|}
     (masked {|{"db_password":"fake one","credentials":{"user":"a","pins":[7]},"run":"./next.sh"}|});
-  check string "the text of an object inside a string"
-    {|{"arguments":"{\"db_password\":\"[REDACTED]\",\"run\":\"./next.sh\"}"}|}
-    (masked {|{"arguments":"{\"db_password\": \"fake one\", \"run\": \"./next.sh\"}"}|});
-  let plain = {|{"arguments":"{ \"run\": \"./next.sh\" }","note":"{ not json"}|} in
-  check string "a text without a secret stays as written" plain (masked plain)
+  check string "the text of an object"
+    {|{"db_password":"[REDACTED]","run":"./next.sh"}|}
+    (Secret_key_name.mask_json_text {|{"db_password": "fake one", "run": "./next.sh"}|});
+  List.iter
+    (fun text -> check string "stays as written" text (Secret_key_name.mask_json_text text))
+    [ {|{ "run": "./next.sh" }|}; "{ not json"; "" ];
+  (* A shell runs [run1] in each. *)
+  List.iter
+    (fun command ->
+       let input = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
+       check string "a command that reads as JSON" input (masked input);
+       check string "also in the text of the arguments" input (Secret_key_name.mask_json_text input))
+    [ {|{"db_password":1} // ; run1|}
+    ; {|{"db_password":1} /* ; run1 ; */|}
+    ; "{\"db_password\":\n\"run1\"\n}"
+    ]
 
 let () =
   run "approval_text_mask"

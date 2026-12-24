@@ -2,22 +2,21 @@
 let sanitize_parts parts =
   let rec redact prev_sensitive acc = function
     | [] -> String.concat " " (List.rev acc)
-    | part :: rest ->
+    | word :: rest ->
       let part =
-        if prev_sensitive && part <> ""
+        if prev_sensitive && word <> ""
         then "[REDACTED]"
         else
-          part
+          word
           |> Url_userinfo.redact_text
           |> Secret_patterns.redact_inline_secret_assignment
           |> Secret_patterns.redact_text
           (* A word can be a whole command: the script of [sh -c]. *)
           |> Command_secret_mask.redact_command
       in
-      let next_sensitive =
-        List.mem (String.lowercase_ascii part) Secret_patterns.sensitive_cli_flags
-      in
-      redact next_sensitive (part :: acc) rest
+      (* Asked of the word as it came: in [--with-token --password x] the second
+         flag is hidden as a value, and [x] is still one. *)
+      redact (Command_secret_mask.is_secret_flag word) (part :: acc) rest
   in
   redact false [] parts
 ;;

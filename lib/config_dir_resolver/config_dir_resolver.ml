@@ -395,18 +395,10 @@ let log_resolution ?(context = "ConfigDir") () =
   if claim_new_signature last_logged_resolution_signature signature
   then Log.Config.info "[%s] resolved: %s" context signature
 
-(* .masc/<sub> sub-directory accessors.
-
-   Layout SSOT: callers stop computing base_path plus .masc child paths
-   and instead route through these helpers. The directory structure decision
-   ([auth], [credentials], [repos], etc.) lives in this single module
-   so that future relocations need a single edit + a CI gate to enforce. *)
+(* .masc/<sub> sub-directory accessors. *)
 
 let masc_root ~base_path =
   Common.masc_dir_from_base_path ~base_path
-
-let auth_dir ~base_path =
-  Common.auth_dir_from_base_path ~base_path
 
 let operator_dirname = "operator"
 

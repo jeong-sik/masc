@@ -240,6 +240,26 @@ let suspend ~source ?runtime_lane ~config ~keeper_name ~operation_id ~session_di
        | Ok _ as confirmed -> confirmed
        | Error diagnostic -> retain_for_reconciliation binding diagnostic)
 
+type reconcile_error = Owner_stopping | Not_reconciled of string
+
+let not_reconciled result = Result.map_error (fun detail -> Not_reconciled detail) result
+
+let owner_answer result =
+  Result.map_error
+    (function
+      | Owner.Command_lookup_failed Owner.Inventory_stopping
+      | Owner.Command_rejected Keeper_owner_error.Owner_stopping -> Owner_stopping
+      | ( Owner.Command_lookup_failed
+            ( Owner.Inventory_not_installed _ | Owner.Owner_not_found _
+            | Owner.Owner_unavailable _ | Owner.Owner_initialization_failed _ )
+        | Owner.Command_lifecycle_reserved _
+        | Owner.Command_rejected
+            ( Keeper_owner_error.Reducer_rejected _ | Keeper_owner_error.Operation_rejected _
+            | Keeper_owner_error.Store_unavailable _ | Keeper_owner_error.Store_fenced _
+            | Keeper_owner_error.Owner_closed ) ) as error ->
+        Not_reconciled (Owner.command_error_to_string error))
+    result
+
 (* One waiting request. It keeps the answer that [Approvals.answer] takes from
    its approvals. Whether it can still go on is not asked here: [load] asks, and
    ends it with a reason when it cannot. *)
@@ -249,7 +269,7 @@ let settle_wait ~base_path ~keeper_name (operation_id, (state : Semantic.gate_wa
   | None ->
     let read obligation (readings, failures) =
       match observe ~base_path ~keeper_name obligation with
-      | Error detail -> Approvals.Undecided :: readings, detail :: failures
+      | Error detail -> Approvals.Undecided :: readings, Not_reconciled detail :: failures
       | Ok None ->
         Approvals.Lost {Semantic.obligation; decision=Semantic.Gate_record_lost} :: readings, failures
       | Ok (Some observed) ->
@@ -261,23 +281,23 @@ let settle_wait ~base_path ~keeper_name (operation_id, (state : Semantic.gate_wa
     match Approvals.answer readings with
     | None -> failures
     | Some resolution ->
-      (match Owner.resolve_direct_gate ~base_path ~keeper_name ~operation_id ~resolution with
+      (match Owner.resolve_direct_gate ~base_path ~keeper_name ~operation_id ~resolution |> owner_answer with
        | Ok (_ : Keeper_chat_operation.t) -> failures
-       | Error error -> Owner.command_error_to_string error :: failures)
+       | Error error -> error :: failures)
 
 let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
   let base_path = config.Workspace.base_path and keeper_name = meta.name in
-  let* bindings = Owner.direct_gate_bindings ~base_path ~keeper_name |> owner in
+  let* bindings = Owner.direct_gate_bindings ~base_path ~keeper_name |> owner_answer in
   let* () = List.fold_left (fun result (operation_id, binding) ->
     let* () = result in
     let prepared = match binding.Semantic.unconfirmed_wait with
       | Some waiting -> Ok waiting
       | None -> prepare_binding ~config ~keeper_name binding in
     match prepared with
-    | Error detail -> Log.Keeper.warn "Gate preparation remains pending: %s" detail; Ok ()
+    | Error detail -> Log.Keeper.warn ~keeper_name "Gate preparation remains pending: %s" detail; Ok ()
     | Ok waiting ->
       let confirm () =
-        let* () = match waiting.Semantic.checkpoint with
+        let* () = not_reconciled @@ match waiting.Semantic.checkpoint with
           | Semantic.Official_client _ -> Ok ()
           | Semantic.Agent_core reference ->
             let session_dir = Keeper_fs.keeper_session_dir config (Keeper_id.Trace_id.to_string reference.trace_id) in
@@ -295,16 +315,22 @@ let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
               | Some scope when Keeper_execution_scope_id.equal scope (Keeper_execution_scope_id.direct_operation operation_id) -> Ok ()
               | Some _ | None -> Error "unconfirmed Gate checkpoint belongs to another operation" in
             confirm_retention (Checkpoint.retain_exact_snapshot ~session_dir snapshot) in
-        Owner.reconcile_direct_gate_binding ~base_path ~keeper_name ~operation_id ~binding ~waiting |> owner in
+        Owner.reconcile_direct_gate_binding ~base_path ~keeper_name ~operation_id ~binding ~waiting |> owner_answer in
       (match confirm () with
        | Ok () -> Ok ()
-       | Error detail ->
-         Log.Keeper.warn "Gate source reconciliation remains pending: %s" detail;
+       | Error Owner_stopping -> Error Owner_stopping
+       | Error (Not_reconciled detail) ->
+         Log.Keeper.warn ~keeper_name "Gate source reconciliation remains pending: %s" detail;
          Ok ())) (Ok ()) bindings in
-  let* waits = Owner.direct_gate_waits ~base_path ~keeper_name |> owner in
-  match List.concat_map (settle_wait ~base_path ~keeper_name) waits with
-  | [] -> Ok ()
-  | (_ :: _) as failures -> Error (String.concat "; " failures)
+  let* waits = Owner.direct_gate_waits ~base_path ~keeper_name |> owner_answer in
+  let failures = List.concat_map (settle_wait ~base_path ~keeper_name) waits in
+  let details = List.filter_map (function
+    | Not_reconciled detail -> Some detail
+    | Owner_stopping -> None) failures in
+  match failures, details with
+  | [], _ -> Ok ()
+  | _ :: _, [] -> Error Owner_stopping
+  | _ :: _, _ :: _ -> Error (Not_reconciled (String.concat "; " details))
 
 let decision_input ~(obligation : Semantic.gate_obligation) ~decided content =
   let encoded = Yojson.Safe.to_string (`Assoc ["approval_id", `String obligation.approval_id;

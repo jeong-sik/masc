@@ -1206,7 +1206,10 @@ let test_every_approval_wait_gets_its_answer () =
            |> Result.map_error Keeper_approval_queue_result.grant_error_to_string))
          .progress
        = Spent None);
-    get (Keeper_direct_gate_continuation.reconcile ~config ~meta);
+    (match Keeper_direct_gate_continuation.reconcile ~config ~meta with
+     | Ok () -> ()
+     | Error Keeper_direct_gate_continuation.Owner_stopping -> fail "the Owner is stopping"
+     | Error (Keeper_direct_gate_continuation.Not_reconciled detail) -> fail detail);
     await ~clock all_ended;
     let outcome (id, _) =
       match command_ok (Registry.exact_operation ~base_path ~keeper_name id) with

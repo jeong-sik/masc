@@ -1313,10 +1313,16 @@ let run_cycle_and_settle_lane ~run ~settle ~lane_of_outcome =
    once. Reconciliation also reads the session checkpoint, and here it never
    overlaps this Keeper's own autonomous turn. A lane that starts at rest runs
    it before that rest. *)
-let reconcile_gate_continuations ~(ctx : _ context) ~meta =
+let reconcile_gate_continuations ~(ctx : _ context) ~(meta : keeper_meta) =
   match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta with
   | Ok () -> ()
-  | Error detail -> Log.Keeper.warn "Gate continuation reconciliation: %s" detail
+  | Error Keeper_direct_gate_continuation.Owner_stopping ->
+    (* The shutdown boundary of [owner_turn_rejection_cycle_status]. *)
+    Log.Keeper.debug
+      ~keeper_name:meta.name
+      "Gate continuation reconciliation left to the next start: the Owner is stopping"
+  | Error (Keeper_direct_gate_continuation.Not_reconciled detail) ->
+    Log.Keeper.warn ~keeper_name:meta.name "Gate continuation reconciliation: %s" detail
 ;;
 
 let run_keepalive_unified_turn

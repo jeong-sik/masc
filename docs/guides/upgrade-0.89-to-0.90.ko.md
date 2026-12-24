@@ -24,6 +24,9 @@
 이 문서의 명령은 아래 변수를 씁니다. 같은 셸에서 이어서 실행하세요. `BASE`는
 `.masc` 폴더가 **들어 있는** 폴더입니다. `jq`와 `python3`가 필요합니다.
 
+**시험하지 않은 환경이 있습니다.** 백업과 되돌리기 명령은 Linux에서 bash와 dash로 돌려 봤습니다.
+macOS와 실제 Slack·Discord에 연결한 서버에서는 돌려 보지 않았습니다.
+
 ```sh
 # [준비-1]
 BASE=/path/to/workspace
@@ -97,12 +100,13 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 묻거나 앱의 소스에서 위 이름을 찾습니다.
 
 **HTTP 주소, 이벤트, 지표를 읽는 도구.** 다음은 모두 없어집니다
-(#62222, #62223, #62286, #62289).
+(#62222, #62223, #62286, #62289, #62380).
 
 | | 없어지는 것 |
 |---|---|
 | 주소 | `/api/v1/operator`, `/api/v1/keepers/asks`. Keeper의 질문은 GraphQL `Query.keeperAsks`로 읽습니다 |
 | 주소, `/api/v1/dashboard/` 아래 | `shell`, `project-snapshot`, `execution`, `execution/publication`, `execution-trust`, `bootstrap`, `goals/candle`, `tasks/search-text`, `tasks/detail`, `tasks/deletions`, `tasks/deletions/retry`, `telemetry`, `telemetry/summary` |
+| 주소, `/api/v1/keepers/<이름>/` 아래 | `metrics`, `board-attention/status`, `chat/history/initial-reply`, `file-changes`, `trajectory`, `transitions`, `lifecycle`, `eval`, `state-diagram`. 앞의 둘은 GraphQL로 읽습니다 |
 | 이벤트 | `execution_snapshot`, `operator_snapshot`, `operator_digest`, `project_snapshot`, `transport_health_snapshot`, `workspace_message_delivery_changed` |
 | 응답 헤더 | `x-masc-execution-publication-epoch` |
 | 지표 | `masc_dashboard_execution_render_phase_seconds`, `masc_dashboard_snapshot_latency_seconds`, `masc_dashboard_metric_all_zeros`, `masc_keeper_lifecycle_malformed_total`, `masc_telemetry_unified_source_read_failures_total`, `masc_tool_assignment_telemetry_failures_total`. 이 지표로 만든 알림은 더는 울리지 않습니다 |
@@ -116,6 +120,8 @@ WATCHERS=/path/to/monitoring-config
 grep -rnE \
   -e '/api/v1/(operator|keepers/asks)([^a-zA-Z/_-]|$)' \
   -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram)([^a-zA-Z/_-]|$)' \
+  -e 'MASC_KEEPER_MEMORY_OS_(RECALL|LIBRARIAN)' \
   -e '(execution_snapshot|operator_snapshot|operator_digest|project_snapshot|transport_health_snapshot|workspace_message_delivery_changed|x-masc-execution-publication-epoch)' \
   -e 'masc_(dashboard_execution_render_phase_seconds|dashboard_snapshot_latency_seconds|dashboard_metric_all_zeros|keeper_lifecycle_malformed_total|telemetry_unified_source_read_failures_total|tool_assignment_telemetry_failures_total)' \
   -e '(SYSTEM_LOG|preservedLaneSettings|skippedLanes|MASC_PORT|--print-port|disconnect_account)' \
@@ -134,19 +140,26 @@ grep -rnE \
 - `POST /api/v1/runtime/models`의 `disconnect_account`를 부르는 스크립트는 `with_steps`에
   `true`나 `false` 대신, 함께 지워도 되는 단계의 목록을 보냅니다. 예:
   `[{"order": "main", "step": 1}]` (#62202).
+- 환경 변수 `MASC_KEEPER_MEMORY_OS_RECALL`과 `MASC_KEEPER_MEMORY_OS_LIBRARIAN`의 값이
+  `enabled`나 `disabled`이면 `true`나 `false`로 바꿉니다. 0.90.0은 두 낱말을 잘못된 값으로
+  봅니다. `true`와 `false`는 0.89.0도 읽으니 지금 바꿔도 됩니다 (#62329).
 - **환경 변수 `MASC_PORT`는 이름이 `MASC_HTTP_PORT`로 바뀌었습니다.** `install.sh`,
   `start-masc.sh`, `scripts/run-local.sh`, `masc-tui`가 모두 새 이름만 읽습니다. 옛
   이름을 남겨 두면 오류 없이 무시되고 작업 공간에 저장된 포트나 8935를 씁니다.
   `start-masc.sh --print-port`는 없어졌습니다 (#62255).
 
-**직접 만든 MCP 클라이언트.** 오래 걸리는 일을 다루는 `tasks/` 메서드를 부를 때만
-해당합니다 (#62345).
+**직접 만든 MCP 클라이언트.** 오래 걸리는 일을 다루는 `tasks/` 메서드를 부르거나, 요청에
+`io.modelcontextprotocol/tasks`를 지원한다고 적을 때만 해당합니다 (#62345, #62437).
 
 - `tasks/result`와 `tasks/list`가 없어졌습니다. 끝난 일의 결과나 오류는 `tasks/get`의 답에
   들어 있습니다.
 - `tools/call`의 `params.task`는 무시합니다. 보통 호출로 실행합니다.
 - `tasks/get`과 `tasks/cancel`은 요청에 `io.modelcontextprotocol/tasks`를 지원한다고 적어야
   받습니다. 적지 않으면 `-32021`로 거절합니다.
+- `tools/call`에 지원한다고 적으면, 2초 안에 끝나지 않은 호출은 결과 대신 `taskId`를 먼저
+  받습니다. 일은 계속되고 결과는 `tasks/get`으로 읽습니다. `taskId`를 다루지 못하는
+  클라이언트는 지원한다고 적지 않습니다. 그러면 전처럼 끝난 뒤에 결과를 받습니다. 시간은
+  `[transport]`의 `mcp_task_after_sec`로 바꿉니다.
 
 ### 1-2. 고칠 파일 찾기
 
@@ -666,6 +679,10 @@ curl -fsS "$SERVER/health?full=1" |
 Add-ons**에 `trpg-table`이 붙었고 캠페인이 보이는지 확인합니다. 3-5를 했다면 새 이름의
 감정사가 붙었는지 봅니다.
 
+**Music Studio를 쓰면 0.90.0 소스에서 `scripts/install-alphatex.sh`를 다시 실행합니다.** 새
+대시보드와 전에 설치한 Studio는 함께 재생되지 않습니다. 대시보드를 소스에서 직접 빌드한다면
+`cargo`도 필요합니다. 없으면 대시보드는 빌드되지만 Studio에서 소리가 나지 않습니다 (#62395).
+
 ### 5-2. 없어진 프롬프트에 저장한 글
 
 [찾기-1]의 「5-2」에 출력이 있을 때만 합니다. 0.90.0은 쓰는 곳이 없던 프롬프트 33개를
@@ -1081,3 +1098,5 @@ mv -f "$F.before-orders" "$F"
 - [새로-1]을 실행했다면 `runtime.toml` 옆의 `runtime.toml.before-orders`를 지웁니다.
 - `.masc/mcp-tasks/`에 0.89.0이 남긴 파일은 필요한 결과를 옮긴 뒤, 이 작업 공간을 쓰는 서버를
   모두 멈추고 지울 수 있습니다. 0.90.0이 남긴 결과도 같은 폴더에 있으면 함께 지워집니다.
+  0.90.0도 `taskId`를 준 호출의 결과를 이 폴더에 남기고 스스로 지우지 않습니다. 도구가 돌려준
+  내용이 가려지지 않은 채 들어 있습니다 (#62437).

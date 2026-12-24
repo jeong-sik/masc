@@ -1077,7 +1077,8 @@ let test_music_studio_routes () =
 ;;
 
 (* The page's player gets an instrument of the SoundFont that the workspace
-   plays with, and keeps it until that file is another one. *)
+   plays with, and keeps it until that file is another one, or the server's
+   program, whose rules cut it out. *)
 let test_music_instrument_route () =
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
   let admin = Masc_test_rbac_fixture.admin_headers fx in
@@ -1119,6 +1120,17 @@ let test_music_instrument_route () =
   check bool "another instrument has another tag" false (String.equal (tag first) (tag (get "0" "1")));
   write font (file ^ "\000");
   check int "another file is sent" 200 (get ~headers:[ "if-none-match", tag first ] "0" "0").status;
+  let read ?(holding = "") executable =
+    match Server_routes_http_routes_music.For_testing.read_instrument ~executable
+        ~holds_tag:(String.equal holding) ~path:font ~bank:0 ~program:0 with
+    | Ok (etag, bytes) -> etag, Option.is_some bytes
+    | Error _ -> fail "the instrument was read before" in
+  let old_tag, sent = read (Some "old") in
+  check bool "a page without it gets it" true sent;
+  check bool "the same program sends nothing again" false (snd (read ~holding:old_tag (Some "old")));
+  check bool "another program sends it again" true (snd (read ~holding:old_tag (Some "new")));
+  check string "a program that cannot be read has the instrument's own tag"
+    (Http_server_eio.Response.etag_of_body (get "0" "0").body) (fst (read None));
   List.iter (fun (bank, program) -> refused "no such instrument" 404 "missing" (get bank program))
     [ "129", "0"; "0", "128"; "-1", "0"; "00", "0"; "0x1", "0"; "", "0"; "0", "0/1" ]
 ;;

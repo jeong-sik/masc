@@ -230,26 +230,31 @@ let why_unread : Soundfont_reading_laws.refusal -> string = function
   | Too_large -> "it is too large"
   | Cut_short | Lacks _ | Breaks _ -> "it is damaged"
 
-(* The file as it is now. An instrument that a page holds is good until this
-   changes. *)
-let instrument_tag (stats : Unix.stats) bank program =
-  Printf.sprintf "%d:%d:%d:%h:%h:%d:%d" stats.st_dev stats.st_ino stats.st_size stats.st_mtime
-    stats.st_ctime bank program
+(* The program that cuts the instrument out, and the file as it is now. An
+   instrument that a page holds is good until one of them changes. *)
+let instrument_tag digest (stats : Unix.stats) bank program =
+  Printf.sprintf "%s:%d:%d:%d:%h:%h:%d:%d" digest stats.st_dev stats.st_ino stats.st_size
+    stats.st_mtime stats.st_ctime bank program
   |> Http.Response.etag_of_body
 
-let read_instrument ~path ~request ~bank ~program =
+(* [executable] is the digest of this program. Where it is not known, the tag
+   comes from the instrument, which is then cut out for every request. *)
+let read_instrument ~executable ~holds_tag ~path ~bank ~program =
   In_channel.with_open_bin path (fun file ->
     let stats = Unix.fstat (Unix.descr_of_in_channel file) in
-    let etag = instrument_tag stats bank program in
-    if Http.Response.request_holds_tag ~etag request then etag, Ok None
-    else
+    let cut () =
       let slice at length =
         In_channel.seek file (Int64.of_int at);
         match In_channel.really_input_string file length with
         | Some bytes -> bytes
         | None -> raise End_of_file in
-      etag, Result.map Option.some
-        (Soundfont_instrument.cut ~slice ~size:stats.st_size ~bank ~program))
+      Soundfont_instrument.cut ~slice ~size:stats.st_size ~bank ~program in
+    match executable with
+    | Some digest ->
+        let etag = instrument_tag digest stats bank program in
+        if holds_tag etag then Ok (etag, None)
+        else Result.map (fun bytes -> etag, Some bytes) (cut ())
+    | None -> Result.map (fun bytes -> Http.Response.etag_of_body bytes, Some bytes) (cut ()))
 
 (* One instrument of the SoundFont that the workspace plays with. The page keeps
    it and asks again whether it is still the same. *)
@@ -266,13 +271,15 @@ let instrument state _actor request reqd =
       let unreadable why =
         fail request reqd `Service_unavailable "soundfont_unreadable"
           (Printf.sprintf "The SoundFont set as [tui] midi_soundfont cannot be used: %s" why) in
+      let executable = (Build_identity.current ()).executable_sha256 in
+      let holds_tag etag = Http.Response.request_holds_tag ~etag request in
       match Domain_pool_ref.submit_cpu_or_inline ~name:"music_instrument" (fun () ->
-        read_instrument ~path ~request ~bank ~program) with
+        read_instrument ~executable ~holds_tag ~path ~bank ~program) with
       | exception (Sys_error why) -> unreadable why
       | exception (Unix.Unix_error (error, _, _)) -> unreadable (Unix.error_message error)
       | exception End_of_file -> unreadable "it became shorter while it was read"
-      | _, Error refusal -> unreadable (why_unread refusal)
-      | etag, Ok held ->
+      | Error refusal -> unreadable (why_unread refusal)
+      | Ok (etag, held) ->
           let cache_control = "private, no-cache" in
           match held with
           | None -> Http.Response.bytes_not_modified ~etag ~cache_control reqd
@@ -290,5 +297,6 @@ let add_routes router =
 module For_testing = struct
   let matches_workspace_manifest = matches_workspace_manifest
   let active_lane = select_active_lane
+  let read_instrument = read_instrument
   let expected_companion_revision = Music_companion_expected.revision
 end

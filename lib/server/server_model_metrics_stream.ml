@@ -45,17 +45,7 @@ type snapshot = {
 let cost_usd_of_aggregate (agg : Model_inference_metrics.aggregate) : float option =
   match agg.cost_read with
   | Error _ -> None
-  | Ok _ ->
-    let sum, count =
-      List.fold_left
-        (fun (acc, n) (s : Model_inference_metrics.model_stats) ->
-           match s.total_cost_usd with
-           | Some v when Float.is_finite v && v >= 0.0 -> acc +. v, n + 1
-           | Some _ | None -> acc, n)
-        (0.0, 0)
-        agg.models
-    in
-    if count > 0 then Some sum else None
+  | Ok _ -> Model_inference_metrics.fleet_cost_usd agg.models
 ;;
 
 type cached_aggregate =

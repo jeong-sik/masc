@@ -27,6 +27,43 @@ let read_local_toml path =
       | exception Unix.Unix_error (error, _, _) ->
           Error (Safe_ops.Read_failed { path; detail = Unix.error_message error }))
 
+type keeper_toml_save =
+  | Saved
+  | Changed_since_opened
+  | Unfinished of string
+
+(* The server writes a Keeper file under the same lock, so nothing changes
+   between the comparison and the write. The UI loop runs this, so it does not
+   wait for another writer. *)
+let save_keeper_toml ~ko ~path ~found edited =
+  match Fs_compat.mkdir_p (Filename.dirname path) with
+  | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
+  | exception ex -> Unfinished (Printexc.to_string ex)
+  | () -> (
+      match
+        File_lock_eio.try_with_durable_lock_observed
+          ~lock_path:(File_lock_eio.lock_file_path path) (fun () ->
+            match read_local_toml path with
+            | Error err -> Unfinished (Safe_ops.read_file_error_to_string err)
+            | Ok now when not (Option.equal String.equal now found) ->
+                Changed_since_opened
+            | Ok _ -> (
+                match Fs_compat.save_file_atomic path edited with
+                | Ok () -> Saved
+                | Error err -> Unfinished err))
+      with
+      | File_lock_eio.Lock_held_elsewhere ->
+          Unfinished
+            (if ko then "다른 곳에서 이 파일을 쓰고 있습니다."
+             else "Another writer holds this file.")
+      | File_lock_eio.Lock_attempted
+          ( File_lock_eio.Lock_not_acquired error
+          | File_lock_eio.Body_completed { release_error = Some error; _ } ) ->
+          Unfinished (File_lock_eio.durable_lock_error_to_string error)
+      | File_lock_eio.Lock_attempted
+          (File_lock_eio.Body_completed { value; release_error = None }) ->
+          value)
+
 let has_pending_editor t =
   Option.is_some (Atomic.get t.Executor_state.pending_editor)
   || Option.is_some (Atomic.get t.Executor_state.pending_runtime_editor)
@@ -337,32 +374,62 @@ let execute_editor_escape_hatch t target =
               (* An empty form here would replace the file on save. *)
               read_failed (Safe_ops.read_file_error_to_string err)
           | Ok found -> (
-          let initial = Option.value found ~default:"" in
-          match run_editor_roundtrip t ~suffix:".toml" initial with
+          let drafts = t.Executor_state.keeper_toml_drafts in
+          let forget_draft () =
+            Atomic.set drafts (List.remove_assoc path (Atomic.get drafts))
+          in
+          let current = Option.value found ~default:"" in
+          let initial, reference =
+            match List.assoc_opt path (Atomic.get drafts) with
+            | None -> current, None
+            | Some draft when Option.equal String.equal draft.Executor_state.found found ->
+                draft.Executor_state.edited, None
+            | Some draft when String.equal draft.Executor_state.edited current ->
+                (forget_draft (); current, None)
+            | Some draft -> current, Some draft.Executor_state.edited
+          in
+          match run_editor_roundtrip t ~suffix:".toml" ?reference initial with
           | Error abort ->
               let detail = Masc_cli_editor.abort_detail ~ko abort in
               emit_ack
                 ~label:(Say.make ~ko:"편집기 종료" ~en:"Editor aborted")
                 (Error (Msg.Transport (Health.Other_io detail)))
           | Ok edited ->
-              if String.equal edited initial then
+              if String.equal edited current then begin
+                if not (String.equal initial current) then forget_draft ();
                 emit_ack
                   ~label:(Say.make ~ko:"변경 사항 없음" ~en:"No changes made")
                   (Ok ())
+              end
               else begin
-                Fs_compat.mkdir_p (Filename.dirname path);
-                match Fs_compat.save_file_atomic path edited with
-                | Ok () ->
+                Atomic.set drafts
+                  ((path, { Executor_state.found; edited })
+                  :: List.remove_assoc path (Atomic.get drafts));
+                match save_keeper_toml ~ko ~path ~found edited with
+                | Saved ->
+                    forget_draft ();
                     emit_ack ~ack_scope:Msg.Ack_editor_saved
                       ~label:
                         (Say.make ~ko:"TOML 파일 저장 완료"
                            ~en:"Saved TOML file")
                       (Ok ());
                     Cmd_reads.execute_get t ~epoch (Cmd.Get_config_schema (Wire_config.Target_keeper name))
-                | Error err ->
+                | Changed_since_opened ->
                     emit_ack
-                      ~label:(Say.make ~ko:"TOML 저장 실패" ~en:"Save TOML")
-                      (Error (Msg.Transport (Health.Other_io err)))
+                      ~label:
+                        (Say.make ~ko:"Keeper TOML이 그새 바뀌었습니다 · Ctrl+E로 초안 비교"
+                           ~en:"Keeper TOML changed · Compare draft with Ctrl+E")
+                      (Error
+                         (Msg.Transport
+                            (Health.Other_io
+                               (if ko then "Ctrl+E로 초안을 복구하세요."
+                                else "Press Ctrl+E to recover your draft."))))
+                | Unfinished reason ->
+                    emit_ack
+                      ~label:
+                        (Say.make ~ko:"TOML 저장을 마치지 못했습니다 · Ctrl+E로 확인"
+                           ~en:"TOML save did not finish · Check with Ctrl+E")
+                      (Error (Msg.Transport (Health.Other_io reason)))
               end)))
   | Cmd.Edit_wiki_page page ->
       if Atomic.get t.Executor_state.editor_active then ()

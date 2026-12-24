@@ -40,6 +40,56 @@ let with_loopback_executor ?stream_capacity ~respond run =
     ~on_quit:ignore ~on_restart:ignore () in
   Fun.protect ~finally:(fun () -> Cmd_executor.shutdown exec) (fun () -> run env#clock bus exec)
 
+(* The editor is a script. Given the form alone, it also rewrites the Keeper
+   file, as the server may while an editor is open. Given a draft beside the
+   form, it copies the draft. *)
+let test_keeper_toml_changed_under_the_editor_is_kept () =
+  let tmp = make_temp_dir () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) @@ fun () ->
+  let target = Cmd.Edit_keeper_toml "alpha" in
+  let keeper_path =
+    Option.get (Terminal_handoff.editor_file_path ~base_path:tmp target)
+  in
+  let script = Filename.concat tmp "editor.sh" in
+  let draft_copy = Filename.concat tmp "draft" in
+  let write path text =
+    Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc text)
+  in
+  let read path = In_channel.with_open_bin path In_channel.input_all in
+  Fs_compat.mkdir_p (Filename.dirname keeper_path);
+  write keeper_path "opened";
+  write script
+    (Printf.sprintf
+       {|if [ -z "$2" ]
+then printf 'from the server' > %s; printf 'my draft' > "$1"
+else cp "$2" %s; printf 'both' > "$1"
+fi
+|}
+       (Filename.quote keeper_path) (Filename.quote draft_copy));
+  let editor = Option.value (Sys.getenv_opt "EDITOR") ~default:"" in
+  Unix.putenv "EDITOR" ("sh " ^ Filename.quote script);
+  Fun.protect ~finally:(fun () -> Unix.putenv "EDITOR" editor) @@ fun () ->
+  with_loopback_executor ~respond:(fun ~meth:_ ~path:_ -> 503, `Null)
+  @@ fun _clock _bus exec ->
+  let exec =
+    {
+      exec with
+      Executor_state.cli =
+        { exec.Executor_state.cli with Cli_args.base_path = tmp };
+    }
+  in
+  let edit () =
+    Cmd_executor.execute exec (Cmd.Open_editor_escape_hatch target)
+  in
+  edit ();
+  Alcotest.(check string) "the change made while the editor was open stays"
+    "from the server" (read keeper_path);
+  edit ();
+  Alcotest.(check string) "the next launch brings the draft" "my draft"
+    (read draft_copy);
+  Alcotest.(check string) "and the text saved there is written" "both"
+    (read keeper_path)
+
 let test_rocq_refresh_keeps_the_request_generation () =
   let module Wire_verification = Masc_tui_protocol.Wire_verification in
   let first, started = Eio.Promise.create () in
@@ -1586,5 +1636,10 @@ let suites =
             `Quick test_graphql_forbidden_code_maps_to_403_and_latches
       ; Alcotest.test_case "exhaustive per-endpoint timeout budgets & Timeout_detail chat reattach"
             `Quick test_timeout_budgets_and_reattach_on_timeout_detail
+      ] )
+  ; ( "editor"
+    , [ Alcotest.test_case
+            "a Keeper TOML changed while the editor was open is not overwritten"
+            `Quick test_keeper_toml_changed_under_the_editor_is_kept
       ] )
   ]

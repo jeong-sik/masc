@@ -652,16 +652,17 @@ async function bootstrapAuthSessionInternal(
     // tunnels pay 1 round-trip instead of 3, while still validating results in
     // strict /health -> /auth/session -> /whoami order and avoiding extra 401
     // probes on signed-out browsers.
-    const healthPromise = fetchWithBootstrapTimeout(
+    const requestHealth = (credentials: RequestCredentials) => fetchWithBootstrapTimeout(
       fetchImpl,
       '/health',
       {
         method: 'GET',
-        credentials: 'same-origin',
+        credentials,
         headers: { Accept: 'application/json' },
       },
       timeoutMs,
     )
+    const healthPromise = requestHealth('same-origin')
     const sessionPromise = fetchWithBootstrapTimeout(
       fetchImpl,
       '/auth/session',
@@ -690,8 +691,15 @@ async function bootstrapAuthSessionInternal(
     void sessionPromise.catch(() => undefined)
     if (whoamiPromise) void whoamiPromise.catch(() => undefined)
 
-    const healthRes = await healthPromise
+    let healthRes = await healthPromise
     if (!isCurrent()) return authSession.peek()
+    if (healthRes.status === 401 || healthRes.status === 403) {
+      // The server refuses the session cookie, an expired one for example,
+      // before it answers this public route. It is up: ask without the cookie,
+      // and /auth/session below says that nobody is signed in.
+      healthRes = await requestHealth('omit')
+      if (!isCurrent()) return authSession.peek()
+    }
     if (!healthRes.ok) {
       const next: AuthSession = { kind: 'unavailable', reason: `GET /health failed (${healthRes.status})` }
       authSession.value = next

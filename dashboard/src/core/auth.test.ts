@@ -781,6 +781,17 @@ describe('core/auth', () => {
     })
   })
 
+  it('is signed out, not unreachable, when the server refuses the cookie of an ended session', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => (
+      init?.credentials === 'omit'
+        ? jsonResponse({ account_mode: 'Multi_account', auth_methods: ['google'] })
+        : new Response(null, { status: 401 })
+    ))
+
+    const session = await bootstrapAuthSession({ fetchImpl: fetchMock as unknown as typeof fetch })
+    expect(session.kind).toBe('signed_out')
+  })
+
   it('aborts speculative /auth/session and /api/v1/auth/whoami probes when /health fails', async () => {
     localStorage.setItem('masc.core.account_marker', 'usr-returning')
     const signals = new Map<string, AbortSignal | undefined>()

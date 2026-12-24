@@ -266,7 +266,7 @@ Definition breaks (oldest : nat) (line : piece) (e : exchange) : bool :=
       && alike (pc_programme q) (pc_programme line)
       && (dropped q
           || (negb (began q)
-              && (pc_created q <? oldest
+              && ((pc_created q <? oldest)
                   || negb (match ak_state (ex_ask e) with
                            | Open | Answered => true
                            | Declined | Withdrawn | Expired => false

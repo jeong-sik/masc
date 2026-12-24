@@ -169,4 +169,4 @@ val summaries_for :
 
 (** The summary on the wire: the five fields by name, [last_retrieved_at]
     null when the fact was never retrieved. *)
-val summary_to_json : summary -> Yojson.Safe.t
+val summary_fields : summary -> (string * Yojson.Safe.t) list

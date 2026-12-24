@@ -293,11 +293,6 @@ let fact_wire_fields =
     ]
 ;;
 
-type absorbed_statement =
-  { absorbed : string
-  ; into : string
-  }
-
 type evidence =
   { conversation : int list
   ; tools : int list

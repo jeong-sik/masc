@@ -641,7 +641,7 @@
   test_channel_gate_imessage_state
   test_dashboard
   test_dashboard_librarian_metric
-  test_server_dashboard_http_keeper_memory_health
+  test_keeper_memory_health
   test_keeper_exact_flow_detail
   test_dashboard_execute_output
   test_tool_assignment_telemetry
@@ -986,7 +986,7 @@
   test_channel_gate_imessage_state
   test_dashboard
   test_dashboard_librarian_metric
-  test_server_dashboard_http_keeper_memory_health
+  test_keeper_memory_health
   test_keeper_exact_flow_detail
   test_dashboard_execute_output
   test_tool_assignment_telemetry

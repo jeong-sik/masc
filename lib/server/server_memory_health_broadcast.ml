@@ -34,7 +34,7 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
   (* The row goes first: a writer may run on another domain than the
      publisher, so a reader the announcement wakes must already find it empty. *)
   let invalidate =
-    Server_dashboard_http_keeper_memory_health.watch_fleet
+    Keeper_memory_health.watch_fleet
       ~base_path ~config_keepers_dir ~runtime_keepers_dir
   in
   let written ~keepers_dir ~keeper_id =

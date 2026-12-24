@@ -18,6 +18,10 @@ val matches_actor : t -> surface:Surface_ref.t -> actor_id:string option -> bool
 val discord_user_id : t -> string
 (** The canonical decimal user id. *)
 
+val kind : t -> string
+val version : t -> int
+(** What {!to_json} writes beside the user id. *)
+
 val to_json : t -> Yojson.Safe.t
 
 val of_json : Yojson.Safe.t -> (t option, string) result

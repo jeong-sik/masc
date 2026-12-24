@@ -1214,7 +1214,7 @@ let test_recall_and_secondary_reads_follow_writer_binding () =
   check bool "digest cache absent in B" false
     (Sys.file_exists (Digest_mod.path_for_keepers_dir ~keepers_dir:b ~keeper_id));
   let internals =
-    Server_dashboard_http_keeper_memory_reads.memory_os_internals_json ~config ~keeper_id
+    Masc.Keeper_memory_internals.(read ~config ~keeper:keeper_id |> to_json)
   in
   let internals_digest = internals |> member "memory_digest" in
   let cached_a = Digest_mod.read_cached_meta ~keepers_dir:a ~keeper_id in

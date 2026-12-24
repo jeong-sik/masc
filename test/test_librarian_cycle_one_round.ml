@@ -40,7 +40,7 @@ module Registry = Runtime_exact_output_registry
 module Fixture = Exact_output_fixture
 module Types = Keeper_memory_os_types
 module Current = Keeper_memory_os_current
-module Health = Server_dashboard_http_keeper_memory_health
+module Health = Keeper_memory_health
 
 let keeper = "cycle-keeper"
 let persons_keeper = "member-keeper"
@@ -185,9 +185,12 @@ let register ~sw (config : Workspace.config) name =
 
 (* The [writer] member of the Keeper's memory-health row, as the server
    writes it. *)
-let writer_json config =
-  Yojson.Safe.to_string (Keeper_memory_writer_health.keeper_rows ~config keeper)
+let writer_member (config : Workspace.config) =
+  let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
+  Keeper_memory_writer_health.(keeper_writer ~config binding keeper |> keeper_writer_to_json)
 ;;
+
+let writer_json config = Yojson.Safe.to_string (writer_member config)
 
 (* Looks until [look] answers. Past [wait_s] the case fails with what
    [describe] says then. *)
@@ -346,7 +349,7 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
       failf "the writer's store is not open at its start; %s" (describe ())
   in
   (let open Yojson.Safe.Util in
-   let w = Keeper_memory_writer_health.keeper_rows ~config keeper in
+   let w = writer_member config in
    check string "writer kind" "writer" (w |> member "kind" |> to_string);
    let r = w |> member "row" in
    check string "writer level" "ok" (r |> member "level" |> to_string);
@@ -414,7 +417,7 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
   (* The row the operator reads. *)
   let open Yojson.Safe.Util in
   let http_json =
-    Health.keeper_memory_health_row_http_json ~base_path:config.base_path ~keeper
+    Health.(read_row ~base_path:config.base_path ~keeper |> row_to_json)
   in
   let row = http_json |> member "keeper" in
   check bool "the health answer carries a row for the Keeper" true (row <> `Null);

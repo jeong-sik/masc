@@ -54,10 +54,8 @@ let with_workspace f =
       Fs_compat.clear_fs ();
       remove_tree base_path)
     (fun () ->
-      Graphql_logs_and_keeper_memory.For_testing.with_server_memory_health_reader
-        None (fun () ->
-          Graphql_logs_and_keeper_memory.For_testing.with_sandbox_logs_reader
-            None (fun () -> f ~base_path ~config)))
+      Graphql_logs_and_keeper_memory.For_testing.with_sandbox_logs_reader None
+        (fun () -> f ~base_path ~config))
 
 let make_worker_caller () =
   { (Masc_test_deps.operator_caller ()) with
@@ -281,32 +279,29 @@ let test_keeper_sandbox_logs_authz_and_variants () =
           }
     }
   in
-  let sample_snapshot =
-    `Assoc
-      [ ("keeper", `String "alpha")
-      ; ("backend", `String "docker")
-      ; ("state", `String "available")
-      ; ("reason", `Null)
-      ; ("reason_code", `Null)
-      ; ("kata_host_environment_alignment", `String "selectors_match")
-      ; ("tail", `Int 100)
-      ; ( "instances"
-        , `List
-            [ `Assoc
-                [ ("instance_id", `String "cid-1")
-                ; ("instance_name", `String "masc-alpha-1")
-                ; ("running", `Bool true)
-                ; ("stdout", `String "hello\n")
-                ; ("stderr", `String "")
-                ; ("error", `Null)
-                ]
-            ] )
-      ]
+  let sample_logs : Keeper_sandbox_control.sandbox_logs =
+    { keeper = "alpha"
+    ; tail = 100
+    ; found =
+        Streams
+          { backend = Docker_logs
+          ; kata_alignment = Some Kata_selectors_match
+          ; instances =
+              [ { instance_id = "cid-1"
+                ; instance_name = "masc-alpha-1"
+                ; running = Some true
+                ; stdout = "hello\n"
+                ; stderr = ""
+                ; error = None
+                }
+              ]
+          }
+    }
   in
   Graphql_logs_and_keeper_memory.For_testing.with_sandbox_logs_reader
     (Some
        (fun ~config:_ ~keeper_name:_ ~timeout_sec:_ ~tail:_ ->
-         Ok sample_snapshot))
+         Ok sample_logs))
     (fun () ->
       let ok_json = exec_ok ~config ~caller:admin_session ~authz_state query in
       Alcotest.(check int) "sandbox logs snapshot no errors" 0
@@ -454,55 +449,8 @@ let test_keeper_memory_reads_privacy_and_absent () =
     (personal_res |> member "data" |> member "keeperPersonalMemory"
     |> member "__typename" |> to_string)
 
-let sample_health_row_json ~keeper_id ~facts ~alerts =
-  let zero_pass =
-    `Assoc
-      [ ("added", `Int 0)
-      ; ("absorbed", `Int 0)
-      ; ("superseded", `Int 0)
-      ; ("dropped", `Int 0)
-      ]
-  in
-  `Assoc
-    [ ("keeper_id", `String keeper_id)
-    ; ("revision", `Int 3)
-    ; ("updated_at", `Float 1_700_000_000.0)
-    ; ("facts", `Int facts)
-    ; ("observed_facts", `Int facts)
-    ; ("derived_facts", `Int 0)
-    ; ("support_invalidations", `Int 0)
-    ; ("snapshot_bytes", `Int (facts * 64))
-    ; ("added", `Int 1)
-    ; ("removed", `Int 0)
-    ; ("snapshot_present", `Bool true)
-    ; ("age_bins", `Null)
-    ; ("facts_by_hour", `List [])
-    ; ( "changes_since_start"
-      , `Assoc
-          [ ("admission", zero_pass)
-          ; ("durable", zero_pass)
-          ; ("continuity", zero_pass)
-          ; ("cleanup", zero_pass)
-          ; ("keeper_write", zero_pass)
-          ; ("keeper_delete", zero_pass)
-          ; ("operator_delete", zero_pass)
-          ] )
-    ; ("writer", `Assoc [ ("kind", `String "none_in_process") ])
-    ; ("librarian_failures", `Int 0)
-    ; ("vision_ingest_errors", `Int 0)
-    ; ("vision_ingest_error_reasons", `List [])
-    ; ("read_error", `Null)
-    ; ("source_revision", `Int 0)
-    ; ("source_facts", `Int 0)
-    ; ("source_invalidations", `Int 0)
-    ; ("source_snapshot_bytes", `Int 0)
-    ; ("source_snapshot_present", `Bool false)
-    ; ("source_read_error", `Null)
-    ; ("alerts", `List alerts)
-    ]
-
 let test_keeper_memory_health_filtering_and_totals () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
   let fleet_q =
     "{ keeperMemoryHealth { schema generatedAt keepers { keeperId facts \
      writerKind alerts { code severity } } keeper { keeperId } totals { facts \
@@ -517,46 +465,24 @@ let test_keeper_memory_health_filtering_and_totals () =
       "{ keeperMemoryHealth(keeper: \"  \") { schema } }"
   in
   check_failed_not_forbidden "empty keeper param" empty_k;
-  (* Server-cached fleet reader filtered by reads_keeper with recomputed totals *)
-  let alpha_row =
-    sample_health_row_json ~keeper_id:"alpha" ~facts:5 ~alerts:[]
+  (* The fleet has two Keepers. The one the caller may not read holds more
+     facts and raises an alert, so both would show in the totals. *)
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  List.iter
+    (fun keeper ->
+      write_file
+        (Filename.concat keepers_dir (keeper ^ ".toml"))
+        "[keeper]\ninstructions = \"Remember.\"\n")
+    [ "alpha"; "secret-k" ];
+  let keeper_health ~config ~keepers_dir keeper =
+    let health =
+      Keeper_memory_health_snapshot.keeper_health ~config ~keepers_dir keeper
+    in
+    if String.equal keeper "secret-k" then
+      { health with facts = 100; read_error = Some "unreadable" }
+    else { health with facts = 5 }
   in
-  let secret_alert =
-    `Assoc
-      [ ("code", `String "librarian_starvation")
-      ; ("severity", `String "error")
-      ; ("target", `String "librarian_starvation")
-      ; ("label", `String "Librarian")
-      ; ("message", `String "secret alert")
-      ]
-  in
-  let secret_row =
-    sample_health_row_json ~keeper_id:"secret-k" ~facts:100
-      ~alerts:[ secret_alert ]
-  in
-  let server_reader :
-      Graphql_logs_and_keeper_memory.server_memory_health_reader =
-    { read_fleet =
-        (fun ~base_path:_ ->
-          `Assoc
-            [ ("schema", `String "keeper.memory_os.current_health.v19")
-            ; ("generated_at", `Float 1_700_000_123.0)
-            ; ("keepers", `List [ secret_row; alpha_row ])
-            ])
-    ; read_row =
-        (fun ~base_path:_ ~keeper ->
-          let row =
-            if String.equal keeper "alpha" then alpha_row else `Null
-          in
-          `Assoc
-            [ ("schema", `String "keeper.memory_os.current_health.v19")
-            ; ("generated_at", `Float 1_700_000_123.0)
-            ; ("keeper", row)
-            ])
-    }
-  in
-  Graphql_logs_and_keeper_memory.For_testing.with_server_memory_health_reader
-    (Some server_reader) (fun () ->
+  Keeper_memory_health.For_testing.with_runtime ~keeper_health (fun () ->
       let only_alpha k = String.equal k "alpha" in
       let open Yojson.Safe.Util in
       let fleet = exec_ok ~config ~reads_keeper:only_alpha fleet_q in

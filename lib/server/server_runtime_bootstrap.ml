@@ -755,7 +755,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
       Graphql_api.invalidate_planning_cache ()) ();
   Lane_subscription_wake.install ();
   Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
-  Server_dashboard_http_keeper_memory_health.install ~sw ();
+  Keeper_memory_health.install ~sw ();
   Server_rocq_source_events.start ~sw ~mono_clock;
   Eval_calibration.install_written_observer (fun ~base_path ->
     Graphql_api.invalidate_harness_health_cache ~base_path ();

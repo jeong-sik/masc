@@ -390,20 +390,14 @@ let test_summary_json_names_every_field () =
       [ retrieved ~at:(10. *. day) "q" ]
     |> List.hd
   in
-  let json = Events.summary_to_json s in
-  let field k =
-    match json with
-    | `Assoc fields -> List.assoc k fields
-    | _ -> fail "summary json is not an object"
-  in
+  let field k = List.assoc k (Events.summary_fields s) in
   check bool "retrieved_count" true (field "retrieved_count" = `Int 1);
   check bool "retrieved_distinct_days" true (field "retrieved_distinct_days" = `Int 1);
   check bool "last_retrieved_at is the time" true (field "last_retrieved_at" = `Float (10. *. day));
   check bool "retracted_count" true (field "retracted_count" = `Int 0);
   check bool "revised_from lists the predecessor" true (field "revised_from" = `List [ `String id_b ]);
-  match Events.summary_to_json (List.hd (summaries ~memory_ids:[id_c] [])) with
-  | `Assoc fields -> check bool "never retrieved is null, not zero" true (List.assoc "last_retrieved_at" fields = `Null)
-  | _ -> fail "summary json is not an object"
+  let unused = Events.summary_fields (List.hd (summaries ~memory_ids:[id_c] [])) in
+  check bool "never retrieved is null, not zero" true (List.assoc "last_retrieved_at" unused = `Null)
 ;;
 
 let test_summary_of_an_unused_fact_is_empty () =
@@ -441,7 +435,7 @@ let reference_summary ~memory_id ~revisions ~retractions events : Events.summary
 ;;
 
 let summary_testable =
-  testable (fun fmt summary -> Yojson.Safe.pretty_print fmt (Events.summary_to_json summary))
+  testable (fun fmt summary -> Yojson.Safe.pretty_print fmt (`Assoc (Events.summary_fields summary)))
     (fun left right -> left = right)
 ;;
 

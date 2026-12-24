@@ -1,9 +1,34 @@
 (** Read-only fleet health over the ordinary and source-bound current snapshots
     recall consumes. *)
 
-type keeper_health
+type row =
+  { health : Keeper_memory_health_snapshot.keeper_health
+  ; writer : Keeper_memory_writer_health.keeper_writer
+  }
 
-val keeper_memory_health_http_json : base_path:string -> Yojson.Safe.t
+type 'rows reading =
+  { generated_at : float  (** The clock the rows' ages and hours are counted from. *)
+  ; rows : 'rows
+  }
+
+val read_fleet : base_path:string -> row list reading
+(** Every Keeper's row, largest stored Memory first.
+    A row is read from disk once and kept until its Keeper's inputs change.
+    Run it on a pool worker: a cold row parses that Keeper's stores. *)
+
+val read_row : base_path:string -> keeper:string -> row option reading
+(** [keeper]'s row alone, equal to the one {!read_fleet} has for it, or
+    [None] when the fleet has none (it left, or was never there). The name is
+    matched against the Keepers of the fleet, so it never names a file on its
+    own. *)
+
+val totals : row list -> Keeper_memory_health_totals.t
+
+val fleet_to_json : row list reading -> Yojson.Safe.t
+
+val row_to_json : row option reading -> Yojson.Safe.t
+(** [{"schema", "generated_at", "keeper"}] where ["keeper"] is the element
+    {!fleet_to_json} carries for the Keeper under ["keepers"], or [null]. *)
 
 val watch_fleet :
   base_path:string -> config_keepers_dir:string -> runtime_keepers_dir:string ->
@@ -11,13 +36,6 @@ val watch_fleet :
 (** Invalidate affected rows before announcement.
     Install with resolved roots. The returned hook performs no path lookup
     and reports whether the changed input feeds the active fleet. *)
-
-val keeper_memory_health_row_http_json : base_path:string -> keeper:string -> Yojson.Safe.t
-(** [keeper]'s row alone, as [{"schema", "generated_at", "keeper"}] where
-    ["keeper"] is the element {!keeper_memory_health_http_json} carries for
-    it under ["keepers"], or [null] when the fleet answer has no row for
-    [keeper] (it left, or never had one). The name is matched against the
-    Keepers that answer lists, so it never names a file on its own. *)
 
 val invalidate_after_write : keepers_dir:string -> keeper_id:string -> unit
 (** Empty [keeper_id]'s cached row when [keepers_dir] is a root a read of
@@ -37,8 +55,6 @@ val install : ?sw:Eio.Switch.t -> unit -> unit
     [Eio.Switch.on_release] cleanup hook. *)
 
 module For_testing : sig
-  val keeper_health : config:Workspace.config -> keepers_dir:string -> string -> keeper_health
-
   val invalidate : base_path:string -> keeper:string -> unit
   (** Empty [keeper]'s cached row under [base_path]. A test that writes an
       input file directly has no writer to announce the commit [install]
@@ -48,6 +64,10 @@ module For_testing : sig
       and the configured directory otherwise. *)
 
   val with_runtime :
-    keeper_health:(config:Workspace.config -> keepers_dir:string -> string -> keeper_health) ->
+    keeper_health:
+      (config:Workspace.config
+       -> keepers_dir:string
+       -> string
+       -> Keeper_memory_health_snapshot.keeper_health) ->
     (unit -> 'a) -> 'a
 end

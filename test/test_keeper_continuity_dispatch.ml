@@ -132,8 +132,12 @@ let has_content rows text = List.exists (fun row -> U.member "content" row = `St
    Keeper's memory-health row carries it under [writer] (RFC
    librarian-call-only-proposes §11.3, §12.2 W2): the row's [request] and
    whether W2 is on, or the member itself when the process makes no row. *)
-let request_start ~config =
-  let writer = Keeper_memory_writer_health.keeper_rows ~config keeper_name in
+let request_start ~(config : Workspace.config) =
+  let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
+  let writer =
+    Keeper_memory_writer_health.(
+      keeper_writer ~config binding keeper_name |> keeper_writer_to_json)
+  in
   match U.member "row" writer with
   | `Null -> Yojson.Safe.to_string writer
   | row ->

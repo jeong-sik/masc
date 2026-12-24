@@ -1,7 +1,24 @@
 module By_id = Set_util.StringMap
 module Recall = Keeper_memory_recall
 
+let decision_tail_max_bytes = 500_000
+let source = "keeper_memory_search"
+let scope = "current_decision_log"
+
 type occurrence = { turn_ref : Ids.Turn_ref.t; recorded_at : float; count : int }
+
+type status =
+  | Status_available
+  | Status_partial
+  | Status_absent
+  | Status_unavailable
+
+type coverage =
+  { status : status
+  ; unreadable_rows : int
+  ; unlinked_searches : int
+  }
+
 type records =
   { by_fact : occurrence By_id.t By_id.t
   ; unreadable : int
@@ -75,22 +92,20 @@ let add_line ~keeper records line =
 
 let read ~config ~keeper =
   let path = Keeper_types_support.keeper_decision_log_path config keeper in
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    match Recall.read_tail_of_file path
-            ~max_bytes:Dashboard_http_keeper_types.decision_tail_max_bytes ~max_lines:max_int with
-    | Error cause ->
-      Recall.record_memory_recall_read_error ~site:"memory_search_turns" path cause;
-      Unavailable
-    | Ok Recall.No_file -> Absent
-    | Ok (Recall.Tail tail) ->
-      let lines, partial_tail = match tail.completion, List.rev tail.lines with
-        | Recall.Partial_last_line, _unfinished :: complete -> List.rev complete, true
-        | Recall.Partial_last_line, [] -> [], not tail.from_file_start
-        | Recall.Complete, _ -> tail.lines, false
-      in
-      Read { records = List.fold_left (add_line ~keeper) empty lines; from_start = tail.from_file_start; partial_tail })
+  match Recall.read_tail_of_file path ~max_bytes:decision_tail_max_bytes ~max_lines:max_int with
+  | Error cause ->
+    Recall.record_memory_recall_read_error ~site:"memory_search_turns" path cause;
+    Unavailable
+  | Ok Recall.No_file -> Absent
+  | Ok (Recall.Tail tail) ->
+    let lines, partial_tail = match tail.completion, List.rev tail.lines with
+      | Recall.Partial_last_line, _unfinished :: complete -> List.rev complete, true
+      | Recall.Partial_last_line, [] -> [], not tail.from_file_start
+      | Recall.Complete, _ -> tail.lines, false
+    in
+    Read { records = List.fold_left (add_line ~keeper) empty lines; from_start = tail.from_file_start; partial_tail }
 
-let turns_json history ~memory_id =
+let turns history ~memory_id =
   let turns = match history with
     | Absent | Unavailable -> []
     | Read { records; _ } ->
@@ -99,16 +114,14 @@ let turns_json history ~memory_id =
        | Some rows -> List.map snd (By_id.bindings rows))
   in
   let latest_first a b = Float.compare b.recorded_at a.recorded_at in
-  `List (List.stable_sort latest_first turns |> List.map (fun row ->
-    `Assoc ["turn_ref", Ids.Turn_ref.to_yojson row.turn_ref; "recorded_at", `Float row.recorded_at; "count", `Int row.count]))
+  List.stable_sort latest_first turns
 
-let coverage_json history =
-  let status, unreadable, unlinked = match history with
-    | Absent -> "absent", 0, 0
-    | Unavailable -> "unavailable", 0, 0
-    | Read { records; from_start; partial_tail } ->
-      let partial = not from_start || partial_tail || records.unreadable > 0 || records.unlinked > 0 in
-      (if partial then "partial" else "available"), records.unreadable, records.unlinked
-  in
-  `Assoc [ "source", `String "keeper_memory_search"; "scope", `String "current_decision_log"
-         ; "status", `String status; "unreadable_rows", `Int unreadable; "unlinked_searches", `Int unlinked ]
+let coverage = function
+  | Absent -> { status = Status_absent; unreadable_rows = 0; unlinked_searches = 0 }
+  | Unavailable -> { status = Status_unavailable; unreadable_rows = 0; unlinked_searches = 0 }
+  | Read { records; from_start; partial_tail } ->
+    let partial = not from_start || partial_tail || records.unreadable > 0 || records.unlinked > 0 in
+    { status = (if partial then Status_partial else Status_available)
+    ; unreadable_rows = records.unreadable
+    ; unlinked_searches = records.unlinked
+    }

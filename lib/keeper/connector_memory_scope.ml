@@ -13,9 +13,11 @@ let of_surface ~account = function
     Some (Discord { account; guild_id; channel_id })
   | Discord _ | Dashboard _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _ -> None
 
-let destination_to_json (Discord { account = _; guild_id; channel_id }) : Yojson.Safe.t =
+let destination_kind (Discord _) = "discord"
+
+let destination_to_json (Discord { account = _; guild_id; channel_id } as scope) : Yojson.Safe.t =
   `Assoc
-    [ "kind", `String "discord"
+    [ "kind", `String (destination_kind scope)
     ; "guild_id", Option.fold ~none:`Null ~some:(fun id -> `String id) guild_id
     ; "channel_id", `String channel_id
     ]

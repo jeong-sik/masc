@@ -4,7 +4,7 @@
     {!Keeper_memory_health_input} or {!Keeper_memory_commit_notifications},
     named by its keepers directory. When the directory is this workspace's
     active memory or runtime keepers directory, the Keeper's cached row
-    ({!Server_dashboard_http_keeper_memory_health.invalidate_after_write}) is
+    ({!Keeper_memory_health.invalidate_after_write}) is
     emptied first, and then {!Workspace_dataset_event.Memory_health} is announced for
     the Keeper. A write to the original config directory is still announced
     as a change of the workspace memory

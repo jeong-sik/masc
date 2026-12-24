@@ -1249,7 +1249,7 @@ let make_fields (type ctx)
                 writer_as_none_in_process ()
               | Keeper_memory_writer_health.Keeper_writer_none ->
                 writer_as_none d.keeper
-              | Keeper_memory_writer_health.Keeper_writer_active row ->
+              | Keeper_memory_writer_health.Keeper_writer_active { row; _ } ->
                 writer_as_active row)
         ]
   in

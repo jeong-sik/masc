@@ -443,15 +443,11 @@ let summaries_for ~memory_ids ~(revisions : W.revision list) ~retracted_count
     memory_ids
 ;;
 
-let summary_to_json (s : summary) : Yojson.Safe.t =
-  `Assoc
-    [ "retrieved_count", `Int s.retrieved_count
-    ; "retrieved_distinct_days", `Int s.retrieved_distinct_days
-    ; ( "last_retrieved_at"
-      , match s.last_retrieved_at with
-        | None -> `Null
-        | Some at -> `Float at )
-    ; "retracted_count", `Int s.retracted_count
-    ; "revised_from", `List (List.map (fun id -> `String id) s.revised_from)
-    ]
+let summary_fields (s : summary) : (string * Yojson.Safe.t) list =
+  [ "retrieved_count", `Int s.retrieved_count
+  ; "retrieved_distinct_days", `Int s.retrieved_distinct_days
+  ; "last_retrieved_at", Json_util.float_opt_to_json s.last_retrieved_at
+  ; "retracted_count", `Int s.retracted_count
+  ; "revised_from", `List (List.map (fun id -> `String id) s.revised_from)
+  ]
 ;;

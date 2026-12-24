@@ -1063,7 +1063,7 @@ type keeper_diff =
   ; retracted : keeper_diff_retracted list
   ; invalidated : keeper_diff_invalidated list
   ; unresolved_links : keeper_diff_unresolved list
-  ; writer_status : Keeper_memory_writer_health.keeper_writer_status
+  ; writer_status : Keeper_memory_writer_health.keeper_writer
   }
 
 type diff_result =
@@ -1517,7 +1517,7 @@ let read_keeper_diff ~now ~config ~keeper_id ~range =
            ]
        in
        let writer_status =
-         Keeper_memory_writer_health.keeper_row_for_binding ~config binding keeper_id
+         Keeper_memory_writer_health.keeper_writer ~config binding keeper_id
        in
        Ok
          (Keeper_diff

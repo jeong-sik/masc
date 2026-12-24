@@ -541,14 +541,12 @@ let handle_gate_keeper_sandbox_logs state request reqd =
       ~keeper:keeper_name
       (fun () ->
     let config = Mcp_server.workspace_config state in
-    let tail = int_query_param request "tail" ~default:200 |> max 1 |> min 500 in
+    let tail = int_query_param request "tail" ~default:Keeper_sandbox_control.default_log_tail in
     let timeout_sec =
       Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()
     in
-    (match
-       Keeper_sandbox_control.logs_json ~config ~keeper_name ~timeout_sec ~tail ()
-     with
-     | Ok json -> respond json
+    (match Keeper_sandbox_control.logs ~config ~keeper_name ~timeout_sec ~tail with
+     | Ok logs -> respond (Keeper_sandbox_control.logs_to_json logs)
      | Error (Keeper_sandbox_control.Sandbox_logs_meta_read_failed detail) ->
        respond ~status:`Service_unavailable (Channel_gate.error_json detail)
      | Error Keeper_sandbox_control.Sandbox_logs_keeper_not_found ->

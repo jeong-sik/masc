@@ -233,6 +233,39 @@ type sandbox_log_source =
           sentence saying where the logs are instead. This is a normal
           answer, not a failure. *)
 
+val sandbox_log_backend_label : sandbox_log_backend -> string
+(** ["docker"], or the microVM runtime's own spelling. *)
+
+type sandbox_log_instance =
+  { instance_id : string
+  ; instance_name : string
+  ; running : bool option
+  ; stdout : string
+  ; stderr : string
+  ; error : string option
+      (** Why the log command failed. What it printed before that is kept. *)
+  }
+
+type sandbox_logs_found =
+  | Streams of
+      { backend : sandbox_log_backend
+      ; kata_alignment : kata_host_environment_alignment option
+          (** The selector comparison of a Kata read. It does not prove CLI,
+              configuration, daemon identity, or stability across calls. *)
+      ; instances : sandbox_log_instance list
+          (** Empty when the runtime answered and holds no container. *)
+      }
+  | Kept_elsewhere of
+      { reason : string  (** The sentence of {!No_local_stream}. *)
+      ; reason_code : string option
+      }
+
+type sandbox_logs =
+  { keeper : string
+  ; tail : int  (** The lines asked of each instance, after the 1–500 clamp. *)
+  ; found : sandbox_logs_found
+  }
+
 type sandbox_logs_error =
   | Sandbox_logs_meta_read_failed of string
   | Sandbox_logs_keeper_not_found
@@ -252,33 +285,31 @@ val resolve_sandbox_log_target :
     stream answers [No_local_stream] rather than an error. Returns only
     [Sandbox_logs_meta_read_failed] or [Sandbox_logs_keeper_not_found]. *)
 
-val logs_json :
+val default_log_tail : int
+
+val logs :
   config:Workspace.config ->
   keeper_name:string ->
   timeout_sec:float ->
   tail:int ->
-  unit ->
-  (Yojson.Safe.t, sandbox_logs_error) result
+  (sandbox_logs, sandbox_logs_error) result
 (** Answer where the selected Keeper's stdio logs are: the Docker or Apple
     Container stream when the profile keeps one on this host, and the
     sentence naming the endpoint when it does not. Container discovery
     remains label-scoped to [config.base_path] and the effective Keeper
-    name.
+    name. Runs its commands on the caller's fiber.
 
     Kata inventory and log commands use the turn runner's scrubbed env and
-    captured cwd. Their selector comparison is carried as
-    [kata_host_environment_alignment]; it does not prove CLI, configuration,
-    daemon identity, or stability across calls.
+    captured cwd. *)
 
-    Three success shapes, all under one constant key set ([keeper],
-    [backend], [state], [reason], [reason_code], [tail], [instances],
-    [kata_host_environment_alignment]): [state="available"]
-    with a backend and one or more instances, [state="no_instance"] with a
-    backend and none, and [state="no_local_stream"] with [backend] null,
-    [instances] empty, [reason] carrying the existing sentence, and
-    [reason_code="remote_ssh"] for the SSH endpoint. Other shapes use null.
-    A caller separates the last two on [state], and again on whether
-    [backend] is null. *)
+val logs_to_json : sandbox_logs -> Yojson.Safe.t
+(** One constant key set ([keeper], [backend], [state], [reason],
+    [reason_code], [kata_host_environment_alignment], [tail], [instances]) in
+    three shapes: [state="available"] with a backend and one or more
+    instances, [state="no_instance"] with a backend and none, and
+    [state="no_local_stream"] with [backend] null, [instances] empty,
+    [reason] carrying the sentence, and [reason_code="remote_ssh"] for the SSH
+    endpoint. *)
 
 module Sandbox_logs_for_testing : sig
   val collect :
@@ -289,5 +320,5 @@ module Sandbox_logs_for_testing : sig
       argv:string list -> Unix.process_status * string * string) ->
     config:Workspace.config -> meta:keeper_meta -> backend:sandbox_log_backend ->
     ambient:string array -> cwd:string -> timeout_sec:float -> tail:int ->
-    (Yojson.Safe.t, sandbox_logs_error) result
+    (sandbox_logs, sandbox_logs_error) result
 end

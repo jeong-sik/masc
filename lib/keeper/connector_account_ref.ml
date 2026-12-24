@@ -15,10 +15,13 @@ let matches_actor (Discord_user id) ~surface ~actor_id =
 
 let discord_user_id (Discord_user id) = Id.to_string id
 
-let to_json (Discord_user id) : Yojson.Safe.t =
+let kind (Discord_user (_ : Id.t)) = "discord_user"
+let version (Discord_user (_ : Id.t)) = 1
+
+let to_json (Discord_user id as account) : Yojson.Safe.t =
   `Assoc
-    [ "kind", `String "discord_user"
-    ; "version", `Int 1
+    [ "kind", `String (kind account)
+    ; "version", `Int (version account)
     ; "user_id", `String (Id.to_string id)
     ]
 

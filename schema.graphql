@@ -3331,16 +3331,6 @@ type KeeperMemoryCanonicalTurnsStats {
   readError: String
 }
 
-type KeeperMemoryChangesSinceStart {
-  admission: KeeperMemoryPassChanges!
-  durable: KeeperMemoryPassChanges!
-  continuity: KeeperMemoryPassChanges!
-  cleanup: KeeperMemoryPassChanges!
-  keeperWrite: KeeperMemoryPassChanges!
-  keeperDelete: KeeperMemoryPassChanges!
-  operatorDelete: KeeperMemoryPassChanges!
-}
-
 type KeeperMemoryCompactionStats {
   present: Boolean!
   epochCount: Int!
@@ -3602,7 +3592,6 @@ type KeeperMemoryHealthRow {
   snapshotPresent: Boolean!
   ageBins: [Int!]
   factsByHour: [KeeperMemoryFactsAtHour!]!
-  changesSinceStart: KeeperMemoryChangesSinceStart!
   writerKind: String!
   writerJson: String!
   librarianFailures: Int!
@@ -3728,13 +3717,6 @@ type KeeperMemoryOsInternals {
   canonicalTurns: KeeperMemoryCanonicalTurnsStats!
   memoryDigest: KeeperMemoryDigestMeta!
   librarianMolt: KeeperMemoryLibrarianMolt!
-}
-
-type KeeperMemoryPassChanges {
-  added: Int!
-  absorbed: Int!
-  superseded: Int!
-  dropped: Int!
 }
 
 type KeeperMemoryPersonalScope {

@@ -105,7 +105,10 @@ let row_of config =
   | other -> failf "keepers is not a list: %s" (Yojson.Safe.to_string other)
 ;;
 
-let keeper_row_of config name = Health.keeper_rows ~config name ;;
+let keeper_row_of (config : Masc.Workspace.config) name =
+  let binding = Masc.Keeper_memory_writers.binding ~base_path:config.base_path in
+  Health.(keeper_writer ~config binding name |> keeper_writer_to_json)
+;;
 
 let test_a_process_without_writers () =
   let config = Masc.Workspace.default_config (Filename.temp_dir "writer-health" "") in

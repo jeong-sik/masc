@@ -362,6 +362,7 @@ let test_fleet_prompt_already_has_a_writer () =
       let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"no skill publication" in
       match
         Keeper_agent_run.run_turn ~keeper_turn_id:1 ~chat_writer:(Lazy.from_val Slack_turn_admission_laws.Not_slack)
+          ~release_post:(fun _ ~draft:_ -> Ok ())
           ~approval_admission:Keeper_approval_origin.Unavailable ~config ~meta ~base_dir:base_path
           ~publication_recovery:
             { Keeper_publication_recovery_availability.provider =

@@ -1536,8 +1536,8 @@ let test_host_replay_retains_mcp_artifacts_across_settlement_and_repair () =
     let replay () = Replay.replay_approved_effect_with_receipt ~config ~meta:keeper
       ~publication_recovery:{ provider = Masc.Keeper_publication_recovery_availability.non_runtime_provider;
         keeper_name }
-      ~turn_sandbox_factory:None ~identity_transports:(transports_of_post post)
-      ~grant ~approval_id () in
+      ~turn_sandbox_factory:None ~release_post:(fun _ ~draft:_ -> Ok ())
+      ~identity_transports:(transports_of_post post) ~grant ~approval_id () in
     let first = match fault with
       | `None -> replay ()
       | `Evidence -> Replay.For_testing.with_replay_evidence_persister

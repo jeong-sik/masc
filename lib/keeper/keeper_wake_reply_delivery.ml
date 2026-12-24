@@ -13,7 +13,7 @@ type origin =
 
 let origin ~keeper_name channel =
   match Keeper_chat_writer.takes_posts ~keeper_name (Some channel) with
-  | Ok () -> Takes_posts channel
+  | Ok (_ : Keeper_chat_writer.t) -> Takes_posts channel
   | Error (_ : Keeper_chat_writer.no_posts) -> Takes_no_posts channel
 ;;
 

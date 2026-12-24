@@ -137,6 +137,7 @@ let with_bundle ~config ~meta ~net ~export ?(extra_exports=[]) ~deny f =
     |> Result.map_error Keeper_tool_load_receipts.error_to_string |> get in
   let cell = ref None in
   let bundle = Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~principal:None
+    ~release_post:(fun _ ~draft:_ -> Ok ())
     ~config ~meta ~ctx_snapshot:context ~capability_surface:surface
     ~publication_recovery:{Keeper_publication_recovery_availability.provider=
       Keeper_publication_recovery_availability.non_runtime_provider;keeper_name=keeper}

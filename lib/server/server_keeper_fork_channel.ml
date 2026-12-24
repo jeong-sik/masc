@@ -140,10 +140,19 @@ let observer ~base_path (row : Store.row) (d : D.t) =
       fun ?source:record outcome -> observe ?source:record (External_activity.Reply outcome))
 ;;
 
-let reply ~sender ~base_path (row : Store.row) (d : D.t) (decided : Fork.draft) =
+(* No chat adapter carries a fork's answer, so the answer passes its
+   conversation's cable here, before its intent is durable. *)
+let release ~config (row : Store.row) =
+  Keeper_connector_answer.release_post
+    ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+    ~config ~keeper_name:row.input.keeper ~operation_id:row.id ~message:row.input.context
+;;
+
+let reply ~sender ~release ~base_path (row : Store.row) (d : D.t) (decided : Fork.draft) =
   let keeper = row.input.keeper in
   let* text, wire = compose ~base_path ~keeper d.address decided.text in
   let* continuation_channel, observe = observer ~base_path row d in
+  let* () = release row continuation_channel ~draft:(Keeper_chat_review.text text) in
   let* send = sender ~keeper ~continuation_channel d.address wire in
   let issue sending =
       match send ~check:(may_send ~base_path sending) with
@@ -185,9 +194,12 @@ let settled reactions (row : Store.row) =
   | (Thought _ | Panel _ | Panel_delivery _), _ -> ()
 ;;
 
-let channel ~sw ~clock ~base_path : Keeper_fork_service.channel =
+let channel ~sw ~clock ~(config : Workspace.config) : Keeper_fork_service.channel =
+  let base_path = config.base_path in
   let reactions = Reactions.start ~sw ~clock in
-  { reply = reply ~sender:(sender ~clock ~base_path) ~base_path; settled = settled reactions }
+  { reply = reply ~sender:(sender ~clock ~base_path) ~release:(release ~config) ~base_path
+  ; settled = settled reactions
+  }
 ;;
 
 module For_testing = struct
@@ -198,7 +210,7 @@ module For_testing = struct
   let authorize_discord = authorize_discord
   let send_discord = send_discord
 
-  let reply ~base_path ~send =
-    reply ~base_path ~sender:(fun ~keeper:_ ~continuation_channel:_ address wire ->
+  let reply ~base_path ~release ~send =
+    reply ~base_path ~release ~sender:(fun ~keeper:_ ~continuation_channel:_ address wire ->
       Ok (fun ~check -> send_once ~check ~binding:(fun () -> Ok ()) (fun () -> send address wire)))
 end

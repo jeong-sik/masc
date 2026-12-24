@@ -667,6 +667,7 @@ let run_turn
       ?trace_link
       ?continuation_channel
       ~(chat_writer : Keeper_chat_writer.t Lazy.t)
+      ~release_post
       ?hitl_resolutions
       ?on_gate_inputs_prepared
       ?on_gate_deferred
@@ -1112,6 +1113,7 @@ let run_turn
       ~workspace_root:ctx.workspace_root
       ~approval_admission
       ~principal
+      ~release_post
       ~answer_source_ids:(match world_observation with
         | None -> []
         | Some observation -> List.filter_map (fun (event : Keeper_world_observation.pending_board_event) ->

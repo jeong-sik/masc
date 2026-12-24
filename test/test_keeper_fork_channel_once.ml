@@ -41,19 +41,25 @@ let rec joined ~clock lab ~id tries =
   | Error e -> Alcotest.fail (S.describe e)
 ;;
 
-type scenario = Slack_thread | Discord_channel | Unlinked_in_queue | Unlinked_after_wait | New_bot
+type scenario =
+  | Slack_thread
+  | Discord_channel
+  | Held_by_the_answer_cable
+  | Unlinked_in_queue
+  | Unlinked_after_wait
+  | New_bot
 
 let route_of scenario root : D.route = match scenario with
   | Slack_thread | Unlinked_in_queue | Unlinked_after_wait | New_bot ->
     Slack {root;sender_team=Some "123"}
-  | Discord_channel -> Discord {parent=None;binding=Exact}
+  | Discord_channel | Held_by_the_answer_cable -> Discord {parent=None;binding=Exact}
 ;;
 
 (* Use the real owner and installation checks. The simulated model sees the
    request only after the journal entry has passed its last live check. *)
 let with_sender scenario (asked : D.address) run =
   match scenario with
-  | Discord_channel -> run None (fun ~recheck:_ -> Ok ())
+  | Discord_channel | Held_by_the_answer_cable -> run None (fun ~recheck:_ -> Ok ())
   | Slack_thread | Unlinked_in_queue | Unlinked_after_wait | New_bot ->
     let module F = Masc_test_rbac_fixture in
     F.with_fixture ~operator_keepers:[keeper] @@ fun fixture ->
@@ -76,7 +82,7 @@ let with_sender scenario (asked : D.address) run =
     let registration = Authz_record.Hash.to_hex (F.slack_owner_link fixture ~keeper) in
     run (Some registration) (fun ~recheck ->
       match scenario with
-      | Slack_thread | Discord_channel -> Ok ()
+      | Slack_thread | Discord_channel | Held_by_the_answer_cable -> Ok ()
       | Unlinked_in_queue -> unlink (); Ok ()
       | Unlinked_after_wait -> Result.map unlink (recheck ())
       | New_bot -> install_bot "201"; Ok ())
@@ -91,9 +97,12 @@ let once network () =
   with_sender network asked @@ fun registration before_attempt ->
   let attempted = ref false and requests = ref 0 in
   let walk = walk ~before_attempt ~attempted ~requests in
+  let release (_ : S.row) _ ~draft:_ = match network with
+    | Held_by_the_answer_cable -> Error "its review blocked it"
+    | Slack_thread | Discord_channel | Unlinked_in_queue | Unlinked_after_wait | New_bot -> Ok () in
   (* [settled] only puts a reaction on the Slack message. *)
   let channel : Keeper_fork_service.channel =
-    {reply=Channel.reply ~base_path ~send; settled=ignore} in
+    {reply=Channel.reply ~base_path ~release ~send; settled=ignore} in
   ignore (Keeper_fork_service.For_testing.start ~walk ~sw ~base_path
             ~instance:(fun () -> Some "lab") ~panel ~channel |> require);
   let submit address = submit ?registration lab ~address ~content:question |> request in
@@ -108,12 +117,18 @@ let once network () =
   let owner = Registry.get ~base_path ~keeper_name:keeper
     |> Result.map_error Registry.lookup_error_to_string |> require in
   check "the model attempt reached the final check" !attempted;
-  match network with
-  | Unlinked_in_queue | Unlinked_after_wait | New_bot ->
-    check "the revoked message never reaches a model" (!requests = 0);
+  let left_to_the_keeper () =
     check "the channel never gets a reply" (!sent = []);
     check "the failed fork yields the message to ordinary admission"
       (Keeper_fork.Laws.handed_back row.phase && (Keeper_owner.operation_projection owner).queued_count = 2)
+  in
+  match network with
+  | Unlinked_in_queue | Unlinked_after_wait | New_bot ->
+    check "the revoked message never reaches a model" (!requests = 0);
+    left_to_the_keeper ()
+  | Held_by_the_answer_cable ->
+    check "the answer was written once" (!requests = 1);
+    left_to_the_keeper ()
   | Slack_thread | Discord_channel ->
     check "one model request" (!requests = 1);
     let _, wire = require (Channel.compose ~base_path ~keeper asked decision) in
@@ -140,5 +155,6 @@ let () =
     Alcotest.test_case "owner unlinked in the queue" `Quick (once Unlinked_in_queue);
     Alcotest.test_case "owner unlinked after the first check" `Quick (once Unlinked_after_wait);
     Alcotest.test_case "a different bot replaced the recipient" `Quick (once New_bot);
-    Alcotest.test_case "a Discord channel message" `Quick (once Discord_channel)]]
+    Alcotest.test_case "a Discord channel message" `Quick (once Discord_channel);
+    Alcotest.test_case "an answer its cable holds" `Quick (once Held_by_the_answer_cable)]]
 ;;

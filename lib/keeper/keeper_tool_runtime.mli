@@ -30,6 +30,10 @@ type context =
         builds, so a call the turn resumes after a restart reads it too.
         [None] on callers without a turn (tests, direct dispatch), whose reads
         work for [Nobody]: no one was confirmed. *)
+  ; release_post : Keeper_chat_writer.release_post
+    (** Asked before a tool puts a text into the conversation of
+        [continuation_channel]: the turn's answer cable holds it there as it
+        holds the final reply. *)
   ; gate_context : (unit -> Keeper_gate.causal_context) option
     (** Exact outer-turn evidence forwarded opaquely to the Keeper Gate. *)
   ; turn_ref : Ids.Turn_ref.t option

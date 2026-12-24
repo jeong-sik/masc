@@ -250,6 +250,7 @@ let make_tool_bundle_for_capability_surface
       ?clock
       ?continuation_channel
       ~principal
+      ~release_post
       ?gate_context
       ?(hitl_resolutions = Keeper_hitl_resolution_batch.empty)
       ?on_gate_deferred
@@ -355,7 +356,7 @@ let make_tool_bundle_for_capability_surface
      actual singleton may retain its exact model-issued grant. *)
   let gate_replay_inputs =
     Keeper_gate_replay.replay_resolution_inputs
-      ~config ~meta ~publication_recovery ~turn_sandbox_factory
+      ~config ~meta ~publication_recovery ~turn_sandbox_factory ~release_post
       ?gate_context:gate_context_provider hitl_resolutions
   in
   let gate_grant =
@@ -587,6 +588,7 @@ let make_tool_bundle_for_capability_surface
                  ?clock
                  ?continuation_channel
                  ~principal
+                 ~release_post
                  ?gate_context:call_gate_context
                  ?gate_grant
                  ?execution_scope
@@ -1138,6 +1140,7 @@ module For_testing = struct
     =
     make_tool_bundle_for_capability_surface
       ~principal:None
+      ~release_post:(fun _ ~draft:_ -> Ok ())
       ~config
       ~meta
       ~publication_recovery

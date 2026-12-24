@@ -1081,3 +1081,46 @@ let choose_connector required selection writer =
    | All_channel_writers -> Test_gate
    | Selected_writers writers ->
      if mem_standing writers writer then Test_gate else missing)
+
+type answer_route =
+| Goes_direct
+| Passes_cable
+
+(** val answer_route_of :
+    bool -> connector_selection -> standing -> bool -> bool -> bool ->
+    answer_route **)
+
+let answer_route_of required selection writer gated reviewed authorized =
+  match choose_connector required selection writer with
+  | Ordinary_route -> Goes_direct
+  | Path_required -> Passes_cable
+  | Test_gate ->
+    if (||) ((||) ((||) required gated) reviewed) (negb authorized)
+    then Passes_cable
+    else Goes_direct
+
+type landing =
+| In_the_conversation
+| Beside_it
+| In_another_channel
+
+(** val landing_of : bool -> bool -> landing **)
+
+let landing_of same_address same_channel =
+  if same_address
+  then In_the_conversation
+  else if same_channel then Beside_it else In_another_channel
+
+(** val landing_effect : landing -> effect_kind **)
+
+let landing_effect = function
+| In_the_conversation -> Answers_here
+| Beside_it -> Posts_elsewhere
+| In_another_channel -> Posts_elsewhere
+
+(** val asks_answer_cable : landing -> bool **)
+
+let asks_answer_cable = function
+| In_the_conversation -> true
+| Beside_it -> true
+| In_another_channel -> false

@@ -22,6 +22,8 @@ Extraction "patch_walk_laws.ml"
   outcome_port
   outcome_draft
   connector_answer_outcome
+  held_before_review
+  release
   review_tools
   receipt_next
   on_restart

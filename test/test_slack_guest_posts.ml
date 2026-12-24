@@ -218,8 +218,12 @@ let ended (execution : Keeper_tool_execution.t) =
 
 let strings fields = List.map (fun (name, value) -> name, `String value) fields
 
+(* The answer cable is asked right before a text goes, and no text here gets
+   past the Gate. *)
+let release_post _ ~draft:_ = fail "a post that was not going out asked its answer cable"
+
 let post ?(to_ = []) keeper conversation =
-  Tool.handle_surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta
+  Tool.handle_surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta ~release_post
     ~continuation_channel:conversation
     ~args:(`Assoc (strings ([ "surface", "slack"; "content", "hello" ] @ to_)))
     ()
@@ -228,7 +232,7 @@ let post ?(to_ = []) keeper conversation =
 
 let thread_session keeper conversation fields =
   Tool.handle_surface_slack_session_with_outcome ~config:keeper.config ~meta:keeper.meta
-    ~continuation_channel:conversation ~args:(`Assoc (strings fields)) ()
+    ~release_post ~continuation_channel:conversation ~args:(`Assoc (strings fields)) ()
   |> ended
 ;;
 
@@ -236,7 +240,7 @@ let thread_session keeper conversation fields =
    that shows the question there. The question is on record either way. *)
 let question_shown keeper conversation =
   let ask =
-    Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
+    Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None ~release_post
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:"masc_ask" ~input_schema:Tool_schemas_operator_surface.ask.Masc_domain.input_schema
       ~config:keeper.config ~meta:keeper.meta ~publication_recovery
@@ -635,7 +639,7 @@ let a_guest_s_conversation_takes_no_post () =
       refused;
     case "another channel" ~at:direct_message ~to_:[ "channel_id", "C0ELSE1" ] held;
     let lookup =
-      Tool.handle_surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta
+      Tool.handle_surface_post_with_outcome ~config:keeper.config ~meta:keeper.meta ~release_post
         ~continuation_channel:(direct_message keeper.guest)
         ~args:(`Assoc [ "surface", `String "slack"; "channel_id", `String "C0ELSE1"
                      ; "content", `String "hello"; "mention_user_ids", `List [ `String "U0SILENT" ] ])

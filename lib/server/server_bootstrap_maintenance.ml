@@ -456,7 +456,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
      recovering webhook deliveries. No journal for an unused workspace.
      A prior journal still needs recovery after its Keepers stop forking. *)
   (* Built once: a start that fails is tried again on every tick. *)
-  let fork_channel = Server_keeper_fork_channel.channel ~sw ~clock ~base_path:config.Workspace.base_path in
+  let fork_channel = Server_keeper_fork_channel.channel ~sw ~clock ~config in
   let reconcile_forks () =
     let base_path = config.Workspace.base_path in
     let failed why = Log.Server.warn "keeper fork supervisor unavailable: %s" why in

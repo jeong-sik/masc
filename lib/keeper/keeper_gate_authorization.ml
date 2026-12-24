@@ -112,6 +112,23 @@ let take_matching_cycle_grant grant request =
            Cycle_grant_authorized (entry.approval_id, audit_receipt)))
 ;;
 
+let cycle_grant_covers grant ~base_path ~keeper_name ~operation ~input =
+  match Atomic.get grant.state with
+  | Cycle_grant_consumed | Cycle_grant_carried _ -> false
+  | Cycle_grant_available { approval_id; channel = (_ : Keeper_continuation_channel.t) } ->
+    Option.bind (Result.to_option (canonical_base_path base_path)) (fun base_path ->
+      Keeper_approval_queue.approved_resolution_request ~base_path ~id:approval_id
+      |> Result.to_option
+      |> Option.join)
+    |> Option.fold
+         ~none:false
+         ~some:(fun (approved : Keeper_approval_queue_result.approved_resolution_request) ->
+           let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
+           String.equal approved.keeper_name keeper_name
+           && String.equal approved.tool_name operation
+           && String.equal (fingerprint approved.input) (fingerprint input))
+;;
+
 let request_turn_id request =
   Option.bind request.causal_context (fun context -> context.turn_id)
 ;;

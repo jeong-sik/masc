@@ -48,6 +48,7 @@ let with_runtime f =
          ; mcp_session_id = None
          ; continuation_channel = None
          ; principal = None
+         ; release_post = (fun _ ~draft:_ -> Ok ())
          ; gate_context = None
          ; turn_ref = None
          ; gate_grant = None

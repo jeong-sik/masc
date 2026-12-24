@@ -383,6 +383,7 @@ let with_bundle_tools
        in
        let bundle =
          Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface ~principal:None
+           ~release_post:(fun _ ~draft:_ -> Ok ())
            ~config
            ~meta
            ~publication_recovery

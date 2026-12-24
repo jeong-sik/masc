@@ -66,6 +66,14 @@ val cycle_grant_of_resolution :
 
 val take_matching_cycle_grant : cycle_grant -> request -> cycle_grant_take_result
 
+val cycle_grant_covers :
+  cycle_grant ->
+  base_path:string ->
+  keeper_name:string ->
+  operation:string ->
+  input:Yojson.Safe.t ->
+  bool
+
 val request_turn_id : request -> int option
 
 val record_cycle_grant_unavailable :

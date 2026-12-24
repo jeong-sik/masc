@@ -30,6 +30,7 @@ let make_keeper_tool_handler
       ?clock
       ?continuation_channel
       ~principal
+      ~release_post
       ?gate_context
       ?gate_grant
       ?execution_scope
@@ -239,6 +240,7 @@ let make_keeper_tool_handler
                 ?net
                 ?continuation_channel
                 ~principal
+                ~release_post
                 ?gate_context
                 ?gate_grant
                 ?execution_scope

@@ -70,35 +70,25 @@ val record_owner_mention :
 (** One line in the cable's passage record. It names the recorded post, and
     neither its writer nor its text. *)
 
-(** Why an answer did not pass its cable. *)
-type connector_answer_refusal =
-  | Review_blocked of Patch_walk_laws.block_reason
-      (** The walk the cable names read the answer and blocked it. *)
-  | Review_failed of Patch_walk_laws.failure
-      (** That walk gave no verdict on it, or could not run. *)
-  | Connector_review_changed
-  | Connector_not_receiving
-      (** Whoever wrote is no longer let in to the Keeper. *)
-  | Connector_standing_unread
-      (** Whether they are still let in could not be read. *)
+val connector_answer_route :
+  config:Workspace.config -> keeper_name:string -> required:bool ->
+  writer:Outside_text_laws.standing ->
+  (Outside_text_laws.answer_route, connector_path_shut) result
+(** Where one answer of the Keeper to [writer] goes, by the patches and the
+    accounts as they stand now ({!Patchbay_connector_path.answer_route}).
+    [required] says that this writer's answers always need a cable. They pass
+    it on any wiring, so nothing is read for them here. Only [Ok Goes_direct]
+    lets an answer leave without {!follow_connector_answer}. On [Error _] what
+    its cable holds is unknown, and the answer stays. *)
 
 (** Why a channel answer was withheld. *)
 type connector_answer_held =
   | Connector_answer_path_shut of connector_path_shut
-  | Connector_answer_refused of connector_answer_refusal
-
-(** Whether whoever wrote may hear the Keeper, as one read of the accounts
-    says for the moment it is made. *)
-type connector_standing =
-  | Connector_let_in
-  | Connector_let_out
-  | Connector_unread
-
-val guards_connector_answer :
-  config:Workspace.config -> keeper_name:string ->
-  writer:Outside_text_laws.standing -> (bool, connector_path_shut) result
-(** A selected answer with a gate or review holds previews from the start.
-    [Error _] holds the answer and denies release. *)
+      (** No cable carries it, so no passage line was written. *)
+  | Connector_answer_stays of {
+      patch_id : string;
+      why : Patchbay_passage.not_delivered Patch_walk_laws.held_answer;
+    }  (** The cable of this patch did not release it. *)
 
 val follow_connector_answer :
   writer:Outside_text_laws.standing ->
@@ -108,18 +98,19 @@ val follow_connector_answer :
   operation_id:string ->
   event:string ->
   draft:string ->
-  standing:(unit -> connector_standing) ->
+  access:(unit -> Patch_walk_laws.writer_access) ->
   (unit, connector_answer_held) result
-(** Follows the cable out of [keeper:<keeper_name>.out.connector_answer] for the
-    answer of the turn that ran [operation_id], in the patches as they stand
-    when the answer comes (§3.5). [Ok ()] is the only leave to send it, and
-    nothing is sent here.
+(** Follows the cable out of [keeper:<keeper_name>.out.connector_answer] for one
+    answer of the turn [operation_id], in the patches as they stand when the
+    answer comes (§3.5). [Ok ()] is the only leave to send it, and nothing is
+    sent here.
 
-    When the cable names a walk, {!Patchbay_walk_host.connector_answer} asks it
-    about [draft], the answer to [event], in the caller's fiber. [standing] is
-    asked last, right before [Ok ()], because the writer's access can change
-    meanwhile, and only [Connector_let_in] lets the answer go. The path, gate and
-    reviewer are checked again after a review.
+    This reads and records; {!Patch_walk_laws.release} decides. When the cable
+    names a walk, {!Patchbay_walk_host.connector_answer} asks it about [draft],
+    the answer to [event], in the caller's fiber, and the patches are read
+    again after it. [access] says whether whoever wrote may hear the Keeper. It
+    is asked before a review, which would be for nothing otherwise, and last,
+    because it can change meanwhile.
 
     The passage record of the cable gets one line once that is settled, with
     the reason and nothing of the answer. An absent or disabled path has no active cable to record. A review that is

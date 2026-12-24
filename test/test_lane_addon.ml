@@ -1412,7 +1412,8 @@ let test_a_lane_read_names_the_installation_it_shows () =
     let read name fields =
       let result : Keeper_tool_execution.t =
         Keeper_tool_in_process_runtime.handle_masc_misc_with_outcome ~config ~meta
-          ~source_context:None ~continuation_channel:None ~name ~args:(`Assoc fields) () in
+          ~source_context:None ~continuation_channel:None
+          ~release_post:(fun _ ~draft:_ -> Ok ()) ~name ~args:(`Assoc fields) () in
       match result.read_writers with
       | None -> fail (name ^ " named no writer")
       | Some writers -> List.map (fun writer ->
@@ -2932,6 +2933,7 @@ exclude_actor = false
       Eio.Switch.run (fun sw ->
         Eio_context.set_switch sw;
         let result = Keeper_tools_agent_core_handler_exec.execute_with_observers ~principal:None
+            ~release_post:(fun _ ~draft:_ -> Ok ())
             ~config ~meta ~publication_recovery ~capability_surface ~ctx_snapshot
             ~keeper_turn_id:None ~name ~descriptor ~input:(`Assoc fields) () in
         if not (Tool_result.is_success result.tool_result) then

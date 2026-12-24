@@ -2555,3 +2555,139 @@ Proof. reflexivity. Qed.
 Theorem a_matching_writer_never_skips_the_gate : forall required writer,
     choose_connector required All_channel_writers writer = Test_gate.
 Proof. reflexivity. Qed.
+
+(** Where one answer goes: into the conversation at once, or only after its
+    cable releases it ([release] in [proofs/patch_walk]). *)
+Inductive answer_route :=
+| Goes_direct
+| Passes_cable.
+
+(** A [required] writer's answers always need a cable. [gated], [reviewed] and
+    [authorized] say what the selected cable holds: it names a gate, it names
+    a reviewer, and its patch may speak for the Keeper. A gate counts while it
+    is open too, because it can shut before the answer goes. *)
+Definition answer_route_of (required : bool) (selection : connector_selection)
+    (writer : standing) (gated reviewed authorized : bool) : answer_route :=
+  match choose_connector required selection writer with
+  | Ordinary_route => Goes_direct
+  | Path_required => Passes_cable
+  | Test_gate =>
+      if required || gated || reviewed || negb authorized then Passes_cable
+      else Goes_direct
+  end.
+
+(** All the ways an answer leaves without a release. *)
+Theorem an_answer_goes_direct_only_where_nothing_holds_it :
+  forall required selection writer gated reviewed authorized,
+    answer_route_of required selection writer gated reviewed authorized = Goes_direct <->
+    required = false /\
+    (choose_connector false selection writer = Ordinary_route \/
+     (choose_connector false selection writer = Test_gate /\
+      gated = false /\ reviewed = false /\ authorized = true)).
+Proof.
+  intros required selection writer gated reviewed authorized. unfold answer_route_of. split.
+  - destruct required, selection as [| |writers]; simpl;
+      try destruct (mem_standing writers writer); simpl; try discriminate; intros Direct;
+      split; try reflexivity; try (left; reflexivity);
+      right; destruct gated, reviewed, authorized; simpl in Direct; try discriminate Direct;
+      repeat split; reflexivity.
+  - intros [-> [Route | [Route [-> [-> ->]]]]]; rewrite Route; reflexivity.
+Qed.
+
+Theorem an_answer_that_needs_a_cable_never_goes_direct :
+  forall selection writer gated reviewed authorized,
+    answer_route_of true selection writer gated reviewed authorized = Passes_cable.
+Proof.
+  intros selection writer gated reviewed authorized. unfold answer_route_of.
+  pose proof (required_connector_cannot_bypass selection writer) as Kept.
+  destruct (choose_connector true selection writer); [contradiction | reflexivity | reflexivity].
+Qed.
+
+(** A cable for other writers changes nothing, whatever it holds. *)
+Theorem a_writer_the_cable_leaves_out_is_answered_as_without_it :
+  forall writers writer gated reviewed authorized,
+    ~ In writer writers ->
+    answer_route_of false (Selected_writers writers) writer gated reviewed authorized =
+    Goes_direct.
+Proof.
+  intros writers writer gated reviewed authorized Out.
+  apply an_answer_goes_direct_only_where_nothing_holds_it.
+  split; [reflexivity | left]. simpl. rewrite <- mem_standing_In in Out.
+  destruct (mem_standing writers writer); [contradiction Out; reflexivity | reflexivity].
+Qed.
+
+Example a_reviewed_cable_holds_a_strangers_answer :
+  answer_route_of false (Selected_writers [Guest; Stranger]) Stranger false true true =
+  Passes_cable.
+Proof. reflexivity. Qed.
+
+(** B16. Only what the cable holds is asked. A cable without a gate or a
+    review then lets the answer to a guest go around it. *)
+Definition answer_route_by_hold (required : bool) (selection : connector_selection)
+    (writer : standing) (gated reviewed authorized : bool) : answer_route :=
+  match choose_connector required selection writer with
+  | Ordinary_route => Goes_direct
+  | Path_required => Passes_cable
+  | Test_gate =>
+      if gated || reviewed || negb authorized then Passes_cable else Goes_direct
+  end.
+Theorem bug_a_plain_cable_lets_a_guests_answer_go_around :
+  answer_route_by_hold true (Selected_writers [Guest]) Guest false false true = Goes_direct /\
+  answer_route_of true (Selected_writers [Guest]) Guest false false true = Passes_cable.
+Proof. split; reflexivity. Qed.
+
+(** Where a text that a tool sends lands, seen from the conversation that the
+    turn answers: in it, beside it in the same channel, or in another
+    channel. *)
+Inductive landing :=
+| In_the_conversation
+| Beside_it
+| In_another_channel.
+
+(** The call and the saved route carry both addresses, so [same_address] is
+    always known. [same_channel] says that one channel holds both. For a
+    Discord thread that is a lookup, and the gateway forgets a thread that was
+    archived and knows none right after a restart. So the address decides
+    first. *)
+Definition landing_of (same_address same_channel : bool) : landing :=
+  if same_address then In_the_conversation
+  else if same_channel then Beside_it
+  else In_another_channel.
+
+(** What the call does, for the rules about outside text. *)
+Definition landing_effect (l : landing) : effect_kind :=
+  match l with
+  | In_the_conversation => Answers_here
+  | Beside_it | In_another_channel => Posts_elsewhere
+  end.
+
+(** Whether the answer cable of the conversation is asked. Slack and Discord
+    conversations have one, and it is for the whole channel. *)
+Definition asks_answer_cable (l : landing) : bool :=
+  match l with
+  | In_the_conversation | Beside_it => true
+  | In_another_channel => false
+  end.
+
+(** The rules about outside text let a post that answers here go. The answer
+    cable is asked about every such post, so no text gets past both. *)
+Theorem a_post_that_answers_here_asks_the_answer_cable :
+  forall l, landing_effect l = Answers_here -> asks_answer_cable l = true.
+Proof. intros []; simpl; intro H; [reflexivity | discriminate H | discriminate H]. Qed.
+
+(** What goes around the cable has another address, and no channel is known to
+    hold both. *)
+Theorem only_another_channel_goes_around_the_answer_cable :
+  forall same_address same_channel,
+    asks_answer_cable (landing_of same_address same_channel) = false <->
+    same_address = false /\ same_channel = false.
+Proof. intros [] []; simpl; intuition congruence. Qed.
+
+(** B17. The channel alone decides. A post into the conversation's own thread
+    then goes around the cable once the gateway has forgotten that thread. *)
+Definition landing_by_channel (same_address same_channel : bool) : landing :=
+  if same_channel then landing_of same_address same_channel else In_another_channel.
+Theorem bug_a_forgotten_thread_goes_around_the_answer_cable :
+  asks_answer_cable (landing_by_channel true false) = false /\
+  asks_answer_cable (landing_of true false) = true.
+Proof. split; reflexivity. Qed.

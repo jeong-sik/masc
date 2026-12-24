@@ -67,6 +67,7 @@ let execute_with_observers
       ?mcp_session_id
       ?continuation_channel
       ~principal
+      ~release_post
       ?gate_context
       ?gate_grant
       ?execution_scope
@@ -113,6 +114,7 @@ let execute_with_observers
         ?mcp_session_id
         ?continuation_channel
         ~principal
+        ~release_post
         ?gate_context
         ?turn_ref
         ?gate_grant
@@ -140,6 +142,7 @@ let execute_with_observers
         ?mcp_session_id
         ?continuation_channel
         ~principal
+        ~release_post
         ?gate_context
         ?turn_ref
         ?gate_grant

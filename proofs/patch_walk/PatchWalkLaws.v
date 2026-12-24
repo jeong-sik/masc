@@ -7,13 +7,15 @@
     for the connector jacks
     [docs/rfc/RFC-connector-requests-and-human-approval.md].
 
-    The file has six parts.
+    The file has seven parts.
     - Tools: the closed sum of lookup tools a walk may hold.
     - Wiring: the check a patch save runs over every walk and cable of the
       enabled patches, what a passing check guarantees, and the tools each
       stage of a run holds.
     - Outcome: what a walk run and its review decide, which output jack
       carries what, and what the review of a connector answer lets through.
+    - Release: whether a connector answer that waited for its cable goes to
+      the writer.
     - Receipt: when a walk runs, settles and emits for one event, and which
       recipients an answer is sent to again.
     - Intake: a proof-only model of how a Keeper turn takes events today,
@@ -38,11 +40,14 @@
       decide equality. A caller
       may carry more beside a Keeper's name, such as whose cable it is, as
       long as its equality is that of the names: no rule reads the rest.
-    - Following the connector cables: for each connector message and each answer to
-      a guest, the host reads the enabled patches and follows the one path
-      these laws leave. The engine routes nothing for them. A condition or a
-      gate on a connector cable is refused by the save check outside these laws,
-      as conditions are not part of the cables here.
+    - Following the connector cables: for each connector message and each
+      answer to one, the host reads the enabled patches and follows the one
+      path these laws leave. The engine routes nothing for them. The host also
+      reads whether the cable is for this writer, what its patch may do for the
+      Keeper, whether its gate is open, and whether the writer may still hear
+      the Keeper. It hands [release] these facts as it read them. Which
+      writers' answers must pass a cable is
+      [answer_route_of] in [proofs/outside_text].
     - The loop check and the operator authority a patch write needs; both
       stay in the patch store.
     - Whether each [walk_tool] value reads nothing private and needs no
@@ -1533,6 +1538,205 @@ Theorem unreviewed_connector_answers_go_unchanged :
     connector_answer_outcome (None : option W) d review = Answered d.
 Proof. reflexivity. Qed.
 
+(** * Release
+
+    A connector answer that waits for its cable leaves only through
+    [release]. The host reads the cable, has its reviewer read the draft,
+    reads the cable again, and reads last whether the writer may still hear
+    the Keeper. The later readings are functions, so each is made only when
+    the answer depends on it. *)
+
+(** Whether the writer may hear the Keeper, as one reading of the accounts
+    says. *)
+Inductive writer_access :=
+| Let_in
+| Let_out
+| Access_unread.
+
+(** The answer cable as one reading of the patches found it. [C] names the
+    cable together with its patch, since two patches may use one cable id.
+    [ac_closed] is why it carries nothing now: its patch may not speak for the
+    Keeper, it is not for this writer, or its gate is shut or unread. *)
+Record answer_cable (C W B : Type) := {
+  ac_id : C;
+  ac_reviewer : option W;
+  ac_closed : option B
+}.
+Arguments ac_id {C W B}.
+Arguments ac_reviewer {C W B}.
+Arguments ac_closed {C W B}.
+
+(** Why an answer stays. *)
+Inductive held_answer (B : Type) :=
+| Held_closed (why : B)
+| Held_blocked (r : block_reason)
+| Held_failed (f : failure)
+| Held_path_changed
+| Held_let_out
+| Held_access_unread.
+Arguments Held_closed {B}.
+Arguments Held_blocked {B}.
+Arguments Held_failed {B}.
+Arguments Held_path_changed {B}.
+Arguments Held_let_out {B}.
+Arguments Held_access_unread {B}.
+
+Inductive release_decision (D B : Type) :=
+| Goes_out (d : D)
+| Stays (why : held_answer B).
+Arguments Goes_out {D B}.
+Arguments Stays {D B}.
+
+Section Release.
+  Context {C W B D : Type}.
+  Variable same_cable : C -> C -> bool.
+  Variable same_reviewer : W -> W -> bool.
+
+  Definition held_by_access (now : writer_access) : option (held_answer B) :=
+    match now with
+    | Let_in => None
+    | Let_out => Some Held_let_out
+    | Access_unread => Some Held_access_unread
+    end.
+
+  (** Whether the draft stays before its reviewer is asked. The reviewer is a
+      model: it reads only an answer that could still go. *)
+  Definition held_before_review (first : answer_cable C W B)
+      (now : unit -> writer_access) : option (held_answer B) :=
+    match ac_closed first with
+    | Some why => Some (Held_closed why)
+    | None =>
+        match ac_reviewer first with
+        | None => None
+        | Some _ => held_by_access (now tt)
+        end
+    end.
+
+  (** Why the reading after the review of [reviewer] does not carry the
+      answer that review passed. *)
+  Definition held_by_second_reading (first : answer_cable C W B) (reviewer : W)
+      (second : option (answer_cable C W B)) : option (held_answer B) :=
+    match second with
+    | None => Some Held_path_changed
+    | Some again =>
+        match ac_closed again with
+        | Some why => Some (Held_closed why)
+        | None =>
+            match ac_reviewer again with
+            | None => Some Held_path_changed
+            | Some other =>
+                if same_cable (ac_id first) (ac_id again) && same_reviewer reviewer other
+                then None else Some Held_path_changed
+            end
+        end
+    end.
+
+  (** Whether the answer [o] of [connector_answer_outcome] goes out. An
+      outcome that does not fit the cable, a plain answer where a reviewer is
+      named or a passed one where none is, stays. *)
+  Definition release (first : answer_cable C W B) (o : outcome D)
+      (second : unit -> option (answer_cable C W B)) (now : unit -> writer_access)
+      : release_decision D B :=
+    let to_the_writer d :=
+      match held_by_access (now tt) with
+      | None => Goes_out d
+      | Some why => Stays why
+      end in
+    match ac_closed first with
+    | Some why => Stays (Held_closed why)
+    | None =>
+        match o with
+        | Blocked r => Stays (Held_blocked r)
+        | Failed f => Stays (Held_failed f)
+        | Answered d =>
+            match ac_reviewer first with
+            | None => to_the_writer d
+            | Some _ => Stays (Held_failed Review_no_verdict)
+            end
+        | Answered_reviewed d =>
+            match ac_reviewer first with
+            | None => Stays Held_path_changed
+            | Some reviewer =>
+                match held_by_second_reading first reviewer (second tt) with
+                | Some why => Stays why
+                | None => to_the_writer d
+                end
+            end
+        end
+    end.
+
+  (** Nothing that would have gone is lost by not asking the reviewer, as
+      long as the writer's access stays as it was read. *)
+  Theorem an_answer_held_before_its_review_could_not_go :
+    forall first now why, held_before_review first now = Some why ->
+    forall o second d, release first o second now <> Goes_out d.
+  Proof.
+    intros first now why Held o second d. unfold held_before_review in Held.
+    unfold release. destruct (ac_closed first); [discriminate|].
+    destruct (ac_reviewer first) as [r|]; [|discriminate Held].
+    rewrite Held. destruct o as [x|x|b|f]; try discriminate.
+    destruct (held_by_second_reading first r (second tt)); discriminate.
+  Qed.
+
+  Hypothesis same_cable_exact : forall a b, same_cable a b = true <-> a = b.
+  Hypothesis same_reviewer_exact : forall a b, same_reviewer a b = true <-> a = b.
+
+  Lemma held_by_second_reading_exact : forall first reviewer second,
+      held_by_second_reading first reviewer second = None <->
+      second = Some {| ac_id := ac_id first; ac_reviewer := Some reviewer; ac_closed := None |}.
+  Proof.
+    intros first reviewer second. split.
+    - intros H. destruct second as [[id [other|] [why|]]|]; cbn in H; try discriminate H.
+      destruct (same_cable (ac_id first) id) eqn:Ec; cbn in H; [|discriminate H].
+      destruct (same_reviewer reviewer other) eqn:Er; [|discriminate H].
+      apply same_cable_exact in Ec. apply same_reviewer_exact in Er. subst. reflexivity.
+    - intros ->. cbn.
+      rewrite (proj2 (same_cable_exact _ _) eq_refl).
+      rewrite (proj2 (same_reviewer_exact _ _) eq_refl). reflexivity.
+  Qed.
+
+  (** What goes out is what the turn wrote, on a cable that was open, to a
+      writer who may hear it now. When the cable names a reviewer, that
+      reviewer passed this very draft, and the reading after it found the
+      same open cable with the same reviewer. An answer with all of that does
+      go out. *)
+  Theorem what_goes_out_passed_every_check :
+    forall first d review second now d',
+      release first (connector_answer_outcome (ac_reviewer first) d review) second now
+        = Goes_out d' <->
+      d' = d /\ ac_closed first = None /\ now tt = Let_in /\
+      (ac_reviewer first <> None ->
+         review d = Review_verdicts [Pass] /\ second tt = Some first).
+  Proof.
+    intros first d review second now d'.
+    unfold release. destruct first as [id [reviewer|] [why|]]; cbn.
+    - split; [discriminate | intros [_ [H _]]; discriminate H].
+    - split.
+      + intros H.
+        destruct (after_review d (review d)) as [x | x | b | f] eqn:E; try discriminate H.
+        apply after_review_pass in E as [-> Passed].
+        destruct (held_by_second_reading _ reviewer (second tt)) eqn:Es; [discriminate H|].
+        apply held_by_second_reading_exact in Es. cbn in Es.
+        destruct (now tt); try discriminate H. cbn in H. injection H as <-.
+        repeat split; [exact Passed | exact Es].
+      + intros [-> [_ [Now Checked]]].
+        destruct (Checked ltac:(discriminate)) as [Passed Same].
+        rewrite Passed. cbn. rewrite Same.
+        match goal with
+        | |- context [held_by_second_reading ?f ?r ?s] =>
+            replace (held_by_second_reading f r s) with (@None (held_answer B))
+              by (symmetry; apply held_by_second_reading_exact; reflexivity)
+        end.
+        rewrite Now. reflexivity.
+    - split; [discriminate | intros [_ [H _]]; discriminate H].
+    - split.
+      + intros H. destruct (now tt); try discriminate H. cbn in H. injection H as <-.
+        split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
+        intros No. contradiction No. reflexivity.
+      + intros [-> [_ [Now _]]]. rewrite Now. reflexivity.
+  Qed.
+End Release.
+
 (** * Receipt *)
 
 (** Recipients are fixed when the receipt settles. A recipient taken out of
@@ -2197,6 +2401,42 @@ Proof.
   pose proof (H 1 7 7 (fun _ => Review_verdicts [Block Secret]) eq_refl) as Hv.
   discriminate Hv.
 Qed.
+
+(** In the examples a cable is a patch and an id in it, and a reviewer is a
+    number. *)
+Definition same_pair (a b : nat * nat) : bool :=
+  Nat.eqb (fst a) (fst b) && Nat.eqb (snd a) (snd b).
+Definition reviewed_cable (patch reviewer : nat) : answer_cable (nat * nat) nat unit :=
+  {| ac_id := (patch, 0); ac_reviewer := Some reviewer; ac_closed := None |}.
+
+Example a_passed_answer_goes_out :
+  release same_pair Nat.eqb (reviewed_cable 0 1)
+    (connector_answer_outcome (Some 1) 7 (fun _ => Review_verdicts [Pass]))
+    (fun _ => Some (reviewed_cable 0 1)) (fun _ => Let_in) = Goes_out 7.
+Proof. reflexivity. Qed.
+
+(** The cable is read once, before the review. *)
+Definition release_on_one_reading (first : answer_cable (nat * nat) nat unit)
+    (o : outcome nat) (now : unit -> writer_access) : release_decision nat unit :=
+  release same_pair Nat.eqb first o (fun _ => Some first) now.
+
+Theorem bug_one_reading_sends_what_the_new_reviewer_never_read :
+  release_on_one_reading (reviewed_cable 0 1) (Answered_reviewed 7) (fun _ => Let_in)
+    = Goes_out 7 /\
+  release same_pair Nat.eqb (reviewed_cable 0 1) (Answered_reviewed 7)
+    (fun _ => Some (reviewed_cable 0 2)) (fun _ => Let_in) = Stays Held_path_changed.
+Proof. split; reflexivity. Qed.
+
+(** A cable is known by its id alone, so another patch's cable stands in for
+    the one the review was for. *)
+Definition same_id_only (a b : nat * nat) : bool := Nat.eqb (snd a) (snd b).
+
+Theorem bug_a_cable_id_without_its_patch_takes_another_patchs_cable :
+  release same_id_only Nat.eqb (reviewed_cable 0 1) (Answered_reviewed 7)
+    (fun _ => Some (reviewed_cable 1 1)) (fun _ => Let_in) = Goes_out 7 /\
+  release same_pair Nat.eqb (reviewed_cable 0 1) (Answered_reviewed 7)
+    (fun _ => Some (reviewed_cable 1 1)) (fun _ => Let_in) = Stays Held_path_changed.
+Proof. split; reflexivity. Qed.
 
 Definition decide_send_to_every_allowed (s : recipient_status) (allowed : bool)
     : send_decision :=

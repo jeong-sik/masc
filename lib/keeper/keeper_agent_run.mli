@@ -275,6 +275,10 @@ val run_turn
            server read when it prepared a direct turn's input, or a read of
            [continuation_channel] the turn forces at most once. The turn
            owner and the principal read this one judgment. *)
+  -> release_post:Keeper_chat_writer.release_post
+       (** Asked before a tool of this turn puts a text into the conversation
+           of [continuation_channel]. The caller builds it: the answer cables
+           are read above the tools that ask. *)
   -> ?hitl_resolutions:Keeper_hitl_resolution_batch.t
   -> ?on_gate_inputs_prepared:
        (turn_ref:Ids.Turn_ref.t -> Keeper_gate_replay.model_message -> unit)

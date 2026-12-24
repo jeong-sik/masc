@@ -558,6 +558,26 @@ let permit_writer_access who current_app same_team original =
     permit_delivery who current_app (Isolated_answer original)
   | Decline -> false
 
+type read_basis =
+| Direct_writer of role * bool * bool
+| Observed_message of bool
+| Accounts_unread
+
+type read_refusal =
+| Read_withdrawn
+| Read_unavailable
+
+(** val refuse_read : bool -> read_basis -> read_refusal option **)
+
+let refuse_read current_app = function
+| Direct_writer (who, same_team, original) ->
+  if permit_writer_access who current_app same_team original
+  then None
+  else Some Read_withdrawn
+| Observed_message stands ->
+  if (&&) current_app stands then None else Some Read_withdrawn
+| Accounts_unread -> Some Read_unavailable
+
 type failed_reply =
 | Nothing_visible
 | Possibly_visible

@@ -4,7 +4,8 @@
    a real zone with a verified app, a registered owner and a guest invited by
    code. A turn opens only where an enabled patch carries the message. A
    stand-in drives the reviewer's model. Transport callbacks catch the host's
-   notices before Slack. No network. *)
+   notices and the posting tool's texts before Slack and Discord. No
+   network. *)
 
 open Alcotest
 open Masc
@@ -34,6 +35,7 @@ type keeper =
   { config : Workspace.config
   ; fx : F.t
   ; let_in : Authz_types.Slack_guest_grant_id.t  (* The grant of the guest. *)
+  ; owner_link : Authz_types.Slack_link_id.t
   ; route : Keeper_continuation_channel.t
   ; notice_authority : (unit -> bool) option ref
   ; told : string list ref  (* What the host posted, newest first. *)
@@ -93,8 +95,7 @@ let install (fx : F.t) =
   Slack_apps.set_keeper_apps ~folder_problems:[] [];
   Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token = "xoxb-fixture" });
   get (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some app_id));
-  ignore (F.register_slack_owner fx ~keeper:keeper_name ~owner:fx.admin_user_id ~team
-    ~user:owner ~app_id)
+  F.register_slack_owner fx ~keeper:keeper_name ~owner:fx.admin_user_id ~team ~user:owner ~app_id
 ;;
 
 (* One Operator Keeper with one guest, whose Owner runs the server's runner.
@@ -114,7 +115,7 @@ let with_keeper f =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       F.with_fixture ~base_path ~operator_keepers:[ keeper_name ]
       @@ fun fx ->
-      install fx;
+      let owner_link = install fx in
       let let_in = grant_guest fx in
       let route = conversation fx let_in in
       Eio.Switch.run
@@ -153,6 +154,7 @@ let with_keeper f =
         { config
         ; fx
         ; let_in
+        ; owner_link
         ; route
         ; notice_authority
         ; told
@@ -753,15 +755,24 @@ let unreadable_wiring_never_selects_the_ordinary_route () =
     closed room linked;
     closed (discord ()) Not_slack;
     let draft route chat_writer =
-      Path.release_draft ~ground:nobody_judges ~config ~keeper_name ~route ~chat_writer
-        ~operation_id:"held" ~message:"question"
+      Keeper_connector_answer.release_draft ~ground:nobody_judges ~config ~keeper_name ~route
+        ~chat_writer ~operation_id:"held" ~message:"question"
     in
     let drafts = [ draft room linked; draft (discord ()) Not_slack ] in
+    let to_the_guest = draft keeper.route Guest in
+    check bool "nor does a tool's text go" true
+      (Result.is_error
+         (Keeper_connector_answer.release_post ~ground:nobody_judges ~config ~keeper_name
+            ~operation_id:"held" ~message:"question" (discord ()) ~draft:answer.text));
     save_patch keeper ~name:"channel" ();
     List.iter (function
       | None -> fail "unreadable wiring allowed a preview"
       | Some release -> check bool "no retroactive release after repair" true
           (Result.is_error (release ~draft:answer.text))) drafts;
+    check bool "a guest's answer waits on any wiring and meets the repaired cable" true
+      (match to_the_guest with
+       | Some release -> Result.is_ok (release ~draft:answer.text)
+       | None -> false);
     check bool "the next unguarded reply streams" true
       (Option.is_none (draft (discord ()) Not_slack)))
 ;;
@@ -770,8 +781,9 @@ let discord_review_rechecks_the_selected_writer_gate_and_walk () =
   with_keeper (fun keeper ->
     let wire = save_patch keeper ~name:"channel" ~reviewed:true in
     let request ~ground =
-      Path.release_draft ~ground ~config:keeper.config ~keeper_name ~chat_writer:Not_slack
-        ~operation_id:"discord-1" ~message:"When do we meet?" ~route:(discord ())
+      Keeper_connector_answer.release_draft ~ground ~config:keeper.config ~keeper_name
+        ~chat_writer:Not_slack ~operation_id:"discord-1" ~message:"When do we meet?"
+        ~route:(discord ())
     in
     wire ~answer_when:"writer:guest,linked_person" ();
     check bool "an unselected Discord author streams normally" true
@@ -796,6 +808,118 @@ let discord_review_rechecks_the_selected_writer_gate_and_walk () =
     change "the patch was turned off" (wire ~enabled:false) false;
     change "the same walk still guards this writer"
       (wire ~answer_when:"writer:guest,stranger" ~answer_gate:"not(false)") true)
+;;
+
+(* ---- a text without an adapter ---- *)
+
+(* An observed channel message of the Keeper's owner, as it wakes a turn: the
+   route names no workspace of the writer. *)
+let overheard (fx : F.t) =
+  match registered_route fx ~user_id:owner ~expected:None with
+  | Keeper_continuation_channel.Slack { registration = Some registration; _ } ->
+    let route =
+      Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some team)
+        ~channel_id:"C0ROOM1" ~thread_ts:(Some thread) ~user_id:owner
+      |> require Fun.id
+    in
+    Keeper_continuation_channel.with_slack_registration route registration |> require Fun.id
+  | _ -> fail "the owner's route has no registration"
+;;
+
+(* The posting tool of a turn that no chat adapter answers for, as a woken one
+   is. Only the requests to Discord and Slack are replaced. *)
+let posted ~ground keeper route =
+  let meta =
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc
+         [ "name", `String keeper_name; "trace_id", `String "post-trace"
+         ; "always_allow", `Bool true ])
+    |> require Fun.id
+  in
+  (* The approved input of a Slack text carries the blocks it is sent as. *)
+  let connector, channel_id, blocks =
+    match (route : Keeper_continuation_channel.t) with
+    | Discord { channel_id; _ } -> "discord", channel_id, None
+    | Slack { channel_id; _ } ->
+      ( "slack"
+      , channel_id
+      , Some (Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids:[] answer.text) )
+    | _ -> fail "the posting tool has no conversation there"
+  in
+  let post =
+    Keeper_connector_post_replay.connector_post_gate_input ~connector ~channel_id
+      ~content:answer.text ~mention_user_ids:[] ?blocks ()
+    |> Keeper_connector_post_replay.connector_post_replay_of_gate_input
+    |> require Fun.id
+  in
+  let sent = ref false in
+  let result =
+    Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+      ~config:keeper.config ~meta ~continuation_channel:route
+      ~release_post:
+        (Keeper_connector_answer.release_post ~ground ~config:keeper.config ~keeper_name
+           ~operation_id:"post-1" ~message:"When do we meet?")
+      ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+                      ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
+        sent := true;
+        Ok "909")
+      ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+        sent := true;
+        Ok None)
+      post
+  in
+  match result.disposition, !sent with
+  | Tool_result.Completed (), true -> "sent"
+  | Tool_result.Failed _, false
+    when result.failure_effect_disposition = Tool_result.Proven_pre_effect -> "held"
+  | _ -> fail result.raw_output
+;;
+
+let a_post_waits_for_the_cable_of_the_reply () =
+  with_keeper (fun keeper ->
+    let linked = registered_route keeper.fx ~user_id:owner ~expected:None in
+    let everywhere label want ground =
+      List.iter
+        (fun (where, route) ->
+          check string (where ^ ", " ^ label) want (posted ~ground keeper route))
+        [ "a Discord conversation", discord (); "a linked person's", linked
+        ; "an observed message's", overheard keeper.fx ]
+    in
+    let answers = "writer:stranger,linked_person" in
+    everywhere "without a cable" "sent" nobody_judges;
+    save_patch keeper ~name:"channel" ~answer_when:"writer:guest" ~answer_gate:"false" ();
+    everywhere "by a cable for somebody else" "sent" nobody_judges;
+    save_patch keeper ~name:"channel" ~answer_when:answers ~answer_gate:"false" ();
+    everywhere "by a closed gate" "held" nobody_judges;
+    save_patch keeper ~name:"channel" ~answer_when:answers ~reviewed:true ();
+    let read = ref [] in
+    everywhere "blocked by its reviewer" "held" (judged_by ~read keeper blocks);
+    everywhere "passed by its reviewer" "sent" (judged_by ~read keeper passes);
+    check int "each text is read once" 6 (List.length !read);
+    List.iter
+      (fun (event, draft) ->
+        check string "beside the request it answers" "When do we meet?" event;
+        check bool "and whole" true (Astring.String.is_infix ~affix:answer.text draft))
+      !read;
+    let disconnect () =
+      get
+        (Authz_slack_link.unlink keeper.fx.zone ~person:keeper.fx.admin_user_id keeper.owner_link)
+    in
+    check string "the writer left while the reviewer read" "held"
+      (posted ~ground:(judged_by ~meanwhile:disconnect keeper passes) keeper linked))
+;;
+
+(* The guest's own cable is open here, and still only the final reply takes
+   it. *)
+let a_guest_takes_no_post_by_any_cable () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"guests" ();
+    check bool "an open cable carries the reply alone" true
+      (Result.is_error
+         (Keeper_connector_answer.release_post ~ground:nobody_judges ~config:keeper.config
+            ~keeper_name ~operation_id:"post-1" ~message:"When do we meet?" keeper.route
+            ~draft:answer.text));
+    check (list string) "so the cable has no line" [] (answers_of keeper "guests"))
 ;;
 
 (* A partial approval read can return no visible requests and one read
@@ -1096,20 +1220,21 @@ let an_answer_is_held_while_the_zone_cannot_be_read () =
 let a_zone_that_cannot_be_read_is_not_a_guest_let_out () =
   with_keeper (fun keeper ->
     save_patch keeper ~name:"guests" ();
-    let refused_for standing =
+    let held_for access =
       match
         Patchbay_connector_gate.follow_connector_answer ~writer:Guest ~ground:nobody_judges ~config:keeper.config
           ~keeper_name ~operation_id:"answer-1" ~event:"When do we meet?"
-          ~draft:"Tomorrow at three." ~standing:(fun () -> standing)
+          ~draft:"Tomorrow at three." ~access:(fun () -> access)
       with
-      | Error (Patchbay_connector_gate.Connector_answer_refused refusal) -> refusal
+      | Error (Patchbay_connector_gate.Connector_answer_stays { patch_id; why }) ->
+        check string "by its own patch" "guests" patch_id;
+        why
       | Error (Patchbay_connector_gate.Connector_answer_path_shut _) | Ok () ->
-        fail "the answer was not refused at the send"
+        fail "the answer was not held at the send"
     in
-    check bool "let out" true
-      (refused_for Patchbay_connector_gate.Connector_let_out = Patchbay_connector_gate.Connector_not_receiving);
+    check bool "let out" true (held_for Patch_walk_laws.Let_out = Patch_walk_laws.Held_let_out);
     check bool "not read" true
-      (refused_for Patchbay_connector_gate.Connector_unread = Patchbay_connector_gate.Connector_standing_unread))
+      (held_for Patch_walk_laws.Access_unread = Patch_walk_laws.Held_access_unread))
 ;;
 
 (* ---- the patch made when a guest is let in ---- *)
@@ -1450,6 +1575,9 @@ let () =
             `Quick an_answer_is_held_while_the_zone_cannot_be_read
         ; test_case "a zone that cannot be read is not a guest let out" `Quick
             a_zone_that_cannot_be_read_is_not_a_guest_let_out
+        ; test_case "a post waits for the cable of the reply" `Quick
+            a_post_waits_for_the_cable_of_the_reply
+        ; test_case "a guest takes no post by any cable" `Quick a_guest_takes_no_post_by_any_cable
         ] )
     ; ( "patch"
       , [ test_case "a Keeper without a path gets the template's" `Quick

@@ -12,6 +12,9 @@ module Store = Masc.Keeper_chat_store
 module SP = Masc.Keeper_surface_post
 module Uploads = Masc.Keeper_post_uploads
 
+(* No connector cable holds an answer in these cases. *)
+let no_answer_cable _ ~draft:_ = Ok ()
+
 (* A 2x1 PNG header and a MIDI header: the store sniffs both by magic bytes. *)
 let tiny_png =
   String.concat ""
@@ -1493,6 +1496,149 @@ let test_registered_post_context () =
     (member "tenant_id" (entry "unknown") = `Null && context "unknown" = `Null)
 ;;
 
+(* A text a tool puts into the conversation the turn answers is one of the
+   Keeper's answers: one its answer cable holds is not sent. A text to another
+   channel answers nobody there, so no cable is asked. *)
+let test_a_text_here_waits_for_its_answer_cable () =
+  let module Discord = Channel_gate_discord_state in
+  let module Replay = Masc.Keeper_connector_post_replay in
+  let module Session = Masc.Keeper_surface_slack_session in
+  let module Tool = Masc.Keeper_tool_in_process_runtime in
+  let base_path = Filename.temp_dir "post-release-" "" in
+  let keeper_name = "answerer" in
+  let parent = "123456789012345678" and thread = "223456789012345678" in
+  let sibling = "523456789012345678" in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fun.protect ~finally:(fun () ->
+    List.iter (fun thread_id -> Discord.unregister_thread ~thread_id) [ thread; sibling ];
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Fs_compat.remove_tree base_path) @@ fun () ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let config = Masc.Workspace.default_config base_path in
+  ignore (Masc.Workspace.init config ~agent_name:(Some "post-release"));
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_name; "always_allow", `Bool true]) |> Result.get_ok in
+  List.iter (fun thread_id -> Discord.register_thread ~thread_id ~parent_channel_id:parent)
+    [ thread; sibling ];
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "UANSWERER"; team_id = "THERE"; bot_app_id = "AANSWERER"
+    ; bot_name = None; team_name = None } in
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [keeper_name, Slack_apps.Starting { bot_token = "local" }];
+  Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) |> Result.get_ok;
+  let in_discord = Keeper_continuation_channel.discord ~guild_id:(Some "423456789012345678")
+      ~channel_id:thread ~parent_channel_id:(Some parent) ~thread_id:(Some thread)
+      ~user_id:"100001" () |> Result.get_ok in
+  let in_slack = Keeper_continuation_channel.slack ~sender_team_id:(Some bot.team_id)
+      ~team_id:(Some bot.team_id) ~channel_id:"CHERE" ~thread_ts:(Some "1700000000.000100")
+      ~user_id:"U1" |> Result.get_ok in
+  let blocked = Error "its review blocked it" in
+  let replay_of input = match Replay.connector_post_replay_of_gate_input input with
+    | Ok replay -> replay | Error detail -> fail detail in
+  (* The approved input of a Slack text carries the blocks it is sent as. *)
+  let text connector channel_id =
+    let content = "the answer" in
+    let blocks =
+      if String.equal connector "slack"
+      then Some (Masc.Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids:[] content)
+      else None in
+    Replay.connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids:[]
+      ?blocks ()
+    |> replay_of
+  in
+  (* The channels the text went to, and how often the cable was asked. *)
+  let post ~cable here replay =
+    let sent = ref [] and asked = ref 0 in
+    let result = Tool.For_testing.replay_connector_post_with_senders ~config ~meta
+        ~continuation_channel:here
+        ~release_post:(fun route ~draft ->
+          incr asked;
+          check bool "asked for the conversation in hand" true (route = here);
+          check bool "the draft holds the text" true
+            (Astring.String.is_infix ~affix:"the answer" draft);
+          cable)
+        ~discord_send:(fun ~channel_id ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+            ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
+          sent := channel_id :: !sent;
+          Ok "1700")
+        ~slack_send:(fun ~thread_ts:_ ~channel ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+          sent := channel :: !sent;
+          Ok None)
+        replay in
+    result, !sent, !asked
+  in
+  let title action =
+    let sent = ref false in
+    let result = Tool.For_testing.replay_connector_slack_session_with_exec ~config ~meta
+        ~continuation_channel:in_slack
+        ~release_post:(fun _ ~draft:_ -> blocked)
+        ~exec:(fun ~token:_ (_ : Session.session_control) ->
+          sent := true;
+          Ok ())
+        { Session.channel_id = "CHERE"; thread_ts = "1700000000.000100"; action } in
+    result, !sent
+  in
+  let held where (result : Masc.Keeper_tool_execution.t) =
+    check bool (where ^ ": nothing was sent, and the turn goes on") true
+      (result.disposition = Tool_result.Failed Tool_result.Policy_rejection
+       && result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+    check bool (where ^ ": the Keeper reads why") true
+      (Astring.String.is_infix ~affix:"its review blocked it" result.raw_output)
+  in
+  let waits (where, here, channel_id, replay) =
+    let result, sent, asked = post ~cable:blocked here replay in
+    check (pair (list string) int) (where ^ ", held") ([], 1) (sent, asked);
+    held where result;
+    let (_ : Masc.Keeper_tool_execution.t), sent, asked = post ~cable:(Ok ()) here replay in
+    check (pair (list string) int) (where ^ ", released") ([ channel_id ], 1) (sent, asked)
+  in
+  List.iter waits
+    [ "a Discord thread", in_discord, thread, text "discord" thread
+    ; "the channel the thread hangs from", in_discord, parent, text "discord" parent
+    ; "another thread of that channel", in_discord, sibling, text "discord" sibling
+    ; "a Slack conversation", in_slack, "CHERE", text "slack" "CHERE"
+    ];
+  List.iter
+    (fun (where, connector, channel_id, here) ->
+      let (_ : Masc.Keeper_tool_execution.t), sent, asked =
+        post ~cable:blocked here (text connector channel_id) in
+      check (pair (list string) int) where ([ channel_id ], 0) (sent, asked))
+    [ "another Discord channel", "discord", "323456789012345678", in_discord
+    ; "another Slack channel", "slack", "CELSEWHERE", in_slack
+    ];
+  let renamed, sent = title (Session.Rename { title = "the answer" }) in
+  check bool "a title the cable holds is not written" false sent;
+  held "a title" renamed;
+  let (_ : Masc.Keeper_tool_execution.t), sent = title Session.Close in
+  check bool "closing writes no text, so no cable is asked" true sent;
+  (* The gateway forgets an archived thread and knows none after a restart.
+     The turn's own thread is still the one its route names. *)
+  Discord.unregister_thread ~thread_id:thread;
+  let question =
+    let module Ask = Masc.Keeper_ask in
+    let ask_id = "ask0123456789abcdef" in
+    let choice = Ask.choice ~choice_id:"go" ~label:"Go" () |> Result.get_ok in
+    let ask =
+      let question = Ask.question ~question_id:"q1" ~header:"Check" ~prompt:"Is this the answer?"
+          ~choices:[ choice ] ~mode:Ask.Single ~free_text:Ask.Choices_only |> Result.get_ok in
+      Ask.ask ~ask_id ~keeper_name ~questions:[ question ] ~continuation:in_discord
+        ~discord_origin:(Masc.Discord_ask_origin.Triggered_by "100001") ~asked_at:1000.0 ()
+      |> Result.get_ok
+    in
+    Masc.Keeper_ask_store.record_ask ~base_path ask |> Result.get_ok;
+    Fs_compat.save_file (discord_bindings_file ~base_path)
+      (discord_channel_bindings_json [ parent, keeper_name ]);
+    Replay.discord_ask_post_gate_input ~ask_id ~channel_id:thread
+      ~content:(Masc.Keeper_ask_prompt.fallback ask) ()
+    |> replay_of
+  in
+  List.iter waits
+    [ "a thread the gateway does not know", in_discord, thread, text "discord" thread
+    ; "a question in such a thread", in_discord, thread, question
+    ]
+;;
+
 (* Two channels are bound, so a reaction without channel_id resolves only
    through the conversation in hand: a thread under a bound channel. The gate
    is Manual, so an accepted reaction waits there instead of reaching Discord. *)
@@ -1597,7 +1743,7 @@ let test_reaction_channel_comes_from_the_conversation () =
           thread the conversation is in. *)
        let start ?continuation_channel fields =
          Masc.Keeper_tool_in_process_runtime.handle_surface_start_thread_with_outcome ~config
-           ~meta ?continuation_channel
+           ~meta ~release_post:no_answer_cable ?continuation_channel
            ~args:
              (`Assoc
                 ([ "message_id", `String "400000000000000001"
@@ -1636,7 +1782,7 @@ let test_reaction_channel_comes_from_the_conversation () =
                          ~parent_channel_id:"223456789012345678");
             waits "a post into a registered thread"
               (Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config
-                 ~meta
+                 ~meta ~release_post:no_answer_cable
                  ~args:
                    (`Assoc
                       [ "surface", `String "discord"
@@ -1728,7 +1874,7 @@ let test_reaction_channel_comes_from_the_conversation () =
          (Masc.Keeper_surface_thread.call_summary approved_thread);
        refused "a thread channel unbound since approval" ~reason:"is not bound to keeper"
          (Masc.Keeper_tool_in_process_runtime.replay_connector_thread_with_outcome
-            ~config ~meta approved_thread))
+            ~config ~meta ~release_post:no_answer_cable approved_thread))
 
 (* reactions.add through the Keeper's own app (RFC
    a-keeper-has-its-own-slack-app §3.6): a Slack reaction reaches any channel
@@ -1863,7 +2009,7 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
             ~config ~meta ~continuation_channel:dm_turn approved);
        withdrawn "session close"
          (Masc.Keeper_tool_in_process_runtime.replay_connector_slack_session_with_outcome
-            ~config ~meta ~continuation_channel:dm_turn
+            ~config ~meta ~release_post:no_answer_cable ~continuation_channel:dm_turn
             { channel_id = "D777"; thread_ts = "1712345678.000100"; action = Close });
        Slack_apps.set_keeper_apps ~folder_problems:[] [];
        refused "an approved reaction of a Keeper whose app is gone"
@@ -1987,6 +2133,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
            ~config
            ~meta
+           ~release_post:no_answer_cable
            ~args:
              (`Assoc
                 [ "surface", `String "slack"
@@ -2077,6 +2224,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
          Masc.Keeper_tool_in_process_runtime.replay_connector_post_with_outcome
            ~config
            ~meta
+           ~release_post:no_answer_cable
            replay
        in
        refused_pre_effect
@@ -2346,9 +2494,36 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
     incr posted;
     discord_file_sent ~on_file_post "377700000000000001"
   in
-  let post () =
+  let post ?release_post ?(here = continuation_channel) () =
     Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
-      ~config ~meta ~continuation_channel ~gate_grant ~discord_document_send replay in
+      ~config ~meta ?release_post ~continuation_channel:here ~gate_grant ~discord_document_send
+      replay in
+  (* The review of the answer cable ends without a verdict. *)
+  let here =
+    Keeper_continuation_channel.discord ~guild_id:None ~channel_id:"123456789012345678"
+      ~parent_channel_id:None ~thread_id:None ~user_id:"100001" ()
+    |> Result.get_ok in
+  let reviewed = ref "" in
+  (match
+     post ~here
+       ~release_post:(fun _ ~draft ->
+         reviewed := draft;
+         raise (Eio.Cancel.Cancelled Exit))
+       ()
+   with
+   | (result : Masc.Keeper_tool_execution.t) -> fail result.raw_output
+   | exception Eio.Cancel.Cancelled Exit -> ());
+  List.iter
+    (fun (which, media_type, bytes) ->
+      check bool (which ^ " reaches the reviewer with its type and size") true
+        (String_util.contains_substring !reviewed
+           (Printf.sprintf {|"media_type":"%s","bytes":%d|} media_type (String.length bytes))))
+    [ "the file behind the spoiler", "audio/midi", tiny_midi
+    ; "the visible file", "image/png", tiny_png
+    ];
+  check int "an interrupted review sends nothing" 0 !posted;
+  check bool "and leaves the approval" true
+    (Approval.approved_resolution_state ~base_path ~id = Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed);
   let result = post () in
   (match result.disposition with
    | Tool_result.Completed () -> ()
@@ -2430,6 +2605,7 @@ let staged_post ~rich () =
        let id = (put ~declared_mime:"image/png" tiny_png).id in
        let post ~ids ?(content = "그림이에요") fields =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
+           ~release_post:no_answer_cable
            ~args:
              (`Assoc
                 ([ "surface", `String "discord"
@@ -2880,7 +3056,7 @@ let test_slack_files_args_and_replay () =
           target, approval or upload. *)
        let over_limit_res =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
-           ~config ~meta
+           ~config ~meta ~release_post:no_answer_cable
            ~args:
              (`Assoc
                 [ "surface", `String "slack"
@@ -2944,7 +3120,7 @@ let test_slack_files_args_and_replay () =
        let binary = store_opaque ~filename:"staging/report.bin" store in
        install_upload_approval ~config ~meta ~base_path;
        let waiting = Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
-           ~config ~meta ~continuation_channel:slack_cont
+           ~config ~meta ~release_post:no_answer_cable ~continuation_channel:slack_cont
            ~args:(`Assoc [ "surface", `String "slack"; "content", `String "보고서"
                          ; "attachment_ids", `List [`String unnamed.id; `String binary] ]) () in
        (match waiting.disposition with
@@ -3366,7 +3542,7 @@ let test_a_question_post_is_masc_s_own () =
        check int "a question no longer open is not posted again" 1 (List.length !sent);
        let refused =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
-           ~continuation_channel
+           ~release_post:no_answer_cable ~continuation_channel
            ~args:
              (`Assoc
                 [ "surface", `String "discord"
@@ -3750,7 +3926,7 @@ let test_slack_session_own_app_routing_and_exec () =
         | Error detail -> fail detail);
        let call fields =
          Masc.Keeper_tool_in_process_runtime.handle_surface_slack_session_with_outcome
-           ~config ~meta ~args:(`Assoc fields) ()
+           ~config ~meta ~release_post:no_answer_cable ~args:(`Assoc fields) ()
        in
        let dm_rename =
          call
@@ -3981,6 +4157,8 @@ let () =
             test_replay_connector_post_preserves_discord_and_slack_coordinates;
           test_case "explicit posts group with messages at their registered destination" `Quick
             test_registered_post_context;
+          test_case "a text into the conversation in hand waits for its answer cable" `Quick
+            test_a_text_here_waits_for_its_answer_cable;
           test_case "a stopped post leaves its trace" `Quick
             test_a_stopped_post_leaves_its_trace;
           test_case "a question post is masc's own" `Quick

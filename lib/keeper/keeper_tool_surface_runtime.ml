@@ -51,10 +51,26 @@ module type GATE = sig
     call_summary:string option ->
     (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
     Keeper_tool_execution.t
+
+  val with_prepared_gate_execution :
+    config:Workspace.config ->
+    meta:keeper_meta ->
+    ?continuation_channel:Keeper_continuation_channel.t ->
+    ?gate_context:(unit -> Keeper_gate.causal_context) ->
+    ?gate_grant:Keeper_gate.cycle_grant ->
+    operation:string ->
+    input:Yojson.Safe.t ->
+    call_summary:string option ->
+    (unit ->
+     ( Keeper_gate.authorization_source -> Keeper_tool_execution.t
+     , Keeper_tool_execution.t )
+     result) ->
+    Keeper_tool_execution.t
 end
 
 module Make (Gate : GATE) = struct
   let with_external_gate_execution = Gate.with_external_gate_execution
+  let with_prepared_gate_execution = Gate.with_prepared_gate_execution
 
   type surface_read_mode =
     | Local_lane
@@ -700,9 +716,9 @@ module Make (Gate : GATE) = struct
         ?gate_grant
         ~input
         ~call_summary
-        continue
+        prepare
     =
-    with_external_gate_execution
+    with_prepared_gate_execution
       ~config
       ~meta
       ?continuation_channel
@@ -711,7 +727,7 @@ module Make (Gate : GATE) = struct
       ~operation:connector_post_gate_operation
       ~input
       ~call_summary
-      continue
+      prepare
   ;;
 
   let normalize_discord_continuation_channel = function
@@ -1043,9 +1059,45 @@ module Make (Gate : GATE) = struct
              ~keeper ~app_workspace ~reviewer origin)
   ;;
 
+  (* The conversation in hand, when a text sent to [target] asks its answer
+     cable. The whole channel counts: a different Slack thread is still in it,
+     and Slack can resolve a reply to its root. *)
+  let conversation_in_hand ~continuation_channel target =
+    if
+      Outside_text_laws.asks_answer_cable
+        (Keeper_tool_effect.landing ~continuation:continuation_channel target)
+    then continuation_channel
+    else None
+  ;;
+
+  (* A text the Keeper puts into the conversation it answers is one of its
+     answers, so it goes only when the answer cable releases it (RFC
+     connector-requests-and-human-approval §3.5). A text that still waits for
+     an approval is not asked about: that can take long, and what the cable said
+     before it is old by then. A text to another channel answers nobody
+     here. *)
+  let release_text ~(release_post : Keeper_chat_writer.release_post) in_hand ~text ~parts =
+    match in_hand with
+    | None -> Ok ()
+    | Some route ->
+      release_post route ~draft:(Keeper_chat_review.draft ~private_refs:[] ~text ~parts)
+      |> Result.map_error (fun detail ->
+        Keeper_tool_execution.failure
+          ~class_:Tool_result.Policy_rejection
+          ~effect_disposition:Tool_result.Proven_pre_effect
+          (Keeper_surface_post.error_json ("Nothing was sent: " ^ detail)))
+  ;;
+
+  let sent_file ~name ~title ~media_type ~bytes =
+    Keeper_chat_review.File { name = Some name; title; media_type; bytes; stand_in = None }
+  ;;
+
   type discord_delivery =
     | Ordinary of string * Channel_gate_discord_state.post_attachments option
-    | Presentation of Discord_rest_client.document * (string * Discord_rest_client.upload) list
+    | Presentation of
+        Discord_document.t
+        * Discord_rest_client.document
+        * (string * Discord_rest_client.upload) list
 
   let prepare_discord_delivery ~base_path ~channel_id ~reply_to_message_id
       ~content ~files replay =
@@ -1054,7 +1106,7 @@ module Make (Gate : GATE) = struct
     | Replay_discord_post { document = Some document; _ } ->
       let* request, uploads = Keeper_discord_post_files.prepare_document
         ~base_path ~channel_id ?reply_to_message_id document in
-      Ok (Presentation (request, uploads))
+      Ok (Presentation (document, request, uploads))
     | Replay_discord_post { document = None; mention_user_ids; approved; _ } ->
       let* attachments = Keeper_discord_post_files.prepare ~approved ~base_path files in
       let text, attachments = Keeper_discord_post_files.with_figures ?reply_to_message_id ~mention_user_ids ~content attachments in
@@ -1063,9 +1115,35 @@ module Make (Gate : GATE) = struct
     | Replay_slack_post _ | Replay_native_post _ -> Error "not a Discord post"
   ;;
 
+  (* The text is read as it was written: a table or a figure in it can go out
+     as a picture. The text of a presentation leaves out its controls, so the
+     authored layout goes along and a button's label is read too. A file behind
+     a spoiler goes along as well: everybody in the channel can open it. *)
+  let release_discord_delivery ~release_post in_hand ~content ~mention_user_ids delivery =
+    let file upload =
+      sent_file ~name:(Discord_rest_client.upload_filename upload) ~title:None
+        ~media_type:(Discord_rest_client.upload_media_type upload)
+        ~bytes:(Discord_rest_client.upload_byte_size upload)
+    in
+    match delivery with
+    | Ordinary (_, attachments) ->
+      release_text ~release_post in_hand
+        ~text:(Discord_components.with_mentions ~user_ids:mention_user_ids content)
+        ~parts:
+          (List.map file
+             (Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments))
+    | Presentation (document, _, uploads) ->
+      release_text ~release_post in_hand ~text:content
+        ~parts:
+          (List.map (fun node -> Keeper_chat_review.Layout node)
+             (Discord_document.authored document)
+           @ List.map (fun (_, upload) -> file upload) uploads)
+  ;;
+
   let replay_connector_post_with_senders
         ~config
         ~(meta : keeper_meta)
+        ~release_post
         ?turn_ref
         ?continuation_channel
         ?gate_context
@@ -1187,7 +1265,7 @@ module Make (Gate : GATE) = struct
         ?gate_grant
         ~input
         ~call_summary:(connector_post_call_summary replay)
-      @@ fun _ ->
+      @@ fun () ->
       let planned = Keeper_post_uploads.discord_ids files in
       (* A voice post requires one upload even if transcoding fails. Its
          source ID counts here but cannot link the outgoing clip in chat. *)
@@ -1209,20 +1287,34 @@ module Make (Gate : GATE) = struct
         let class_ = match why with
           | Discord_rest_client.Withdrawn -> Tool_result.Workflow_rejection
           | Unverifiable -> Tool_result.Runtime_failure in
-        Keeper_tool_execution.failure ~class_
-          ~effect_disposition:Tool_result.Proven_pre_effect
-          (Keeper_surface_post.error_json detail)
+        Error
+          (Keeper_tool_execution.failure ~class_
+             ~effect_disposition:Tool_result.Proven_pre_effect
+             (Keeper_surface_post.error_json detail))
       | Ok question ->
       (* Read after approval: the bytes sent are the bytes stored now. A
          missing or unreadable file, or audio that does not transcode, stops
          the post before anything is sent. *)
-      (match prepare_discord_delivery ~base_path:config.Workspace.base_path
-         ~channel_id ~reply_to_message_id ~content ~files replay with
-      | Error detail ->
+      (match
+         let open Result.Syntax in
+         let* delivery =
+           prepare_discord_delivery ~base_path:config.Workspace.base_path
+             ~channel_id ~reply_to_message_id ~content ~files replay
+           |> Result.map_error (fail Keeper_surface_post.discord_label
+                                  ~effect_disposition:Tool_result.Proven_pre_effect)
+         in
+         let+ () =
+           release_discord_delivery ~release_post
+             (conversation_in_hand ~continuation_channel (connector_post_replay_target replay))
+             ~content ~mention_user_ids delivery
+         in
+         delivery
+       with
+      | Error refusal ->
         observe Not_sent;
-        fail Keeper_surface_post.discord_label
-          ~effect_disposition:Tool_result.Proven_pre_effect detail
+        Error refusal
       | Ok delivery ->
+      Ok (fun (_ : Keeper_gate.authorization_source) ->
       (* A multipart request is the final part. A confirmed text prefix
          cannot confirm the files. Count the approved request, including
          spoilers, without storing the hidden attachment identifiers. *)
@@ -1298,7 +1390,7 @@ module Make (Gate : GATE) = struct
             Error (Channel.Send_failed (Channel.Rest_error reason))
         in
         match delivery, discord_send with
-        | Presentation (request, _), _ ->
+        | Presentation (_, request, _), _ ->
           (match discord_document_send with
            | Some send -> single (send ~on_file_post request)
            | None ->
@@ -1365,7 +1457,8 @@ module Make (Gate : GATE) = struct
           | Ok () -> fail_partial Keeper_surface_post.discord_label detail)
        | Ok message_id ->
          let attachment_ids, uploads = match delivery with
-           | Presentation (_, visible) -> List.split visible
+           | Presentation (document, _, uploads) ->
+             List.split (Discord_document.visible_uploads document uploads)
            | Ordinary (_, attachments) ->
              planned,
              Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments
@@ -1385,12 +1478,12 @@ module Make (Gate : GATE) = struct
           with
           | Error detail ->
             fail_after_effect Keeper_surface_post.discord_label detail
-          | Ok () -> succeed Keeper_surface_post.discord_label ~message_id ())))
+          | Ok () -> succeed Keeper_surface_post.discord_label ~message_id ()))))
     in
     match replay with
     | Replay_native_post {input;route;content} ->
-      with_connector_post_gate_execution ~config ~meta ?continuation_channel
-        ?gate_context ?gate_grant ~input
+      with_external_gate_execution ~config ~meta ?continuation_channel
+        ?gate_context ?gate_grant ~operation:connector_post_gate_operation ~input
         ~call_summary:(connector_post_call_summary replay)
       @@ fun _ ->
       let observe =
@@ -1461,15 +1554,7 @@ module Make (Gate : GATE) = struct
         ?gate_grant
         ~input
         ~call_summary:(connector_post_call_summary replay)
-      @@ fun authority ->
-      let review =
-        slack_post_review ~base_path:config.Workspace.base_path ~keeper_name:meta.name
-          ~continuation_channel ~channel_id ~ask_id authority
-          ~actual_input:(fun () ->
-            connector_post_gate_input ~connector:Keeper_surface_post.slack_label ~channel_id
-              ~content ~mention_user_ids ?thread_ts ?ask_id ~blocks ~slack_files:files ~approved ())
-      in
-      let permitted = authorize_slack_post ~keeper:meta.name ~continuation_channel ~ask_id review in
+      @@ fun () ->
       let planned = Keeper_post_uploads.slack_ids files in
       let uploads = ref (Connector_upload.before_post Slack ~files:planned) in
       (* Re-validate the Slack target after approval: a Keeper whose own app
@@ -1479,6 +1564,39 @@ module Make (Gate : GATE) = struct
       let team_id = slack_post_team ~slack_reach ~continuation_channel ~channel_id in
       let observe = post ~uploads:(fun () -> !uploads) (External_activity.Slack { team_id }) in
       (match
+         let open Result.Syntax in
+         let* prepared_files =
+           slack_files_prepare ~approved ~base_path:config.Workspace.base_path files
+           |> Result.map_error (fail Keeper_surface_post.slack_label
+                                  ~effect_disposition:Tool_result.Proven_pre_effect)
+         in
+         let+ () =
+           release_text ~release_post
+             (conversation_in_hand ~continuation_channel (connector_post_replay_target replay))
+             ~text:(Keeper_chat_slack_blocks.file_comment_text ~mention_user_ids content)
+             ~parts:
+               (List.map (fun block -> Keeper_chat_review.Layout block) blocks
+                @ List.map (fun (file : Slack_rest_client.upload_file_spec) ->
+                    sent_file ~name:file.filename ~title:file.title
+                      ~media_type:file.content_type ~bytes:(String.length file.bytes))
+                    prepared_files)
+         in
+         prepared_files
+       with
+       | Error refusal ->
+         observe Not_sent;
+         Error refusal
+       | Ok prepared_files ->
+       Ok (fun authority ->
+       let review =
+         slack_post_review ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+           ~continuation_channel ~channel_id ~ask_id authority
+           ~actual_input:(fun () ->
+             connector_post_gate_input ~connector:Keeper_surface_post.slack_label ~channel_id
+               ~content ~mention_user_ids ?thread_ts ?ask_id ~blocks ~slack_files:files ~approved ())
+       in
+       let permitted = authorize_slack_post ~keeper:meta.name ~continuation_channel ~ask_id review in
+       match
          let open Result.Syntax in
          let* () =
            match review, continuation_channel with
@@ -1517,12 +1635,6 @@ module Make (Gate : GATE) = struct
            ~effect_disposition:Tool_result.Proven_pre_effect
            (Keeper_surface_post.error_json message)
        | Ok question_target ->
-            (match slack_files_prepare ~approved ~base_path:config.Workspace.base_path files with
-             | Error detail ->
-               observe Not_sent;
-               fail Keeper_surface_post.slack_label
-                 ~effect_disposition:Tool_result.Proven_pre_effect detail
-             | Ok prepared_files ->
                let validated_token () =
                  Result.map_error Slack_app.token_error_to_string
                    (Slack_apps.bot_token_for ~keeper_name:meta.name)
@@ -1703,6 +1815,7 @@ module Make (Gate : GATE) = struct
   let replay_connector_post_with_outcome
         ~config
         ~(meta : keeper_meta)
+        ~release_post
         ?turn_ref
         ?continuation_channel
         ?gate_context
@@ -1712,6 +1825,7 @@ module Make (Gate : GATE) = struct
     replay_connector_post_with_senders
       ~config
       ~meta
+      ~release_post
       ?turn_ref
       ?continuation_channel
       ?gate_context
@@ -1746,11 +1860,11 @@ module Make (Gate : GATE) = struct
     discord_bound_channel_of ?conversation ~meta requested
   ;;
 
-  (* A direct post would skip the answer cable and its review of the
-     complete reply, including files (RFC connector-requests-and-human-approval
-     §3.5). Check the whole source channel at tool time. A different thread
-     is still in that channel, and Slack can resolve a reply to its root. *)
-  let channel_takes_text ~(meta : keeper_meta) ~continuation_channel channel_id =
+  (* A guest is answered by the final reply alone, which its review reads
+     whole, files included (RFC connector-requests-and-human-approval §3.5).
+     Nor does a text go to a writer the Keeper does not answer. Read at tool
+     time: a grant can end during the turn. *)
+  let channel_takes_text ~(meta : keeper_meta) ~continuation_channel target =
     let refuse ~class_ message =
       Error
         (Keeper_tool_execution.failure
@@ -1758,23 +1872,11 @@ module Make (Gate : GATE) = struct
            ~effect_disposition:Tool_result.Proven_pre_effect
            (Keeper_surface_post.error_json message))
     in
-    let in_hand =
-      match (continuation_channel : Keeper_continuation_channel.t option) with
-      | Some (Keeper_continuation_channel.Slack here) -> String.equal channel_id here.channel_id
-      | Some
-          ( Keeper_continuation_channel.Dashboard _
-          | Keeper_continuation_channel.Discord _
-          | Keeper_continuation_channel.Telegram _
-          | Keeper_continuation_channel.Imessage _
-          | Keeper_continuation_channel.Gate _
-          | Keeper_continuation_channel.Keeper _
-          | Keeper_continuation_channel.Unrouted _ )
-      | None -> false
-    in
-    if not in_hand then Ok ()
-    else
-      match Keeper_chat_writer.takes_posts ~keeper_name:meta.name continuation_channel with
-      | Ok () -> Ok ()
+    match conversation_in_hand ~continuation_channel target with
+    | None -> Ok ()
+    | Some _ as route ->
+      match Keeper_chat_writer.takes_posts ~keeper_name:meta.name route with
+      | Ok (_ : Keeper_chat_writer.t) -> Ok ()
       | Error Keeper_chat_writer.To_a_guest ->
         refuse ~class_:Tool_result.Policy_rejection
           "Answer this guest in the final reply, including any tables and files. \
@@ -2517,6 +2619,7 @@ module Make (Gate : GATE) = struct
   let replay_connector_thread_with_outcome
         ~config
         ~(meta : keeper_meta)
+        ~release_post
         ?continuation_channel
         ?gate_context
         ?gate_grant
@@ -2528,7 +2631,7 @@ module Make (Gate : GATE) = struct
         ~effect_disposition
         (Keeper_surface_post.error_json message)
     in
-    with_external_gate_execution
+    with_prepared_gate_execution
       ~config
       ~meta
       ?continuation_channel
@@ -2537,15 +2640,24 @@ module Make (Gate : GATE) = struct
       ~operation:Keeper_gate.connector_thread_gate_operation
       ~input:(Keeper_surface_thread.gate_input thread)
       ~call_summary:(Some (Keeper_surface_thread.call_summary thread))
-    @@ fun _ ->
+    @@ fun () ->
     (* The binding is read again after approval: a channel unbound while the
        approval waited gets no thread. *)
     let channel_id = Discord_rest_client.snowflake_to_string thread.channel_id in
-    match discord_thread_start_channel ~meta ?continuation_channel (Some channel_id) with
-    | Error selection_error -> channel_selection_refusal selection_error
-    | Ok (_ : string) ->
+    let open Result.Syntax in
+    let* (_ : string) =
+      discord_thread_start_channel ~meta ?continuation_channel (Some channel_id)
+      |> Result.map_error channel_selection_refusal
+    in
+    (* Everyone in the channel reads the name. *)
+    let+ () =
+      release_text ~release_post
+        (conversation_in_hand ~continuation_channel
+           (Keeper_surface_post.To_discord { channel_id }))
+        ~text:(Discord_rest_client.thread_name_to_string thread.name) ~parts:[]
+    in
+    fun (_ : Keeper_gate.authorization_source) ->
       let authorize () =
-        let open Result.Syntax in
         let* () = discord_recipient ~base_path:config.Workspace.base_path ~keeper_name:meta.name
             ~continuation_channel ~channel_id () in
         Discord_rest_client.permission (not (Channel_gate_discord_state.is_known_thread ~channel_id))
@@ -2573,6 +2685,7 @@ module Make (Gate : GATE) = struct
   let handle_surface_start_thread_with_outcome
         ~config
         ~(meta : keeper_meta)
+        ~release_post
         ?continuation_channel
         ?gate_context
         ?gate_grant
@@ -2615,6 +2728,7 @@ module Make (Gate : GATE) = struct
             replay_connector_thread_with_outcome
               ~config
               ~meta
+              ~release_post
               ?continuation_channel
               ?gate_context
               ?gate_grant
@@ -2675,6 +2789,7 @@ module Make (Gate : GATE) = struct
   let replay_connector_slack_session_impl
         ~config
         ~(meta : keeper_meta)
+        ~release_post
         ?continuation_channel
         ?gate_context
         ?gate_grant
@@ -2687,7 +2802,7 @@ module Make (Gate : GATE) = struct
         ~effect_disposition
         (Keeper_surface_post.error_json message)
     in
-    with_external_gate_execution
+    with_prepared_gate_execution
       ~config
       ~meta
       ?continuation_channel
@@ -2696,14 +2811,29 @@ module Make (Gate : GATE) = struct
       ~operation:Keeper_gate.connector_slack_session_gate_operation
       ~input:(Keeper_surface_slack_session.gate_input control)
       ~call_summary:(Some (Keeper_surface_slack_session.call_summary control))
-    @@ fun _ ->
+    @@ fun () ->
     (* Re-check reachability after Gate approval so a Keeper whose own app
        closed while approval waited makes no Slack session change. *)
-    match
+    let open Result.Syntax in
+    let* (_ : string) =
       slack_reaction_channel ~meta ?continuation_channel (Some control.channel_id)
-    with
-    | Error selection_error -> channel_selection_refusal selection_error
-    | Ok (_ : string) ->
+      |> Result.map_error channel_selection_refusal
+    in
+    let+ () =
+      (* A title is text the person sees. Closing writes none. *)
+      match control.action with
+      | Keeper_surface_slack_session.Close -> Ok ()
+      | Keeper_surface_slack_session.Rename { title } ->
+        release_text ~release_post
+          (conversation_in_hand ~continuation_channel
+             (Keeper_surface_post.To_slack
+                { channel_id = control.channel_id
+                ; thread_ts = Some control.thread_ts
+                ; blocks = None
+                }))
+          ~text:title ~parts:[]
+    in
+    fun (_ : Keeper_gate.authorization_source) ->
       (match Slack_apps.bot_token_for ~keeper_name:meta.name with
        | Error token_error ->
          fail
@@ -2743,6 +2873,7 @@ module Make (Gate : GATE) = struct
   let replay_connector_slack_session_with_outcome
         ~config
         ~meta
+        ~release_post
         ?continuation_channel
         ?gate_context
         ?gate_grant
@@ -2751,6 +2882,7 @@ module Make (Gate : GATE) = struct
     replay_connector_slack_session_impl
       ~config
       ~meta
+      ~release_post
       ?continuation_channel
       ?gate_context
       ?gate_grant
@@ -2794,20 +2926,22 @@ module Make (Gate : GATE) = struct
               match action with
               | Keeper_surface_slack_session.Close -> Ok ()
               | Keeper_surface_slack_session.Rename { title = (_ : string) } ->
-                channel_takes_text ~meta ~continuation_channel channel_id
+                channel_takes_text ~meta ~continuation_channel
+                  (Keeper_surface_post.To_slack
+                     { channel_id; thread_ts = Some thread_ts; blocks = None })
             in
             Result.map
               (fun () -> { Keeper_surface_slack_session.channel_id; thread_ts; action })
               taken))
   ;;
 
-  let handle_surface_slack_session_with_outcome ~config ~meta ?continuation_channel
-        ?gate_context ?gate_grant ~args () =
+  let handle_surface_slack_session_with_outcome ~config ~meta ~release_post
+        ?continuation_channel ?gate_context ?gate_grant ~args () =
     match resolve_slack_session ~config ~meta ~continuation_channel ~args with
     | Error refusal -> refusal
     | Ok control ->
-      replay_connector_slack_session_with_outcome ~config ~meta ?continuation_channel
-        ?gate_context ?gate_grant control
+      replay_connector_slack_session_with_outcome ~config ~meta ~release_post
+        ?continuation_channel ?gate_context ?gate_grant control
   ;;
 
   (* Only a host question post supplies the recorded [ask]. A Keeper cannot
@@ -3086,10 +3220,10 @@ module Make (Gate : GATE) = struct
           let taken =
             match target with
             | Keeper_surface_post.To_slack
-                { channel_id
+                { channel_id = (_ : string)
                 ; thread_ts = (_ : string option)
                 ; blocks = (_ : Keeper_surface_post.rich_block list option)
-                } -> channel_takes_text ~meta ~continuation_channel channel_id
+                } -> channel_takes_text ~meta ~continuation_channel target
             | Keeper_surface_post.To_native (_ : Keeper_native_origin_reply.t)
             | Keeper_surface_post.To_dashboard
             | Keeper_surface_post.To_discord { channel_id = (_ : string) } -> Ok ()
@@ -3100,7 +3234,7 @@ module Make (Gate : GATE) = struct
           let target = Keeper_surface_post.set_blocks target requested_blocks in
           (* Reading a roster can contact the connector. Only dispatch
              may continue past the resolved, validated destination. *)
-          resolved target (fun () ->
+          resolved target (fun ~release_post ->
           let succeed target payload =
             Keeper_tool_execution.success payload
             |> Keeper_tool_execution.with_surface_post_receipt target
@@ -3188,8 +3322,9 @@ module Make (Gate : GATE) = struct
                "channel_id", `String (Keeper_native_origin_reply.channel_id route);
                "content", `String safe_content; "mention_user_ids", `List [];
                "native_route", Keeper_native_origin_reply.to_yojson route] in
-             replay_connector_post_with_outcome ~config ~meta ?turn_ref ?continuation_channel
-               ?gate_context ?gate_grant (Replay_native_post {input;route;content=safe_content})
+             replay_connector_post_with_outcome ~config ~meta ~release_post ?turn_ref
+               ?continuation_channel ?gate_context ?gate_grant
+               (Replay_native_post {input;route;content=safe_content})
              |> Keeper_tool_execution.with_surface_post_receipt target
            | Keeper_surface_post.To_dashboard ->
           (match
@@ -3269,6 +3404,7 @@ module Make (Gate : GATE) = struct
         replay_connector_post_with_outcome
           ~config
           ~meta
+          ~release_post
           ?turn_ref
           ?continuation_channel
           ?gate_context
@@ -3308,6 +3444,7 @@ module Make (Gate : GATE) = struct
            replay_connector_post_with_outcome
              ~config
              ~meta
+             ~release_post
              ?turn_ref
              ?continuation_channel
              ?gate_context
@@ -3326,16 +3463,16 @@ module Make (Gate : GATE) = struct
            |> Keeper_tool_execution.with_surface_post_receipt target)))
   ;;
 
-  let surface_post_with_outcome ~config ~meta ?turn_ref ?continuation_channel
+  let surface_post_with_outcome ~config ~meta ~release_post ?turn_ref ?continuation_channel
         ?gate_context ?gate_grant ?ask ~args () =
-    with_surface_post ~reject:Fun.id ~resolved:(fun _ send -> send ())
+    with_surface_post ~reject:Fun.id ~resolved:(fun _ send -> send ~release_post)
       ~config ~meta ?turn_ref ?continuation_channel ?gate_context ?gate_grant ?ask ~args ()
   ;;
 
-  let handle_surface_post_with_outcome ~config ~meta ?turn_ref ?continuation_channel
-      ?gate_context ?gate_grant ~args () =
-    surface_post_with_outcome ~config ~meta ?turn_ref ?continuation_channel ?gate_context
-      ?gate_grant ~args ()
+  let handle_surface_post_with_outcome ~config ~meta ~release_post ?turn_ref
+      ?continuation_channel ?gate_context ?gate_grant ~args () =
+    surface_post_with_outcome ~config ~meta ~release_post ?turn_ref ?continuation_channel
+      ?gate_context ?gate_grant ~args ()
   ;;
 
   let surface_target ~config ~meta ~continuation_channel ~args action =
@@ -3382,6 +3519,7 @@ module Make (Gate : GATE) = struct
     let replay_connector_post_with_senders
           ~config
           ~meta
+          ?(release_post = fun _ ~draft:_ -> Ok ())
           ?turn_ref
           ?continuation_channel
           ?gate_grant
@@ -3396,6 +3534,7 @@ module Make (Gate : GATE) = struct
       replay_connector_post_with_senders
         ~config
         ~meta
+        ~release_post
         ?turn_ref
         ?continuation_channel
         ?gate_grant
@@ -3410,6 +3549,7 @@ module Make (Gate : GATE) = struct
     let replay_connector_slack_session_with_exec
           ~config
           ~meta
+          ?(release_post = fun _ ~draft:_ -> Ok ())
           ?continuation_channel
           ~exec
           control
@@ -3417,6 +3557,7 @@ module Make (Gate : GATE) = struct
       replay_connector_slack_session_impl
         ~config
         ~meta
+        ~release_post
         ?continuation_channel
         ~exec
         control

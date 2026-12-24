@@ -30,7 +30,8 @@ val answer_path : keeper_name:string -> Patchbay_toml.patch_doc list -> path
 (** The cable out of [keeper:<keeper_name>.out.connector_answer], as
     {!message_path} reads the one before the turn. The enabled patches of a
     scan hold at most one, and it ends in the same Keeper's [in.connector_reply]
-    ([checked_connector_answers_reach_their_reply_once]). The caller tells {!choose} when a cable is required. *)
+    ([checked_connector_answers_reach_their_reply_once]). {!answer_route} says
+    whether an answer waits for it. *)
 
 val read :
   config_root:string -> keeper_name:string -> writer:Outside_text_laws.standing ->
@@ -60,6 +61,15 @@ val read_owner_mention :
     absence. [Error ()] if the scan cannot rule out a refused cable for this
     Keeper and channel. *)
 
+val answer_route :
+  required:bool -> writer:Outside_text_laws.standing ->
+  authorized:(Patchbay_toml.patch_doc -> bool) -> path ->
+  Outside_text_laws.answer_route
+(** Where one answer to [writer] goes, by the {!answer_path} just read
+    ({!Outside_text_laws.answer_route_of}). [required] says that this writer's
+    answers always need a cable, and [authorized] whether a patch may speak for
+    the Keeper now. *)
+
 val answer_reviewer :
   Patchbay_toml.patch_doc ->
   Patchbay_signal.cable ->
@@ -86,5 +96,6 @@ val owner_mention_event :
 val answer_event :
   writer:Outside_text_laws.standing ->
   keeper_name:string -> operation_id:string -> Patchbay_signal.trigger_envelope
-(** What the record calls the answer of the turn that ran the operation, named
-    as its message is. It holds nothing of the answer. *)
+(** What the record calls one answer of the turn that ran the operation, named
+    as its message is. A turn that no message opened gives its own id. It holds
+    nothing of the answer. *)

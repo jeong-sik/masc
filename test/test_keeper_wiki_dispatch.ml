@@ -4,6 +4,9 @@
 open Alcotest
 open Masc
 
+(* No connector cable holds an answer in these cases. *)
+let no_answer_cable _ ~draft:_ = Ok ()
+
 let test_wiki () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -48,6 +51,7 @@ let test_wiki () =
   let module Publication = Keeper_publication_recovery_availability in
   let publication_recovery = { Publication.provider = Publication.non_runtime_provider; keeper_name } in
   let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
+      ~release_post:no_answer_cable
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:tool ~model_name:tool ~descriptor ~input_schema:descriptor.input_schema
       ~config ~meta ~publication_recovery
@@ -66,6 +70,7 @@ let test_wiki () =
   in
   let reject_input ~name rejection =
     Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
+      ~release_post:no_answer_cable
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name ~input_schema:descriptor.input_schema ~config ~meta ~publication_recovery
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"test")

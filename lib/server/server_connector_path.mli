@@ -33,18 +33,6 @@ val no_connector_path_notice : string
 (** What the guest is told when there is [No_connector_path]: fixed text that says
     nothing of the patches. *)
 
-val release_draft :
-  ground:(unit -> (Patchbay_walk_host.ground, string) result) ->
-  config:Workspace.config ->
-  keeper_name:string ->
-  chat_writer:Keeper_chat_writer.t ->
-  operation_id:string ->
-  message:string ->
-  route:Keeper_continuation_channel.t ->
-  (draft:string -> (unit, string) result) option
-(** Hold a Discord draft before the first channel-visible effect. The
-    adapter owns the draft, revalidates its binding and reports a refusal. *)
-
 val release_answer :
   ground:(unit -> (Patchbay_walk_host.ground, string) result) ->
   config:Workspace.config ->

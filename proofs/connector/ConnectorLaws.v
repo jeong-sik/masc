@@ -777,6 +777,76 @@ Theorem writer_access_exact : forall who app team original,
   ((who = Owner /\ team = true) \/ who = Code_guest).
 Proof. destruct who, app, team, original; simpl; intuition discriminate. Qed.
 
+(** By whose message a turn in a Slack conversation reads Slack. A message
+    sent to the Keeper has a writer to judge. A channel message the Keeper only
+    observed opens a turn too. Nobody asked for a read with it, so no access of
+    a person can end, and the turn reads on the condition it posts on: [stands]
+    says that the message was the registered owner's or called them, under the
+    registration they still hold. *)
+Inductive read_basis :=
+| Direct_writer (who : role) (same_team original : bool)
+| Observed_message (stands : bool)
+| Accounts_unread.
+
+Inductive read_refusal :=
+| Read_withdrawn
+| Read_unavailable.
+
+Definition refuse_read (current_app : bool) (basis : read_basis) : option read_refusal :=
+  match basis with
+  | Direct_writer who same_team original =>
+      if permit_writer_access who current_app same_team original then None
+      else Some Read_withdrawn
+  | Observed_message stands =>
+      if andb current_app stands then None else Some Read_withdrawn
+  | Accounts_unread => Some Read_unavailable
+  end.
+
+Theorem what_opens_a_read : forall app basis,
+  refuse_read app basis = None <->
+  (exists who team original, basis = Direct_writer who team original /\
+    permit_writer_access who app team original = true) \/
+  (app = true /\ basis = Observed_message true).
+Proof.
+  intros app basis. split.
+  - destruct basis as [who team original|stands|]; simpl; try discriminate.
+    + destruct (permit_writer_access who app team original) eqn:Access; [|discriminate].
+      intros _. left. exists who, team, original. split; [reflexivity | exact Access].
+    + destruct app, stands; simpl; try discriminate. intros _. right. split; reflexivity.
+  - intros [[who [team [original [-> Access]]]] | [-> ->]]; simpl; [rewrite Access|]; reflexivity.
+Qed.
+
+(** Accounts that could not be read say nothing about the access of anybody. *)
+Theorem unread_accounts_withdraw_nothing : forall app basis,
+  refuse_read app basis = Some Read_unavailable <-> basis = Accounts_unread.
+Proof.
+  intros app basis. split.
+  - destruct basis as [who team original|stands|]; simpl; [| |reflexivity].
+    + destruct (permit_writer_access who app team original); discriminate.
+    + destruct app, stands; discriminate.
+  - intros ->. reflexivity.
+Qed.
+
+Example an_unlinked_writers_read_is_withdrawn :
+  refuse_read true (Direct_writer Outside true true) = Some Read_withdrawn.
+Proof. reflexivity. Qed.
+
+(** An observed message carries no workspace of its writer. Judged as a direct
+    one, that writer is an outsider, so a Keeper called into a thread could
+    post there and not read it. *)
+Definition refuse_read_as_direct (current_app : bool) (basis : read_basis) : option read_refusal :=
+  refuse_read current_app
+    match basis with
+    | Direct_writer who same_team original => Direct_writer who same_team original
+    | Observed_message _ => Direct_writer Outside false true
+    | Accounts_unread => Accounts_unread
+    end.
+
+Theorem bug_an_observed_message_judged_as_direct_never_reads :
+  (forall app stands, refuse_read_as_direct app (Observed_message stands) = Some Read_withdrawn) /\
+  refuse_read true (Observed_message true) = None.
+Proof. split; reflexivity. Qed.
+
 Theorem stopped_app_cannot_post : forall who what,
   permit_delivery who false what = false.
 Proof. reflexivity. Qed.

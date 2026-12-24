@@ -1243,6 +1243,7 @@ let test_tool_dispatch_preserves_exact_meta_after_replacement () =
              | None -> fail "replacement entry not found");
             let result =
               KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
+                ~release_post:(fun _ ~draft:_ -> Ok ())
                 ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
                 ~config
                 ~meta:exact_resources.entry.meta

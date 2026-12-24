@@ -126,7 +126,7 @@ val review_connector_answer :
 (** Reviews [draft], the answer a Keeper's turn wrote to a connector user (RFC
     connector-requests-and-human-approval §3.6). [reviewer] is the
     walk the Keeper's connector answer cable names in the patch [patch_id], and
-    [event] is what the guest wrote. The reviewer runs once, as {!run} runs
+    [event] is the request it answers. The reviewer runs once, as {!run} runs
     the reviewer of a walk's answer, on a slot of [pool] of its own.
     {!Patch_walk_laws.connector_answer_outcome} decides on its end: only
     [Answered_reviewed] lets [draft] go. Must run in an Eio fiber. *)

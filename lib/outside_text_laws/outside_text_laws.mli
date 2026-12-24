@@ -315,3 +315,22 @@ type connector_choice =
 
 val choose_connector :
   bool -> connector_selection -> standing -> connector_choice
+
+type answer_route =
+| Goes_direct
+| Passes_cable
+
+val answer_route_of :
+  bool -> connector_selection -> standing -> bool -> bool -> bool ->
+  answer_route
+
+type landing =
+| In_the_conversation
+| Beside_it
+| In_another_channel
+
+val landing_of : bool -> bool -> landing
+
+val landing_effect : landing -> effect_kind
+
+val asks_answer_cable : landing -> bool

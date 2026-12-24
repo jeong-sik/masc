@@ -311,6 +311,7 @@ let run_descriptor ~config ~meta ~publication_recovery ~id ~tool_use_id input =
   in
   let handler =
     Masc.Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
+      ~release_post:(fun _ ~draft:_ -> Ok ())
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:descriptor.internal_name
       ~descriptor

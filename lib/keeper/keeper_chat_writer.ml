@@ -66,14 +66,20 @@ type no_posts =
 
 let takes_posts ~keeper_name route =
   match of_route ~keeper_name route with
-  | Laws.Allowed _ | Laws.Links_off | Laws.Not_slack -> Ok ()
+  | (Laws.Allowed _ | Laws.Links_off | Laws.Not_slack) as writer -> Ok writer
   | Laws.Guest -> Error To_a_guest
   | Laws.Refused ->
-    (match route with
-     | Some origin when
-         Slack_sender_access.may_post_observation
-           (Runtime_account_access.keeper_access_environment ()) ~keeper:keeper_name origin ->
-       Ok ()
-     | None | Some _ -> Error To_someone_refused)
+    (* The route of an observed channel message names no workspace of its
+       writer, so it admits nobody by itself. *)
+    let observed =
+      Slack_sender_access.observation_writer
+        (Runtime_account_access.keeper_access_environment ()) ~keeper:keeper_name
+    in
+    (match Option.bind route observed with
+     | Some owner -> Ok (Laws.Allowed owner)
+     | None -> Error To_someone_refused)
   | Laws.Zone_unreadable | Laws.No_environment -> Error To_someone_unread
 ;;
+
+type release_post =
+  Keeper_continuation_channel.t -> draft:string -> (unit, string) result

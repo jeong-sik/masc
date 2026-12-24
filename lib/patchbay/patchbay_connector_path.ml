@@ -40,19 +40,30 @@ let message_path ~keeper_name patches =
 let answer_path ~keeper_name patches =
   path_of Patch_walk_laws.answer_keeper ~keeper_name patches
 
-let choose ~required ~writer path =
+let selection_of path =
   let open Outside_text_laws in
-  let selection =
-    match path with
-    | Not_wired | Turned_off _ -> No_connector_cable
-    | Carried { cable; _ } -> (
-        match cable.filter with
-        | Patchbay_signal.Filter_any -> All_channel_writers
-        | Filter_writers writers -> Selected_writers writers
-        | Filter_channels _ | Filter_verdict _ | Filter_tool_name _
-        | Filter_goal_id _ | Filter_has_ref _ -> Selected_writers [])
-  in
-  choose_connector required selection writer
+  match path with
+  | Not_wired | Turned_off _ -> No_connector_cable
+  | Carried { cable; _ } -> (
+      match cable.filter with
+      | Patchbay_signal.Filter_any -> All_channel_writers
+      | Filter_writers writers -> Selected_writers writers
+      | Filter_channels _ | Filter_verdict _ | Filter_tool_name _
+      | Filter_goal_id _ | Filter_has_ref _ -> Selected_writers [])
+
+let choose ~required ~writer path =
+  Outside_text_laws.choose_connector required (selection_of path) writer
+
+let answer_route ~required ~writer ~authorized path =
+  let route = Outside_text_laws.answer_route_of required (selection_of path) writer in
+  match path with
+  | Carried { patch; cable } ->
+      route (Option.is_some cable.gate)
+        (Option.is_some (Patchbay_first_class.connector_review cable.from_jack))
+        (authorized patch)
+  | Not_wired | Turned_off (_ : Patchbay_toml.patch_doc) ->
+      (* No cable holds anything. *)
+      route false false true
 
 let read ~config_root ~keeper_name ~writer side =
   let open Patchbay_first_class in

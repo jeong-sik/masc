@@ -998,7 +998,7 @@ let a_queued_operation_cannot_cross_registrations () =
     refused "default history" [];
     let post =
       Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
-        ~config ~meta ~continuation_channel:old
+        ~config ~meta ~release_post:(fun _ ~draft:_ -> Ok ()) ~continuation_channel:old
         ~args:(`Assoc [ "surface", `String "slack"; channel; "content", `String "hello"
                      ; "mention_user_ids", `List [ `String "U0SILENT" ] ])
         ()

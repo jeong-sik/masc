@@ -14,6 +14,9 @@ module AR = Masc.Task.Anti_rationalization
 module Publication_availability =
   Masc.Keeper_publication_recovery_availability
 
+(* No connector cable holds an answer in these cases. *)
+let no_answer_cable _ ~draft:_ = Ok ()
+
 (* This oracle exercises actual confirmed terminal publication, so its one
    process-global registry is backed by a private real history file. *)
 let registry_root=Filename.temp_dir "completion-trust-registry-" ""
@@ -234,6 +237,7 @@ let attempt_done
       ()
   =
   KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
+    ~release_post:no_answer_cable
     ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ~config
     ~meta
@@ -257,6 +261,7 @@ let claim_via_dispatch
       ~task_id
   =
   KET.execute_keeper_tool_call_for_capability_surface_with_outcome ~principal:None
+    ~release_post:no_answer_cable
     ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ~config
     ~meta

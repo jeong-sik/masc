@@ -49,6 +49,33 @@ let rules =
                     ~stream
                     ~body:serialized.body)
         [ false; true ])
+  ; (* [==] holds for the digest that the request carries. It does not hold for an
+       equal one, taken by hashing the body again (#51560). *)
+    holds "the provenance carries the digest of the serialized request" (fun () ->
+      let config =
+        Provider_config.make
+          ~kind:Provider_config.OpenAI_compat
+          ~model_id:"model"
+          ~base_url:"https://example.invalid"
+          ()
+      in
+      match
+        serialize_http_request
+          ~stream:false
+          ~config
+          ~messages:[ Types.user_msg "hello" ]
+          ~tools:[]
+      with
+      | Error _ -> false
+      | Ok request ->
+        (match
+           (Completion_outcome.after_serialization ~request ()).request_provenance
+         with
+         | Completion_outcome.Serialized sealed ->
+           sealed.body_sha256 == request.body_sha256
+         | Completion_outcome.Not_serialized
+         | Completion_outcome.External_unobserved
+         | Completion_outcome.Interrupted_unobserved -> false))
   ; holds "sanitize_url_for_log passthrough plain https" (fun () ->
       sanitize_url_for_log "https://api.z.ai/api/coding/paas/v4"
       = "https://api.z.ai/api/coding/paas/v4")

@@ -89,11 +89,10 @@ let test_native_completion_outcome ?(public = false) ~via_transport () =
   with Exit -> ()
 ;;
 
-(* The request body is hashed once, when its serialization is sealed. The
-   pre-dispatch observation and the outcome provenance both report that one
-   digest: the same string, not two equal ones computed from the body twice
-   (#51560). *)
-let test_request_digest_is_computed_once_for_observation_and_provenance () =
+(* The pre-dispatch observation and the outcome provenance both name the digest
+   of the bytes the peer received. This compares values, so it does not see a
+   body that is hashed twice (#51560). *)
+let test_observation_and_provenance_name_the_digest_of_the_sent_body () =
   Eio_main.run @@ fun env ->
   try Eio.Switch.run @@ fun sw ->
     List.iter (fun stream ->
@@ -482,8 +481,8 @@ let suites =
             `Quick (test_native_completion_outcome ~via_transport:false)
       ; test_case "native transport factory preserves the received wire evidence"
             `Quick (test_native_completion_outcome ~via_transport:true)
-      ; test_case "observation and provenance share the one digest of the sent body"
-            `Quick test_request_digest_is_computed_once_for_observation_and_provenance
+      ; test_case "observation and provenance name the digest of the sent body"
+            `Quick test_observation_and_provenance_name_the_digest_of_the_sent_body
       ; test_case "public sync/stream outcomes preserve native success/error evidence"
             `Quick (test_native_completion_outcome ~public:true ~via_transport:false)
       ; test_case "public outcomes preserve factory success/error evidence"

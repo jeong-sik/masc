@@ -423,7 +423,7 @@ let defer_direct_gate_on ~base_path ~keeper_name ~approval_id =
          Execution.gate_obligation
            ~approval_id
            ~tool_name:"external-effect"
-           ~input_hash:(Agent_core_sha256.hex "tool input")
+           ~input_hash:(Agent_core_sha256.digest_string "tool input")
          |> string_ok
        in
        let waiting =

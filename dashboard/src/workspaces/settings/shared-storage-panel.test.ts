@@ -108,7 +108,7 @@ describe('Shared folder inventory', () => {
     serve(() => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: folders } }))
     const view = settings()
     const folder = await view.findByRole('article', { name: studio.name })
-    const connect = view.getByRole('heading', { name: '폴더 연결' })
+    const connect = view.getByTestId('storage-places')
     const bucket = view.getByRole('button', { name: '버킷 추가' })
     expect(folder.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(connect.compareDocumentPosition(bucket) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

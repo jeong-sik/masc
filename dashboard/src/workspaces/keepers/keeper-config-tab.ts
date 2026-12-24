@@ -10,7 +10,7 @@
  * - The Keeper's active schedules (`KeeperSchedulesCard`), which live in the schedule ledger, not the TOML
  * - The Keeper's Slack guests (`SlackGuestsCard`), for the person who may change the Keeper: the owner of a
  *   Person Keeper, an Admin for an Operator Keeper
- * - The Keeper's own Slack bot, for an Admin (`KeeperSlackCards`)
+ * - The Keeper's own Slack bot, for an Admin (`KeeperSlackBot`)
  */
 
 import { KEEPER_GROUP_COPY, KEEPER_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
@@ -57,7 +57,7 @@ import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperOrderCard } from './keeper-order-card'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import { KeeperSecretsCard } from './keeper-secrets-card'
-import { KeeperSlackCards } from './keeper-slack-cards'
+import { KeeperSlackBot, KeeperSlackCards, KeeperSlackPeople } from './keeper-slack-cards'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { GoogleDriveQuotaLines } from './google-drive-quota'
 import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf, readiedAccountsOf } from './keeper-identity-accounts'
@@ -311,6 +311,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const canReadOAuth = canAccessMemberWorkspace(session) && isOperatorKeeper(ownership)
   const canMutateSecrets = !adminLocked
   const canMutateOAuth = !adminLocked
+  const canManagePeople = canAccessKeeperPrivateContent(ownership, session)
 
   // One account of a service, or `default` when none is named. The default's
   // toast keeps the service's name alone, as before accounts.
@@ -657,13 +658,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       <div className="kp-grid-2 kp-config-connections">
         <section className="kp-connect-side" aria-labelledby=${`${connectId}-in`}>
           <h3 id=${`${connectId}-in`}>이 Keeper를 부르는 곳</h3>
-          ${canReadOAuth && html`<${KeeperMessengerCard} keeperName=${keeperName} />`}
-          <${KeeperSlackCards} keeperName=${keeperName} canManagePeople=${canAccessKeeperPrivateContent(ownership, session)} routeSection=${routeSection} />
-          <${KeeperWebhooksCard}
-            key=${keeperName}
-            keeperName=${keeperName}
-            canManage=${canAccessKeeperPrivateContent(ownership, session)}
-          />
+          ${canReadOAuth && html`
+            <${KeeperMessengerCard}
+              keeperName=${keeperName}
+              slackBot=${adminLocked ? null : html`
+                <${KeeperSlackBot} keeperName=${keeperName} canManagePeople=${canManagePeople} routeSection=${routeSection} />
+              `}
+            />
+          `}
+          ${canManagePeople && html`<${KeeperSlackPeople} keeperName=${keeperName} />`}
+          <${KeeperWebhooksCard} key=${keeperName} keeperName=${keeperName} canManage=${canManagePeople} />
         </section>
 
         <section className="kp-connect-side" aria-labelledby=${`${connectId}-out`}>

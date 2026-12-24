@@ -319,7 +319,8 @@ describe('KeeperSlackBotSection', () => {
     openKeeperSettings('mina', 'connections')
 
     await admin.findByTestId('keeper-slack-bot-app')
-    expect(admin.getByTestId('keeper-slack-bot-card')).toBeTruthy()
+    expect(admin.getByRole('link', { name: 'Slack 활동 보기' }).getAttribute('href'))
+      .toBe('#/keepers?view=connectors&service=slack&keeper=mina')
     admin.unmount()
 
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-worker-2', csrfToken: 'csrf-worker' })

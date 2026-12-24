@@ -5,7 +5,7 @@
  *         — zero conflation with LLM Providers; workspace switch calls `selectWorkspace()` (bumps `sessionEpoch`).
  * Center: L1 Sub-Tabs (a workspace's sub-tabs, or a Keeper's entity tabs) + Global `[24h | 7d | 30d]` Time-Window Pill
  *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`).
- * Right:  TUI Top Rail parity pills: `[⌘K]`, honest Provenance pill (`● LIVE SSE | ◐ SYNCED | ○ SNAPSHOT | STREAM_GAP`
+ * Right:  TUI Top Rail parity pills: `[⌘K]`, the mark of how the screen updates (a word beside it only when the stream is gone,
  *         with a connection and build-source popover, in place of a permanent amber top banner), `[Inbox (N)]`,
  *         `[Queue&Ctx]`, `[I Incidents]`, `[알림 (N)]` (Board·Task verdict·Ask answer·schedule events).
  */
@@ -145,19 +145,25 @@ function effectiveProvenance(
   return connected ? 'SYNCED' : 'SNAPSHOT'
 }
 
-function provenanceMeta(prov: ViewProvenance): {
+function provenanceMeta(prov: ViewProvenance, connected: boolean): {
   readonly glyph: string
   readonly tone: 'live' | 'synced' | 'snapshot' | 'gap'
+  readonly label: string
+  /** Nothing is wrong, so the bar shows the mark alone. */
+  readonly quiet: boolean
 } {
   switch (prov) {
     case 'LIVE SSE':
-      return { glyph: '●', tone: 'live' }
+      return { glyph: '●', tone: 'live', label: '실시간', quiet: true }
     case 'SYNCED':
-      return { glyph: '◐', tone: 'synced' }
+      return { glyph: '◐', tone: 'synced', label: '최신', quiet: true }
     case 'SNAPSHOT':
-      return { glyph: '○', tone: 'snapshot' }
+      // With the stream up, this is a screen that is read once: it has its own refresh button.
+      return connected
+        ? { glyph: '○', tone: 'snapshot', label: '새로고침할 때 갱신', quiet: true }
+        : { glyph: '○', tone: 'snapshot', label: '실시간 연결 안 됨', quiet: false }
     case 'STREAM_GAP':
-      return { glyph: '⚠', tone: 'gap' }
+      return { glyph: '⚠', tone: 'gap', label: '실시간 연결 끊김', quiet: false }
   }
 }
 
@@ -389,7 +395,7 @@ function ProvenancePill(): ReactElement {
   const epoch = sessionEpoch.value
 
   const resolved = effectiveProvenance(liveProv, connected, route.defaultProvenance)
-  const meta = provenanceMeta(resolved)
+  const meta = provenanceMeta(resolved, connected)
   const endpoint = resolveObserverEndpoint(session)
 
   useEffect(() => {
@@ -419,8 +425,10 @@ function ProvenancePill(): ReactElement {
     }
   }, [open])
 
-  const quiet = (resolved === 'LIVE SSE' || resolved === 'SYNCED') && !buildInfo.mismatched
-  const provLabel = `연결 상태: ${resolved}${buildInfo.mismatched ? ' (소스 불일치)' : ''}`
+  const quiet = meta.quiet && !buildInfo.mismatched
+  // The bar has room for one word, so it says what is wrong.
+  const shownLabel = meta.quiet && buildInfo.mismatched ? '서버와 빌드 다름' : meta.label
+  const provLabel = `화면 갱신: ${meta.label}${buildInfo.mismatched ? ' (서버와 화면의 빌드가 다름)' : ''}`
   const serverBuild = formatSourceIdentity(buildInfo.serverSourceIdentity)
   const bundleBuild = formatSourceIdentity(buildInfo.bundleSourceIdentity)
 
@@ -446,7 +454,7 @@ function ProvenancePill(): ReactElement {
         <span className=${`ap-prov-glyph${meta.tone === 'live' ? ' is-live' : ''}`} aria-hidden="true">
           ${meta.glyph}
         </span>
-        <span className=${`ap-prov-label${quiet ? ' sr-only' : ''}`}>${resolved}</span>
+        <span className=${`ap-prov-label${quiet ? ' sr-only' : ''}`}>${shownLabel}</span>
         ${buildInfo.mismatched && html`
           <span className="ap-prov-drift-dot" title="서버와 대시보드 번들이 다른 소스에서 나왔습니다" aria-hidden="true">•</span>
         `}
@@ -454,15 +462,15 @@ function ProvenancePill(): ReactElement {
 
       ${open && html`
         <div className="ap-popover ap-prov-popover" role="dialog" aria-label="연결 및 빌드 상태">
-          <div className="ap-popover-eyebrow">CONNECTION & PROVENANCE</div>
+          <div className="ap-popover-eyebrow">연결과 빌드</div>
           <dl className="ap-kv-list mono">
-            <div><dt>Provenance</dt><dd>${resolved}</dd></div>
-            <div><dt>Observer</dt><dd>${endpoint?.url ?? 'idle'}</dd></div>
-            <div><dt>Last-Event-ID</dt><dd>${lastEventId ?? '없음'}</dd></div>
-            <div><dt>Session Epoch</dt><dd>${String(epoch)}</dd></div>
-            <div><dt>Server Version</dt><dd>${buildInfo.version ?? '미보고'}</dd></div>
-            <div><dt>Server Build</dt><dd title=${buildInfo.serverSourceIdentity ?? undefined}>${serverBuild ?? '미보고'}</dd></div>
-            <div><dt>Bundle Build</dt><dd title=${buildInfo.bundleSourceIdentity ?? undefined}>${bundleBuild ?? '미보고'}</dd></div>
+            <div data-fact="updates"><dt>화면 갱신</dt><dd>${meta.label}</dd></div>
+            <div data-fact="stream"><dt>실시간 주소</dt><dd>${endpoint?.url ?? '없음'}</dd></div>
+            <div data-fact="last-event"><dt>마지막 이벤트</dt><dd>${lastEventId ?? '없음'}</dd></div>
+            <div data-fact="session"><dt>세션 번호</dt><dd>${String(epoch)}</dd></div>
+            <div data-fact="server-version"><dt>서버 버전</dt><dd>${buildInfo.version ?? '미보고'}</dd></div>
+            <div data-fact="server-build"><dt>서버 빌드</dt><dd title=${buildInfo.serverSourceIdentity ?? undefined}>${serverBuild ?? '미보고'}</dd></div>
+            <div data-fact="bundle-build"><dt>화면 빌드</dt><dd title=${buildInfo.bundleSourceIdentity ?? undefined}>${bundleBuild ?? '미보고'}</dd></div>
           </dl>
           ${buildInfo.mismatched && html`
             <div className="ap-prov-mismatch" role="status">
@@ -479,7 +487,7 @@ function ProvenancePill(): ReactElement {
               }}
             >
               <${ShellIcon} name="refresh" size=${13} />
-              Reconnect SSE
+              실시간 다시 연결
             </button>
           </div>
         </div>

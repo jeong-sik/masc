@@ -30,8 +30,9 @@ const example = 'masc storage set studio "/path/to/synced/Studio" --unassigned'
 function CommandGuide({ expanded }: { readonly expanded: boolean }) {
   const [copyResult, setCopyResult] = useState<string | null>(null)
   return html`
-    <details className="storage-guide" open=${expanded}>
-      <summary>명령으로 다른 경로 연결</summary>
+    <details className="storage-guide ap-disclosure" open=${expanded}>
+      <summary className="ap-disclosure-trigger"><span>명령으로 다른 경로 연결</span></summary>
+      <div className="ap-disclosure-body">
       <p>이름과 경로를 바꿔 MASC 서버가 도는 컴퓨터에서 실행하고 새로고침하세요.</p>
       <div className="storage-example">
         <code>${example}</code>
@@ -42,6 +43,7 @@ function CommandGuide({ expanded }: { readonly expanded: boolean }) {
       <span role="status">${copyResult}</span>
       <p>이미 있는 이름에 <code>--unassigned</code>를 쓰면 그 폴더의 권한이 모두 사라집니다.
         연결을 끊는 명령은 <code>masc storage remove studio</code>이고, 원본 파일은 그대로 남습니다.</p>
+      </div>
     </details>
   `
 }
@@ -156,8 +158,8 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
           </ul>
         `}
       `}
-      ${(!fixed || !grants.length) && html`<div className="storage-row storage-members">
-        ${!fixed ? html`<strong>${grants.length ? `Lane Add-on ${grants.length}개` : '할당된 Lane Add-on 없음'}</strong>`
+      ${(fixed ? !grants.length : grants.length > 0 || controls.addons.length > 0) && html`<div className="storage-row storage-members">
+        ${!fixed ? html`<strong>${grants.length ? `할당된 Add-on ${grants.length}개` : '할당된 Add-on 없음'}</strong>`
           : !grants.length && html`<span>연결 안 됨</span>`}
         ${controls.allowed && folder.directoryVerified && !controls.target && !controls.removing && eligible && (!fixed || !grants.length) && html`
           <button type="button" className="btn-ghost" disabled=${controls.blocked}
@@ -427,8 +429,8 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   return html`
     <div className="set-inspector">
       ${folderCard}
-      <section className="set-card-b set-inspector storage-panel" aria-label="폴더 연결">
-        <h2>폴더 연결</h2>
+      <section className="set-card-b set-inspector storage-panel" aria-label="연결할 수 있는 곳" data-testid="storage-places">
+        <h2>연결할 수 있는 곳</h2>
         ${/* The place a press was made in can be gone from the list by the time its answer is in. */
           receipt !== null && receipt.at !== FOLDER_LIST && receipt.at !== S3_PLACE
             && !presets.some(preset => preset.presetId === receipt.at) && receiptAt(receipt.at)}
@@ -453,7 +455,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
         </ul>
         <${CommandGuide} expanded=${observed?.length === 0 && presets.length === 0} />
         <p className="storage-note">
-          Keeper 한 명만 쓸 Google Drive · Dropbox · Box 계정은 <a href=${`#${ROUTE.keepers}`}>Keeper 목록</a>에서 그 Keeper를 고른 뒤 「${resolveCopy(KEEPER_SEGMENT_COPY.connections)}」에서 연결하세요.
+          Keeper 한 명만 쓸 클라우드 계정은 그 <a href=${`#${ROUTE.keepers}`}>Keeper</a>의 설정 「${resolveCopy(KEEPER_SEGMENT_COPY.connections)}」에서 연결합니다.
         </p>
       </section>
     </div>

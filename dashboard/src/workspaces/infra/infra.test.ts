@@ -1745,7 +1745,7 @@ describe('workspaces/infra', () => {
     render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     const scanBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-        .find((b) => b.textContent?.trim() === '작업공간에서 찾아 등록')
+        .find((b) => b.textContent?.includes('찾아 등록'))
       expect(btn).toBeTruthy()
       return btn!
     })

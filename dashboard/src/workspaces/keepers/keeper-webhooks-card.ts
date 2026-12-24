@@ -1,5 +1,5 @@
 /**
- * Keeper Config → Webhook 서명 키 카드.
+ * Keeper Config → 웹훅 카드.
  *
  * Reads `GET /api/v1/keepers/:keeper/webhooks` (status only, never key bytes)
  * and lets the Keeper's private owner (owner for Person Keepers, Admin session
@@ -202,7 +202,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
       <div className="kp-card-head">
         <h3 style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
           <${Webhook} size=${16} aria-hidden="true" />
-          웹훅 서명 키
+          웹훅
           ${state === 'ready' && connections.length > 0 && (unreadyCount === 0
             ? html`<span className="rack-wh-pill" data-tone="ok">준비됨 ${connections.length}</span>`
             : html`<span className="rack-wh-pill" data-tone="err">승인 필요 ${unreadyCount}</span>`)}
@@ -213,10 +213,10 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
               className="btn-ghost"
               data-testid="keeper-webhooks-quick-connect"
               href=${`#${patchbayTriggersPath('wizard', null, keeperName)}`}
-            >+ 웹훅 연결</a>
+            >웹훅 연결하기 →</a>
           `}
           <${RefreshButton}
-            targetLabel="웹훅 서명 키"
+            targetLabel="웹훅"
             label="새로고침"
             reading=${state === 'loading'}
             onRefresh=${load}
@@ -248,7 +248,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-empty">
           이 Keeper만 부르는 웹훅이 없습니다.
           ${showQuickConnect
-            ? ' 「웹훅 연결」의 고급 설정에서 「특정 Keeper 전용」을 고르면 여기에 나옵니다.'
+            ? ' 연결할 때 고급 설정에서 「특정 Keeper 전용」을 고르면 여기에 나옵니다.'
             : ' 관리자가 만들면 여기서 서명 키를 승인합니다.'}
         </p>
       `}

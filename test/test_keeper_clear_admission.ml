@@ -520,6 +520,22 @@ let test_clear_reports_a_delete_that_did_not_happen () =
   check string "the checkpoint stays" malformed (Fs_compat.load_file path)
 ;;
 
+(* The next turn would read the summary from before the clear, so a clear that
+   could not leave it behind is not reported as done. *)
+let test_clear_reports_a_summary_it_could_not_leave_behind () =
+  with_keeper ~paused:false ~install_owner:true
+  @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session:_ ~restart:_ ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+  Fs_compat.mkdir_p keepers_dir;
+  let store = Keeper_compaction.db_path ~keepers_dir ~keeper_id:meta.name in
+  Fs_compat.save_file store (String.make 4096 'x');
+  let result = clear () in
+  check bool (Tool_result.message result) true (Tool_result.is_failed result);
+  Unix.unlink store;
+  let again = clear () in
+  check bool (Tool_result.message again) true (Tool_result.is_success again)
+;;
+
 let test_absent_checkpoint_is_a_noop () =
   with_keeper ~paused:false ~install_owner:true
   @@ fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear ~official_session ~restart:_ ->
@@ -980,6 +996,8 @@ let () =
                    test_clear_refuses_a_path_that_is_not_a_regular_file
                ; test_case "a failed delete is a failed clear" `Quick
                    test_clear_reports_a_delete_that_did_not_happen
+               ; test_case "a summary not left behind is a failed clear" `Quick
+                   test_clear_reports_a_summary_it_could_not_leave_behind
                ; test_case "absent checkpoint clears only the official session" `Quick
                    test_absent_checkpoint_is_a_noop
                ; test_case "a damaged writer record is not called started" `Quick

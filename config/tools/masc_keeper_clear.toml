@@ -1,10 +1,11 @@
 name = "masc_keeper_clear"
 domain = "keepers"
 description = """
-Last-resort context clear for a keeper. Wipes user/assistant/tool messages \
-from the checkpoint; keeps the system prompt by default \
-(preserve_system_prompt=true). Set preserve_system_prompt=false to drop the \
-system prompt too. Requires an idle Keeper: a running turn or maintenance \
+Last-resort context clear for a keeper. Wipes every message from the \
+checkpoint, and the next turn reads no summary made before the clear. The \
+system prompt is built for each turn, so it stays. Set \
+preserve_system_prompt=true to keep the System messages, which hold summaries \
+and tool results of the conversation. Requires an idle Keeper: a running turn or maintenance \
 operation refuses the clear without changing history. Wait for or stop the \
 current turn before retrying. The clear does not change lifecycle conditions. \
 Use only when the conversation must be reset and \
@@ -21,7 +22,8 @@ description = "Keeper handle"
 name = "preserve_system_prompt"
 type = "boolean"
 description = """
-Keep the system prompt in the cleared context. Defaults to true."""
+Keep the stored System messages: summaries and tool results of the \
+conversation. Defaults to false."""
 
 [[params]]
 name = "reason"

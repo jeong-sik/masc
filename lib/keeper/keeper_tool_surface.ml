@@ -536,7 +536,7 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
       tool_result_error_data ~class_:Tool_result.Policy_rejection
         (validation_error_data "reason is required for masc_keeper_clear (audit trail)")
     else
-    let preserve_system = get_bool args "preserve_system_prompt" true in
+    let preserve_system = get_bool args "preserve_system_prompt" false in
     let failure ~class_ ~effect_disposition ~code ~message fields =
       keeper_clear_failure ~class_ ~effect_disposition ~code ~message (("name",`String name)::fields) in
     let before_effect ?(class_=Tool_result.Workflow_rejection) ?(code=Tool_args.Precondition_failed) detail fields =
@@ -612,13 +612,8 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                         Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
                       in
                       match Keeper_canonical_turn_store.record_history_reset ~keepers_dir ~keeper_id:name with
-                      | Ok () -> true
-                      | Error err ->
-                        Log.Keeper.warn
-                          ~keeper_name:name
-                          "canonical turn store history reset watermark skipped: %s"
-                          (Keeper_canonical_turn_store.store_error_to_string err);
-                        false in
+                      | Ok () -> Ok ()
+                      | Error err -> Error (Keeper_canonical_turn_store.store_error_to_string err) in
                     Keeper_context_runtime.dispatch_keeper_phase_event ~config ~keeper_name:name
                       (Keeper_state_machine.Operator_clear_requested {preserve_system;reason});
                     ignore (Keeper_turn_failure_streak.reset ~base_path:config.base_path ~keeper_name:name);
@@ -632,8 +627,8 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                     let writers = Keeper_session_record.place ~base_path:config.base_path ~keeper_name:name in
                     let session_record_started =
                       match Keeper_history_clear.history receipt, turn_store_reset with
-                      | Emptied {kept_message_count=0;cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, true
-                      | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, true ->
+                      | Emptied {kept_message_count=0;cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, Ok ()
+                      | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, Ok () ->
                         (match Keeper_session_record.append writers Keeper_session_record.Started with
                          | Ok () ->
                            (* A start does not mend a record with a line that does not decode. *)
@@ -647,8 +642,8 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                            Log.Keeper.warn ~keeper_name:name
                              "session record keeps its writers after the clear: %s" detail;
                            false)
-                      | Emptied {kept_message_count=(_ : int);cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, (true | false)
-                      | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, false ->
+                      | Emptied {kept_message_count=(_ : int);cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, (Ok () | Error (_ : string))
+                      | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, Error (_ : string) ->
                         false in
                     let history_fields = match Keeper_history_clear.history receipt with
                       | Emptied {cleared_message_count;kept_message_count=(_ : int);checkpoint_found} ->
@@ -659,6 +654,15 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                          "undecodable_checkpoint_removed",`Assoc ["checkpoint_path",`String checkpoint_path;
                            "decode_error",`String (Keeper_checkpoint_store.checkpoint_load_error_to_string undecodable)]] in
                     Log.Keeper.warn "%s: operator confirmed history and input clear (reason=%s)" name reason;
+                    match turn_store_reset with
+                    | Error detail ->
+                      failure ~class_:Tool_result.Runtime_failure
+                        ~effect_disposition:Tool_result.Effect_outcome_unknown
+                        ~code:Tool_args.Internal_error
+                        ~message:("the conversation was cleared, but its summary and turns from before \
+                                   the clear may be read again: " ^ detail)
+                        ["official_client_session_cleared",`Bool true]
+                    | Ok () ->
                     tool_result_ok_data (`Assoc (history_fields @
                       ["name",`String name;"phase_before",`String phase_before;
                        "phase_after",`String (match Keeper_registry.get ~base_path:config.base_path name with

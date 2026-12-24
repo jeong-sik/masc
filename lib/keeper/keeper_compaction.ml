@@ -968,7 +968,7 @@ let newest_epoch db =
 ;;
 
 (* The newest epoch a clear of the conversation left behind, 0 when none did.
-   The first clear makes the table, so a store without it was never cleared.
+   The first clear that finds an epoch makes the table.
    What a next request, tool list or summary is built from starts after this
    epoch; the epochs before it stay in the store. *)
 let cleared_through db =

@@ -28,9 +28,16 @@ type oauth_providers_snapshot = {
 
 (** One account of a service a Keeper holds a catalog for. *)
 type oauth_attached_account =
-  | Account_held of { account : string; tool_count : int; login_ended_at : float option }
+  | Account_held of {
+      account : string;
+      tool_count : int;
+      login_ended_at : float option;
+      shared_by : int option;
+    }
       (** [login_ended_at] is when masc learned that only a new login brings
-          the account back. *)
+          the account back. [shared_by] is how many Keepers use the login
+          together; [None] when it is this Keeper's alone, or when who uses it
+          could not be read. *)
   | Account_unreadable of { account : string; problem : string }
 
 (** A service's accounts, or why its account folders could not be listed: an
@@ -114,6 +121,15 @@ val decode_oauth_providers :
   Yojson.Safe.t -> (oauth_providers_snapshot, string) result
 val decode_oauth_attached_tools :
   Yojson.Safe.t -> (oauth_attached_tools_snapshot, string) result
+type oauth_disconnected =
+  | Login_left_at_service
+      (** masc forgot its tokens; the service was not asked to. *)
+  | Shared_login_stays  (** The other Keepers of the login still use it. *)
+  | No_login_of_masc  (** masc kept no login for this service. *)
+
+val decode_oauth_disconnected :
+  Yojson.Safe.t -> (oauth_disconnected, string) result
+
 val decode_oauth_attempt_status :
   Yojson.Safe.t -> (oauth_attempt_status, string) result
 val decode_oauth_login_result :

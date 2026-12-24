@@ -48,7 +48,12 @@ type oauth_providers_snapshot = {
 
 (** One account of a service a Keeper holds a catalog for. *)
 type oauth_attached_account =
-  | Account_held of { account : string; tool_count : int; login_ended_at : float option }
+  | Account_held of {
+      account : string;
+      tool_count : int;
+      login_ended_at : float option;
+      shared_by : int option;
+    }
   | Account_unreadable of { account : string; problem : string }
 
 (** A service's accounts, or why its account folders could not be listed: an
@@ -213,7 +218,17 @@ let accounts_apart = function
 let account_scoped ~provider ~account =
   if String.equal account default_account then provider else provider ^ " · " ^ account
 
-let decode_oauth_attached_account json =
+(* How many Keepers use each shared login. *)
+let decode_oauth_shared_login json =
+  let* account = required_nonblank_string json "account" in
+  let* problem = optional_nonblank_string json "problem" in
+  match problem with
+  | Some _ -> Ok (account, None)
+  | None ->
+      let* keepers = optional_string_list json "keepers" in
+      Ok (account, Some (List.length keepers))
+
+let decode_oauth_attached_account ~shared_logins json =
   let* account = required_nonblank_string json "account" in
   let* problem = optional_nonblank_string json "problem" in
   match problem with
@@ -221,7 +236,13 @@ let decode_oauth_attached_account json =
   | None ->
       let* tool_count = required_nonnegative_int_field json "tool_count" in
       let* login_ended_at = optional_finite_float json "login_ended_at" in
-      Ok (Account_held { account; tool_count; login_ended_at })
+      let* shared = optional_bool_field json "shared" in
+      let shared_by =
+        match shared with
+        | Some true -> Option.join (List.assoc_opt account shared_logins)
+        | Some false | None -> None
+      in
+      Ok (Account_held { account; tool_count; login_ended_at; shared_by })
 
 let decode_oauth_attached_provider json =
   let* provider = required_nonblank_string json "provider" in
@@ -246,8 +267,12 @@ let decode_oauth_attached_provider json =
     match accounts_problem with
     | Some problem -> Ok (Accounts_unlisted problem)
     | None ->
+        let* shared = optional_list_field json "shared_logins" in
+        let* shared_logins = decode_list "shared_logins" decode_oauth_shared_login shared in
         let* items = optional_list_field json "accounts" in
-        let* accounts = decode_list "accounts" decode_oauth_attached_account items in
+        let* accounts =
+          decode_list "accounts" (decode_oauth_attached_account ~shared_logins) items
+        in
         Ok (Accounts_listed accounts)
   in
   let top_prob =
@@ -275,6 +300,22 @@ let decode_oauth_attached_tools json =
   let* items = optional_list_field body "providers" in
   let* providers = decode_list "providers" decode_oauth_attached_provider items in
   Ok { keeper; providers }
+
+type oauth_disconnected =
+  | Login_left_at_service
+  | Shared_login_stays
+  | No_login_of_masc
+
+let decode_oauth_disconnected json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* deleted = required_object_field body "deleted" in
+  let* shared = required_bool_field deleted "use_of_shared_login" in
+  let* kept_here = required_bool_field body "login_kept_here" in
+  Ok
+    (match shared, kept_here with
+    | true, (true | false) -> Shared_login_stays
+    | false, true -> Login_left_at_service
+    | false, false -> No_login_of_masc)
 
 let decode_oauth_attempt_status json =
   let* _, body = unwrap_v2_or_raw json in

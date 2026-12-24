@@ -373,6 +373,12 @@ let strings = function
   | Some _ | None -> Alcotest.fail "the answer has no such list"
 ;;
 
+let strings_at row field =
+  match member row field with
+  | Some (`String value) -> [ value ]
+  | Some _ | None -> []
+;;
+
 let test_the_routes_share_a_login_and_delete_it () =
   with_disconnect_router
   @@ fun ~base_path ~clock:_ ~router ~headers ->
@@ -402,6 +408,20 @@ let test_the_routes_share_a_login_and_delete_it () =
     post "share"
       [ "keeper", `String keeper; "keepers", `List (List.map (fun name -> `String name) keepers) ]
   in
+  let status, answer =
+    dispatch_json ~meth:"GET" ~router ~headers
+      ~path:("/api/v1/keepers/oauth/share-choices?provider=" ^ provider_id)
+      ~body:"" ()
+  in
+  check int "whom it can be given to is answered" 200 status;
+  check (list (pair string string)) "with what each of them holds"
+    [ keeper, "its_own"; "second", "none" ]
+    (match member answer "keepers" with
+     | Some (`List rows) ->
+       List.concat_map
+         (fun row -> List.combine (strings_at row "keeper") (strings_at row "login"))
+         rows
+     | Some _ | None -> []);
   let status, answer = share [ "nobody" ] in
   check int "a Keeper that is not there gets no login" 400 status;
   check bool "and the reason names it" true

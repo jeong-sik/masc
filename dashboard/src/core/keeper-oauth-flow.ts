@@ -56,7 +56,8 @@ function keeperIdentityChanged(): void {
   keeperIdentityChanges.value += 1
 }
 
-function markingIdentityChange<T>(res: Result<T, ApiError>): Result<T, ApiError> {
+/** Marks the attachment reads stale when the server confirmed a change. */
+export function markingIdentityChange<T>(res: Result<T, ApiError>): Result<T, ApiError> {
   if (res.ok) keeperIdentityChanged()
   return res
 }
@@ -194,7 +195,7 @@ function decodeSignInClient(answer: Record<string, unknown>): SignInClient | nul
  * The account fields of a request: none for the `default` account, which is
  * what the server reads an absent account as, and `account` for any other.
  */
-function accountFields(account: string | undefined): { readonly account?: string } {
+export function accountFields(account: string | undefined): { readonly account?: string } {
   return account === undefined || account === DEFAULT_ACCOUNT ? {} : { account }
 }
 
@@ -204,6 +205,8 @@ export function startKeeperOAuthPopupFlow(params: {
   readonly registrationClientName?: string
   /** Which of the Keeper's accounts of the service logs in. Absent is `default`. */
   readonly account?: string
+  /** Other Keepers that are to use the login too. When it is a shared one already, everybody on it gets the new one. */
+  readonly shareWith?: readonly string[]
   readonly providerLabel: string
   /** The attempt whose client document the service refused, recorded before this login starts. */
   readonly refusedDocumentAttempt?: string
@@ -344,6 +347,7 @@ export function startKeeperOAuthPopupFlow(params: {
       {
         provider: params.provider,
         ...accountFields(params.account),
+        ...(params.shareWith?.length ? { keepers: params.shareWith } : {}),
         ...(params.registrationClientName === undefined
           ? {} : { oauth: { client_name: params.registrationClientName } }),
       },
@@ -793,7 +797,7 @@ export type LoginRevocation =
   | { readonly kind: 'revoked' | 'not_asked' | 'not_published' | 'unread' }
   | { readonly kind: 'not_sent' | 'failed'; readonly detail: string | null }
 
-function readLoginRevocation(answer: unknown): LoginRevocation {
+export function readLoginRevocation(answer: unknown): LoginRevocation {
   const revocation = isRecord(answer) ? answer.revocation : undefined
   if (!isRecord(revocation)) return { kind: 'unread' }
   switch (revocation.kind) {

@@ -68,3 +68,74 @@
   opacity: 0.6;
   cursor: wait;
 }
+
+/* The logins of a service that Keepers share (keeper-shared-logins.ts). */
+
+.kp-shared-logins {
+  display: grid;
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+}
+
+.kp-shared-logins ul,
+.kp-share-keepers {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kp-shared-login {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-12);
+}
+
+.kp-shared-login[data-state="unreadable"],
+.kp-shared-login[data-state="ended"] {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
+.kp-shared-login-row,
+.kp-share-groups,
+.kp-share-toggle,
+.kp-share-keepers label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.kp-shared-login-users {
+  color: var(--fg-2);
+}
+
+.kp-shared-login-users summary {
+  cursor: pointer;
+}
+
+.kp-shared-login-delete {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.kp-share-picker {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-12);
+}
+
+.kp-share-keepers {
+  max-height: 16rem;
+  overflow-y: auto;
+}

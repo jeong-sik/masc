@@ -697,6 +697,16 @@ export type KeeperAttachedAccount = {
   | { readonly kind: 'unreadable'; readonly account: string; readonly problem: string }
 )
 
+/** One login of a service that Keepers share, whether or not this Keeper uses it. */
+export type SharedLogin = {
+  readonly account: string
+  readonly loginEndedAt?: number
+} & (
+  | { readonly kind: 'known'; readonly keepers: readonly string[] }
+  /** Which Keepers use it could not be read. */
+  | { readonly kind: 'unreadable'; readonly problem: string }
+)
+
 export interface KeeperAttachedProvider {
   readonly provider: string
   readonly provider_label: string
@@ -723,6 +733,10 @@ export interface KeeperAttachedProvider {
   readonly several_accounts: boolean
   /** Whether masc made the login in the browser and keeps its tokens. A `gh` login and an operator's own token are not. */
   readonly login_kept_here: boolean
+  /** The logins of the service that Keepers share. */
+  readonly shared_logins: readonly SharedLogin[]
+  /** Why the shared logins could not be listed. */
+  readonly shared_logins_problem?: string
   /** The operator apps filed for this service's group, `default` first. */
   readonly apps: readonly OAuthProviderApp[]
   /** Why the apps directory could not be listed; [apps] then holds `default` alone. */

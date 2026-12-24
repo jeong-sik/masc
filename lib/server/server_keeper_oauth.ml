@@ -1647,6 +1647,7 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
       ; "account", `String (Keeper_oauth_account.to_string account)
       ; "provider_label", `String provider.Provider.label
       ; "at", `Float now
+      ; "login_kept_here", `Bool (login_kept_here provider)
       ; ( "deleted"
         , `Assoc
             [ "refresh_token", `Bool had_refresh_token

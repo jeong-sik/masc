@@ -13,6 +13,30 @@ let named_provider ~provider_id ~account =
   provider
 ;;
 
+let choices ~(config : Workspace.config) ~provider_id ~account =
+  let* provider = named_provider ~provider_id ~account in
+  let+ names = Keeper_meta_store.keeper_names_result config in
+  let row keeper =
+    match Oauth.may_use ~config keeper with
+    | Error (_ : string) -> None
+    | Ok () ->
+      let login word = "login", `String word in
+      let holds =
+        match Sharing.held ~base_path:config.base_path ~provider ~account keeper with
+        | Sharing.No_login -> login "none"
+        | Sharing.Its_own -> login "its_own"
+        | Sharing.The_shared_one -> login "shared"
+        | Sharing.Not_known problem -> "problem", `String problem
+      in
+      Some (`Assoc [ "keeper", `String keeper; holds ])
+  in
+  `Assoc
+    [ "provider", `String provider.id
+    ; "account", `String (Keeper_oauth_account.to_string account)
+    ; "keepers", `List (List.filter_map row names)
+    ]
+;;
+
 (* A Keeper that came to the login may still have the list of another account
    that it had under this name. Only the Keepers that had this login before say
    what its tools are; the others get that list, and so does one that an

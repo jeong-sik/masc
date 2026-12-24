@@ -162,6 +162,7 @@ import type {
   RetainedChatImage,
   CheckpointInventoryData,
   KeeperAttachedAccount,
+  SharedLogin,
   KeeperAttachedProvider,
   KeeperActiveTurn,
   KeeperActiveTurnPreview,
@@ -4381,6 +4382,18 @@ function decodeKeeperAttachedAccounts(raw: unknown): readonly KeeperAttachedAcco
   })
 }
 
+function decodeSharedLogins(raw: unknown): readonly SharedLogin[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(isRecord).flatMap((entry): SharedLogin[] => {
+    const account = asStr(entry.account)
+    if (!account) return []
+    const loginEndedAt = unixSeconds(entry.login_ended_at)
+    return Array.isArray(entry.keepers)
+      ? [{ kind: 'known', account, loginEndedAt, keepers: entry.keepers.filter((x): x is string => typeof x === 'string') }]
+      : [{ kind: 'unreadable', account, loginEndedAt, problem: asStr(entry.problem) ?? '쓰는 Keeper를 읽지 못했습니다.' }]
+  })
+}
+
 function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedProvider[] {
   const list = isRecord(raw) && Array.isArray(raw.providers) ? raw.providers : []
   return list.filter(isRecord).map((p) => {
@@ -4408,6 +4421,8 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
       registration_client_names: registrationClientNames(p.registration_client_names),
       several_accounts: p.several_accounts === true,
       login_kept_here: p.login_kept_here === true,
+      shared_logins: decodeSharedLogins(p.shared_logins),
+      shared_logins_problem: asStr(p.shared_logins_problem) ?? undefined,
       apps: decodeProviderApps(p.apps),
       apps_problem: asStr(p.apps_problem) ?? undefined,
     }

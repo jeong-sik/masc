@@ -178,9 +178,13 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
                en)
       | Identity_oauth_account { account; _ } -> (
           match account with
-          | Wire_keeper_oauth.Account_held { account; tool_count; login_ended_at = None } ->
+          | Wire_keeper_oauth.Account_held
+              { account; tool_count; login_ended_at = None; shared_by } ->
               push ~tone
-                (Printf.sprintf "%s     └ %s · tools: %d" mark account tool_count)
+                (Printf.sprintf "%s     └ %s · tools: %d%s" mark account tool_count
+                   (match shared_by with
+                   | None -> ""
+                   | Some keepers -> Printf.sprintf " · shared by %d" keepers))
           | Wire_keeper_oauth.Account_held { account; login_ended_at = Some _; _ } ->
               push
                 ~tone:(if is_sel then Detail_text.Line_selected else Detail_text.Line_warn)
@@ -257,12 +261,29 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
                       push_problem
                         ~label:(Wire_keeper_oauth.account_scoped ~provider:p.provider ~account)
                         problem
-                  | Wire_keeper_oauth.Account_held { account; login_ended_at = Some _; _ } ->
+                  | Wire_keeper_oauth.Account_held
+                      { account; login_ended_at = Some _; shared_by; _ } ->
                       push_problem
                         ~label:(Wire_keeper_oauth.account_scoped ~provider:p.provider ~account)
-                        "the service no longer takes this login; sign in again"
+                        (match shared_by with
+                        | None -> "masc cannot renew this login; sign in again"
+                        | Some keepers ->
+                            Printf.sprintf
+                              "masc cannot renew this login; sign in again once, on any of \
+                               the %d Keepers that share it"
+                              keepers)
+                  | Wire_keeper_oauth.Account_held
+                      { account; login_ended_at = None; shared_by = Some keepers; _ } ->
+                      push_all
+                        (Detail_text.wrap_lines ~width:w
+                           (Printf.sprintf
+                              "  [%s]: %d Keepers share this login; signing in again changes \
+                               it for all of them"
+                              (Wire_keeper_oauth.account_scoped ~provider:p.provider ~account)
+                              keepers))
                   | Wire_keeper_oauth.Account_unreadable _
-                  | Wire_keeper_oauth.Account_held _ ->
+                  | Wire_keeper_oauth.Account_held
+                      { login_ended_at = None; shared_by = None; _ } ->
                       ())
                 accounts);
           if p.tools <> [] then

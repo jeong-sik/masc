@@ -13,6 +13,7 @@ import { OAuthRegistrationChoice, useRegistrationChoice } from '../../components
 import { formatTimestampKo } from '../../lib/format-time'
 import { DEFAULT_ACCOUNT, accountNameProblem } from '../../lib/oauth-account'
 import { mayHaveLoginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
+import { KeeperSharePicker } from './keeper-share-picker'
 import type { KeeperAttachedAccount } from './types'
 import './keeper-identity-accounts.css'
 
@@ -62,6 +63,8 @@ export interface IdentityAccountChipsProps {
   readonly apps?: readonly OAuthProviderApp[]
   /** Why the apps could not be listed whole. */
   readonly appsProblem?: string
+  /** How many Keepers use the login of an account together; null when the account is this Keeper's alone. */
+  readonly sharedBy?: (account: string) => number | null
   /** Without it the chips only show the accounts. */
   readonly actions?: {
     /**
@@ -73,6 +76,8 @@ export interface IdentityAccountChipsProps {
     readonly onDetach: (account: string) => void
     /** Logs the account in again. Called inside the click, so its window is not blocked. */
     readonly onLogin: (account: string) => void
+    /** Offers the account's login to other Keepers; null where that cannot be done. */
+    readonly onShare: (account: string) => (() => void) | null
   }
 }
 
@@ -83,10 +88,11 @@ function chipAppNote(apps: readonly OAuthProviderApp[], account: string, appsPro
   `
 }
 
-export function IdentityAccountChips({ providerLabel, accounts, apps = [], appsProblem, actions }: IdentityAccountChipsProps): ReactElement {
-  return html`
-    <ul className="kp-identity-accounts" aria-label=${`${providerLabel} 계정`}>
-      ${accounts.map(entry => html`
+export function IdentityAccountChips({ providerLabel, accounts, apps = [], appsProblem, sharedBy, actions }: IdentityAccountChipsProps): ReactElement {
+  const chip = (entry: KeeperAttachedAccount) => {
+    const users = sharedBy?.(entry.account) ?? null
+    const share = actions?.onShare(entry.account) ?? null
+    return html`
         <li key=${entry.account} className="kp-identity-account" data-state=${entry.loginEndedAt !== undefined ? 'ended' : entry.kind}>
           <span className="kp-identity-account-name">${entry.account}</span>
           <span className="kp-identity-account-note">
@@ -97,6 +103,7 @@ export function IdentityAccountChips({ providerLabel, accounts, apps = [], appsP
               · ⚠ 다시 로그인 필요 · ${formatTimestampKo(entry.loginEndedAt)}부터
             </span>
           `}
+          ${users !== null && html`<span className="kp-identity-account-note" data-note="shared">· Keeper ${users}명이 같이 씀</span>`}
           ${chipAppNote(apps, entry.account, appsProblem)}
           ${actions && entry.loginEndedAt !== undefined && html`
             <button
@@ -119,6 +126,17 @@ export function IdentityAccountChips({ providerLabel, accounts, apps = [], appsP
             >
               갱신
             </button>
+            ${share !== null && html`
+              <button
+                type="button"
+                className="btn-ghost"
+                aria-disabled=${actions.busy !== null}
+                aria-label=${`${providerLabel} ${entry.account} 계정 같이 쓰기`}
+                onClick=${() => { if (actions.busy === null) share() }}
+              >
+                같이 쓰기
+              </button>
+            `}
             <button
               type="button"
               className="kp-btn-danger"
@@ -130,19 +148,23 @@ export function IdentityAccountChips({ providerLabel, accounts, apps = [], appsP
             </button>
           `}
         </li>
-      `)}
-    </ul>
-  `
+      `
+  }
+  return html`<ul className="kp-identity-accounts" aria-label=${`${providerLabel} 계정`}>${accounts.map(chip)}</ul>`
 }
 
 export interface RevokeChoiceProps {
   readonly providerLabel: string
   readonly checked: boolean
   readonly onChange: (checked: boolean) => void
+  /** The act that the choice goes with. */
+  readonly when?: '해제할 때' | '지울 때'
+  /** What the choice does not cover, said with either answer. */
+  readonly limit?: string
 }
 
-/** Whether a detach also asks the service to revoke the login. The hint says what the present choice leads to. */
-export function RevokeChoice({ providerLabel, checked, onChange }: RevokeChoiceProps): ReactElement {
+/** Whether a detach, or deleting a shared login, also asks the service to revoke it. The hint says what the present choice leads to. */
+export function RevokeChoice({ providerLabel, checked, onChange, when = '해제할 때', limit }: RevokeChoiceProps): ReactElement {
   const hintId = useId()
   return html`
     <div className="kp-identity-revoke">
@@ -150,15 +172,16 @@ export function RevokeChoice({ providerLabel, checked, onChange }: RevokeChoiceP
         <input
           type="checkbox"
           checked=${checked}
-          aria-label=${`${providerLabel} 해제할 때 서비스에도 폐기 요청`}
+          aria-label=${`${providerLabel} ${when} 서비스에도 폐기 요청`}
           aria-describedby=${hintId}
           onChange=${(event: SyntheticEvent<HTMLInputElement>) => onChange(event.currentTarget.checked)}
         />
-        해제할 때 서비스에도 폐기 요청
+        ${when} 서비스에도 폐기 요청
       </label>
       ${checked
         ? html`<span id=${hintId} className="kp-identity-account-problem">같은 앱으로 로그인한 다른 Keeper도 끊길 수 있습니다.</span>`
         : html`<span id=${hintId} className="kp-identity-account-note">고르지 않으면 서비스에는 로그인이 남습니다. 완전히 끊으려면 서비스의 계정 설정에서 끊으세요.</span>`}
+      ${limit !== undefined && html`<span className="kp-identity-account-note">${limit}</span>`}
     </div>
   `
 }
@@ -175,11 +198,20 @@ export interface AddIdentityAccountProps {
   readonly apps?: readonly OAuthProviderApp[]
   readonly appsProblem?: string
   readonly registrationNames?: readonly string[]
+  /** How many Keepers use the login of a held account together; null when it is this Keeper's alone. */
+  readonly sharedBy?: (account: string) => number | null
+  /** Where the login can be given to other Keepers as well. */
+  readonly sharing?: {
+    readonly provider: string
+    readonly keeper: string
+    /** The form was opened to log in for several Keepers: it starts with this name and the choice open. */
+    readonly startWith?: string
+  }
   /**
    * Called inside the submit's click, so a login window it opens is not blocked. A name already held logs that
    * account in again.
    */
-  readonly onLogin: (account: string, registrationName?: string) => void
+  readonly onLogin: (account: string, registrationName?: string, shareWith?: readonly string[]) => void
   readonly onCancel: () => void
 }
 
@@ -190,8 +222,10 @@ export function readiedAccountsOf(held: readonly string[], apps: readonly OAuthP
     .map(app => app.account)
 }
 
-export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps = [], appsProblem, registrationNames = [], onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
-  const [name, setName] = useState('')
+export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps = [], appsProblem, registrationNames = [], sharedBy, sharing, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
+  const [name, setName] = useState(sharing?.startWith ?? '')
+  const [shares, setShares] = useState(sharing?.startWith !== undefined)
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const input = useRef<HTMLInputElement>(null)
   // The form opens where its button asked for it; the name is the first thing to type.
   useEffect(() => { input.current?.focus() }, [])
@@ -209,6 +243,7 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
   const named = accountNameProblem(typed) === null
   const heldNote: 'held' | 'unknown' | null =
     !named ? null : held.includes(typed) ? 'held' : heldProblem !== undefined ? 'unknown' : null
+  const heldUsers = heldNote === 'held' ? sharedBy?.(typed) ?? null : null
   const registration = useRegistrationChoice(registrationNames, mayHaveLoginApp(apps, typed, appsProblem))
   const appNote = named && !registration.selected ? appNoteFor(apps, typed, appsProblem) : null
   const noted = heldNote !== null || appNote !== null
@@ -223,7 +258,7 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
         const typed = name.trim()
         const found = accountNameProblem(typed)
         setProblem(found)
-        if (found === null) onLogin(typed, registration.selected)
+        if (found === null) onLogin(typed, registration.selected, shares ? [...chosen] : [])
       }}
     >
       <label htmlFor=${inputId}>계정 이름</label>
@@ -254,7 +289,9 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
       </span>
       ${noted && html`
         <span id=${notesId} className="kp-identity-account-hint">
-          ${heldNote === 'held' && html`<span data-note="held">이미 있는 계정 이름입니다. 로그인하면 이 계정의 연결을 새로 받습니다. </span>`}
+          ${heldNote === 'held' && html`<span data-note="held">${heldUsers === null
+            ? '이미 있는 계정 이름입니다. 로그인하면 이 계정의 연결을 새로 받습니다. '
+            : `Keeper ${heldUsers}명이 같이 쓰는 로그인입니다. 로그인하면 모두의 로그인이 바뀝니다. `}</span>`}
           ${heldNote === 'unknown' && html`
             <span data-note="held-unknown">계정 목록을 읽지 못해 이 이름이 이미 있는지 알 수 없습니다. 있는 이름이면 로그인이 그 연결을 새로 받습니다. </span>
           `}
@@ -263,6 +300,15 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
       `}
       ${problem !== null && html`<span id=${problemId} className="kp-identity-account-problem" role="alert">${problem}</span>`}
       <${OAuthRegistrationChoice} providerLabel=${providerLabel} registration=${registration} />
+      ${sharing && html`
+        <label className="kp-share-toggle">
+          <input type="checkbox" checked=${shares} onChange=${(event: SyntheticEvent<HTMLInputElement>) => setShares(event.currentTarget.checked)} />
+          다른 Keeper와 같이 쓰기
+        </label>
+        ${shares && named && html`
+          <${KeeperSharePicker} provider=${sharing.provider} account=${typed} except=${sharing.keeper} chosen=${chosen} onChange=${setChosen} />
+        `}
+      `}
       <div className="ap-service-actions">
         <button type="submit" className="btn-primary">로그인</button>
         <button type="button" className="btn-ghost" onClick=${onCancel}>취소</button>

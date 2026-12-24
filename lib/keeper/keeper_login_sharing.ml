@@ -324,6 +324,23 @@ let rec share ~base_path ~may_use ~source ~(provider : Provider.t) ~account ~kee
        share ~base_path ~may_use ~source ~provider ~account ~keepers)
 ;;
 
+type held =
+  | No_login
+  | Its_own
+  | The_shared_one
+  | Not_known of string
+
+let held ~base_path ~(provider : Provider.t) ~account keeper =
+  match Shared.used_by ~base_path ~keeper ~provider_id:provider.id ~account with
+  | Error problem -> Not_known problem
+  | Ok true -> The_shared_one
+  | Ok false ->
+    (match Files.its_own_login ~base_path ~keeper_name:keeper ~provider ~account with
+     | Ok None -> No_login
+     | Ok (Some (_ : Shared.t)) -> Its_own
+     | Error problem -> Not_known problem)
+;;
+
 (* ── deleting ──────────────────────────────────────────────────────── *)
 
 type outcome =

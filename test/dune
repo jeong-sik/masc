@@ -5809,21 +5809,6 @@
  (modules test_external_activity)
  (libraries masc_test_deps))
 
-(rule
- (alias runtest-test_signal_triggers)
- (deps ../addons/signal-triggers/detectors.py ../addons/signal-triggers/bridge.py)
- (action (run python3 %{dep:../addons/tests/test_signal_triggers.py})))
-
-(rule
- (alias runtest-test_signal_watchers)
- (deps ../addons/signal-triggers/detectors.py ../addons/signal-triggers/bridge.py
-       ../addons/signal-triggers/watchers.py ../addons/signal-triggers/hub.py)
- (action (run python3 %{dep:../addons/tests/test_signal_watchers.py})))
-
-(alias
- (name runtest)
- (deps (alias runtest-test_signal_triggers) (alias runtest-test_signal_watchers)))
-
 ; Walk receipt and answer store (RFC-a-patch-cable-runs-a-named-keeper-walk
 ; §3.5). Links only the standalone store and its deps.
 (test

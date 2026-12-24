@@ -726,9 +726,8 @@ function sanitizeShellArg(value: string): string {
   return value.replace(/[\x00-\x1f\x7f]/g, '').trim()
 }
 
-function shellQuote(value: string, preserveSpaces = false): string {
-  const clean = preserveSpaces ? value.replace(/[\x00-\x1f\x7f]/g, '') : sanitizeShellArg(value)
-  return `'${clean.replace(/'/g, "'\\''")}'`
+function shellQuote(value: string): string {
+  return `'${sanitizeShellArg(value).replace(/'/g, "'\\''")}'`
 }
 
 export interface SignalBridgeCommandOptions {
@@ -742,6 +741,79 @@ export function generateBridgeToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+/** What `masc-addon-worker signal-hub` reads for one route. The secrets stand in the environment. */
+function signalRoute(route: {
+  readonly id: string
+  readonly kind: SignalTriggerKind
+  readonly endpointUrl: string
+  readonly protocol: WebhookProtocol
+  readonly arg: string
+  readonly secretEnv: string
+  readonly inboundTokenEnv: string | null
+}): Record<string, string> {
+  // A pattern may start or end with a space.
+  const arg = route.kind === 'stdin_pipe' && route.arg.trim() !== ''
+    ? route.arg.replace(/[\x00-\x1f\x7f]/g, '')
+    : sanitizeShellArg(route.arg)
+  return {
+    id: route.id,
+    kind: route.kind,
+    url: sanitizeShellArg(route.endpointUrl),
+    protocol: WEBHOOK_PROTOCOL_INFO[route.protocol].inboundSupported ? route.protocol : 'masc_v1',
+    secret_env: route.secretEnv,
+    ...(route.inboundTokenEnv !== null ? { inbound_token_env: route.inboundTokenEnv } : {}),
+    arg: arg || SIGNAL_TRANSPORT_BY_PORT.get(route.kind)!.defaultArgValue,
+  }
+}
+
+function needsInboundToken(kind: SignalTriggerKind): boolean {
+  return kind === 'websocket' || kind === 'call_poke'
+}
+
+/** A command that sends one signal to the route, for the kinds that another program can send. */
+function signalTestCommand(kind: SignalTriggerKind, arg: string, inboundToken: string): string | null {
+  const send = (what: string, ...rest: readonly string[]) =>
+    ['masc-addon-worker signal-send', what, ...rest.map((one) => shellQuote(one))].join(' ')
+  switch (kind) {
+    case 'udp':
+    case 'tcp':
+    case 'unix':
+      return send(kind, arg, `{"hello":"${kind}"}`)
+    case 'osc':
+      return send('osc', arg, '/masc/wake', '440', '0.9', 'go')
+    case 'midi':
+      return send('midi', arg, 'note_on', '1', '60', '127')
+    case 'mqtt': {
+      const [broker = '127.0.0.1:1883', topic = 'home/#'] = arg.split(/\s+/)
+      return send('mqtt', broker, topic.replace(/#$/, 'test').replace(/\+/g, 'room1'), '{"motion":true}')
+    }
+    case 'websocket':
+      return `MASC_SIGNAL_HTTP_TOKEN=${shellQuote(inboundToken)} ${send('websocket', `ws://${arg}`, '{"hello":"ws"}')}`
+    case 'call_poke':
+      return `curl -X POST -H ${shellQuote(`Authorization: Bearer ${inboundToken}`)} ${shellQuote(`http://${arg}/call`)} -d 'CallSid=CA01&CallStatus=ringing'`
+    case 'port_knock': {
+      const colon = arg.lastIndexOf(':')
+      const host = arg.slice(0, Math.max(colon, 0)).trim().replace(/^\[(.*)\]$/, '$1') || '127.0.0.1'
+      const ports = arg.slice(colon + 1).split(',').map((port) => port.trim())
+      return ports.map((port) => `nc -z -- ${shellQuote(host)} ${shellQuote(port)}`).join(' && ')
+    }
+    case 'sse':
+    case 'audio_freq':
+    case 'bluetooth':
+    case 'thunderbolt_usb':
+    case 'serial_uart':
+    case 'fs_watch':
+    case 'net_presence':
+    case 'cron_pulse':
+    case 'git_watch':
+    case 'stdin_pipe':
+    case 'http_poll':
+    case 'process_watch':
+    case 'power_battery':
+      return null
+  }
+}
+
 export function buildSignalBridgeCommand(
   kind: SignalTriggerKind,
   endpointUrl: string,
@@ -749,133 +821,22 @@ export function buildSignalBridgeCommand(
   argValue: string,
   options?: SignalBridgeCommandOptions,
 ): string {
-  const bridgeProto = WEBHOOK_PROTOCOL_INFO[protocol].inboundSupported ? protocol : 'masc_v1'
   const problem = signalArgumentError(kind, argValue)
   if (problem !== null) throw new Error(problem)
-  const val = sanitizeShellArg(argValue)
-  const cleanSecret = sanitizeShellArg(options?.secret ?? '')
-  const cleanInboundToken = sanitizeShellArg(options?.inboundToken ?? '')
-  const secretQuoted = cleanSecret !== '' ? shellQuote(cleanSecret) : "'<저장한-키>'"
-  const command = (runner: 'hub' | 'bridge') => `MASC_WEBHOOK_SECRET=${secretQuoted} python3 addons/signal-triggers/${runner}.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
-  const base = command('bridge')
-  switch (kind) {
-    case 'udp': {
-      const target = shellQuote(val || '127.0.0.1:9100')
-      return `${base}\n  --udp-listen ${target}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-udp ${target} --data '{"hello":"udp"}'`
-    }
-    case 'port_knock': {
-      const spec = val || '127.0.0.1:7001,7002,7003'
-      const colonIdx = spec.lastIndexOf(':')
-      const rawHost = colonIdx > 0 ? spec.slice(0, colonIdx).trim() : '127.0.0.1'
-      const unbracketed = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost
-      const safeHost = unbracketed !== '' && !unbracketed.startsWith('-') ? unbracketed : '127.0.0.1'
-      const ports = (colonIdx > 0 ? spec.slice(colonIdx + 1) : '7001,7002,7003')
-        .split(',')
-        .map((p) => p.trim())
-        .filter((p) => /^\d+$/.test(p))
-      const knockCmd = (ports.length > 0 ? ports : ['7001', '7002', '7003'])
-        .map((p) => `nc -z -- ${shellQuote(safeHost)} ${p}`)
-        .join(' && ')
-      return `${base}\n  --port-knock ${shellQuote(spec)}\n# 테스트: ${knockCmd}`
-    }
-    case 'osc': {
-      const target = shellQuote(val || '127.0.0.1:9000')
-      return `${base}\n  --osc-listen ${target} --osc-prefix '/masc/'\n# 테스트: python3 addons/signal-triggers/bridge.py --send-osc ${target} /masc/wake 440 0.9 go`
-    }
-    case 'tcp': {
-      const target = shellQuote(val || '127.0.0.1:9101')
-      return `${base}\n  --tcp-listen ${target}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-tcp ${target} --data '{"hello":"tcp"}'`
-    }
-    case 'unix': {
-      const sock = shellQuote(val || './.masc/signal-trigger.sock')
-      return `${base}\n  --unix-socket ${sock}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-unix ${sock} --data '{"hello":"unix"}'`
-    }
-    case 'websocket': {
-      const listen = val || '127.0.0.1:9103'
-      const wsTokenQuoted = cleanInboundToken !== '' ? shellQuote(cleanInboundToken) : "'<WS-토큰>'"
-      return `MASC_SIGNAL_HTTP_TOKEN=${wsTokenQuoted} ${base}\n  --ws-listen ${shellQuote(listen)}\n# 테스트: MASC_SIGNAL_HTTP_TOKEN=${wsTokenQuoted} python3 addons/signal-triggers/bridge.py --send-ws ${shellQuote(`ws://${listen}`)} --data '{"hello":"ws"}'`
-    }
-    case 'mqtt': {
-      const parts = (val || '127.0.0.1:1883 home/#').split(/\s+/).filter(Boolean)
-      const broker = parts[0] || '127.0.0.1:1883'
-      const topics = parts.length > 1 ? parts.slice(1) : ['home/#']
-      const topicFlags = topics.map((topic) => `--mqtt-topic ${shellQuote(topic)}`).join(' ')
-      const sampleTopic = topics[0]!.replace(/#$/, 'test').replace(/\+/g, 'room1')
-      return `${base}\n  --mqtt-broker ${shellQuote(broker)} ${topicFlags}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-mqtt ${shellQuote(broker)} ${shellQuote(sampleTopic)} --data '{"motion":true}'`
-    }
-    case 'sse': {
-      const sseUrl = val || 'http://127.0.0.1:8080/events'
-      return `${base}\n  --sse-url ${shellQuote(sseUrl)}`
-    }
-    case 'audio_freq': {
-      if (val.toLowerCase() === 'dtmf') return `${base}\n  --audio-dtmf`
-      const peakMatch = /^(-\d+(?:\.\d+)?)\s*(?:db)?$/i.exec(val)
-      if (peakMatch !== null) return `${base}\n  --audio-peak-db ${peakMatch[1]}`
-      const hz = val || '1000'
-      const rateFlag = Number(hz) >= 7500 ? ' --sample-rate 48000' : ''
-      return `${base}\n  --audio-freq ${hz}${rateFlag}`
-    }
-    case 'midi': {
-      const target = shellQuote(val || '127.0.0.1:5004')
-      return `${base}\n  --midi-udp ${target}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-midi ${target} note_on 1 60 127`
-    }
-    case 'bluetooth':
-      return val !== ''
-        ? `${base}\n  --bluetooth --bluetooth-filter ${shellQuote(val)}`
-        : `${base}\n  --bluetooth`
-    case 'thunderbolt_usb':
-      return val !== ''
-        ? `${base}\n  --thunderbolt-usb --usb-filter ${shellQuote(val)}`
-        : `${base}\n  --thunderbolt-usb`
-    case 'serial_uart': {
-      const atIdx = val.lastIndexOf('@')
-      const dev = (atIdx > 0 ? val.slice(0, atIdx) : val) || '/dev/cu.usbmodem1101'
-      const baud = atIdx > 0 ? val.slice(atIdx + 1).trim() : '115200'
-      return `${base}\n  --serial-device ${shellQuote(dev)} --serial-baud ${baud}`
-    }
-    case 'fs_watch':
-      return `${base}\n  --fs-watch ${shellQuote(val || './inbox')}`
-    case 'net_presence': {
-      if (val === '' || val.toLowerCase() === 'wifi') {
-        return `${base}\n  --wifi-watch`
-      }
-      if (val.includes(':')) {
-        return `${base}\n  --net-watch ${shellQuote(val)} --wifi-watch`
-      }
-      return `${base}\n  --wifi-watch`
-    }
-    case 'call_poke': {
-      const listen = val || '127.0.0.1:9102'
-      const callTokQuoted = cleanInboundToken !== '' ? shellQuote(cleanInboundToken) : "'<호출-토큰>'"
-      const authHeaderQuoted = cleanInboundToken !== ''
-        ? shellQuote(`Authorization: Bearer ${cleanInboundToken}`)
-        : "'Authorization: Bearer <호출-토큰>'"
-      return `MASC_SIGNAL_HTTP_TOKEN=${callTokQuoted} ${base}\n  --http-call-listen ${shellQuote(listen)}\n# 테스트: curl -X POST -H ${authHeaderQuoted} ${shellQuote(`http://${listen}/call`)} -d 'CallSid=CA01&CallStatus=ringing'`
-    }
-    case 'cron_pulse': {
-      const tokens = val.split(/\s+/).filter(Boolean)
-      if (tokens.length === 5) {
-        return `${base}\n  --cron ${shellQuote(tokens.join(' '))}`
-      }
-      return val === '' ? `${base}\n  --cron '*/5 * * * *'` : `${base}\n  --interval-sec ${val}`
-    }
-    case 'git_watch':
-    case 'stdin_pipe':
-    case 'http_poll':
-    case 'process_watch':
-    case 'power_battery': {
-      const hubBase = command('hub')
-      const arg = val || SIGNAL_TRANSPORT_BY_PORT.get(kind)!.defaultArgValue
-      if (kind === 'git_watch') return `${hubBase}\n  --git-watch=${shellQuote(arg)}`
-      if (kind === 'http_poll') return `${hubBase}\n  --http-poll=${shellQuote(arg)}`
-      if (kind === 'process_watch') return `${hubBase}\n  --process-watch=${shellQuote(arg)}`
-      if (kind === 'stdin_pipe') {
-        const quoted = shellQuote(argValue || arg, true)
-        return `tail -f ./app.log | ${hubBase}\n  --stdin-pattern=${quoted}`
-      }
-      return `${hubBase}\n  --power-watch --battery-below ${arg}`
-    }
-  }
+  const secret = sanitizeShellArg(options?.secret ?? '') || '<저장한-키>'
+  const inboundToken = sanitizeShellArg(options?.inboundToken ?? '') || '<로컬-토큰>'
+  const inboundTokenEnv = needsInboundToken(kind) ? 'MASC_SIGNAL_HTTP_TOKEN' : null
+  const route = signalRoute({
+    id: kind, kind, endpointUrl, protocol, arg: argValue, secretEnv: 'MASC_WEBHOOK_SECRET', inboundTokenEnv,
+  })
+  const environment = [
+    `MASC_WEBHOOK_SECRET=${shellQuote(secret)}`,
+    ...(inboundTokenEnv !== null ? [`${inboundTokenEnv}=${shellQuote(inboundToken)}`] : []),
+  ].join(' ')
+  const command = `${environment} masc-addon-worker signal-hub \\\n  --routes ${shellQuote(JSON.stringify([route]))}`
+  const test = signalTestCommand(kind, route.arg!, inboundToken)
+  if (kind === 'stdin_pipe') return `tail -f ./app.log | ${command}`
+  return test !== null ? `${command}\n# 테스트: ${test}` : command
 }
 
 export interface SignalHubBundleRoute {
@@ -915,7 +876,7 @@ function makeUniqueRouteId(rawId: string, taken: Set<string>): string {
 }
 
 /**
- * Build a single-process `hub.py --config -` command that launches multiple
+ * Build a single-process `masc-addon-worker signal-hub --config -` command that launches multiple
  * bound Signal Triggers concurrently while keeping every signing secret out
  * of the JSON manifest (referenced strictly via environment variable names).
  */
@@ -936,23 +897,13 @@ export function buildSignalHubBundleCommand(routes: readonly SignalHubBundleRout
     const safeId = makeUniqueRouteId(route.id, takenIds)
     const secretEnv = makeUniqueEnvName('MASC_SECRET', safeId, takenEnv)
     envExports.push(`${secretEnv}=${shellQuote(`<${safeId}-저장한-키>`)}`)
-    const needsInboundToken = route.kind === 'websocket' || route.kind === 'call_poke'
-    const inboundTokenEnv = needsInboundToken
+    const inboundTokenEnv = needsInboundToken(route.kind)
       ? makeUniqueEnvName('MASC_TOKEN', safeId, takenEnv)
       : null
     if (inboundTokenEnv !== null) {
       envExports.push(`${inboundTokenEnv}=${shellQuote(`<${safeId}-로컬-토큰>`)}`)
     }
-    const bridgeProto = WEBHOOK_PROTOCOL_INFO[route.protocol].inboundSupported ? route.protocol : 'masc_v1'
-    return {
-      id: safeId,
-      kind: route.kind,
-      url: sanitizeShellArg(route.endpointUrl),
-      protocol: bridgeProto,
-      secret_env: secretEnv,
-      ...(inboundTokenEnv !== null ? { inbound_token_env: inboundTokenEnv } : {}),
-      arg: sanitizeShellArg(route.arg) || SIGNAL_TRANSPORT_BY_PORT.get(route.kind)!.defaultArgValue,
-    }
+    return signalRoute({ ...route, id: safeId, secretEnv, inboundTokenEnv })
   })
 
   const payloadJson = JSON.stringify({ routes: jsonRoutes }, null, 2)
@@ -966,7 +917,7 @@ export function buildSignalHubBundleCommand(routes: readonly SignalHubBundleRout
   }
   lines.push(
     ...envExports.map((line) => `${line} \\`),
-    `python3 addons/signal-triggers/hub.py --config - <<'${delimiter}'`,
+    `masc-addon-worker signal-hub --config - <<'${delimiter}'`,
     payloadJson,
     delimiter,
   )

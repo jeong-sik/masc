@@ -112,8 +112,7 @@
    (run ocaml-crunch -m plain ../../addons/operator-quiz))))
 
 ; The signal-triggers package runs on the host as `masc-addon-worker
-; signal-triggers`. Its manifest is the whole package; the operator's bridges
-; (bridge.py, hub.py and their modules) run outside MASC and stay out.
+; signal-triggers`. Its manifest is the whole package; the README stays out.
 
 (rule
  (target embedded_signal_triggers.ml)

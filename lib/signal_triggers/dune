@@ -1,12 +1,9 @@
 (include_subdirs no)
 
-;; The signal-triggers bridge's wire (add-on OCaml RFC #60623, layer 6): the
-;; 22 signal kinds, the 11 protocols it signs for, JSON read and written as
-;; the Python bridge did, and one signed request per protocol. It replaces
-;; MascWebhookSender.build_request in addons/signal-triggers/bridge.py and
-;; strict_json_loads in detectors.py. Its codecs replace the Wake-on-LAN,
-;; OSC, UDP, call, port-knock, MIDI, cron, WebSocket, MQTT, SSE and audio
-;; tone parts of detectors.py and the payloads bridge.py built from them.
+;; The signal bridge's wire (add-on OCaml RFC #60623, layer 6): the 22 signal
+;; kinds, the 11 protocols it signs for, one signed request per protocol, and
+;; the codecs of what it hears: Wake-on-LAN, OSC, UDP, calls, port knocks,
+;; MIDI, cron, WebSocket, MQTT, SSE and tones.
 ;; When a schedule rings is decided by proofs/signal_pulses, when knocks
 ;; ring by proofs/signal_knocks, what tone a sound holds by
 ;; proofs/signal_tone, and which MQTT messages ring by proofs/signal_topics.

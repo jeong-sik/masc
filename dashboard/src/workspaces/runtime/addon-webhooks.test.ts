@@ -993,6 +993,15 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(signalTransportForBinding({ direction: 'outbound', id: 'git-watch', port: 'git_watch' })).toBeNull()
   })
 
+  /** The route in a command for one signal, as the shell hands it over. */
+  function signalRouteIn(command: string): Record<string, unknown> {
+    const quoted = /^ {2}--routes '(.*)'$/m.exec(command)
+    if (quoted === null) throw new Error(`no route in ${command}`)
+    const routes = JSON.parse(quoted[1]!.replaceAll("'\\''", "'")) as Record<string, unknown>[]
+    expect(routes).toHaveLength(1)
+    return routes[0]!
+  }
+
   it('rejects invalid launch inputs consistently and preserves significant log filter whitespace', () => {
     const url = 'http://localhost/api/v1/lane-webhooks/signals/demo'
     for (const [kind, arg] of [
@@ -1004,9 +1013,10 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       expect(() => buildSignalBridgeCommand(kind, url, 'masc_v1', arg)).toThrow()
       expect(() => buildSignalHubBundleCommand([{ id: 'demo', kind, endpointUrl: url, protocol: 'masc_v1', arg }])).toThrow()
     }
-    expect(buildSignalBridgeCommand('stdin_pipe', url, 'masc_v1', ' ERROR ')).toContain("--stdin-pattern=' ERROR '")
+    expect(signalRouteIn(buildSignalBridgeCommand('stdin_pipe', url, 'masc_v1', ' ERROR ')).arg).toBe(' ERROR ')
     const mqtt = buildSignalBridgeCommand('mqtt', url, 'masc_v1', 'localhost:1883 room/a room/b')
-    expect(mqtt).toContain("--mqtt-topic 'room/a' --mqtt-topic 'room/b'")
+    expect(signalRouteIn(mqtt).arg).toBe('localhost:1883 room/a room/b')
+    expect(mqtt).toContain("signal-send mqtt 'localhost:1883' 'room/a'")
   })
 
   it('decodes poke receipts, builds commands for the signal catalog, and pokes ready inbound bindings', async () => {
@@ -1022,16 +1032,14 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(signalTransportLabelForPort('stdin_pipe')).toBe('로그/파이프')
     expect(signalTransportLabelForPort('unknown_port')).toBeNull()
     for (const tr of SIGNAL_TRIGGER_TRANSPORTS) {
-      const cmd = buildSignalBridgeCommand(tr.id, 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'github_v1', tr.defaultArgValue)
-      expect(cmd).toContain('--protocol github_v1')
-      expect(cmd).toMatch(/addons\/signal-triggers\/(bridge|hub)\.py/)
+      const url = 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b'
+      const cmd = buildSignalBridgeCommand(tr.id, url, 'github_v1', tr.defaultArgValue)
+      expect(cmd).toContain('masc-addon-worker signal-hub')
+      expect(signalRouteIn(cmd)).toEqual({
+        id: tr.id, kind: tr.id, url, protocol: 'github_v1', secret_env: 'MASC_WEBHOOK_SECRET', arg: tr.defaultArgValue,
+        ...(tr.id === 'websocket' || tr.id === 'call_poke' ? { inbound_token_env: 'MASC_SIGNAL_HTTP_TOKEN' } : {}),
+      })
     }
-    expect(buildSignalBridgeCommand('git_watch', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/g', 'masc_v1', '.')).toContain("--git-watch='.'")
-    expect(buildSignalBridgeCommand('stdin_pipe', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/s', 'masc_v1', 'ERROR|FATAL')).toContain("--stdin-pattern='ERROR|FATAL'")
-    expect(buildSignalBridgeCommand('stdin_pipe', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/s', 'masc_v1', '-ERROR')).toContain("--stdin-pattern='-ERROR'")
-    expect(buildSignalBridgeCommand('http_poll', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/h', 'masc_v1', 'https://example.com/health')).toContain("--http-poll='https://example.com/health'")
-    expect(buildSignalBridgeCommand('process_watch', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/p', 'masc_v1', 'dune')).toContain("--process-watch='dune'")
-    expect(buildSignalBridgeCommand('power_battery', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '15')).toContain('--power-watch --battery-below 15')
 
     // Multi-route hub bundle excludes stdin_pipe, quotes env values, sanitizes & deduplicates route IDs, and keeps JSON secret-free.
     const bundle = buildSignalHubBundleCommand([
@@ -1044,30 +1052,14 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(bundle).toContain("MASC_SECRET_GIT_WATCH_2='<git-watch-2-저장한-키>'")
     expect(bundle).toContain('"id": "git-watch-2"')
     expect(bundle).toContain("MASC_TOKEN_WS_IN='<ws-in-로컬-토큰>'")
-    expect(bundle).toContain('python3 addons/signal-triggers/hub.py --config -')
+    expect(bundle).toContain('masc-addon-worker signal-hub --config -')
     expect(bundle).toContain('"secret_env": "MASC_SECRET_GIT_WATCH"')
     expect(bundle).toContain('"inbound_token_env": "MASC_TOKEN_WS_IN"')
     expect(bundle).toContain('stdin_pipe 는 파이프 입력 전용')
     expect(bundle).not.toContain('"kind": "stdin_pipe"')
-    expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '127.0.0.1:7001,7002')).toContain("--port-knock '127.0.0.1:7001,7002'")
-    expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '-e/bin/sh:7001')).toContain("nc -z -- '127.0.0.1' 7001")
-    expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '[::1]:7001')).toContain("nc -z -- '::1' 7001")
-    expect(buildSignalBridgeCommand('websocket', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '127.0.0.1:9103')).toContain('--ws-listen')
-    expect(buildSignalBridgeCommand('mqtt', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '127.0.0.1:1883 home/#')).toContain('--mqtt-broker')
-    expect(buildSignalBridgeCommand('sse', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', 'http://127.0.0.1:8080/events')).toContain('--sse-url')
-    expect(buildSignalBridgeCommand('midi', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '127.0.0.1:5004')).toContain('--midi-udp')
-    expect(buildSignalBridgeCommand('serial_uart', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '/dev/cu.usbmodem1@9600')).toContain('--serial-baud 9600')
-    expect(buildSignalBridgeCommand('net_presence', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '192.168.1.10:22')).toContain('--net-watch')
-    expect(buildSignalBridgeCommand('cron_pulse', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '30')).toContain('--interval-sec 30')
-    expect(buildSignalBridgeCommand('cron_pulse', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '*/5 * * * *')).toContain("--cron '*/5 * * * *'")
-    const dtmfCmd = buildSignalBridgeCommand('audio_freq', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', 'dtmf')
-    expect(dtmfCmd).toContain('--audio-dtmf')
-    const peakCmd = buildSignalBridgeCommand('audio_freq', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '-20dB')
-    expect(peakCmd).toContain('--audio-peak-db -20')
-    const ultraCmd = buildSignalBridgeCommand('audio_freq', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '18500')
-    expect(ultraCmd).toContain('--audio-freq 18500 --sample-rate 48000')
+    expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '[::1]:7001,7002')).toContain("nc -z -- '::1' '7001' && nc -z -- '::1' '7002'")
     const quotedCmd = buildSignalBridgeCommand('bluetooth', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', "AirPods's $(rm)\nrm -rf /")
-    expect(quotedCmd).toContain("'AirPods'\\''s $(rm)rm -rf /'")
+    expect(quotedCmd).toContain(`"arg":"AirPods'\\''s $(rm)rm -rf /"}]'`)
     expect(quotedCmd.split('\n').some((line) => line.trim() === 'rm -rf /')).toBe(false)
 
     const receipt = decodePokeReceipt({ event_id: 'evt-poke-1', state: 'retained', offered: true })
@@ -1190,7 +1182,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       { secret: '  \n\t ', inboundToken: '\r\n' },
     )
     expect(blankBridge).toContain("MASC_WEBHOOK_SECRET='<저장한-키>'")
-    expect(blankBridge).toContain("MASC_SIGNAL_HTTP_TOKEN='<WS-토큰>'")
+    expect(blankBridge).toContain("MASC_SIGNAL_HTTP_TOKEN='<로컬-토큰>'")
 
     const paddedStdCurl = buildWebhookCurlExample(
       'standard_v1',

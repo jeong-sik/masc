@@ -5,9 +5,10 @@
     ({!Signal_watch_laws.settle}), so masc catches up on where things stand and
     not on what came and went meanwhile. What masc refuses does not keep the rest
     waiting ({!Signal_watch_laws.in_turn}). What it left unanswered is sent again
-    first, as the same signal, so masc hears it once. This is kept in memory:
-    a bridge that starts again begins with a first look. Each route runs until
-    it is cancelled. *)
+    first, as the same signal, so masc hears it once, except with [slack_v1]
+    and [stripe_v1], which carry no delivery id. This is kept in memory: a
+    bridge that starts again begins with a first look. Each route runs until it
+    is cancelled. *)
 
 module Delivery = Signal_bridge_delivery
 

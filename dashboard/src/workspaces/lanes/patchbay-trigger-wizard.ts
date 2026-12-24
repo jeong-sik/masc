@@ -203,8 +203,8 @@ const POPULAR_SIGNALS = new Set<SignalTriggerKind>([
 
 const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>> = {
   udp: [
-    '아래 브리지 명령을 터미널에 붙여 넣어 UDP 리스너를 시작합니다 (Python 표준 라이브러리만 사용).',
-    '`--send-udp` 또는 IoT 기기·Wake-on-LAN 패킷으로 신호 수신을 확인하세요.',
+    '아래 브리지 명령을 터미널에 붙여 넣어 UDP 리스너를 시작합니다.',
+    '`signal-send udp` 또는 IoT 기기·Wake-on-LAN 패킷으로 신호 수신을 확인하세요.',
   ],
   port_knock: [
     '아래 브리지 명령을 터미널에서 실행하면 지정한 포트 시퀀스 노킹을 감시합니다.',
@@ -212,11 +212,11 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   ],
   tcp: [
     '아래 브리지 명령을 실행하면 지정한 포트에서 줄바꿈 구분 TCP 메시지를 기다립니다.',
-    '`--send-tcp` 또는 `nc`로 JSON·텍스트 한 줄을 보내 수신을 확인하세요.',
+    '`signal-send tcp` 또는 `nc`로 JSON·텍스트 한 줄을 보내 수신을 확인하세요.',
   ],
   unix: [
     '아래 브리지 명령을 실행하면 소유자 전용(0600) Unix 도메인 소켓 파일이 생성됩니다.',
-    'git hook · Hammerspoon · 셸 스크립트에서 `--send-unix` 로 로컬 이벤트를 즉시 전달하세요.',
+    'git hook · Hammerspoon · 셸 스크립트에서 `signal-send unix` 로 로컬 이벤트를 즉시 전달하세요.',
   ],
   net_presence: [
     '아래 브리지 명령을 실행하면 Wi-Fi SSID 전환 또는 지정 호스트의 온라인·오프라인 변화를 감지합니다.',
@@ -244,7 +244,7 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   ],
   midi: [
     '아래 브리지 명령을 실행하면 MIDI UDP / Apple RTP-MIDI Note·CC 신호를 수신합니다.',
-    '패드·건반 입력이나 `--send-midi` 테스트 명령으로 수신을 확인하세요.',
+    '패드·건반 입력이나 `signal-send midi` 테스트 명령으로 수신을 확인하세요.',
   ],
   bluetooth: [
     '아래 브리지 명령을 실행하면 macOS/Linux 블루투스 기기 연결·해제 변화를 감시합니다.',
@@ -271,7 +271,7 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
     '정기 브리핑이나 점검을 담당하는 Keeper에 케이블을 연결하세요.',
   ],
   git_watch: [
-    'MASC 저장소 루트에서 실행하세요. 기본값 .은 MASC를 감시합니다. 다른 저장소는 절대 경로를 입력하세요.',
+    '기본값 .은 명령을 실행한 폴더의 저장소를 감시합니다. 다른 저장소는 절대 경로를 입력하세요.',
     '커밋·브랜치·태그 변경을 2초마다 확인해 연결된 Patchbay 잭으로 보냅니다.',
   ],
   stdin_pipe: [

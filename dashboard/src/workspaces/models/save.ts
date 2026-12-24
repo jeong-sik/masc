@@ -26,8 +26,8 @@ export interface LineServer {
   stored(): Promise<ModelSettings | null>
   /** Reads the settings again. `null` when no answer came. */
   reread(): Promise<ModelSettings | null>
-  /** The settings of the next read that comes through, whoever asks for it. */
-  nextRead(): Promise<ModelSettings>
+  /** The settings of the next read that comes through, whoever asks for it, or `null` when waiting stops. */
+  nextRead(signal: AbortSignal): Promise<ModelSettings | null>
   save(revision: string, changes: readonly Change[] | UndoChanges): Promise<SaveAnswer>
 }
 

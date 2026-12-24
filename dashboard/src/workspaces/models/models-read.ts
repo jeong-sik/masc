@@ -90,16 +90,26 @@ export function lookAgain(): void {
   void modelsRead.refresh('sse')
 }
 
-/** The settings of the next answer the store takes in. The change stream reads again when it comes back, and so does a person who asks. */
-function nextRead(): Promise<ModelSettings> {
+/** The settings of the next answer the store takes in, or `null` when waiting stops. The change stream reads again when it comes back, and so does a person who asks. */
+function nextRead(signal: AbortSignal): Promise<ModelSettings | null> {
+  if (signal.aborted) return Promise.resolve(null)
   return new Promise((resolve) => {
+    let done = false
+    let unsubscribe = () => {}
     const before = modelsRead.answers.peek()
-    const unsubscribe = modelsRead.answers.subscribe((answers) => {
+    const finish = (settings: ModelSettings | null) => {
+      if (done) return
+      done = true
+      unsubscribe()
+      signal.removeEventListener('abort', onAbort)
+      resolve(settings)
+    }
+    const onAbort = () => finish(null)
+    signal.addEventListener('abort', onAbort, { once: true })
+    unsubscribe = modelsRead.answers.subscribe((answers) => {
       if (answers === before) return
       void storedSettings().catch(() => null).then((settings) => {
-        if (settings === null) return
-        unsubscribe()
-        resolve(settings)
+        if (settings !== null) finish(settings)
       })
     })
   })

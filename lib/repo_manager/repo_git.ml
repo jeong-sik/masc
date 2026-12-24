@@ -274,6 +274,24 @@ let run_git_raw ~cwd ?(env = []) ?timeout_sec args : (string, string) result =
 let run_git ~cwd ?(env = []) ?timeout_sec args : (string list, string) result =
   Result.map split_lines (run_git_raw ~cwd ~env ?timeout_sec args)
 
+type bounded_read_error =
+  | Read_timed_out of string
+  | Read_failed of string
+
+let run_git_within ~timeout_sec ~cwd args =
+  let status, stdout, stderr =
+    Process_eio.run_argv_with_status_split
+      ~env:(git_env read_only_git_env)
+      ~timeout_sec
+      (git_argv ~cwd args)
+  in
+  match Process_eio.exit_reason_of_status status with
+  | Process_eio.Completed 0 -> Stdlib.Ok (split_lines stdout)
+  | Process_eio.Timed_out ->
+    Stdlib.Error (Read_timed_out (git_failure_detail args status ~stderr))
+  | Process_eio.Completed _ | Process_eio.Signaled _ | Process_eio.Stopped _ ->
+    Stdlib.Error (Read_failed (git_failure_detail args status ~stderr))
+
 type exact_read_error =
   | Git_failed of string
   | Output_too_large of string

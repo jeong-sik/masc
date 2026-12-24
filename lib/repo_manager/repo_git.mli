@@ -71,6 +71,17 @@ val run_git :
     status and standard error, never standard output: a run stopped part-way
     leaves there what it had read. *)
 
+type bounded_read_error =
+  | Read_timed_out of string  (** Git had not finished and was ended. *)
+  | Read_failed of string  (** Git did not start, or did not exit 0. *)
+
+val run_git_within :
+  timeout_sec:float -> cwd:string -> string list -> (string list, bounded_read_error) result
+(** [run_git] for a reader that takes no lock ([GIT_OPTIONAL_LOCKS=0]) and must
+    not wait on a git that hangs: git is ended after [timeout_sec]. The error
+    says whether it ran out of time, so a reader can tell that from a git that
+    answered with a failure. *)
+
 type exact_read_error =
   | Git_failed of string  (** Git did not start, or did not exit 0. *)
   | Output_too_large of string

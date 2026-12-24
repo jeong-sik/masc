@@ -1033,17 +1033,14 @@ let test_file_paths_report_git_failure () =
    capitals are not hex digits, so each reader below refuses a field holding it. *)
 let printed_marker = "PRINTED52175"
 
-(* Runs [f] in a fresh directory with a git on PATH that prints [stdout],
-   says nothing on standard error and exits [exit_code]. *)
-let with_fake_git ~stdout ~exit_code f =
+(* Runs [f] in a fresh directory with a git on PATH that is the shell script
+   [script] makes for that directory. *)
+let with_git_script script f =
   with_temp_dir (fun tmp ->
       let fake_bin = Filename.concat tmp "bin" in
       Unix.mkdir fake_bin 0o755;
-      let printed = Filename.concat tmp "printed" in
-      write_file printed stdout;
       let fake_git = Filename.concat fake_bin "git" in
-      write_file fake_git
-        (Printf.sprintf "#!/bin/sh\ncat %s\nexit %d\n" (Filename.quote printed) exit_code);
+      write_file fake_git ("#!/bin/sh\n" ^ script tmp);
       Unix.chmod fake_git 0o755;
       let old_path = Sys.getenv "PATH" in
       Fun.protect
@@ -1051,6 +1048,37 @@ let with_fake_git ~stdout ~exit_code f =
         (fun () ->
           Unix.putenv "PATH" (fake_bin ^ ":" ^ old_path);
           f tmp))
+
+(* The git prints [stdout], says nothing on standard error and exits
+   [exit_code]. *)
+let with_fake_git ~stdout ~exit_code f =
+  with_git_script
+    (fun tmp ->
+       let printed = Filename.concat tmp "printed" in
+       write_file printed stdout;
+       Printf.sprintf "cat %s\nexit %d\n" (Filename.quote printed) exit_code)
+    f
+
+let test_a_bounded_read_ends_a_stalled_git () =
+  with_git_script
+    (fun _ -> Printf.sprintf "sleep %d\n" stalled_git_sleep_sec)
+    (fun cwd ->
+       let started_at = Unix.gettimeofday () in
+       match Repo_git.run_git_within ~timeout_sec:0.5 ~cwd [ "log" ] with
+       | Error (Repo_git.Read_timed_out _) ->
+         Alcotest.(check bool) "returned without waiting the stalled git out" true
+           (Unix.gettimeofday () -. started_at < float_of_int stalled_git_sleep_sec)
+       | Error (Repo_git.Read_failed detail) ->
+         Alcotest.failf "a stalled git read as a failure: %s" detail
+       | Ok _ -> Alcotest.fail "a stalled git read as an answer")
+
+let test_a_bounded_read_keeps_a_failure_apart () =
+  with_fake_git ~stdout:"" ~exit_code:128 (fun cwd ->
+      match Repo_git.run_git_within ~timeout_sec:10.0 ~cwd [ "log" ] with
+      | Error (Repo_git.Read_failed _) -> ()
+      | Error (Repo_git.Read_timed_out detail) ->
+        Alcotest.failf "a failed git read as a timeout: %s" detail
+      | Ok _ -> Alcotest.fail "a failed git read as an answer")
 
 (* Labels of the outcomes that quote [printed_marker], or that accepted what
    they should have refused. *)
@@ -1205,6 +1233,12 @@ let () =
             test_file_paths_preserve_exact_names_and_ignore_policy
         ; Alcotest.test_case "reports Git failure" `Quick
             test_file_paths_report_git_failure
+        ] );
+      ( "bounded read",
+        [ Alcotest.test_case "ends a stalled git" `Quick
+            test_a_bounded_read_ends_a_stalled_git
+        ; Alcotest.test_case "keeps a failure apart" `Quick
+            test_a_bounded_read_keeps_a_failure_apart
         ] );
       ( "failure text",
         [ Alcotest.test_case "a stopped run does not quote what it printed" `Quick

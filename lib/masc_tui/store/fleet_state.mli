@@ -53,15 +53,6 @@ type chat_queue = {
   read : unit Observed.t;
 }
 
-type model_activity =
-  | Waiting_for_content
-  | Receiving_delta of Wire_fleet.model_content_channel
-  | Receiving_response of {
-      owner : Wire_chat_journal.response_owner;
-      blocks : Wire_fleet.model_content_activity list;
-    }
-  | Response_stopped of Wire_chat_journal.response_owner
-
 type chat_stream_buffer = {
   request_id : string;
   operation_id : string option;
@@ -80,7 +71,7 @@ type chat_stream_buffer = {
   text : string;
   text_ownership : Cut_reply.ownership;
   thinking : string;
-  model_activity : model_activity;
+  model_activity : Model_activity.t;
   tools : active_tool_call list;
   attachments : Wire_fleet.retained_image list;
   active_runtime_id : string option;
@@ -94,7 +85,7 @@ type chat_stream_buffer = {
       (** [true] once a real terminal outcome was observed for this operation
           ([Chunk_turn_done], [Chunk_error], settled [Chunk_accepted], or
           persisted history retirement). Remains [false] after transport EOF
-          ({!finish_chat_stream}) or epoch detach ({!detach_chat_streams}) so
+          ([Fleet_chat_stream.finish_chat_stream]) or epoch detach ([Fleet_chat_stream.detach_chat_streams]) so
           observer SSE frames for a still-running operation can take over. *)
   tool_only_settled : bool;
       (** [true] when the turn settled without persisting a separate assistant
@@ -106,7 +97,7 @@ type chat_stream_buffer = {
           [keeper_chat_operation_event] frames rather than a direct local
           [POST /api/v1/keepers/chat/stream] socket. *)
   seen_positions : Position_set.t;
-      (** Bounded set (at most {!max_seen_positions}) of frame positions
+      (** Bounded set (at most [Fleet_chat_stream.max_seen_positions]) of frame positions
           already applied to this buffer across direct [POST /chat/stream] and
           observer SSE delivery, used to ignore duplicate or replayed frames. *)
 }
@@ -116,24 +107,11 @@ val buffer_operation_ids : chat_stream_buffer -> string list
     recorded (the buffer's own operation/request ID plus its coalesced batch
     [execution_id], when distinct). *)
 
-type roster_page =
-  | Incomplete_page
-  | Complete_page of String_set.t
-  | Awaiting_roster of Clock.Mono.t
-
-type roster_read_order = {
-  observer_instance_id : string option;
-  latest_full : Clock.Mono.t option;
-  page : roster_page;
-  candle : (Clock.Mono.t * Wire_fleet.candle_observation option) option;
-  named : (Clock.Mono.t * Wire_fleet.named_roster_row) String_map.t;
-}
-
 type t = {
   shell : Wire_fleet.dashboard_shell Observed.t;
   raw_shell_scorecard : Wire_fleet.daily_scorecard option;
   keepers : Wire_fleet.keeper_summary list Observed.t;
-  roster_read_order : roster_read_order;
+  roster_read_order : Roster_order.t;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
       (** Roster rows whose effective meta did not read, from the last roster. *)
   declared_keepers : Wire_fleet.declared_keeper list;
@@ -217,7 +195,5 @@ val group_axis_label : group_axis -> Say.t
 val keepers_list : t -> Wire_fleet.keeper_summary list
 val find_keeper : name:string -> t -> Wire_fleet.keeper_summary option
 val active_turn_for : keeper:string -> t -> Wire_fleet.active_turn option
-
-val empty_roster_read_order : roster_read_order
 
 val turns_list : t -> Masc_tui_protocol.Wire_fleet.keeper_turn_row list

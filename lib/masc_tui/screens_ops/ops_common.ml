@@ -543,13 +543,15 @@ let goal_phase_badge = function
   | Wire_goals.Blocked _ ->
       (Glyph.Live_failing, Theme.Status_critical, Say.make ~ko:"차단됨" ~en:"Blocked")
 
+let task_todo_word = Say.make ~ko:"시작 전" ~en:"Todo"
+let task_in_progress_word = Say.make ~ko:"진행 중" ~en:"InProgress"
+
 let task_status_badge = function
-  | Wire_tasks.Todo ->
-      (Glyph.Live_idle, Theme.Status_historical, Say.make ~ko:"대기" ~en:"Todo")
+  | Wire_tasks.Todo -> (Glyph.Live_idle, Theme.Status_historical, task_todo_word)
   | Wire_tasks.Claimed _ ->
       (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"배정" ~en:"Claimed")
   | Wire_tasks.InProgress _ ->
-      (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"진행" ~en:"InProgress")
+      (Glyph.Live_working, Theme.Status_active, task_in_progress_word)
   | Wire_tasks.AwaitingVerification _ ->
       ( Glyph.Action_required
       , Theme.Status_attention

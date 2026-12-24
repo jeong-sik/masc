@@ -470,9 +470,6 @@ let next_memory_diagram_mode = function
   | Diagram_mode_mermaid -> Diagram_mode_tree
   | Diagram_mode_tree -> Diagram_mode_auto
 
-let contains_ci = Store_scroll.contains_ci
-let adjust_grouped_scroll = Store_scroll.adjust_grouped_scroll
-let clamp_index = Store_scroll.clamp_index
 
 let set_tab_raw active_tab t =
   let memory_diff_window, prev_window_before_pin =

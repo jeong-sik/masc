@@ -27,7 +27,7 @@ type gate_pending = {
 val encode_gate_resolution :
   id:string -> approved:bool -> reason:string option -> Yojson.Safe.t
 
-(** {1 Wave 4 Layer 2: HITL Gate Policy, Rules CRUD, Modes, Retry & Recovery} *)
+(** {1 Gate policy, rules, modes, retry and recovery} *)
 
 type gate_mode =
   | Gate_manual

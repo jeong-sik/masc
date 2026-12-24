@@ -2,7 +2,7 @@ open Masc_tui_core
 open Json_decode_fields
 open Wire_common
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type config_target =
   | Target_runtime

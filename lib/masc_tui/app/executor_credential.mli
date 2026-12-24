@@ -29,12 +29,8 @@ val reset_bearer_token_to_default : Executor_state.t -> unit
 val update_workspace_guard :
   Executor_state.t -> instance_id:string option -> workspace_sha256:string option -> unit
 
-val account_endpoint : Executor_state.t -> Masc_tui_net.Http_client.endpoint
-
-val apply_identity_discovery : Executor_state.t -> epoch:Masc_tui_core.Epoch.t -> Executor_state.identity_discovery -> bool
-
 val refresh_discovered_credential : Executor_state.t -> unit
 
-val refresh_local_session_via_login : Executor_state.t -> (Masc_tui_net.Http_client.credential, string) result
+val refresh_local_session_via_login : Executor_state.t -> (unit, string) result
 
 val http_credential_rejected : Masc_tui_store.Msg.startup_probe_error -> bool

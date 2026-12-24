@@ -249,7 +249,7 @@ type t = {
           page detail arrives (Issue #54490). *)
   pending_wiki_jump_slug : string option;
       (** A wiki jump whose slug the loaded index did not list yet. The next
-          {!apply_wiki_index} selects it; moving the selection forgets it. *)
+          [Knowledge_documents_store.apply_wiki_index] selects it; moving the selection forgets it. *)
   wiki_reading : wiki_reading option;
       (** Applies only while [reading_page] is the selected wiki page.
           Selecting a page by slug or moving the list selection forgets it;
@@ -347,12 +347,6 @@ val empty_doc_tabs : doc_tabs
 val doc_tabs_for : Masc_tui_core.Nav.knowledge_tab -> t -> doc_tabs
 
 val equal_vote_target : vote_target -> vote_target -> bool
-
-val contains_ci : needle:string -> string -> bool
-
-val adjust_grouped_scroll : ?viewport_rows:int -> scroll:int -> header_row:int -> int -> int
-
-val clamp_index : int -> int -> int
 
 val set_tab_raw : Masc_tui_core.Nav.knowledge_tab -> t -> t
 

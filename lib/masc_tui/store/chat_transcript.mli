@@ -13,7 +13,7 @@ val markdown_body_lines :
   string ->
   Markdown.rendered_line list
 (** Render chat message body through {!Markdown.render_lines} with the exact
-    rail and prefix width subtraction used by [Keeper_dive]. *)
+    rail and prefix width subtraction used by [Keeper_history_rows]. *)
 
 type stream_projection = {
   buf : Fleet_state.chat_stream_buffer;
@@ -74,7 +74,7 @@ val count_transcript_rows : model:Model.t -> keeper:string -> width:int -> int
 
 val max_scroll_for_model : model:Model.t -> keeper:string -> int
 (** Exact upper bound [max 0 (total_rows - body_h)] for [chat_scroll_offset]
-    matching [Keeper_dive.draw_transcript_rows]. *)
+    matching [Keeper_transcript_rows.draw_transcript_rows_arr]. *)
 
 val max_scroll_for_model_in :
   embedded:bool -> model:Model.t -> keeper:string -> int

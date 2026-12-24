@@ -284,7 +284,7 @@ let follow_events t ~path ~body ~decode ~told =
     Http_client.post_stream ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~content_type:"application/json"
       ~body:(Yojson.Safe.to_string body)
       ~on_response:(fun ~status:_ ~headers:_ -> ())
-      ~on_chunk (Atomic.get t.Executor_state.endpoint) ~path
+      ~on_chunk (Executor_state.current_endpoint t) ~path
   with
   | result -> Result.map_error Executor_http.msg_error_of_http result
   | exception Unreadable problem -> Error (Msg.Decode_error problem)
@@ -435,7 +435,7 @@ let execute_post_stream t ~epoch req =
               ep ~path:Wire_fleet.keeper_chat_stream_path
             |> Result.map_error Executor_http.msg_error_of_http
           in
-          let submitted_to = Atomic.get t.Executor_state.endpoint in
+          let submitted_to = Executor_state.current_endpoint t in
           let rec run ep ~reattaches ~since_seq =
             let result = attempt ep ~since_seq in
             match
@@ -445,7 +445,7 @@ let execute_post_stream t ~epoch req =
             | None -> result
             | Some delay_s ->
                 Eio.Time.sleep t.Executor_state.clock delay_s;
-                let current = Atomic.get t.Executor_state.endpoint in
+                let current = Executor_state.current_endpoint t in
                 if
                   Epoch.equal (Atomic.get t.Executor_state.stream_epoch) epoch
                   && chat_reattach_same_instance
@@ -471,7 +471,7 @@ let execute_post_stream t ~epoch req =
                }))
   | Cmd.Stream_github_login { keeper } ->
       Executor_state.fork_safe t (fun () ->
-          let ep = Atomic.get t.Executor_state.endpoint in
+          let ep = Executor_state.current_endpoint t in
           let path = Wire_keeper_oauth.github_login_path ~keeper in
           let on_response ~status:_ ~headers:_ = () in
           run_github_login_stream

@@ -5,8 +5,6 @@ open Masc_tui_protocol
 open Masc_tui_store
 module H = Domain_helpers
 
-(* --- 2 & 3. Wiki and Artifacts Sub-Tabs (38/62 Split + Wide TOC Rail) --- *)
-
 let wiki_source_badge ~lang = function
   | Wire_wiki.Source_direct_experience ->
       Say.resolve lang (Say.make ~ko:"직접경험" ~en:"Direct")

@@ -1,7 +1,7 @@
 open Json_decode_fields
 open Wire_common
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type cursor = {
   last_seq : int;

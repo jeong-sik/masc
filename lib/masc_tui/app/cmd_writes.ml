@@ -142,7 +142,7 @@ let execute_post t ~epoch req =
             in
             Some (Msg.Reply_personal_memory_retraction { request; answer })
         | Cmd.Post_memory_act { keeper; _ } ->
-            let ep = Atomic.get t.Executor_state.endpoint in
+            let ep = Executor_state.current_endpoint t in
             let body_str = Yojson.Safe.to_string body in
             let result =
               match Executor_http.post_raw_for ~wait t ~body:body_str ep ~path with
@@ -246,7 +246,7 @@ let execute_post t ~epoch req =
             in
             Some (Msg.Reply_auth_keeper_turn { keeper_id; message; result })
         | Cmd.Post_setup_login_start { attempt; _ } ->
-            let ep = Atomic.get t.Executor_state.endpoint in
+            let ep = Executor_state.current_endpoint t in
             let body_str = Yojson.Safe.to_string body in
             let publish result =
               Ui_bus.publish_stream_receipt t.Executor_state.bus
@@ -349,7 +349,7 @@ let execute_post t ~epoch req =
             in
             Some (Msg.Reply_artifact_check { id; result })
         | Cmd.Post_artifact_share { id; _ } ->
-            let ep = Atomic.get t.Executor_state.endpoint in
+            let ep = Executor_state.current_endpoint t in
             let body_str = Yojson.Safe.to_string body in
             let result =
               match Executor_http.post_raw_for ~wait t ~body:body_str ep ~path with
@@ -999,7 +999,7 @@ let execute_put t ~epoch req =
   Executor_state.fork_safe t (fun () ->
       match req with
       | Cmd.Put_wiki_page { page; _ } ->
-          let ep = Atomic.get t.Executor_state.endpoint in
+          let ep = Executor_state.current_endpoint t in
           let result =
             match
               let body_str = Yojson.Safe.to_string body in
@@ -1023,7 +1023,7 @@ let execute_put t ~epoch req =
           Ui_bus.publish_stream_receipt t.Executor_state.bus
             (Msg.Http_reply { epoch; reply = Msg.Reply_wiki_put { page; result } })
       | Cmd.Put_ma_setup_account_key { provider_account_id; _ } ->
-          let ep = Atomic.get t.Executor_state.endpoint in
+          let ep = Executor_state.current_endpoint t in
           let result =
             match
               let body_str = Yojson.Safe.to_string body in
@@ -1059,7 +1059,7 @@ let execute_delete t ~epoch req =
   Executor_state.fork_safe t (fun () ->
       match req with
       | Cmd.Delete_skill_editor { reference; modal_submission_id; _ } ->
-          let ep = Atomic.get t.Executor_state.endpoint in
+          let ep = Executor_state.current_endpoint t in
           let result =
             match
               let body_str = Yojson.Safe.to_string body in
@@ -1088,7 +1088,7 @@ let execute_delete t ~epoch req =
                      { modal_submission_id; action = `Delete; reference; result };
                })
       | Cmd.Delete_ma_setup_account_key { provider_account_id } ->
-          let ep = Atomic.get t.Executor_state.endpoint in
+          let ep = Executor_state.current_endpoint t in
           let result =
             match
               match
@@ -1116,7 +1116,7 @@ let execute_delete t ~epoch req =
                      { provider_account_id; result };
                })
       | Cmd.Delete_auth_keeper_conversation { keeper_id; conversation_id } ->
-          let ep = Atomic.get t.Executor_state.endpoint in
+          let ep = Executor_state.current_endpoint t in
           let result =
             match
               match

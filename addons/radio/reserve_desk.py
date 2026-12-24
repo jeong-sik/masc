@@ -136,7 +136,7 @@ def newsroom_request(air, actor, channel, now, *, slot_start=None):
     """Keep this curator's open assignment visible across other newsroom deliveries."""
     if not actor or not channel:
         return {}
-    plan = air.reserve._read_policy()
+    plan = air.reserve.current_policy()
     if not plan or actor != plan.curator:
         return {}
     station = air.config.station
@@ -212,7 +212,7 @@ def redispatch_reserve(air, args, mark_effect):
     delivery = token(args["delivery_id"])
     with air.store.transaction():
         now = float(air.clock())
-        assignment = _assignment(air, ch, now, air.reserve._read_policy())
+        assignment = _assignment(air, ch, now, air.reserve.current_policy())
         if not assignment or _saved(air, assignment.edition):
             raise Refusal("reserve_changed", "No open request for this channel")
         prior = _retained_request(air, assignment)
@@ -239,7 +239,7 @@ def request(air, ch, now, plan):
 
 
 def current(air, ch, binding, payload, now):
-    assignment = _assignment(air, ch, now, air.reserve._read_policy())
+    assignment = _assignment(air, ch, now, air.reserve.current_policy())
     if not assignment or assignment.edition != payload.get("edition"):
         return False
     offer = _saved(air, assignment.edition)
@@ -257,7 +257,7 @@ def offer_music(air, actor, args, mark_effect):
     track_id = plain(args["track_id"], 128)
     with air.store.transaction():
         now = float(air.clock())
-        plan = air.reserve._read_policy()
+        plan = air.reserve.current_policy()
         if not actor or not plan or actor != plan.curator or not air.config.station.is_newsroom(actor):
             raise Refusal("unauthorized_host", "Only the assigned curator may offer a recording")
         assignment = _assignment(air, ch, now, plan)

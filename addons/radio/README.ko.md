@@ -1710,6 +1710,8 @@ bpm = 104
   카탈로그 ID별로 한 번씩 세고, 반복 제한·예약·방송국 원곡(`held`), 길이 미달(`too_short`),
   재생 경로 부족(`unavailable_source`) 순으로 제외합니다. 남은 곡(`available`) 중에서
   곡과 새 소개가 다음 편성 전에 끝나는지 송출 시점에 다시 확인합니다.
+- 파일을 지우면 아직 나가지 않은 소개를 거둡니다. 파일에 오류가 있으면 마지막으로 읽은 올바른 설정을
+  그대로 쓰고, `radio_status.channel.music_reserve.config_error`에 무엇이 잘못됐는지 보여 줍니다.
 - 예비곡이 소진됐을 때 새 선곡을 요청하려면 같은 파일에 `"curator": "music-editor"`를
   추가합니다. 실제 값은 `participants.newsroom`에 등록된 Keeper 핸들로 바꾸세요.
   `desk-*`, `mic-*` 전용 출력과 `script_review`, `script-*`가 연결되어야 합니다.

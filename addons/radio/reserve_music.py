@@ -92,6 +92,13 @@ def policy(home: Path) -> Policy | None:
                   handle(doc["curator"]) if "curator" in doc else None)
 
 
+@dataclass(frozen=True, slots=True)
+class Broken:
+    """music-reserve.json is there, but nobody can tell what it asks for."""
+
+    why: str
+
+
 @dataclass(frozen=True)
 class Recording:
     track_id: str
@@ -188,22 +195,38 @@ def _approved(store, channel, before, script=None):
 class MusicReserve:
     def __init__(self, home: Path | None = None):
         self.home = home
-        self.plan = None
+        self.plan: Policy | None = None
+        self.broken: Broken | None = None
         self.prepared: dict[str, Pick] = {}
         # Voiced introductions whose opening closed before they could air.
         self.aside: dict[str, Pick] = {}
         self.retry = {}
 
-    def _read_policy(self) -> Policy | None:
+    def _read_policy(self) -> Policy | Broken | None:
         try:
             return policy(self.home) if self.home else None
-        except (TypeError, ValueError, OSError, RecursionError):
-            return None
+        except OSError as exc:
+            # Keepers read this. The full text names the station folder.
+            return Broken(exc.strerror or type(exc).__name__)
+        except (TypeError, ValueError, RecursionError) as exc:
+            return Broken(str(exc))
+
+    def current_policy(self) -> Policy | None:
+        """A file that nobody can read does not take back the settings in force."""
+        read = self._read_policy()
+        return self.plan if isinstance(read, Broken) else read
 
     def _configure(self):
-        plan = self._read_policy()
-        if plan != self.plan:
-            self.plan = plan
+        read = self._read_policy()
+        if isinstance(read, Broken):
+            if read != self.broken:
+                LOG.warning("Cannot use music-reserve.json (%s). %s", read.why,
+                            "The last valid settings stay." if self.plan else "There is no music reserve.")
+            self.broken = read
+            return
+        self.broken = None
+        if read != self.plan:
+            self.plan = read
             self.prepared.clear()
             self.aside.clear()
             self.retry.clear()
@@ -336,12 +359,15 @@ class MusicReserve:
 
     def status(self, air, ch, now, *, actor=None, include_desk=False, panel_return=False):
         # A status read must never withdraw an introduction or reset preparation retries.
-        plan = self._read_policy()
-        if not plan or ch.id not in plan.channels or air.config.last_error:
+        if air.config.last_error:
             return None
+        read = self._read_policy()
+        plan, error = (self.plan, {"config_error": read.why}) if isinstance(read, Broken) else (read, {})
+        if not plan or ch.id not in plan.channels:
+            return error or None
         st = air.config.station
         day, _ = st.broadcast_day(now)
-        counts = self.inventory(air, ch.id, now, day, plan.min_seconds).counts(plan.min_seconds)
+        counts = {**self.inventory(air, ch.id, now, day, plan.min_seconds).counts(plan.min_seconds), **error}
         if include_desk and plan.curator and not counts["available"]:
             if view := reserve_desk.view(air, ch, now, plan, actor, panel_return=panel_return):
                 counts["curation"] = view
@@ -503,7 +529,7 @@ class MusicReserve:
         if clip is None or probe is None:
             return clip
         pick = self.prepared[ch.id]
-        if self.plan == self._read_policy() and self._can_start(air, ch, key, pick, now, now, probe=probe):
+        if self.plan == self.current_policy() and self._can_start(air, ch, key, pick, now, now, probe=probe):
             return clip
         return None
 

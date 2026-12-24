@@ -1091,9 +1091,22 @@ sha256="{digest}"
     async def test_malformed_operator_settings_do_not_take_the_clock_down(self):
         await self.history()
         await self.gap()
+        counts = await self.reserve_status()
         self.configure(introductions=["{artist.upper} {title}"])
+        # The last valid settings stay, so the introduction that is ready still leads into its song.
+        await self.prepare()
+        told = await self.reserve_status()
+        self.assertTrue(told.pop("config_error"))
+        self.assertEqual(told, counts)
+        self.assertEqual((await self.boundary())["kind"], "voice")
+        self.assertEqual((await self.boundary())["track_id"], self.track["id"])
+        # A station that starts with them has no settings to keep.
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.reel()
+        await self.prepare()
+        self.assertEqual((await self.reserve_status()).keys(), {"config_error"})
         self.assertEqual((await self.boundary())["title"], "bumper")
-        self.assertIsNone(self.store.next_queued("main"))
 
     async def test_changing_station_voice_settings_invalidates_an_unplayed_pick(self):
         await self.history()

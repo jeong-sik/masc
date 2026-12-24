@@ -1655,7 +1655,9 @@ day, so an opening that closes early does not pay for another.
 Hosts, listener requests, conversations, readings, stage work,
 timed spots and ready reports keep priority. The introduction and song must
 fit before programme change or local midnight. Removing the file withdraws
-unplayed introductions. An announced song survives removal and restart unless
+unplayed introductions. While the file has an error, the last valid settings
+stay in force and `radio_status.channel.music_reserve.config_error` says what is
+wrong. An announced song survives removal and restart unless
 it would now overrun the shift or a spot, or its required source is unavailable.
 With `one_song_ahead`, a different song in review also holds the only slot.
 With `timed_minutes` under `[station]`, the reserve starts without waiting

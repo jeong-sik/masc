@@ -66,7 +66,7 @@ let test_unknown_message_keeps_its_fields () =
     ~module_name:"pipeline"
     ~message:"pipeline stage failed"
     [ Agent_core.Log.S ("stage", "route")
-    ; Agent_core.Log.S ("error", "[route] Rate limited: Rate limit reached")
+    ; Agent_core.Log.S ("error", "Rate limited: Rate limit reached (retry_after: none)")
     ];
   let message = newest_message () in
   Alcotest.(check bool)
@@ -79,7 +79,7 @@ let test_unknown_message_keeps_its_fields () =
     "the error is on the line, quoted"
     true
     (Astring.String.is_infix
-       ~affix:{|error="[route] Rate limited: Rate limit reached"|}
+       ~affix:{|error="Rate limited: Rate limit reached (retry_after: none)"|}
        message)
 
 let test_details_still_carry_every_field () =

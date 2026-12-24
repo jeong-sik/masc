@@ -5,7 +5,6 @@
     - Hooks.extract_reasoning (Stage 2: Parse)
     - Agent_turn.resolve_turn_params (Stage 2)
     - Agent_turn.apply_context_injection (Stage 5)
-    - Error_domain.tag_error pattern (coordinator)
     - Pipeline.run_turn via mock HTTP (Stages 1-6) *)
 
 open Agent_core
@@ -657,48 +656,6 @@ let test_context_injection_raises () =
   | Ok _ -> Alcotest.fail "injector exception must be explicit"
 ;;
 
-(* ── Error_domain: pipeline tag_error pattern ─────────────── *)
-
-(** Verify Error_domain functions used by pipeline's tag_error. *)
-let test_tag_error_pattern_internal () =
-  let err = Error.Internal "pipeline failure" in
-  let poly = Error_domain.of_core_error err in
-  let ctx = Error_domain.with_stage "route" poly in
-  let s = Error_domain.ctx_to_string ctx in
-  Alcotest.(check bool)
-    "stage prefix"
-    true
-    (let prefix = "[route]" in
-     String.length s >= String.length prefix
-     && String.sub s 0 (String.length prefix) = prefix)
-;;
-
-let test_tag_error_pattern_agent () =
-  let err = Error.Agent (UnrecognizedStopReason { reason = "weird" }) in
-  let poly = Error_domain.of_core_error err in
-  let ctx = Error_domain.with_stage "output" poly in
-  let s = Error_domain.ctx_to_string ctx in
-  Alcotest.(check bool)
-    "output stage"
-    true
-    (let prefix = "[output]" in
-     String.length s >= String.length prefix
-     && String.sub s 0 (String.length prefix) = prefix)
-;;
-
-let test_tag_error_pattern_collect () =
-  let err = Error.Api (AuthError { message = "bad key" }) in
-  let poly = Error_domain.of_core_error err in
-  let ctx = Error_domain.with_stage "collect" poly in
-  let s = Error_domain.ctx_to_string ctx in
-  Alcotest.(check bool)
-    "collect stage"
-    true
-    (let prefix = "[collect]" in
-     String.length s >= String.length prefix
-     && String.sub s 0 (String.length prefix) = prefix)
-;;
-
 (* ── Suite ──────────────────────────────────────────────────── *)
 
 let () =
@@ -744,11 +701,6 @@ let () =
         ; Alcotest.test_case "extra messages" `Quick test_context_injection_extra_messages
         ; Alcotest.test_case "error result" `Quick test_context_injection_error_result
         ; Alcotest.test_case "injector raises" `Quick test_context_injection_raises
-        ] )
-    ; ( "tag_error_pattern"
-      , [ Alcotest.test_case "internal + route" `Quick test_tag_error_pattern_internal
-        ; Alcotest.test_case "agent + output" `Quick test_tag_error_pattern_agent
-        ; Alcotest.test_case "api + collect" `Quick test_tag_error_pattern_collect
         ] )
     ]
 ;;

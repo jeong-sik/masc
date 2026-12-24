@@ -3,23 +3,22 @@ open Masc_tui_core
 open Json_decode_fields
 open Wire_common
 
-let board_sort_order_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "hot" -> Board_posts_graphql_t.Sort_hot
-  | "trending" -> Board_posts_graphql_t.Sort_trending
-  | "updated" -> Board_posts_graphql_t.Sort_updated
-  | "discussed" -> Board_posts_graphql_t.Sort_discussed
-  | "recent" | _ -> Board_posts_graphql_t.Sort_recent
+type board_sort = Board_posts_graphql_t.board_sort_order =
+  | Sort_hot
+  | Sort_trending
+  | Sort_recent
+  | Sort_updated
+  | Sort_discussed
 
-let board_sort_order_to_string = function
-  | Board_posts_graphql_t.Sort_hot -> "hot"
-  | Board_posts_graphql_t.Sort_trending -> "trending"
-  | Board_posts_graphql_t.Sort_recent -> "recent"
-  | Board_posts_graphql_t.Sort_updated -> "updated"
-  | Board_posts_graphql_t.Sort_discussed -> "discussed"
+let board_sort_to_string = function
+  | Sort_hot -> "hot"
+  | Sort_trending -> "trending"
+  | Sort_recent -> "recent"
+  | Sort_updated -> "updated"
+  | Sort_discussed -> "discussed"
 
-let board_list_path ?(sort_by = "recent") ?hearth ?(signal_only = true) ?limit
-    ?offset () =
+let board_list_path ?(sort_by = Sort_recent) ?hearth ?(signal_only = true)
+    ?limit ?offset () =
   let hearth =
     match hearth with
     | Some h ->
@@ -28,8 +27,7 @@ let board_list_path ?(sort_by = "recent") ?hearth ?(signal_only = true) ?limit
     | None -> None
   in
   Board_posts_graphql_query.get_path
-    ~sort_by:(board_sort_order_of_string sort_by)
-    ~hearth ~signal_only ~exclude_system:signal_only
+    ~sort_by ~hearth ~signal_only ~exclude_system:signal_only
     ~limit:(Option.map (max 1) limit)
     ~offset:(Option.map (max 0) offset)
 
@@ -469,7 +467,7 @@ let decode_board_feed ~observed_at json =
     {
       posts;
       count;
-      sort_by = board_sort_order_to_string page.sort_by;
+      sort_by = board_sort_to_string page.sort_by;
       signal_only = page.signal_only;
     }
 
@@ -785,13 +783,6 @@ type memory_board_ref = {
   comment_id : string option;
 }
 
-type board_sort =
-  | Sort_recent
-  | Sort_hot
-  | Sort_trending
-  | Sort_updated
-  | Sort_discussed
-
 let all_board_sorts =
   [ Sort_recent; Sort_hot; Sort_trending; Sort_updated; Sort_discussed ]
 
@@ -803,13 +794,6 @@ let board_sort_of_string raw =
   | "updated" -> Some Sort_updated
   | "discussed" -> Some Sort_discussed
   | _ -> None
-
-let board_sort_to_string = function
-  | Sort_recent -> "recent"
-  | Sort_hot -> "hot"
-  | Sort_trending -> "trending"
-  | Sort_updated -> "updated"
-  | Sort_discussed -> "discussed"
 
 let equal_board_sort a b =
   match (a, b) with

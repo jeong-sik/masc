@@ -776,9 +776,7 @@ let get_request_path = function
   | Get_candle_ledger { limit } -> Wire_candle.candle_ledger_path ?limit ()
   | Get_board_feed
       { filter = { Wire_board.Feed_filter.sort_by; hearth; signal_only }; limit; offset } ->
-      Wire_board.board_list_path
-        ~sort_by:(Wire_board.board_sort_to_string sort_by)
-        ?hearth ~signal_only ?limit ?offset ()
+      Wire_board.board_list_path ~sort_by ?hearth ~signal_only ?limit ?offset ()
   | Get_board_hearths -> Wire_board.board_hearths_path
   | Get_board_thread { post_id; comment_limit } ->
       Wire_board.board_post_path ~post_id ?comment_limit ()

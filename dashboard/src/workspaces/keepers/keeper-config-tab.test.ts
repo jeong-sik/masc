@@ -464,6 +464,7 @@ describe('Keeper connections', () => {
           keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: ['alpha', 'beta'] },
         } })
       }
+      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
       if (url.includes('/attached-tools')) return json({ providers: reply() })
       if (url.includes('/share-choices')) return json({ keepers: [{ keeper: 'alpha', login: 'none' }, { keeper: 'beta', login: 'its_own' }] })
       const path = new URL(url, 'http://localhost').pathname

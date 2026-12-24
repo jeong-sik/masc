@@ -609,7 +609,7 @@ Gate resolution delivered:
 ```json
 {{exact_input}}
 ```
-The one-shot authorization belongs to this exact operation and input, and ends with this turn. The same call in a later turn asks for approval again. Other external effects follow the ordinary Gate independently.
+The one-shot authorization belongs to this exact operation and input, and ends with this turn. The same call in a later turn asks for approval again, unless that turn names this approval again. Other external effects follow the ordinary Gate independently.
 
 ### gate_replay.resolution_reviewed_call (vars: approval_id, reviewed_call)
 Gate resolution delivered:

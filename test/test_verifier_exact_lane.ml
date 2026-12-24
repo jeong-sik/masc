@@ -406,18 +406,13 @@ let test_a_rest_expiring_inside_one_slot_still_retries () =
                let error =
                  if candidate = resting_slot then first_error
                  else (
-                   (* Advance the real quota store's expiry boundary while
-                      the second candidate owns the slot; no sleep or wall
-                      clock race is needed to prune the first candidate's
-                      previously stated rest. *)
-                   let release_at =
-                     match Runtime_quota_window.active_until ~scope:(resting_scope ())
-                         ~now:(Unix.gettimeofday ()) with
-                     | Some release_at -> release_at
-                     | None -> Alcotest.fail "the first refusal must record its rest"
-                   in
-                   Alcotest.(check (option (float 0.))) "the later candidate outlives reset"
-                     None (Runtime_quota_window.active_until ~scope:(resting_scope ()) ~now:release_at);
+                   (* The first candidate's rest ends while the second one
+                      owns the slot. What a read then says is what it says of
+                      an empty store, so no sleep is needed. *)
+                   Alcotest.(check bool) "the first refusal must record its rest" true
+                     (Runtime_quota_window.is_exhausted ~scope:(resting_scope ())
+                        ~now:(Unix.gettimeofday ()));
+                   Runtime_quota_window.reset_for_testing ();
                    Agent_core.Error.Config
                      (Agent_core.Error.InvalidConfig { field = runtime_id; detail = "unusable fallback" }))
                in

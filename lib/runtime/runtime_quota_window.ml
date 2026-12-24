@@ -5,7 +5,7 @@
     - Active entries and weakly held publication history share a
       [Stdlib.Mutex]. Publishers may run outside Eio fibers.
     - Expiry is lazy against the provider-stated [resets_at] or an
-      observation's [rests_until]; reads prune passed entries.  [now] is a
+      observation's [rests_until]; a read changes nothing.  [now] is a
       parameter of every read rather than a wall-clock read so the ordering
       decision is testable without stubbing time. *)
 
@@ -105,11 +105,9 @@ let observed_rest_sec cause =
 let windows : (scope, window) Hashtbl.t = Hashtbl.create 4
 let mu = Stdlib.Mutex.create ()
 
-(* Pruning ends the rest but leaves its ordering evidence on the
-   interned key for other in-flight publishers. A scope retired from
-   the catalog with no outstanding calls may be collected. Only an
-   active window participates in a read, even if the clock moves back.
-   Callers hold [mu] across both stores. *)
+(* A payment the account has answered for no longer rests it, but its
+   ordering evidence stays on the interned key for other in-flight
+   publishers. Callers hold [mu] across both stores. *)
 module Retired = Ephemeron.K1.Make (Scope)
 let retired = Retired.create 4
 let latest scope =
@@ -181,9 +179,8 @@ let note_until ~scope ~cause ~resets_at =
     | Some (Observed { noted_at; _ }) when Float.compare resets_at noted_at <= 0 -> ()
     (* A stated reset is more than an observation, so it replaces one. *)
     | Some (Until _) | Some (Observed _) | None ->
-      (* A reader may prune this window before an earlier refusal is
-         published. Keep rejecting undated observations from before the
-         reset. The answer boundary is inclusive, the reset is exclusive. *)
+      (* Undated observations from before the reset stay rejected after it.
+         The answer boundary is inclusive, the reset is exclusive. *)
       if Float.is_finite resets_at then Answers.remember scope (Float.pred resets_at);
       install scope (Until { resets_at; cause }));
   Runtime_candidate_backpressure.notify_rest_recorded ()
@@ -199,9 +196,9 @@ let note_observed_at ~now ~scope cause =
      not the only admissible one. It dates the rest, and tells whether a
      held entry has passed. A caller that already holds the moment passes it
      in, so a fixture is dated deterministically instead of against the
-     instant the test happens to run. A passed entry that no read has pruned
-     yet names no rest, and keeping it over this observation would leave the
-     scope looking available. *)
+     instant the test happens to run. A passed entry names no rest, and
+     keeping it over this observation would leave the scope looking
+     available. *)
   let observed = { cause; noted_at = now; rests_until = now +. observed_rest_sec cause } in
   Stdlib.Mutex.protect mu (fun () ->
     leave_unanswered scope observed;
@@ -260,19 +257,15 @@ let note_succeeded_at ~answered_at ~scope =
 
 let note_succeeded ~scope = note_succeeded_at ~answered_at:Float.infinity ~scope
 
-(* The entry that still rests [scope] at [now], pruning one that has passed.
-   Callers hold [mu]. *)
+(* The entry that still rests [scope] at [now]. A read changes nothing: a view
+   also asks who answers at a later time, and that question must not end a rest
+   that lasts until then. Callers hold [mu]. *)
 let live_entry ~scope ~now =
   match Hashtbl.find_opt windows scope with
   | None -> None
   | Some (Until { resets_at; cause = _ } as window)
   | Some (Observed { rests_until = resets_at; _ } as window) ->
-    if Float.compare now resets_at < 0
-    then Some window
-    else begin
-      retire scope window;
-      None
-    end
+    if Float.compare now resets_at < 0 then Some window else None
 
 type payment_observation = scope * window
 
@@ -301,8 +294,8 @@ let note_small_request_answered ~sent_at ~scope =
   Stdlib.Mutex.protect mu (fun () -> settle ~through:sent_at scope);
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
-(* Capture the immutable entry while pruning under the mutex. Project it
-   outside the lock without allocating an intermediate [spent] record. *)
+(* Take the immutable entry under the mutex. Project it outside the lock
+   without allocating an intermediate [spent] record. *)
 let live ~scope ~now = Stdlib.Mutex.protect mu (fun () -> live_entry ~scope ~now)
 
 let active_until ~scope ~now =
@@ -360,8 +353,7 @@ let standing_rest { cause; rest } = standing_of cause rest
 let standing_at ~now ~scope = project_live ~scope ~now standing_of
 
 (* Whether ordering should hold this scope back at [now]: a stated window or
-   an observation whose rest has not passed. Prunes a passed entry the way
-   [active_until] does. *)
+   an observation whose rest has not passed. *)
 let is_exhausted ~scope ~now =
   Option.is_some (live ~scope ~now)
 
@@ -376,8 +368,7 @@ type answered_rest =
 
 (* What a provider answer already says about [scope]'s rest, as a usage read
    asks it: a stated reset still ahead, or a read that found the window spent
-   with no reset. A refusal's own observation is no answer. Prunes a passed
-   window the way [active_until] does. *)
+   with no reset. A refusal's own observation is no answer. *)
 let answered_rest ~scope ~now =
   Stdlib.Mutex.protect mu (fun () ->
     match live_entry ~scope ~now with

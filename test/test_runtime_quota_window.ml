@@ -24,7 +24,7 @@ let test_expiry_preserves_the_stated_boundary () =
       Q.note_read_spent_until ~scope ~resets_at:12.;
       if read then (
         Alcotest.(check bool) "expires at the reset" false (Q.is_exhausted ~scope ~now:12.);
-        Alcotest.(check bool) "a backward read cannot reopen it" false
+        Alcotest.(check bool) "asking about the reset does not end it before" true
           (Q.is_exhausted ~scope ~now:11.));
       Q.note_observed_exhausted_at ~scope:sibling ~source:Q.Payment_refused ~now:noted;
       Alcotest.(check bool) "only refusals at the reset or later take effect"
@@ -93,9 +93,9 @@ let test_window_lifecycle () =
     None
     (Q.active_until ~scope ~now:500.0);
   Alcotest.(check (option (float 0.0)))
-    "expiry pruned the entry (no resurrection at an earlier now)"
-    None
-    (Q.active_until ~scope ~now:0.0)
+    "and asking about the reset leaves the time before it"
+    (Some 500.0)
+    (Q.active_until ~scope ~now:499.9)
 
 let test_later_reset_extends_earlier_is_ignored () =
   reset ();
@@ -224,10 +224,10 @@ let test_a_stated_window_outranks_an_observation () =
     (Q.is_exhausted ~scope ~now:(resets_at +. 0.1))
 ;;
 
-(* A stated window that has passed but that no read has pruned yet names no
-   rest. A refusal without a reset after it must still rest the scope: kept
-   in its place, the passed window would be pruned on the next read and the
-   refusal would leave nothing (a failed usage read then rests nothing). *)
+(* A stated window that has passed names no rest. A refusal without a reset
+   after it must still rest the scope: were the passed window kept in its
+   place, the refusal would leave nothing (a failed usage read then rests
+   nothing). *)
 let test_a_passed_window_gives_way_to_a_later_observation () =
   reset ();
   let scope = provider_scope "api_z_ai" in
@@ -394,6 +394,7 @@ let test_demote_noop_paths () =
     "window passed: unchanged"
     candidates
     (Q.demote_order ~now:501.0 ~quota_scope_of candidates);
+  reset ();
   Q.note_exhausted ~source:Q.Provider_quota_refused ~scope:(provider_scope "unrelated_provider") ~resets_at:900.0;
   Alcotest.(check (list string))
     "window on a provider with no candidate: unchanged"
@@ -593,10 +594,10 @@ let () =
     [ ( "window"
       , [ Alcotest.test_case "lifecycle" `Quick test_window_lifecycle
         ; Alcotest.test_case
-            "pruning does not change the reset boundary"
+            "a passed window still states its reset boundary"
             `Quick test_expiry_preserves_the_stated_boundary
         ; Alcotest.test_case
-            "pruning does not unset a usage read"
+            "a passed window is still known as a usage read"
             `Quick test_expired_usage_does_not_admit_a_delayed_refusal
         ; Alcotest.test_case
             "an answer can still clear expired usage evidence"

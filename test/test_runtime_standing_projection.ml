@@ -280,8 +280,7 @@ let test_a_wait_without_a_hint_defers_until_the_floor () =
     (Server_dashboard_runtime_resolved_json.next_standing_change_at ~now:noted_at);
   check_standing "after the floor" "unverified" (row ~now:ends ())
 
-(* Times are read from the wall clock: other reads in the same document
-   prune passed window entries at the wall clock. *)
+(* Times are read from the wall clock, as the account read takes them. *)
 let test_an_undated_refusal_blocks_the_account () =
   with_runtime @@ fun _ scope ->
   let now = Unix.gettimeofday () in

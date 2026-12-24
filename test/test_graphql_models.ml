@@ -350,6 +350,8 @@ let test_a_keeper_goes_on_in_the_spare_order () =
     "and says when the first of them is called again"
     (now +. 3600.)
     (main |> member "resumesAt" |> to_float);
+  (* The view asked who answers at that time. The rest lasts until then. *)
+  check json "reading it ended no rest" main (order_of (settings config) "main");
   let follower = read |> member "keepers" |> named "follower" in
   check
     json

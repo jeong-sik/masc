@@ -7610,7 +7610,6 @@ let test_a_suffix_after_a_possible_effect_waits_for_the_cadence () =
       rest ~seconds:300. failed;
       Alcotest.(check string) "every runtime rests"
         "in 120s, when shared_b.test_model is released" (next_cycle ());
-      (* Last, because reading a later moment drops the rests that ended by then. *)
       Alcotest.(check string) "an untried runtime starts a turn that comes after the rests"
         "shared_b.test_model" (starts_with ~at:(now +. 3600.))))
 ;;

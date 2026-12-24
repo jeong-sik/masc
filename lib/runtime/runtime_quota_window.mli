@@ -27,8 +27,9 @@
     the table is shared across keepers on purpose because provider quota
     windows are account-scoped.
 
-    A window with a stated reset expires at that time, pruned lazily on read;
-    there is no background sweeper.  A provider that stated no reset gets no
+    A window with a stated reset expires at that time. Every read is given
+    the time it asks about and changes nothing, so a view may ask about a
+    later one.  A provider that stated no reset gets no
     invented one: {!note_observed_exhausted} records the observation, and it
     rests the scope for the hard-quota fallback the operator declared
     ([Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec], the same
@@ -154,7 +155,7 @@ type rest =
 val rest : scope:scope -> now:float -> rest option
 (** When [scope]'s rest ends, and who set that time; [None] when nothing
     rests it at [now].  It reads the same entry {!is_exhausted} reads, so the
-    two agree at every [now].  Passed entries are pruned on read. *)
+    two agree at every [now]. *)
 
 type spent =
   { cause : cause
@@ -210,12 +211,11 @@ val answered_rest : scope:scope -> now:float -> answered_rest option
 (** What a provider answer already says about [scope]'s rest, for a caller
     deciding whether a usage read could add to it. [None] when nothing rests
     the scope or only a refusal without a reset does: that refusal is the
-    question a read answers. Expired entries are pruned on read. *)
+    question a read answers. *)
 
 val active_until : scope:scope -> now:float -> float option
 (** [Some resets_at] when [scope] has a recorded window that has not
-    yet passed at [now]; [None] otherwise.  Expired entries are pruned on
-    read. *)
+    yet passed at [now]; [None] otherwise. *)
 
 val demote_order :
   now:float ->

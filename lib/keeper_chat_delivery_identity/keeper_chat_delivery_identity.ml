@@ -32,7 +32,7 @@ end
 
 type approval_input_binding =
   { approval_id : Request_id.t
-  ; input_fingerprint : string
+  ; input_fingerprint : Agent_core_sha256.t
   }
 
 type delivery_key =
@@ -69,11 +69,8 @@ type delivery_provenance =
 open Result.Syntax
 
 let approval_input_binding ~approval_id ~input_fingerprint =
-  let* approval_id = Request_id.of_string approval_id in
-  match Agent_core_sha256.consistent_of_hex_opt input_fingerprint with
-  | Some digest when String.equal input_fingerprint (Agent_core_sha256.to_hex digest) ->
-    Ok { approval_id; input_fingerprint }
-  | Some _ | None -> Error "approval input fingerprint must be canonical SHA-256"
+  let+ approval_id = Request_id.of_string approval_id in
+  { approval_id; input_fingerprint }
 ;;
 
 let validate_approval_input_bindings inputs =
@@ -91,7 +88,7 @@ let validate_approval_input_bindings inputs =
 
 let approval_input_bindings_equal = List.equal (fun left right ->
   Request_id.equal left.approval_id right.approval_id
-  && String.equal left.input_fingerprint right.input_fingerprint)
+  && Agent_core_sha256.equal left.input_fingerprint right.input_fingerprint)
 ;;
 
 let assoc_field name fields =
@@ -324,7 +321,8 @@ let transcript_slot_to_yojson = function
     `Assoc [ "kind", `String "autonomous_input_binding"
            ; "inputs", `List (List.map (fun input ->
                `Assoc [ "approval_id", `String (Request_id.to_string input.approval_id)
-                      ; "input_fingerprint", `String input.input_fingerprint ]) inputs) ]
+                      ; "input_fingerprint",
+                        `String (Agent_core_sha256.to_hex input.input_fingerprint) ]) inputs) ]
   | Tool_call { execution_id; ordinal } ->
     `Assoc
       [ "kind", `String "tool_call"
@@ -417,6 +415,9 @@ let transcript_slot_of_yojson = function
              ~expected:[ "approval_id"; "input_fingerprint" ] fields in
            let* approval_id = string_field "approval_id" fields in
            let* input_fingerprint = string_field "input_fingerprint" fields in
+           let* input_fingerprint = Agent_core_sha256.of_hex input_fingerprint
+             |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+               "approval input fingerprint must be canonical SHA-256") in
            let* input = approval_input_binding ~approval_id ~input_fingerprint in
            decode (input :: reversed) rest
          | _ :: _ -> Error "approval input binding must be an object" in

@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { observedFailed, observedLoading, observedValue, type Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import type { KeeperActiveTurn } from '../keepers/types'
-import { decodeRuntimeMetrics24h, enrichQuotaScopes } from '../runtime/quota-scope-view'
+import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
+import { readyRuntimeMetrics } from '../../test-support/runtime-metrics'
+import { enrichQuotaScopes } from '../runtime/quota-scope-view'
 import { NowAccountStandings } from '../runtime/quotas-now-accounts'
 import { standingOf, UNVERIFIED } from '../runtime/runtime-standing.test-fixture'
 import type { KeeperTurnRead } from '../runtime/running-turns-view'
@@ -80,13 +82,9 @@ const SCOPES = [
   account('spare', ['zai.spare'], standingOf('verified')),
 ]
 
-const metrics = (costs: readonly (number | null)[]) => decodeRuntimeMetrics24h({
-  history: {
-    state: 'ready',
-    window_minutes: 1440,
-    observed_at: 1_000,
-    runtimes: costs.map((cost, i) => ({ runtime_id: `rt-${i}`, entry_count: 1, total_cost_usd: cost })),
-  },
+const metrics = (costs: readonly (number | null)[]) => readyRuntimeMetrics({
+  observedAt: 1_000,
+  runtimes: costs.map((cost, i) => ({ runtime_id: `rt-${i}`, entry_count: 1, total_cost_usd: cost })),
 })
 
 const operator = (over: Partial<PulseOperatorReads> = {}): PulseOperatorReads => ({
@@ -167,11 +165,11 @@ describe('Pulse Quotas line (RFC quotas D10)', () => {
   })
 
   it('tells a day without calls, a day no runtime reported a cost for, and an unread day apart', () => {
-    const cost = (m: ReturnType<typeof metrics>) =>
+    const cost = (m: RuntimeMetrics24hSnapshot) =>
       part(pulseQuotasLine(TWO_OPEN, operator({ metrics: observedValue(m) }), ON_TIME), 'cost_24h')
     expect(cost(metrics([])).text).toBe('호출 없음')
     expect(cost(metrics([null])).text).toBe('미보고')
-    expect(cost(decodeRuntimeMetrics24h({ history: { state: 'unavailable', decision_read: { cause: 'store_down' } } })))
+    expect(cost({ state: 'unavailable', reason: 'store_down' }))
       .toMatchObject({ text: '읽지 못함', note: 'store_down' })
   })
 })

@@ -761,7 +761,7 @@ describe('PulseWorkspace DOM Integration', () => {
             },
           ], now - 3600))
       }
-      if (operation === 'PulseDataRuntimeMetricsQuery') {
+      if (operation === 'RuntimeMetricsReadQuery') {
         return json({
           data: {
             runtimeMetrics: {
@@ -1200,7 +1200,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataKeeperCostsQuery')).toBe(true)
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataWorldMemoryQuery')).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
-    expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataRuntimeMetricsQuery')).toBe(false)
+    expect(requestedUrls.some((u) => graphqlOperation(u) === 'RuntimeMetricsReadQuery')).toBe(false)
     // The operator accounts are an Admin read: a worker sends none and sees
     // the open turns alone on the Quotas line.
     expect(requestedUrls.some(isRuntimeAccountsGqlUrl)).toBe(false)
@@ -1813,7 +1813,7 @@ describe('PulseWorkspace DOM Integration', () => {
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       const operation = graphqlOperation(url, init)
-      if (operation === 'PulseDataRuntimeMetricsQuery') {
+      if (operation === 'RuntimeMetricsReadQuery') {
         if (mode === 'unavailable_and_error') {
           return json({
             data: {

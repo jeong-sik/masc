@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { decodeRuntimeMetrics24h, enrichQuotaScopes, type RuntimeMetrics24hSnapshot } from './quota-scope-view'
+import { readyRuntimeMetrics } from '../../test-support/runtime-metrics'
+import { enrichQuotaScopes } from './quota-scope-view'
 import { computeSevenDayCapacity, computeTurnEconomics } from './quotas-capacity-model'
 import { buildProviderPoolView } from './quotas-overview-model'
 import type {
@@ -15,11 +16,8 @@ const NOW = 1_796_620_000
 const HOUR = 3600
 const DAY = 86_400
 
-function readyMetrics(raw: Record<string, unknown>): Extract<RuntimeMetrics24hSnapshot, { state: 'ready' }> {
-  const decoded = decodeRuntimeMetrics24h({ history: { state: 'ready', window_minutes: 1440, observed_at: NOW, ...raw } })
-  if (decoded.state !== 'ready') throw new Error(`expected ready metrics, got ${decoded.reason}`)
-  return decoded
-}
+const readyMetrics = (fields: Parameters<typeof readyRuntimeMetrics>[0]) =>
+  readyRuntimeMetrics({ observedAt: NOW, ...fields })
 
 function runtime(id: string, providerId: string, extra: Partial<RuntimeResolution> = {}): RuntimeResolution {
   return {
@@ -130,7 +128,6 @@ describe('computeTurnEconomics', () => {
           reading_count: 24,
           total_input_tokens: 800_000,
           total_output_tokens: 40_000,
-          total_cache_read_tokens: 600_000,
           cached_input: { input_tokens: 800_000, cache_read_tokens: 600_000, sample_count: 24 },
         },
         {
@@ -139,7 +136,6 @@ describe('computeTurnEconomics', () => {
           reading_count: 6,
           total_input_tokens: 200_000,
           total_output_tokens: 10_000,
-          total_cache_read_tokens: null,
           cached_input: null,
         },
       ],
@@ -294,8 +290,8 @@ describe('computeSevenDayCapacity', () => {
     // In the last 12h, cc_a ran 100 turns (for 10% -> 10 turns/%) and cc_b ran 100 turns (10% -> 10 turns/%).
     // Plus 200 older turns earlier in the 24h window that belong before windowStart (must be excluded by bucket match).
     const metrics = readyMetrics({
-      bucket_minutes: 60,
-      observed_at: baseHour + 1800,
+      bucketMinutes: 60,
+      observedAt: baseHour + 1800,
       runtimes: [
         {
           runtime_id: 'cc_a.opus',

@@ -6,7 +6,7 @@
  * input. Every function here is pure.
  */
 
-import type { PairedCacheInput, RuntimeCallMetricRow, RuntimeMetrics24hSnapshot } from './quota-scope-view'
+import type { PairedCacheInput, RuntimeCallMetricRow, RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 
 /** Input tokens in three parts: cache reads, the rest of the input whose
  *  rows reported cache reads, and input whose rows did not. */

@@ -1,7 +1,7 @@
 (** Execution Memory (Run) — track task runs in [.masc/runs/{task_id}].
 
-    Pure synchronous filesystem operations. Per task, the following
-    files live under the run directory:
+    Synchronous filesystem operations, except that {!list} waits for its
+    pool job. Per task, the following files live under the run directory:
 
     - [run.json]       — metadata ({!run_record} serialised)
     - [plan.md]        — planning document *)

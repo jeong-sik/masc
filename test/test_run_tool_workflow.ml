@@ -6,7 +6,7 @@ let rec remove_tree path =
     Unix.rmdir path
   end else Unix.unlink path
 
-let with_workspace ?(memory = false) f =
+let with_workspace_env ?(memory = false) f =
   let path = Filename.temp_file "masc-run-tool-" "" in
   Unix.unlink path;
   Unix.mkdir path 0o700;
@@ -20,7 +20,9 @@ let with_workspace ?(memory = false) f =
       else config
     in
     ignore (Masc.Workspace.init config ~agent_name:None);
-    f config)
+    f env config)
+
+let with_workspace ?memory f = with_workspace_env ?memory (fun _env config -> f config)
 
 let call config name fields =
   let ctx : Masc.Tool_run.context = { config; agent_name = Some "planner" } in
@@ -203,6 +205,28 @@ let test_run_list_answers_what_its_schema_declares () =
   require_failed (call config "masc_run_list" [ "limit", `Int (maximum + 1) ]);
   require_failed (call config "masc_run_list" [ "limit", `Int (minimum - 1) ])
 
+let list_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:"Run_eio.list" (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+let test_run_list_reads_every_run_in_one_pool_job () =
+  with_workspace_env @@ fun env config ->
+  write_runs config 12;
+  let listing () = require_success (call config "masc_run_list" [ "limit", `Int 5 ]) in
+  let expected = listing () in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let before = list_jobs () in
+  check string "the same answer" (Yojson.Safe.to_string expected)
+    (Yojson.Safe.to_string (listing ()));
+  check int "one job" 1 (list_jobs () - before)
+
 let test_traversal_task_id_is_rejected () =
   with_workspace @@ fun config ->
   let bad_ids = [ "../escaped"; "../../etc"; "sub/task"; ".hidden" ] in
@@ -237,4 +261,5 @@ let () = run "Run tool workflow" [ "plan", [
   test_case "traversal task_id rejected before filesystem access" `Quick test_traversal_task_id_is_rejected;
 ]; "list", [
   test_case "answers what its schema declares" `Quick test_run_list_answers_what_its_schema_declares;
+  test_case "reads every run in one pool job" `Quick test_run_list_reads_every_run_in_one_pool_job;
 ] ]

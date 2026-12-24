@@ -182,15 +182,6 @@ type status =
   }
 
 let imessage_config_value () : Channel_gate_connector.imessage_config =
-  let poll_interval_sec =
-    match Env_config_imessage.poll_interval_sec_opt () with
-    | Some raw ->
-      (match float_of_string_opt (String.trim raw) with
-       | Some seconds when Float.is_finite seconds && seconds >= 0.5 && seconds <= 300.0 ->
-         seconds
-       | Some _ | None -> 2.0)
-    | None -> 2.0
-  in
   let self_chat_guid_opt = Env_config_imessage.self_chat_guid_opt () in
   let masked_self_chat_guid =
     match self_chat_guid_opt with
@@ -199,7 +190,7 @@ let imessage_config_value () : Channel_gate_connector.imessage_config =
   in
   { Channel_gate_connector.reply_mode =
       Option.value ~default:"" (Env_config_imessage.reply_mode_opt ())
-  ; poll_interval_sec
+  ; poll_interval_sec = Result.to_option (Env_config_imessage.poll_interval_sec ())
   ; chat_db_path = Option.value ~default:"" (Env_config_imessage.chat_db_path_opt ())
   ; self_chat_guid = masked_self_chat_guid
   ; self_chat_guid_configured = Option.is_some self_chat_guid_opt

@@ -15,9 +15,27 @@ type connector_state =
   | Disabled
   | Invalid_configuration of string
 
+module Poll_interval = struct
+  type t = float
+
+  let default = 2.
+  let min = 0.5
+
+  (* Bounded above as well: a cadence measured in hours is a configuration
+     mistake that would look like a dead connector. *)
+  let max = 300.
+
+  let of_seconds seconds =
+    if Float.is_finite seconds && seconds >= min && seconds <= max
+    then Ok seconds
+    else
+      Error (Printf.sprintf "must be between %g and %g seconds, got %g" min max seconds)
+  ;;
+end
+
 type runtime_config = {
   reply_mode : string option;
-  poll_interval_sec : string option;
+  poll_interval_sec : Poll_interval.t option;
   chat_db_path : string option;
   self_chat_guid : string option;
   cursor_path : string option;
@@ -57,7 +75,7 @@ let configure_runtime_config (cfg : runtime_config) =
   Atomic.set
     runtime_config_ref
     { reply_mode = Env_config_core.trim_opt cfg.reply_mode
-    ; poll_interval_sec = Env_config_core.trim_opt cfg.poll_interval_sec
+    ; poll_interval_sec = cfg.poll_interval_sec
     ; chat_db_path = Env_config_core.trim_opt cfg.chat_db_path
     ; self_chat_guid = Env_config_core.trim_opt cfg.self_chat_guid
     ; cursor_path = Env_config_core.trim_opt cfg.cursor_path
@@ -103,10 +121,19 @@ let self_chat_guid_opt () =
   resolve_opt ~override:cfg.self_chat_guid Env_setting.String_opt_knob.Imessage_self_chat_guid
 ;;
 
-let poll_interval_sec_opt () =
-  let cfg = Atomic.get runtime_config_ref in
-  resolve_opt ~override:cfg.poll_interval_sec
-    Env_setting.String_opt_knob.Imessage_poll_interval_sec
+let poll_interval_sec () =
+  let knob = Env_setting.String_opt_knob.Imessage_poll_interval_sec in
+  let refused detail = Env_setting.String_opt_knob.env_name knob ^ " " ^ detail in
+  match (Atomic.get runtime_config_ref).poll_interval_sec with
+  | Some seconds -> Ok seconds
+  | None ->
+    (match resolve_opt ~override:None knob with
+     | None -> Ok Poll_interval.default
+     | Some raw ->
+       (match float_of_string_opt (String.trim raw) with
+        | None -> Error (refused (Printf.sprintf "is not a number: %S" raw))
+        | Some seconds ->
+          Result.map_error refused (Poll_interval.of_seconds seconds)))
 ;;
 
 let cursor_path_opt () =

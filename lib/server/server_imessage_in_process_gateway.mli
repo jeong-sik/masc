@@ -21,14 +21,6 @@
     keeper reply is delivered once, whole, at the end of the run rather than
     streamed. *)
 
-val default_poll_interval_sec : float
-(** Cadence used when [MASC_IMESSAGE_POLL_INTERVAL_SEC] is unset. *)
-
-
-val resolved_poll_interval_sec : unit -> (float, string) result
-(** The configured cadence, or an error. An unparseable or out-of-range value
-    is refused rather than silently replaced by the default. *)
-
 (** What to do with the cursor after one row has been handled. *)
 type disposition =
   | Consume

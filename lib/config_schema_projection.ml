@@ -1143,13 +1143,12 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"poll_interval_sec"
          ~kind:
            (Config_field_kind.Float
-              { lower = Some (Config_field_kind.Inclusive 0.5)
-              ; upper = Some (Config_field_kind.Inclusive 300.0)
+              { lower = Some (Config_field_kind.Inclusive Env_config_imessage.Poll_interval.min)
+              ; upper = Some (Config_field_kind.Inclusive Env_config_imessage.Poll_interval.max)
               ; unit = Some Shared_types.Number_unit.Seconds_between
               })
-         ~default:(Code_default (Val_float 2.0)) ~reload:Hot_reload
-         ~description:
-           "iMessage chat.db poll interval in seconds (0.5 to 300.0)." ();
+         ~default:(Code_default (Val_float (Env_config_imessage.Poll_interval.default :> float))) ~reload:Hot_reload
+         ~description:"How often the iMessage connector reads chat.db, in seconds." ();
        push_explicit_runtime_field ~env_knob:Env_setting.String_opt_knob.Imessage_chat_db_path
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"chat_db_path"
          ~kind:Config_field_kind.Line ~default:(Code_default (Val_string "")) ~reload:Hot_reload

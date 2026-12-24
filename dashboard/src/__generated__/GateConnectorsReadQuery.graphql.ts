@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<74a3fc4891b8abf79e3e5022dea1e8dc>>
+ * @generated SignedSource<<e8b50cfa9ec255b2535f458ad60d261d>>
  * @relayHash e249c91039a9ae02ad283b15943f7b21
  * @lightSyntaxTransform
  */
@@ -97,7 +97,7 @@ export type GateConnectorsReadQuery$data = {
     readonly imessageConfig: {
       readonly chatDbPath: string;
       readonly cursorPath: string;
-      readonly pollIntervalSec: number;
+      readonly pollIntervalSec: number | null | undefined;
       readonly replyMode: string;
       readonly selfChatGuid: string;
       readonly selfChatGuidConfigured: boolean;

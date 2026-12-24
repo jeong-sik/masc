@@ -9326,10 +9326,11 @@ let gate_connector_imessage_config_typ =
           ~resolve:(fun _ (cfg : Channel_gate_connector.imessage_config) ->
             cfg.reply_mode)
       ; Schema.field "pollIntervalSec"
-          ~typ:(Schema.non_null Schema.float)
+          ~doc:"Null when the setting is refused; the connector does not start then."
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (cfg : Channel_gate_connector.imessage_config) ->
-            cfg.poll_interval_sec)
+            (cfg.poll_interval_sec :> float option))
       ; Schema.field "chatDbPath"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]

@@ -101,7 +101,8 @@ export interface GateConnectorGateway {
 
 export interface ImessageConfig {
   readonly reply_mode: string
-  readonly poll_interval_sec: number
+  /** `null` while the server refuses the setting. */
+  readonly poll_interval_sec: number | null
   readonly chat_db_path: string
   readonly self_chat_guid: string
   readonly self_chat_guid_configured?: boolean

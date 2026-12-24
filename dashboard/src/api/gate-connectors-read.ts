@@ -640,12 +640,9 @@ export function decodeRelayGateConnectors(
 
     let imessage_config: ImessageConfig | undefined
     if (raw.imessageConfig != null) {
-      if (typeof raw.imessageConfig.pollIntervalSec !== 'number' || !Number.isFinite(raw.imessageConfig.pollIntervalSec)) {
-        return err(decodeError(`${connector_id}: imessageConfig.pollIntervalSec must be finite`))
-      }
       imessage_config = {
         reply_mode: raw.imessageConfig.replyMode,
-        poll_interval_sec: raw.imessageConfig.pollIntervalSec,
+        poll_interval_sec: raw.imessageConfig.pollIntervalSec ?? null,
         chat_db_path: raw.imessageConfig.chatDbPath,
         self_chat_guid: raw.imessageConfig.selfChatGuid,
         self_chat_guid_configured: raw.imessageConfig.selfChatGuidConfigured,

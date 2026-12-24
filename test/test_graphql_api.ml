@@ -13024,7 +13024,8 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
       ; imessage_config =
           Some
             { Channel_gate_connector.reply_mode = "self-chat"
-            ; poll_interval_sec = 2.5
+            ; poll_interval_sec =
+                Result.to_option (Env_config_imessage.Poll_interval.of_seconds 2.5)
             ; chat_db_path = "/tmp/chat.db"
             ; self_chat_guid = "iMessage;-;***1234"
             ; self_chat_guid_configured = true

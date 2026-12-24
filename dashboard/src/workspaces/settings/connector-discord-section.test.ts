@@ -1641,6 +1641,35 @@ describe('SimpleConnectorSection', () => {
       body: { poll_interval_sec: 7.5 },
     })
 
+    // The server names no interval while it refuses the setting: the field is empty, and another field still saves.
+    requests.length = 0
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleIMessageRow({
+            enabled: true,
+            imessage_config: {
+              reply_mode: 'source-chat',
+              poll_interval_sec: null,
+              chat_db_path: '',
+              self_chat_guid: '',
+              cursor_path: '',
+            },
+          })}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    await waitFor(() =>
+      expect((view.getByTestId('imessage-poll-interval-input') as HTMLInputElement).value).toBe(''))
+    fireEvent.change(view.getByTestId('imessage-reply-mode-select'), { target: { value: 'self-chat' } })
+    fireEvent.submit(view.getByTestId('imessage-config-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(4))
+    expect(requests[0]?.body).toEqual({ reply_mode: 'self-chat' })
+
     // Non-admin renders read-only iMessage config summary without form and NEVER exposes raw self_chat_guid
     view.rerender(
       html`

@@ -814,6 +814,79 @@ let test_briefing_is_read_to_its_end () =
       check int "the next briefing covers the claims left" 2 (published_entries base_path)))
 ;;
 
+(* A server starts with four claims no briefing covers and three facts to
+   classify, and a request holds one of either. The request for all three facts
+   is refused first. From then on the two take turns, so neither waits for all
+   of the other. *)
+let test_briefing_takes_turns_with_classification () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let restarted = Atomic.make false in
+    let asked = Atomic.make [] in
+    let one_a_request kind entries body =
+      match entries with
+      | [ _ ] ->
+        Atomic.set asked (kind :: Atomic.get asked);
+        answered body
+      | _ -> too_large
+    in
+    let server =
+      F.start_server ~sw ~net ~clock
+        (F.Reply_with (fun _ body ->
+           let content = user_content body in
+           match is_briefing_request content, Atomic.get restarted with
+           | true, true -> one_a_request "briefing" (snd (briefing_input content)) body
+           | false, true -> one_a_request "facts" (selected_claims body) body
+           | true, false -> bad_request
+           | false, false -> answered body))
+    in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer"
+      [ "Fact one"; "Fact two"; "Fact three"; "Fact four" ];
+    Eio.Switch.run (fun sw -> run_scene ~sw ~clock ~base_path ~config ignore);
+    check int "four claims and no briefing" 4 (claim_count base_path);
+    check int "no briefing covers them" 0 (published_entries base_path);
+    Atomic.set restarted true;
+    commit_facts ~base_path ~keeper_id:"reviewer" [ "Fact five"; "Fact six"; "Fact seven" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check (list string) "the briefing and the facts take turns, then the new claims are read"
+        [ "briefing"; "facts"; "briefing"; "facts"; "briefing"; "facts"; "briefing"
+        ; "briefing"; "briefing"; "briefing"
+        ]
+        (List.rev (Atomic.get asked));
+      check int "the briefing covers every claim" 7 (published_entries base_path)))
+;;
+
+(* A classification request holds one fact, and the answer to the first
+   briefing request is not JSON. The briefing is asked again after the next
+   fact, not after the last one, and nothing is left for the tick. *)
+let test_unanswered_briefing_is_asked_at_its_next_turn () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let garbled = Atomic.make true in
+    let asked = Atomic.make [] in
+    let record kind = Atomic.set asked (kind :: Atomic.get asked) in
+    let server =
+      F.start_server ~sw ~net ~clock
+        (F.Reply_with (fun _ body ->
+           if is_briefing_request (user_content body) then (
+             record "briefing";
+             if Atomic.exchange garbled false then not_json else answered body)
+           else
+             match selected_claims body with
+             | [ _ ] ->
+               record "fact";
+               answered body
+             | _ -> too_large))
+    in
+    publish_lane base_path [ server.base_url ];
+    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one"; "Fact two"; "Fact three" ];
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
+      check (list string) "the briefing does not wait for the last fact"
+        [ "fact"; "briefing"; "fact"; "briefing"; "fact"; "briefing" ]
+        (List.rev (Atomic.get asked));
+      check int "the briefing covers every claim" 3 (published_entries base_path);
+      check bool "the tick has nothing to wake for" false (snapshot base_path).observation_retry))
+;;
+
 let test_startup_recovery_and_partial_member_survival () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let log_path = Log_store.log_path ~base_path in
@@ -1275,6 +1348,14 @@ let () =
             "a briefing is read to its end though a claim it read leaves"
             `Quick
             test_briefing_is_read_to_its_end
+        ; test_case
+            "a briefing that is behind takes turns with the classification"
+            `Quick
+            test_briefing_takes_turns_with_classification
+        ; test_case
+            "a briefing request without a usable answer is asked again at the next turn"
+            `Quick
+            test_unanswered_briefing_is_asked_at_its_next_turn
         ; test_case
             "startup log recovery aborts incomplete batches and preserves partial-member survival"
             `Quick

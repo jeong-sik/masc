@@ -515,15 +515,14 @@ let publish_if_current (owner : owner) ~epoch write =
 
 (* How a briefing pass ended (RFC curator §4.5). *)
 type briefing_end =
-  | Briefing_moved
-  (* A chunk was read or the state cleaned up: the pass asks for the next
-     chunk. *)
+  | Briefing_moved  (* A chunk was read and the briefing has more to read. *)
+  | Briefing_published  (* The last chunk was read. *)
   | Briefing_idle
   (* Nothing to brief, no table for the lane or the lane off, or a new
      generation started during the pass. *)
   | Briefing_stands  (* Every slot refused the request the briefing waits at. *)
   | Briefing_waits
-  (* A slot that has not refused the request is asked on the tick, or the
+  (* A slot that has not refused the request is to be asked again, or the
      registry is being replaced. *)
   | Briefing_failed of string  (* masc's own failure. The text is shown only. *)
 
@@ -609,11 +608,11 @@ let record_current_answer ~base_path ~(owner : owner) ~pass ~sent ~batch assignm
 
 (* One classification pass (RFC curator §4.1 to §4.4). The owner's memory
    names each request and reads what the slots said; the pass asks until the
-   memory names none. A failure of masc's own ends the pass: what the memory
-   took so far stays, and the requests the pass had not asked are made again
-   by the next pass. *)
-let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
-    ~(reconciliation : Ledger.reconciliation) (lane : resolved_lane_execution) =
+   memory names none, and calls [take_turn] after each request. A failure of
+   masc's own ends the pass: what the memory took so far stays, and the
+   requests the pass had not asked are made again by the next pass. *)
+let classify ~base_path ~(owner : owner) ~woken_by ~(take_turn : unit -> unit) ~context
+    ~unavailable ~(reconciliation : Ledger.reconciliation) (lane : resolved_lane_execution) =
   let slots = Slots.of_resolved_lane lane.resolved in
   let pending_of =
     List.fold_left
@@ -728,6 +727,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
              | Some (ledger, continuation) ->
                Mcp_server_eio_resource.notify_world_memory_updated ();
                World_memory.fold_shared_claims ~base_path;
+               take_turn ();
                ask ledger continuation)
           | Ok (Exhausted { passed; standing }) ->
             (match heard ~word passed with
@@ -742,7 +742,9 @@ let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
                   lane_rests := true;
                   Ok ()
                 | Exact_lane_walk.Every_slot_resting
-                | Exact_lane_walk.Not_every_slot_resting -> ask ledger pass))
+                | Exact_lane_walk.Not_every_slot_resting ->
+                  take_turn ();
+                  ask ledger pass))
           | Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)))
   in
   match ask reconciliation.ledger pass with
@@ -785,7 +787,7 @@ let unreadable_stores context =
   unavailable, history_unread || not (Keeper_ids.is_empty ordinary && Keeper_ids.is_empty bound)
 ;;
 
-let run_classification ~base_path ~(owner : owner) ~woken_by =
+let run_classification ~base_path ~(owner : owner) ~woken_by ~take_turn =
   match run_reconciliation ~base_path with
   | Error detail -> Host_failed (Reading, detail), false
   | Ok (context, reconciliation) ->
@@ -804,8 +806,16 @@ let run_classification ~base_path ~(owner : owner) ~woken_by =
        (match resolve_lane_execution () with
         | Lane_unready standing -> without_walk (Not_asked standing), partial
         | Lane_ready lane ->
-          classify ~base_path ~owner ~woken_by ~context ~unavailable ~reconciliation lane,
-          partial))
+          ( classify
+              ~base_path
+              ~owner
+              ~woken_by
+              ~take_turn
+              ~context
+              ~unavailable
+              ~reconciliation
+              lane
+          , partial )))
 ;;
 
 (* Accept a slot's briefing for [batch] and write it with its log entry. *)
@@ -836,13 +846,13 @@ let publish ~base_path ~directory batch ~text =
            ~entries
            ~apply_state:(fun () -> Briefing.save ~directory next_state))
      with
-     | Ok () -> Briefing_moved
+     | Ok () -> if remaining = 0 then Briefing_published else Briefing_moved
      | Error detail -> Briefing_failed detail)
 ;;
 
 (* Ask the request the briefing memory names for the prepared batch, and
    narrow it as the slots say, until a slot answers or the briefing waits
-   (RFC curator §4.5). A failure of masc's own ends the pass and writes
+   (RFC curator §4.5). A failure of masc's own ends the request and writes
    nothing into the memory. *)
 let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
     (lane : resolved_lane_execution) prepared =
@@ -897,7 +907,7 @@ let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
         publish_if_current owner ~epoch (fun () ->
           let result = publish ~base_path ~directory batch ~text in
           (match result with
-           | Briefing_moved ->
+           | Briefing_moved | Briefing_published ->
              Stdlib.Mutex.protect owner.mutex (fun () ->
                owner.briefing <- Briefing_narrowing.answered owner.briefing ~generation)
            | Briefing_idle | Briefing_waits | Briefing_stands | Briefing_failed _ -> ());
@@ -906,9 +916,9 @@ let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
       (* Subscriber sends may block or request a reset. Publication is
          complete and the guard must have been released first. *)
       (match completed with
-       | Some Briefing_moved ->
+       | Some ((Briefing_moved | Briefing_published) as read) ->
          Mcp_server_eio_resource.notify_world_memory_updated ();
-         Briefing_moved
+         read
        | Some (Briefing_failed _ | Briefing_idle | Briefing_waits | Briefing_stands as result) ->
          result
        | None -> Briefing_idle)
@@ -998,7 +1008,7 @@ let run_briefing ~base_path ~(owner : owner) ~woken_by =
         | Some (Briefing.Cleanup _) ->
           no_pass ();
           Mcp_server_eio_resource.notify_world_memory_updated ();
-          Briefing_moved
+          Briefing_idle
         | Some (Briefing.Prepared batch) ->
           (match resolve_lane_execution () with
            | Lane_unready (Replacement_in_progress as standing) ->
@@ -1014,17 +1024,38 @@ let run_briefing ~base_path ~(owner : owner) ~woken_by =
            | Lane_ready lane -> brief ~base_path ~owner ~epoch ~woken_by ~directory ~render lane batch)))
 ;;
 
-(* One pass: classification, then the briefing until it has nothing left to
-   ask. Claims leave the ledger only at the start of a pass, and a briefing
-   starts over when a claim it has read leaves. So its chunks are asked with no
-   other pass between them. Gives whether the maintenance tick is to wake the
-   owner. A briefing that every slot refused waits for a new generation or a
-   change of its entries, not for the tick. *)
+(* One pass: classification, with a briefing chunk after each of its requests,
+   then the briefing until it has nothing left to ask. Claims leave the ledger
+   only at the start of a pass, and a briefing starts over when a claim it has
+   read leaves. So its chunks are asked with no other pass between them. Gives
+   whether the maintenance tick is to wake the owner. A briefing that every
+   slot refused waits for a new generation or a change of its entries, not for
+   the tick. *)
 let run_pass ~base_path ~(owner : owner) ~woken_by =
   let started_at = Time_compat.now () in
   set_activity owner (Reading_stores { since = started_at });
+  let ask_chunk ~woken_by =
+    set_activity owner (Writing_briefing { since = Time_compat.now () });
+    let ended = run_briefing ~base_path ~owner ~woken_by in
+    (match ended with
+     | Briefing_failed detail -> Log.Server.error "workspace curator briefing: %s" detail
+     | Briefing_moved | Briefing_published | Briefing_idle | Briefing_stands
+     | Briefing_waits -> ());
+    ended
+  in
+  (* A long classification does not hold the briefing back: it is published
+     once on the way. The tick cannot reach a running pass, so what it would
+     ask again is asked again at the next turn. What the classification adds
+     after the publication is read when the classification has ended. *)
+  let turn = ref Briefing_idle in
+  let take_turn () =
+    match !turn with
+    | Briefing_idle | Briefing_moved -> turn := ask_chunk ~woken_by
+    | Briefing_waits | Briefing_failed _ -> turn := ask_chunk ~woken_by:Narrowing.Tick
+    | Briefing_published | Briefing_stands -> ()
+  in
   let classified, retry_reads =
-    match run_classification ~base_path ~owner ~woken_by with
+    match run_classification ~base_path ~owner ~woken_by ~take_turn with
     | classified -> classified
     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
     | exception exn ->
@@ -1053,17 +1084,17 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
     owner.classification <- Some classified;
     owner.last_pass
     <- Some { started_at; ended_at = Time_compat.now (); outcome = Ended classified });
-  let rec finish_briefing () =
-    set_activity owner (Writing_briefing { since = Time_compat.now () });
-    match run_briefing ~base_path ~owner ~woken_by with
-    | Briefing_moved -> finish_briefing ()
+  let rec finish = function
+    | Briefing_moved | Briefing_published -> finish (ask_chunk ~woken_by)
     | Briefing_idle | Briefing_stands -> false
-    | Briefing_waits -> true
-    | Briefing_failed detail ->
-      Log.Server.error "workspace curator briefing: %s" detail;
-      true
+    | Briefing_waits | Briefing_failed _ -> true
   in
-  let briefing_retry = finish_briefing () in
+  let briefing_retry =
+    match !turn with
+    | Briefing_idle -> finish (ask_chunk ~woken_by)
+    | ( Briefing_moved | Briefing_published | Briefing_stands | Briefing_waits
+      | Briefing_failed _ ) as ended -> finish ended
+  in
   retry_reads || awaits_tick classified || briefing_retry
 ;;
 

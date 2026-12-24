@@ -217,6 +217,8 @@ related: ["exact-lane-walks-one-slot-list", "librarian-call-only-proposes-and-on
 
 간격은 지금의 고정 tick 그대로다. backoff 를 넣지 않는다. 헌법의 Task 재시도가 같은 모양이다(「횟수 상한은 없다. 간격은 고정 maintenance pulse 간격」). provider 가 다시 받는 시각을 밝힌 slot 은 걷기가 부르지 않고 지나간다(`Exact_lane_walk` 의 `Held`). 모든 slot 이 그렇게 쉬는 동안의 깨우기는 provider 를 부르지 않는다.
 
+「60초 깨우기가 깨운 pass 에서만 다시 묻는다」에는 briefing 예외가 하나 있다. 60초 깨우기는 도는 pass 에 닿지 못하고 다음 pass 를 깨울 뿐이다. 그래서 분류가 이어지는 동안에는 쓸 답을 못 받았거나 실패한 briefing 묶음을 다음 분류 요청 뒤에 다시 묻는다. 그러지 않으면 답 하나를 놓친 briefing 이 분류가 끝날 때까지 기다린다. 앞 pass 에서 기다리던 묶음은 commit 알림이 깨운 pass 의 첫 차례에는 묻지 않는다. 그래서 짧은 pass 가 잇달아 와도 commit 할 때마다 다시 묻지는 않는다.
+
 ### 4.5 Q5. briefing 단계도 같은 규칙인가
 
 좁히는 규칙은 같다. 바닥은 다르다.
@@ -231,7 +233,7 @@ related: ["exact-lane-walks-one-slot-list", "librarian-call-only-proposes-and-on
 | a. 항목이 서고 briefing 이 기다린다 | 앞 완성본을 계속 보여 준다 | briefing 의 뜻이 바뀌지 않는다. 그 항목이 풀릴 때까지 briefing 이 낡는다 |
 | b. 그 항목을 빼고 완성한다 | 빠진 것이 있는 briefing 을 낸다 | briefing 이 「모든 claim 과 conflict 의 종합」이 아니게 된다. 빠졌다는 표시를 답과 읽는 쪽에 더해야 한다 |
 
-**권고: a.** b 는 briefing 의 계약을 바꾼다(§10 D4). briefing 이 서도 분류는 서지 않는다. `run_pass` 는 두 단계를 따로 돌린다(큐레이터 파일 721~740행).
+**권고: a.** b 는 briefing 의 계약을 바꾼다(§10 D4). briefing 이 서도 분류는 서지 않는다. `run_pass` 는 선 briefing 을 두고 분류를 이어 간다.
 
 ### 4.6 Q6. lane 없음과 pass 결과를 typed 값으로 내고 보이는 법
 
@@ -528,7 +530,8 @@ D3~D6 은 2026-11-21 에 운영자에게 권고를 알렸다. 다른 지시가 �
 - L4 에서 정했다: briefing 이 읽을 pass 가 없으면(`Unchanged`, `Cleanup`) 기다리는 요청을 놓는다. 빠졌다가 같은 id 와 글로 돌아온 항목도 다시 묻는다(§4.3 「fact 변경」).
 - L4 에서 정했다: 좁힌 요청이 말 없음만 만나면 그 요청이 기다린다. 60초 깨우기는 그 요청을 그대로 묻는다. 남은 항목 전부로 되돌려 합치지 않는다(§4.1 「좁힌 자리를 기억하는 규칙」).
 - L4 에서 정했다: briefing 은 좁힌 크기를 기억하지 않는다. 한 묶음에 답이 오면 다음 묶음은 남은 항목 전부로 다시 시작한다. 지금 코드와 같다.
-- briefing 의 묶음은 한 pass 가 끝까지 이어서 묻는다. claim 이 원장에서 빠지는 것은 pass 가 저장소를 읽을 때뿐이고, briefing 은 이미 읽은 claim 이 빠지면 처음부터 다시 읽는다. 그래서 묶음 사이에 다른 pass 를 두지 않는다. 그동안 온 commit 은 다음 pass 가 다룬다.
-- L4 에서 정했다: briefing pass 가 끝난 모양은 `Briefing_moved`, `Briefing_idle`, `Briefing_stands`, `Briefing_waits`, `Briefing_failed` 다. 60초 깨우기는 `Briefing_waits` 와 `Briefing_failed` 뒤에만 깨운다. 선 요청은 `request` 나 lane 세대 변경, 항목이 바뀐 pass 에서 다시 묻는다.
+- briefing 의 묶음은 한 pass 가 끝까지 이어서 묻는다. claim 이 원장에서 빠지는 것은 pass 가 저장소를 읽을 때뿐이고, briefing 은 이미 읽은 claim 이 빠지면 쓰던 글을 버린다. 그래서 묶음 사이에 다른 pass 를 두지 않는다. 그동안 온 commit 은 다음 pass 가 다룬다.
+- 분류와 briefing 은 번갈아 묻는다. 분류 요청이 하나 끝날 때마다 briefing 이 묶음을 하나 묻고, 완성하거나 서면 멈춘다. 쓸 답을 못 받았거나 실패한 묶음은 다음 차례에 다시 묻는다(§4.4). 그래서 분류할 fact 가 많이 밀려도 briefing 이 그 뒤에서 기다리지 않는다. 완성한 뒤에 분류가 더한 claim 은 분류가 끝난 다음에 한꺼번에 읽는다.
+- L4 에서 정했다: briefing pass 가 끝난 모양은 `Briefing_moved`, `Briefing_published`, `Briefing_idle`, `Briefing_stands`, `Briefing_waits`, `Briefing_failed` 다. 60초 깨우기는 `Briefing_waits` 와 `Briefing_failed` 뒤에만 깨운다. 선 요청은 `request` 나 lane 세대 변경, 항목이 바뀐 pass 에서 다시 묻는다.
 - L4 에서 정했다: 큐레이터의 거절 타입에 `Briefing_refused of string` 을 더했다. 두 단계가 표의 `bodies` 를 같이 쓴다.
 - L4 에서 지웠다: `Exact_lane_slots.failure_evidence` 와 그 시험, 큐레이터의 `lane_call_failure`·`lane_failure`·`execute_exact_prompt`. 큐레이터는 이제 `Keeper_exact_walk_failure` 를 읽지 않는다.

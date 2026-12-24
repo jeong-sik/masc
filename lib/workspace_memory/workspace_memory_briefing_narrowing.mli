@@ -11,8 +11,9 @@
     This module decides only. It reads no store, ledger or lane, calls no
     provider and takes no lock. Nothing here ends a state because time
     passed. A held request a slot has not refused is asked again on the
-    tick. One every slot refused is asked again in a new generation, or when
-    the pass no longer starts with it (RFC §4.3). *)
+    tick, or after the next classification request when the pass has one
+    (RFC §4.4). One every slot refused is asked again in a new generation, or
+    when the pass no longer starts with it (RFC §4.3). *)
 
 type slot = string
 (** The id the lane declares a slot by ({!Exact_lane_slots.id}). *)
@@ -48,7 +49,7 @@ type start =
       { count : int
       ; slots : slot list
       }  (** Ask the first [count] entries of the batch, of [slots]. *)
-  | Wait  (** The held request is asked on the tick. *)
+  | Wait  (** The held request is not asked now. *)
   | Stand  (** Every slot refused the held request. *)
 
 val start
@@ -65,14 +66,16 @@ val start
 
     With nothing held, every entry is asked of every slot. A held request
     stands when every slot refused it. Otherwise [Commit] waits, and [Tick]
-    asks it of the slots that have not refused it. *)
+    asks it of the slots that have not refused it. A briefing that waited or
+    failed takes its next turn in the same pass with [Tick], because the tick
+    itself cannot reach a running pass. *)
 
 (** What follows a walk no slot answered. *)
 type unanswered =
   | Narrow
   (** Ask the older half, of every slot, in this pass. Nothing is held. *)
   | Waits
-  (** The request is held, and the tick asks it of the slots that have not
+  (** The request is held, to be asked again of the slots that have not
       refused it. *)
   | Stands  (** The request is held, and every slot refused it. *)
   | Moved

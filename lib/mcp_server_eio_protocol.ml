@@ -321,6 +321,32 @@ let profile_instructions = function
   | Seat -> TP.seat_instructions ()
 ;;
 
+(* The seat door answers only what a player needs: the handshake (initialize,
+   or server/discover on the stateless protocol), ping, its tool list and its
+   tool calls. The other methods here admit any valid credential
+   (Requires_auth), and a seat's credential is an invitee's, so they are not
+   reachable through it. A method not named here is refused on this
+   door, so a method added to the dispatcher stays off the seat until named. *)
+let method_allowed_in_profile profile method_ =
+  match profile with
+  | Full | Managed_agent | Operator_remote -> true
+  | Seat -> Method.is_seat_allowed (Method.of_string method_)
+;;
+
+(* The task extension is announced only here: [initialize] answers an older
+   revision, whose own [tasks] capability means something else. A door that
+   refuses [tasks/get] does not announce it. *)
+let discover_capabilities profile =
+  let extensions =
+    if method_allowed_in_profile profile (Method.to_string Method.Tasks_get)
+    then [ "extensions", `Assoc [ Mcp_task_methods.extension_id, `Assoc [] ] ]
+    else []
+  in
+  match capabilities_for_profile profile with
+  | `Assoc fields -> `Assoc (fields @ extensions)
+  | other -> other
+;;
+
 let handle_server_discover_eio ?(profile = Full) id =
   make_response
     ~id
@@ -331,7 +357,7 @@ let handle_server_discover_eio ?(profile = Full) id =
                (List.map
                   (fun version -> `String version)
                   Mcp_transport_protocol.supported_protocol_versions) )
-         ; "capabilities", capabilities_for_profile profile
+         ; "capabilities", discover_capabilities profile
          ; "serverInfo", Mcp_server.server_info
          ; "instructions", `String (profile_instructions profile)
          ]
@@ -695,18 +721,6 @@ let otel_tool_request_context
   }
 ;;
 
-(* The seat door answers only what a player needs: the handshake (initialize,
-   or server/discover on the stateless protocol), ping, its tool list and its
-   tool calls. The other methods here admit any valid credential
-   (Requires_auth), and a seat's credential is an invitee's, so they are not
-   reachable through it. A method not named here is refused on this
-   door, so a method added to the dispatcher stays off the seat until named. *)
-let method_allowed_in_profile profile method_ =
-  match profile with
-  | Full | Managed_agent | Operator_remote -> true
-  | Seat -> Method.is_seat_allowed (Method.of_string method_)
-;;
-
 let mcp_tool_call_log_details ?outcome ~phase ~profile ~tool_name ~id ?mcp_session_id () =
   `Assoc
     ([ "event_family", `String "tool_call"
@@ -737,12 +751,45 @@ let resource_caller_for (sender : Auth.request_principal)
 
 let request_protocol_error_response = Mcp_request_admission.protocol_error
 
+(* Run one [tools/call]. A client that declared the task extension on this
+   request, through a door where it can poll, gets a [taskId] when the call
+   takes longer than [transport.mcp_task_after_sec]. Every other call is
+   answered when it ends.
+
+   [sw] is the switch a call has always received. Over HTTP it belongs to the
+   server and outlives the request. Over stdio it ends with the request, so
+   [task_sw] names one that goes on, and the call gets a switch of its own. *)
+let run_tool_call ~clock ~sw ~task_sw ~profile ~base_path ~sender ~tool_name ~id ~params
+      (call : sw:Eio.Switch.t -> Yojson.Safe.t) =
+  if
+    Mcp_transport_protocol.request_declares_extension Mcp_task_methods.extension_id params
+    && method_allowed_in_profile profile (Method.to_string Method.Tasks_get)
+  then (
+    let sw, call =
+      match task_sw with
+      | None -> sw, fun () -> call ~sw
+      | Some task_sw -> task_sw, fun () -> Eio.Switch.run (fun sw -> call ~sw)
+    in
+    Mcp_task_runner.answer
+      ~sw
+      ~clock
+      ~within:(Env_config_runtime.Transport.mcp_task_after_sec ())
+      ~base_path
+      ~owner:(mcp_task_owner ~base_path sender)
+      ~tool_name
+      ~now:Masc_domain.now_iso
+      ~id
+      call)
+  else call ~sw
+;;
+
 (** Handle incoming JSON-RPC request - Pure Eio Native *)
 let handle_request
       ~handle_call_tool_eio
       ~handle_read_resource_eio
       ~(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t)
       ~sw
+      ?task_sw
       ?(profile = Full)
       ?mcp_session_id
       ?otel_mcp_protocol_version
@@ -988,6 +1035,10 @@ let handle_request
                              String.equal conflict.name name) reading.conflicts with
                            | Some conflict -> Some (Lane_addon_tool_export.conflict_to_string conflict)
                            | None -> Lane_addon_unready.summary (Lane_addon_unready.declaring ~name reading.unready)) in
+                      let run_tool_call =
+                        run_tool_call ~clock ~sw ~task_sw ~profile:call_profile ~base_path
+                          ~sender ~tool_name:name ~id ~params:req.params
+                      in
                       match addon with
                       | None, Some reason ->
                           (* Like tools/list, the endpoint has no callable tool
@@ -1037,11 +1088,12 @@ let handle_request
                             | Error (Lane_addon_runtime.Outcome_unknown detail) ->
                                 Tool_result.make_err ~tool_name:name ~start_time
                                   ~class_:Tool_result.Runtime_failure detail) () in
-                          Mcp_server_eio_call_tool.handle_call_tool_eio
-                            ~execute_tool_eio:execute ~maybe_emit_resource_notifications
-                            ~broadcast_tools_list_changed ~wire_result:(fun () -> !wire_result)
-                            ~protocol ~sw ~clock ~profile:call_profile ?mcp_session_id ~bearer
-                            state id call
+                          run_tool_call (fun ~sw ->
+                            Mcp_server_eio_call_tool.handle_call_tool_eio
+                              ~execute_tool_eio:execute ~maybe_emit_resource_notifications
+                              ~broadcast_tools_list_changed ~wire_result:(fun () -> !wire_result)
+                              ~protocol ~sw ~clock ~profile:call_profile ?mcp_session_id ~bearer
+                              state id call)
                       | None, None ->
                       if
                         not
@@ -1103,7 +1155,7 @@ let handle_request
                             ~outcome:Audit_log.Success
                             ()
                         in
-                        let proceed () =
+                        let call_tool ~sw =
                           Log.Mcp.emit
                             Log.Info
                             ~details:
@@ -1156,6 +1208,7 @@ let handle_request
                                outcome_s);
                           result
                         in
+                        let proceed () = run_tool_call call_tool in
                         match elicitation_outcome with
                         | Proceed false -> proceed ()
                         | Proceed true ->
@@ -1605,7 +1658,8 @@ let run_stdio ~handle_request ~sw ~env state =
                 if control.cancelled then Eio.Cancel.cancel context Stdio_request_cancelled;
                 let response =
                   Eio.Switch.run (fun call_sw ->
-                    handle_request ~clock ~sw:call_sw ~mcp_session_id state request_str)
+                    handle_request ~clock ~sw:call_sw ~task_sw:request_sw ~mcp_session_id
+                      state request_str)
                 in
                 respond_if_live response)
           with
@@ -1733,6 +1787,7 @@ let run_stdio ~handle_request ~sw ~env state =
                 handle_request
                   ~clock
                   ~sw
+                  ~task_sw:request_sw
                   ~mcp_session_id
                   state
                   request_str

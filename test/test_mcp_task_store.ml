@@ -364,25 +364,61 @@ let test_a_response_becomes_a_terminal_status () =
 let started_task_id json =
   Yojson.Safe.Util.(json |> member "result" |> member "taskId" |> to_string)
 
-let test_start_answers_before_the_call_finishes () =
+let answer ?(within = 0.) env ~sw ~base_path work =
+  R.answer ~sw ~clock:(Eio.Stdenv.clock env) ~within ~base_path ~owner
+    ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0) ~id:(`Int 9) work
+
+let within_test_time env f = Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. f
+
+let store_files ~base_path =
+  let dir = Filename.dirname (record_file ~base_path "x") in
+  if Sys.file_exists dir then Array.to_list (Sys.readdir dir) else []
+
+let lock_is_free ~base_path task_id =
+  match
+    File_lock_eio.try_with_liveness_lock
+      ~lock_path:(Filename.chop_suffix (record_file ~base_path task_id) ".json" ^ ".lock")
+      ignore
+  with
+  | Ok (File_lock_eio.Claimed ()) -> true
+  | Ok File_lock_eio.Held_elsewhere -> false
+  | Error _ -> false
+
+let rec wait_until_settled env ~base_path task_id =
+  if String.equal (read_disk_status ~base_path task_id) "working" then (
+    Eio.Time.sleep (Eio.Stdenv.clock env) 0.005;
+    wait_until_settled env ~base_path task_id)
+
+let finished_response = `Assoc [ "id", `Int 9; "result", `Assoc [ "content", `List [] ] ]
+
+let test_a_call_that_ends_in_time_leaves_no_task env () =
   with_base @@ fun base_path ->
+  within_test_time env @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let response =
+    answer env ~within:60. ~sw ~base_path (fun () ->
+      Eio.Fiber.yield ();
+      finished_response)
+  in
+  check yojson "the call's own response" finished_response response;
+  (match answer env ~within:60. ~sw ~base_path (fun () -> failwith "boom") with
+   | _ -> Alcotest.fail "expected the call's exception"
+   | exception Failure message -> check string_ "the call's own exception" "boom" message);
+  check (Alcotest.list string_) "nothing was stored" [] (store_files ~base_path)
+
+let test_a_slow_call_is_answered_before_it_ends env () =
+  with_base @@ fun base_path ->
+  within_test_time env @@ fun () ->
   Eio.Switch.run @@ fun server_sw ->
   let release, set_release = Eio.Promise.create () in
   let calls = ref 0 in
-  let released = ref false in
-  let run task_sw =
-    Eio.Switch.on_release task_sw (fun () -> released := true);
-    incr calls;
-    Eio.Promise.await release;
-    `Assoc [ "jsonrpc", `String "2.0"; "id", `Int 9; "result", `Assoc [ "content", `List [] ] ]
-  in
-  let settled, set_settled = Eio.Promise.create () in
   let response =
     Eio.Switch.run @@ fun _request_sw ->
-    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw:server_sw ~base_path ~owner
-      ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0) ~id:(`Int 9) run
+    answer env ~sw:server_sw ~base_path (fun () ->
+      incr calls;
+      Eio.Promise.await release;
+      finished_response)
   in
-  check Alcotest.int "returned before executing the call" 0 !calls;
   let task_id = started_task_id response in
   check string_ "answered while the call runs" "working" (read_disk_status ~base_path task_id);
   check yojson "answer is the task"
@@ -391,77 +427,103 @@ let test_start_answers_before_the_call_finishes () =
          :: S.task_fields (ok_or_fail (S.get ~base_path ~owner task_id))))
     (`Assoc (result_fields response));
   Eio.Promise.resolve set_release ();
-  Eio.Promise.await settled;
+  wait_until_settled env ~base_path task_id;
   check Alcotest.int "ran once" 1 !calls;
-  check Alcotest.bool "job resources released before settlement" true !released;
-  check string_ "completed when the call returned" "completed" (read_disk_status ~base_path task_id);
-  check bool_ "a finished task leaves no lock file" false
-    (Sys.file_exists
-       (Filename.chop_suffix (record_file ~base_path task_id) ".json" ^ ".lock"))
+  (match (ok_or_fail (S.get ~base_path ~owner task_id)).status with
+   | S.Completed result ->
+     check yojson "the call's own result" (`Assoc [ "content", `List [] ]) result
+   | S.Failed _ | S.Working -> Alcotest.fail "expected the call's result")
 
-let test_a_raising_call_is_recorded_as_failed () =
+let test_a_slow_call_that_raises_is_recorded_as_failed env () =
   with_base @@ fun base_path ->
+  within_test_time env @@ fun () ->
   Eio.Switch.run @@ fun sw ->
-  let settled, set_settled = Eio.Promise.create () in
+  let release, set_release = Eio.Promise.create () in
   let response =
-    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
-      ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0) ~id:(`Int 9)
-      (fun _task_sw -> failwith "boom")
+    answer env ~sw ~base_path (fun () ->
+      Eio.Promise.await release;
+      failwith "boom")
   in
-  Eio.Promise.await settled;
   let task_id = started_task_id response in
-  check string_ "failed" "failed" (read_disk_status ~base_path task_id);
+  Eio.Promise.resolve set_release ();
+  wait_until_settled env ~base_path task_id;
   match (ok_or_fail (S.get ~base_path ~owner task_id)).status with
   | S.Failed { code; _ } -> check Alcotest.int "internal error" (-32603) code
   | S.Completed _ | S.Working -> Alcotest.fail "a raising call must leave an error result"
 
-let test_a_cancel_during_the_call_keeps_its_result () =
+let test_a_cancel_during_the_call_keeps_its_result env () =
   with_base @@ fun base_path ->
+  within_test_time env @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let release, set_release = Eio.Promise.create () in
-  let settled, set_settled = Eio.Promise.create () in
   let response =
-    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
-      ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0) ~id:(`Int 9)
-      (fun _task_sw ->
-        Eio.Promise.await release;
-        `Assoc [ "result", `Assoc [] ])
+    answer env ~sw ~base_path (fun () ->
+      Eio.Promise.await release;
+      finished_response)
   in
   let task_id = started_task_id response in
   ignore (ok_or_fail (S.request_cancel ~base_path ~owner ~task_id ~now:t1));
   Eio.Promise.resolve set_release ();
-  Eio.Promise.await settled;
+  wait_until_settled env ~base_path task_id;
   check string_ "the call's own result" "completed" (read_disk_status ~base_path task_id)
 
-let test_worker_cancellation_is_recorded () =
-  with_base @@ fun base_path ->
-  let response =
-    Eio.Switch.run @@ fun sw ->
-    R.start ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0)
-      ~id:(`Int 9) (fun _task_sw -> raise (Eio.Cancel.Cancelled Exit))
-  in
-  let task_id = started_task_id response in
-  check string_ "worker cancellation is terminal" "failed"
-    (read_disk_status ~base_path task_id)
+let test_shutdown_ends_the_task_as_failed env () =
+  List.iter
+    (fun (label, stop) ->
+      with_base @@ fun base_path ->
+      within_test_time env @@ fun () ->
+      let task_id = ref None in
+      (match
+         Eio.Switch.run (fun sw ->
+           let response =
+             answer env ~sw ~base_path (fun () -> Eio.Fiber.await_cancel ())
+           in
+           task_id := Some (started_task_id response);
+           stop sw)
+       with
+       | () | (exception Exit) -> ());
+      match !task_id with
+      | None -> Alcotest.fail "expected a persisted task"
+      | Some task_id ->
+        check string_ label "failed" (read_disk_status ~base_path task_id))
+    [ ("the server's work ended", fun _sw -> ())
+    ; ("the server failed", fun sw -> Eio.Switch.fail sw Exit)
+    ]
 
-let test_shutdown_before_worker_starts_is_recorded () =
+let test_a_caller_that_leaves_first_stops_the_call env () =
   with_base @@ fun base_path ->
-  let task_id = ref None in
-  (match
-     Eio.Switch.run (fun sw ->
-       let response =
-         R.start ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0)
-           ~id:(`Int 9) (fun _task_sw -> Alcotest.fail "worker ran after shutdown")
-       in
-       task_id := Some (started_task_id response);
-       Eio.Switch.fail sw Exit)
-   with
-   | () -> Alcotest.fail "expected server switch failure"
-   | exception Exit -> ());
-  match !task_id with
-  | Some task_id ->
-    check string_ "shutdown is terminal" "failed" (read_disk_status ~base_path task_id)
-  | None -> Alcotest.fail "expected a persisted task"
+  within_test_time env @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let entered, set_entered = Eio.Promise.create () in
+  let stopped = ref false in
+  Eio.Fiber.first
+    (fun () ->
+      ignore
+        (answer env ~within:60. ~sw ~base_path (fun () ->
+           Eio.Promise.resolve set_entered ();
+           Fun.protect ~finally:(fun () -> stopped := true) (fun () ->
+             Eio.Fiber.await_cancel ())));
+      Alcotest.fail "a cancelled call must not be answered")
+    (fun () -> Eio.Promise.await entered);
+  check bool_ "stopped by the time the caller is gone" true !stopped;
+  check (Alcotest.list string_) "no task was made" [] (store_files ~base_path)
+
+let test_a_task_that_cannot_be_stored_is_answered_at_the_end env () =
+  with_base @@ fun base_path ->
+  within_test_time env @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  Unix.mkdir (Filename.concat base_path ".masc") 0o755;
+  (* The store needs a directory here. *)
+  Out_channel.with_open_bin (Filename.dirname (record_file ~base_path "x")) ignore;
+  let calls = ref 0 in
+  let response =
+    answer env ~sw ~base_path (fun () ->
+      incr calls;
+      Eio.Time.sleep (Eio.Stdenv.clock env) 0.05;
+      finished_response)
+  in
+  check yojson "the call's own response, late" finished_response response;
+  check Alcotest.int "ran once" 1 !calls
 
 (* --- the work lock --------------------------------------------------------- *)
 
@@ -529,24 +591,28 @@ let test_a_failed_check_changes_nothing () =
   Unix.rmdir records_lock;
   check_abandoned ~base_path task_id
 
-let test_an_outcome_that_was_not_written_becomes_failed () =
+let test_an_outcome_that_was_not_written_becomes_failed env () =
   with_base @@ fun base_path ->
+  within_test_time env @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let records_lock =
     Filename.concat (Filename.dirname (record_file ~base_path "x")) ".records.lock"
   in
-  let settled, set_settled = Eio.Promise.create () in
+  let release, set_release = Eio.Promise.create () in
   let response =
-    R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
-      ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0) ~id:(`Int 9)
-      (fun _task_sw ->
-        (* Writing the outcome needs this lock, and a directory cannot be one. *)
-        Unix.unlink records_lock;
-        Unix.mkdir records_lock 0o700;
-        `Assoc [ "result", `Assoc [] ])
+    answer env ~sw ~base_path (fun () ->
+      Eio.Promise.await release;
+      (* Writing the outcome needs this lock, and a directory cannot be one. *)
+      Unix.unlink records_lock;
+      Unix.mkdir records_lock 0o700;
+      finished_response)
   in
   let task_id = started_task_id response in
-  Eio.Promise.await settled;
+  check bool_ "held while the call runs" false (lock_is_free ~base_path task_id);
+  Eio.Promise.resolve set_release ();
+  while not (lock_is_free ~base_path task_id) do
+    Eio.Time.sleep (Eio.Stdenv.clock env) 0.005
+  done;
   Unix.rmdir records_lock;
   check string_ "the outcome is missing" "working" (read_disk_status ~base_path task_id);
   check_abandoned ~base_path task_id
@@ -669,7 +735,7 @@ let run_suite env =
         ; Alcotest.test_case "a failed check changes nothing" `Quick
             test_a_failed_check_changes_nothing
         ; Alcotest.test_case "an outcome that was not written becomes failed" `Quick
-            test_an_outcome_that_was_not_written_becomes_failed
+            (test_an_outcome_that_was_not_written_becomes_failed env)
         ; Alcotest.test_case "another process works until it dies" `Quick
             (test_another_process_works_until_it_dies env)
         ] )
@@ -690,18 +756,22 @@ let run_suite env =
             test_bad_requests_are_invalid_params
         ] )
     ; ( "runner"
-      , [ Alcotest.test_case "worker cancellation is recorded" `Quick
-            test_worker_cancellation_is_recorded
-        ; Alcotest.test_case "shutdown before worker starts is recorded" `Quick
-            test_shutdown_before_worker_starts_is_recorded
-        ; Alcotest.test_case "a response becomes a terminal status" `Quick
+      , [ Alcotest.test_case "a response becomes a terminal status" `Quick
             test_a_response_becomes_a_terminal_status
-        ; Alcotest.test_case "start answers before the call finishes" `Quick
-            test_start_answers_before_the_call_finishes
-        ; Alcotest.test_case "a raising call is recorded as failed" `Quick
-            test_a_raising_call_is_recorded_as_failed
+        ; Alcotest.test_case "a call that ends in time leaves no task" `Quick
+            (test_a_call_that_ends_in_time_leaves_no_task env)
+        ; Alcotest.test_case "a slow call is answered before it ends" `Quick
+            (test_a_slow_call_is_answered_before_it_ends env)
+        ; Alcotest.test_case "a slow call that raises is recorded as failed" `Quick
+            (test_a_slow_call_that_raises_is_recorded_as_failed env)
         ; Alcotest.test_case "a cancel during the call keeps its result" `Quick
-            test_a_cancel_during_the_call_keeps_its_result
+            (test_a_cancel_during_the_call_keeps_its_result env)
+        ; Alcotest.test_case "shutdown ends the task as failed" `Quick
+            (test_shutdown_ends_the_task_as_failed env)
+        ; Alcotest.test_case "a caller that leaves first stops the call" `Quick
+            (test_a_caller_that_leaves_first_stops_the_call env)
+        ; Alcotest.test_case "a task that cannot be stored is answered at the end" `Quick
+            (test_a_task_that_cannot_be_stored_is_answered_at_the_end env)
         ] )
     ]
 

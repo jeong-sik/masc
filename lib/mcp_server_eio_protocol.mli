@@ -127,6 +127,7 @@ val handle_request :
      Yojson.Safe.t) ->
   clock:'clk Eio.Resource.t ->
   sw:Eio.Switch.t ->
+  ?task_sw:Eio.Switch.t ->
   ?profile:tool_profile ->
   ?mcp_session_id:string ->
   ?otel_mcp_protocol_version:string ->
@@ -152,6 +153,12 @@ val handle_request :
     with the original error string in [data].
     [profile] defaults to [Full].
 
+    A [tools/call] from a client that declared the MCP task extension may be
+    answered with a [taskId] while the call goes on ({!Mcp_task_runner.answer}).
+    [sw] must then outlive the request, as the server's switch does. A
+    transport whose [sw] ends with the request passes [task_sw], and the call
+    runs under that one instead.
+
     [handle_call_tool_eio] and [handle_read_resource_eio]
     are passed in to break the cyclic dep between this
     module, {!Mcp_server_eio_call_tool}, and
@@ -176,6 +183,7 @@ val run_stdio :
   handle_request:
     (clock:([> float Eio.Time.clock_ty ] as 'clk) Eio.Resource.t ->
      sw:Eio.Switch.t ->
+     task_sw:Eio.Switch.t ->
      mcp_session_id:string option ->
      Mcp_server.server_state ->
      string ->
@@ -202,14 +210,15 @@ val run_stdio :
     Long-running calls execute in request-scoped fibers, allowing later
     messages and cancellation to be read while they run. Responses are
     serialized on stdout. Closing stdin cancels calls whose response has not
-    committed to stdout, then waits for committed response writes before releasing
-    connection-scoped state. The commit occurs under the output lock immediately
-    before the first write; it does not prove that any byte was delivered.
-    A peer that stops reading stdout can delay a graceful exit; the client may
-    terminate the process. Subscription delivery is retired before its
-    in-flight send is drained. Parent cancellation stops tracked subscription
-    sends, drains them and propagates to the caller unless the main loop has
-    already failed, in which case that original failure takes precedence.
+    committed to stdout, and calls that went on behind a [taskId], then waits
+    for committed response writes before releasing connection-scoped state.
+    The commit occurs under the output lock immediately before the first
+    write; it does not prove that any byte was delivered. A peer that stops
+    reading stdout can delay a graceful exit; the client may terminate the
+    process. Subscription delivery is retired before its in-flight send is
+    drained. Parent cancellation stops tracked subscription sends, drains them
+    and propagates to the caller unless the main loop has already failed, in
+    which case that original failure takes precedence.
     Process termination or a failed stdout can still interrupt a frame. Once
     a write fails, the output is unusable and no later message is written.
     Cancellation cannot undo an effect already sent to an external service. *)

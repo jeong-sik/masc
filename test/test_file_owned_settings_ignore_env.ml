@@ -137,6 +137,7 @@ let file_owned_keys =
   ; "transport.https_port"
   ; "transport.http_base_url"
   ; "transport.connector_preview_interval_sec"
+  ; "transport.mcp_task_after_sec"
   ; "transport.rate_limit_cleanup_interval_sec"
   ; "transport.rate_limit_entry_max_age_sec"
   ; "transport.rate_limit_max_entries"

@@ -505,6 +505,10 @@ channel_gate_max_content_bytes = 262144
 # Local batching of Slack and Discord previews in seconds, strictly positive.
 # A provider Retry-After takes precedence. Final replies skip local batching.
 connector_preview_interval_sec = 1.0
+# Seconds a tools/call may run, above 0, before a client that supports MCP tasks
+# gets a taskId to poll instead of waiting. The call goes on either way, and
+# every other client is answered when it ends.
+mcp_task_after_sec = 2.0
 # Maximum HTTP request body size accepted by the server, in bytes, at least 1
 # (20 MiB). Oversized requests respond with 413 Payload Too Large.
 max_body_bytes = 20971520

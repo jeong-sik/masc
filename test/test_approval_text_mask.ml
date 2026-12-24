@@ -270,6 +270,24 @@ let test_printed_arguments_hide_more_and_never_less () =
   List.iter
     (fun text -> check string "written as before" (log text) (shown text))
     [ "{ \"command\" : \"ls -la\" }"; {|{"note":"--password is a flag"}|}; {|{"command":"tool --password fa|}; "" ];
+  (* The lines of a private key in more than one string. *)
+  let line word = "-----" ^ word ^ " PRIVATE KEY-----" in
+  let first, last = line "BEGIN", line "END" in
+  let strings items = `List (List.map (fun item -> `String item) items) in
+  let password = "command", `String "tool --password fake1; run1" in
+  List.iter
+    (fun (what, json) ->
+       let text = Yojson.Safe.to_string (`Assoc json) in
+       List.iter
+         (fun value -> check bool (what ^ ": " ^ value) true (hides text value))
+         [ "fake1"; "fakebody"; "424242" ];
+       check bool (what ^ ": what comes behind the key is shown") false (hides text "run2"))
+    [ "a list", [ password; "lines", strings [ first; "fakebody"; last ]; "next", `String "run2" ]
+    ; "the arguments of a command", [ "argv", strings [ "tool"; "--password"; "fake1"; first; "fakebody"; last; "run2" ] ]
+    ; "a key given as a secret", [ "argv", strings [ "SSH_TOKEN=" ^ first; "fakebody"; last; "run2"; "--password"; "fake1" ] ]
+    ; "names and numbers", [ password; first, `Int 424242; "fakebody", `String last; "next", `String "run2" ]
+    ; "two keys", [ password; "lines", strings [ first; last ^ first; "fakebody"; last ^ " run2" ] ]
+    ];
   let once = shown front in
   check string "a second pass changes nothing" once (shown once)
 

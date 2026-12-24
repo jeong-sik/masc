@@ -373,12 +373,49 @@ and redact_arguments arguments =
   List.rev reversed
 ;;
 
-let rec map_strings on_string = function
-  | `String text -> `String (on_string text)
-  | `Assoc fields ->
-    `Assoc (List.map (fun (key, value) -> key, map_strings on_string value) fields)
-  | `List items -> `List (List.map (map_strings on_string) items)
-  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as json -> json
+(* [redact_text] on each string. A private key can have its lines in more than one
+   string. [redact_text] on the printed text hides all from the first line to the
+   last, and finds no first line once that string is masked. So all that is printed
+   behind an open key block is masked here, up to the line that ends the block. *)
+let mask_strings ~redact_text json =
+  let outside text = Secret_patterns.has_unclosed_pem_block text, redact_text text in
+  let on_text in_key text =
+    if not in_key
+    then outside text
+    else (
+      match Secret_patterns.find_pem_footer_end text with
+      | None -> true, mask
+      | Some past ->
+        let in_key, behind = outside (String.sub text past (String.length text - past)) in
+        in_key, mask ^ behind)
+  in
+  let on_name in_key name =
+    if in_key || Secret_patterns.has_unclosed_pem_block name
+    then on_text in_key name
+    else false, name
+  in
+  let rec on_json in_key = function
+    | `String text ->
+      let in_key, text = on_text in_key text in
+      in_key, `String text
+    | `Assoc fields ->
+      let in_key, fields =
+        List.fold_left_map
+          (fun in_key (name, value) ->
+             let in_key, name = on_name in_key name in
+             let in_key, value = on_json in_key value in
+             in_key, (name, value))
+          in_key
+          fields
+      in
+      in_key, `Assoc fields
+    | `List items ->
+      let in_key, items = List.fold_left_map on_json in_key items in
+      in_key, `List items
+    | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as json ->
+      in_key, if in_key then `String mask else json
+  in
+  snd (on_json false json)
 ;;
 
 (* [redact_text] masks a header to the end of its line, and printed arguments are
@@ -390,7 +427,7 @@ let redact_printed_arguments ~redact_text text =
   match Yojson.Safe.from_string text with
   | exception Yojson.Json_error _ -> redact_text text
   | json ->
-    let strings_masked = map_strings redact_text json in
+    let strings_masked = mask_strings ~redact_text json in
     let masked = redact_json strings_masked in
     if Yojson.Safe.equal strings_masked masked
     then redact_text text

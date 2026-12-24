@@ -702,7 +702,7 @@ describe('Keeper connections', () => {
     expect(view.queryByRole('button', { name: 'Linear 계정 추가' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: 'Slack 계정 추가' }))
     const form = within(view.getByRole('form', { name: 'Slack 계정 추가' }))
-    fireEvent.input(form.getByRole('textbox', { name: '계정 이름' }), { target: { value: 'work' } })
+    fireEvent.input(form.getByLabelText('계정 이름'), { target: { value: 'work' } })
     fireEvent.click(form.getByRole('button', { name: '로그인' }))
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toMatchObject({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', account: 'work' } })

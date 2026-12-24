@@ -11,6 +11,7 @@ type value_display =
   | Object_node of { count : int }
   | Array_node of { count : int }
   | String_val of string
+  | String_row of { text : string; first : bool }
   | Redacted_secret
   | Int_val of int
   | Float_val of float
@@ -31,6 +32,8 @@ let equal_value_display a b =
   | Object_node x, Object_node y -> Int.equal x.count y.count
   | Array_node x, Array_node y -> Int.equal x.count y.count
   | String_val x, String_val y -> String.equal x y
+  | String_row x, String_row y ->
+      Bool.equal x.first y.first && String.equal x.text y.text
   | Redacted_secret, Redacted_secret -> true
   | Int_val x, Int_val y -> Int.equal x y
   | Float_val x, Float_val y -> Float.equal x y
@@ -39,6 +42,7 @@ let equal_value_display a b =
   | ( Object_node _
     | Array_node _
     | String_val _
+    | String_row _
     | Redacted_secret
     | Int_val _
     | Float_val _
@@ -71,6 +75,7 @@ let format_value = function
   | Object_node { count } -> Printf.sprintf "{%d keys}" count
   | Array_node { count } -> Printf.sprintf "[%d items]" count
   | String_val s -> s
+  | String_row { text; first = _ } -> text
   | Redacted_secret -> "[REDACTED]"
   | Int_val n -> Int.to_string n
   | Float_val f -> Printf.sprintf "%g" f
@@ -157,6 +162,77 @@ let line_count ~max_depth json =
   in
   count max_depth 0 json
 
+(* Narrow panes cap the indent, so deep JSON never pushes keys and values past
+   the right edge. *)
+let max_indent_levels ~cols =
+  if cols >= 22 then (cols - 16) / 2 else Int.max 0 ((cols - 6) / 2)
+
+(* A long key never swallows ": <value>". *)
+let key_cap ~cols =
+  if cols >= 14 then
+    let val_reserve = Int.min 12 (cols / 3) in
+    Int.max 1 (cols - val_reserve - 2)
+  else Int.max 1 (cols - 2)
+
+let fits_one_row ~cols texts =
+  List.fold_left (fun sum text -> sum + Grapheme.display_width text) 0 texts <= cols
+
+let wrap_strings ~width lines =
+  let wrap (line : line) =
+    match line.value with
+    | Object_node _ | Array_node _ | String_row _ | Redacted_secret | Int_val _
+    | Float_val _ | Bool_val _ | Null_val -> [ line ]
+    | String_val s ->
+        (* Under the key: past the indent and the two columns of the dot. *)
+        let next_x = (2 * Int.min line.depth (max_indent_levels ~cols:width)) + 2 in
+        let first_x =
+          match line.key with
+          | None -> next_x
+          | Some key ->
+              let shown =
+                Grapheme.truncate_to_width
+                  ~max_width:(key_cap ~cols:(width - next_x))
+                  (Grapheme.reveal_hidden key)
+              in
+              next_x + Grapheme.display_width shown + 2
+        in
+        let wrap_from ~cols text = Grapheme.wrap_line ~width:(Int.max 1 cols) text in
+        let rec rows = function
+          | [] -> []
+          | [ last ] -> [ last ^ "\"" ]
+          | text :: rest -> (text ^ "\n") :: rows rest
+        in
+        let sources =
+          rows (String.split_on_char '\n' ("\"" ^ s)) |> List.map Grapheme.reveal_hidden
+        in
+        let texts =
+          match sources with
+          | [] -> []
+          | sources when fits_one_row ~cols:(width - first_x) sources -> [ s ]
+          | source :: rest ->
+              let head =
+                match wrap_from ~cols:(width - first_x) source with
+                | head :: _ -> head
+                | [] -> source
+              in
+              let taken = String.length head in
+              let left = String.sub source taken (String.length source - taken) in
+              let rest = if String.equal left "" then rest else left :: rest in
+              head :: List.concat_map (wrap_from ~cols:(width - next_x)) rest
+        in
+        (match texts with
+         | [] | [ _ ] -> [ line ]
+         | texts ->
+             List.mapi
+               (fun i text ->
+                 let first = Int.equal i 0 in
+                 { line with
+                   key = (if first then line.key else None);
+                   value = String_row { text; first } })
+               texts)
+  in
+  List.concat_map wrap lines
+
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
     (lines : line list) =
   let total = List.length lines in
@@ -223,12 +299,8 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
                       ~attrs:Attr.bold () )
               in
               let cx = ref (if has_selection_gutter then rect.x + 2 else rect.x) in
-              (* Indent guides — cap visual depth on narrow panes so deep JSON
-                 trees never push keys and values completely past the right edge. *)
-              let avail_cols = Int.max 0 (limit - !cx) in
               let max_indent_levels =
-                if avail_cols >= 22 then (avail_cols - 16) / 2
-                else Int.max 0 ((avail_cols - 6) / 2)
+                max_indent_levels ~cols:(Int.max 0 (limit - !cx))
               in
               if line.depth <= max_indent_levels then begin
                 for _ = 1 to line.depth do
@@ -257,31 +329,24 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
               end;
               (* Expand/collapse indicator *)
               if !cx + 2 <= limit then begin
-                if line.collapsible then
-                  let g =
-                    if line.expanded then Glyph.Expand_open
-                    else Glyph.Expand_closed
-                  in
-                  Cell_grid.put_glyph ~clip:row_rect grid ~x:!cx ~y:py
-                    ~style:muted_style g
-                else
-                  Cell_grid.put_glyph ~clip:row_rect grid ~x:!cx ~y:py
-                    ~style:muted_style Glyph.Separator_dot;
+                (match line.value with
+                 | String_row { first = false; text = _ } -> ()
+                 | String_row { first = true; text = _ }
+                 | Object_node _ | Array_node _ | String_val _ | Redacted_secret
+                 | Int_val _ | Float_val _ | Bool_val _ | Null_val ->
+                     Cell_grid.put_glyph ~clip:row_rect grid ~x:!cx ~y:py
+                       ~style:muted_style
+                       (if not line.collapsible then Glyph.Separator_dot
+                        else if line.expanded then Glyph.Expand_open
+                        else Glyph.Expand_closed));
                 cx := !cx + 2
               end;
-              (* Optional key — truncate cleanly so long keys never swallow ": <value>" *)
               (match line.key with
                | Some k when !cx < limit ->
                    let k_clean = Grapheme.reveal_hidden k in
-                   let rem = limit - !cx in
-                   let key_cap =
-                     if rem >= 14 then
-                       let val_reserve = Int.min 12 (rem / 3) in
-                       Int.max 1 (rem - val_reserve - 2)
-                     else Int.max 1 (rem - 2)
-                   in
                    let k_fit =
-                     Grapheme.truncate_to_width ~max_width:key_cap k_clean
+                     Grapheme.truncate_to_width
+                       ~max_width:(key_cap ~cols:(limit - !cx)) k_clean
                    in
                    let adv_k =
                      Cell_grid.put_text ~clip:row_rect grid ~x:!cx ~y:py
@@ -323,6 +388,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ?(scroll = 0) ?selected
                     in
                     put_val muted_style summary
                 | String_val s -> put_val str_style ("\"" ^ s ^ "\"")
+                | String_row { text; first = _ } -> put_val str_style text
                 | Redacted_secret -> put_val redact_style "[redacted]"
                 | Int_val n -> put_val num_style (Int.to_string n)
                 | Float_val f -> put_val num_style (Printf.sprintf "%g" f)

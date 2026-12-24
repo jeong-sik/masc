@@ -19325,13 +19325,13 @@ let test_ux_sweep_12_fixes () =
       id = "gate-b1";
       keeper = "beta";
       tool_name = "shell";
-      input_preview = Some "beta cmd 1";
+      input_json = "beta cmd 1";
       waiting_s = Some 10.0;
       phase = "pending";
     }
   in
   let g_beta2 : Wire_gate.gate_pending =
-    { g_beta1 with id = "gate-b2"; input_preview = Some "beta cmd 2" }
+    { g_beta1 with id = "gate-b2"; input_json = "beta cmd 2" }
   in
   let m_inbox_filt =
     let attn =
@@ -30262,7 +30262,7 @@ let () =
                         id = "appr-1";
                         keeper = "alpha";
                         tool_name = "Bash";
-                        input_preview = Some "{}";
+                        input_json = "{}";
                         waiting_s = Some 4.0;
                         phase = "blocked";
                       };

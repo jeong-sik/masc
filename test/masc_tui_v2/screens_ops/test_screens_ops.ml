@@ -1369,7 +1369,7 @@ let test_inbox_approval_shows_what_runs () =
            id = "held";
            keeper = "alpha";
            tool_name = "bash";
-           input_preview = Some input;
+           input_json = input;
            waiting_s = None;
            phase = "pending";
          })
@@ -1408,6 +1408,62 @@ let test_inbox_approval_shows_what_runs () =
     [ "{3 keys}"; "[REDACTED]"; "[REDACTED]"; "{2 keys}"; "[REDACTED]"; "[REDACTED]" ]
     (Json_tree.flatten (Yojson.Safe.from_string named)
      |> List.map (fun line -> snd (Json_tree.copy_payload_of_line line)))
+
+(* A Gate request names the working folder before the command. *)
+let test_inbox_gate_shows_whole_command () =
+  let folder = "/" ^ String.concat "/" (List.init 30 (Printf.sprintf "folder-%02d")) in
+  let command = "deploy --password Hunter2 " ^ String.make 400 'x' ^ "\n./last.sh" in
+  let input_json =
+    `Assoc
+      [ ("schema", `String "masc.keeper_gate.request.v1")
+      ; ("input", `Assoc [ ("cwd", `String folder); ("command", `String command) ])
+      ; ("network_mode", `String "last-row")
+      ]
+    |> Yojson.Safe.to_string
+  in
+  let gate : Wire_gate.gate_pending =
+    { id = "held"; keeper = "alpha"; tool_name = "Execute"; input_json
+    ; waiting_s = None; phase = "pending"
+    }
+  in
+  let attention =
+    Attention.rebuild ~asks:[] ~tool_approvals:[] ~gate_pending:[ gate ] ~goals:[]
+      Attention.empty
+  in
+  Alcotest.(check (list bool)) "the row in the list starts with the command" [ true ]
+    (List.map
+       (fun (e : Attention.entry) -> String.starts_with ~prefix:"deploy " e.summary)
+       attention.items);
+  List.iter
+    (fun (cols, rows) ->
+      let label = Printf.sprintf "%dx%d: " cols rows in
+      let m0 = make_populated_model ~cols ~rows ~lang:Say.Lang_en in
+      let m =
+        { m0 with
+          nav = { m0.nav with workspace = Nav.Work; pane_index = 1 };
+          work = Work_store.set_tab Nav.Work_inbox m0.work;
+          attention = { attention with triage_index = 0 };
+        }
+      in
+      let at scroll =
+        let m = { m with work = { m.work with detail_scroll_offset = scroll } } in
+        (* The part of the terminal that the app gives the screen. *)
+        let rect = Surface_frame.ui_body_rect m in
+        grid_all_text
+          (render_to_grid ~cols ~rows (fun ~cache ~rect:_ grid ->
+               Screen_work.render ~model:m ~cache ~rect grid))
+      in
+      let last = Work_scroll_limits.work_detail_max_scroll m in
+      let screens = List.init (last + 1) at in
+      let shown needle = List.exists (contains_sub ~needle) screens in
+      Alcotest.(check bool) (label ^ "the start of the command") true
+        (shown "command: \"deploy");
+      Alcotest.(check bool) (label ^ "the end of the command") true (shown "./last.sh");
+      Alcotest.(check bool) (label ^ "the password") false (shown "Hunter2");
+      Alcotest.(check (list int)) (label ^ "the scroll ends on the last row") [ last ]
+        (List.mapi (fun i text -> (i, contains_sub ~needle:"last-row" text)) screens
+         |> List.filter_map (fun (i, seen) -> if seen then Some i else None)))
+    [ (180, 40); (120, 30); (80, 24) ]
 
 let test_p1_inbox_truncated_secrets_scrubbed () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
@@ -3919,6 +3975,8 @@ let () =
             `Quick test_work_all_subtabs;
           Alcotest.test_case "inbox approval shows what runs"
             `Quick test_inbox_approval_shows_what_runs;
+          Alcotest.test_case "a Gate call shows its whole command past a long folder"
+            `Quick test_inbox_gate_shows_whole_command;
           Alcotest.test_case "Inbox truncated/non-JSON secret scrubbing" `Quick
             test_p1_inbox_truncated_secrets_scrubbed;
           Alcotest.test_case "Tool approval card shows hidden characters as marks" `Quick

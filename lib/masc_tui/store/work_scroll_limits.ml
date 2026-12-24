@@ -320,7 +320,7 @@ let work_detail_max_scroll (m : Model.t) =
                 let jt_max =
                   if after_q > 2 then
                     let jt_h = max 0 (after_q - 2) in
-                    let lines = Detail_text.approval_lines ~key:"args" ta.args_preview in
+                    let lines = Detail_text.approval_lines ~key:"args" ~width:w ta.args_preview in
                     if jt_h <= 0 then 0 else max 0 (List.length lines - jt_h)
                   else 0
                 in
@@ -333,8 +333,7 @@ let work_detail_max_scroll (m : Model.t) =
                 let jt_h = max 0 (avail_h - 2 - meta_rows) in
                 if jt_h <= 0 then 0
                 else
-                  let raw_in = Option.value g.input_preview ~default:"{}" in
-                  let lines = Detail_text.approval_lines ~key:"input" raw_in in
+                  let lines = Detail_text.approval_lines ~key:"input" ~width:w g.input_json in
                   max 0 (List.length lines - jt_h)
             | Attention.Payload_ask ask ->
                 let ctx_md =

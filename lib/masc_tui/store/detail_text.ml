@@ -6,24 +6,29 @@ let markdown_max_scroll ~theme ~width ~height ?embeds text =
     let lines = Masc_tui_ui.Markdown.render_lines ~width ~theme ?embeds text in
     max 0 (List.length lines - height)
 
-let approval_lines ~key raw =
-  let trimmed = String.trim raw in
-  let json =
-    if String.equal trimmed "" then `Assoc [ (key, `String "(empty)") ]
-    else
-      match Yojson.Safe.from_string trimmed with
-      | json -> json
-      | exception Yojson.Json_error _ -> `Assoc [ (key, `String raw) ]
-  in
-  Secret_key_name.mask_json json
-  |> Approval_text_mask.redact_json ~redact_text:Secret_patterns.redact_text
-  |> Command_secret_mask.redact_json
-  |> Masc_tui_ui.Json_tree.flatten ~max_depth:3 ~redact_secrets:false
+let approval_lines_uncached ~key ~width raw =
+  Approval_input.masked_json ~key raw
+  |> Masc_tui_ui.Json_tree.flatten ~max_depth:max_int ~redact_secrets:false
   |> List.map (fun (line : Masc_tui_ui.Json_tree.line) ->
          match line.value with
          | String_val "[REDACTED]" -> { line with value = Redacted_secret }
-         | String_val _ | Object_node _ | Array_node _ | Redacted_secret
+         | String_val _ | String_row _ | Object_node _ | Array_node _ | Redacted_secret
          | Int_val _ | Float_val _ | Bool_val _ | Null_val -> line)
+  |> Masc_tui_ui.Json_tree.wrap_strings ~width
+
+(* Every frame asks for these rows twice, to draw them and to measure their scroll,
+   and a held call can carry a whole file. *)
+let last_approval_lines = Atomic.make None
+
+let approval_lines ~key ~width raw =
+  match Atomic.get last_approval_lines with
+  | Some (key', width', raw', lines)
+    when Int.equal width width' && String.equal key key' && String.equal raw raw' ->
+      lines
+  | Some _ | None ->
+      let lines = approval_lines_uncached ~key ~width raw in
+      Atomic.set last_approval_lines (Some (key, width, raw, lines));
+      lines
 
 let strip_trailing_colon_store s =
   let t = String.trim s in

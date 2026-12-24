@@ -298,6 +298,7 @@ let tool_output_display_lines_uncached ~(theme : Theme.t) ~tools_mode ~width raw
               | Json_tree.Object_node { count } -> Printf.sprintf "{%d keys}" count
               | Json_tree.Array_node { count } -> Printf.sprintf "[%d items]" count
               | Json_tree.String_val s -> s
+              | Json_tree.String_row { text; first = _ } -> text
               | Json_tree.Redacted_secret -> "[redacted]"
               | Json_tree.Int_val n -> Int.to_string n
               | Json_tree.Float_val f -> Printf.sprintf "%g" f

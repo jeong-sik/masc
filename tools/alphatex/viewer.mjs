@@ -148,7 +148,8 @@ try {
     if (audioMaxBytes !== undefined && !(Number.isSafeInteger(audioMaxBytes) && audioMaxBytes > 0)) {
       throw new Error(`--audio-max-bytes must be a positive integer, not ${limit}`)
     }
-    const { readScore, renderScore, engineVersion } = await import('./engine.mjs')
+    const { renderScore, engineVersion } = await import('./engine.mjs')
+    const { readScore } = await import('./score-reader.mjs')
     let score
     try {
       ({ score } = readScore(sources[index]))

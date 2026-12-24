@@ -319,7 +319,7 @@ process.stdout.write(bytes.toString('base64'))
         # projection and prove the added part is independent of the source.
         make_score = r'''
 import * as alphaTab from '@coderline/alphatab'
-import { readScore } from './engine.mjs'
+import { readScore } from './score-reader.mjs'
 const { score } = readScore(String.raw`\tempo 80 \track "Rhythm guitar" \ro :4 0.6 r r r | \tempo 120 \ts 3 4 \rc 2 2.6 r r`)
 process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64'))
 '''

@@ -2,7 +2,14 @@ type metadata = {
   id : string;
   title : string; revision : string; description : string option;
   ui_category : Lane_addon_category.t option;
+  carried : Lane_addon_carried.id option;
 }
+
+let metadata_of_package (package : Lane_addon_types.package) =
+  { id = package.id; title = package.title; revision = package.revision;
+    description = package.presentation.description; ui_category = package.ui_category;
+    carried = Lane_addon_carried.same_package package }
+
 type image_state =
   | Image_available
   | Image_unverified of string
@@ -103,7 +110,9 @@ let to_json snapshot =
         "manifest_path",`String manifest_path; "id",`String metadata.id; "title",`String metadata.title;
         "revision",`String metadata.revision; "description",nullable metadata.description]
         @ (match metadata.ui_category with None -> []
-           | Some category -> ["ui_category", Lane_addon_category.to_json category]))
+           | Some category -> ["ui_category", Lane_addon_category.to_json category])
+        @ (match metadata.carried with None -> []
+           | Some carried -> ["carried", `String (Lane_addon_carried.name carried)]))
         @ image answer) in
   `Assoc ["root",`String snapshot.root; "entries",`List (List.map entry snapshot.entries)]
 
@@ -166,8 +175,14 @@ let of_json json =
               | [_,value] -> Lane_addon_category.of_json value |> Result.map Option.some
               | _::_::_ -> Error "duplicate ui_category")
           | _ -> Error "expected catalog object" in
+        let* carried = match json with
+          | `Assoc fields when List.mem_assoc "carried" fields ->
+              let* name = text "carried" json in
+              Option.to_result ~none:("unknown carried package: " ^ name) (Lane_addon_carried.of_name name)
+              |> Result.map Option.some
+          | _ -> Ok None in
         let* image = image json in
-        Ok (Package {manifest_path;metadata={id;title;revision;description;ui_category};image})
+        Ok (Package {manifest_path;metadata={id;title;revision;description;ui_category;carried};image})
     | _ -> Error "unknown catalog entry kind" in
   let* root = text "root" json in
   let* raw = field "entries" json in

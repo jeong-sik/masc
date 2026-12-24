@@ -156,9 +156,7 @@ let package_catalog_payload state fields =
   let discover () =
     Lane_addon_catalog.discover ~base_path ~root:(Config_dir_resolver.packages_dir ~base_path)
       ~load_package:(fun ~path -> load ~path
-        |> Result.map (fun (package : Lane_addon_types.package) -> Lane_addon_catalog.{
-          id=package.id; title=package.title; revision=package.revision; description=package.presentation.description;
-          ui_category=package.ui_category})) in
+        |> Result.map Lane_addon_catalog.metadata_of_package) in
   match images with
   | Images_not_asked ->
       let* catalog = Systhread_host.run ~label:__FUNCTION__ discover in

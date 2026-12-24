@@ -65,13 +65,13 @@ export function visibleMachineStreamSources(
   return spectator !== null ? [spectator] : []
 }
 
-/** The packages in `Lane_addon_carried.all` that this form offers, by `Lane_addon_carried.name`. */
+/** The packages in `Lane_addon_carried.all` that this form offers by itself, by `Lane_addon_carried.name`.
+ * The list of installed packages opens the form for the others. */
 export const CARRIED_PACKAGES = ['candle-appraiser'] as const
-export type CarriedPackageName = (typeof CARRIED_PACKAGES)[number]
 
 export type DeclarationPackageRef =
   | { readonly kind: 'manifest_path'; readonly manifestPath: string }
-  | { readonly kind: 'package'; readonly packageName: CarriedPackageName }
+  | { readonly kind: 'package'; readonly packageName: string }
 
 export interface InitialDeclarationInput {
   readonly id: string

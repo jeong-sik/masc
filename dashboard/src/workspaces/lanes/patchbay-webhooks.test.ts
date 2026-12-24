@@ -1728,7 +1728,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const tokenMatch = filledCmd.match(/MASC_SIGNAL_HTTP_TOKEN='([^']+)'/)
     expect(tokenMatch).not.toBeNull()
     const bridgeToken = tokenMatch![1]!
-    expect(bridgeToken).not.toBe('<WS-토큰>')
+    expect(bridgeToken).not.toBe('<로컬-토큰>')
     expect(Array.from(view.container.querySelectorAll('button')).some((b) =>
       b.textContent?.includes('서명 키 다시 저장'),
     )).toBe(true)
@@ -1741,7 +1741,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(wipedCmd).not.toContain(step3Secret)
     expect(wipedCmd).not.toContain(bridgeToken)
     expect(wipedCmd).toContain("'<저장한-키>'")
-    expect(wipedCmd).toContain("'<WS-토큰>'")
+    expect(wipedCmd).toContain("'<로컬-토큰>'")
     expect(view.queryByTestId('pb-wiz-clear-secret')).toBeNull()
     expect(view.queryByTestId('pb-wiz-fill-secret')).toBeNull()
     expect(Array.from(view.container.querySelectorAll('button')).some((b) =>
@@ -2963,7 +2963,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-git_watch')) })
     await act(async () => { fireEvent.input(view.getByTestId('pb-wiz-signal-arg'), { target: { value: '/project/b' } }) })
     await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
-    expect(view.getByTestId('pb-wiz-command').textContent).toContain("--git-watch='/project/b'")
+    expect(view.getByTestId('pb-wiz-command').textContent).toContain('"arg":"/project/b"')
     expect(view.container.querySelector('.pb-wiz-wire-node:last-child strong')?.textContent).toBe('keeper:review.in.ops')
     view.rerender(drawer(['git-watch', 'git-watch-2']))
     await act(async () => { fireEvent.click(view.getByTestId('pb-wh-mode-signals')) })

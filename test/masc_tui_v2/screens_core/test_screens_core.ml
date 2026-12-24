@@ -156,6 +156,7 @@ let populated_model ~cols ~rows ~lang =
       project = Some "masc";
       version = Some "0.77.1";
       scorecard_24h = scorecard;
+      tasks_done_24h_by_assignee = None;
       groups = [];
     }
   in

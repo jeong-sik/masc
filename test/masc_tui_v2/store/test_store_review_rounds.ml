@@ -1545,6 +1545,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
           turns_24h = Observed.unreported;
           cost_24h_usd = Observed.unreported;
         };
+      tasks_done_24h_by_assignee = None;
       groups = [];
     }
   in

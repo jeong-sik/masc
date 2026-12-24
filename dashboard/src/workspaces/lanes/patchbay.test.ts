@@ -5594,6 +5594,37 @@ describe('PatchbayRack DOM integration', () => {
         .toEqual([[true, undefined], [false, 'first-save']])
     })
 
+    it('shows the next patch it hears of after a patch whose first save ended on another rack is deleted', async () => {
+      const empty = { ...withRules([]), patches: [] }
+      const patch = blankRackSnapshot().patches[0]!
+      const saved = { ...patch, id: 'patch-1' }
+      const revision = 'first-save'
+      const first = makeMockTransport([])
+      let finish!: () => void
+      const held = new Promise<void>(resolve => { finish = resolve })
+      vi.mocked(first.savePatch).mockImplementationOnce(async () => {
+        await held
+        return ok({ kind: 'saved', patch: { ...saved, revision } })
+      })
+      await mountRack(empty, { transport: first })
+      await connectByDrag()
+      await save()
+      await leaveRack()
+      const next: { current: PatchbaySnapshot } = { current: { ...empty, patches: [{ ...saved, revision }] } }
+      const shown = vi.fn()
+      const { transport, send } = await mountListening(empty, next, shown)
+      await act(async () => { finish() })
+      await send(patchbayChanged())
+      await waitFor(() => expect(q('patchbay-delete-btn')).not.toBeNull())
+      vi.mocked(transport.deletePatch).mockResolvedValueOnce(ok({ kind: 'deleted', id: saved.id }))
+      await click(q('patchbay-delete-btn')!)
+      await click(q('patchbay-delete-btn')!)
+      expect(transport.deletePatch).toHaveBeenCalledWith(saved.id, revision)
+      next.current = { ...empty, patches: [{ ...patch, id: 'heard', name: 'heard' }] }
+      await send(patchbayChanged())
+      await waitFor(() => expect(shown).toHaveBeenLastCalledWith('heard'))
+    })
+
     it('never writes an existing document without its version', async () => {
       const transport = makeMockTransport([])
       const snapshot = withRules([rule])

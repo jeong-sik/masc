@@ -183,6 +183,26 @@ let search_posts store ~predicate ~limit : post list =
       collect (Recent_post_set.to_seq store.recent_post_index) limit []))
 ;;
 
+let recent_posts_by_author store ~author_matches ~limit : post list =
+  maybe_sweep store;
+  with_lock store (fun () ->
+    Author_map.fold
+      (fun author keys newest_first ->
+         if author_matches author
+         then
+           Seq.sorted_merge
+             compare_recent_post_key
+             (Recent_post_set.to_seq keys)
+             newest_first
+         else newest_first)
+      store.recent_posts_by_author
+      Seq.empty
+    |> Seq.filter_map (fun (key : recent_post_key) ->
+      Hashtbl.find_opt store.posts key.recent_post_id)
+    |> Seq.take (max 0 limit)
+    |> List.of_seq)
+;;
+
 (** Count posts with [created_at] in [[since, until]] by walking
     [store.recent_post_index] ([created_at DESC]) and stopping once keys drop
     below [since]. Avoids copying or re-sorting the full post table and has no

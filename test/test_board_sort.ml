@@ -246,6 +246,53 @@ let test_updated_cursor_range_lifecycle () =
     (20.0, Some "p-a") (Board.current_post_cursor store)
 ;;
 
+(* An author's posts are found among that author's, whatever the others wrote,
+   and the split follows a new author, a deletion and a rebuild. *)
+let test_recent_posts_by_author_lifecycle () =
+  Eio_main.run @@ fun _env ->
+  let base_path = Filename.temp_dir "masc-board-author-" "" in
+  Fun.protect ~finally:(fun () -> Unix.rmdir base_path) @@ fun () ->
+  let store = Board.create_store ~base_path () in
+  let post ~author id created_at =
+    { (make_post ~id ~created_at ~votes_up:0 ~votes_down:0 ~reply_count:0 ())
+      with author = agent_id_exn author }
+  in
+  let ada_old = post ~author:"ada" "p-ada-1" 1.0 in
+  let ada_new = post ~author:"ada" "p-ada-2" 5.0 in
+  let alias = post ~author:"Ada" "p-alias" 3.0 in
+  List.iter (Board.put_post store) [ ada_new; alias; ada_old ];
+  for index = 1 to 50 do
+    Board.put_post store
+      (post ~author:"bea" (Printf.sprintf "p-bea-%d" index) (10.0 +. float_of_int index))
+  done;
+  let asked = ref 0 in
+  let by_ada ?(limit = 10) () =
+    asked := 0;
+    Board.recent_posts_by_author store ~limit ~author_matches:(fun author ->
+      incr asked;
+      String.equal "ada" (String.lowercase_ascii (Board.Agent_id.to_string author)))
+    |> List.map (fun (p : Board.post) -> Board.Post_id.to_string p.id)
+  in
+  let ids = Alcotest.(list string) in
+  Alcotest.check ids "both spellings, newest first" [ "p-ada-2"; "p-alias"; "p-ada-1" ] (by_ada ());
+  Alcotest.(check int) "each author is asked about once" 3 !asked;
+  Alcotest.check ids "the limit keeps the newest" [ "p-ada-2"; "p-alias" ] (by_ada ~limit:2 ());
+  Alcotest.check ids "a nonpositive limit returns nothing" [] (by_ada ~limit:(-1) ());
+  Board.put_post store { alias with author = agent_id_exn "bea" };
+  Alcotest.check ids "a post given to another author leaves" [ "p-ada-2"; "p-ada-1" ] (by_ada ());
+  Board.put_post store { ada_old with votes_up = 3 };
+  Alcotest.check ids "a vote moves nothing" [ "p-ada-2"; "p-ada-1" ] (by_ada ());
+  Hashtbl.remove store.Board.posts "p-ada-2";
+  Board.unindex_hot_post store ada_new;
+  Alcotest.check ids "a deleted post leaves" [ "p-ada-1" ] (by_ada ());
+  Board.rebuild_hot_post_index store;
+  Alcotest.check ids "a rebuild finds the same" [ "p-ada-1" ] (by_ada ());
+  Hashtbl.remove store.Board.posts "p-ada-1";
+  Board.unindex_hot_post store ada_old;
+  Alcotest.check ids "the last post leaves" [] (by_ada ());
+  Alcotest.(check int) "an author with no post is not asked about" 1 !asked
+;;
+
 let test_count_posts_in_window_uses_recent_index () =
   Eio_main.run @@ fun _env ->
   let base_path = Filename.temp_dir "masc-board-window-" "" in
@@ -317,6 +364,8 @@ let () =
         ; Alcotest.test_case "updated cursor range lifecycle" `Quick test_updated_cursor_range_lifecycle
         ; Alcotest.test_case "indexed reads across votes, deletions, and reloads" `Quick
             test_indexed_reads_lifecycle_across_votes_deletions_and_reloads
+        ; Alcotest.test_case "an author's recent posts across changes" `Quick
+            test_recent_posts_by_author_lifecycle
         ; Alcotest.test_case "count_posts_in_window uses recent index" `Quick
             test_count_posts_in_window_uses_recent_index
         ] )

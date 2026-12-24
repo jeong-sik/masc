@@ -56,6 +56,7 @@ let create_store_on_binding workspace_binding posts_source_io comments_source_io
   ; hot_post_index = Hot_post_set.empty
   ; updated_post_index = Updated_post_set.empty
   ; recent_post_index = Recent_post_set.empty
+  ; recent_posts_by_author = Author_map.empty
   ; comments_by_post = Hashtbl.create 1024
   ; reactions = Hashtbl.create 4096
   ; rewrites_due = Rewrites.empty
@@ -139,11 +140,34 @@ let unindex_post_origin store (post : post) =
      | None -> ())
 ;;
 
+let add_to_author (post : post) by_author =
+  Author_map.update
+    post.author
+    (fun kept ->
+       Some
+         (Recent_post_set.add
+            (recent_post_key_of_post post)
+            (Option.value kept ~default:Recent_post_set.empty)))
+    by_author
+;;
+
+let remove_from_author (post : post) by_author =
+  Author_map.update
+    post.author
+    (function
+      | None -> None
+      | Some kept ->
+        let kept = Recent_post_set.remove (recent_post_key_of_post post) kept in
+        if Recent_post_set.is_empty kept then None else Some kept)
+    by_author
+;;
+
 let index_hot_post store (post : post) =
   store.hot_post_index <-
     Hot_post_set.add (hot_post_key_of_post post) store.hot_post_index;
   store.recent_post_index <-
     Recent_post_set.add (recent_post_key_of_post post) store.recent_post_index;
+  store.recent_posts_by_author <- add_to_author post store.recent_posts_by_author;
   store.updated_post_index <-
     Updated_post_set.add (updated_post_key_of_post post) store.updated_post_index
 ;;
@@ -153,6 +177,7 @@ let unindex_hot_post store (post : post) =
     Hot_post_set.remove (hot_post_key_of_post post) store.hot_post_index;
   store.recent_post_index <-
     Recent_post_set.remove (recent_post_key_of_post post) store.recent_post_index;
+  store.recent_posts_by_author <- remove_from_author post store.recent_posts_by_author;
   store.updated_post_index <-
     Updated_post_set.remove (updated_post_key_of_post post) store.updated_post_index
 ;;
@@ -174,6 +199,13 @@ let reindex_hot_post store ~(previous : post) ~(updated : post) =
       store.recent_post_index
       |> Recent_post_set.remove prev_recent
       |> Recent_post_set.add next_recent;
+  if compare_recent_post_key prev_recent next_recent <> 0
+     || Agent_id.compare previous.author updated.author <> 0
+  then
+    store.recent_posts_by_author <-
+      store.recent_posts_by_author
+      |> remove_from_author previous
+      |> add_to_author updated;
   if not (Float.equal previous.updated_at updated.updated_at)
      || not (String.equal (Post_id.to_string previous.id) (Post_id.to_string updated.id))
   then
@@ -193,17 +225,19 @@ let put_post store (post : post) =
 ;;
 
 let rebuild_hot_post_index store =
-  let hot_index, recent_index, updated_index =
+  let hot_index, recent_index, by_author, updated_index =
     Hashtbl.fold
-      (fun _ (post : post) (hot_acc, recent_acc, updated_acc) ->
+      (fun _ (post : post) (hot_acc, recent_acc, author_acc, updated_acc) ->
          ( Hot_post_set.add (hot_post_key_of_post post) hot_acc
          , Recent_post_set.add (recent_post_key_of_post post) recent_acc
+         , add_to_author post author_acc
          , Updated_post_set.add (updated_post_key_of_post post) updated_acc ))
       store.posts
-      (Hot_post_set.empty, Recent_post_set.empty, Updated_post_set.empty)
+      (Hot_post_set.empty, Recent_post_set.empty, Author_map.empty, Updated_post_set.empty)
   in
   store.hot_post_index <- hot_index;
   store.recent_post_index <- recent_index;
+  store.recent_posts_by_author <- by_author;
   store.updated_post_index <- updated_index
 ;;
 

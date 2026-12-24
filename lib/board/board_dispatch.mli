@@ -350,7 +350,8 @@ val list_recent_posts_matching_author_unchecked :
 (** Full-history author query with predicate-before-limit semantics. Results
     are newest-first by [created_at]. The typed predicate lets the caller keep
     canonical identity ownership without routing through the public
-    substring-based author search. *)
+    substring-based author search. It is asked once for each author, not for
+    each post. *)
 
 val list_posts_after_cursor_unchecked : float * string option -> Board.post list
 (** Internal observer range in [updated_at ASC, post_id ASC] order, exclusive

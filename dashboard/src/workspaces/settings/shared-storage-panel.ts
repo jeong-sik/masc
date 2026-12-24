@@ -448,9 +448,9 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
           blocked=${blocked}
           onConnect=${connectS3}
         />
-        <${StorageCloudOAuth} googleDriveFolder=${googleDriveFolder} />
       `}
       ${!addon && html`<${RegistrationGuide} expanded=${observed?.length === 0 && presets.length === 0} />`}
+      ${!addon && !keeper && allowed && html`<${StorageCloudOAuth} googleDriveFolder=${googleDriveFolder} />`}
     </section>
   `
 }

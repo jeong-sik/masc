@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Cloud, ExternalLink, KeyRound, Link2, Plus } from 'lucide-react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { OAuthClientSetupGuide, setupShowsCallback } from '../../components/common/oauth-client'
@@ -768,14 +768,13 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   }
 
   return html`
-    <section className="storage-quick storage-oauth" aria-label="클라우드 드라이브 OAuth 연결" aria-busy=${loading}>
+    <${Fragment}>
+    <h2>Keeper에 클라우드 계정 연결하기</h2>
+    <section className="storage-quick storage-oauth" aria-label="Keeper에 클라우드 계정 연결하기" aria-busy=${loading}>
       <div className="storage-row">
-        <div>
-          <h3><${Cloud} size=${16} aria-hidden="true" /> 클라우드 드라이브 OAuth 연결</h3>
-          <p className="storage-note">
-            macOS·Linux·Docker 어디서나 데스크톱 동기화 앱 없이 브라우저 OAuth 인증으로 Google Drive·Dropbox·Box를 Keeper에 연결합니다.
-          </p>
-        </div>
+        <p className="storage-note">
+          고른 Keeper가 자기 계정으로 Google Drive·Dropbox·Box의 파일을 씁니다. 데스크톱 앱이 없는 서버에서도 브라우저로 로그인합니다.
+        </p>
         ${keepers.length > 0 && html`
           <label className="storage-oauth-keeper">
             <span>대상 Keeper</span>
@@ -1313,5 +1312,6 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
         })}
       </div>
     </section>
+    </${Fragment}>
   `
 }

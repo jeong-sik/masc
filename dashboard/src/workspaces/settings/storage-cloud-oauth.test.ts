@@ -312,7 +312,7 @@ async function expectHiddenAfterFailedRead(path: string) {
     const result = await get.mock.results[index]!.value
     expect(result.ok).toBe(false)
   })
-  expect(view.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
+  expect(view.queryByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' })).toBeNull()
 }
 
 describe('Cloud Drive OAuth inside Settings -> Storage', () => {
@@ -335,18 +335,22 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     const server = setupCloudOAuthHost()
     server.keepers = []
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
     const card = section.getByText('Dropbox').closest('[data-oauth-provider]')
     expect(card?.textContent).toContain('대상 Keeper 필요')
     expect(card?.textContent).not.toContain('OAuth 바로 가능')
     expect(section.queryByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeNull()
+    // It is a job of its own, after every way to connect a folder.
+    const heading = view.getByRole('heading', { name: 'Keeper에 클라우드 계정 연결하기' })
+    const lastWay = view.getByText('고급: 임의 경로·CLI로 폴더 등록·해제하기')
+    expect(lastWay.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('shows the declared app-making page before any Keeper exists', async () => {
     const server = setupCloudOAuthHost()
     server.keepers = []
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
     fireEvent.click(section.getByRole('button', { name: 'Google Drive OAuth 앱 설정' }))
     const form = within(section.getByRole('form', { name: 'Google Drive OAuth 앱 설정' }))
     const guide = within(form.getByRole('list', { name: 'Google Drive 앱 만드는 순서' }))
@@ -374,7 +378,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     server.presets = [...presets]
     server.folders = [...folders]
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
     const route = await section.findByRole('region', { name: '길 1 · 폴더로 연결' })
     await waitFor(() => expect(route.getAttribute('data-drive-folder')).toBe(kind))
     expect(route.textContent).toContain(shown)
@@ -384,7 +388,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
   it('lists only cloud drive OAuth providers, configures Google Drive app once, and enables one-touch login', async () => {
     const server = setupCloudOAuthHost()
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
 
     // The folder route draws the one-touch card, so the name appears twice in the Drive card.
     expect(view.container.querySelector('[data-oauth-provider="googledrive"]')).not.toBeNull()
@@ -463,7 +467,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     vi.spyOn(window, 'open').mockReturnValue(fakePopup)
 
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
 
     fireEvent.click(section.getByRole('button', { name: 'Dropbox OAuth로 바로 연결' }))
     await section.findByText(/Dropbox 인증 창이 열렸습니다/)
@@ -495,7 +499,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     const server = setupCloudOAuthHost()
     server.dropboxAttached = true
     const view = render(html`<${SharedStoragePanel} />`)
-    const region = await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' })
+    const region = await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' })
     const section = within(region)
     server.attachedFails = failed === 'attached'
     server.keepersFails = failed === 'keepers'
@@ -517,7 +521,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     const server = setupCloudOAuthHost()
     server.dropboxAttached = true
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
     fireEvent.click(section.getByRole('button', { name: 'Dropbox 일시 중지' }))
     await section.findByText(/sangsu의 Dropbox 연결을 일시 중지했습니다/)
     await section.findByRole('button', { name: 'Dropbox 다시 켜기' })
@@ -546,7 +550,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     server.dropboxAttached = true
     server.dropboxOtherAccounts = ['work']
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
     const note = (await section.findByText(/이 카드의 연결과 해제는 default 계정에만 닿고/)).closest('p')!
     expect(note.textContent).toContain('일시 중지는 모든 계정에 걸립니다')
     expect(note.textContent).toContain('work')
@@ -561,7 +565,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     const server = setupCloudOAuthHost()
     server.dropboxAttached = true
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
     const pending: Array<() => void> = []
     server.beforeAttached = () => new Promise<void>(resolve => pending.push(resolve))
     fireEvent.click(section.getByRole('button', { name: 'Dropbox 일시 중지' }))
@@ -588,7 +592,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     const server = setupCloudOAuthHost()
     server.dropboxAttached = true
     const view = render(html`<${SharedStoragePanel} />`)
-    const region = await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' })
+    const region = await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' })
     const selector = within(region).getByRole('combobox', { name: 'OAuth 대상 Keeper' })
     const pending = new Map<string, () => void>()
     server.beforeAttached = keeper => new Promise<void>(resolve => pending.set(keeper, resolve))
@@ -611,7 +615,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     const server = setupCloudOAuthHost()
     server.boxProblem = 'cannot read box app file'
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
     expect(section.getByText('cannot read box app file')).toBeTruthy()
     expect(section.queryByRole('button', { name: 'Box OAuth 앱 설정' })).toBeNull()
     expect(section.queryByRole('button', { name: 'Box OAuth로 바로 연결' })).toBeNull()
@@ -626,13 +630,13 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
     const roView = render(html`<${SharedStoragePanel} />`)
     await roView.findByText(/아직 등록된 공유 폴더가 없습니다/)
-    expect(roView.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
+    expect(roView.queryByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' })).toBeNull()
     roView.unmount()
 
     authSession.value = makeSignedInSession()
     const keeperView = render(html`<${SharedStoragePanel} keeper="sangsu" />`)
     await keeperView.findByText(/sangsu 이름으로 등록된 폴더/)
-    expect(keeperView.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
+    expect(keeperView.queryByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' })).toBeNull()
   })
 
   it('fails closed on switch_problem, row callback problem, unreadable row problem, keeper roster failure, and resets state across session epoch', async () => {
@@ -641,7 +645,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     server.dropboxSwitchProblem = 'switch store unreadable'
     server.boxDeclProblem = 'box declaration unreadable'
     const view = render(html`<${SharedStoragePanel} />`)
-    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const section = within(await view.findByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
 
     // Unreadable switch store must never render green '연결됨' or enable toggle.
     expect(section.getByText('스위치 확인 필요')).toBeTruthy()
@@ -663,7 +667,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
 
     await waitFor(() => expect(view.queryByRole('form', { name: 'Google Drive OAuth 앱 설정' })).toBeNull())
     expect(await view.findByText('requires https callback')).toBeTruthy()
-    const refreshed = within(view.getByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const refreshed = within(view.getByRole('region', { name: 'Keeper에 클라우드 계정 연결하기' }))
     expect(refreshed.getByText('콜백 URL 확인 필요')).toBeTruthy()
     expect(refreshed.queryByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeNull()
     view.unmount()

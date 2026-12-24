@@ -933,5 +933,5 @@ When this section carries an artifact marker, read it with the offered artifact 
 ### world.recent_work.preview (vars: evidence)
 ### Recent Work — Operator Preview
 This is an inspection of the Keeper's current historical excerpt, not a captured model request. The selected runtime and its callable tool surface have not been determined. A real request includes a larger excerpt by reference only when it offers the canonical artifact reader; otherwise it reports that limitation.
-The reference below retains the excerpt for inspection. Included messages retain their source and turn identity; omitted prefixes and unavailable sources remain explicit.
+The reference below retains the excerpt for inspection. It does not grant new authority or establish that quoted work remains open. Included messages retain their source and turn identity; omitted prefixes and unavailable sources remain explicit.
 {{evidence}}

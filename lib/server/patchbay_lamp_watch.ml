@@ -87,6 +87,11 @@ let equal_lamps a b =
   List.equal equal_roster a.rosters b.rosters
   && List.equal equal_cable_turn a.cable_turns b.cable_turns
 
+(* One read resolves the workspace's config folder, then goes over every
+   group's members and their queues. *)
+let read_on_pool read =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read
+
 let watch ~sw ~clock ~changes ~read ~announce =
   let last = Last_announced.create ~equal:equal_lamps () in
   let interval_s = Server_observation_retry.initial_delay_s in
@@ -96,7 +101,8 @@ let watch ~sw ~clock ~changes ~read ~announce =
       change_read_spacing_s = interval_s;
     }
   in
-  Proactive_refresh.start_on_change ~sw ~clock ~changes ~config ~compute:read
+  Proactive_refresh.start_on_change ~sw ~clock ~changes ~config
+    ~compute:(fun () -> read_on_pool read)
     ~on_result:(fun lamps ->
       match Last_announced.offer last lamps ~announce with
       | Last_announced.Announced | Unchanged | Not_sent (_ : exn) -> ())

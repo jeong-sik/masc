@@ -87,7 +87,7 @@ let test_follows_this_workspaces_wake_flags () =
 
 (* Runs [watch] over lamps the test sets. [announce] records how many reads
    had run when it was called, so a notice can be tied to its read. *)
-let with_watch ~announce_result f =
+let with_watch ?(pooled = false) ~announce_result f =
   Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       Eio.Time.with_timeout_exn clock 20.0 (fun () ->
@@ -97,7 +97,11 @@ let with_watch ~announce_result f =
           let announced = Eio.Stream.create 8 in
           let changes = Eio.Stream.create 1 in
           match
+            Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
             Eio.Switch.run (fun sw ->
+                if pooled then
+                  Domain_pool_ref.set
+                    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
                 Watch.watch ~sw ~clock ~changes
                   ~read:(fun () ->
                     let value = !drawn in
@@ -126,6 +130,27 @@ let test_announces_a_lamp_only_when_it_changes () =
       (* Had the second read announced, its notice would come first. *)
       check int "only the read whose lamp moved is announced" 3
         (Eio.Stream.take announced))
+
+let reads_on_the_pool () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+         String.ends_with ~suffix:"Patchbay_lamp_watch.read_on_pool"
+           (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+let test_reads_the_lamps_on_the_pool () =
+  let before = reads_on_the_pool () in
+  with_watch ~pooled:true
+    ~announce_result:(fun _ -> Ok ())
+    (fun ~drawn ~read:_ ~announced ~changes ->
+      check int "the first lamps are announced" 1 (Eio.Stream.take announced);
+      drawn := lamps Patchbay_engine.Member_busy;
+      Eio.Stream.add changes ();
+      check int "a moved lamp is announced" 2 (Eio.Stream.take announced);
+      check int "each read was one pool job" 2 (reads_on_the_pool () - before))
 
 (* The Keeper a cable ends at may be in no group. Its turn lights the cable
    and moves no lamp. *)
@@ -200,6 +225,8 @@ let () =
         [
           test_case "announces a lamp only when it changes" `Quick
             test_announces_a_lamp_only_when_it_changes;
+          test_case "reads the lamps on the pool" `Quick
+            test_reads_the_lamps_on_the_pool;
           test_case "announces a turn that took a cable's row" `Quick
             test_announces_a_turn_that_took_a_cables_row;
           test_case "a notice that fails goes out with the next read" `Quick

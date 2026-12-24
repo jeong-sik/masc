@@ -916,7 +916,7 @@ let target_turn_age_fields ~now ~base_path ~keeper_name =
 
 let tool_result_of_operation_acceptance
       ?(extra = [])
-      (acceptance : Keeper_owner.operation_acceptance)
+      (acceptance : Keeper_operation_inventory.operation_acceptance)
   =
   tool_result_ok_data
     (`Assoc
@@ -1108,8 +1108,8 @@ let operation_reference_arg args =
 let owner_command_error_data error =
   let class_ =
     match error with
-    | Keeper_owner_registry.Command_rejected (Keeper_owner.Operation_rejected error) ->
-      if Keeper_owner.operation_error_kind error = Keeper_owner.Operation_not_queued
+    | Keeper_owner_registry.Command_rejected (Keeper_owner_error.Operation_rejected error) ->
+      if Keeper_owner_error.operation_error_kind error = Keeper_owner_error.Operation_not_queued
       then Tool_result.Workflow_rejection
       else Tool_result.Runtime_failure
     | Command_rejected

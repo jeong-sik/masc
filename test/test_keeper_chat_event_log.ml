@@ -1465,7 +1465,7 @@ let golden_events : E.keeper_chat_event list =
   ]
 
 (* The exact fold the live Dashboard adapter performs
-   (server_routes_http_keeper_stream.ml:2646-2668): project with a per-event
+   (server_keeper_chat_agui_projection.ml): project with a per-event
    injected timestamp, serialize projected events with Ag_ui.event_to_sse —
    the same serializer the Keeper chat stream writes its frames with — and
    skip None projections. *)

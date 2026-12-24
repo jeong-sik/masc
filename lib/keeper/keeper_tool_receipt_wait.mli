@@ -13,7 +13,7 @@
     the answer gives as [request_id] next to the [schedule_id] the model named.
     The wait joins the conversation's execution record in the same transaction
     that retains the turn's checkpoint
-    ({!Keeper_chat_operation_store.defer_direct_checkpoint}).
+    ({!Keeper_chat_checkpoint_wait.defer_direct_checkpoint}).
 
     A request that an execution other than [execution_scope] already waits for
     is refused with a message the model reads, and nothing is recorded. That

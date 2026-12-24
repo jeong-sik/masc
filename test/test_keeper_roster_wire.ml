@@ -1507,7 +1507,7 @@ let test_active_turn_follows_the_owner () =
       with
       | Ok (`Ran ()) -> ()
       | Ok (`Busy _) -> fail (keeper_name ^ " owner was busy")
-      | Error error -> fail (Keeper_owner.error_to_string error));
+      | Error error -> fail (Keeper_owner_error.error_to_string error));
     Eio.Promise.await entered;
     match Keeper_owner.turn_in_flight owner with
     | Some turn ->

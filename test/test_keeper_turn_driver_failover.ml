@@ -7989,11 +7989,13 @@ let test_rate_limit_candidate_survives_unchanged_reload_only () =
 ;;
 
 let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
-  let module Owner = Masc.Keeper_owner in
+  let module Keeper_owner_error = Masc.Keeper_owner_error in
+  let module Keeper_operation_runner = Masc.Keeper_operation_runner in
+  let module Keeper_owner = Masc.Keeper_owner in
   let module Operation = Keeper_chat_operation in
   let module Semantic = Keeper_semantic_execution in
   let module Continuation = Masc.Keeper_direct_runtime_continuation in
-  let ok = function Ok value -> value | Error error -> Alcotest.fail (Owner.error_to_string error) in
+  let ok = function Ok value -> value | Error error -> Alcotest.fail (Keeper_owner_error.error_to_string error) in
   let string_ok = function Ok value -> value | Error error -> Alcotest.fail error in
   List.iter (fun reassign ->
     let keeper_name = "direct-wait-recovery" in
@@ -8014,19 +8016,19 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
         ~trace_id:(Keeper_id.Trace_id.of_string "direct-wait-trace" |> string_ok)
         ~turn_count:3 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "original input and completed effects")
         |> Result.get_ok in
-      let runner : Owner.operation_runner =
+      let runner : Keeper_operation_runner.operation_runner =
         { ready=(fun ~keeper_name:_ -> !ready)
         ; execute=(fun ~sw:_ ~keeper_name:_ ~claim ->
             let owner = Eio.Promise.await owner_p in
             let operation = claim () |> ok |> Option.get in
-            let observed = Owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
+            let observed = Keeper_owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
             Alcotest.(check bool) "checkpoint and completed effects retained" true
               (Keeper_checkpoint_ref.equal checkpoint observed.checkpoint);
             Alcotest.(check string) "current candidate dispatch"
               (if reassign then "other.test_model" else "shared_a.test_model") observed.next_runtime_id;
-            Owner.resume_direct_runtime_retry owner ~operation_id ~observed |> ok;
+            Keeper_owner.resume_direct_runtime_retry owner ~operation_id ~observed |> ok;
             Eio.Promise.resolve resolve_resumed operation.operation_id;
-            Owner.Operation_succeeded {outcome_ref="same-operation-finished"})
+            Keeper_operation_runner.Operation_succeeded {outcome_ref="same-operation-finished"})
         ; on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()) ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())}
       in
       let path = Filename.temp_file "direct-retry-owner" ".sqlite3" in
@@ -8035,13 +8037,13 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       let meta = Masc_test_deps.meta_of_json_fixture (`Assoc [
         "name", `String keeper_name; "trace_id", `String "direct-wait-trace";
         "activation_mode", `String "manual"]) |> string_ok in
-      let owner = Owner.start ~base_path:(Filename.dirname path) ~sw ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      let owner = Keeper_owner.start ~base_path:(Filename.dirname path) ~sw ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
         ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces") ~now ~operation_runner:(Some runner)
         ~keeper_name ~initial_meta:(Some meta) |> ok in
       Eio.Promise.resolve resolve_owner owner;
-      Owner.submit_operation owner ~operation_id ~source:(`Assoc ["kind", `String "dashboard"])
+      Keeper_owner.submit_operation owner ~operation_id ~source:(`Assoc ["kind", `String "dashboard"])
         ~input:(`Assoc ["message", `String "continue original effects"]) |> ok |> ignore;
-      let operation = Owner.claim_next_operation owner |> ok |> Option.get in
+      let operation = Keeper_owner.claim_next_operation owner |> ok |> Option.get in
       Runtime_candidate_backpressure.note_rate_limit
         ~candidate:(quota_lane_candidate "shared_a.test_model") ~retry_after:(Some 3600.);
       let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
@@ -8053,29 +8055,29 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
         ~assignment_id:"shared_a" ~failed_runtime_id:"shared_a.test_model"
         ~next_runtime_id:"shared_a.test_model" ~later_runtime_ids:[] |> string_ok in
       let retry_wait = Continuation.For_testing.retry_wait ~keeper_name ~dispatch_snapshot:snapshot ~lane in
-      Owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id
+      Keeper_owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id
         ~execution_digest:operation.execution_digest ~continuation |> ok |> ignore;
-      Owner.wake_operation_drain owner |> ok;
+      Keeper_owner.wake_operation_drain owner |> ok;
       Alcotest.(check bool) "unrelated wake cannot bypass old rest" false
-        (Owner.operation_projection owner).has_claimable_queued;
+        (Keeper_owner.operation_projection owner).has_claimable_queued;
       let next_order = if reassign then "other" else "shared_a" in
       let next = next_order ^ ".test_model" in
       let refused_at = Float.ceil (now ()) in
       Runtime_candidate_backpressure.note_rate_limit_at ~noted_at:refused_at
         ~candidate:(quota_lane_candidate next) ~retry_after:(Some 7200.);
       if reassign then reload_runtime_config (config next_order);
-      Owner.wake_operation_drain owner |> ok;
-      let replaced = Owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
+      Keeper_owner.wake_operation_drain owner |> ok;
+      let replaced = Keeper_owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
       Alcotest.(check string) "current route persisted while resting" next_order replaced.assignment_id;
       Alcotest.(check bool) "extension preserves the saved checkpoint" true
         (Keeper_checkpoint_ref.equal checkpoint replaced.checkpoint);
       Alcotest.(check (option (float 0.))) "later release survives the first deadline"
         (Some (refused_at +. 7200.)) replaced.not_before;
       Alcotest.(check (option (float 0.))) "owner wake follows the persisted release"
-        replaced.not_before (Owner.operation_projection owner).next_runtime_retry_wake;
-      Owner.wake_operation_drain owner |> ok;
+        replaced.not_before (Keeper_owner.operation_projection owner).next_runtime_retry_wake;
+      Keeper_owner.wake_operation_drain owner |> ok;
       Alcotest.(check bool) "the same evidence never moves the deadline forward" true
-        (Owner.direct_runtime_retry owner ~operation_id |> ok = Some replaced);
+        (Keeper_owner.direct_runtime_retry owner ~operation_id |> ok = Some replaced);
       ready := true;
       Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
         ~candidate:(quota_lane_candidate next);
@@ -8086,7 +8088,6 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
 
 let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   let open Masc in
-  let module Owner = Keeper_owner in
   let module Registry = Keeper_owner_registry in
   let module Store = Keeper_checkpoint_store in
   let module Retry = Keeper_direct_runtime_continuation in
@@ -8126,7 +8127,7 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   Registry.submit_operation ~base_path ~keeper_name ~operation_id ~source:(`Assoc []) ~input
   |> require "submit original" |> ignore;
   let claim () =
-    let claimed = Owner.claim_next_operation owner |> require "claim" |> Option.get in
+    let claimed = Keeper_owner.claim_next_operation owner |> require "claim" |> Option.get in
     Alcotest.(check bool) "same operation" true
       (Keeper_chat_operation.Operation_id.equal claimed.operation_id operation_id)
   in
@@ -8156,7 +8157,7 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   claim ();
   let load () = Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id in
   if remove_candidate then (
-    let pending () = Owner.direct_runtime_retry owner ~operation_id
+    let pending () = Keeper_owner.direct_runtime_retry owner ~operation_id
       |> require "read pending retry" |> Option.get in
     let observed = pending () in
     let head () =
@@ -8195,12 +8196,14 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   Retry.consume ~base_path ~keeper_name ~operation_id resumed |> require "consume once";
   Alcotest.(check bool) "no pending retry after consumption" true
     (load () |> require "read consumed retry" = None);
-  Owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:resumed"
+  Keeper_owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:resumed"
   |> require "complete resumed operation" |> ignore
 ;;
 
 let test_direct_retry_retains_turn_entry_dispatch_witness () =
-  let module Owner = Masc.Keeper_owner in
+  let module Keeper_owner_error = Masc.Keeper_owner_error in
+  let module Keeper_operation_runner = Masc.Keeper_operation_runner in
+  let module Keeper_owner = Masc.Keeper_owner in
   let module Semantic = Keeper_semantic_execution in
   let keeper_name = "direct-wait-inflight" in
   let config candidates = runtime_toml_quota_lane_with_shared_credential
@@ -8229,13 +8232,13 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
       let wait = Masc.Keeper_direct_runtime_continuation.For_testing.retry_wait
         ~keeper_name ~dispatch_snapshot:snapshot ~lane in
       match wait ~now ~observed with
-      | Ok (Owner.Update_retry_wait {replacement; next_wait}) ->
+      | Ok (Keeper_owner.Update_retry_wait {replacement; next_wait}) ->
         Alcotest.(check string) "same-name edit changes durable next candidate" "other.test_model" replacement.next_runtime_id;
         Alcotest.(check bool) "new rest remains explicit" true (Option.is_some replacement.not_before);
         (match next_wait ~now:(now +. 1.) ~observed:replacement with
-         | Ok Owner.Keep_retry_wait -> ()
-         | Ok (Owner.Update_retry_wait _) | Error _ -> Alcotest.fail "unchanged replacement must not extend its deadline")
-      | Ok Owner.Keep_retry_wait | Error _ -> Alcotest.fail "turn-entry witness lost same-name lane change"));
+         | Ok Keeper_owner.Keep_retry_wait -> ()
+         | Ok (Keeper_owner.Update_retry_wait _) | Error _ -> Alcotest.fail "unchanged replacement must not extend its deadline")
+      | Ok Keeper_owner.Keep_retry_wait | Error _ -> Alcotest.fail "turn-entry witness lost same-name lane change"));
   with_runtime_config (config ["shared_a.test_model"; "other.test_model"]) (fun () ->
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "restart-retry-trace" |> Result.get_ok)
@@ -10274,7 +10277,9 @@ let test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates (
    and preserves a direct chat [From_runtime_retry] checkpoint without
    busy-looping when a wider assignment sibling is serving. *)
 let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
-  let module Owner = Masc.Keeper_owner in
+  let module Keeper_owner_error = Masc.Keeper_owner_error in
+  let module Keeper_operation_runner = Masc.Keeper_operation_runner in
+  let module Keeper_owner = Masc.Keeper_owner in
   let module Semantic = Keeper_semantic_execution in
   let keeper_name = "k3-wait-keeper" in
   let config route =
@@ -10456,15 +10461,15 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
           ~keeper_name ~dispatch_snapshot:snapshot ~lane:narrowed_lane
       in
       (match retry_wait ~now:(now +. 10.0) ~observed with
-       | Ok Owner.Keep_retry_wait -> ()
-       | Ok (Owner.Update_retry_wait _) | Error _ ->
+       | Ok Keeper_owner.Keep_retry_wait -> ()
+       | Ok (Keeper_owner.Update_retry_wait _) | Error _ ->
          Alcotest.fail "K3 retry_wait must keep deadline before release_at despite serving wider sibling");
       (match retry_wait ~now:release_at ~observed with
-       | Ok (Owner.Update_retry_wait { replacement; next_wait = _ }) ->
+       | Ok (Keeper_owner.Update_retry_wait { replacement; next_wait = _ }) ->
          Alcotest.(check (option (float 0.01)))
            "K3 retry_wait becomes claimable once release_at elapses"
            None replacement.not_before
-       | Ok Owner.Keep_retry_wait | Error _ ->
+       | Ok Keeper_owner.Keep_retry_wait | Error _ ->
          Alcotest.fail "K3 retry_wait must clear not_before at release_at");
       let interrupt =
         Masc.Keeper_heartbeat_loop.For_testing.provider_wait_interrupt
@@ -10480,10 +10485,10 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       Alcotest.(check bool) "reassignment interrupts Stated_walk_wait immediately"
         true (interrupt ~now);
       (match retry_wait ~now:(now +. 10.0) ~observed with
-       | Ok (Owner.Update_retry_wait { replacement; next_wait = _ }) ->
+       | Ok (Keeper_owner.Update_retry_wait { replacement; next_wait = _ }) ->
          Alcotest.(check string) "reassignment rebases K3 retry_wait to new assignment"
            "other" replacement.assignment_id
-       | Ok Owner.Keep_retry_wait | Error _ ->
+       | Ok Keeper_owner.Keep_retry_wait | Error _ ->
          Alcotest.fail "reassignment must rebase K3 retry_wait immediately")));
   (* Direct chat retry preservation under K3: From_runtime_retry keeps its
      checkpoint and defers to After_path_rest; From_admitted_input does not. *)

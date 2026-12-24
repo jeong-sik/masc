@@ -950,16 +950,15 @@ let test_policy_changed_retry_preserves_original_ambient () =
 
 let test_policy_changed_retry_preserves_original_operation () =
   with_luna_app @@ fun env sw base ->
-  let module Store = Keeper_chat_operation_store in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = Store.open_or_create ~path:(Filename.concat base "original-operation.sqlite") |> store_ok in
-  Fun.protect ~finally:(fun () -> Store.close store |> store_ok) @@ fun () ->
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base "original-operation.sqlite") |> store_ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> store_ok) @@ fun () ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let dispatch ~channel ~channel_user_id ~channel_user_name:_ ~channel_workspace_id
     ~keeper_name ~idempotency_key ~metadata:_ ~content =
     let operation_id = Keeper_chat_operation.Operation_id.of_string idempotency_key |> expect_value in
     let source = `Assoc ["channel",`String channel;"user",`String channel_user_id;"workspace",`String channel_workspace_id] in
-    let _ = Store.submit store ~now:(Unix.gettimeofday ()) ~operation_id ~source ~input:(`String content) |> store_ok in
+    let _ = Keeper_chat_operation_queue.submit store ~now:(Unix.gettimeofday ()) ~operation_id ~source ~input:(`String content) |> store_ok in
     queued_receipt ~channel ~keeper_name ~idempotency_key in
   let delivery = ambient_delivery "1710000006.000001" in
   let triggered = G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ()) ingress
@@ -969,8 +968,8 @@ let test_policy_changed_retry_preserves_original_operation () =
   let ambient = G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
-  let inventory = Store.inventory store |> store_ok in
-  check int "one actual durable operation after policy change" 1 inventory.Store.queued_count;
+  let inventory = Keeper_chat_operation_store.inventory store |> store_ok in
+  check int "one actual durable operation after policy change" 1 inventory.Keeper_chat_operation_store.queued_count;
   check int "original triggered source does not become ambient queue" 0 (List.length (pending_queue base));
   check int "no extra ambient transcript writer" 0 (List.length (Keeper_chat_store.load_all ~base_dir:base ~keeper_name:"luna"))
 
@@ -3081,18 +3080,17 @@ let test_a_guest_stops_only_their_own_invitation () =
    the real batch and the runner holds the slot until interrupted or released
    after deferral. *)
 let with_slack_stop_batch f =
-  let module Owner = Keeper_owner in
   let module Op = Keeper_chat_operation in
-  let owner_ok result = Result.map_error Owner.error_to_string result |> expect_value in
+  let owner_ok result = Result.map_error Keeper_owner_error.error_to_string result |> expect_value in
   let ready = Atomic.make false in
   let started, start = Eio.Promise.create () and release, finish = Eio.Promise.create () in
-  let operation_runner : Owner.operation_runner =
+  let operation_runner : Keeper_operation_runner.operation_runner =
     { ready = (fun ~keeper_name:_ -> Atomic.get ready)
     ; execute = (fun ~sw:_ ~keeper_name:_ ~claim ->
         Atomic.set ready false;
         Eio.Promise.resolve start (claim ());
         Eio.Promise.await release;
-        Owner.Operation_deferred)
+        Keeper_operation_runner.Operation_deferred)
     ; on_execution_settled = (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())
     ; on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())
     ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
@@ -3114,9 +3112,9 @@ let with_slack_stop_batch f =
   let owner = Keeper_owner_registry.get ~base_path:base ~keeper_name
     |> Result.map_error Keeper_owner_registry.lookup_error_to_string |> expect_value in
   Atomic.set ready true;
-  Owner.wake_operation_drain owner |> owner_ok;
+  Keeper_owner.wake_operation_drain owner |> owner_ok;
   let operation = Eio.Promise.await started |> owner_ok |> Option.get in
-  let members () = Owner.batch_operations owner operation.operation_id |> owner_ok in
+  let members () = Keeper_owner.batch_operations owner operation.operation_id |> owner_ok in
   let check_members state =
     let batch = members () in
     check (list string) "both messages share the execution" ["kmsg-before-stop"; "kmsg-after-stop"]
@@ -3131,7 +3129,7 @@ let with_slack_stop_batch f =
     let continuation = Keeper_semantic_execution.runtime_retry ~not_before:None
         ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
         ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> expect_value in
-    Owner.defer_direct_runtime_retry owner ~operation_id:operation.operation_id
+    Keeper_owner.defer_direct_runtime_retry owner ~operation_id:operation.operation_id
       ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
     check (list string) "only the requeued leader is visible" ["kmsg-before-stop"]
       (queued_ids base ~keeper_name);
@@ -3178,23 +3176,22 @@ let test_a_stop_rechecks_before_interrupting () =
   check_members Keeper_chat_operation.State_name.Failed
 
 let test_a_stop_rechecks_after_the_publisher_finishes () =
-  let module Owner = Keeper_owner in
   with_slack_stop_batch @@ fun ~owner ~stop ~defer ~check_members ->
   let finish = defer () in
   let pending () =
     let grant = Atomic.make (Ok true) in
-    let ticket = Owner.begin_operation_stop owner ~matches:(fun _ -> true)
+    let ticket = Keeper_owner.begin_operation_stop owner ~matches:(fun _ -> true)
         ~authorize:(fun () -> Atomic.get grant)
-      |> Result.map_error Owner.error_to_string |> expect_value in
+      |> Result.map_error Keeper_owner_error.error_to_string |> expect_value in
     grant, ticket
   in
   let revoked, first = pending () and uncertain, second = pending () in
   Atomic.set revoked (Ok false);
   Atomic.set uncertain (Error "uncertain");
   finish ();
-  (match Owner.await_operation_stop first, Owner.await_operation_stop second with
-   | Ok (Owner.Stopped_operations { interrupted = false; cancelled = 0 }),
-     Ok (Owner.Stop_unconfirmed _) -> ()
+  (match Keeper_owner.await_operation_stop first, Keeper_owner.await_operation_stop second with
+   | Ok (Keeper_owner.Stopped_operations { interrupted = false; cancelled = 0 }),
+     Ok (Keeper_owner.Stop_unconfirmed _) -> ()
    | _ -> fail "a deferred cancellation used stale authority");
   check_members Keeper_chat_operation.State_name.Queued;
   (match stop ~pressed_at:"1765400030.000000" ~authorize:(fun () -> Ok true) |> expect_value with

@@ -1179,7 +1179,7 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
        let execution_count = ref 0 in
        let executor_started, resolve_executor_started = Eio.Promise.create () in
        let release_executor, resolve_release_executor = Eio.Promise.create () in
-       let operation_runner : Masc.Keeper_owner.operation_runner =
+       let operation_runner : Masc.Keeper_operation_runner.operation_runner =
          { ready =
              (fun ~keeper_name ->
                 String.equal keeper_name name && Atomic.get runner_ready)
@@ -1189,12 +1189,12 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
                 incr execution_count;
                 match claim () with
                 | Error error ->
-                  fail (Masc.Keeper_owner.error_to_string error)
+                  fail (Masc.Keeper_owner_error.error_to_string error)
                 | Ok None -> fail "ready wake started an executor without a queued operation"
                 | Ok (Some operation) ->
                   Eio.Promise.resolve resolve_executor_started operation.operation_id;
                   Eio.Promise.await release_executor;
-                  Masc.Keeper_owner.Operation_succeeded
+                  Masc.Keeper_operation_runner.Operation_succeeded
                     { outcome_ref = "supervisor-ready-wake" })
          ; on_execution_settled =
              (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())
@@ -1326,7 +1326,7 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
         | Ok (`Busy block) ->
           fail
             ("the waiting autonomous request was sent away: "
-             ^ Masc.Keeper_owner.autonomous_block_to_string block)
+             ^ Masc.Keeper_turn_slot.autonomous_block_to_string block)
         | Ok `Interrupted -> fail "nothing interrupted the waiting autonomous request"
         | Error error -> fail (Masc.Keeper_owner_registry.command_error_to_string error));
        Eio.Fiber.yield ();

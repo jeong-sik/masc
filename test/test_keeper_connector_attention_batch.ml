@@ -21,7 +21,6 @@ open Alcotest
 open Masc
 module Q = Keeper_event_queue
 module A = Keeper_external_attention
-module Owner = Keeper_owner
 module Owner_registry = Keeper_owner_registry
 
 let contains ~needle haystack =

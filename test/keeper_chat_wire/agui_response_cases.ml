@@ -15,7 +15,6 @@
 
 module E = Masc.Keeper_chat_events
 module Op = Keeper_chat_operation
-module Stream = Server_routes_http_keeper_stream
 module W = Keeper_chat_wire.Keeper_chat_wire_t
 open Agui_turn_events
 
@@ -92,7 +91,7 @@ let turns case : (turn_context -> E.keeper_chat_event list) list =
     (* The process stops inside a tool call's arguments, so the turn writes
        no end. The restart puts the operation back in the queue (its native
        call was active), and a cancel settles it there
-       (keeper_chat_operation_store.ml settle_running_without_executor_with_journal_terminal). *)
+       (keeper_chat_operation_settlement.ml settle_running_without_executor_with_journal_terminal). *)
     let occurrence = occurrence ~scope:1 in
     [ (fun ctx ->
         connected
@@ -260,14 +259,14 @@ let response case : (string, string) result =
         let* () = write_journal ~base_path operation events in
         let queue = Server_sse_pump.Queue.create ~max_queued_events:64 in
         Ok
-          (Stream.For_testing.serve_accepted_chat
+          (Server_routes_http_keeper_stream.For_testing.serve_accepted_chat
              ~send:(fun bytes -> Buffer.add_string written bytes; Server_sse_response.Written)
              ~closed:Eio.Fiber.await_cancel ~queue ~head_frame:head
              ~replay:(fun () ->
-               Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
+               Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name
                  ~operation_id:operation_id_text ~resume:Whole_turn)
              ~run_end:(fun () ->
-               Stream.operation_run_close ~base_path ~keeper_name operation))))
+               Server_keeper_chat_operation_runner.operation_run_close ~base_path ~keeper_name operation))))
   in
   match ending with
   | Some Finished -> Ok (Buffer.contents written)

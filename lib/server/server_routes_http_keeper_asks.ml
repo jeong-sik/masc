@@ -1,7 +1,6 @@
 open Server_auth
 
 module Http = Http_server_eio
-module Stream = Server_routes_http_keeper_stream
 
 (* POST /api/v1/keepers/ask-answer
 
@@ -118,7 +117,7 @@ let handle_keeper_ask_answer ~actor state request reqd =
       match parsed with
       | Error message ->
           respond_json_value_with_cors ~status:`Bad_request request reqd
-            (Stream.keeper_chat_stream_error_json message)
+            (Server_keeper_chat_request.keeper_chat_stream_error_json message)
       | Ok (keeper_name, ask_id, submissions, session_id) ->
             Server_auth_gate_wrappers.with_keeper_access
               reqd

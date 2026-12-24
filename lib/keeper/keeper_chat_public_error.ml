@@ -101,16 +101,16 @@ let of_command_error : Keeper_owner_registry.command_error -> kind = function
       | Keeper_owner_registry.Owner_unavailable _
       | Keeper_owner_registry.Owner_initialization_failed _ ) ->
     Owner_unavailable
-  | Command_rejected (Keeper_owner.Owner_stopping | Keeper_owner.Owner_closed) -> Owner_stopping
-  | Command_rejected (Keeper_owner.Operation_rejected error) ->
-    (match Keeper_owner.operation_error_kind error with
-     | Keeper_owner.Invalid_operation_input -> Invalid_input
-     | Keeper_owner.Unknown_operation -> Unknown_operation
-     | Keeper_owner.Operation_not_queued -> Not_queued
-     | Keeper_owner.Operation_idempotency_conflict -> Idempotency_conflict
-     | Keeper_owner.Operation_native_call_unsettled -> Native_call_unsettled
-     | Keeper_owner.Operation_store_unavailable -> Store_commit_unknown)
-  | Command_rejected (Keeper_owner.Store_fenced _) -> Store_fenced
-  | Command_rejected (Keeper_owner.Store_unavailable _ | Keeper_owner.Reducer_rejected _) ->
+  | Command_rejected (Keeper_owner_error.Owner_stopping | Keeper_owner_error.Owner_closed) -> Owner_stopping
+  | Command_rejected (Keeper_owner_error.Operation_rejected error) ->
+    (match Keeper_owner_error.operation_error_kind error with
+     | Keeper_owner_error.Invalid_operation_input -> Invalid_input
+     | Keeper_owner_error.Unknown_operation -> Unknown_operation
+     | Keeper_owner_error.Operation_not_queued -> Not_queued
+     | Keeper_owner_error.Operation_idempotency_conflict -> Idempotency_conflict
+     | Keeper_owner_error.Operation_native_call_unsettled -> Native_call_unsettled
+     | Keeper_owner_error.Operation_store_unavailable -> Store_commit_unknown)
+  | Command_rejected (Keeper_owner_error.Store_fenced _) -> Store_fenced
+  | Command_rejected (Keeper_owner_error.Store_unavailable _ | Keeper_owner_error.Reducer_rejected _) ->
     Store_commit_unknown
 ;;

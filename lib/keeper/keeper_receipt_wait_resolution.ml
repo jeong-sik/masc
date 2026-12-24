@@ -11,9 +11,9 @@ let request_owner ~base_path ~keeper_name ~request_id =
   let path = store_path ~base_path ~keeper_name in
   match
     Eio_guard.run_in_systhread ~label:"receipt-wait-owner" (fun () ->
-      Keeper_chat_operation_store.inspect_receipt_owners ~path)
+      Keeper_chat_receipts.inspect_receipt_owners ~path)
   with
-  | Ok owners -> Ok (Keeper_chat_operation_store.receipt_owner owners ~request_id)
+  | Ok owners -> Ok (Keeper_chat_receipts.receipt_owner owners ~request_id)
   | Error error ->
     Error
       ("receipt owners are unreadable: "
@@ -24,7 +24,7 @@ let pending_requests ~base_path ~keeper_name =
   let path = store_path ~base_path ~keeper_name in
   match
     Eio_guard.run_in_systhread ~label:"receipt-wait-pending" (fun () ->
-      Keeper_chat_operation_store.inspect_pending_receipt_requests ~path)
+      Keeper_chat_receipts.inspect_pending_receipt_requests ~path)
   with
   | Ok requests -> Ok requests
   | Error error ->
@@ -53,9 +53,9 @@ let tell_owner ~base_path ~keeper_name ~request_id =
       ~resolution:Keeper_semantic_execution.Receipt_in_outbox
   with
   | Ok
-      ( Keeper_chat_operation_store.Receipt_resolved
-      | Keeper_chat_operation_store.Receipt_already_arrived
-      | Keeper_chat_operation_store.Receipt_without_owner ) -> Ok ()
+      ( Keeper_chat_receipts.Receipt_resolved
+      | Keeper_chat_receipts.Receipt_already_arrived
+      | Keeper_chat_receipts.Receipt_without_owner ) -> Ok ()
   | Error error ->
     Error
       (Printf.sprintf

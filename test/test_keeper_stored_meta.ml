@@ -18,7 +18,9 @@ module Workspace = Masc.Workspace
 module Meta = Masc.Keeper_meta_contract
 module Store = Masc.Keeper_meta_store
 module Stored_meta = Masc.Keeper_stored_meta
-module Owner = Masc.Keeper_owner
+module Keeper_owner_error = Masc.Keeper_owner_error
+module Keeper_meta_commit = Masc.Keeper_meta_commit
+module Keeper_owner = Masc.Keeper_owner
 module Reducer = Masc.Keeper_owner_reducer
 module Registry = Masc.Keeper_owner_registry
 module Projection = Masc.Keeper_owner_projection
@@ -326,7 +328,7 @@ let with_installed config name owner f =
 let start_owner ~sw config ~store ~keeper_name ~initial_meta =
   let base_path = config.Workspace.base_path in
   match
-    Owner.start
+    Keeper_owner.start
       ~sw
       ~base_path
       ~store
@@ -339,7 +341,7 @@ let start_owner ~sw config ~store ~keeper_name ~initial_meta =
   with
   | Ok owner -> owner
   | Error error ->
-    Alcotest.failf "the Owner did not start: %s" (Owner.error_to_string error)
+    Alcotest.failf "the Owner did not start: %s" (Keeper_owner_error.error_to_string error)
 ;;
 
 (* {1 The three Keepers of RFC #52975 §4} *)
@@ -829,7 +831,7 @@ let test_keeper_without_an_owner_is_read_from_its_file () =
     (board_address config "stored-meta-never-created")
 ;;
 
-let accepting : Owner.store = { replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+let accepting : Keeper_meta_commit.store = { replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
 
 let test_owner_without_a_meta_leaves_the_read_to_the_file () =
   with_workspace
@@ -844,7 +846,7 @@ let test_owner_without_a_meta_leaves_the_read_to_the_file () =
 
 (* A store whose write reaches the file and then ends as [ending] says. The
    file then holds the new meta and the Owner's memory the one before it. *)
-let store_that_writes config ending : Owner.store =
+let store_that_writes config ending : Keeper_meta_commit.store =
   { replace =
       (fun meta ->
         leave_snapshot config meta;
@@ -872,11 +874,11 @@ let check_readers_get_the_file config name owner =
   Alcotest.(check bool)
     "the Owner says a meta write ended without a known outcome"
     true
-    (Owner.meta_write_unsettled owner);
+    (Keeper_owner.meta_write_unsettled owner);
   Alcotest.(check (option string))
     "the Owner's memory keeps the meta from before the write"
     None
-    (held_task_of (Ok (Owner.projection owner).Reducer.meta));
+    (held_task_of (Ok (Keeper_owner.projection owner).Reducer.meta));
   let file_reads = ref 0 in
   let handed =
     Stored_meta.read config name ~read_file:(fun () ->
@@ -917,8 +919,8 @@ let test_write_that_ended_in_error_sends_readers_to_the_file () =
   with_installed config name owner
   @@ fun () ->
   check_the_owner_answers config name;
-  (match Owner.apply_meta owner task_taken with
-   | Error (Owner.Store_unavailable _) -> ()
+  (match Keeper_owner.apply_meta owner task_taken with
+   | Error (Keeper_owner_error.Store_unavailable _) -> ()
    | Ok _ | Error _ -> Alcotest.fail "the write that reported an error was accepted");
   check_readers_get_the_file config name owner
 ;;
@@ -957,7 +959,7 @@ let test_write_that_raised_sends_readers_to_the_file () =
          started := Some owner;
          Projection.install ~base_path:config.Workspace.base_path ~keeper_name:name owner;
          check_the_owner_answers config name;
-         answer := Some (Owner.apply_meta owner task_taken)))
+         answer := Some (Keeper_owner.apply_meta owner task_taken)))
    with
    (* A metadata persistence failure fences the Owner's fault slot (#36203)
       instead of unwinding its switch: the store's exception stays inside,

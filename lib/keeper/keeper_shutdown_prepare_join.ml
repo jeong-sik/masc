@@ -65,15 +65,15 @@ let current_entry ~config (observed : Keeper_registry.registry_entry) =
 ;;
 
 let admission_lane = function
-  | Keeper_owner.Autonomous | Keeper_owner.Maintenance -> Autonomous
-  | Keeper_owner.Chat_operation -> Chat
+  | Keeper_turn_slot.Autonomous | Keeper_turn_slot.Maintenance -> Autonomous
+  | Keeper_turn_slot.Chat_operation -> Chat
 ;;
 
 let active_turn_of_snapshots reservation current =
   let observation : Keeper_registry.turn_observation option =
     current.Keeper_registry.current_turn_observation
   in
-  match reservation.Keeper_owner.in_flight, observation with
+  match reservation.Keeper_turn_slot.in_flight, observation with
   | None, None -> No_inflight_turn
   | in_flight, observation ->
     let lane, admitted_at =
@@ -102,9 +102,9 @@ let rollback_reservation ~config ~keeper_name operation_id =
       ~keeper_name
       ~operation_id
   with
-  | Ok Keeper_owner.Shutdown_rolled_back
-  | Ok Keeper_owner.Shutdown_not_reserved -> ()
-  | Ok (Keeper_owner.Shutdown_reserved_by_other existing) ->
+  | Ok Keeper_turn_slot.Shutdown_rolled_back
+  | Ok Keeper_turn_slot.Shutdown_not_reserved -> ()
+  | Ok (Keeper_turn_slot.Shutdown_reserved_by_other existing) ->
     Log.Keeper.error
       "%s: shutdown rollback for %s found reservation %s"
       keeper_name
@@ -224,9 +224,9 @@ let prepare ~config ~(entry : Keeper_registry.registry_entry) ~request =
   with
   | Error error ->
     Error (Owner_command_failed (Keeper_owner_registry.command_error_to_string error))
-  | Ok (Keeper_owner.Shutdown_already_reserved reservation) ->
+  | Ok (Keeper_turn_slot.Shutdown_already_reserved reservation) ->
     Error (Existing_operation reservation.operation_id)
-  | Ok (Keeper_owner.Shutdown_reserved reservation) ->
+  | Ok (Keeper_turn_slot.Shutdown_reserved reservation) ->
     let durable_prepare_committed = Atomic.make false in
     Fun.protect
       ~finally:(fun () ->
@@ -301,9 +301,9 @@ let prepare_dormant
   with
   | Error error ->
     Error (Owner_command_failed (Keeper_owner_registry.command_error_to_string error))
-  | Ok (Keeper_owner.Shutdown_already_reserved reservation) ->
+  | Ok (Keeper_turn_slot.Shutdown_already_reserved reservation) ->
     Error (Existing_operation reservation.operation_id)
-  | Ok (Keeper_owner.Shutdown_reserved _) ->
+  | Ok (Keeper_turn_slot.Shutdown_reserved _) ->
     let durable_prepare_committed = Atomic.make false in
     Fun.protect
       ~finally:(fun () ->

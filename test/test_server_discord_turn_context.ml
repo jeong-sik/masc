@@ -1216,7 +1216,6 @@ let test_a_channel_name_cannot_open_a_host_line () =
 let test_connector_replay_uses_the_accepted_files () =
   let module Payload = Masc.Keeper_chat_operation_payload in
   let module Contract = Masc.Keeper_invocation_contract in
-  let module Stream = Server_routes_http_keeper_stream in
   with_transcript "discord-accepted-attachments" (fun base_path ->
     with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
     Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
@@ -1229,7 +1228,7 @@ let test_connector_replay_uses_the_accepted_files () =
     let input = Payload.input_to_json ~message:("unprojected operation caption " ^ old_secret)
         ~user_blocks:[] ~turn_instructions:None ~surface_context:None ~attachments:[] in
     let replay admissions =
-      Stream.For_testing.connector_turn_payload ~base_path ~keeper_name
+      Server_routes_http_keeper_stream.For_testing.connector_turn_payload ~base_path ~keeper_name
         ~operation_id ~clock:(Eio.Stdenv.clock env) ~received_at:1_766_000_000.
         ~source:(ok (Payload.with_connector_attachments ~source:original admissions)) ~input
     in
@@ -1423,18 +1422,18 @@ let test_the_next_input_says_the_last_reply_was_not_delivered () =
       let operation_id = ok (Operation.Operation_id.of_string name) in
       ignore
         (stored
-           (Operations.submit store ~now ~operation_id
+           (Keeper_chat_operation_queue.submit store ~now ~operation_id
               ~source:(discord_source_json ~trigger_message_id:"150" ())
               ~input:(input name)));
-      ignore (stored (Operations.claim_next store ~now:(now +. 1.)));
+      ignore (stored (Keeper_chat_operation_queue.claim_next store ~now:(now +. 1.)));
       ignore (stored (finish ~now:(now +. 2.) ~operation_id))
     in
     let failed kind ~now ~operation_id =
-      Operations.fail_running store ~now ~operation_id ~kind ~detail:"its review blocked it"
+      Keeper_chat_operation_settlement.fail_running store ~now ~operation_id ~kind ~detail:"its review blocked it"
         ~outcome_ref:(Some "turn")
     in
     let delivered ~now ~operation_id =
-      Operations.succeed_running store ~now ~operation_id ~outcome_ref:"turn"
+      Keeper_chat_operation_settlement.succeed_running store ~now ~operation_id ~outcome_ref:"turn"
     in
     let host_lines_about_the_reply () =
       match

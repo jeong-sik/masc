@@ -1,6 +1,6 @@
 (** Moves a conversation's wait for a background run's receipt forward when the
     receipt is in the outbox. The wait itself is recorded with the turn's
-    checkpoint ({!Keeper_chat_operation_store.defer_direct_checkpoint}); this
+    checkpoint ({!Keeper_chat_checkpoint_wait.defer_direct_checkpoint}); this
     module only reads it back and tells the Owner what arrived. *)
 
 val request_owner
@@ -38,4 +38,4 @@ val obligations_of_terminal_effect
 (** The [Pending] entries a turn records when it ends on its terminal effect:
     one per request a wait asked for, in the order asked, and none for a post
     or no terminal effect. The turn passes them to
-    {!Keeper_chat_operation_store.defer_direct_checkpoint}. *)
+    {!Keeper_chat_checkpoint_wait.defer_direct_checkpoint}. *)

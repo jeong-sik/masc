@@ -218,7 +218,7 @@ let run_turn ?(while_running = ignore) { config; owners; _ } keeper =
   in
   match
     Keeper_owner.run_autonomous_turn (List.assoc keeper owners) turn
-    |> ok (keeper ^ "'s turn") Keeper_owner.error_to_string
+    |> ok (keeper ^ "'s turn") Keeper_owner_error.error_to_string
   with
   | `Ran () -> ()
   | `Busy _ | `Interrupted -> failf "%s's turn did not run" keeper
@@ -509,11 +509,11 @@ let start_keeper ~sw ~(config : Workspace.config) name =
       : Keeper_registry.registry_entry);
   let owner =
     Keeper_owner.start ~sw ~base_path
-      ~store:{ Keeper_owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+      ~store:{ Keeper_meta_commit.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
       ~operation_store_path:(Filename.concat base_path (name ^ "-operations.sqlite3"))
       ~session_root:(Filename.concat base_path "traces") ~now:Time_compat.now
       ~operation_runner:None ~keeper_name:name ~initial_meta:(Some meta)
-    |> ok (name ^ "'s Owner") Keeper_owner.error_to_string
+    |> ok (name ^ "'s Owner") Keeper_owner_error.error_to_string
   in
   name, owner
 

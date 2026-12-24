@@ -94,22 +94,45 @@ let words t = function
 
 (* ---- What is asked ---- *)
 
-(* From now on [font] gives the instrument, and the orders teach its recordings.
-   The arithmetic has the samples of the font as [sound]. An instrument that is
-   there already stays as it is. *)
-let prepare t font sound bank program =
-  if Hashtbl.mem t.presets (bank, program) then []
-  else begin
-    let found =
-      match Font.preset_for font bank program with
+(* The recordings of a preset, each on its own. One comes from a zone of the
+   preset and a zone of the instrument there, so a font with only these two has
+   only that one. *)
+let one_by_one (font : Font.font) (preset : Font.preset) =
+  List.concat_map
+    (fun (which, zone) ->
+      match List.nth_opt font.instruments which with
       | None -> []
-      | Some preset ->
-          Font.numbered (Hashtbl.length t.recordings) (Font.recordings font preset)
-    in
-    List.iter (fun (which, r) -> Hashtbl.replace t.recordings which r) found;
-    Hashtbl.replace t.presets (bank, program) found;
-    List.concat_map (learn sound) found
-  end
+      | Some instrument ->
+          let parts = { preset.parts with single = [ (0, zone) ] } in
+          List.map
+            (fun recording ->
+              let instruments = [ { instrument with Font.single = [ recording ] } ] in
+              fun () -> Font.recordings { font with instruments } { preset with parts })
+            instrument.single)
+    preset.parts.single
+
+(* From now on [font] gives the instrument. The arithmetic has the samples of the
+   font as [sound]. Each step gives the orders that teach a recording. They are
+   many, and an audio thread has no time for all of them at once. The instrument
+   is there after the last step. *)
+let prepare t font sound bank program =
+  let found = ref [] in
+  let teach find () =
+    let learned = Font.numbered (Hashtbl.length t.recordings) (find ()) in
+    List.iter (fun (which, r) -> Hashtbl.replace t.recordings which r) learned;
+    found := List.rev_append learned !found;
+    List.concat_map (learn sound) learned
+  in
+  let finish () =
+    Hashtbl.replace t.presets (bank, program) (List.rev !found);
+    []
+  in
+  let all =
+    match Font.preset_for font bank program with
+    | None -> []
+    | Some preset -> List.map teach (one_by_one font preset)
+  in
+  all @ [ finish ]
 
 (* A song asked for an instrument that nobody prepared: its bank and program. *)
 exception Not_prepared of int * int

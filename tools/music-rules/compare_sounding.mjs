@@ -48,10 +48,17 @@ for (const line of readFileSync(process.argv[2], 'utf8').trimEnd().split('\n')) 
     }
     let given
     if (what === 'hear') given = player.hear(...rest[0])
-    else if (what === 'prepare') given = font.prepare(...rest)
+    else if (what === 'prepare') given = font.prepare(...rest).flatMap(step => step())
     else if (what === 'takeUp') {
-      const moment = player.moment()
-      for (const message of rest[0]) moment.hear(...message)
+      let moment = player.moment()
+      for (const message of rest[0]) {
+        const before = moment
+        moment = before.copy()
+        moment.hear(...message)
+        // What the first one hears from here on is not the copy's.
+        before.hear(0, 144, 60, 100)
+        before.hear(0, 176, 7, 1)
+      }
       given = moment.takeUp(rest[1])
     } else given = player[what](...rest)
     assert.deepEqual(given, orders, `${JSON.stringify(step)} of ${asked.font}`)

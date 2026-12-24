@@ -40,7 +40,9 @@ export class Player {
     const sound = this.wasm.sound_add(this.sound, samples, font.soundSize)
     const uses = musicRules.uses()
     for (const message of messages) uses.hear(...message)
-    for (const [bank, program] of uses.list()) this.follow(font.prepare(sound, bank, program))
+    for (const [bank, program] of uses.list()) {
+      for (const step of font.prepare(sound, bank, program)) this.follow(step())
+    }
   }
 
   follow(orders) {

@@ -2,6 +2,8 @@
    taken, and the orders for random messages. compare_sounding.mjs asks the
    JavaScript file the same. *)
 
+module Font = Sounder.Font
+
 let whole_fonts = 160
 let damaged_fonts = 640
 let steps = 40
@@ -167,11 +169,21 @@ let told f = function
 (* A question for JavaScript, with its answer. *)
 let asked what orders = Printf.sprintf "[%s,%s]" what (ints orders)
 
-let prepare player font bank program =
+let prepare (player : Sounder.t) font bank program =
   let sound = below 4 in
-  asked
-    (Printf.sprintf {|"prepare",%d,%d,%d|} sound bank program)
-    (Sounder.prepare player font sound bank program)
+  let first = Hashtbl.length player.recordings in
+  let orders =
+    List.concat_map (fun step -> step ()) (Sounder.prepare player font sound bank program)
+  in
+  (* One by one they are the same as all at once. *)
+  let whole =
+    match Font.preset_for font bank program with
+    | None -> []
+    | Some preset -> Font.numbered first (Font.recordings font preset)
+  in
+  assert (Hashtbl.find player.presets (bank, program) = whole);
+  assert (List.concat_map (Sounder.learn sound) whole = orders);
+  asked (Printf.sprintf {|"prepare",%d,%d,%d|} sound bank program) orders
 
 (* The first note of an instrument that is not there is refused. It is asked
    again once the instrument is prepared. *)

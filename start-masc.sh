@@ -1,6 +1,6 @@
 #!/bin/bash
 # MASC MCP Server (OCaml) - Shared/full-runtime start script (HTTP/SSE default)
-# Usage: ./start-masc.sh [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH]
+# Usage: ./start-masc.sh [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH] [--build-only]
 # For dir-local local-dev startup, prefer scripts/run-local.sh.
 
 set -e
@@ -491,6 +491,7 @@ PORT="${MASC_HTTP_PORT:-}"
 PORT_EXPLICIT=0
 WORKTREE_PORT_HINT=""
 HTTP_MODE="true"
+BUILD_ONLY="false"
 BASE_PATH=""
 HOST="${MASC_HOST:-127.0.0.1}"
 
@@ -522,9 +523,13 @@ while [[ $# -gt 0 ]]; do
             BASE_PATH="$2"
             shift 2
             ;;
+        --build-only)
+            BUILD_ONLY="true"
+            shift
+            ;;
         *)
             echo "Unknown option: $1" >&2
-            echo "Usage: $0 [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH]" >&2
+            echo "Usage: $0 [--stdio] [--http] [--host HOST] [--port PORT] [--base-path PATH|--path PATH] [--build-only]" >&2
             echo "Dir-local local-dev launcher: scripts/run-local.sh" >&2
             exit 1
             ;;
@@ -632,7 +637,7 @@ if [ "$HTTP_MODE" = "true" ]; then
             echo "Error: dune not found. Install dune first." >&2
             exit 1
         fi
-        echo "dune not found; starting the server that was built earlier." >&2
+        echo "dune not found; using the server that was built earlier." >&2
     fi
 fi
 
@@ -654,6 +659,12 @@ if [ "$HTTP_MODE" = "false" ] && [ -z "$MASC_STDIO_EIO_EXE" ]; then
         echo "Error: failed to build stdio server." >&2
         exit 1
     fi
+fi
+
+# Everything a start builds is there once the dashboard's background build ends.
+if [ "$BUILD_ONLY" = "true" ]; then
+    wait
+    exit 0
 fi
 
 RESOLVED_BASE_PATH="$(resolve_base_path "$BASE_PATH")"

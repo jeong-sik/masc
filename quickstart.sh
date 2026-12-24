@@ -205,11 +205,16 @@ run_quickstart() {
     die "port $PORT is already in use; pass --port N or stop the existing listener"
   fi
 
-  step "Build + start server (this can take a while on first build)"
+  # Built first, so that the readiness wait below counts only the start.
+  step "Build the server and the dashboard (this can take a while on first build)"
+  ./start-masc.sh --http --base-path "$BASE_PATH" --port "$PORT" --build-only \
+    || die "the server was not built; the reason is above"
+
+  step "Start the server"
   MASC_LOG_FILE="$BASE_PATH/.masc/quickstart-server.log"
   export MASC_LOG_FILE
-  # start-masc.sh builds main_eio.exe if missing, seeds nothing over our config
-  # root (it already exists), and serves the SPA + MCP on $PORT.
+  # start-masc.sh seeds nothing over our config root (it already exists), and
+  # serves the SPA + MCP on $PORT.
   ( ./start-masc.sh --http --base-path "$BASE_PATH" --port "$PORT" ) &
   SERVER_PID=$!
   # Detach so the server keeps running after quickstart returns.
@@ -221,8 +226,11 @@ run_quickstart() {
     print_success
     open_browser
   else
-    warn "server did not become ready in time; tail the log:"
-    warn "  tail -n 40 '$MASC_LOG_FILE'"
+    warn "the server did not become ready"
+    # The log starts with the server, so a start that ended earlier has none.
+    if [ -f "$MASC_LOG_FILE" ]; then
+      warn "  tail -n 40 '$MASC_LOG_FILE'"
+    fi
     exit 1
   fi
 }

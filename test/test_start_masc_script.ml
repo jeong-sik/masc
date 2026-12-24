@@ -954,6 +954,81 @@ exit 1
       check bool "port was taken when the script first looked" true
         (Sys.file_exists lsof_seen))
 
+(* quickstart.sh with start-masc.sh. The build takes a second, the server only
+   leaves a mark, and curl answers whether that mark is there. *)
+let test_quickstart_asks_for_readiness_after_the_build () =
+  with_temp_dir "quickstart-first-build" (fun dir ->
+      let checkout = Filename.concat dir "checkout" in
+      let fake_bin = Filename.concat dir "fake-bin" in
+      let server = Filename.concat dir "server" in
+      let started = Filename.concat dir "started" in
+      let asked = Filename.concat dir "asked" in
+      let asked_during_build = Filename.concat dir "asked-during-build" in
+      let client_env =
+        Filename.concat dir "workspace/.masc/config/mcp-client.env"
+      in
+      let quickstart = Filename.concat checkout "quickstart.sh" in
+      mkdir_p (Filename.concat checkout "config");
+      mkdir_p fake_bin;
+      copy_script (source_file "quickstart.sh") quickstart;
+      copy_script (script_path ()) (Filename.concat checkout "start-masc.sh");
+      write_file (Filename.concat checkout "config/runtime.toml") "";
+      write_dune_local checkout
+        (Printf.sprintf
+           {|#!/bin/sh
+set -eu
+exe=_build/default/bin/main_eio.exe
+if [ ! -x "$exe" ]; then
+  sleep 1
+  [ ! -f %s ] || : > %s
+  mkdir -p _build/default/bin
+  cp %s "$exe"
+fi
+|}
+           (quote asked) (quote asked_during_build) (quote server));
+      write_executable server
+        (Printf.sprintf
+           {|#!/bin/sh
+set -eu
+case "$1" in
+  start)
+    : > %s
+    tries=0
+    while [ ! -f %s ] && [ "$tries" -lt 100 ]; do
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    ;;
+  mcp-config)
+    echo "export MASC_TOKEN=test"
+    ;;
+esac
+|}
+           (quote started) (quote client_env));
+      write_executable (Filename.concat fake_bin "curl")
+        (Printf.sprintf "#!/bin/sh\n: > %s\n[ -f %s ]\n" (quote asked)
+           (quote started));
+      write_executable (Filename.concat fake_bin "dune") "#!/bin/sh\nexit 99\n";
+      write_executable (Filename.concat fake_bin "opam") "#!/bin/sh\nexit 0\n";
+      write_executable (Filename.concat fake_bin "lsof") "#!/bin/sh\nexit 1\n";
+      let code, stdout, stderr =
+        run_script ~cwd:dir quickstart
+          ~env:
+            [
+              ("HOME", dir);
+              ("PATH", fake_bin ^ ":" ^ Sys.getenv "PATH");
+              ("MASC_QUICKSTART_HEALTH_TIMEOUT", "20");
+            ]
+          [ "--no-open"; "--port"; "9973"; "--base-path"; "workspace" ]
+      in
+      if code <> 0 then
+        failf "quickstart failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
+          stderr;
+      check bool "readiness is not asked while the server is built" false
+        (Sys.file_exists asked_during_build);
+      check bool "client token is written under the caller's folder" true
+        (Sys.file_exists client_env))
+
 let () =
   run "start_masc_script"
     [
@@ -998,5 +1073,7 @@ let () =
             test_http_preflight_waits_for_port_to_clear_before_build;
           test_case "worktree prefers local build over workspace build" `Quick
             test_worktree_prefers_local_build_over_workspace_build;
+          test_case "quickstart asks for readiness after the build" `Quick
+            test_quickstart_asks_for_readiness_after_the_build;
         ] );
     ]

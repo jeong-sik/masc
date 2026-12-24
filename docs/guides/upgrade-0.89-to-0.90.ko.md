@@ -168,6 +168,9 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | `presets`, `presets/show`, `prompts`, `skills` | `presets`, `preset`, `prompts`, `skills` |
 | `candle/ledger`, `tui/preferences`, `verification/requests` | `candleLedger`, `tuiPreferences`, `verificationRequests` |
 
+`keeperEfficiency`는 이번 달 것만, 모든 Keeper를 답합니다. `keeper-efficiency`에 `month`나 `active_only`를
+붙여 읽었다면 대신 읽을 곳이 없습니다.
+
 도구의 설정이나 스크립트가 있는 폴더를 `WATCHERS`에 넣고 찾습니다. 웹 화면에서만
 설정하는 도구는 그 화면에서 직접 봅니다.
 
@@ -1094,7 +1097,7 @@ curl -fsS "$SERVER/health?full=1" |
 
 **대시보드의 Music Studio는 이제 masc에 들어 있습니다.** 서버의 `PATH`에 Node.js 22 이상만 있으면
 됩니다. masc를 소스에서 직접 빌드한다면 `dune build` 전에 `scripts/build-music-studio.sh`를
-실행합니다. 대시보드도 직접 빌드한다면 `cargo`가 필요합니다. 없으면 대시보드는 빌드되지만
+실행합니다. 이 스크립트에는 `pnpm`도 있어야 합니다. 대시보드도 직접 빌드한다면 `cargo`가 필요합니다. 없으면 대시보드는 빌드되지만
 Studio에서 소리가 나지 않습니다 (#62395). **Lanes → Add-ons**에서 `music-studio`를 고르고
 **Music Studio 열기**로 편집기가 열리는지 봅니다. 열리지 않으면 그 자리에 까닭이 나옵니다.
 

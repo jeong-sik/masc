@@ -26,15 +26,10 @@ type slack_file =
   ; name : string option
   ; mimetype : string option
   ; size : int option
-  ; url : string option
   }
 
-type discord_file_scope =
-  | Supported_file
-  | Image_only  (** An already admitted image must still be an image on replay. *)
-
 type connector_attachment =
-  | Discord_file of { attachment_id : string; scope : discord_file_scope }
+  | Discord_file of { attachment_id : string }
   | Slack_file of slack_file
 
 type discord_selection =
@@ -525,11 +520,11 @@ let discord_files ids =
     | [] -> List.rev acc
     | id :: rest ->
       if not (canonical_discord_id id) || List.mem id seen then loop seen acc rest
-      else loop (id :: seen) (Discord_file { attachment_id = id; scope = Supported_file } :: acc) rest
+      else loop (id :: seen) (Discord_file { attachment_id = id } :: acc) rest
   in
   loop [] [] ids
 
-let discord_file_kind = function Supported_file -> "discord_file" | Image_only -> "discord_image"
+let discord_file_kind = "discord_file"
 
 let slack_file_kind = "slack_file"
 
@@ -561,15 +556,11 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
         ~expected:[ "kind"; "attachment_id" ] value in
       let* kind = string_field ~context:"Connector attachment" fields "kind" in
       let* id = string_field ~context:"Connector attachment" fields "attachment_id" in
-      let* scope =
-        match List.find_opt (fun scope -> String.equal kind (discord_file_kind scope))
-                [ Supported_file; Image_only ] with
-        | Some scope -> Ok scope
-        | None -> Error "Unknown Discord attachment kind"
-      in
-      if not (canonical_discord_id id) || List.mem id seen
+      if not (String.equal kind discord_file_kind)
+      then Error "Unknown Discord attachment kind"
+      else if not (canonical_discord_id id) || List.mem id seen
       then Error "Connector attachment ID is invalid or duplicated"
-      else loop (id :: seen) (Discord_file { attachment_id = id; scope } :: acc) rest
+      else loop (id :: seen) (Discord_file { attachment_id = id } :: acc) rest
     in
     loop [] [] values
   | Keeper_continuation_channel.Slack _, Some original, `List (_ :: _ as values)
@@ -579,19 +570,18 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
     | [] -> Ok (List.rev acc)
     | value :: rest ->
       let* fields = strict_fields ~context
-        ~expected:[ "kind"; "file_id"; "name"; "mimetype"; "size"; "url" ] value in
+        ~expected:[ "kind"; "file_id"; "name"; "mimetype"; "size" ] value in
       let* kind = string_field ~context fields "kind" in
       let* file_id = string_field ~context fields "file_id" in
       let* name = nullable_string ~context fields "name" in
       let* mimetype = nullable_string ~context fields "mimetype" in
       let* size = nullable_size ~context fields "size" in
-      let* url = nullable_string ~context fields "url" in
       if kind <> slack_file_kind
          || String.trim file_id = ""
          || List.mem file_id seen
       then Error "Connector attachment kind or ID is invalid or duplicated"
       else
-        loop (file_id :: seen) (Slack_file { file_id; name; mimetype; size; url } :: acc) rest
+        loop (file_id :: seen) (Slack_file { file_id; name; mimetype; size } :: acc) rest
     in
     loop [] [] values
   (* The guards above are runtime checks, so Discord/Slack with another reply
@@ -804,9 +794,9 @@ let with_connector_attachments ~source attachments =
     let refs =
       List.map
         (function
-          | Discord_file { attachment_id; scope } ->
-            `Assoc [ "kind", `String (discord_file_kind scope); "attachment_id", `String attachment_id ]
-          | Slack_file { file_id; name; mimetype; size; url } ->
+          | Discord_file { attachment_id } ->
+            `Assoc [ "kind", `String discord_file_kind; "attachment_id", `String attachment_id ]
+          | Slack_file { file_id; name; mimetype; size } ->
             let nullable = function None -> `Null | Some value -> `String value in
             `Assoc
               [ "kind", `String slack_file_kind
@@ -814,7 +804,6 @@ let with_connector_attachments ~source attachments =
               ; "name", nullable name
               ; "mimetype", nullable mimetype
               ; "size", (match size with None -> `Null | Some bytes -> `Int bytes)
-              ; "url", nullable url
               ])
         attachments
     in

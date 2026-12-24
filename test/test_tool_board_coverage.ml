@@ -103,19 +103,19 @@ let make_keeper_meta ?(name = "judge-keeper") () : Keeper_meta_contract.keeper_m
 
 let test_visibility_of_string () =
   Alcotest.(check string) "public" "public"
-    (match Board_tool.visibility_of_string "public" with
+    (match Board.visibility_of_string "public" with
      | Some Board.Public -> "public" | _ -> "other");
   Alcotest.(check string) "unlisted" "unlisted"
-    (match Board_tool.visibility_of_string "unlisted" with
+    (match Board.visibility_of_string "unlisted" with
      | Some Board.Unlisted -> "unlisted" | _ -> "other");
   Alcotest.(check string) "internal" "internal"
-    (match Board_tool.visibility_of_string "internal" with
+    (match Board.visibility_of_string "internal" with
      | Some Board.Internal -> "internal" | _ -> "other");
   Alcotest.(check string) "direct" "direct"
-    (match Board_tool.visibility_of_string "direct" with
+    (match Board.visibility_of_string "direct" with
      | Some Board.Direct -> "direct" | _ -> "other");
   Alcotest.(check string) "unknown returns None" "none"
-    (match Board_tool.visibility_of_string "garbage" with
+    (match Board.visibility_of_string "garbage" with
      | None -> "none" | _ -> "other")
 
 let test_invalid_visibility_rejected_in_post_and_list () =

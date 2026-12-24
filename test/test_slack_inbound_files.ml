@@ -26,8 +26,8 @@ let tiny_png =
   Base64.decode_exn
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
 
-let file ?name ?mimetype ?size ?url file_id : Payload.slack_file =
-  { file_id; name; mimetype; size; url }
+let file ?name ?mimetype ?size file_id : Payload.slack_file =
+  { file_id; name; mimetype; size }
 
 let url id = "https://files.slack.com/files-pri/T123-" ^ id ^ "/download/f"
 
@@ -88,6 +88,9 @@ let described ?name ?mimetype ?size ?url ?preview if_id : Slack_file_object.t =
   ; if_preview_url = preview
   }
 
+let describe_urls ids =
+  snd (details (List.map (fun id -> id, described ~url:(url id) id) ids))
+
 let resolve ?(token = Ok "xoxb-test") ?(describe = snd (details [])) ~download store files =
   Files.For_testing.resolve ~token:(fun () -> token) ~describe ~download ~store
     ~created_by:"U123" files
@@ -101,9 +104,9 @@ let test_an_image_and_a_text_file_are_handed_on () =
       ]
   in
   let loaded =
-    resolve ~download store
-      [ file ~name:"shot.png" ~mimetype:"image/png" ~url:(url "F1") "F1"
-      ; file ~name:"notes.md" ~mimetype:"text/plain" ~url:(url "F2") "F2"
+    resolve ~describe:(describe_urls [ "F1"; "F2" ]) ~download store
+      [ file ~name:"shot.png" ~mimetype:"image/png" "F1"
+      ; file ~name:"notes.md" ~mimetype:"text/plain" "F2"
       ]
   in
   check (list pair) "nothing failed" [] (failures loaded);
@@ -130,7 +133,7 @@ let test_files_the_turn_does_not_read_are_not_downloaded () =
   let asked, describe = details [] in
   let loaded =
     resolve ~describe ~download store
-      [ file ~name:"bundle.zip" ~mimetype:"application/zip" ~url:(url "F1") "F1"
+      [ file ~name:"bundle.zip" ~mimetype:"application/zip" "F1"
       ; file ~name:"score.mid" ~mimetype:"audio/midi" "F2"
       ]
   in
@@ -152,8 +155,9 @@ let test_attachment_names_belong_to_the_message () =
   let _, download =
     downloads [ url "F1", (tiny_png, Some "image/png"); url "F2", (tiny_png, Some "image/png") ]
   in
+  let describe = describe_urls [ "F1"; "F2" ] in
   let load id name =
-    match (resolve ~download store [file ~name ~mimetype:"image/png" ~url:(url id) id]).files with
+    match (resolve ~describe ~download store [file ~name ~mimetype:"image/png" id]).files with
     | [file] -> file
     | _ -> fail "expected one retained file"
   in
@@ -161,7 +165,7 @@ let test_attachment_names_belong_to_the_message () =
   let second = load "F2" "folder/다른이름.png" in
   check string "deduplicated backing bytes" first.id second.id;
   check string "the current name is independent of the first upload" "다른이름.png" second.name;
-  (match (resolve ~download store [ file ~mimetype:"image/png" ~url:(url "F2") "F2" ]).files with
+  (match (resolve ~describe ~download store [ file ~mimetype:"image/png" "F2" ]).files with
    | [ unnamed ] ->
      check string "no other upload's name on an unnamed Slack file" "F2" unnamed.name
    | _ -> fail "expected an unnamed Slack file");
@@ -185,9 +189,9 @@ let test_a_sound_and_a_video_are_handed_on () =
       [ url "F1", (tiny_mp3, Some "audio/mpeg"); url "F2", (tiny_mp4, Some "video/mp4") ]
   in
   let loaded =
-    resolve ~download store
-      [ file ~name:"memo.mp3" ~mimetype:"audio/mpeg" ~url:(url "F1") "F1"
-      ; file ~name:"clip.mp4" ~mimetype:"video/mp4" ~url:(url "F2") "F2"
+    resolve ~describe:(describe_urls [ "F1"; "F2" ]) ~download store
+      [ file ~name:"memo.mp3" ~mimetype:"audio/mpeg" "F1"
+      ; file ~name:"clip.mp4" ~mimetype:"video/mp4" "F2"
       ]
   in
   check (list pair) "nothing failed" [] (failures loaded);
@@ -210,8 +214,8 @@ let test_a_video_reaches_the_model_as_a_reference () =
   with_store @@ fun store ->
   let _, download = downloads [ url "F1", (tiny_mp4, Some "video/mp4") ] in
   let loaded =
-    resolve ~download store
-      [ file ~name:"clip.mp4" ~mimetype:"video/mp4" ~url:(url "F1") "F1" ]
+    resolve ~describe:(describe_urls [ "F1" ]) ~download store
+      [ file ~name:"clip.mp4" ~mimetype:"video/mp4" "F1" ]
   in
   let blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:loaded.files [] in
   match
@@ -233,9 +237,9 @@ let test_videos_are_read_after_the_other_files () =
       [ url "F1", (tiny_mp4, Some "video/mp4"); url "F2", (tiny_png, Some "image/png") ]
   in
   let loaded =
-    resolve ~download store
-      [ file ~name:"clip.mp4" ~mimetype:"video/mp4" ~url:(url "F1") "F1"
-      ; file ~name:"photo.png" ~mimetype:"image/png" ~url:(url "F2") "F2"
+    resolve ~describe:(describe_urls [ "F1"; "F2" ]) ~download store
+      [ file ~name:"clip.mp4" ~mimetype:"video/mp4" "F1"
+      ; file ~name:"photo.png" ~mimetype:"image/png" "F2"
       ]
   in
   check (list pair) "nothing failed" [] (failures loaded);
@@ -254,9 +258,7 @@ let test_a_heic_picture_is_read_through_slack's_preview () =
   in
   let loaded =
     resolve ~describe ~download store
-      [ file ~name:"IMG_1.HEIC" ~mimetype:"image/heic" ~size:(50 * 1024 * 1024)
-          ~url:(url "F1") "F1"
-      ]
+      [ file ~name:"IMG_1.HEIC" ~mimetype:"image/heic" ~size:(50 * 1024 * 1024) "F1" ]
   in
   check (list pair) "nothing failed" [] (failures loaded);
   (match loaded.files with
@@ -279,7 +281,7 @@ let test_a_heic_picture_without_a_preview_is_named () =
   in
   let loaded =
     resolve ~describe ~download store
-      [ file ~name:"IMG_2.HEIF" ~mimetype:"image/heif" ~url:(url "F1") "F1" ]
+      [ file ~name:"IMG_2.HEIF" ~mimetype:"image/heif" "F1" ]
   in
   check (list pair) "the missing preview is named" [ "F1", "No_preview_image" ]
     (failures loaded);
@@ -292,11 +294,14 @@ let test_a_withheld_file_is_read_through_files_info () =
       [ url "F1", (tiny_png, Some "image/png"); url "F2", ("a,b\n1,2\n", Some "text/csv") ]
   in
   let asked, describe =
-    details [ "F1", described ~name:"shot.png" ~mimetype:"image/png" ~url:(url "F1") "F1" ]
+    details
+      [ "F1", described ~name:"shot.png" ~mimetype:"image/png" ~url:(url "F1") "F1"
+      ; "F2", described ~name:"t.csv" ~mimetype:"text/csv" ~url:(url "F2") "F2"
+      ]
   in
   let loaded =
     resolve ~describe ~download store
-      [ file "F1"; file ~name:"t.csv" ~mimetype:"text/csv" ~url:(url "F2") "F2" ]
+      [ file "F1"; file ~name:"t.csv" ~mimetype:"text/csv" "F2" ]
   in
   check (list pair) "nothing failed" [] (failures loaded);
   (match loaded.files with
@@ -305,7 +310,8 @@ let test_a_withheld_file_is_read_through_files_info () =
        (image.att_type = Attachment_store.Image);
      check string "and its name is kept" "shot.png" image.name
    | _ -> fail "expected both files");
-  check (list pair) "only the file with no URL is asked about" [ "xoxb-test", "F1" ] !asked;
+  check (list pair) "every readable file resolves its URL through files.info"
+    [ "xoxb-test", "F1"; "xoxb-test", "F2" ] (List.rev !asked);
   check int "both are downloaded" 2 (List.length !requests)
 
 let test_files_info_must_name_the_requested_file () =
@@ -327,17 +333,19 @@ let test_positive_sizes_bind_the_original_download () =
     downloads (List.map (fun id -> url id, (body, Some "text/plain")) [ "F1"; "F2"; "F3"; "F4" ])
   in
   let _, describe =
-    details [ "F2", described ~size:(size - 1) ~url:(url "F2") "F2"
-            ; "F3", described ~url:(url "F3") "F3" ]
+    details [ "F1", described ~url:(url "F1") "F1"
+            ; "F2", described ~size:(size - 1) ~url:(url "F2") "F2"
+            ; "F3", described ~url:(url "F3") "F3"
+            ; "F4", described ~url:(url "F4") "F4" ]
   in
   let loaded = resolve ~describe ~download store
-    [ file ~size:(size + 1) ~url:(url "F1") "F1"; file "F2"; file ~size:(size + 1) "F3" ] in
+    [ file ~size:(size + 1) "F1"; file "F2"; file ~size:(size + 1) "F3" ] in
   check (list pair) "direct, described and event-only size mismatches"
     [ "F1", "Size_mismatch"; "F2", "Size_mismatch"; "F3", "Size_mismatch" ] (failures loaded);
   let sha256 = (Agent_core.History.stored_of_raw body).sha256 in
   check bool "mismatches leave no stored bytes" true
     (Attachment_store.get_bytes_by_sha256 store ~sha256 = Ok None);
-  let unknown = resolve ~download store [ file ~size:0 ~url:(url "F4") "F4" ] in
+  let unknown = resolve ~describe ~download store [ file ~size:0 "F4" ] in
   check int "zero is not a known positive size" 1 (List.length unknown.files)
 
 let test_opaque_sidecar_is_not_model_input () =
@@ -348,7 +356,7 @@ let test_opaque_sidecar_is_not_model_input () =
    | Ok meta -> check bool "capture is opaque" true (Attachment_store.is_opaque_binary meta)
    | Error error -> fail (Attachment_store.put_error_to_string error));
   let _, download = downloads [ url "F1", (bytes, Some "text/plain") ] in
-  let loaded = resolve ~download store [ file ~mimetype:"text/plain" ~url:(url "F1") "F1" ] in
+  let loaded = resolve ~describe:(describe_urls [ "F1" ]) ~download store [ file ~mimetype:"text/plain" "F1" ] in
   check (list pair) "fail only this file" [ "F1", "Not_stored" ] (failures loaded);
   check int "opaque sidecar cannot enter a document block" 0 (List.length loaded.files)
 
@@ -382,7 +390,7 @@ let test_a_login_page_is_not_the_file () =
     downloads [ url "F1", ("<!DOCTYPE html><html>sign in</html>", Some "text/html; charset=utf-8") ]
   in
   let loaded =
-    resolve ~download store [ file ~name:"shot.png" ~mimetype:"image/png" ~url:(url "F1") "F1" ]
+    resolve ~describe:(describe_urls [ "F1" ]) ~download store [ file ~name:"shot.png" ~mimetype:"image/png" "F1" ]
   in
   check (list pair) "the page is named" [ "F1", "Login_page" ] (failures loaded);
   check int "nothing is handed on" 0 (List.length loaded.files)
@@ -396,9 +404,9 @@ let test_opaque_bytes_are_judged_before_the_store_keeps_them () =
       ]
   in
   let loaded =
-    resolve ~download store
-      [ file ~name:"README" ~mimetype:"application/octet-stream" ~url:(url "F1") "F1"
-      ; file ~name:"blob.bin" ~url:(url "F2") "F2"
+    resolve ~describe:(describe_urls [ "F1"; "F2" ]) ~download store
+      [ file ~name:"README" ~mimetype:"application/octet-stream" "F1"
+      ; file ~name:"blob.bin" "F2"
       ]
   in
   (match loaded.files with
@@ -421,7 +429,7 @@ let test_no_token_reads_nothing () =
   let requests, download = downloads [] in
   let loaded =
     resolve ~token:(Error "binding moved") ~download store
-      [ file ~mimetype:"image/png" ~url:(url "F1") "F1"; file ~url:(url "F2") "F2" ]
+      [ file ~mimetype:"image/png" "F1"; file "F2" ]
   in
   check (list pair) "every file names the token"
     [ "F1", "Token_unavailable"; "F2", "Token_unavailable" ] (failures loaded);
@@ -433,9 +441,9 @@ let test_the_same_bytes_twice_are_handed_on_once () =
     downloads [ url "F1", (tiny_png, Some "image/png"); url "F2", (tiny_png, Some "image/png") ]
   in
   let loaded =
-    resolve ~download store
-      [ file ~name:"first.png" ~mimetype:"image/png" ~url:(url "F1") "F1"
-      ; file ~name:"again.png" ~mimetype:"image/png" ~url:(url "F2") "F2"
+    resolve ~describe:(describe_urls [ "F1"; "F2" ]) ~download store
+      [ file ~name:"first.png" ~mimetype:"image/png" "F1"
+      ; file ~name:"again.png" ~mimetype:"image/png" "F2"
       ]
   in
   (match loaded.files with
@@ -448,11 +456,11 @@ let test_a_message's_images_share_one_budget () =
   let requests, download = downloads [ url "F1", (tiny_png, Some "image/png") ] in
   let maximum = Keeper_vision_tool.max_image_bytes () in
   let loaded =
-    resolve ~download store
-      [ file ~mimetype:"image/png" ~url:(url "F1") "F1"
+    resolve ~describe:(describe_urls [ "F1"; "F2" ]) ~download store
+      [ file ~mimetype:"image/png" "F1"
       ; file ~mimetype:"image/png"
           ~size:(maximum - String.length tiny_png + 1)
-          ~url:(url "F2") "F2"
+          "F2"
       ]
   in
   check int "the first image is handed on" 1 (List.length loaded.files);

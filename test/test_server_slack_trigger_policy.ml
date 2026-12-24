@@ -2528,7 +2528,7 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
   check bool "the original file travels without its private URL" true
     (source.connector_attachments =
        [ Payload.Slack_file { file_id = file.if_id; name = file.if_name; mimetype = file.if_mimetype
-                            ; size = file.if_size; url = None } ]);
+                            ; size = file.if_size } ]);
   check string "file-only body" (Gw.text_with_files ~text:"" ~files:[file]) input.message;
   check bool "the first viewing context survived the cache change" true
     (Option.equal Yojson.Safe.equal input.surface_context
@@ -2607,8 +2607,7 @@ let test_an_older_file_receipt_is_verified_without_dispatch () =
       ~workspace_id:team_id ~extra_mentions:[] ~sender_keeper:None
       ~user_row_origin:Keeper_chat_store.Needs_append |> expect_value in
   let source = Payload.with_connector_attachments ~source
-      [Payload.Slack_file { file_id = "F0123ABCD"; name; mimetype; size = None
-                          ; url = Some "https://files.slack.com/files-pri/T123-F0123ABCD/older.pdf" }]
+      [Payload.Slack_file { file_id = "F0123ABCD"; name; mimetype; size = None }]
       |> expect_value in
   let input = Payload.input_to_json ~message:body ~user_blocks:[] ~turn_instructions:None
       ~surface_context:None ~attachments:[] in
@@ -3088,12 +3087,11 @@ let test_slack_file_payload_roundtrip () =
       ; name = Some "notes.md"
       ; mimetype = Some "text/markdown"
       ; size = Some 42
-      ; url = Some "https://files.slack.com/files-pri/T123-F0123ABCD/download/notes.md"
       }
   in
   let bare =
     Payload.Slack_file
-      { file_id = "F0123ABCE"; name = None; mimetype = None; size = None; url = None }
+      { file_id = "F0123ABCE"; name = None; mimetype = None; size = None }
   in
   let message = Some "1700000000.000100" in
   let encoded =
@@ -3114,7 +3112,7 @@ let test_slack_file_payload_roundtrip () =
     (Result.is_error
        (Payload.with_connector_attachments ~source:(slack_source ~external_message_id:message)
           [ Payload.Slack_file
-              { file_id = " "; name = None; mimetype = None; size = None; url = None } ]));
+              { file_id = " "; name = None; mimetype = None; size = None } ]));
   check bool "rejects a duplicate file id" true
     (Result.is_error
        (Payload.with_connector_attachments ~source:(slack_source ~external_message_id:message)
@@ -3123,6 +3121,30 @@ let test_slack_file_payload_roundtrip () =
     (Result.is_error
        (Payload.with_connector_attachments ~source:(slack_source ~external_message_id:message)
           (Payload.discord_files [ "100005" ])));
+  let legacy_url_shape =
+    match encoded with
+    | `Assoc fields ->
+      `Assoc
+        (List.map
+           (fun (key, value) ->
+              if String.equal key "connector_attachments" then
+                ( key
+                , `List
+                    [ `Assoc
+                        [ "kind", `String "slack_file"
+                        ; "file_id", `String "F0123ABCD"
+                        ; "name", `String "notes.md"
+                        ; "mimetype", `String "text/markdown"
+                        ; "size", `Int 42
+                        ; "url", `String "https://files.slack.com/files-pri/T123-F0123ABCD/download/notes.md"
+                        ]
+                    ] )
+              else (key, value))
+           fields)
+    | _ -> fail "encoded source is not an object"
+  in
+  check bool "refuses legacy Slack attachment carrying a url field" true
+    (Result.is_error (Payload.source_of_json legacy_url_shape));
   (* Hard cut: an operation queued before this build kept a stored image
      ID; the reader refuses it rather than reading it another way. *)
   let old_shape =
@@ -3212,10 +3234,9 @@ let test_inbound_slack_files_ride_the_operation () =
               ; name = Some "shot.png"
               ; mimetype = Some "image/png"
               ; size = Some 68
-              ; url = None
               }
           ; Keeper_chat_operation_payload.Slack_file
-              { file_id = "F0123ABCE"; name = None; mimetype = None; size = None; url = None }
+              { file_id = "F0123ABCE"; name = None; mimetype = None; size = None }
           ]);
      check bool "the text keeps its file line" true
        (Astring.String.is_infix ~affix:"[file] shot.png" content)

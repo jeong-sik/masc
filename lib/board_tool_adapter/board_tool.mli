@@ -69,12 +69,6 @@ val board_error_to_string : Board.board_error -> string
     by the dispatcher to convert [Board.X] errors into
     user-visible tool response messages. *)
 
-val visibility_of_string : string -> Board.visibility option
-(** Re-export of {!Board.visibility_of_string}.  Pinned at
-    this boundary so callers reach it via
-    [Board_tool.visibility_of_string] without importing
-    {!Board} directly. *)
-
 val parse_visibility : string -> (Board.visibility, string) Result.t
 (** Strict parser for board visibility values; rejects unknown values with an
     explicit error listing valid options instead of silently defaulting. *)

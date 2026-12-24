@@ -39,6 +39,5 @@ val validate_replay :
   admitted:Keeper_chat_operation_payload.connector_attachment list ->
   Keeper_chat_store.attachment list ->
   (unit, string) result
-(** Each accepted file consumes one admission. Only unrestricted admissions
-    can cover non-images. An image retained under its Discord ID must match
-    an original image-only admission exactly. *)
+(** Each accepted file consumes one admission, carries a canonical
+    {!Attachment_store} ID, and must match a supported media format. *)

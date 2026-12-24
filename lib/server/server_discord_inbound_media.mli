@@ -45,6 +45,6 @@ module For_testing : sig
     channel_id:string ->
     message_id:string ->
     author_id:string ->
-    requested:(string * Keeper_chat_operation_payload.discord_file_scope) list ->
+    requested:string list ->
     loaded
 end

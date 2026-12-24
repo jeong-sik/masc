@@ -143,9 +143,20 @@ val manifest_row_matches :
 val unique_present_paths : string option list -> string list
 (** Pure: dedupe + trim filtered string list. *)
 
-val runtime_trace_public_json : Yojson.Safe.t -> Yojson.Safe.t
-(** Pure: recursively redact provider/model identity fields from runtime
-    trace JSON before returning to external dashboards. *)
+type public_execution_receipt
+(** Typed closed-schema public projection of a persisted keeper execution
+    receipt. Decodes only explicitly declared public fields and drops every
+    other key without substring matching. It leaves out
+    [runtime.selected_model] and, inside [runtime.lane_evidence], the
+    [provider] and [model] fields of a failure. Runtime IDs and error text are
+    returned as recorded and may name a provider. A declared field whose value
+    has an unexpected shape is left out with a warning in the log. *)
+
+val execution_receipt_public_of_json :
+  Yojson.Safe.t -> public_execution_receipt option
+
+val execution_receipt_public_to_json :
+  public_execution_receipt -> Yojson.Safe.t
 
 (** {1 Tool-call JSON inspectors}
 

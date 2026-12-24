@@ -413,6 +413,9 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
           read_receipt_rows ~keeper_name:name ~trace_id ?turn_id receipt_paths
           |> List_util.take_last limit
         in
+        let public_receipts =
+          List.filter_map execution_receipt_public_of_json receipts
+        in
         let selected_turn_id = selected_keeper_turn_id ?turn_id manifest_scan in
         let selected_terminal_event_present =
           terminal_event_present_for_turn
@@ -427,7 +430,7 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
             ("partial", Some "manifest_scan_incomplete")
           | Ok _ when manifest_scan.total_rows = 0 -> ("empty", Some "no_manifest_rows")
           | Ok _ when not selected_terminal_event_present -> ("incomplete", Some "missing_turn_finished")
-          | Ok _ when receipts = [] -> ("partial", Some "no_matching_receipt_rows")
+          | Ok _ when public_receipts = [] -> ("partial", Some "no_matching_receipt_rows")
           | Ok _ -> ("ok", None)
         in
         ( `OK,
@@ -446,7 +449,7 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
               ("older_cursor", Json_util.string_opt_to_json
                    (Option.map Keeper_log_history.cursor_to_string manifest_scan.older_cursor));
               ("manifest_returned_rows", `Int (List.length manifest_rows));
-              ("receipt_returned_rows", `Int (List.length receipts));
+              ("receipt_returned_rows", `Int (List.length public_receipts));
               ( "turn_identity",
                 turn_identity_summary_json ?turn_id manifest_scan receipts );
               ("event_bus", event_bus_summary_json manifest_scan);
@@ -479,7 +482,7 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
               ( "source_outcomes",
                 Server_keeper_turn_source_outcomes.project ~config ~keeper_name:name
                   ~trace_id ~turn_id manifest_scan );
-              ("receipts", `List (List.map runtime_trace_public_json receipts));
+              ("receipts", `List (List.map execution_receipt_public_to_json public_receipts));
             ] )
 
 (* Wire parsing ends here; Owner commands use closed response constructors. *)

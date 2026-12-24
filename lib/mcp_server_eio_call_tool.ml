@@ -396,7 +396,7 @@ let record_runtime_mcp_keeper_trajectory
 let retain_runtime_mcp_observation ~keeper_entry ~tool_name ~arguments ~start_time result =
   match keeper_entry, Tool_schemas_misc.misc_operation_of_tool_name tool_name with
   | Some (entry : Keeper_registry.registry_entry), Some Tool_schemas_misc.Misc_browser_read ->
-      Tool_misc_browser_lane.retain_read_result ~base_path:entry.base_path
+      Browser_addon_tools.retain_read_result ~base_path:entry.base_path
         ~tool_name ~start_time arguments result
   | (None | Some _), None
   | None, Some Tool_schemas_misc.Misc_browser_read

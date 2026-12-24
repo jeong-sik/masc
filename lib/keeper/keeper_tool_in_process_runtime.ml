@@ -467,7 +467,7 @@ let handle_browser_tabs_with_outcome ~config ~meta ~args =
 let handle_browser_read_with_outcome ~(config:Workspace.config) ~meta ~args =
   let start_time=Tool_timing.start () in
   let result, made = browser_tool ~config ~meta ~tool:Browser_capabilities.Read ~tool_name:"masc_browser_read" args in
-  let result = Tool_misc_browser_lane.retain_read_result ~base_path:config.base_path
+  let result = Browser_addon_tools.retain_read_result ~base_path:config.base_path
       ~tool_name:"masc_browser_read" ~start_time args result in
   match Tool_bridge.attach_artifact_manifest ~base_path:config.base_path result with
   | Ok result ->

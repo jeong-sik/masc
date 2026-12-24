@@ -52,7 +52,7 @@ let field = Connector_choice.Wire.field
 let string_field = Connector_choice.Wire.string
 
 let unavailable requested failure =
-  { files = []; failures = List.map (fun (id, _) -> { id; name = None }, failure) requested }
+  { files = []; failures = List.map (fun id -> { id; name = None }, failure) requested }
 
 let storage_failure ~id = function
   | Attachment_store.Payload_too_large _ -> Byte_budget_exceeded
@@ -85,7 +85,7 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
   match original with
   | Error failure -> unavailable requested failure
   | Ok attachments ->
-    let prepare (id, scope) =
+    let prepare id =
       let* attachment =
         match List.filter (fun a -> (Discord_attachment.metadata a).ia_id = id) attachments with
         | [] -> Error Attachment_missing
@@ -128,11 +128,6 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
               else Ok ()
         in
         let* held = Option.to_result ~none:Unsupported_format (File.observed bytes) in
-        let* () =
-          match scope, held with
-          | Payload.Image_only, (File.Document | Audio | Video) -> Error Invalid_attachment
-          | Image_only, Image | Supported_file, _ -> Ok ()
-        in
         let max_bytes = File.left_for budget held in
         if size > max_bytes then Error Byte_budget_exceeded
         else
@@ -143,8 +138,8 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
           Ok (Keeper_chat_attachment.of_meta ~name:(Some name) meta))
     in
     let jobs =
-      List.map (fun ((id, _) as item) ->
-        match prepare item with
+      List.map (fun id ->
+        match prepare id with
         | Error reason -> { id; name = None }, File.Document, (fun _ -> Error reason)
         | Ok job -> job)
         requested
@@ -162,7 +157,7 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
   let requested =
     List.filter_map
       (function
-        | Payload.Discord_file { attachment_id; scope } -> Some (attachment_id, scope)
+        | Payload.Discord_file { attachment_id } -> Some attachment_id
         | Keeper_chat_operation_payload.Slack_file _ -> None)
       source.connector_attachments
   in

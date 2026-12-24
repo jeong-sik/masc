@@ -1,3 +1,31 @@
+type read_mode =
+  [ `Text
+  | `Html
+  | `Elements
+  | `Scene
+  | `Regions
+  | `Snapshot
+  | `Screenshot
+  | `Downloads
+  | `Cookies
+  | `Network
+  | `Console
+  | `Dialog
+  ]
+[@@deriving enumerate]
+
+val read_mode_to_string : read_mode -> string
+
+(** Commit a [scene] or [regions] read result as a durable observation receipt.
+    Non-scene reads pass through unchanged. *)
+val retain_read_result :
+  base_path:string ->
+  tool_name:string ->
+  start_time:Tool_timing.started ->
+  Yojson.Safe.t ->
+  Tool_result.result ->
+  Tool_result.result
+
 (** Existing public browser tools on the installation's advertised command.
     Arguments cannot select an installation or supply caller authority. Each
     call retains one original host; failures never replay or use builtin queues. *)

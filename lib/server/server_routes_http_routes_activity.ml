@@ -8,7 +8,6 @@ module Http = Http_server_eio
 module Mcp_eio = Mcp_server_eio
 module Server_activity_http = Server_activity_http
 module Common = Server_routes_http_common
-module Pages = Server_routes_http_pages
 module Runtime = Server_routes_http_runtime
 module Keeper_api_types = Server_dashboard_http_keeper_api_types
 

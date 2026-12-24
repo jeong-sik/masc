@@ -17,9 +17,9 @@ type failure =
       (** No bot token for this channel: the app is gone, or the binding
           no longer names this Keeper. *)
   | Details_unavailable of string
-      (** The event gave no private URL, and [files.info] did not answer:
-          Slack's error code, or what the request met. *)
-  | No_download_url  (** Neither the event nor [files.info] gave a private URL. *)
+      (** [files.info] did not answer: Slack's error code, or what the
+          request met. *)
+  | No_download_url  (** [files.info] gave no private URL. *)
   | Unreadable_format
       (** Not an image the model takes, a document, text, a sound or a
           video; a MIDI score is not read either. The turn does not download
@@ -64,7 +64,7 @@ val load
   -> Keeper_chat_operation_payload.decoded_source
   -> loaded
 (** Downloads the source's Slack files with the token of [keeper_name]'s own
-    app ({!Server_slack_delivery_token.await}). The installation and the
+    app ({!Slack_apps.await_delivery_token}). The installation and the
     original writer's access are rechecked for each attempt, redirect and download
     result before retaining the bytes. Every file shares one
     deadline, so the sounds are read after the other files and the videos

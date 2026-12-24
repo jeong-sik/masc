@@ -6,7 +6,6 @@ open Server_voice_config
 
 module Http = Http_server_eio
 module Common = Server_routes_http_common
-module Pages = Server_routes_http_pages
 module Runtime = Server_routes_http_runtime
 
 let respond_redirect = Server_canonical_host.respond_redirect

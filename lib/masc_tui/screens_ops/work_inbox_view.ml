@@ -865,13 +865,15 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
     end
   end
 
-(* How far the held call still scrolls. It stands on the row of the keys, so
-   that it covers nothing of the call. *)
-let rows_left_keycap (model : Model.t) =
-  let left =
-    Work_scroll_limits.work_detail_max_scroll model
-    - Int.max 0 model.work.detail_scroll_offset
-  in
+(* The rows of the held call below the ones [rect] shows. A tool approval
+   scrolls its question with its arguments, so how far the pane still scrolls
+   can be more than this. *)
+let rows_below ~scroll ~(rect : Rect.t) lines =
+  if Rect.is_empty rect then 0
+  else Int.max 0 (List.length lines - rect.h - Int.max 0 scroll)
+
+(* It stands on the row of the keys, so that it covers nothing of the call. *)
+let rows_left_keycap (model : Model.t) left =
   if left <= 0 then []
   else
     [ ( "▼"
@@ -1178,22 +1180,26 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                             (Model.tool_approval_markdown ~lang:model.lang ta)));
                     y := !y + q_h
                   end;
-                  if !y < bot - 2 then begin
-                    Card.draw_hairline ~pad_x:0 ~bg:card_bg
-                      ~label:
-                        (Ops_common.say model ~ko:"도구 인자 (Json_tree)"
-                           ~en:"Tool Arguments (Json_tree)")
-                      grid ~rect:content ~y:!y ~theme;
-                    incr y;
-                    let jt_rect =
-                      Rect.make ~x:content.x ~y:!y ~w:content.w
-                        ~h:(Int.max 0 (bot - !y - 1))
-                    in
-                    let lines = Detail_text.approval_lines ~key:"args" ~width:jt_rect.w ta.args_preview in
-                    ignore
-                      (Json_tree.draw grid ~rect:jt_rect ~theme
-                         ~scroll:model.work.detail_scroll_offset lines)
-                  end;
+                  let args_left =
+                    if !y >= bot - 2 then 0
+                    else begin
+                      Card.draw_hairline ~pad_x:0 ~bg:card_bg
+                        ~label:
+                          (Ops_common.say model ~ko:"도구 인자 (Json_tree)"
+                             ~en:"Tool Arguments (Json_tree)")
+                        grid ~rect:content ~y:!y ~theme;
+                      incr y;
+                      let jt_rect =
+                        Rect.make ~x:content.x ~y:!y ~w:content.w
+                          ~h:(Int.max 0 (bot - !y - 1))
+                      in
+                      let lines = Detail_text.approval_lines ~key:"args" ~width:jt_rect.w ta.args_preview in
+                      ignore
+                        (Json_tree.draw grid ~rect:jt_rect ~theme
+                           ~scroll:model.work.detail_scroll_offset lines);
+                      rows_below ~scroll:model.work.detail_scroll_offset ~rect:jt_rect lines
+                    end
+                  in
                   if bot > r_inner.y then
                     ignore
                       (Ops_common.draw_keycap_bar grid
@@ -1205,7 +1211,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                             ("Y", Ops_common.say model ~ko:"승인" ~en:"Approve");
                             ("N", Ops_common.say model ~ko:"거절" ~en:"Deny");
                           ]
-                          @ rows_left_keycap model))
+                          @ rows_left_keycap model args_left))
               | Attention.Payload_gate g ->
                   Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
                     ~bg:card_bg ~label_w:12
@@ -1251,6 +1257,8 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                             ("N", Ops_common.say model ~ko:"거절" ~en:"Reject");
                           ]
                           @ rows_left_keycap model
+                              (rows_below ~scroll:model.work.detail_scroll_offset
+                                 ~rect:jt_rect lines)
                           @ [
                               ( "/gate"
                               , Ops_common.say model

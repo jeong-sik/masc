@@ -388,6 +388,11 @@ type redeem_error =
   | Registration_lapsed of { client_id : string }
   | Issuer_changed of { bound : string; current : string }
 
+let needs_a_new_login = function
+  | Not_bound | App_gone _ | App_replaced _ | Registration_lapsed _ | Issuer_changed _ -> true
+  | Binding_unreadable _ | App_unreadable _ -> false
+;;
+
 let redeem_error_to_string = function
   | Not_bound ->
     "this keeper has no record of the client its login used; attach it to the \

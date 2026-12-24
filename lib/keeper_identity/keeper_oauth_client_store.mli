@@ -211,6 +211,10 @@ type redeem_error =
       (** The authorization server discovered now does not match the issuer
           that minted this binding's tokens. *)
 
+val needs_a_new_login : redeem_error -> bool
+(** Whether only logging in again clears it. A file that does not read is the
+    operator's to repair. *)
+
 val redeem_error_to_string : redeem_error -> string
 
 val redeeming_client :

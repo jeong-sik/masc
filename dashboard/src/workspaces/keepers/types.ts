@@ -689,9 +689,13 @@ export interface KeeperSandboxData {
 // ── Schema Config CAS & OAuth/Secrets (#36) ───────────────────────────────
 
 /** One account of a service a Keeper holds a catalog for: its tool count, or why its catalog does not read. */
-export type KeeperAttachedAccount =
+export type KeeperAttachedAccount = {
+  /** When the server learned that only a new login brings the account back, in unix seconds. */
+  readonly loginEndedAt?: number
+} & (
   | { readonly kind: 'held'; readonly account: string; readonly toolCount: number; readonly discoveredAt?: number }
   | { readonly kind: 'unreadable'; readonly account: string; readonly problem: string }
+)
 
 export interface KeeperAttachedProvider {
   readonly provider: string

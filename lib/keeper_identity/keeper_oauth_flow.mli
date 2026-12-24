@@ -116,6 +116,11 @@ val is_invalid_client : exchange_error -> bool
 (** [true] when [error] is a provider rejection whose RFC 6749 §5.2 error code
     is [invalid_client]. *)
 
+val is_invalid_grant : exchange_error -> bool
+(** [true] when the provider refused with [invalid_grant] (RFC 6749 §5.2). From
+    a renewal it says that the refresh token is expired, revoked or spent, so
+    only a new login helps. From a login it is about that login's code. *)
+
 val exchange_error_to_string : exchange_error -> string
 
 val select_token_auth_method :

@@ -21,7 +21,8 @@
   font-size: var(--fs-12);
 }
 
-.kp-identity-account[data-state="unreadable"] {
+.kp-identity-account[data-state="unreadable"],
+.kp-identity-account[data-state="ended"] {
   border-color: var(--warn-border);
   background: var(--warn-soft);
 }

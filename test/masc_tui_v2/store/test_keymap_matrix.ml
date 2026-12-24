@@ -8901,7 +8901,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
             attached = true;
             accounts =
               Wire_keeper_oauth.Accounts_listed
-                [ Wire_keeper_oauth.Account_held { account = "default"; tool_count = 1 } ];
+                [ Wire_keeper_oauth.Account_held
+                    { account = "default"; tool_count = 1; login_ended_at = None } ];
             app_state_kind = "connected";
             enabled = Some true;
             switch_problem = None;
@@ -9034,7 +9035,9 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
           ~keeper:"alpha" snap base.keeper_context;
     }
   in
-  let held account tool_count = Wire_keeper_oauth.Account_held { account; tool_count } in
+  let held ?login_ended_at account tool_count =
+    Wire_keeper_oauth.Account_held { account; tool_count; login_ended_at }
+  in
   let row_names (m : Model.t) =
     List.map
       (function

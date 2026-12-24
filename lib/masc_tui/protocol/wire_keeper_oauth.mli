@@ -28,7 +28,9 @@ type oauth_providers_snapshot = {
 
 (** One account of a service a Keeper holds a catalog for. *)
 type oauth_attached_account =
-  | Account_held of { account : string; tool_count : int }
+  | Account_held of { account : string; tool_count : int; login_ended_at : float option }
+      (** [login_ended_at] is when masc learned that only a new login brings
+          the account back. *)
   | Account_unreadable of { account : string; problem : string }
 
 (** A service's accounts, or why its account folders could not be listed: an

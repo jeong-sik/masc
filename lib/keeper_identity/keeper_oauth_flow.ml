@@ -203,16 +203,26 @@ let parse_token_error_body body =
   | exception Yojson.Json_error _ ->
     { oauth_error = None; description = None; raw_summary = summarize_text (strip_html_tags body) }
 
-let is_invalid_client = function
-  | Provider_rejected { body; _ } ->
-    (match (parse_token_error_body body).oauth_error with
-     | Some Invalid_client -> true
-     | Some
-         ( Invalid_request | Invalid_grant | Unauthorized_client
-         | Unsupported_grant_type | Invalid_scope | Other_token_error _ )
-     | None -> false)
+let refused_with = function
+  | Provider_rejected { body; _ } -> (parse_token_error_body body).oauth_error
   | Transport _ | Malformed_response _ | State_mismatch
-  | Issuer_mismatch _ | Missing_issuer _ -> false
+  | Issuer_mismatch _ | Missing_issuer _ -> None
+
+let is_invalid_client error =
+  match refused_with error with
+  | Some Invalid_client -> true
+  | Some
+      ( Invalid_request | Invalid_grant | Unauthorized_client
+      | Unsupported_grant_type | Invalid_scope | Other_token_error _ )
+  | None -> false
+
+let is_invalid_grant error =
+  match refused_with error with
+  | Some Invalid_grant -> true
+  | Some
+      ( Invalid_request | Invalid_client | Unauthorized_client
+      | Unsupported_grant_type | Invalid_scope | Other_token_error _ )
+  | None -> false
 
 let token_error_summary detail =
   match detail.oauth_error, detail.description with

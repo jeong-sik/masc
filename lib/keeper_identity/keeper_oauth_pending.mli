@@ -100,10 +100,20 @@ val publish_renewal :
 (** Validate the captured credential revision, invalidate borrowed observations
     before attempting writes, and return the resulting revision on success.
     A failed write can have changed storage; no rollback is implied. *)
+val note_login_ended : attachment -> at:float -> unit
+(** A renewal through [attachment] learned that only a new login brings its
+    credential back. Dropped when the credential was replaced meanwhile. The
+    next login, renewal or disconnect forgets it, and so does a restart. *)
+
+val login_ended_at :
+  t -> keeper:string -> provider_id:string -> account:Keeper_oauth_account.t -> float option
+(** When {!note_login_ended} first said so of the credential held now. *)
+
 val install_change_observer : (base_path:string -> keeper:string -> unit) -> unit
 (** Called with the table's [base_path] and the Keeper whose attempts a status
     reader would now see differently: {!remember} held a new attempt,
     {!take} admitted a callback, {!finish} recorded an outcome,
+    {!note_login_ended} marked a credential,
     {!publish_credentials} was interrupted, or {!retire_scope}/{!retire_keeper}
     ran. It gets
     no provider, state, verifier, code or URL. Expiry is a deadline, not a

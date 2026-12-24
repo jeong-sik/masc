@@ -413,6 +413,25 @@ let test_the_service_row_has_each_account () =
   in
   check (list string) "default first, then by name, each with its tools or its problem"
     [ "default:0"; "home:problem"; "work:2" ] (accounts (row ()));
+  Keeper_oauth_pending.note_login_ended ~at:1_798_110_180.
+    (Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path) ~keeper
+       ~provider_id:provider.Provider.id ~account:(account_or_fail "work"));
+  check (list string) "the account whose login ended says since when, and no other"
+    [ "default:null"; "home:null"; "work:1798110180." ]
+    (match Yojson.Safe.Util.member "accounts" (row ()) with
+     | `List accounts ->
+       List.map
+         (fun account ->
+           let open Yojson.Safe.Util in
+           to_string (member "account" account)
+           ^ ":"
+           ^
+           match member "login_ended_at" account with
+           | `Float at -> string_of_float at
+           | `Null -> "null"
+           | _ -> "?")
+         accounts
+     | _ -> Alcotest.fail "the row has no accounts");
   check bool "the row says the service keeps several accounts apart" true
     (Yojson.Safe.Util.member "several_accounts" (row ()) = `Bool true);
   (* The default account's catalog breaks: the row is a problem row, and the

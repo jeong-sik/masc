@@ -15,7 +15,7 @@ interface Service {
   readonly tools?: readonly string[]
   readonly attached?: boolean
   /** Every account holding a catalog; [attached] and [tools] are `default`'s. */
-  readonly accounts?: readonly { readonly account: string; readonly problem?: string }[]
+  readonly accounts?: readonly { readonly account: string; readonly problem?: string; readonly loginEndedAt?: number }[]
   readonly accounts_problem?: string
   readonly problem?: string
   readonly switch_problem?: string
@@ -86,6 +86,8 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
                 ? `계정 ${prov.accounts?.length ?? 0}개`
                 : `도구 ${prov.tools?.length ?? 0}개`}${(prov.accounts ?? []).some(entry => entry.problem !== undefined)
                 ? ' · ⚠ 계정 확인 필요'
+                : ''}${(prov.accounts ?? []).some(entry => entry.loginEndedAt !== undefined)
+                ? ' · ⚠ 다시 로그인 필요'
                 : ''}`}
           </div>
         `}

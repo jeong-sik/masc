@@ -968,21 +968,29 @@ let respond_sandbox_file ~state ~name ~base ~source file request reqd =
 
 (* --- Git helpers --- *)
 
-let git_run_lines ~cwd args =
-  match Repo_git.run_git ~cwd ("--no-optional-locks" :: args) with
-  | Ok lines -> lines
-  | Error msg ->
-      observe_workspace_route_failure
-        ~site:"git_run"
-        ~path:cwd
-        (Failure msg);
-      []
+(* A blame, a log and a diff can walk a long history, so they get far more time
+   than [Repo_git.inspection_timeout_sec]. A git that hangs is ended at the
+   limit; with none it would hold its pool job until the server stops. *)
+let git_history_timeout_sec = 120.0
 
-(* Surface git failure to the caller instead of collapsing to []. Lets
-   route handlers distinguish "command errored / invalid ref" from
-   "command succeeded with no output". *)
-let git_run_lines_or_error ~cwd args =
-  Repo_git.run_git ~cwd ("--no-optional-locks" :: args)
+let git_read ~cwd args =
+  Repo_git.run_git_within ~timeout_sec:git_history_timeout_sec ~cwd args
+
+let git_timed_out ~path detail =
+  observe_workspace_route_failure ~site:"git_run" ~path (Failure detail);
+  ( `Gateway_timeout
+  , json_error
+      (Printf.sprintf "git did not finish within %.0f seconds" git_history_timeout_sec) )
+
+(* A git that fails reads as no history: blame refuses a file it does not track
+   yet. One that ran out of time says so instead. *)
+let git_history_answer ~cwd args answer =
+  match git_read ~cwd args with
+  | Ok lines -> `OK, answer lines
+  | Error (Repo_git.Read_failed detail) ->
+    observe_workspace_route_failure ~site:"git_run" ~path:cwd (Failure detail);
+    `OK, answer []
+  | Error (Repo_git.Read_timed_out detail) -> git_timed_out ~path:cwd detail
 
 (* git does not run on the host over a Keeper playground: its repository is
    written by the Keeper's sandbox, and a repository can make git run programs
@@ -2323,14 +2331,9 @@ let handle_git_blame_get
          let rel = rel_under repo_root safe.lexical_path in
          respond_work_with_source ~source request reqd
            (Pool_work.io ~name:__FUNCTION__ (fun () ->
-              ( `OK
-              , match git_run_lines ~cwd:repo_root
-                        ["blame"; "--porcelain"; "--"; rel]
-                with
-                | [] -> `List []
-                | lines ->
-                  let entries = parse_blame_porcelain lines in
-                  `List (group_blame_entries rel entries) )))))
+              git_history_answer ~cwd:repo_root [ "blame"; "--porcelain"; "--"; rel ]
+                (fun lines ->
+                   `List (group_blame_entries rel (parse_blame_porcelain lines)))))))
 
 let handle_git_log_get
     (state : Server_route.state)
@@ -2396,20 +2399,13 @@ let handle_git_log_get
             let rel = rel_under repo_root safe.lexical_path in
             respond_work_with_source ~source request reqd
               (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                 let lines =
-                   git_run_lines ~cwd:repo_root
-                     [ "log"
-                     ; Printf.sprintf "-n%d" limit
-                     ; git_log_pretty
-                     ; "--"
-                     ; rel
-                     ]
-                 in
-                 ( `OK
-                 , `Assoc
-                     [ ("ok", `Bool true)
-                     ; ("commits", `List (List.filter_map git_log_row_of_line lines))
-                     ] )))))
+                 git_history_answer ~cwd:repo_root
+                   [ "log"; Printf.sprintf "-n%d" limit; git_log_pretty; "--"; rel ]
+                   (fun lines ->
+                      `Assoc
+                        [ ("ok", `Bool true)
+                        ; ("commits", `List (List.filter_map git_log_row_of_line lines))
+                        ])))))
 
 let handle_git_diff_get
     (state : Server_route.state)
@@ -2483,8 +2479,9 @@ let handle_git_diff_get
        in
        respond_work_with_source ~source request reqd
          (Pool_work.io ~name:__FUNCTION__ (fun () ->
-            match git_run_lines_or_error ~cwd:repo_root (git_diff_args ~target ~rel) with
-            | Error _ -> refuse ~site:"git_run" "git diff failed"
+            match git_read ~cwd:repo_root (git_diff_args ~target ~rel) with
+            | Error (Repo_git.Read_timed_out detail) -> git_timed_out ~path:rel detail
+            | Error (Repo_git.Read_failed _) -> refuse ~site:"git_run" "git diff failed"
             | Ok diff_lines ->
               (match git_diff_payload diff_lines with
                | Ok payload -> `OK, payload

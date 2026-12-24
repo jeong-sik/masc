@@ -1243,9 +1243,8 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let sub_s =
     match dash_opt with
     | Some d ->
-        Printf.sprintf "%d reg · %d called · %d total%s" d.registered_count
+        Printf.sprintf "%d reg · %d called · %d total" d.registered_count
           d.distinct_tools_called d.total_calls
-          (match d.volume_gc_summary with Some g -> " · " ^ g | None -> "")
     | None -> Printf.sprintf "%d tools" catalog.count
   in
   let inner =
@@ -1358,17 +1357,16 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       let unassigned = Say.resolve lang (Say.make ~ko:"미분류" ~en:"Unassigned") in
       List.iter
         (fun (dg : Runtime_store.tool_domain_group) ->
-          let domain = Option.value dg.domain ~default:unassigned in
           push
             {
-              Table.id = "dom:" ^ Option.value dg.domain ~default:"";
+              Table.id = "dom:" ^ dg.domain;
               cells =
                 [
                   ( "tool"
                   , Table.text_cell ~fg:(Color.of_rgb theme.accent)
                       ~attrs:Attr.bold
                       (Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Expand_open)
-                         (String.uppercase_ascii domain)) );
+                         (String.uppercase_ascii dg.domain)) );
                   ( "calls"
                   , match dg.total_calls with
                     | Runtime_store.Unreported_calls -> unreported_cell
@@ -1384,7 +1382,7 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               if show_families then
                 push
                   {
-                    Table.id = "fam:" ^ Option.value dg.domain ~default:"" ^ ":"
+                    Table.id = "fam:" ^ dg.domain ^ ":"
                                ^ Option.value fg.family ~default:"";
                     cells =
                       [
@@ -1592,12 +1590,6 @@ let render_tools_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     ("Conflicts: " ^ String.concat ", " lane_addon_conflicts));
                incr y
              end;
-             (match Tool_dashboard.summaries rt.tools_dashboard with
-              | Some g, Some c when !y < bot ->
-                  put_kv "Maintenance" (g ^ " · " ^ c)
-              | Some g, None when !y < bot -> put_kv "Volume GC" g
-              | None, Some c when !y < bot -> put_kv "Cleanup" c
-              | _ -> ());
              if lc.h >= 8 && !y < bot then incr y;
              if !y < bot then begin
                H.draw_divider ~grid ~rect:lc ~y:!y ~theme
@@ -4459,9 +4451,9 @@ let render_inspector
         let badge =
           match entry_opt with
           | Some e ->
-              (match List.filter_map Fun.id [e.domain; e.family] with
-               | [] -> None
-               | labels -> Some (H.make_badge ~tone:Theme.Status_active (String.concat " / " labels)))
+              Some
+                (H.make_badge ~tone:Theme.Status_active
+                   (String.concat " / " (e.domain :: Option.to_list e.family)))
           | None -> None
         in
         let tool_detail_hotkey =

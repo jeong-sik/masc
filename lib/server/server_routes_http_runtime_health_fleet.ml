@@ -271,14 +271,6 @@ let keeper_hitl_gate_health_json () =
     Keeper_hitl_gate_health.late_journal_unavailable_json ~error
 ;;
 
-let paused_keeper_count = function
-  | `Assoc fields ->
-      (match List.assoc_opt "count" fields with
-       | Some (`Int count) -> count
-       | _ -> 0)
-  | _ -> 0
-;;
-
 (* Scope keeper counts to the active workspace's base_path so a running
    keeper from another workspace cannot mask a local outage in fleet
    safety. `bootable_keeper_count` is already derived from
@@ -657,65 +649,4 @@ let runtime_truth_json ~build ~path_diagnostics ~keeper_fibers ~fd_accountant =
     ; "fd_open", (match Json_util.assoc_member_opt "fd_open" fd_accountant with Some v -> v | None -> `Null)
     ; "fd_limit", (match Json_util.assoc_member_opt "fd_limit" fd_accountant with Some v -> v | None -> `Null)
     ]
-;;
-
-(* Phases are sampled before the read that discovers execution owners. With no
-   workspace state no Keeper is paused on disk, bootable, or an autoboot
-   target. *)
-let keeper_fleet_runtime_resolution_tools_fields () =
-  let config =
-    current_server_state_opt ()
-    |> Option.map (fun state -> (Mcp_server.workspace_scope state).config)
-  in
-  let phase_snapshot =
-    keeper_phase_snapshot
-      ?base_path:(Option.map (fun (config : Workspace.config) -> config.base_path) config)
-      ()
-  in
-  let meta_reading = Option.map read_boot_fleet config in
-  let execution_snapshot, paused_scan, bootable_names, autoboot_scan =
-    match meta_reading with
-    | Some reading ->
-      let scan = keeper_fleet_meta_scan reading in
-      ( keeper_execution_snapshot reading
-      , scan.paused_scan
-      , boot_path_bootable_names reading
-      , scan.autoboot_scan )
-    | None ->
-      ( empty_keeper_execution_snapshot
-      , empty_paused_keeper_scan
-      , []
-      , empty_autoboot_keeper_scan )
-  in
-  let phase_counts = phase_snapshot.counts in
-  (* A failing keeper's fiber is alive and still runs turns, so it counts
-     here as it does in [Keeper_registry.count_running]. *)
-  let keeper_fibers = phase_counts.running + phase_counts.failing in
-  let paused_keepers_json =
-    paused_keepers_health_json_of_scan
-      ~registry_paused_names:(registry_paused_keeper_names ())
-      paused_scan
-  in
-  let fleet_safety =
-    keeper_fleet_safety_health_json
-      ~meta_reading
-      ~bootable_names
-      ~autoboot_scan
-      ~phase_snapshot
-      ~execution_snapshot
-      ?base_path:(runtime_base_path_opt ())
-      ~phase_counts
-      ~paused_keepers_json
-      ()
-  in
-  [ "keeper_fibers", `Int keeper_fibers
-  ; "paused_keepers", `Int (paused_keeper_count paused_keepers_json)
-  ; "paused_keepers_health", paused_keepers_json
-  ; ( "fd_observation"
-    , Keeper_fd_pressure.runtime_state_json ~active_keepers:keeper_fibers () )
-  ; "keeper_fleet_safety", fleet_safety
-  ; "keeper_owner", keeper_owner_health_json ()
-  ; "keeper_board_event_collection", keeper_board_event_collection_health_json ()
-  ; "fd_accountant", fd_accountant_snapshot_json ()
-  ]
 ;;

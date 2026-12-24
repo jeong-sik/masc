@@ -119,7 +119,7 @@ let queue_of ~base_path keeper =
 (* The first computation after the server starts reads every day file of the
    record. A computation cut off by its timeout keeps nothing, so the next try
    starts cold again: like the 24h cost read
-   ([Server_dashboard_snapshot_sources]), it gets a long timeout. *)
+   ([Server_cost_24h_refresh]), it gets a long timeout. *)
 let cold_read_timeout_s = 120.0
 
 let install ~state ~sw ~clock =

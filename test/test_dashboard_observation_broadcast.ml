@@ -392,9 +392,10 @@ let test_an_allowed_call_leaves_the_queue_read_alone () =
     Keeper_approval.Audit.[ Pending; Resolved; Summary_updated; Grant_consumed ]
 ;;
 
-(* The runtime document lists lanes for the Keeper names, the Shell counts the
-   Keepers and lists their groups, and the MCP client list has a row for each
-   Keeper. Nothing else tells their readers that the roster moved. *)
+(* The runtime document lists lanes for the Keeper names, the Tools read
+   answers one Keeper's tools through its runtime, the Shell counts the Keepers
+   and lists their groups, and the MCP client list has a row for each Keeper.
+   Nothing else tells their readers that the roster moved. *)
 let names_for_the_workspace input topic =
   List.exists
     (fun (payload : Sse_event.Types.dashboard_observation_changed_payload) ->
@@ -405,6 +406,7 @@ let names_for_the_workspace input topic =
 let test_roster_change_names_every_read_that_lists_keepers () =
   let names = names_for_the_workspace Server_observation_input.Every_keeper_row in
   check bool "a roster change names the runtime document" true (names `Runtime_resolved);
+  check bool "a roster change names the Tools read" true (names `Tools);
   check bool "a roster change names the Shell" true (names `Shell);
   check bool "a roster change names the MCP client list" true (names `Ide_presence);
   let phase =

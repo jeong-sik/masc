@@ -1380,24 +1380,6 @@ module Ring = struct
       end
     end
 
-  let unrecorded_diagnostic_count () =
-    Stdlib.Mutex.protect ring_mutex (fun () ->
-      let t = Atomic.get total in
-      if t = 0 then 0
-      else begin
-        let start = max 0 (max (Atomic.get first_seq) (t - capacity)) in
-        let upper = t - 1 in
-        if upper < start then 0
-        else begin
-          let count = ref 0 in
-          for i = start to upper do
-            let e = Array.unsafe_get buf (i mod capacity) in
-            if e.seq = i && not e.diagnostic_recorded then incr count
-          done;
-          !count
-        end
-      end)
-
   let to_json entries =
     `Assoc [
       ("total", `Int (Atomic.get total));

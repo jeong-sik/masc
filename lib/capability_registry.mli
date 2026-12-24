@@ -87,8 +87,7 @@ type inventory_row = private {
   surfaces : surface list;
 }
 
-val inventory_from : Masc_domain.tool_schema list -> inventory_row list * Yojson.Safe.t
-(** Inventory rows sorted by name and per-surface counts and name lists.
-    Raw schemas supply their descriptions. Projected names carry the
+val inventory_from : Masc_domain.tool_schema list -> inventory_row list
+(** Inventory rows sorted by name. Raw schemas supply their descriptions. Projected names carry the
     backend domain. Refuse duplicate projections, conflicting backends
     or missing built-in definitions before serving a partial inventory. *)

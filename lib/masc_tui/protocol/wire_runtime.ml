@@ -2187,7 +2187,7 @@ type tool_catalog_entry = {
   observation : tool_observation option;
   direct_call_allowed : bool option;
   surfaces : string list;
-  domain : string option;
+  domain : string;
   family : string option;
   doc_refs : string list;
   visibility : tool_visibility tool_field;
@@ -2235,14 +2235,11 @@ type effective_keeper_surface =
     }
 
 type tools_dashboard_snapshot = {
-  is_warming : bool;
   entries : tool_catalog_entry list;
   total_calls : int;
   distinct_tools_called : int;
   registered_count : int;
   effective_keeper_surface : effective_keeper_surface option;
-  volume_gc_summary : string option;
-  keeper_cleanup_summary : string option;
 }
 
 module Tools_gql = Dashboard_tools_graphql_t
@@ -2331,108 +2328,88 @@ let decode_tools_dashboard ~observed_at json =
     | Yojson.Json_error msg ->
         Error ("dashboardTools GraphQL JSON error: " ^ msg)
   in
-  match root.Tools_gql.dashboard_tools with
-  | Tools_gql.DashboardToolsWarming w ->
-      let _ : string = w.stale_reason in
-      let* effective_keeper_surface =
-        decode_effective_keeper_surface_graphql w.warming_surface
-      in
-      Ok
-        {
-          is_warming = true;
-          entries = [];
-          total_calls = 0;
-          distinct_tools_called = 0;
-          registered_count = 0;
-          effective_keeper_surface;
-          volume_gc_summary = None;
-          keeper_cleanup_summary = None;
-        }
-  | Tools_gql.DashboardToolsReady ready ->
-      let* total_calls = dt_nonneg_int ~field:"totalCalls" ready.total_calls in
-      let* distinct_tools_called =
-        dt_nonneg_int ~field:"distinctToolsCalled" ready.distinct_tools_called
-      in
-      let* registered_count =
-        dt_nonneg_int ~field:"registeredCount" ready.registered_count
-      in
-      let* effective_keeper_surface =
-        decode_effective_keeper_surface_graphql ready.ready_surface
-      in
-      let decode_observation (u : Tools_gql.dashboard_tool_usage_row) =
-        let calls = u.call_count and failures = u.failure_count
-        and deferred = u.deferred_count and duration_observed_count = u.duration_observed_count in
-        if not (Wire_tool_series.valid_counts ~calls ~failures ~deferred)
-        then Error "invalid tool outcome counts"
-        else if duration_observed_count < 0 || duration_observed_count > calls
-        then Error "invalid tool duration count"
-        else
-          match duration_observed_count, u.p95_ms with
-          | 0, None -> Ok { observed_at; calls; failures; deferred; duration_observed_count; p95_ms = None }
-          | n, Some ms when n > 0 && Float.is_finite ms && ms >= 0. ->
-            Ok { observed_at; calls; failures; deferred; duration_observed_count; p95_ms = Some ms }
-          | _ -> Error "tool percentile disagrees with its measured population"
-      in
-      let size = List.length ready.tools in
-      let names = Hashtbl.create size and backends = Hashtbl.create size in
-      let remaining = ref total_calls in
-      let decode_inv_item (item : Tools_gql.dashboard_tool_inventory_entry) =
-        let* name = dt_nonblank ~field:"tools[].name" item.ti_name in
-        let* backend_name = dt_nonblank ~field:"tools[].backendToolName" item.backend_tool_name in
-        let domain = dt_nonblank_opt item.ti_domain in
-        let family = dt_nonblank_opt item.ti_family in
-        let* public_names, observation =
-          match item.ti_usage with
-          | None -> Ok ([], None)
-          | Some u ->
-            let* stats = decode_observation u in
-            Ok (u.tu_public_names, Some stats)
-        in
-        let* () =
-          if Hashtbl.mem names name then Error "duplicate tool name"
+  let read = root.Tools_gql.dashboard_tools in
+  let* total_calls = dt_nonneg_int ~field:"totalCalls" read.total_calls in
+  let* distinct_tools_called =
+    dt_nonneg_int ~field:"distinctToolsCalled" read.distinct_tools_called
+  in
+  let* registered_count =
+    dt_nonneg_int ~field:"registeredCount" read.registered_count
+  in
+  let* effective_keeper_surface =
+    decode_effective_keeper_surface_graphql read.effective_keeper_surface
+  in
+  let decode_observation (u : Tools_gql.dashboard_tool_usage_row) =
+    let calls = u.call_count and failures = u.failure_count
+    and deferred = u.deferred_count and duration_observed_count = u.duration_observed_count in
+    if not (Wire_tool_series.valid_counts ~calls ~failures ~deferred)
+    then Error "invalid tool outcome counts"
+    else if duration_observed_count < 0 || duration_observed_count > calls
+    then Error "invalid tool duration count"
+    else
+      match duration_observed_count, u.p95_ms with
+      | 0, None -> Ok { observed_at; calls; failures; deferred; duration_observed_count; p95_ms = None }
+      | n, Some ms when n > 0 && Float.is_finite ms && ms >= 0. ->
+        Ok { observed_at; calls; failures; deferred; duration_observed_count; p95_ms = Some ms }
+      | _ -> Error "tool percentile disagrees with its measured population"
+  in
+  let size = List.length read.tools in
+  let names = Hashtbl.create size and backends = Hashtbl.create size in
+  let remaining = ref total_calls in
+  let decode_inv_item (item : Tools_gql.dashboard_tool_inventory_entry) =
+    let* name = dt_nonblank ~field:"tools[].name" item.ti_name in
+    let* backend_name = dt_nonblank ~field:"tools[].backendToolName" item.backend_tool_name in
+    let* domain = dt_nonblank ~field:"tools[].domain" item.ti_domain in
+    let family = dt_nonblank_opt item.ti_family in
+    let* public_names, observation =
+      match item.ti_usage with
+      | None -> Ok ([], None)
+      | Some u ->
+        let* stats = decode_observation u in
+        Ok (u.tu_public_names, Some stats)
+    in
+    let* () =
+      if Hashtbl.mem names name then Error "duplicate tool name"
+      else (
+        Hashtbl.add names name ();
+        match Hashtbl.find_opt backends backend_name with
+        | Some prior when prior <> (domain, observation) ->
+          Error "conflicting observations for one backend"
+        | Some _ -> Ok ()
+        | None ->
+          let calls = match observation with Some s -> s.calls | None -> 0 in
+          if calls > !remaining then Error "catalog calls exceed the published total"
           else (
-            Hashtbl.add names name ();
-            match Hashtbl.find_opt backends backend_name with
-            | Some prior when prior <> (domain, observation) ->
-              Error "conflicting observations for one backend"
-            | Some _ -> Ok ()
-            | None ->
-              let calls = match observation with Some s -> s.calls | None -> 0 in
-              if calls > !remaining then Error "catalog calls exceed the published total"
-              else (
-                remaining := !remaining - calls;
-                Hashtbl.add backends backend_name (domain, observation);
-                Ok ()))
-        in
-        Ok
-          {
-            name;
-            backend_name;
-            description = dt_nonblank_opt (Some item.ti_description);
-            public_names;
-            observation;
-            direct_call_allowed = item.direct_call_allowed;
-            surfaces = item.ti_surfaces;
-            domain;
-            family;
-            doc_refs = item.doc_refs;
-            visibility = decode_tool_visibility item.ti_visibility;
-            required_permission =
-              decode_tool_required_permission item.required_permission;
-          }
-      in
-      let* entries = decode_list "tools" decode_inv_item ready.tools in
-      Ok
-        {
-          is_warming = false;
-          entries;
-          total_calls;
-          distinct_tools_called;
-          registered_count;
-          effective_keeper_surface;
-          volume_gc_summary = dt_nonblank_opt ready.volume_gc_summary;
-          keeper_cleanup_summary = dt_nonblank_opt ready.keeper_cleanup_summary;
-        }
+            remaining := !remaining - calls;
+            Hashtbl.add backends backend_name (domain, observation);
+            Ok ()))
+    in
+    Ok
+      {
+        name;
+        backend_name;
+        description = dt_nonblank_opt (Some item.ti_description);
+        public_names;
+        observation;
+        direct_call_allowed = item.direct_call_allowed;
+        surfaces = item.ti_surfaces;
+        domain;
+        family;
+        doc_refs = item.doc_refs;
+        visibility = decode_tool_visibility item.ti_visibility;
+        required_permission =
+          decode_tool_required_permission item.required_permission;
+      }
+  in
+  let* entries = decode_list "tools" decode_inv_item read.tools in
+  Ok
+    {
+      entries;
+      total_calls;
+      distinct_tools_called;
+      registered_count;
+      effective_keeper_surface;
+    }
 
 type skill_surface_kind =
   | Skill_instruction

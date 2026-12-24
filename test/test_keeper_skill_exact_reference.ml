@@ -121,13 +121,8 @@ let test_keeper_name_selection_filters_the_catalog_exactly () =
   in
   check (list string) "exact global selection" [ "guide" ] (names selected);
   (match Masc.Keeper_skill_catalog.configured_names_unavailable selected with
-   | [ unavailable ] ->
-     let json = Masc.Keeper_skill_catalog.configured_name_unavailable_to_yojson unavailable in
-     check string "unknown name" "missing" Yojson.Safe.Util.(member "name" json |> to_string);
-     check string
-       "typed reason"
-       "not_in_turn_skill_catalog"
-       Yojson.Safe.Util.(member "reason" json |> to_string)
+   | [ Masc.Keeper_skill_catalog.Configured_name_unavailable name ] ->
+     check string "unknown name" "missing" name
    | unavailable -> failf "expected one unavailable name, got %d" (List.length unavailable));
   let none = Masc.Keeper_skill_catalog.project_turn ~names:(Some []) ~global in
   check (list string) "explicit empty selects none" [] (names none);

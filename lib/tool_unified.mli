@@ -31,21 +31,3 @@ val lookup : t -> string -> observation option
 
 val measurement : observation -> measured
 (** An explicit [Never_called] projects to zero outcomes with no latency. *)
-
-val to_json : t -> Yojson.Safe.t
-val of_json : Yojson.Safe.t -> (t, string) result
-(** Restore the complete usage index from a published report. Repeated
-    identities, contradictory counts and invalid latency populations fail.
-    Public names and the top-20 projection never contribute observations. *)
-
-val summary_report :
-  ?inventory:Tool_dispatch.Snapshot.t ->
-  ?public_names:(string -> string list) ->
-  unit ->
-  Yojson.Safe.t
-(** [summary_report] encodes one [read]. The optional [inventory] pins
-    the registry publication. The caller supplies the public projections
-    of each internal tool. One tool can have several public names.
-
-    [by_tool] contains every observed internal name. [top_20] selects its
-    first twenty rows. [never_called] covers visible tools only. *)

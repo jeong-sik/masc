@@ -8,7 +8,7 @@
     via [-D -].
 
     The aim is *attribution* — turning "the request took 30s" into
-    "cache=12ms compute=850ms json=2ms" without a separate APM stack.
+    "paths=12ms response=850ms json=2ms" without a separate APM stack.
 
     Phase names are a closed variant so a new phase requires a compile-
     time edit of {!phase_token}; magic strings would let typos through
@@ -22,8 +22,6 @@
     sanitised to token characters per RFC 8673 §3.2.1, so invalid input
     is dropped to ['_']. *)
 type phase =
-  | Cache_lookup
-  | Tools_compute
   | Health_build_identity (** Request-local [Build_identity.current]. *)
   | Health_paths (** Request-local base-path diagnostics. *)
   | Health_dashboard_surface (** Dashboard artifact health JSON. *)

@@ -147,14 +147,4 @@ let direct_call_allowed_of_metadata (meta : metadata) =
   | Default -> true
   | Hidden -> meta.allow_direct_call_when_hidden
 
-(* The fallback in [metadata] is a fail-closed policy, not a fact about the
-   tool. An inventory row for a name the catalog does not register reports no
-   permission, visibility, reason or direct-call answer. *)
-let inventory_metadata_to_fields snapshot name =
-  match Snapshot.metadata snapshot name with
-  | Some meta ->
-    ("direct_call_allowed", `Bool (direct_call_allowed_of_metadata meta))
-    :: (access_fields meta @ implementation_fields)
-  | None -> implementation_fields
-
 let allow_direct_call name = direct_call_allowed_of_metadata (metadata name)

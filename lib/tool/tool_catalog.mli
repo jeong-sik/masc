@@ -60,6 +60,7 @@ val execution_policy_of_metadata :
 val execution_policy_error_to_string : execution_policy_error -> string
 val is_visible : ?include_hidden:bool -> string -> bool
 val allow_direct_call : string -> bool
+val direct_call_allowed_of_metadata : metadata -> bool
 
 (** {1 String conversions} *)
 
@@ -68,11 +69,6 @@ val visibility_to_string : visibility -> string
 
 val metadata_to_fields : string -> (string * Yojson.Safe.t) list
 (** Full metadata as JSON key-value pairs. *)
-
-val inventory_metadata_to_fields : Tool_dispatch.Snapshot.t -> string -> (string * Yojson.Safe.t) list
-(** Catalog metadata for inventory rows, including [direct_call_allowed].
-    Unclassified names have no catalog permission, visibility or direct-call
-    answer to report. *)
 
 val registered_metadata : string -> metadata option
 (** Explicit or published metadata, before discovery fallback. *)

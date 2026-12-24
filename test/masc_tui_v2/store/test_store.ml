@@ -24014,7 +24014,6 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   let tools_owner = sample_keeper "alpha" in
   let tools_snap : Wire_runtime.tools_dashboard_snapshot =
     {
-      is_warming = false;
       entries = [];
       total_calls = 0;
       distinct_tools_called = 0;
@@ -24040,8 +24039,6 @@ let test_layer2_pane_scroll_nav_wayfinding () =
                skills_left_out = [];
                lane_addon_conflicts = [];
              });
-      volume_gc_summary = None;
-      keeper_cleanup_summary = None;
     }
   in
   let tools_model keepers =
@@ -35455,7 +35452,7 @@ let () =
                 "zoomed view expands 4 PRs (+4 rows over 0-PR header)"
                 (zoomed_0 + 4) zoomed_4);
           Alcotest.test_case
-            "Round 3 PR7: async_requests SSE, approval events, warming tools_dashboard"
+            "Round 3 PR7: async_requests SSE and approval events"
             `Quick
             (fun () ->
               let m0 =
@@ -35631,57 +35628,7 @@ let () =
                 None (find_label_after "tool_a");
               Alcotest.(check (option string))
                 "unmatched tool_name=None approval event leaves settled tool_b unchanged"
-                (Some "approval: approved") (find_label_after "tool_b");
-              let ready_dash : Wire_runtime.tools_dashboard_snapshot =
-                {
-                  is_warming = false;
-                  entries = [];
-                  total_calls = 42;
-                  distinct_tools_called = 3;
-                  registered_count = 7;
-                  effective_keeper_surface = None;
-                  volume_gc_summary = None;
-                  keeper_cleanup_summary = None;
-                }
-              in
-              let warming_dash =
-                {
-                  ready_dash with
-                  is_warming = true;
-                  total_calls = 0;
-                  distinct_tools_called = 0;
-                  registered_count = 0;
-                }
-              in
-              let m_ready =
-                {
-                  m0 with
-                  runtime =
-                    Runtime_store.apply_tools_dashboard ~observed_at:t0
-                      ready_dash m0.runtime;
-                }
-              in
-              let m_warm, _ =
-                Update.step ~now:t1 m_ready
-                  (Msg.Http_reply
-                     {
-                       epoch = m_ready.epoch;
-                       reply =
-                         Msg.Reply_tools_dashboard
-                           { keeper = None; started_at = t1; result = Ok warming_dash };
-                     })
-              in
-              Alcotest.(check bool)
-                "warming tools_dashboard marks existing slot stale" true
-                (Observed.is_stale (Tool_dashboard.catalog m_warm.runtime.tools_dashboard));
-              let kept_count =
-                match Observed.to_option (Tool_dashboard.catalog m_warm.runtime.tools_dashboard) with
-                | Some d -> d.registered_count
-                | None -> -1
-              in
-              Alcotest.(check int)
-                "warming tools_dashboard preserves existing snapshot data" 7
-                kept_count);
+                (Some "approval: approved") (find_label_after "tool_b"));
           Alcotest.test_case
             "observer keeper_chat_operation_event live streaming, dedup, and history retirement"
             `Quick

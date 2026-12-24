@@ -592,7 +592,7 @@ type tool_catalog_entry = {
   observation : tool_observation option;
   direct_call_allowed : bool option;
   surfaces : string list;
-  domain : string option;
+  domain : string;
   family : string option;
   doc_refs : string list;
   visibility : tool_visibility tool_field;  (** From [visibility]. *)
@@ -634,14 +634,11 @@ type effective_keeper_surface =
     }
 
 type tools_dashboard_snapshot = {
-  is_warming : bool;
   entries : tool_catalog_entry list;
   total_calls : int;
   distinct_tools_called : int;
   registered_count : int;
   effective_keeper_surface : effective_keeper_surface option;
-  volume_gc_summary : string option;
-  keeper_cleanup_summary : string option;
 }
 
 val decode_tools_dashboard :

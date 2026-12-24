@@ -216,11 +216,6 @@ val make_health_response_body :
     [section_timings]. These monotonic wall durations include suspension/rescheduling, and exclude work before the helper,
     compression, validators, and response writing. *)
 
-val keeper_fleet_runtime_resolution_tools_fields : unit -> (string * Yojson.Safe.t) list
-(** The fleet safety, paused Keepers, owner, Board scanner and file descriptor
-    facts [/health?full=1] reports, for [/api/v1/dashboard/tools]. It flattens
-    [paused_keepers] to a count and reads no reaction ledger. *)
-
 val full_health_requested : Httpun.Request.t -> bool
 
 val multi_account_health_handler :

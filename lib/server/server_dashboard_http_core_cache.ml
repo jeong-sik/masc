@@ -1,4 +1,3 @@
-let dashboard_request_timeout_s = 30.0
 
 (** Standard SWR cache TTL — 60 seconds. Used by most dashboard
     endpoints for stale-while-revalidate caching. *)

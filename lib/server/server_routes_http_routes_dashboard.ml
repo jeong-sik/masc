@@ -677,45 +677,6 @@ let add_routes ~sw ~clock router =
            | Ok (Candle_hold_release.Superseded { goal_id }) ->
              respond_json_value_with_cors ~status:`Conflict req reqd
                (`Assoc ["ok", `Bool false; "outcome", `String "superseded"; "goal_id", `String goal_id])))
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tools" (fun state req reqd ->
-           let request = req in
-           let keeper =
-             Option.bind (Server_utils.query_param request "keeper") (fun raw ->
-               let trimmed = String.trim raw in
-               if String.equal trimmed "" then None else Some trimmed)
-           in
-           let run () =
-             let timing = Server_timing.create () in
-             (* A wait-free read of the published global catalog. An exact Keeper
-                selector computes the effective surface beside it. *)
-             let response =
-               Server_dashboard_snapshot_select.select_tools_response
-                 ~timing
-                 ?keeper
-                 (Mcp_server.workspace_config state)
-             in
-             let extra_headers = public_read_cors_headers req @ Server_timing.extra_header timing in
-             match response with
-             | Server_dashboard_snapshot_select.Tools_json json ->
-               Http.Response.json_value ~compress:true ~request:req
-                 ~extra_headers json reqd
-             | Tools_prepared tools ->
-               let body, headers = Http_response_payload.select_prepared
-                 ~accept_encoding:(Httpun.Headers.get req.headers "accept-encoding")
-                 tools.encoded in
-               Http.Response.json_lazy ~compress:false ~request:req ~etag:tools.etag
-                 ~extra_headers:(headers @ extra_headers)
-                 (fun () -> body) reqd
-           in
-           match keeper with
-           | Some keeper ->
-             Server_auth_gate_wrappers.with_keeper_access
-               reqd
-               ~scope:Server_auth_context.Sandbox_or_stop
-               ~keeper
-               run
-           | None -> run ()
-       )
   (* Schedule projection, served by its owner. The no-query aggregate keeps its
      shared live cache; an exact schedule_id lookup reads the same ledger and
      row encoder without adding a client-controlled cache key. *)

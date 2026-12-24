@@ -1509,9 +1509,9 @@ let test_rocq_unrequested_reply () =
 
 let test_catalog_keeper_race () =
   let t n = Clock.Mono.after_ms t0 n in
-  let data ?(warming=false) ?surface total_calls : Wire_runtime.tools_dashboard_snapshot =
-    { is_warming = warming; total_calls; distinct_tools_called = 0; registered_count = 0
-    ; entries = []; volume_gc_summary = None; keeper_cleanup_summary = None
+  let data ?surface total_calls : Wire_runtime.tools_dashboard_snapshot =
+    { total_calls; distinct_tools_called = 0; registered_count = 0
+    ; entries = []
     ; effective_keeper_surface = Option.map (fun keeper_name ->
         Wire_runtime.Keeper_surface_unavailable { keeper_name; reason = "paused"; detail = "" })
         surface }
@@ -1586,18 +1586,17 @@ let test_catalog_keeper_race () =
   let err status = Error (Msg.Http_error { status; body = ""; api_error = None }) in
   List.iter (fun result ->
     let late = reply ~keeper:"alpha" 1 result both in
-    check_catalog "an older failure or warming response is ignored" late;
+    check_catalog "an older failure is ignored" late;
     Alcotest.(check bool) "an older error cannot clear alpha" true (has "alpha" late))
-    [Ok (data ~warming:true 0); err 503; err 403];
+    [err 503; err 403];
   let selected = Model.step_tools_surface_keeper ~delta:1 both in
   Alcotest.(check bool) "no cross-Keeper answer" false (has "beta" selected);
   Alcotest.(check int) "changing selection requests the new Keeper" 1 (get "beta" selected);
   let selected, _ = observe `Tools selected in
   let wrong = reply ~keeper:"beta" 4 (Ok (data ~surface:"alpha" 4)) selected in
   Alcotest.(check int) "a mismatched Keeper still needs a read" 1 (get "beta" wrong);
-  let live = reply ~keeper:"beta" 5 (Ok (data ~surface:"beta" ~warming:true 0)) wrong in
-  Alcotest.(check bool) "a warming catalog may deliver a Keeper answer" true (has "beta" live);
-  Alcotest.(check bool) "the catalog still needs a read" true (Observed.is_stale (common live));
+  let live = reply ~keeper:"beta" 5 (Ok (data ~surface:"beta" 5)) wrong in
+  Alcotest.(check bool) "the selected Keeper's answer fills its slot" true (has "beta" live);
   let fresh = reply 6 (Ok (data 4)) live in
   check_catalog "global response is independent" fresh;
   Alcotest.(check bool) "global success keeps beta" true (has "beta" fresh);
@@ -1689,6 +1688,11 @@ let test_gate_notices_read_by_name () =
   let after topic m = observe topic m |> snd |> paths in
   Alcotest.(check (list string)) "a connector notice reads the connectors"
     [ Cmd.get_request_path Cmd.Get_connectors ] (after `Gate_connector runtime);
+  Alcotest.(check (list string)) "a presence notice reads the MCP clients"
+    [ Cmd.get_request_path Cmd.Get_mcp_clients ]
+    (after `Ide_presence
+       { runtime with
+         runtime = { runtime.runtime with active_tab = Nav.Runtime_connectors } });
   Alcotest.(check (list string)) "a policy notice reads the Gate"
     [ Cmd.get_request_path Cmd.Get_gate_pending ] (after `Gate_policy runtime);
   Alcotest.(check (list string)) "a queue notice reads the Gate"

@@ -1,16 +1,16 @@
-(** Publication of the Tools projection, and workspace/epoch ownership. *)
+(** The kept window of public activity events. *)
 
 open Masc
 
-let config = Workspace.default_config "/tmp/dashboard-snapshot-test"
+let config = Workspace.default_config "/tmp/public-activity-window-test"
 
 let test_activity_events_cache_retains_last_good () =
   let now_value = ref 100.0 in
   let now () = !now_value in
   let calls = ref 0 in
-  let cache = Dashboard_snapshot.For_testing.make_activity_cache () in
+  let cache = Public_activity_window.For_testing.make_cache () in
   let refresh compute =
-    Dashboard_snapshot.For_testing.refresh_activity_events
+    Public_activity_window.For_testing.refresh
       ~config ~now ~ttl:10.0 ~cache compute
   in
   let dummy1 = `String "e1" in
@@ -27,11 +27,11 @@ let test_activity_events_cache_retains_last_good () =
   let fallback = refresh (fun ~keep:_ -> incr calls; failwith "refresh failed") in
   Alcotest.(check string) "failed refresh keeps last good" "e1"
     (Yojson.Safe.Util.to_string fallback);
-  let cold_cache = Dashboard_snapshot.For_testing.make_activity_cache () in
+  let cold_cache = Public_activity_window.For_testing.make_cache () in
   Alcotest.check_raises "cold failure aborts publish" (Failure "cold")
     (fun () ->
        ignore
-         (Dashboard_snapshot.For_testing.refresh_activity_events
+         (Public_activity_window.For_testing.refresh
             ~config ~now ~ttl:10.0 ~cache:cold_cache
             (fun ~keep:_ -> failwith "cold")))
 ;;
@@ -90,9 +90,9 @@ let test_activity_events_revalidate_public_parents () =
   ignore (Activity_graph.emit config ~kind:"tool.called"
     ~payload:(`Assoc [ "tool_name", `String board_tool
       ; "success", `Bool true; "tool_io_redacted", `Bool true ]) ());
-  let cache = Dashboard_snapshot.For_testing.make_activity_cache () in
+  let cache = Public_activity_window.For_testing.make_cache () in
   let calls = ref 0 in
-  let refresh compute = Dashboard_snapshot.For_testing.refresh_activity_events
+  let refresh compute = Public_activity_window.For_testing.refresh
     ~config ~now:(fun () -> 100.) ~ttl:10.0 ~cache compute in
   let compute ~keep = incr calls; Activity_graph.recent_json_response config ~raw_limit:1000 ~keep () in
   let first = refresh compute in
@@ -114,85 +114,8 @@ let test_activity_events_revalidate_public_parents () =
     Yojson.Safe.Util.(after |> member "count" |> to_int)
 ;;
 
-let ready_publisher ?(is_current = fun () -> true) config tools =
-  let publisher = Dashboard_snapshot.activate ~config ~is_current in
-  Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools publisher tools);
-  publisher
-;;
-
-let require_tools config = match Dashboard_snapshot.tools_for_config config with
-  | Some tools -> tools
-  | None -> Alcotest.fail "the Tools projection was not published"
-;;
-
-let test_tools_component_reuses_complete_representations () =
-  Dashboard_snapshot.reset_for_test ();
-  let json version = `Assoc ["version", `Int version;
-    "tool_inventory", `List (List.init 200 (fun _ -> `String "tool-with-repeated-description"));
-    "keeper_waiting_inventory", `Assoc ["waiting", `List [`String "keeper-a"]];
-    "effective_keeper_surface", `Null] in
-  let publisher = ready_publisher config (json 1) in
-  let first = require_tools config in
-  let raw = Yojson.Safe.to_string (json 1) in
-  Alcotest.(check string) "final decorated AST and encoded identity agree" raw first.encoded.identity;
-  Alcotest.(check string) "ETag describes final decorated bytes"
-    (Http_server_eio.Response.weak_etag_value raw) first.etag;
-  List.iter (fun (accept_encoding, encoding) ->
-    let body, headers = Http_response_payload.select_prepared ~accept_encoding first.encoded in
-    Alcotest.(check (option string)) "selected encoding" encoding (List.assoc_opt "content-encoding" headers);
-    Alcotest.(check (option string)) "representations vary on encoding"
-      (Some "Accept-Encoding") (List.assoc_opt "vary" headers);
-    if encoding = Some "zstd" then (match Compression_codec.decompress ~orig_size:(String.length raw) body with
-      | Ok decoded -> Alcotest.(check string) "compressed projection roundtrip" raw decoded
-      | Error detail -> Alcotest.fail detail);
-    let retained = require_tools config in
-    let again, _ = Http_response_payload.select_prepared ~accept_encoding retained.encoded in
-    Alcotest.(check bool) "idle reads retain the exact component" true (first == retained);
-    Alcotest.(check bool) "idle reads retain prepared bytes" true (body == again))
-    [None, None; Some "gzip", Some "gzip"; Some "zstd,gzip", Some "zstd";
-     Some "gzip;q=0,zstd;q=0", None];
-  Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools publisher (json 2));
-  let second = require_tools config in
-  Alcotest.(check bool) "actual component publication replaces ETag" true (first.etag <> second.etag);
-  Alcotest.(check string) "retained immutable snapshot remains readable" raw first.encoded.identity;
-  Alcotest.(check string) "new encoded bytes match new AST" (Yojson.Safe.to_string (json 2)) second.encoded.identity;
-  Dashboard_snapshot.retire publisher
-;;
-
-let test_workspace_epoch_retires_its_own_publisher () =
-  Dashboard_snapshot.reset_for_test ();
-  let nothing label config =
-    Alcotest.(check bool) label true
-      (Option.is_none (Dashboard_snapshot.tools_for_config config)) in
-  nothing "nothing is published before the first projection" config;
-  let old_current = ref true in
-  let old = ready_publisher ~is_current:(fun () -> !old_current) config (`String "old") in
-  let retained = require_tools config in
-  nothing "a foreign workspace cannot read the projection"
-    (Workspace.default_config "/tmp/dashboard-snapshot-other");
-  old_current := false;
-  nothing "scope replacement withdraws Tools before a successor is activated" config;
-  let successor = Dashboard_snapshot.activate ~config ~is_current:(fun () -> true) in
-  Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools old (`String "late old answer"));
-  Dashboard_snapshot.retire old;
-  nothing "a same-path successor starts without the prior epoch's data" config;
-  Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools successor (`String "new tools"));
-  Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools old (`String "later old answer"));
-  Dashboard_snapshot.retire old;
-  Alcotest.(check string) "retired work cannot replace the successor's Tools" "new tools"
-    (Yojson.Safe.Util.to_string (require_tools config).json);
-  Alcotest.(check string) "the projection a reader kept is immutable" "old"
-    (Yojson.Safe.Util.to_string retained.json);
-  Dashboard_snapshot.retire successor;
-  nothing "the active owner releases its own projection" config
-;;
-
-let () = Alcotest.run "Dashboard_snapshot" [
-  "storage", [
-    Alcotest.test_case "same-path epoch replacement and foreign workspace" `Quick test_workspace_epoch_retires_its_own_publisher];
-  "representations", [
-    Alcotest.test_case "prepared Tools representations" `Quick test_tools_component_reuses_complete_representations];
-  "public activity", [
+let () = Alcotest.run "Public_activity_window" [
+  "window", [
     Alcotest.test_case "last-good requires valid authority" `Quick test_activity_events_cache_retains_last_good;
     Alcotest.test_case "Public parents are revalidated" `Quick test_activity_events_revalidate_public_parents]]
 ;;

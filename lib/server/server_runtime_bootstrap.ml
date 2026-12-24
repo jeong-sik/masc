@@ -2179,7 +2179,6 @@ let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~boot_stage
             ; ( "goal_verification_runs"
               , fun walk -> walk (Some (Obj.repr (Goal_verification_run_registry.global ()))) )
             ; ("sse_clients", fun walk -> walk (Some (Obj.repr (Atomic.get Sse.clients))))
-            ; ("dashboard_snapshot", fun walk -> walk (Option.map Obj.repr (Dashboard_snapshot.tools ())))
             ; ( "keeper_registry"
               , fun walk -> Keeper_registry.heap_root (fun value -> walk (Some value)) )
             ; ( "keeper_owner_pools"

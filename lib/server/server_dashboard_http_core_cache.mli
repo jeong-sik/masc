@@ -1,6 +1,5 @@
 (** Cache keys and lifetimes for the dashboard HTTP reads. *)
 
-val dashboard_request_timeout_s : float
 val standard_cache_ttl_s : float
 
 val workspace_memory_inventory_cache_key : base_path:string -> string

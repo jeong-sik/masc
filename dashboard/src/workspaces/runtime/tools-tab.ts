@@ -533,26 +533,20 @@ async function fetchSkillsCatalog(signal: AbortSignal): Promise<Result<SkillsApi
 const toolsTabDashboardToolsQuery = graphql`
   query ToolsTabDashboardToolsQuery {
     dashboardTools {
-      __typename
-      ... on DashboardToolsReady {
-        tools {
-          name
-          backendToolName
-          description
-          domain
-          family
-          boundary
-          usage {
-            callCount
-            deferredCount
-            failureCount
-            durationObservedCount
-            p95Ms
-          }
+      tools {
+        name
+        backendToolName
+        description
+        domain
+        family
+        boundary
+        usage {
+          callCount
+          deferredCount
+          failureCount
+          durationObservedCount
+          p95Ms
         }
-      }
-      ... on DashboardToolsWarming {
-        staleReason
       }
     }
   }
@@ -569,7 +563,6 @@ function ToolObservation({ name, backend }: Pick<DashboardToolRow, 'name' | 'bac
   if (catalog.kind === 'failed') return html`<p role="alert">${catalog.error.message}</p>`
   if (catalog.kind === 'loading') return html`<p role="status">도구 목록을 불러오는 중입니다.</p>`
   if (catalog.kind !== 'value') return html`<p>현재 도구 목록을 확인할 수 없습니다.</p>`
-  if (catalog.data.isWarming) return html`<p role="status">도구 목록을 준비 중입니다.</p>`
   const row = catalog.data.rows.find(entry => entry.name === name && entry.backend === backend)
   if (!row) return html`<p>도구 등록이 변경되었습니다. 목록에서 다시 선택하세요.</p>`
   const rate = row.failure_rate === null ? '미보고' : formatPercent(row.failure_rate)
@@ -684,7 +677,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     return Promise.resolve(null)
   }
 
-  // Observer SSE refresh for warming catalog completion, skills and clients
+  // Observer SSE refresh for the catalog, skills and clients
   useEffect(() => {
     const watchedTopics = new Set([
       'tools',
@@ -840,7 +833,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const catalogFamilies = useMemo(() => {
     const counts = new Map<string, number>()
     for (const r of decodedCatalog.rows) {
-      const key = r.family ?? r.domain ?? '기타'
+      const key = r.family ?? r.domain
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1])
@@ -1199,9 +1192,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
               ? `도구 카탈로그 조회 실패: ${toolsObs.error.message}`
               : toolsObs.kind === 'loading'
                 ? '도구 불러오는 중…'
-                : decodedCatalog.isWarming
-                  ? '도구 카탈로그 준비 중…'
-                  : '등록된 도구가 없습니다.'}
+                : '등록된 도구가 없습니다.'}
           />
         </div>
       `}

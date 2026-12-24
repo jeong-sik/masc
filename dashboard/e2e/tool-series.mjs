@@ -32,7 +32,7 @@ function answerGraphql(route) {
   const operation = params.get('operationName')
   if (operation === 'ToolsTabDashboardToolsQuery') {
     return json(route, { data: { dashboardTools: {
-      __typename: 'DashboardToolsReady', tools: [],
+      __typename: 'DashboardTools', tools: [],
     } } })
   }
   if (operation === 'KeeperGroupsQuery') {

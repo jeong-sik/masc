@@ -627,7 +627,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - 실행 중인 Keeper 수: `Keeper Phase`. 등록과 해제는 phase 알림 없이 이 수를 바꾸므로 `Every_keeper_row` 도 낸다.
   - 24시간 turn 수: `Keeper Turn`. Keeper 묶음과 선언된 Keeper: `Every_keeper_row`. 선언을 쓴 뒤 `Keeper_types_profile.invalidate_keeper_profile_snapshots` 가 알린다.
   - 할 일과 응답 없는 반려: dataset `backlog`. agent 수: dataset `clients`. 설정: `Store Runtime_config`.
-  - 24시간 비용은 이 비용을 읽는 일꾼이 값이 달라졌을 때 알린다(`server_dashboard_snapshot_sources.ml`).
+  - 24시간 비용은 이 비용을 읽는 일꾼이 값이 달라졌을 때 알린다(`server_cost_24h_refresh.ml`).
   - 견주지 않으므로 답이 그대로인 알림도 있다. turn 이 열릴 때가 그렇다. turn 수는 닫힐 때 는다.
 - `runtime_resolved` 는 런타임 입력이 바뀔 때만 남는다(`server_dashboard_observation_broadcast.ml:39`, `:68-70`).
 - 런타임 문서의 살아 있는 두 칸은 마지막으로 읽은 때의 값이다. 제공자 동시 요청 슬롯 수와 마지막 성공 시각이다.
@@ -644,7 +644,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - 처음 안은 대시보드가 `keeper_row`(W)를 따르는 것이었다. 이름 표는 scope 를 가리지 않는다. `keeper_row` 행에 런타임 문서를 적으면 Keeper 마다 오는 행 알림에도 그 문서를 읽는다.
   - 날 사건 `keeper_roster_changed` 도 쓸 수 없다. Workspace 사건이라 다리가 버린다(`lib/server/server_account_dashboard_bridge.ml:144-163`). 그래서 서버가 읽기 모델의 이름을 준다.
   - 같은 입력이 `ide_presence` 도 낸다. MCP 클라이언트 목록에는 등록된 Keeper 마다 한 행이 있고, 행의 상태는 phase 에서 나온다. 그래서 `Keeper Phase` 도 `ide_presence` 를 낸다.
-  - 서버 안에서는 이 이름이 Tools 일꾼도 깨운다(`server_dashboard_snapshot_sources.ml:7`). Tools 일꾼은 견주지 않고 알린다(`:242-245`). 그래서 Keeper 목록이 바뀔 때마다 `tools` 알림이 하나 붙는다.
+  - 같은 입력이 `tools` 도 낸다. 도구 읽기는 한 Keeper 가 실제로 받는 도구를 답하고, 그 답은 Keeper 가 배정된 런타임을 따른다.
 - 알림을 내는 새 함수는 `Workspace_dataset_event.try_announce_dashboard_observation` 이다(아래 「알림 실패」).
 - 알림 실패: 지금 `announce_with_fields` 는 예외를 기록하고 센 뒤 `unit` 을 돌려준다(`lib/workspace_dataset_event.ml:300-324`). 처리기 `| exception exn ->`(`:313`)는 `Eio.Cancel.Cancelled` 도 받는다.
   - L6 의 비교 기준은 알림이 나간 값이어야 한다. 그래서 L6 은 결과를 돌려주는 새 함수를 쓴다. 새 함수는 `Cancelled` 를 세거나 기록하지 않고 다시 던진다. L6 의 두 감시만 부른다.
@@ -713,7 +713,7 @@ TUI:
 
 서버 1 — 램프 감시(lamp watcher):
 
-- Tools 일꾼처럼 입력을 구독한다(`server_dashboard_snapshot_sources.ml` 의 꼴).
+- 24시간 비용 일꾼처럼 입력을 구독한다(`server_cost_24h_refresh.ml` 의 꼴).
 - 입력마다 「램프를 바꿀 수 있나」를 빠짐없는 `match` 로 정한다. 와일드카드를 쓰지 않는다.
 - 바꿀 수 있는 입력: `Phase`, `Row`, `Composite`, `Turn`(그 Keeper), `Every_keeper_row`(모두), `Event_queue`·`Waiting_inventory Event_queue`(그 Keeper)다. turn 의 시작과 끝은 `Composite` 만 낸다(`keeper_registry_setup.ml` `mark_turn_started`, `keeper_registry.ml` `mark_turn_finished`). 램프는 phase, turn 관찰·전환, 사건 대기열을 읽기 때문이다(`lib/patchbay_runtime.ml:97-137`, 대기열 `:77-88`).
 - 그 Keeper 가 그룹 구성원이면 `keeper_status` 를 다시 계산한다. 구성원 목록은 라우팅이 쓰는 것을 그대로 읽는다(`patchbay_runtime.ml:387-388`).
@@ -760,7 +760,7 @@ TUI:
 
 ① 이 그리는 값(케이블마다 줄 수와 가장 오래된 시각)을 견주지 않는 이유:
 
-- 감시는 Tools 일꾼의 꼴이라, 입력은 신호만 남기고 계산은 나중에 돈다.
+- 감시는 24시간 비용 일꾼의 꼴이라, 입력은 신호만 남기고 계산은 나중에 돈다.
   - 신호 칸이 하나라 여러 입력이 한 번의 계산으로 합쳐진다(`server_observation_refresh.ml:139-146`).
   - 입력이 부른 계산 사이에는 간격이 있다(`proactive_refresh.mli:37-44`). 따로 정하지 않은 일꾼은 1초다(`Server_observation_retry.initial_delay_s`).
   - 계산은 입력이 온 때가 아니라 계산하는 때의 상태를 읽는다.
@@ -861,7 +861,6 @@ TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`). 다�
 ### 4.1 서버: 입력마다 이름을 빠짐없이 정한다
 
 - `observations` 는 `Server_observation_input.t` 전체를 와일드카드 없이 가른다(`server_dashboard_observation_broadcast.ml:9-77`). 입력 갈래를 더하면 이름을 정하기 전에는 컴파일이 깨진다.
-- `components_of_topic` 도 와일드카드가 없다(`server_dashboard_snapshot_sources.ml:6-18`). 이름을 더하면 Tools 나 24시간 비용을 다시 읽을지 정해야 컴파일된다.
 - L6 의 두 감시도 같은 꼴로 짠다.
 - 직접 커밋(`Dashboard_observation_commit.written`)은 입력을 거치지 않는다. 그래도 이름이 ATD 의 닫힌 열거형이라, 이름을 지우거나 바꾸면 부르는 곳이 컴파일에서 깨진다(`host_disk_observer.ml:19`, `external_activity_capture.ml:29`).
 - 남는 빈칸은 입력 자체가 없는 변경이다. 사건을 내지 않고 바뀌는 상태는 어떤 알림도 만들지 못한다.
@@ -960,7 +959,7 @@ turn 은 반만 있다.
 
 선택지:
 
-- (가) 원자값이 바뀌는 자리에서 프로세스 안 신호를 낸다. 램프 감시가 그 Keeper 의 램프만 다시 계산한다. SSE 프레임은 늘지 않는다. Tools 일꾼이 이미 이런 프로세스 안 구독을 쓴다(`server_dashboard_snapshot_sources.ml:190-195`).
+- (가) 원자값이 바뀌는 자리에서 프로세스 안 신호를 낸다. 램프 감시가 그 Keeper 의 램프만 다시 계산한다. SSE 프레임은 늘지 않는다. 도구 지표가 이미 이런 프로세스 안 구독으로 온다(`Tool_metrics.subscribe_written`).
 - (나) 램프는 마지막 입력 때까지만 맞다고 받아들인다. 다시 연결과 틈에서 다시 읽는다.
 
 권고는 (가)다.
@@ -1032,7 +1031,7 @@ turn 은 반만 있다.
   - `board_write` 는 넣는 곳이 없다. `board` 프레임이 있는지만 본다(`test/observer_notice_steps.ml` `writes_board`).
   - 날 사건의 프레임은 그 사건이 다리를 지나는지로 정한다. Workspace 사건은 다리의 판정 함수에 묻는다(`observer_event_visible_to`, `server_account_dashboard_bridge.ml:137-164`).
   - 조건이 붙은 단계는 L5·L6 의 비교 함수로 본다.
-  - 감시가 내는 프레임은 손으로 적고 `via` 를 붙인다. 도구 일꾼의 알림(`via: tools`)과, 램프·케이블 줄 감시의 dataset `patchbay`(`via: patchbay_lamp`·`patchbay_cable_line`)다. 감시는 비교 값이 바뀐 때만 알리고, 이 시험은 감시를 띄우지 않는다. 그래서 `via` 프레임은 1번 칸에서 끌어내지 않는다. 시험은 그 감시가 내는 이름과 범위인지만 본다. 그 알림이 대신하는 답이 바뀌는지는 아래 계산이 본다.
+  - 감시가 내는 프레임은 손으로 적고 `via` 를 붙인다. 램프·케이블 줄 감시의 dataset `patchbay`(`via: patchbay_lamp`·`patchbay_cable_line`)다. 감시는 비교 값이 바뀐 때만 알리고, 이 시험은 감시를 띄우지 않는다. 그래서 `via` 프레임은 1번 칸에서 끌어내지 않는다. 시험은 그 감시가 내는 이름과 범위인지만 본다. 그 알림이 대신하는 답이 바뀌는지는 아래 계산이 본다.
 - 대시보드 하네스가 2번·3번 칸을 쓴다(§5.3).
 - 같은 꼴의 선례가 있다. `test/fixtures/connector-input-formats.json` 을 OCaml(`test/keeper_mcp_form_cases.ml:93`)과 대시보드(`dashboard/src/workspaces/keepers/connector-input.test.ts:71-78`)가 함께 읽는다. OCaml 시험이 `dashboard/` 아래 파일을 읽는 선례도 있다(`test/test_graphql_query_limits.ml:360-380`).
 
@@ -1216,7 +1215,7 @@ CI 에 거는 것과 PR 본문에만 적는 것을 나눈다.
 ## 7. 범위 밖
 
 - **코드에 박힌 시간 값.** 운영 값은 TOML 로 옮긴다는 규칙과 성공 기준 「모든 설정을 직접 할 수 있고 TOML 이 올바르게 반영된다」(`docs/constitution.xml:245`)를 따르는 다음 일로 둔다.
-  - 서버: 알림 간격 1초(`lib/server/server_observation_retry.ml:1`, 쓰는 곳 `server_dashboard_snapshot_sources.ml:211-215`), Tools 3초·Telemetry 5초(`server_dashboard_snapshot_sources.ml:209-210`).
+  - 서버: 알림 간격 1초(`lib/server/server_observation_retry.ml:1`), 24시간 비용 30초(`server_cost_24h_refresh.ml`).
   - 서버: 디스크 TTL 기본 30초와 환경변수 `MASC_KEEPER_DISK_SNAPSHOT_TTL_SEC`(`lib/keeper_runtime/keeper_disk_pressure.ml:148-151`). 환경변수 남용 조항에도 걸린다(`docs/constitution.xml:416-420`).
   - 대시보드: 늦춤 250·350·450ms(`workflows-tab.ts:709`, `shell-state.ts:1821`, `pulse/index.ts:336`), Pulse TTL 12·15·30초(`pulse-data.ts:1529-1548`).
   - A 뒤에는 알림 하나가 변경 하나라서 늦춤과 TTL 이 필요 없을 수 있다. 헌장은 「없어도 되는 타임아웃은 제거한다」고 한다(`docs/constitution.xml:394-401`). 옮기기 전에 지울 수 있는지부터 본다.

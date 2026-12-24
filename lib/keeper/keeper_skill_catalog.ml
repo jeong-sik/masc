@@ -355,13 +355,6 @@ let configured_names_unavailable projection =
     projection.unavailable
 ;;
 
-let configured_name_unavailable_to_yojson (Configured_name_unavailable name) =
-  `Assoc
-    [ "name", `String name
-    ; "reason", `String "not_in_turn_skill_catalog"
-    ]
-;;
-
 let exact_skill catalog reference =
   List.find_opt
     (fun (skill : skill) ->

@@ -81,9 +81,9 @@ status: reference
   - microVM, SSH pool, and Docker sandbox fleet inventory
 - `GET /api/v1/verification/requests`
   - workspace verification table
-- `GET /api/v1/dashboard/tools`, `GET /api/v1/skills`
+- `GET /graphql?query=...` (`Query.dashboardTools`), `GET /api/v1/skills`
   - lab tools inventory and skills catalog/editor
-- `GET /api/v1/dashboard/tool-quality`, `GET /api/v1/tool-metrics`, `GET /api/v1/prompts`
+- `GET /api/v1/dashboard/tool-quality`, `GET /api/v1/prompts`
   - lab tool quality aggregates, unified usage metrics, and prompt registry read model
 - `GraphQL Query.harnessHealth` (`POST /api/v1/dashboard/harness-label` for operator labels)
   - lab harness health

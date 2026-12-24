@@ -19,7 +19,7 @@ related: []
 |---|---|
 | 묶음(domain) | 화면이 도구를 나눠 보이는 단위. 이 RFC 가 서버에 두는 닫힌 값이다 |
 | 도구 정의 | `config/tools/<name>.toml` 한 파일. 모두 229개다. 서버 실행 파일에 들어가고 부팅 때 모두 읽힌다 |
-| inventory | `GET /api/v1/dashboard/tools` 응답의 `tool_inventory.tools` 행들. Tools 화면이 보이는 도구다 |
+| inventory | `Query.dashboardTools` 응답의 `tools` 행들. Tools 화면이 보이는 도구다 |
 | raw 행 | `Config.raw_all_tool_schemas` 에서 온 inventory 행 |
 | 투영 행 | Keeper 모델에게 보이는 공개 이름으로 들어온 inventory 행. 예: `WebSearch` 의 원래 도구는 `masc_web_search` 다 |
 | 분류기 | TUI 의 `classify_tool_domain_family`. 도구 이름의 접두어로 묶음을 고른다 |
@@ -311,22 +311,11 @@ load 실패를 말없이 버리는 reader 셋:
 
 ### 4.5 응답 형식
 
-- route: `GET /api/v1/dashboard/tools`. 단일 사용자 서버와 계정 서버 bridge 둘 다 같은 함수의 결과를 싣는다(§1.1).
-- 필드: `tool_inventory.tools[].domain`
+- 읽기: GraphQL `Query.dashboardTools`.
+- 필드: `tools[].domain`
   - 문자열이다.
   - 모든 행에 있다.
   - 값은 §4.1 의 열다섯 개 중 하나다.
-
-```json
-{
-  "tool_inventory": {
-    "tools": [
-      { "name": "masc_board_post", "domain": "board", "...": "..." },
-      { "name": "WebSearch", "domain": "web", "...": "..." }
-    ]
-  }
-}
-```
 
 - 준비 중 응답은 `tools: []` 라서 바뀌지 않는다.
 

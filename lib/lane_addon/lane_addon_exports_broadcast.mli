@@ -4,7 +4,7 @@
     The event is [{"type":"lane_addon_exports_changed","ts_unix":...}] and goes
     to the observer sessions only, not to external subscribers, since the
     caller may hold a lane add-on mutex. A reader that
-    shows the tools a Keeper can call ([GET /api/v1/dashboard/tools]) reads
+    shows the tools a Keeper can call ([Query.dashboardTools]) reads
     them again.
 
     [Lane_addon_runtime.notify_exports] sends it beside the owner event and the

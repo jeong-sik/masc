@@ -70,7 +70,6 @@ function emptyDashboardToolsGql() {
   return {
     data: {
       dashboardTools: {
-        __typename: 'DashboardToolsReady',
         tools: [],
       },
     },

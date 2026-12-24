@@ -1,6 +1,8 @@
 open Alcotest
 open Masc
 
+let reference = testable Skill_reference.pp Skill_reference.equal
+
 let instruction_skill ?(description = "Read these instructions before working.") name =
   Printf.sprintf
     {|---
@@ -143,40 +145,15 @@ let test_skill_name_selection_is_structured_and_filters_the_catalog () =
   check int "one selected instruction" 1 (List.length selected.instruction_skills);
   check bool "the Skill outside the configured names is filtered" false
     (List.exists (Skill_reference.equal unnamed) selected.instruction_skills);
-  let json = Keeper_effective_tool_surface.to_yojson (Available selected) in
-  check string
-    "operator projection does not claim to be a frozen executed turn"
-    "computed_current"
-    Yojson.Safe.Util.(member "projection_basis" json |> to_string);
-  check string
-    "selection mode"
-    "names"
-    Yojson.Safe.Util.(member "skill_selection" json |> member "mode" |> to_string);
-  check (list string)
-    "configured names"
-    [ "guide"; "missing" ]
-    Yojson.Safe.Util.(member "skill_selection" json |> member "names" |> to_list |> List.map to_string);
-  let unavailable = Yojson.Safe.Util.(member "unavailable_skill_names" json |> to_list) in
-  check int "one structured unavailable name" 1 (List.length unavailable);
-  (match unavailable with
-   | [ value ] ->
-     check string "unavailable name" "missing" Yojson.Safe.Util.(member "name" value |> to_string);
-     check string
-       "unavailable reason"
-       "not_in_turn_skill_catalog"
-       Yojson.Safe.Util.(member "reason" value |> to_string)
-   | _ -> fail "unavailable name projection changed shape");
-  let selected_reasons =
-    Yojson.Safe.Util.(member "skill_profiles" json |> to_list)
-    |> List.concat_map (fun profile ->
-         Yojson.Safe.Util.(member "load_reasons" profile |> to_list)
-         |> List.map (fun reason ->
-              Yojson.Safe.Util.(member "kind" reason |> to_string)))
-  in
-  check (list string)
-    "configured Keeper profile is the exact load reason"
-    [ "keeper_profile" ]
-    selected_reasons;
+  check (option (list string)) "configured names" (Some [ "guide"; "missing" ])
+    selected.skill_names;
+  check (list string) "the name no Skill has" [ "missing" ]
+    (List.map
+       (function Keeper_skill_catalog.Configured_name_unavailable name -> name)
+       selected.unavailable_skill_names);
+  check bool "the configured Keeper profile is the exact load reason" true
+    (List.map snd selected.skill_load_reasons
+     = [ [ Keeper_effective_tool_surface.Keeper_profile ] ]);
   let none =
     match
       project
@@ -216,11 +193,7 @@ let test_projection_names_equal_turn_surface_authority () =
     in
     check (list string) "projection and turn setup names are identical"
       expected (names surface);
-    check string
-      "instruction skill is exact"
-      (Skill_reference.list_to_yojson [ guide_reference ] |> Yojson.Safe.to_string)
-      (Skill_reference.list_to_yojson surface.instruction_skills
-       |> Yojson.Safe.to_string);
+    check (list reference) "instruction skill is exact" [ guide_reference ] surface.instruction_skills;
     check bool "instruction reader provenance exists" true
       (List.exists
          (fun (tool : Keeper_effective_tool_surface.tool) ->
@@ -238,18 +211,9 @@ let test_projection_names_equal_turn_surface_authority () =
       (surface.skill_body_bytes > 0);
     check bool "Skill discovery total is measured" true
       (surface.skill_discovery_bytes > 0);
-    let json = Keeper_effective_tool_surface.to_yojson (Available surface) in
-    let profile_reasons =
-      Yojson.Safe.Util.(member "skill_profiles" json |> to_list)
-      |> List.map (fun profile ->
-           Yojson.Safe.Util.(member "load_reasons" profile |> to_list)
-           |> List.map (fun reason ->
-                Yojson.Safe.Util.(member "kind" reason |> to_string)))
-    in
-    check (list (list string))
-      "the exact load reason is the catalog default"
-      [ [ "catalog_default" ] ]
-      profile_reasons;
+    check bool "the exact load reason is the catalog default" true
+      (List.map snd surface.skill_load_reasons
+       = [ [ Keeper_effective_tool_surface.Catalog_default ] ]);
     (match surface.skill_profiles with
      | [ instruction ] ->
        check string "instruction activation" "on_demand"
@@ -338,51 +302,6 @@ let test_projection_names_equal_turn_surface_authority () =
           = `Null))
 ;;
 
-(* Verify that the surface's JSON serialization writes the expected origin kind
-   for every projected tool. *)
-let test_every_tool_row_writes_its_origin_kind () =
-  ignore (Masc_test_deps.init_unified_tool_registry ());
-  let surface =
-    match
-      Keeper_effective_tool_surface.For_testing.project
-        ~keeper_name:"fixture"
-        ~runtime_id:"fixture.runtime"
-        ~official_client_kind:"codex"
-        ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
-        ~tool_deny:[]
-        ~native_posture:None
-        ~skill_names:None
-        ~current_task_id:None
-        ~skills_left_out:[]
-        ~tool_authority:None
-        ~skill_snapshot:(skill_snapshot ())
-    with
-    | Ok surface -> surface
-    | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
-  in
-  let expected =
-    List.map
-      (fun (tool : Keeper_effective_tool_surface.tool) ->
-         ( tool.name
-         , match tool.origin with
-           | Keeper_effective_tool_surface.Descriptor -> "descriptor"
-           | Instruction_skill -> "instruction_skill" ))
-      surface.tools
-  in
-  check bool "the fixture carries a descriptor" true
-    (List.exists (fun (_, kind) -> String.equal kind "descriptor") expected);
-  let wire = Keeper_effective_tool_surface.to_yojson (Available surface) in
-  let open Yojson.Safe.Util in
-  let actual =
-    wire |> member "tools" |> to_list
-    |> List.map (fun row ->
-      let name = row |> member "name" |> to_string in
-      let kind = row |> member "origin" |> member "kind" |> to_string in
-      (name, kind))
-  in
-  check bool "every tool serializes to the exact origin written by the surface" true
-    (actual = expected)
-
 let test_instruction_skill_without_read_is_admitted () =
   ignore (Masc_test_deps.init_unified_tool_registry ());
   let snapshot = skill_snapshot () in
@@ -395,11 +314,7 @@ let test_instruction_skill_without_read_is_admitted () =
   with
   | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
   | Ok surface ->
-    check string
-      "exact instruction reference is admitted"
-      (Skill_reference.list_to_yojson [ guide_reference ] |> Yojson.Safe.to_string)
-      (Skill_reference.list_to_yojson surface.instruction_skills
-       |> Yojson.Safe.to_string);
+    check (list reference) "exact instruction reference is admitted" [ guide_reference ] surface.instruction_skills;
     check bool "dedicated reader is present" true
       (List.exists (String.equal "keeper_skill") (names surface))
 ;;
@@ -587,13 +502,8 @@ let test_global_instruction_is_present_in_receipt () =
   with
   | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
   | Ok surface ->
-    check string
-      "global instruction receipt is exact"
-      (Skill_reference.list_to_yojson
-         [ reference_by_name snapshot "guide" ]
-       |> Yojson.Safe.to_string)
-      (Skill_reference.list_to_yojson surface.instruction_skills
-      |> Yojson.Safe.to_string)
+    check (list reference) "global instruction receipt is exact"
+      [ reference_by_name snapshot "guide" ] surface.instruction_skills
 ;;
 
 let test_runtime_capability_suppression_is_explicit_and_empty () =
@@ -619,15 +529,9 @@ let test_runtime_capability_suppression_is_explicit_and_empty () =
     check (list string) "no tool reaches the model" [] (names surface);
     check int "instruction tool is not readable" 0
       (List.length surface.instruction_skills);
-    let open Yojson.Safe.Util in
-    let delivery =
-      Keeper_effective_tool_surface.to_yojson (Available surface)
-      |> member "tool_delivery"
-    in
-    check string "typed status" "suppressed"
-      (delivery |> member "status" |> to_string);
-    check string "typed reason" "runtime_tools_unsupported"
-      (delivery |> member "reason" |> to_string)
+    check bool "the Runtime cannot take tools" true
+      (surface.tool_delivery
+       = Keeper_effective_tool_surface.Tools_suppressed_runtime_unsupported)
 ;;
 
 (* A projection with no captured turn prepares the catalog itself and records
@@ -796,8 +700,6 @@ let () =
             test_skill_name_selection_is_structured_and_filters_the_catalog
         ; test_case "unprojectable Skill is left out" `Quick
             test_unprojectable_skill_is_left_out
-        ; test_case "every tool row writes its origin kind" `Quick
-            test_every_tool_row_writes_its_origin_kind
         ; test_case "instruction skill does not require Read" `Quick
             test_instruction_skill_without_read_is_admitted
         ; test_case "left out skills reach the surface" `Quick

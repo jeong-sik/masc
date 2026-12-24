@@ -28,8 +28,6 @@ export const READ_OPERATION: Readonly<Record<ReadName, string>> = {
  */
 export type ReadBasis = 'computed' | 'declared'
 
-/** A server worker whose rebuild announces the notice after the step's own notices. */
-export type NoticeVia = 'tools'
 
 /**
  * A server worker that announces a dataset when what it compares changed: a group lamp
@@ -38,7 +36,7 @@ export type NoticeVia = 'tools'
 export type DatasetVia = 'patchbay_lamp' | 'patchbay_cable_line'
 
 export type ScriptFrame =
-  | { readonly kind: 'notice'; readonly topic: string; readonly keeper: string | null; readonly via: NoticeVia | null }
+  | { readonly kind: 'notice'; readonly topic: string; readonly keeper: string | null }
   | { readonly kind: 'raw'; readonly event: Readonly<Record<string, unknown>> }
   | { readonly kind: 'dataset'; readonly dataset: string; readonly keeper: string | null; readonly via: DatasetVia | null }
   | { readonly kind: 'board' }
@@ -90,14 +88,6 @@ function millis(value: unknown, path: string): number {
   return value
 }
 
-function parseVia(value: unknown, path: string): NoticeVia | null {
-  switch (value) {
-    case undefined: return null
-    case 'tools': return value
-    default: return fail(path, `names no rebuilding worker: ${String(value)}`)
-  }
-}
-
 function parseDatasetVia(value: unknown, path: string): DatasetVia | null {
   switch (value) {
     case undefined: return null
@@ -114,7 +104,6 @@ function parseFrame(value: unknown, path: string): ScriptFrame {
         kind: 'notice',
         topic: text(frame.topic, `${path}.topic`),
         keeper: frame.keeper === undefined ? null : text(frame.keeper, `${path}.keeper`),
-        via: parseVia(frame.via, `${path}.via`),
       }
     case 'raw': {
       const event = record(frame.event, `${path}.event`)

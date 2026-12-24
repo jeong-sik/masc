@@ -27,8 +27,6 @@ val keeper_hitl_gate_health_json : unit -> Yojson.Safe.t
     [snapshot_not_ready], an unread queue goes [unavailable] with an
     operator demand, never an empty count. *)
 
-val paused_keeper_count : Yojson.Safe.t -> int
-
 val runtime_base_path_opt : unit -> string option
 
 val keeper_event_queue_health_dimensions
@@ -66,8 +64,3 @@ val runtime_truth_json :
   keeper_fibers:int ->
   fd_accountant:Yojson.Safe.t ->
   Yojson.Safe.t
-
-val keeper_fleet_runtime_resolution_tools_fields :
-  unit -> (string * Yojson.Safe.t) list
-(** The fleet's safety, its paused Keepers and the boot path's bootable set,
-    for the runtime resolution [/api/v1/dashboard/tools] answers. *)

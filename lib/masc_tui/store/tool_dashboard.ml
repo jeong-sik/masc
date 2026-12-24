@@ -25,11 +25,6 @@ let surface ~keeper t = (surface_slot keeper t).observed
 let current_surface t =
   match t.surface with None -> Observed.unreported | Some (_, slot) -> slot.observed
 
-let summaries t =
-  match Observed.to_option (catalog t) with
-  | None -> None, None
-  | Some snapshot -> snapshot.volume_gc_summary, snapshot.keeper_cleanup_summary
-
 let invalidate ~now t =
   (* Usage notices do not grant access. Manual refresh and session
      changes can still admit a new read. *)
@@ -117,8 +112,7 @@ let receive ~keeper ~selected ~started_at ~observed_at result t =
   in
   let catalog = settle t.catalog ~protected:(Option.is_none keeper)
       (fun (snapshot : Wire_runtime.tools_dashboard_snapshot) ->
-        if snapshot.is_warming then None
-        else Some {snapshot with effective_keeper_surface = None})
+        Some {snapshot with effective_keeper_surface = None})
   in
   let surface =
     let set name slot get =

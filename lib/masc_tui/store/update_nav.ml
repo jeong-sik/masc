@@ -8320,11 +8320,6 @@ let runtime_tools_keeper_pane0_max_scroll (m : Model.t) =
           3
           + (if s.skills_left_out <> [] then 1 else 0)
           + (if s.lane_addon_conflicts <> [] then 1 else 0)
-          + (if
-               let gc, cleanup = Tool_dashboard.summaries m.runtime.tools_dashboard in
-               Option.is_some gc || Option.is_some cleanup
-             then 1
-             else 0)
           + (if lc.h >= 8 then 1 else 0)
           + 1
         in

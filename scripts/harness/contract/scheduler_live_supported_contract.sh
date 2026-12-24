@@ -78,9 +78,6 @@ trap cleanup EXIT
 
 AUTH_HEADER_FILE="$(_mcp_auth_header_file)"
 
-# The projection has its own route; it used to be a nested field of
-# /api/v1/dashboard/tools, so this harness pulled the whole tool inventory to
-# assert on schedule rows.
 curl_scheduled_automation() {
   local curl_command
   curl_command="$(mcp_curl_command)"

@@ -8,45 +8,9 @@ let non_blank text =
   let trimmed = String.trim text in
   if String.equal trimmed "" then None else Some trimmed
 
-let member key json = Json_util.assoc_member_opt key json
-
-let opt_string key json =
-  match member key json with
-  | Some (`String s) -> Some s
-  | Some _ | None -> None
-
-let opt_nonblank_string key json =
-  Option.bind (opt_string key json) non_blank
-
-let opt_bool key json =
-  match member key json with
-  | Some (`Bool b) -> Some b
-  | Some _ | None -> None
-
-let opt_list key json =
-  match member key json with
-  | Some (`List xs) -> xs
-  | Some _ | None -> []
-
-let opt_string_list key json =
-  opt_list key json
-  |> List.filter_map (function `String s -> Some s | _ -> None)
-
-let opt_assoc key json =
-  match member key json with
-  | Some (`Assoc _ as obj) -> Some obj
-  | Some _ | None -> None
-
 (* ------------------------------------------------------------------------- *)
-(* Server-owned warm reader hooks (zero circular dependency on masc.server)  *)
+(* Server-owned reader hooks (zero circular dependency on masc.server)       *)
 (* ------------------------------------------------------------------------- *)
-
-let published_tools_reader :
-    (Workspace.config -> Yojson.Safe.t option) option Atomic.t =
-  Atomic.make None
-
-let install_published_tools_reader reader =
-  Atomic.set published_tools_reader (Some reader)
 
 let provider_usage_history_reader :
     (Workspace.config ->
@@ -68,7 +32,7 @@ let install_lane_addon_exported_tools_reader reader =
   Atomic.set lane_addon_exported_tools_reader (Some reader)
 
 (* ------------------------------------------------------------------------- *)
-(* Dashboard tools views & decoding                                          *)
+(* Dashboard tools views                                                     *)
 (* ------------------------------------------------------------------------- *)
 
 type tool_delivery =
@@ -102,29 +66,18 @@ let tool_boundary_name = function
   | Tb_spawned_agent_mcp -> "SPAWNED_AGENT_MCP"
   | Tb_lane_addon_export -> "LANE_ADDON_EXPORT"
 
-let classify_tool_boundary ~addon_tools ~name ~surfaces =
-  if Set_util.StringSet.mem name addon_tools then Tb_lane_addon_export
-  else if List.exists (String.equal "public_mcp") surfaces then Tb_public_mcp
-  else if List.exists (String.equal "spawned_agent_mcp") surfaces then
+let tool_boundary ~addon_tools (entry : Tool_misc_introspection.entry) =
+  let projected surface = List.mem surface entry.surfaces in
+  if Set_util.StringSet.mem entry.name addon_tools then Tb_lane_addon_export
+  else if projected Capability_registry.Public_mcp then Tb_public_mcp
+  else if projected Capability_registry.Spawned_agent_mcp then
     Tb_spawned_agent_mcp
   else Tb_internal_core
 
-type tool_inventory_entry_view =
-  { ti_name : string
-  ; ti_backend_tool_name : string
-  ; ti_usage : Tool_unified.measured option
-  ; ti_description : string
-  ; ti_registered_schema : bool
-  ; ti_dispatch_registered : bool
-  ; ti_direct_call_allowed : bool option
-  ; ti_visibility : string option
-  ; ti_required_permission : string option
-  ; ti_domain : string option
-  ; ti_family : string option
-  ; ti_surfaces : string list
-  ; ti_doc_refs : string list
-  ; ti_prompt_hints : string list
-  ; ti_boundary : tool_boundary
+type tool_row =
+  { entry : Tool_misc_introspection.entry
+  ; usage : Tool_unified.measured option
+  ; boundary : tool_boundary
   }
 
 type effective_keeper_tool_view =
@@ -158,108 +111,16 @@ type effective_keeper_surface_view =
   | Surface_available of effective_keeper_surface_available_view
   | Surface_unavailable of effective_keeper_surface_unavailable_view
 
-type dashboard_tools_ready_view =
-  { dt_generated_at : string
-  ; dt_usage : Tool_unified.t
-  ; dt_tools : tool_inventory_entry_view list
-  ; dt_effective_keeper_surface : effective_keeper_surface_view option
-  ; dt_volume_gc_summary : string option
-  ; dt_keeper_cleanup_summary : string option
+type catalog =
+  { generated_at : string
+  ; report : Tool_unified.t
+  ; tools : tool_row list
   }
 
-type dashboard_tools_warming_view =
-  { dtw_generated_at : string
-  ; dtw_stale_reason : string
-  ; dtw_effective_keeper_surface : effective_keeper_surface_view option
+type dashboard_tools =
+  { catalog : catalog
+  ; surface : effective_keeper_surface_view option
   }
-
-type dashboard_tools_result =
-  | Tools_ready of dashboard_tools_ready_view
-  | Tools_warming of dashboard_tools_warming_view
-
-let summary_of_envelope_obj body keys =
-  let rec find = function
-    | [] -> None
-    | key :: rest -> (
-        match opt_assoc key body with
-        | Some obj -> (
-            match opt_nonblank_string "outcome" obj with
-            | Some _ as s -> s
-            | None -> (
-                match opt_nonblank_string "status" obj with
-                | Some _ as s -> s
-                | None -> (
-                    match opt_nonblank_string "state" obj with
-                    | Some _ as s -> s
-                    | None -> (
-                        match opt_nonblank_string "kind" obj with
-                        | Some _ as s -> s
-                        | None -> Some "reported"))))
-        | None -> find rest)
-  in
-  find keys
-
-let distinct_keys context key rows =
-  let seen = Hashtbl.create (List.length rows) in
-  let rec loop = function
-    | [] -> Ok ()
-    | row :: rest ->
-      let name = key row in
-      if Hashtbl.mem seen name then Error ("duplicate " ^ context)
-      else (Hashtbl.add seen name (); loop rest)
-  in
-  loop rows
-
-let unique_object context = function
-  | `Assoc fields -> distinct_keys context fst fields
-  | _ -> Error (context ^ " must be an object")
-
-let backend_usage report backend =
-  Tool_unified.lookup report backend |> Option.map Tool_unified.measurement
-
-let decode_inventory_entry report json =
-  let* () = unique_object "tool inventory entry" json in
-  let* ti_name = Json_decode_fields.required_nonempty_string_field json "name" in
-  let* ti_backend_tool_name =
-    Json_decode_fields.required_nonempty_string_field json "backend_tool_name"
-  in
-  let ti_usage = backend_usage report ti_backend_tool_name in
-  let ti_description = Option.value ~default:"" (opt_string "description" json) in
-  let ti_registered_schema =
-    Option.value ~default:true (opt_bool "registered_schema" json)
-  in
-  let ti_dispatch_registered =
-    Option.value ~default:false (opt_bool "dispatch_registered" json)
-  in
-  let ti_direct_call_allowed = opt_bool "direct_call_allowed" json in
-  let ti_visibility = opt_nonblank_string "visibility" json in
-  let ti_required_permission = opt_nonblank_string "requiredPermission" json in
-  let ti_domain = opt_nonblank_string "domain" json in
-  let ti_family = opt_nonblank_string "family" json in
-  let ti_surfaces = opt_string_list "surfaces" json in
-  let ti_doc_refs = opt_string_list "doc_refs" json in
-  let ti_prompt_hints = opt_string_list "prompt_hints" json in
-  let ti_boundary =
-    classify_tool_boundary ~addon_tools:Set_util.StringSet.empty ~name:ti_name
-      ~surfaces:ti_surfaces
-  in
-  Ok
-    { ti_name
-    ; ti_backend_tool_name
-    ; ti_usage
-    ; ti_description
-    ; ti_registered_schema
-    ; ti_dispatch_registered
-    ; ti_direct_call_allowed
-    ; ti_visibility
-    ; ti_required_permission
-    ; ti_domain
-    ; ti_family
-    ; ti_surfaces
-    ; ti_doc_refs
-    ; ti_prompt_hints
-    ; ti_boundary
-    }
 
 let effective_keeper_surface_of_outcome = function
   | Keeper_effective_tool_surface.Unavailable u ->
@@ -308,101 +169,34 @@ let effective_keeper_surface_of_outcome = function
         ; eks_lane_addon_conflicts
         }
 
-(* Current server reads always produce a new usage report. Only the
-   inventory can be shared across publications. The new root still owns
-   its summaries and every row must be joined to the new measurements. *)
-let previous_inventory previous inventory =
-  match previous with
-  | Some (json, Ok (Tools_ready view))
-    when Json_decode_fields.member "tool_inventory" json == inventory ->
-      Some view.dt_tools
-  | Some (_, (Ok (Tools_ready _ | Tools_warming _) | Error _)) | None -> None
-
-let ready_tools ~previous ~generated_at ~volume_gc ~keeper_cleanup inv (usage : Tool_unified.t) =
-  let* () =
-    if List.for_all (fun n -> n <= Int32.to_int Int32.max_int)
-         [usage.total_calls; usage.registered_count; usage.distribution.total;
-          usage.distribution.public]
-    then Ok ()
-    else Error "tool usage exceeds the GraphQL Int range"
+let read_catalog config =
+  let addon_tools =
+    match Atomic.get lane_addon_exported_tools_reader with
+    | None -> Set_util.StringSet.empty
+    | Some read -> Set_util.StringSet.of_list (read config)
   in
-  let* dt_tools =
-    match previous_inventory previous inv with
-    | Some entries ->
-        Ok (List.map (fun entry ->
-          {entry with ti_usage = backend_usage usage entry.ti_backend_tool_name}) entries)
-    | None ->
-        let open Json_decode_fields in
-        let* () = unique_object "tool inventory" inv in
-        let* tools = required_list_field inv "tools" in
-        let* entries = decode_list "tools" (decode_inventory_entry usage) tools in
-        let* () = distinct_keys "tool name" (fun entry -> entry.ti_name) entries in
-        Ok entries
-  in
-  Ok (Tools_ready
-    { dt_generated_at = generated_at
-    ; dt_usage = usage
-    ; dt_tools
-    ; dt_effective_keeper_surface = None
-    ; dt_volume_gc_summary = volume_gc
-    ; dt_keeper_cleanup_summary = keeper_cleanup
-    })
-
-let decode_dashboard_tools_json ~previous json =
-  let* () = unique_object "tools snapshot" json in
-  let generated_at =
-    match opt_nonblank_string "generated_at" json with
-    | Some value -> value
-    | None -> Masc_domain.now_iso ()
-  in
-  let is_warming = Option.value ~default:false (opt_bool "is_warming" json) in
-  if is_warming then
-    let stale_reason =
-      Option.value ~default:"warming" (opt_nonblank_string "stale_reason" json)
-    in
-    Ok (Tools_warming
-      { dtw_generated_at = generated_at
-      ; dtw_stale_reason = stale_reason
-      ; dtw_effective_keeper_surface = None
+  Domain_pool_ref.submit_io_or_inline
+    ~name:"Graphql_runtime_tools_usage.dashboardTools" (fun () ->
+      (* One registry publication answers both halves, so a tool cannot be
+         listed by one and unknown to the other. *)
+      let registry = Tool_dispatch.Snapshot.current () in
+      let report =
+        Tool_unified.read ~inventory:registry
+          ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal
+          ()
+      in
+      let row (entry : Tool_misc_introspection.entry) =
+        { entry
+        ; usage =
+            Option.map Tool_unified.measurement
+              (Tool_unified.lookup report entry.backend)
+        ; boundary = tool_boundary ~addon_tools entry
+        }
+      in
+      { generated_at = Masc_domain.now_iso ()
+      ; report
+      ; tools = List.map row (Tool_misc_introspection.inventory registry)
       })
-  else
-    let open Json_decode_fields in
-    let* usage = required_object_field json "tool_usage" in
-    let* dt_usage = Tool_unified.of_json usage in
-    let* inv = required_object_field json "tool_inventory" in
-    let dt_volume_gc_summary =
-      summary_of_envelope_obj json
-        [ "sandbox_volume_gc_report"; "volume_gc_periodic" ]
-    in
-    let dt_keeper_cleanup_summary =
-      summary_of_envelope_obj json [ "keeper_cleanup"; "keeper_cleanup_status" ]
-    in
-    ready_tools ~previous ~generated_at ~volume_gc:dt_volume_gc_summary
-      ~keeper_cleanup:dt_keeper_cleanup_summary inv dt_usage
-
-type catalog_read = (dashboard_tools_result, string) result
-
-(* Reuse the immutable publication by physical identity. The per-request
-   Keeper surface and live add-on boundaries are applied after this cache. *)
-let tools_decode_memo : (Yojson.Safe.t * catalog_read) option Atomic.t =
-  Atomic.make None
-
-let decode_published_tools_memoized json =
-  let previous = Atomic.get tools_decode_memo in
-  match previous with
-  | Some (prev_json, prev_result) when prev_json == json -> prev_result
-  | Some _ | None ->
-      let decoded = decode_dashboard_tools_json ~previous json in
-      Atomic.set tools_decode_memo (Some (json, decoded));
-      decoded
-
-let standalone_tools () =
-  let inventory, usage =
-    Tool_misc_introspection.dashboard_tools
-      ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal
-  in
-  ready_tools ~previous:None ~generated_at:(Masc_domain.now_iso ())
-    ~volume_gc:None ~keeper_cleanup:None inventory usage
 
 (* ------------------------------------------------------------------------- *)
 (* Provider usage history views, standalone incremental reader, & decoder    *)
@@ -592,8 +386,7 @@ let read_provider_usage_history ~config ~now ~days =
       | None -> Standalone_history.read ~config ~now ~days)
 
 type request =
-  { config : Workspace.config
-  ; catalog : catalog_read Lazy.t
+  { catalog : catalog Eio.Lazy.t
   ; surface : string -> effective_keeper_surface_view
   ; history : int -> provider_usage_history_result
   }
@@ -619,12 +412,7 @@ let memoize read =
 let create_request config =
   let now = lazy (Time_compat.now ()) in
   let catalog =
-    lazy
-      (match Option.bind (Atomic.get published_tools_reader) (fun read -> read config) with
-       | Some json -> decode_published_tools_memoized json
-       | None ->
-           Domain_pool_ref.submit_io_or_inline
-             ~name:"Graphql_runtime_tools_usage.dashboardTools" standalone_tools)
+    Eio.Lazy.from_fun ~cancel:`Restart (fun () -> read_catalog config)
   in
   let surface keeper_name =
     Domain_pool_ref.submit_io_or_inline
@@ -635,7 +423,7 @@ let create_request config =
   let history days =
     read_provider_usage_history ~config ~now:(Lazy.force now) ~days
   in
-  { config; catalog; surface = memoize surface; history = memoize history }
+  { catalog; surface = memoize surface; history = memoize history }
 
 let check_keeper_surface_access ~(auth : authorized) ~keeper_name =
   match auth.authz_state with
@@ -656,27 +444,6 @@ let check_keeper_surface_access ~(auth : authorized) ~keeper_name =
              "PAT lacks own-Keeper management scope for this Keeper")
       else Ok ()
 
-let apply_tool_boundaries ~config (view : dashboard_tools_ready_view) =
-  let addon_tools =
-    match Atomic.get lane_addon_exported_tools_reader with
-    | None -> []
-    | Some reader -> reader config
-  in
-  if addon_tools = [] then view
-  else
-    let addon_tools = Set_util.StringSet.of_list addon_tools in
-    { view with
-      dt_tools =
-        List.map
-          (fun (entry : tool_inventory_entry_view) ->
-            { entry with
-              ti_boundary =
-                classify_tool_boundary ~addon_tools ~name:entry.ti_name
-                  ~surfaces:entry.ti_surfaces
-            })
-          view.dt_tools
-    }
-
 let read_dashboard_tools ~(auth : authorized) ~keeper =
   let* surface =
     match keeper with
@@ -685,19 +452,7 @@ let read_dashboard_tools ~(auth : authorized) ~keeper =
         let* () = check_keeper_surface_access ~auth ~keeper_name in
         Ok (Some (auth.request.surface keeper_name))
   in
-  let* result =
-    Result.map_error (fun reason -> Gql_field_error.Failed ("invalid tools snapshot: " ^ reason))
-      (Lazy.force auth.request.catalog)
-  in
-  match result, surface with
-  | Tools_ready view, None ->
-      Ok (Tools_ready (apply_tool_boundaries ~config:auth.request.config view))
-  | Tools_warming _, None -> Ok result
-  | Tools_ready view, Some _ ->
-      let view = apply_tool_boundaries ~config:auth.request.config view in
-      Ok (Tools_ready { view with dt_effective_keeper_surface = surface })
-  | Tools_warming view, Some _ ->
-      Ok (Tools_warming { view with dtw_effective_keeper_surface = surface })
+  Ok ({ catalog = Eio.Lazy.force auth.request.catalog; surface } : dashboard_tools)
 
 (* ------------------------------------------------------------------------- *)
 (* GraphQL schema definitions (polymorphic in 'ctx)                          *)
@@ -933,72 +688,41 @@ let make_fields (type ctx)
         ]
   in
   let inventory_entry_typ =
+    let strings = Schema.non_null (Schema.list (Schema.non_null Schema.string)) in
+    let fact name typ get =
+      Schema.field name ~typ ~args:Arg.[]
+        ~resolve:(fun _ (row : tool_row) -> get row.entry)
+    in
+    let catalog_fact name typ get =
+      fact name typ (fun entry -> Option.map get entry.metadata)
+    in
     Schema.obj "DashboardToolInventoryEntry"
       ~fields:
-        [ Schema.field "name"
-            ~typ:(Schema.non_null Schema.string)
+        [ fact "name" (Schema.non_null Schema.string) (fun entry -> entry.name)
+        ; fact "backendToolName" (Schema.non_null Schema.string)
+            (fun entry -> entry.backend)
+        ; Schema.field "usage" ~typ:usage_row_typ ~args:Arg.[]
+            ~resolve:(fun _ (row : tool_row) -> row.usage)
+        ; fact "description" (Schema.non_null Schema.string)
+            (fun entry -> entry.description)
+        ; fact "dispatchRegistered" (Schema.non_null Schema.bool)
+            (fun entry -> entry.dispatch_registered)
+        ; catalog_fact "directCallAllowed" Schema.bool
+            Tool_catalog.direct_call_allowed_of_metadata
+        ; catalog_fact "visibility" Schema.string (fun meta ->
+            Tool_catalog.visibility_to_string meta.visibility)
+        ; catalog_fact "requiredPermission" Schema.string (fun meta ->
+            Masc_domain.permission_to_string meta.required_permission)
+        ; fact "domain" (Schema.non_null Schema.string)
+            (fun entry -> Tool_domain.to_wire entry.domain)
+        ; fact "family" Schema.string (fun entry -> entry.family)
+        ; fact "surfaces" strings (fun entry ->
+            List.map Capability_registry.surface_to_string entry.surfaces)
+        ; fact "docRefs" strings (fun entry -> entry.doc_refs)
+        ; fact "promptHints" strings (fun entry -> entry.prompt_hints)
+        ; Schema.field "boundary" ~typ:(Schema.non_null tool_boundary_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_name)
-        ; Schema.field "backendToolName"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_backend_tool_name)
-        ; Schema.field "usage"
-            ~typ:usage_row_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_usage)
-        ; Schema.field "description"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_description)
-        ; Schema.field "registeredSchema"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) ->
-              e.ti_registered_schema)
-        ; Schema.field "dispatchRegistered"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) ->
-              e.ti_dispatch_registered)
-        ; Schema.field "directCallAllowed"
-            ~typ:Schema.bool
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) ->
-              e.ti_direct_call_allowed)
-        ; Schema.field "visibility"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_visibility)
-        ; Schema.field "requiredPermission"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) ->
-              e.ti_required_permission)
-        ; Schema.field "domain"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_domain)
-        ; Schema.field "family"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_family)
-        ; Schema.field "surfaces"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_surfaces)
-        ; Schema.field "docRefs"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_doc_refs)
-        ; Schema.field "promptHints"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_prompt_hints)
-        ; Schema.field "boundary"
-            ~typ:(Schema.non_null tool_boundary_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_boundary)
+            ~resolve:(fun _ (row : tool_row) -> row.boundary)
         ]
   in
   let named_entry_typ =
@@ -1014,106 +738,44 @@ let make_fields (type ctx)
             ~resolve:(fun _ (n : Tool_unified.named) -> n.public_names)
         ]
   in
-  let tools_ready_typ =
-    Schema.obj "DashboardToolsReady"
+  let tools_typ =
+    let int = Schema.non_null Schema.int in
+    let rows typ = Schema.non_null (Schema.list (Schema.non_null typ)) in
+    let read name typ get =
+      Schema.field name ~typ ~args:Arg.[]
+        ~resolve:(fun _ (read : dashboard_tools) -> get read.catalog)
+    in
+    let measured name typ get =
+      read name typ (fun catalog -> get catalog.report)
+    in
+    Schema.obj "DashboardTools"
       ~fields:
-        [ Schema.field "generatedAt"
-            ~typ:(Schema.non_null Schema.string)
+        [ read "generatedAt" (Schema.non_null Schema.string)
+            (fun catalog -> catalog.generated_at)
+        ; measured "totalCalls" int (fun report -> report.total_calls)
+        ; measured "distinctToolsCalled" int (fun report ->
+            List.length report.by_tool)
+        ; measured "registeredCount" int (fun report -> report.registered_count)
+        ; measured "neverCalledCount" int (fun report ->
+            List.length report.never_called)
+        ; measured "toolDistribution" (Schema.non_null tool_distribution_typ)
+            (fun report -> report.distribution)
+        ; measured "catalogUsage" (Schema.non_null catalog_usage_typ) Fun.id
+        ; read "tools" (rows inventory_entry_typ) (fun catalog -> catalog.tools)
+        ; measured "usageByTool" (rows usage_row_typ) (fun report ->
+            report.by_tool)
+        ; measured "neverCalled" (rows named_entry_typ) (fun report ->
+            report.never_called)
+        ; Schema.field "effectiveKeeperSurface" ~typ:effective_surface_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) -> r.dt_generated_at)
-        ; Schema.field "totalCalls"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) -> r.dt_usage.total_calls)
-        ; Schema.field "distinctToolsCalled"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              List.length r.dt_usage.by_tool)
-        ; Schema.field "registeredCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_usage.registered_count)
-        ; Schema.field "neverCalledCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              List.length r.dt_usage.never_called)
-        ; Schema.field "toolDistribution"
-            ~typ:(Schema.non_null tool_distribution_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_usage.distribution)
-        ; Schema.field "catalogUsage"
-            ~typ:(Schema.non_null catalog_usage_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_usage)
-        ; Schema.field "tools"
-            ~typ:
-              (Schema.non_null (Schema.list (Schema.non_null inventory_entry_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) -> r.dt_tools)
-        ; Schema.field "usageByTool"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null usage_row_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_usage.by_tool)
-        ; Schema.field "neverCalled"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null named_entry_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) -> r.dt_usage.never_called)
-        ; Schema.field "effectiveKeeperSurface"
-            ~typ:effective_surface_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
+            ~resolve:(fun _ (read : dashboard_tools) ->
               Option.map
                 (function
                   | Surface_available a -> surface_as_available a
                   | Surface_unavailable u -> surface_as_unavailable u)
-                r.dt_effective_keeper_surface)
-        ; Schema.field "volumeGcSummary"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_volume_gc_summary)
-        ; Schema.field "keeperCleanupSummary"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : dashboard_tools_ready_view) ->
-              r.dt_keeper_cleanup_summary)
+                read.surface)
         ]
   in
-  let tools_warming_typ =
-    Schema.obj "DashboardToolsWarming"
-      ~fields:
-        [ Schema.field "generatedAt"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (w : dashboard_tools_warming_view) ->
-              w.dtw_generated_at)
-        ; Schema.field "staleReason"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (w : dashboard_tools_warming_view) ->
-              w.dtw_stale_reason)
-        ; Schema.field "effectiveKeeperSurface"
-            ~typ:effective_surface_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (w : dashboard_tools_warming_view) ->
-              Option.map
-                (function
-                  | Surface_available a -> surface_as_available a
-                  | Surface_unavailable u -> surface_as_unavailable u)
-                w.dtw_effective_keeper_surface)
-        ]
-  in
-  let tools_result_typ : (ctx, [ `DashboardToolsResult ]) Schema.abstract_typ =
-    Schema.union "DashboardToolsResult"
-  in
-  let tools_as_ready = Schema.add_type tools_result_typ tools_ready_typ in
-  let tools_as_warming = Schema.add_type tools_result_typ tools_warming_typ in
   let utilization_unit_typ =
     Schema.enum "ProviderUsageUtilizationUnit"
       ~values:
@@ -1246,17 +908,14 @@ let make_fields (type ctx)
     Schema.add_type history_result_typ history_unavailable_typ
   in
   [ Schema.io_field "dashboardTools"
-      ~typ:(Schema.non_null tools_result_typ)
+      ~typ:(Schema.non_null tools_typ)
       ~args:Arg.[ Arg.arg "keeper" ~typ:Arg.string ]
       ~resolve:(fun info () keeper ->
         let* auth =
           authorize info.ctx ~parent:"Query" ~field:"dashboardTools"
         in
         let keeper = Option.bind keeper non_blank in
-        let* res = read_dashboard_tools ~auth ~keeper in
-        match res with
-        | Tools_ready view -> Ok (tools_as_ready view)
-        | Tools_warming view -> Ok (tools_as_warming view))
+        read_dashboard_tools ~auth ~keeper)
   ; Schema.io_field "providerUsageHistory"
       ~typ:(Schema.non_null history_result_typ)
       ~args:Arg.[ Arg.arg "days" ~typ:Arg.int ]
@@ -1271,16 +930,6 @@ let make_fields (type ctx)
   ]
 
 module For_testing = struct
-  let with_published_tools_reader reader f =
-    let prev = Atomic.get published_tools_reader in
-    Atomic.set published_tools_reader reader;
-    Atomic.set tools_decode_memo None;
-    Fun.protect
-      ~finally:(fun () ->
-        Atomic.set published_tools_reader prev;
-        Atomic.set tools_decode_memo None)
-      f
-
   let with_provider_usage_history_reader reader f =
     let prev = Atomic.get provider_usage_history_reader in
     Atomic.set provider_usage_history_reader reader;
@@ -1295,7 +944,5 @@ module For_testing = struct
       ~finally:(fun () -> Atomic.set lane_addon_exported_tools_reader prev)
       f
 
-  let reset_caches () =
-    Atomic.set tools_decode_memo None;
-    Standalone_history.reset ()
+  let reset_caches = Standalone_history.reset
 end

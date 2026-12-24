@@ -19,7 +19,6 @@ type surface =
   | Public_mcp
   | Spawned_agent_mcp
   | Keeper
-[@@deriving enumerate]
 
 type projection = {
   surface : surface;
@@ -259,17 +258,5 @@ let inventory_from schemas =
       Some { entry with surfaces = p.surface :: entry.surfaces })
       rows
   in
-  let rows =
-    List.fold_left add rows projections |> StringMap.bindings
-    |> List.map (fun (_, entry) -> { entry with surfaces = List.rev entry.surfaces })
-  in
-  let surface_json surface =
-    let tools =
-      List.filter_map
-        (fun (p : projection) -> if p.surface = surface then Some (`String p.tool_name) else None)
-        projections
-    in
-    surface_to_string surface,
-    `Assoc [ "count", `Int (List.length tools); "tools", `List tools ]
-  in
-  rows, `Assoc (List.map surface_json all_of_surface)
+  List.fold_left add rows projections |> StringMap.bindings
+  |> List.map (fun (_, entry) -> { entry with surfaces = List.rev entry.surfaces })

@@ -20,14 +20,8 @@ type skill_load_reason =
   | Catalog_default
   | Keeper_profile
 
-type projection_basis =
-  | Computed_current
-(** Provenance of this projection. A future frozen-turn ledger projection must
-    add a distinct constructor instead of relabeling current state. *)
-
 type t =
-  { projection_basis : projection_basis
-  ; keeper_name : string
+  { keeper_name : string
   ; runtime_id : string
   ; official_client_kind : string
   ; tool_delivery : tool_delivery
@@ -97,7 +91,6 @@ val approval_posture :
     Agent Core has no built-in tools. A missing route is a separate error. *)
 
 val resolve : config:Workspace.config -> keeper_name:string -> outcome
-val to_yojson : outcome -> Yojson.Safe.t
 
 module For_testing : sig
   val candidate_ids : keeper_name:string -> string -> string list

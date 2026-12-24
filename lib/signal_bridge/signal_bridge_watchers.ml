@@ -125,8 +125,10 @@ let wifi t () =
     (match Readings.wifi_interface ports with
      | None -> failwith "this computer has no Wi-Fi"
      | Some interface ->
-       Programs.one_of env "Wi-Fi needs ipconfig"
-         [ [ "ipconfig"; "getsummary"; interface ], Readings.wifi_of_ipconfig ])
+       (match Programs.one_of env "Wi-Fi needs ipconfig"
+                [ [ "ipconfig"; "getsummary"; interface ], Readings.wifi_of_ipconfig ] with
+        | Some "<redacted>" -> failwith "macOS hides the name of the Wi-Fi from this program"
+        | name -> name))
   | None ->
     Programs.one_of env "Wi-Fi needs networksetup or nmcli"
       (* nmcli writes yes in the language of the user. *)

@@ -257,6 +257,13 @@ let test_a_refused_change_ends_the_bridge env () =
         (Eio.Time.with_timeout_exn (clock env) longest_test (fun () ->
              Eio.Fiber.first (fun () -> hub env [ route port "git_watch" folder ~more:often ]) commits)))
 
+(* A pipe that nobody writes to waits in open, as a serial line does until its
+   other side is there. *)
+let test_a_silent_device_does_not_hold_the_bridge env () =
+  let device = Filename.concat (Filename.temp_dir "signal-bridge" "") "line" in
+  Unix.mkfifo device 0o600;
+  Alcotest.(check int) "the exit status" 1 (hub env [ route 1 "serial_uart" device ])
+
 let test_no_repository env () =
   Alcotest.(check int) "the exit status" 1
     (hub env [ route 1 "git_watch" (Filename.temp_dir "signal-bridge" "") ])
@@ -337,5 +344,6 @@ let () =
                        case "MQTT comes back" (test_mqtt env); case "events and a redirect" (test_sse env) ];
           "watching", [ case "a page" (test_http env); case "a commit" (test_git env);
                         case "no repository" (test_no_repository env);
+                        case "a silent device" (test_a_silent_device_does_not_hold_the_bridge env);
                         case "a refused change" (test_a_refused_change_ends_the_bridge env) ];
           "readings", [ case "what programs tell" test_readings ] ])

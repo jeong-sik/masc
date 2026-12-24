@@ -54,24 +54,36 @@ let set_up baud device =
   | () -> ()
   | exception Unix.Unix_error (Unix.EINVAL, _, _) -> failwith (Printf.sprintf "it does not run at %d baud" baud)
 
+(* Without O_NONBLOCK the call waits for the other side of the line, in a
+   thread that nothing can stop. Without O_NOCTTY the device may become the
+   terminal of the bridge, which then dies with it. *)
+let open_device ~sw path =
+  Eio_unix.Fd.of_unix ~sw ~blocking:false ~close_unix:true
+    (Unix.openfile path [ Unix.O_RDONLY; Unix.O_NOCTTY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0)
+
+let rec read_device input space =
+  match Eio_unix.Fd.use_exn "read" input (fun device -> Unix.read device space 0 (Bytes.length space)) with
+  | length -> length
+  | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) ->
+    Eio_unix.Fd.use_exn "wait" input Eio_unix.await_readable;
+    read_device input space
+  | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_device input space
+
 let serial t { Source.device; baud } =
   Eio.Switch.run (fun sw ->
-      let input = Eio.Path.open_in ~sw Eio.Path.(Eio.Stdenv.fs (Delivery.env t) / device) in
-      (match Eio_unix.Resource.fd_opt input with
-       | Some fd -> Eio_unix.Fd.use_exn "serial" fd (set_up baud)
-       | None -> failwith "this is not a serial device");
+      let input = open_device ~sw device in
+      Eio_unix.Fd.use_exn "serial" input (set_up baud);
       let lines = Lines.create longest_line in
-      let space = Cstruct.create chunk in
+      let space = Bytes.create chunk in
       let tell (line : Lines.line) =
         let text = Lines.clean line.text in
         if not (line.cut || String.equal text "") && Delivery.admit t then
           Delivery.tell t (Kind.Serial_uart,
                            [ "device", `String device; "baudrate", `Int baud ] @ Lines.said text) in
-      let rec next () =
-        let length = Eio.Flow.single_read input space in
-        List.iter tell (Lines.feed lines (Cstruct.to_string space ~len:length));
-        next () in
-      try next () with End_of_file -> failwith "the device was unplugged")
+      let rec next () = match read_device input space with
+        | 0 -> failwith "the device was unplugged"
+        | length -> List.iter tell (Lines.feed lines (Bytes.sub_string space 0 length)); next () in
+      next ())
 
 (* -- The standard input. -- *)
 

@@ -15497,7 +15497,8 @@ let execution =
       @ web_push_mutation_fields)
     ~pool_fields:
       (keepers_query_fields @ patchbay_query_fields @ lane_addons_bundle.pool_fields
-      @ gate_bundle.pool_fields)
+      @ gate_bundle.pool_fields
+      @ [ world_memory_and_skills_fields.world_memory_field ])
     ~read_first_fields:[ models_metrics_query_field ]
     ([ Schema.io_field "node"
         ~typ:node_typ

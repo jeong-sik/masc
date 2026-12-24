@@ -40,4 +40,4 @@
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
  (flags
   (:standard -open Masc_sqlite3 -w +4 -w +33))
- (libraries keeper_chat_sqlite masc.agent_core masc.keeper_operation_identity masc.keeper_execution_scope masc.keeper_checkpoint_ref masc.keeper_registry masc_core  masc.agent_core.digest masc.string_util masc.sqlite_file unix uuidm yojson))
+ (libraries keeper_chat_sqlite masc.agent_core masc.keeper_operation_identity masc.keeper_execution_scope masc.keeper_checkpoint_ref masc.keeper_registry masc_core  masc.agent_core.digest masc.json_field masc.string_util masc.sqlite_file unix uuidm yojson))

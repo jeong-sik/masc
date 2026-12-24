@@ -53,8 +53,7 @@ let cursor_of_string encoded =
        (match string "schema", string "owner", integer "device", integer "inode",
               integer "offset", string "anchor_id" with
         | Some "masc.keeper_chat_history.cursor.v1", Some owner, Some device,
-          Some inode, Some offset, Some anchor_id
-          when List.length fields = 6 ->
+          Some inode, Some offset, Some anchor_id ->
           let cursor = { owner; device; inode; offset; anchor_id } in
           if String.equal encoded (cursor_to_string cursor)
           then Ok cursor

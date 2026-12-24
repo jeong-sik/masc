@@ -124,14 +124,9 @@ let to_json value =
     @ optional "parent_occurrence" parent_to_json value.parent_occurrence
     @ optional "message_id" str value.message_id)
 
-let fields ~label ~allowed = function
-  | `Assoc fields ->
-      let names=List.map fst fields in
-      if List.length names <> List.length (List.sort_uniq String.compare names)
-      then Error (Malformed_json (label ^ ": duplicate member"))
-      else if List.exists (fun name -> not (List.mem name allowed)) names
-      then Error (Malformed_json (label ^ ": unknown member")) else Ok fields
-  | _ -> Error (Malformed_json (label ^ ": expected object"))
+let fields ~label ~required ?optional json =
+  Json_decode_fields.object_fields ~context:label ~required ?optional json
+  |> Result.map_error (fun detail -> Malformed_json detail)
 let member label key fields = match List.assoc_opt key fields with
   | Some value -> Ok value | None -> Error (Malformed_json (label ^ ": missing " ^ key))
 let string label = function `String value -> Ok value | _ -> Error (Malformed_json (label ^ ": expected string"))
@@ -153,9 +148,9 @@ let input_rejection_of_string = function
   | "conflicting_frame_replay" -> Ok Input.Conflicting_frame_replay | "ambiguous_response" -> Ok Input.Ambiguous_response
   | _ -> Error (Malformed_json "unknown input rejection")
 let rejection_of_json json =
-  let* raw=fields ~label:"refusal" ~allowed:["kind";"input_rejection"] json in
+  let* raw=fields ~label:"refusal" ~required:["kind"] ~optional:["input_rejection"] json in
   let* kind=string_member "refusal" "kind" raw in
-  let regular reason = let* _=fields ~label:"refusal" ~allowed:["kind"] json in Ok reason in
+  let regular reason = let* _=fields ~label:"refusal" ~required:["kind"] json in Ok reason in
   match kind with
   | "missing_ticket" -> regular Binding.Missing_ticket
   | "conflicting_invocation" -> regular Binding.Conflicting_invocation
@@ -171,9 +166,9 @@ let rejection_of_json json =
       let* reason=input_rejection_of_string wire in Ok (Binding.Rejected_assistant reason)
   | _ -> Error (Malformed_json "unknown parent input refusal")
 let evidence_of_json json =
-  let* raw=fields ~label:"evidence" ~allowed:["kind";"stamp_uuid"] json in
+  let* raw=fields ~label:"evidence" ~required:["kind"] ~optional:["stamp_uuid"] json in
   let* kind=string_member "evidence" "kind" raw in
-  let regular value = let* _=fields ~label:"evidence" ~allowed:["kind"] json in Ok value in
+  let regular value = let* _=fields ~label:"evidence" ~required:["kind"] json in Ok value in
   match kind with
   | "explicit" -> regular Explicit_parent_input
   | "response_inherited" -> regular Response_inherited_parent_input
@@ -181,52 +176,53 @@ let evidence_of_json json =
       Ok (Command_inherited_parent_input {stamp_uuid})
   | _ -> Error (Malformed_json "unknown parent evidence")
 let attribution_of_json json =
-  let* raw=fields ~label:"attribution" ~allowed:["kind";"evidence";"reason"] json in
+  let* raw=fields ~label:"attribution" ~required:["kind"] ~optional:["evidence";"reason"] json in
   let* kind=string_member "attribution" "kind" raw in
   match kind with
   | "original_parent_input" ->
-      let* raw=fields ~label:"attribution" ~allowed:["kind";"evidence"] json in
+      let* raw=fields ~label:"attribution" ~required:["kind";"evidence"] json in
       let* json=member "attribution" "evidence" raw in let* evidence=evidence_of_json json in
       Ok (Original_parent_input evidence)
   | "parent_input_refused" ->
-      let* raw=fields ~label:"attribution" ~allowed:["kind";"reason"] json in
+      let* raw=fields ~label:"attribution" ~required:["kind";"reason"] json in
       let* json=member "attribution" "reason" raw in let* reason=rejection_of_json json in
       Ok (Parent_input_refused reason)
   | _ -> Error (Malformed_json "unknown attribution")
 let parent_of_json json =
-  let* raw=fields ~label:"parent" ~allowed:["call_id";"call_envelope_uuid";"call_ordinal"] json in
+  let* raw=fields ~label:"parent" ~required:["call_id";"call_envelope_uuid";"call_ordinal"] json in
   let* call_id=string_member "parent" "call_id" raw in
   let* call_envelope_uuid=string_member "parent" "call_envelope_uuid" raw in
   let* call_ordinal=int_member "parent" "call_ordinal" raw in
   Ok {call_id;call_envelope_uuid;call_ordinal}
 let source_of_json json =
-  let* raw=fields ~label:"source" ~allowed:["kind";"operation_id";"turn_ref"] json in
+  let* raw=fields ~label:"source" ~required:["kind"] ~optional:["operation_id";"turn_ref"] json in
   let* kind=string_member "source" "kind" raw in
   match kind with
-  | "operation" -> let* raw=fields ~label:"source" ~allowed:["kind";"operation_id"] json in
+  | "operation" -> let* raw=fields ~label:"source" ~required:["kind";"operation_id"] json in
       let* operation_id=string_member "source" "operation_id" raw in Ok (Runtime_native_tasks.Operation {operation_id})
-  | "autonomous_turn" -> let* raw=fields ~label:"source" ~allowed:["kind";"turn_ref"] json in
+  | "autonomous_turn" -> let* raw=fields ~label:"source" ~required:["kind";"turn_ref"] json in
       let* turn_ref=string_member "source" "turn_ref" raw in Ok (Runtime_native_tasks.Autonomous_turn {turn_ref})
   | _ -> Error (Malformed_json "unknown source")
 let origin_of_json json =
-  let* raw=fields ~label:"origin" ~allowed:["keeper_name";"source";"attempt";"invocation"] json in
+  let* raw=fields ~label:"origin" ~required:["keeper_name";"source";"attempt";"invocation"] json in
   let* keeper_name=string_member "origin" "keeper_name" raw in
   let* source_json=member "origin" "source" raw in let* source=source_of_json source_json in
   let* attempt_json=member "origin" "attempt" raw in
-  let* attempt_fields=fields ~label:"attempt" ~allowed:["routing_run_id";"runtime_id";"lane_attempt_index"] attempt_json in
+  let* attempt_fields=fields ~label:"attempt" ~required:["routing_run_id";"runtime_id";"lane_attempt_index"] attempt_json in
   let* routing_run_id=string_member "attempt" "routing_run_id" attempt_fields in
   let* runtime_id=string_member "attempt" "runtime_id" attempt_fields in
   let* lane_attempt_index=int_member "attempt" "lane_attempt_index" attempt_fields in
   let* invocation_json=member "origin" "invocation" raw in
-  let* invocation_fields=fields ~label:"invocation" ~allowed:["receiver_generation";"session_id";"client_uuid"] invocation_json in
+  let* invocation_fields=fields ~label:"invocation" ~required:["receiver_generation";"session_id";"client_uuid"] invocation_json in
   let* receiver_generation=string_member "invocation" "receiver_generation" invocation_fields in
   let* session_id=string_member "invocation" "session_id" invocation_fields in
   let* client_uuid=string_member "invocation" "client_uuid" invocation_fields in
   Ok {keeper_name;source;attempt={Runtime_native_tasks.routing_run_id;runtime_id;lane_attempt_index};
       invocation={Runtime_native_tasks.receiver_generation;session_id;client_uuid}}
 let of_json json =
-  let* raw=fields ~label:"child" ~allowed:["schema";"origin";"observation_id";"envelope_uuid";
-    "ordinal";"channel";"parent_tool_use_id";"parent_occurrence";"message_id";"model";"text";"attribution"] json in
+  let* raw=fields ~label:"child" ~required:["schema";"origin";"observation_id";"envelope_uuid";
+    "ordinal";"channel";"parent_tool_use_id";"model";"text";"attribution"]
+    ~optional:["parent_occurrence";"message_id"] json in
   let* supplied_schema=string_member "child" "schema" raw in
   let* ()=if String.equal supplied_schema schema then Ok () else Error (Malformed_json "unknown schema") in
   let* origin_json=member "child" "origin" raw in let* origin=origin_of_json origin_json in

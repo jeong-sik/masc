@@ -1,35 +1,5 @@
-module Lifecycle = Lane_addon_lifecycle
 open Result.Syntax
 
-(* One retained binding as RFC-0497 section 4.1 reads it. *)
-let superseded_binding (binding : Lane_addon_retained_binding.retained_binding) =
-  let fields = binding.Lane_addon_retained_binding.binding_fields in
-  let identity = match Lane_addon_json.text fields "instance_id" with
-    | Error _ -> Lane_addon_superseded.Unminted
-    | Ok instance_id -> (match Random_id.uuid_v7_time_ms instance_id with
-        | Ok minted_ms -> Lane_addon_superseded.Minted { instance_id; minted_ms }
-        | Error _ -> Lane_addon_superseded.Unminted) in
-  let release = match Lane_addon_retained_binding.lifecycle_of_fields fields with
-    | Ok (Lifecycle.Detached (Lifecycle.Never_created | Lifecycle.Released _ | Lifecycle.Native_released _)) ->
-        Lane_addon_superseded.Released
-    | Ok (Lifecycle.Detached (Lifecycle.Native_retained _) | Lifecycle.Attached | Lifecycle.Observing
-         | Lifecycle.Failed _ | Lifecycle.Detaching _)
-    | Error _ -> Lane_addon_superseded.Not_released in
-  let persistence =
-    let package = match List.assoc_opt "package" fields with
-      | Some json -> Lane_addon_json.object_ json | None -> Error "missing retained package" in
-    match package with
-    | Error _ -> Lane_addon_superseded.Package_unreadable
-    | Ok package -> (match List.assoc_opt "state_storage" package with
-        | Some (`String "ephemeral") -> Lane_addon_superseded.Ephemeral
-        | Some (`String "persistent") -> (match Lane_addon_json.text package "id", Lane_addon_retained_binding.retained_runtime package with
-            | Ok package_id, Ok runtime -> Lane_addon_superseded.Persistent { package_id; runtime }
-            | Error _, (Ok _ | Error _) | Ok _, Error _ -> Lane_addon_superseded.Package_unreadable)
-        | Some _ | None -> Lane_addon_superseded.Package_unreadable) in
-  { Lane_addon_superseded.identity; release; persistence;
-    owner = Option.map (fun (o : Lane_addon_retained_binding.configuration_owner) ->
-      { Lane_addon_superseded.id = o.Lane_addon_retained_binding.id; source_path = o.Lane_addon_retained_binding.source_path; revision = o.Lane_addon_retained_binding.revision }) binding.Lane_addon_retained_binding.binding_owner;
-    visibility = binding.Lane_addon_retained_binding.read_visibility }
 (* RFC-0497 layer one: what section 4.1 would delete from one whole reading,
    with the instances this process holds or cleans up now. *)
 let superseded_count m (reading : Lane_addon_retained_binding.retained_reading) =
@@ -38,7 +8,8 @@ let superseded_count m (reading : Lane_addon_retained_binding.retained_reading) 
     ~live:(fun id -> Hashtbl.mem m.Lane_addon_instance.entries id || Hashtbl.mem m.Lane_addon_instance.recovering id)
     ~owner_faulted:(fun (o : Lane_addon_superseded.owner) ->
       Lane_addon_retained_binding.blocking_faults ~id:o.id ~source_path:o.source_path reading.Lane_addon_retained_binding.faults <> [])
-    (List.map superseded_binding reading.Lane_addon_retained_binding.readable)
+    (List.map (fun (binding : Lane_addon_retained_binding.retained_binding) ->
+       binding.Lane_addon_retained_binding.superseded) reading.Lane_addon_retained_binding.readable)
 (* What one configuration pass removes, planned
    under the configuration lock from the folders listed before [reading] and
    the instances this process holds at that moment. *)

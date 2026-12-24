@@ -13,22 +13,19 @@ let test_keeper_efficiency_wire () =
          "failed":1,"deferred":0,"toolMs":1000.0}|}
       keeper cache_read cache_hit
   in
-  let answer ~window_kind ~fleet_cache_hit ~rows =
+  let answer ~window_kind ~rows =
     parse_json
       (Printf.sprintf
          {|{"data":{"keeperEfficiency":{"month":"2026-10","windowKind":"%s",
             "generatedAt":1795254000.0,"daysCovered":31,
-            "fleet":{"turnsTotal":2,"callsPerTurn":1.0,"toolSPerTurn":0.5,
-              "outputTokensPerTurn":100.0,"inputTokensPerTurn":5000.0,
-              "costUsdPerTurn":0.1,"costComplete":true,"cacheHitPct":%s},
             "keepers":[%s]}}}|}
-         window_kind fleet_cache_hit (String.concat "," rows))
+         window_kind (String.concat "," rows))
   in
   (* A null cacheHitPct is an absent value, whatever the token counts say. *)
   let eff =
     expect_ok "decode a completed month"
       (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
-         (answer ~window_kind:"MONTH_COMPLETE" ~fleet_cache_hit:"null"
+         (answer ~window_kind:"MONTH_COMPLETE"
             ~rows:[ row ~keeper:"alpha" ~cache_read:"500" ~cache_hit:"null" ]))
   in
   Alcotest.(check bool) "MONTH_COMPLETE reads as Efficiency_month_complete" true
@@ -36,11 +33,6 @@ let test_keeper_efficiency_wire () =
   Alcotest.(check string) "month" "2026-10" eff.month;
   Alcotest.(check int) "days covered" 31 eff.days_covered;
   Alcotest.(check bool) "no velocity samples" true (eff.velocity = []);
-  Alcotest.(check bool) "fleet null cacheHitPct stays Absent" true
-    (match eff.fleet.fleet_cache_hit_pct with
-    | Observed.Absent -> true
-    | Observed.Value _ | Observed.Unreported | Observed.Loading _
-    | Observed.Failed _ -> false);
   (match eff.keepers with
   | [ r ] ->
       Alcotest.(check bool) "keeper null cacheHitPct stays Absent" true
@@ -66,15 +58,13 @@ let test_keeper_efficiency_wire () =
   let mtd =
     expect_ok "decode an in-progress month"
       (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
-         (answer ~window_kind:"MONTH_MTD" ~fleet_cache_hit:"40.0"
+         (answer ~window_kind:"MONTH_MTD"
             ~rows:
               [ row ~keeper:"alpha" ~cache_read:"null" ~cache_hit:"40.0"
               ; row ~keeper:"beta" ~cache_read:"0" ~cache_hit:"0.0" ]))
   in
   Alcotest.(check bool) "MONTH_MTD reads as Efficiency_month_mtd" true
     (mtd.window_kind = Some Wire_keeper_efficiency.Efficiency_month_mtd);
-  Alcotest.(check (option (float 0.01))) "fleet cacheHitPct" (Some 40.0)
-    (Observed.to_option mtd.fleet.fleet_cache_hit_pct);
   Alcotest.(check (list string)) "rows keep the server's order"
     [ "alpha"; "beta" ]
     (List.map
@@ -94,13 +84,12 @@ let test_keeper_efficiency_wire () =
   ignore
     (expect_err "an unknown window kind is refused"
        (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
-          (answer ~window_kind:"QUARTER_TO_DATE" ~fleet_cache_hit:"null"
-             ~rows:[]))
+          (answer ~window_kind:"QUARTER_TO_DATE" ~rows:[]))
       : string);
   ignore
     (expect_err "a blank keeper is refused"
        (Wire_keeper_efficiency.decode_efficiency_month ~observed_at:t0
-          (answer ~window_kind:"MONTH_MTD" ~fleet_cache_hit:"null"
+          (answer ~window_kind:"MONTH_MTD"
              ~rows:[ row ~keeper:"  " ~cache_read:"1" ~cache_hit:"null" ]))
       : string);
   ignore
@@ -109,9 +98,6 @@ let test_keeper_efficiency_wire () =
           (parse_json
              {|{"data":{"keeperEfficiency":{"month":"2026-10","windowKind":"MONTH_MTD",
                 "generatedAt":1.0,"daysCovered":-1,
-                "fleet":{"turnsTotal":0,"callsPerTurn":0.0,"toolSPerTurn":0.0,
-                  "outputTokensPerTurn":0.0,"inputTokensPerTurn":0.0,
-                  "costUsdPerTurn":0.0,"costComplete":true,"cacheHitPct":null},
                 "keepers":[]}}}|}))
       : string);
   ignore

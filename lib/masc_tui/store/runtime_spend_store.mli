@@ -62,8 +62,9 @@ val apply_runtime_resolved :
 val map_models : (Models_store.t -> Models_store.t) -> Runtime_state.t -> Runtime_state.t
 
 val effective_cache_hit_pct : Runtime_state.t -> float Observed.t
-(** Authoritative 24h/fleet prompt cache hit % from [runtime_metrics],
-    [models_metrics], or [efficiency] (first available reported value). *)
+(** The fleet's prompt cache hit % of the last 24 hours, from
+    [runtime_metrics] or else [models_metrics]. [Observed.unreported] when
+    neither has a figure, as on an idle day. *)
 
 type spend_24h_source =
   | Spend_provider_24h

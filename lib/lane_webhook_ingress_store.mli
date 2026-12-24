@@ -85,11 +85,17 @@ val recipient_admission :
     Validate the concrete Keeper recipient of the retained installation
     event using its current principal. Never send signed bytes to a worker. *)
 val evidence_json : decode:decode_payload -> row -> string -> (Yojson.Safe.t,string) result
+type body_unread =
+  | Reader_unread
+      (** The authorization log cannot be trusted, so whether this Keeper may
+          read is not known. It is the same whether or not the event is there. *)
+  | Receipt_unread of string
+val body_unread_to_string : body_unread -> string
 val owned_body : config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
-  ((row * string) option,string) result
+  ((row * string) option,body_unread) result
 (** Owner, actual cable recipient or operator readback of the exact signed bytes. *)
 val evidence : decode:decode_payload -> config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
-  ((row * Yojson.Safe.t) option, string) result
+  ((row * Yojson.Safe.t) option, body_unread) result
 val read_event_ref : decode:decode_payload -> config:Workspace.config -> event:Patchbay_signal.trigger_envelope ->
   Patchbay_first_class.payload_ref -> (Yojson.Safe.t option,string) result
 (** Resolves only a verified pointer that an original contributing webhook

@@ -535,11 +535,23 @@ let authorized_body ~config ~operator ~can_read_keeper ~event_id =
         | Keeper name -> permitted (name,row.origin.principal_fingerprint) in
       if owner || List.exists permitted receivers then Ok (Some (row,body)) else Ok None
 
+type body_unread = Reader_unread | Receipt_unread of string
+let body_unread_to_string = function
+  | Reader_unread -> Lane_webhook_binding.(error_to_string Identity_unread)
+  | Receipt_unread detail -> detail
+
 let owned_body ~config ~access ~event_id =
+  let body ~operator ~can_read_keeper =
+    authorized_body ~config ~operator ~can_read_keeper ~event_id
+    |> Result.map_error (fun detail -> Receipt_unread detail) in
   match access with
   | Lane_addon_sources.Unauthenticated -> Ok None
-  | Operator_configuration -> authorized_body ~config ~operator:true ~can_read_keeper:(fun _ -> false) ~event_id
-  | Keeper keeper -> authorized_body ~config ~operator:false ~can_read_keeper:(String.equal keeper) ~event_id
+  | Operator_configuration -> body ~operator:true ~can_read_keeper:(fun _ -> false)
+  | Keeper keeper ->
+      (* Asked before the lookup, so the answer never says whether the event is there. *)
+      (match Keeper_connection_subject.keeper_subject keeper with
+       | Error Authorization_unread -> Error Reader_unread
+       | Error Not_admitted | Ok _ -> body ~operator:false ~can_read_keeper:(String.equal keeper))
 
 type attempt = { number : int; at : float }
 
@@ -613,7 +625,8 @@ let recipient_delivery ~config ~principal ~input_schema ~arguments =
       (match principal with
        | C.Keeper keeper ->
            (match owned_body ~config ~access:(Lane_addon_sources.Keeper keeper) ~event_id with
-            | Error _ -> Error (C.Unavailable "Webhook delivery records unavailable")
+            | Error (Reader_unread as unread) -> Error (C.Unavailable (body_unread_to_string unread))
+            | Error (Receipt_unread _) -> Error (C.Unavailable "Webhook delivery records unavailable")
             | Ok None -> refuse ()
             | Ok (Some (row, _)) ->
                 (match row.origin.identity with
@@ -629,7 +642,8 @@ let recipient_admission ~config ~principal ~input_schema ~arguments =
 let evidence ~decode ~config ~access ~event_id =
   let* found = owned_body ~config ~access ~event_id in
   match found with None -> Ok None | Some (row,body) ->
-    let+ value = evidence_json ~decode row body in Some (row,value)
+    let+ value = evidence_json ~decode row body |> Result.map_error (fun detail -> Receipt_unread detail) in
+    Some (row,value)
 
 let source_event_ids (event:Patchbay_signal.trigger_envelope) =
   if is_event_id event.event_id then [event.event_id] else []

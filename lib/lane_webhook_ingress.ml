@@ -16,7 +16,7 @@ let binding_error = function
   | B.Binding_unavailable | Direction_mismatch | Operator_authority_required | Owner_mismatch
   | Identity_unavailable | Authority_changed -> Binding_not_found
   | Invalid_signature | Protocol_mismatch -> Authentication_failed
-  | Credential_unavailable | Configuration_unavailable -> Service_unavailable
+  | Credential_unavailable | Configuration_unavailable | Identity_unread -> Service_unavailable
 
 let rejection_dedup_mutex = Stdlib.Mutex.create ()
 let rejection_dedup : (string, int64) Hashtbl.t = Hashtbl.create 64
@@ -223,3 +223,4 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
 let read_evidence ~config ~access ~event_id =
   S.evidence ~decode:Lane_webhook_wire.payload ~config ~access ~event_id
   |> Result.map (Option.map snd)
+  |> Result.map_error S.body_unread_to_string

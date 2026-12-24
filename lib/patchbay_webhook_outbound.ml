@@ -156,7 +156,7 @@ let payload_fields (req : Patchbay_addon_driver.request) (connection : Binding.c
 let binding_detail_code = function
   | Binding.Credential_unavailable -> External_activity.Missing_credential
   | Binding.Configuration_unavailable | Binding_unavailable | Direction_mismatch
-  | Operator_authority_required | Owner_mismatch | Identity_unavailable
+  | Operator_authority_required | Owner_mismatch | Identity_unavailable | Identity_unread
   | Invalid_signature | Authority_changed | Protocol_mismatch ->
       External_activity.Authority_changed
 

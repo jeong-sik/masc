@@ -1179,9 +1179,10 @@ let received_webhook ~base_path ~keeper_name (event : Keeper_event_queue.patchba
           and memory selection read the turn input whole. *)
        | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1
        | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> None)
-    | Error detail ->
+    | Error unread ->
       Log.Keeper.emit Log.Warn ~keeper_name
-        (Printf.sprintf "webhook %s could not be read for its work row: %s" event.pe_event_id detail);
+        (Printf.sprintf "webhook %s could not be read for its work row: %s" event.pe_event_id
+           (Lane_webhook_ingress_store.body_unread_to_string unread));
       None
 ;;
 

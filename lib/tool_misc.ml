@@ -318,7 +318,11 @@ let read_lane ?(lane_access = Lane_addon_sources.Unauthenticated) ~keeper_caller
              ~config:ctx.config ~access:lane_access ~event_id with
              | Ok (Some (row,data)) -> answered [row.origin.installation_id,row.origin.output_id] data
              | Ok None -> unanswered (lane_error (Lane_addon_operation.Request_rejected "webhook evidence unavailable"))
-             | Error _ -> unanswered (lane_error (Lane_addon_operation.Runtime_failed "webhook evidence unavailable")))
+             | Error (Lane_webhook_ingress_store.Reader_unread as unread) ->
+                 unanswered (lane_error (Lane_addon_operation.Authorization_unread
+                   (Lane_webhook_ingress_store.body_unread_to_string unread)))
+             | Error (Lane_webhook_ingress_store.Receipt_unread _) ->
+                 unanswered (lane_error (Lane_addon_operation.Runtime_failed "webhook evidence unavailable")))
        | None ->
            let dispatch_args =
              match args with

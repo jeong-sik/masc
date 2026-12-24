@@ -475,74 +475,6 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
 (* Tool_spec registration                                           *)
 (* ================================================================ *)
 
-let is_read_only = function
-  | Tool_schemas_misc.Misc_lane_declaration_read -> true
-  | Tool_schemas_misc.Misc_lane_declaration_save
-  | Tool_schemas_misc.Misc_candle_balance
-  | Tool_schemas_misc.Misc_candle_purchase
-  | Tool_schemas_misc.Misc_candle_equip
-  | Tool_schemas_misc.Misc_candle_gift
-  | Tool_schemas_misc.Misc_play_room
-  | Tool_schemas_misc.Misc_lane_updates -> false
-  | Tool_schemas_misc.Misc_lane_action_status
-  | Tool_schemas_misc.Misc_lane_inspect
-  | Tool_schemas_misc.Misc_lane_slice -> true
-  | Tool_schemas_misc.Misc_lane_act
-  | Tool_schemas_misc.Misc_lane_attach
-  | Tool_schemas_misc.Misc_lane_observe
-  | Tool_schemas_misc.Misc_lane_detach
-  | Tool_schemas_misc.Misc_lane_evidence -> false
-  | Tool_schemas_misc.Misc_dashboard
-  | Tool_schemas_misc.Misc_keeper_waiting_inventory
-  | Tool_schemas_misc.Misc_tool_help
-  | Tool_schemas_misc.Misc_candle_catalog
-  (* Reads the stored snapshot of the open pull requests; nothing is written
-     and GitHub is not called. *)
-  | Tool_schemas_misc.Misc_pull_requests
-  (* Read-back only: records nothing, matching the descriptor's readonly flag
-     and the MCP lane's runtime_tool_policy. *)
-  | Tool_schemas_misc.Misc_ask_status -> true
-  | Tool_schemas_misc.Misc_msx tool -> Msx_tool.reads_only tool
-  (* Browser readers change nothing in the browser; the verb set in
-     Browser_lane is this classification's source of truth. *)
-  | Tool_schemas_misc.Misc_browser_tabs
-  | Tool_schemas_misc.Misc_browser_read
-  (* Reads the machine without moving its time. *)
-  | Tool_schemas_misc.Misc_dos_screen -> true
-  (* RAM introspection reads memory and moves nothing. *)
-  | Tool_schemas_misc.Misc_dos_peek ->
-    true
-  | Tool_schemas_misc.Misc_dos_meta
-  | Tool_schemas_misc.Misc_dos_inventory -> true
-  (* Booting, ejecting, pressing and typing change the shared machine. *)
-  | Tool_schemas_misc.Misc_dos_load
-  | Tool_schemas_misc.Misc_dos_eject
-  | Tool_schemas_misc.Misc_dos_pass
-  | Tool_schemas_misc.Misc_dos_press
-  | Tool_schemas_misc.Misc_dos_click
-  | Tool_schemas_misc.Misc_dos_type
-  | Tool_schemas_misc.Misc_dos_step
-  (* Saving writes a named slot and deleting removes one; restoring replaces
-     the shared machine. *)
-  | Tool_schemas_misc.Misc_dos_save | Tool_schemas_misc.Misc_dos_delete
-  | Tool_schemas_misc.Misc_dos_restore
-  (* Binding a Goal to an ego Space changes which browser later calls use. *)
-  | Tool_schemas_misc.Misc_browser_session
-  | Tool_schemas_misc.Misc_ask
-  | Tool_schemas_misc.Misc_ask_withdraw
-  | Tool_schemas_misc.Misc_config
-  | Tool_schemas_misc.Misc_gc
-  | (* Volume reclamation deletes volumes when asked to execute; the
-       report-only call is folded into the same classification. *)
-    Tool_schemas_misc.Misc_sandbox_volume_gc
-  | (* A navigation reaches the web from a keeper-owned profile — the same
-       classification the web fetch carries. *)
-    Tool_schemas_misc.Misc_browser_goto
-  | Tool_schemas_misc.Misc_browser_act
-  | Tool_schemas_misc.Misc_browser_interact
-  | Tool_schemas_misc.Misc_web_fetch
-  | Tool_schemas_misc.Misc_web_search -> false
-
 (* Registration walks the same list [dispatch] matches, so this facade can no
    longer register a name it does not route. It used to register the whole
    [Tool_schemas_misc.schemas] list: masc_broadcast, masc_messages, masc_start
@@ -556,14 +488,12 @@ let () =
        | None -> ()
        | Some (schema : Masc_domain.tool_schema) ->
          Tool_spec.register
-           (Tool_spec.create
+           (Tool_spec.of_catalog
               ~name:(Tool_schemas_misc.misc_tool_name operation)
               ~description:schema.description
               ~module_tag:Tool_dispatch.Mod_misc
               ~input_schema:schema.input_schema
-              ~handler_binding:Tag_dispatch
-              ~is_read_only:(is_read_only operation)
-              ()))
+              ~handler_binding:Tag_dispatch))
 let with_web_search_simulation_for_test ~outcomes f =
   Tool_misc_web_search.with_simulated_search_for_test ~outcomes f
 

@@ -26,6 +26,9 @@
   const VOICE_CACHE_MAX = 4;
   const PROVIDER_READY_MS = 8000;
   const UNSTARTED_VIDEO_MS = 3000;
+  // The most of a song's opening that a late start may push past the station's
+  // cut. It covers the protected end of a spoken line and one slow poll.
+  const SONG_OPENING_LAG_SECONDS = 15;
 
   let tuned = false;
   let awaitingTuneAt = null;
@@ -104,6 +107,10 @@
   let ytVideoId = null;
   let ytClock = null;
   let ytJoining = false;
+  // How far this listener's song runs behind the station. `opening` lasts
+  // until the first note of a song that began while they were tuned in.
+  let songLag = null;
+  let songOnYouTube = false;
   let ytLastSeek = null;
   let ytBufferWatch = null;
   let ytBufferPause = null;
@@ -1179,6 +1186,7 @@
     }
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
+    songLag = null;
     ytRetry = pendingYouTubeRetry;
     stopVoice();
     stopTrackDecks();
@@ -1293,17 +1301,40 @@
     onTrackEndedCb?.();
   }
 
+  function songPosition(clock = ytClock) {
+    return Math.max(0, clock.position() - (songLag?.id === activeSegId ? songLag.seconds : 0));
+  }
+
+  // Someone who heard the introduction hears the song from its first note.
+  // Loading takes a few seconds, so this deck stays that far behind the
+  // station and the scheduled cut takes them from the end instead.
+  function openSongAt(position, clock = ytClock) {
+    if (!songLag?.opening || songLag.id !== activeSegId) return false;
+    const behind = clock.position() - position;
+    if (behind > SONG_OPENING_LAG_SECONDS) {
+      songLag.opening = false;
+      songLag.seconds = 0;
+      return false;
+    }
+    songLag.seconds = Math.max(0, behind);
+    return true;
+  }
+
   // Every PLAYING, including the end of a buffered seek, must still have
   // airtime. Only startup and a fresh return may move the listener.
   function catchUpYouTube() {
     if (!ytClock || !ytPlaying || !ytPlayer || ytLoadSeq !== seq || activeSource !== "youtube") return;
-    const at = ytClock.position();
-    if (at >= ytClock.end) return finishYouTubeSlot();
+    if (ytClock.position() >= ytClock.end) return finishYouTubeSlot();
     if (!ytJoining) return;
     ytJoining = false;
-    if (awaitingFirstSnapshot || document.visibilityState === "hidden") return;
     try {
       const position = ytPlayer.getCurrentTime?.();
+      if (Number.isFinite(position) && openSongAt(position)) {
+        songLag.opening = false;
+        return;
+      }
+      if (awaitingFirstSnapshot || document.visibilityState === "hidden") return;
+      const at = songPosition();
       if (!Number.isFinite(position) || at - position <= 1) return;
       // The provider can still report the old position for a seek just
       // issued by PLAYING. Use the same one-second tolerance as the deck.
@@ -1615,6 +1646,7 @@
       clearYouTubeBufferWatch();
     }
     ytPlaying = isPlaying;
+    if (waiting && p === ytPlayer && ytLoadSeq === seq) listening?.render(listening.slot(lastSyncOnAir));
     if (ytLastSeek) {
       if (waiting) {
         // Some players acknowledge a seek before buffering it.
@@ -1635,6 +1667,25 @@
         try { onTrackEndedCb(); } catch (_) {}
       }
     }
+  }
+
+  // YouTube error and blocked events carry no load ID. Give consecutive
+  // songs distinct iframe owners so late events cannot fail the next song.
+  function retireYouTubeFrame() {
+    if (!ytPlayer || ytLoadSeq === null) return;
+    const old = ytPlayer;
+    ytPlayer = null;
+    ytLoadSeq = null;
+    ytInitPromise = null;
+    resetYouTubeMount(old);
+  }
+
+  // Set up the next song's frame while someone is speaking, so the song
+  // waits only for its own media. A failure here leaves the usual start.
+  function prepareYouTubeFrame() {
+    if (!songOnYouTube) return;
+    retireYouTubeFrame();
+    ensureYouTubePlayer().catch(() => {});
   }
 
   function ensureYouTubePlayer(targetWin = stageWin()) {
@@ -2024,7 +2075,7 @@
               const st = instance.playbackState;
               const dur = instance.currentPlaybackDuration;
               const live = lastSyncOnAir?.playing || lastSyncOnAir?.stage;
-              const pos = live ? playbackClock(live).position() : NaN;
+              const pos = live ? songPosition(playbackClock(live)) : NaN;
               if (st === 10 || st === 5
                   || (Number.isFinite(dur) && dur > 0 && Number.isFinite(pos)
                     && pos >= dur - 1.5 && instance.isPlaying === false)) {
@@ -2109,7 +2160,8 @@
       stopAppleMusic();
       return;
     }
-    if (Number.isFinite(appleSeconds) && appleSeconds > 0 && latestClock().position() >= appleSeconds - 0.5) {
+    openSongAt(0, latestClock());
+    if (Number.isFinite(appleSeconds) && appleSeconds > 0 && songPosition(latestClock()) >= appleSeconds - 0.5) {
       mkNaturalEndSeq = mySeq;
       stopAppleMusic();
       return;
@@ -2124,6 +2176,7 @@
     let mkAttemptFailed = false;
     if (isAppleMusicReady() && !appleUnavailable(songId)) {
       mkOwner = mySeq;
+      listening?.render(listening.slot(lastSyncOnAir));
       const superseded = () => {
         if (current() && mkOwner === mySeq) {
           if (capabilities.apple_music && mkInstance.isAuthorized) return false;
@@ -2173,14 +2226,20 @@
           throw err;
         }
         if (superseded()) return;
-        const offsetSec = latestClock().position();
-        if (offsetSec > 1 && typeof mkInstance.seekToTime === "function") {
-          await providerReady(mkInstance.seekToTime(Math.floor(offsetSec)));
-          if (superseded()) return;
+        const live = latestClock();
+        if (openSongAt(Number(mkInstance.currentPlaybackTime) || 0, live)) {
+          songLag.opening = false;
+        } else {
+          const offsetSec = songPosition(live);
+          if (offsetSec > 1 && typeof mkInstance.seekToTime === "function") {
+            await providerReady(mkInstance.seekToTime(Math.floor(offsetSec)));
+            if (superseded()) return;
+          }
         }
         pausedInterval = null;
         mkPlaying = true;
         mkFailedSeq = null;
+        listening?.render(listening.slot(lastSyncOnAir));
         return;
       } catch (_) {
         if (superseded()) return;
@@ -3913,16 +3972,8 @@
     ytWaitingForView = false;
     if (ytStage) ytStage.hidden = false;
     updateDockState();
-    // YouTube error and blocked events carry no load ID. Give consecutive
-    // songs distinct iframe owners so late events cannot fail the next song.
     const loadKey = JSON.stringify([activeChannelId, activeSegId, videoId]);
-    if (ytPlayer && ytLoadSeq !== null && ytLoadKey !== loadKey) {
-      const old = ytPlayer;
-      ytPlayer = null;
-      ytLoadSeq = null;
-      ytInitPromise = null;
-      resetYouTubeMount(old);
-    }
+    if (ytLoadKey !== loadKey) retireYouTubeFrame();
     ytPlaying = false;
     ytClock = clock;
     ytJoining = true;
@@ -3970,18 +4021,18 @@
     }
     if (mySeq !== seq || !tuned || activeSource !== "youtube" || !ytClock) return;
     if (!videoVisible()) return refreshVideoView();
-    const offset = ytClock.position();
-    if (offset >= ytClock.end) {
+    if (ytClock.position() >= ytClock.end) {
       retireAudio(awaitingHandoff(lastSyncOnAir, true));
       return;
     }
+    openSongAt(0);
     applyVolume();
     ytVideoId = videoId;
     ytPlaying = false;
     ytLoadSeq = mySeq;
     ytLoadKey = loadKey;
     watchYouTubeBuffer(p, mySeq, "starting");
-    p.loadVideoById({ videoId, startSeconds: Math.floor(offset) });
+    p.loadVideoById({ videoId, startSeconds: Math.floor(songPosition()) });
     if (mySeq !== seq || !tuned) return;
     if (!muted && musicLevel() && typeof p.unMute === "function") {
       p.unMute();
@@ -4301,6 +4352,9 @@
       if (activeSource !== "youtube" || !tuned || musicSilent()) return null;
       if (ytWaitingForView) return "offscreen";
       return ytPlaying ? "playing" : gestureSeq === seq ? "retry" : "waiting";
+    },
+    appleStarting() {
+      return activeSource === "apple_music" && mkOwner === seq && !mkPlaying;
     },
     soloistEnded(id) {
       return tuned && activeSource === "spotify" && endedSoloistId !== null && endedSoloistId === id;
@@ -5042,6 +5096,7 @@
       const mySeq = seq;
       activeSegId = seg.id;
       activeKind = seg.kind;
+      if (songLag?.id !== seg.id) songLag = { id: seg.id, seconds: 0, opening: witnessed && !restoring };
       activeStageYtId = stageYtKey;
       activeDeckKey = desiredDeckKey;
       activeFallbackMeta = null;
@@ -5088,6 +5143,7 @@
             onProviderRetryCb?.();
           }
         });
+        prepareYouTubeFrame();
       } else if (route?.checkApple) {
         // An existing MusicKit grant may need restoring on a fresh page.
         // Configuration checks consent but never requests it.
@@ -5143,5 +5199,6 @@
         stopVoice();
         stopTrackDecks();
       }
+      if (seg.kind === "track") songOnYouTube = activeSource === "youtube";
   }
 })();

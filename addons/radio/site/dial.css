@@ -549,6 +549,23 @@ body {
   margin: 10px 0 0;
 }
 
+/* The song has no sound yet. The bar above the text moves until it plays.
+   The delay keeps a stall of a few frames from flashing. */
+.listening-status.is-loading {
+  color: var(--text);
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+
+.now-playing:has(.listening-status.is-loading:not([hidden])) .progress-fill {
+  animation: song-loading 1.2s ease-in-out 0.3s infinite;
+}
+
+@keyframes song-loading {
+  from { width: 35%; transform: translateX(-100%); }
+  to { width: 35%; transform: translateX(286%); }
+}
+
 .console-controls:not(:has(> :not([hidden]))) { display: none; }
 
 .console-controls {

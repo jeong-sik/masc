@@ -140,7 +140,7 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | 주소, `/api/v1/board/` 아래 | `karma/ledger`를 뺀 모든 읽기, `sub-boards`에 쓰는 요청, `context-inference`. `/api/v1/board`도 없어집니다. 반응을 다는 `POST /api/v1/board/reactions`는 남습니다 |
 | 주소, `/api/v1/msx/` 아래 | `activity`, `carts`, `load`, `save`, `restore`, `disk`, `checkpoint-operation` |
 | 주소, `/api/v1/` 아래 | `agent-activity`, `async-requests`, `async-requests/status`, `attribution/recent`, `attribution/summary`, `auth/integrations`, `auth/provider-accounts`, `candle/ledger`, `infra/sandboxes`, `infra/sandboxes/<이름>`, `keeper-efficiency`, `keepers/turns`, `lane-addons/broadcast-principal`, `lanes`, `memory/world`, `models/metrics`, `presets/show`, `repositories/pulls`, `skills`, `tool-metrics/series`, `verification/requests`, `wiki/log`, `wiki/search`, `wiki/lint`, `workspace/tree` |
-| 읽는 요청(`GET`)만. 같은 주소에 쓰는 요청은 남습니다 | `/api/v1/` 아래의 `presets`, `prompts`, `published-artifact-checks`, `published-artifacts`, `repositories`, `runtime/params`, `tui/preferences`, `wiki`, `wiki/<이름>` |
+| 읽는 요청(`GET`)만. 쓰는 요청은 남습니다. `runtime/params`는 `runtime/params/set`과 `runtime/params/clear`에, `wiki`는 `wiki/<이름>`에 씁니다 | `/api/v1/` 아래의 `presets`, `prompts`, `published-artifact-checks`, `published-artifacts`, `repositories`, `runtime/params`, `tui/preferences`, `wiki`, `wiki/<이름>` |
 | 주소, `/api/v1/setup/` 아래 | `inventory`, `account-emails`, `accounts/removal`, `accounts/remove`, `host-accounts/add`, `host-accounts/models/…`, `host-accounts/unused/check`, `host-accounts/unused/add`, `host-accounts/unused/remove`, `host-providers/add`, `host-providers/models` |
 | 이벤트 | `execution_snapshot`, `operator_snapshot`, `operator_digest`, `project_snapshot`, `transport_health_snapshot`, `workspace_message_delivery_changed`, `lanes` |
 | 응답 헤더 | `x-masc-execution-publication-epoch` |
@@ -167,6 +167,9 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | `published-artifacts`, `published-artifact-checks` | `publishedArtifacts`, `publishedArtifactChecks` |
 | `presets`, `presets/show`, `prompts`, `skills` | `presets`, `preset`, `prompts`, `skills` |
 | `candle/ledger`, `tui/preferences`, `verification/requests` | `candleLedger`, `tuiPreferences`, `verificationRequests` |
+
+`keeperEfficiency`는 이번 달 것만, 모든 Keeper를 답합니다. `keeper-efficiency`에 `month`나 `active_only`를
+붙여 읽었다면 대신 읽을 곳이 없습니다.
 
 도구의 설정이나 스크립트가 있는 폴더를 `WATCHERS`에 넣고 찾습니다. 웹 화면에서만
 설정하는 도구는 그 화면에서 직접 봅니다.
@@ -1094,7 +1097,7 @@ curl -fsS "$SERVER/health?full=1" |
 
 **대시보드의 Music Studio는 이제 masc에 들어 있습니다.** 서버의 `PATH`에 Node.js 22 이상만 있으면
 됩니다. masc를 소스에서 직접 빌드한다면 `dune build` 전에 `scripts/build-music-studio.sh`를
-실행합니다. 대시보드도 직접 빌드한다면 `cargo`가 필요합니다. 없으면 대시보드는 빌드되지만
+실행합니다. 이 스크립트에는 `pnpm`도 있어야 합니다. 대시보드도 직접 빌드한다면 `cargo`가 필요합니다. 없으면 대시보드는 빌드되지만
 Studio에서 소리가 나지 않습니다 (#62395). **Lanes → Add-ons**에서 `music-studio`를 고르고
 **Music Studio 열기**로 편집기가 열리는지 봅니다. 열리지 않으면 그 자리에 까닭이 나옵니다.
 

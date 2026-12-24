@@ -510,16 +510,6 @@ let live_read ~config source ~since =
        | _ -> Error "worker observation does not provide one matching machine screen")
        | Some _ | None -> Ok Live_superseded)
 
-let live_json ~config source ~since =
-  Result.bind
-    (live_read ~config source ~since)
-    (function
-    | Live_no_worker -> Error no_worker_message
-    | Live_superseded -> Error superseded_message
-    | Live_no_screen json | Live_unchanged json -> Ok json
-    | Live_full { fields; observation_seq; refreshing; _ } ->
-        Ok (`Assoc (observed_fields fields ~observation_seq ~refreshing)))
-
 type stream_sample =
   | No_machine of string
   | Unchanged

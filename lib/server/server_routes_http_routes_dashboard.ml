@@ -144,6 +144,10 @@ let add_routes ~sw ~clock router =
        "/api/v1/dashboard/execute-output/"
        (handle_execute_output_stream ~sw ~clock)
   |> Server_routes_http_routes_setup.add_routes
+  (* What only a person can clear (RFC
+     a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told, 제안 2).
+     The list names account scopes, so it takes the accounts read's
+     permission. *)
   |> Server_route.get (Server_route.Token_permission Server_provider_usage_history.read_permission) "/api/v1/runtime/alerts" (fun state _agent_name req reqd ->
          (* One workspace scope names the list and is the one it was read
             under: a read crossing a workspace replacement is refused. *)

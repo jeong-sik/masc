@@ -1713,10 +1713,7 @@ instructions = "Missing sandbox profile"
              (List.mem_assoc "effective_meta_error" fields)
        | _ -> Alcotest.fail "expected object row")
 
-(* The effective-prompt render inside [keeper_config_json] walks board
-   observation collection, which performs Eio effects — outside an Eio
-   main loop it dies with [Effect.Unhandled (Cancel.Get_context)] instead
-   of reaching the assertions. *)
+(* Runs [f] in an Eio main loop, with its file system behind [Fs_compat]. *)
 let within_eio f =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);

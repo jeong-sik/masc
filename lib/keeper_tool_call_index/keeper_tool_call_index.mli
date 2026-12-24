@@ -239,14 +239,15 @@ module For_testing : sig
       of the file and before the read looks at the file again. Both run in the
       blocking worker and must not use Eio effects. *)
 
-  val empty_digest : string
-  val extend_digest : string -> string -> string
-  val digest_prefix : path:string -> from:int -> until:int -> string -> string option
+  val empty_digest : Agent_core_sha256.t
+  val extend_digest : Agent_core_sha256.t -> string -> Agent_core_sha256.t
+  val digest_prefix :
+    path:string -> from:int -> until:int -> Agent_core_sha256.t -> Agent_core_sha256.t option
   (** The continuity witness: [extend_digest digest line] is the next link of
       the chain, and [digest_prefix ~path ~from ~until digest] continues
       [digest] over the complete lines of [path] from [from], answering
       [None] unless a line ends exactly at [until]. Continuity records on disk
-      hold these values, so a change to either changes what every saved
+      hold these values in hex, so a change to either changes what every saved
       record matches. *)
 
   val blocking : (unit -> 'a) -> 'a

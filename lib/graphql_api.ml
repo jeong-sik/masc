@@ -15665,7 +15665,7 @@ let keeper_turn_node =
   }
 
 let with_lane_cover_generator_for_test ~is_available ~generate f =
-  Graphql_patchbay.with_lane_cover_generator_for_test
+  Graphql_lane_covers.with_lane_cover_generator_for_test
     { is_available; generate } f
 
 let wiki_bundle =

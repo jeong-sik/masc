@@ -17,7 +17,6 @@ const HOUR = 3600
 const resolved = (runtimes: readonly RuntimeResolution[] = []): OverviewRead<RuntimeResolvedPayload> => ({
   kind: 'ready',
   data: {
-    config_path: null,
     default_route: null,
     spare_lane: null,
     default_runtime: null,

@@ -149,7 +149,6 @@ const USAGE_NOW = 1_700_000_000
 const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
 
 const EMPTY_RESOLVED: RuntimeResolvedPayload = {
-  config_path: 'runtime.toml',
   default_route: 'default',
   spare_lane: null,
   default_runtime: null,

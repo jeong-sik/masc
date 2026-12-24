@@ -10699,14 +10699,6 @@ let runtime_review_model_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (rm : Runtime_resolved_view.review_model) -> rm.display_label)
-      ; Schema.field "effectiveEffort"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (rm : Runtime_resolved_view.review_model) -> rm.effective_effort)
-      ; Schema.field "isAntigravity"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (rm : Runtime_resolved_view.review_model) -> rm.is_antigravity)
       ; Schema.field "status"
           ~typ:(Schema.non_null runtime_review_model_status_typ)
           ~args:Arg.[]
@@ -10776,10 +10768,6 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null exact_slot_kind_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.exact_slot_kind)
-      ; Schema.field "exactBodyDeadlineMissing"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.exact_body_deadline_missing)
       ; Schema.field "isLocal"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
@@ -10788,10 +10776,6 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null runtime_credential_state_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.credential_state)
-      ; Schema.field "credentialReady"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.credential_ready)
       ; Schema.field "reviewModel"
           ~typ:(Schema.non_null runtime_review_model_typ)
           ~args:Arg.[]
@@ -11024,10 +11008,6 @@ let runtime_resolved_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_generated_at)
-      ; Schema.field "configPath"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.config_path)
       ; Schema.field "defaultRoute"
           ~typ:Schema.string
           ~args:Arg.[]

@@ -117,7 +117,7 @@ export class Studio {
       return accountsOfJob(settings, service, ownAccounts).map(({ name }) => ({
         id: idOf(name, step, window), provider_id: name, provider: name, model, declared_reasoning_effort: effort,
         review_model: { model_identity: identityOf(model), status: this.judged[model] },
-        exact_slot_kind: service === 'zai' ? 'http' : 'cli', exact_body_deadline_missing: service !== 'zai',
+        exact_slot_kind: service === 'zai' ? 'http' : 'cli',
       }))
     })
   }

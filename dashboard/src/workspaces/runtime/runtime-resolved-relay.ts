@@ -34,18 +34,14 @@ const runtimeResolvedRuntimeFragment = graphql`
     model
     declaredReasoningEffort
     exactSlotKind
-    exactBodyDeadlineMissing
     effectiveMaxContext
     maxContextSource
     maxOutputTokens
     isLocal
     credentialState
-    credentialReady
     reviewModel {
       modelIdentity
       displayLabel
-      effectiveEffort
-      isAntigravity
       status
     }
     supportsImageInput
@@ -88,7 +84,6 @@ const runtimeResolvedQuery = graphql`
   query RuntimeResolvedQuery {
     runtimeResolved {
       generatedAt
-      configPath
       defaultRoute
       spareLane
       defaultRuntime {
@@ -424,7 +419,6 @@ function mapRuntimeResolution(
     provider_id: raw.providerId,
     model: raw.model,
     declared_reasoning_effort: raw.declaredReasoningEffort,
-    exact_body_deadline_missing: raw.exactBodyDeadlineMissing,
     effective_max_context: requireFiniteNumber(raw.effectiveMaxContext, 'effectiveMaxContext'),
     max_context_source: mapMaxContextSource(raw.maxContextSource),
     api_max_concurrent: admission ? admission.declared_max : null,
@@ -434,12 +428,9 @@ function mapRuntimeResolution(
         : requireFiniteNumber(raw.maxOutputTokens, 'maxOutputTokens'),
     is_local: raw.isLocal,
     credential_state: mapCredentialState(raw.credentialState),
-    credential_ready: raw.credentialReady,
     review_model: {
       model_identity: raw.reviewModel.modelIdentity,
       display_label: raw.reviewModel.displayLabel,
-      effective_effort: raw.reviewModel.effectiveEffort ?? null,
-      is_antigravity: raw.reviewModel.isAntigravity,
       status: mapReviewModelStatus(raw.reviewModel.status),
     },
     quota_rest: mapQuotaRest(raw.quotaRest),
@@ -551,7 +542,6 @@ function mapAssignment(
 
 export interface RelayRuntimeResolvedInput {
   readonly generatedAt: string
-  readonly configPath: string | null | undefined
   readonly defaultRoute: string | null | undefined
   readonly spareLane: string | null | undefined
   readonly defaultRuntime: RelayRuntimeResolvedRuntime | null | undefined
@@ -599,7 +589,6 @@ export function mapRelayRuntimeResolved(
     }
     return ok({
       generated_at_iso: raw.generatedAt,
-      config_path: raw.configPath ?? null,
       default_route: raw.defaultRoute ?? null,
       spare_lane: raw.spareLane ?? null,
       default_runtime: defaultRuntime,
@@ -646,7 +635,6 @@ export async function fetchRuntimeResolvedRelay(
   )
   return mapRelayRuntimeResolved({
     generatedAt: payload.generatedAt,
-    configPath: payload.configPath,
     defaultRoute: payload.defaultRoute,
     spareLane: payload.spareLane,
     defaultRuntime,

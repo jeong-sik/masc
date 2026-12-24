@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<831c07c69113a07c096594002e2cb1ad>>
+ * @generated SignedSource<<db36d2af3d4ef1a8d9be05ff2cceb37c>>
  * @lightSyntaxTransform
  */
 
@@ -31,11 +31,9 @@ export type RuntimeResolvedRuntime_runtime$data = {
       readonly queueLength: number;
     } | null | undefined;
   } | null | undefined;
-  readonly credentialReady: boolean;
   readonly credentialState: RuntimeCredentialState;
   readonly declaredReasoningEffort: string | null | undefined;
   readonly effectiveMaxContext: number;
-  readonly exactBodyDeadlineMissing: boolean;
   readonly exactSlotKind: ExactSlotKind;
   readonly failedAttempt: {
     readonly failure: RuntimeAttemptFailure;
@@ -56,8 +54,6 @@ export type RuntimeResolvedRuntime_runtime$data = {
   } | null | undefined;
   readonly reviewModel: {
     readonly displayLabel: string;
-    readonly effectiveEffort: string | null | undefined;
-    readonly isAntigravity: boolean;
     readonly modelIdentity: string;
     readonly status: RuntimeReviewModelStatus;
   };
@@ -84,6 +80,6 @@ const node: ReaderInlineDataFragment = {
   "name": "RuntimeResolvedRuntime_runtime"
 };
 
-(node as any).hash = "6f8282b5ad6a6d03f392839370b58a69";
+(node as any).hash = "383cc2c023df5cc3fab9f8fc3cc7a0c8";
 
 export default node;

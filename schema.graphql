@@ -7632,7 +7632,6 @@ enum RuntimeQuotaRestCause {
 
 type RuntimeResolved {
   generatedAt: String!
-  configPath: String
   defaultRoute: String
   spareLane: String
   defaultRuntime: RuntimeResolvedRuntime
@@ -7659,10 +7658,8 @@ type RuntimeResolvedRuntime {
   declaredReasoningEffort: String
   transport: RuntimeTransport!
   exactSlotKind: ExactSlotKind!
-  exactBodyDeadlineMissing: Boolean!
   isLocal: Boolean!
   credentialState: RuntimeCredentialState!
-  credentialReady: Boolean!
   reviewModel: RuntimeReviewModel!
   supportsImageInput: Boolean!
   supportsImageOutput: Boolean!
@@ -7680,8 +7677,6 @@ type RuntimeResolvedRuntime {
 type RuntimeReviewModel {
   modelIdentity: String!
   displayLabel: String!
-  effectiveEffort: String
-  isAntigravity: Boolean!
   status: RuntimeReviewModelStatus!
 }
 

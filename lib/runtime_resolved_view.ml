@@ -18,8 +18,6 @@ type review_model_status =
 type review_model =
   { model_identity : string
   ; display_label : string
-  ; effective_effort : string option
-  ; is_antigravity : bool
   ; status : review_model_status
   }
 
@@ -43,11 +41,9 @@ type runtime =
   ; exact_slot_kind : exact_slot_kind
   ; is_local : bool
   ; credential_state : Runtime_credential_state.t
-  ; credential_ready : bool
   ; review_model : review_model
   ; supports_image_input : bool
   ; supports_image_output : bool
-  ; exact_body_deadline_missing : bool
   ; standing : Runtime_standing.standing
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
@@ -91,8 +87,7 @@ type assignment =
   }
 
 type 'registry projection =
-  { config_path : string option
-  ; default_route : string option
+  { default_route : string option
   ; spare_lane : string option
   ; default_runtime : runtime option
   ; runtimes : runtime list
@@ -233,8 +228,6 @@ let review_model_of_runtime
   then
     { model_identity = lower
     ; display_label = format_display_label ~base:trimmed ~effort:declared_effort
-    ; effective_effort = Option.map Effort.to_string declared_effort
-    ; is_antigravity
     ; status = Review_model_unspecified
     }
   else if is_antigravity
@@ -250,8 +243,6 @@ let review_model_of_runtime
        | None ->
          { model_identity = base
          ; display_label = format_display_label ~base ~effort:effective
-         ; effective_effort = Option.map Effort.to_string effective
-         ; is_antigravity = true
          ; status = Review_model_unsupported
          }
        | Some entry ->
@@ -267,15 +258,11 @@ let review_model_of_runtime
          in
          { model_identity = base
          ; display_label = format_display_label ~base ~effort:effective
-         ; effective_effort = Option.map Effort.to_string effective
-         ; is_antigravity = true
          ; status
          })
     | None ->
       { model_identity = lower
       ; display_label = format_display_label ~base:trimmed ~effort:declared_effort
-      ; effective_effort = Option.map Effort.to_string declared_effort
-      ; is_antigravity = true
       ; status = Review_model_unsupported
       })
   else (
@@ -296,8 +283,6 @@ let review_model_of_runtime
     in
     { model_identity
     ; display_label = format_display_label ~base:base_label ~effort:effective
-    ; effective_effort = Option.map Effort.to_string effective
-    ; is_antigravity = false
     ; status = Review_eligible
     })
 ;;
@@ -332,13 +317,11 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   ; exact_slot_kind = Runtime_schema.exact_slot_kind_of_api_format rt.provider.api_format
   ; is_local = Runtime_instance.is_local_runtime rt
   ; credential_state
-  ; credential_ready = Runtime_credential_state.is_operator_ready credential_state
   ; review_model = review_model_of_runtime ~catalog ~antigravity_rows rt
   ; supports_image_input =
       Llm_provider.Capabilities.supports_image_input_of_media media_caps
   ; supports_image_output =
       Llm_provider.Capabilities.supports_image_output_of_media media_caps
-  ; exact_body_deadline_missing = Runtime.exact_slot_lacks_body_deadline rt
   ; standing = evidence.standing
   ; last_answered = evidence.last_answered
   ; admission = admission_of rt
@@ -415,8 +398,7 @@ let project ~now ~(config : Workspace.config) ~admission_of ~registry =
       | None -> read entry)
       snapshot.rs_default_runtime
   in
-  { config_path = snapshot.rs_config_path
-  ; default_route = snapshot.rs_default_route
+  { default_route = snapshot.rs_default_route
   ; spare_lane = Option.map Runtime_lane.id snapshot.rs_spare_lane
   ; default_runtime
   ; runtimes

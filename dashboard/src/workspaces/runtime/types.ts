@@ -200,8 +200,6 @@ export type RuntimeReviewModelStatus =
 export interface RuntimeReviewModel {
   readonly model_identity: string
   readonly display_label: string
-  readonly effective_effort: string | null
-  readonly is_antigravity: boolean
   readonly status: RuntimeReviewModelStatus
 }
 
@@ -228,7 +226,6 @@ export interface RuntimeResolution {
   readonly max_output_tokens: number | null
   readonly is_local: boolean
   readonly credential_state?: RuntimeCredentialState
-  readonly credential_ready?: boolean
   readonly review_model?: RuntimeReviewModel
   readonly quota_rest: RuntimeQuotaRest | null
   readonly capabilities?: RuntimeCapabilities | null
@@ -247,7 +244,6 @@ export interface RuntimeResolution {
   /** Absent when the payload did not say; a lane then shows no kind for it. */
   readonly exact_slot_kind?: ExactSlotKind
   readonly declared_reasoning_effort?: string | null
-  readonly exact_body_deadline_missing?: boolean
 }
 
 /** How this process admits sends on a runtime that calls a provider API. */
@@ -331,7 +327,6 @@ export interface RuntimeAssignment {
 
 export interface RuntimeResolvedPayload {
   readonly generated_at_iso?: string
-  readonly config_path: string | null
   readonly default_route: string | null
   /** [runtime].spare: the lane an operator Keeper's walk goes on into after its own candidates. */
   readonly spare_lane: string | null

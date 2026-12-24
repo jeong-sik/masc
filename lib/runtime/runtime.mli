@@ -502,8 +502,7 @@ val exact_slot_degradation : unit -> exact_slot_degradation
 val exact_slot_lacks_body_deadline : t -> bool
 (** Whether this runtime, named as an HTTP slot of an exact-output lane, is a
     rule-3 gap: a configured HTTP runtime whose provider declares no
-    [exact-body-timeout-s]. The save refusal and the
-    runtime listing both read this predicate. *)
+    [exact-body-timeout-s]. *)
 
 val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
 (** The exact slots the loaded file declares on a provider without

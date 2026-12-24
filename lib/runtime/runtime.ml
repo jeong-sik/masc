@@ -109,9 +109,7 @@ let validate_exact_lane_cli_slot_seats ~runtimes decls : (unit, load_failure) re
 ;;
 
 (* Whether [r], named as an HTTP slot of an exact-output lane, is a rule-3
-   gap. This one predicate decides both the save refusal below and the
-   runtime listing editors read, so a picker can refuse the candidate before
-   anything is sent instead of learning it from the write's 400. *)
+   gap. *)
 let exact_slot_lacks_body_deadline (r : t) =
   match r.execution, r.provider.Runtime_schema.exact_body_timeout_s with
   | Runtime_execution.Agent_core _, None -> true

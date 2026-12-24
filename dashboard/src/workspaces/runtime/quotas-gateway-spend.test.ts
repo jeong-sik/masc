@@ -102,7 +102,6 @@ describe('the OpenCode Go table on the limits tab', () => {
           resolved=${{
             kind: 'ready',
             data: {
-              config_path: null,
               default_route: null,
               default_runtime: null,
               runtimes,

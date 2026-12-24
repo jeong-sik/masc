@@ -105,6 +105,9 @@ let empty =
 let claims t = String_map.bindings t.claims
 let conflicts t = String_map.bindings t.conflicts
 let dispositions t = Fact_map.bindings t.dispositions
+let claim_text t claim_id = String_map.find_opt claim_id t.claims
+let conflict_description t conflict_id = String_map.find_opt conflict_id t.conflicts
+let disposition t fact = Fact_map.find_opt fact t.dispositions
 
 let fact_keeper_id = function
   | Ordinary { keeper_id; _ } | Source_bound { keeper_id; _ } -> keeper_id

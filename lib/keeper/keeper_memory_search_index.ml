@@ -175,16 +175,80 @@ let matched_once ~table ~match_param =
     match_param
 ;;
 
+(* One or two adjacent code points of a text, ASCII letters in lower case,
+   packed in one int so that walking a text allocates nothing. *)
+module Short_gram = struct
+  type t = int
+
+  let code_point_bits = 21
+  let no_code_point = Uchar.to_int Uchar.max + 1
+  let pair first second = (first lsl code_point_bits) lor second
+  let single code = pair code no_code_point
+
+  let code decoded =
+    let code = Uchar.to_int (Uchar.utf_decode_uchar decoded) in
+    if code < 0x80 then Char.code (Char.lowercase_ascii (Char.chr code)) else code
+  ;;
+
+  (* Every gram of [text], as often as it occurs. Bytes that are not UTF-8
+     belong to no gram and separate the code points around them. *)
+  let iter f text =
+    let length = String.length text in
+    let rec from at previous =
+      if at < length
+      then (
+        let decoded = String.get_utf_8_uchar text at in
+        let next = at + Uchar.utf_decode_length decoded in
+        if Uchar.utf_decode_is_valid decoded
+        then (
+          let code = code decoded in
+          f (single code);
+          if previous <> no_code_point then f (pair previous code);
+          from next code)
+        else from next no_code_point)
+    in
+    from 0 no_code_point
+  ;;
+
+  (* The gram a text must have to hold [term]. [None] when [term] is not
+     exactly one or two code points of valid UTF-8. *)
+  let of_term term =
+    let length = String.length term in
+    let code_at at =
+      if at >= length
+      then None
+      else (
+        let decoded = String.get_utf_8_uchar term at in
+        if Uchar.utf_decode_is_valid decoded
+        then Some (code decoded, at + Uchar.utf_decode_length decoded)
+        else None)
+    in
+    match code_at 0 with
+    | None -> None
+    | Some (first, next) when next = length -> Some (single first)
+    | Some (first, next) ->
+      (match code_at next with
+       | Some (second, stop) when stop = length -> Some (pair first second)
+       | Some _ | None -> None)
+  ;;
+
+  module Table = Hashtbl.Make (struct
+      type nonrec t = t
+
+      let equal = Int.equal
+      let hash gram = gram lxor (gram lsr code_point_bits)
+    end)
+end
+
 (* Which rows each short query term hits, kept for the life of one in-memory
    index (RFC curator-ranks-each-short-term-once). A term shorter than three
-   code points cannot match FTS5 trigrams, so it is compared with every claim.
-   The curator ranks thousands of queries against one index and the same short
-   terms recur across them, so each term is compared once and every later query
-   that holds it reads the rows. The judgement is
-   [String_util.contains_query_term_ci], the one a query applied to each row
-   before, so a query keeps the same rows and scores. The jobs that use one
-   index run one after another on the domain pool, so the table is never
-   written by two at once. *)
+   code points cannot match FTS5 trigrams, so it is compared with the claims
+   here. The curator ranks many queries against one index and the same short
+   terms recur across them, so each term is looked up once and every later
+   query that holds it reads the rows. The judgement is always
+   [String_util.contains_query_term_ci], which ignores ASCII case, so the table
+   is keyed by the lower-case term. The jobs that use one index run one after
+   another on the domain pool, so the table is never written by two at once. *)
 type short_term_rows =
   { claims : string array
   ; owners : string array
@@ -198,8 +262,52 @@ let short_term_rows texts =
   }
 ;;
 
+type sought_term =
+  { term : string
+  ; mutable judged : int  (** the last ordinal compared with [term] *)
+  ; mutable rows_rev : int list
+  }
+
+(* Find the rows of every term not looked up yet in one walk over the claims.
+   A claim can hold a term only if it has the term's gram, so only those claims
+   are judged. Comparing each new term with each claim instead read the whole
+   index once per term: about 1,200 terms for a batch of 128 facts. A term
+   without a gram is left to [rows_holding]. *)
+let look_up_together memo terms =
+  let sought = Short_gram.Table.create 256 in
+  List.iter
+    (fun term ->
+       let term = String.lowercase_ascii term in
+       if not (Hashtbl.mem memo.rows_of_term term)
+       then
+         Option.iter
+           (fun gram ->
+              Short_gram.Table.replace sought gram { term; judged = -1; rows_rev = [] })
+           (Short_gram.of_term term))
+    terms;
+  if Short_gram.Table.length sought > 0
+  then (
+    Array.iteri
+      (fun ordinal claim ->
+         Short_gram.iter
+           (fun gram ->
+              match Short_gram.Table.find_opt sought gram with
+              | Some entry when entry.judged < ordinal ->
+                entry.judged <- ordinal;
+                if String_util.contains_query_term_ci claim entry.term
+                then entry.rows_rev <- ordinal :: entry.rows_rev
+              | Some _ | None -> ())
+           claim)
+      memo.claims;
+    Short_gram.Table.iter
+      (fun _ entry ->
+         Hashtbl.replace memo.rows_of_term entry.term (Array.of_list (List.rev entry.rows_rev)))
+      sought)
+;;
+
 (* The ordinals whose claim holds [term], ascending. *)
 let rows_holding memo term =
+  let term = String.lowercase_ascii term in
   match Hashtbl.find_opt memo.rows_of_term term with
   | Some rows -> rows
   | None ->
@@ -444,6 +552,11 @@ let with_excluding_owners ~texts ~max_results f =
       let* db = table () in
       let* results, executed =
         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+          look_up_together memo
+            (List.concat_map
+               (fun (_, plan) ->
+                  Option.fold ~none:[] ~some:(fun plan -> plan.short_terms) plan)
+               compiled);
           let rec search_all results executed = function
             | [] -> Ok (List.rev results, executed)
             | (_, None) :: rest -> search_all ([] :: results) executed rest

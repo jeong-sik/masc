@@ -268,6 +268,39 @@ let test_short_term_rows_are_shared_by_later_queries () =
   Alcotest.(check (list int)) "a short term held twice counts twice" [ 2; 1; 0 ]
     (List.map fst (List.nth together 4))
 
+(* [with_excluding_owners] finds the rows of a call's new short terms in one
+   walk; [rank_many_excluding_owners] compares each term with each claim. The
+   two must answer alike whatever bytes the claims and terms hold. *)
+let test_short_terms_looked_up_together_rank_the_same () =
+  let ok = function Ok rows -> rows | Error error -> Alcotest.fail (Index.error_to_string error) in
+  let texts =
+    [ "writer", "DB cache, 50% of a가 나"
+    ; "reviewer", "가나다 PR12 ci"
+    ; "auditor", "CI가 끝났다. É é a"
+    ; "writer", "broken \xEA\xB0 가\xFF나 bytes"
+    ; "reviewer", "db\xFFci DB"
+    ; "auditor", ""
+    ]
+  in
+  let queries =
+    [ "nobody", "db DB ci"
+    ; "nobody", "가 나 가나 a가"
+    ; "writer", "% 0% . é É"
+    ; "nobody", "\xFF \xEA\xB0 가\xFF"
+    ; "reviewer", "a cache 다 끝"
+    ]
+  in
+  let alone =
+    List.map
+      (fun query ->
+         Index.rank_many_excluding_owners ~queries:[ query ] ~texts ~max_results:6 |> ok |> fst |> List.hd)
+      queries
+  in
+  let together, _ = Index.with_excluding_owners ~texts ~max_results:6 (fun ~rank -> rank queries) in
+  Alcotest.(check (list (list (pair int (float 0.0)))))
+    "the same rows, scores and order" alone (ok together);
+  Alcotest.(check bool) "every query finds a claim" true (List.for_all (fun rows -> rows <> []) alone)
+
 let rec remove_tree path =
   if Sys.is_directory path
   then (
@@ -394,6 +427,8 @@ let () =
       test_short_queries_and_pooled_close;
       Alcotest.test_case "short-term rows are shared by later queries" `Quick
       test_short_term_rows_are_shared_by_later_queries;
+      Alcotest.test_case "short terms looked up together rank the same" `Quick
+      test_short_terms_looked_up_together_rank_the_same;
       Alcotest.test_case "the transient and persistent indexes judge short terms alike" `Quick
       test_transient_ranks_like_the_persistent_like_path;
       Alcotest.test_case "persistent index uses mode 0600 and incremental auto_vacuum" `Quick

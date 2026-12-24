@@ -57,6 +57,16 @@ val conflicts : t -> (string * string) list
 val dispositions : t -> (fact_ref * disposition) list
 (** In Keeper, store, path and hash order. *)
 
+val claim_text : t -> string -> string option
+(** The claim a [claim_id] names. *)
+
+val conflict_description : t -> string -> string option
+(** The description a [conflict_id] names. *)
+
+val disposition : t -> fact_ref -> disposition option
+(** What the ledger decided about one fact, without listing every
+    disposition. *)
+
 val to_json : t -> Yojson.Safe.t
 
 val sha256 : t -> string

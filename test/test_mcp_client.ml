@@ -316,6 +316,133 @@ let test_tools_come_back_with_their_schemas () =
         {|{"type":"object","properties":{}}|}
         (Yojson.Safe.to_string second.input_schema)
 
+(* Jobs of the client's function [name] that a pool worker took. Work done in
+   place is not counted. *)
+let client_jobs_on_the_pool name =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+         String.ends_with ~suffix:("Mcp_client." ^ name) (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* The worker reads the same tools and the same tool answer as a read in
+   place, over two pages that name one tool twice. *)
+let test_answers_are_read_on_the_pool () =
+  let page body =
+    match Yojson.Safe.from_string body with
+    | `Assoc fields -> (
+        match List.assoc_opt "params" fields with
+        | Some (`Assoc params) -> List.assoc_opt "cursor" params
+        | Some _ | None -> None)
+    | _ -> None
+  in
+  let answers body =
+    let reply result =
+      response
+        (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":%s}|} (request_id body) result)
+    in
+    match method_of body, page body with
+    | "tools/call", _ -> reply {|{"content":[{"type":"text","text":"done"}],"isError":false}|}
+    | _, None ->
+        reply
+          {|{"tools":[{"name":"kept","description":"Kept"},{"name":"twice"}],"nextCursor":"b"}|}
+    | _, Some _ -> reply {|{"tools":[{"name":"twice"},{"name":"last"}]}|}
+  in
+  let client () =
+    let post, _, answer = recording () in
+    let client = connect_or_fail post answer in
+    answer := answers;
+    post, client
+  in
+  let read (post, client) =
+    let tools =
+      match Mcp_client.list_tools ~post client with
+      | Ok tools -> List.map (fun (t : Mcp_client.tool) -> t.name, t.description) tools
+      | Error err -> Alcotest.failf "tools/list failed: %s" (Mcp_client.error_to_string err)
+    in
+    let text =
+      match Mcp_client.call_tool ~post client ~name:"kept" ~arguments:(`Assoc []) with
+      | Ok (result : Mcp_client.tool_result) -> result.text
+      | Error err -> Alcotest.failf "tools/call failed: %s" (Mcp_client.error_to_string err)
+    in
+    tools, text
+  in
+  let read_answers = Alcotest.(pair (list (pair string string)) string) in
+  let in_place = read (client ()) in
+  check read_answers "read in place"
+    ([ "kept", "Kept"; "last", "" ], "done") in_place;
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let connected = client () in
+  let jobs () =
+    client_jobs_on_the_pool "rpc_attempt",
+    client_jobs_on_the_pool "catalog_with_deadline.append"
+  in
+  let answers_before, pages_before = jobs () in
+  check read_answers "the same from the pool" in_place (read connected);
+  let answers_after, pages_after = jobs () in
+  check Alcotest.int "two pages and one tool answer were parsed there" 3
+    (answers_after - answers_before);
+  check Alcotest.int "the tools of both pages were read there" 2 (pages_after - pages_before)
+
+(* The service answers a tool call while the only worker is busy, and the
+   caller is cancelled before the answer is parsed. The tool has run, so the
+   caller still gets its answer. *)
+let test_a_cancelled_caller_gets_the_answer_that_came () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let occupied, occupy = Eio.Promise.create () in
+  let release, release_worker = Eio.Promise.create () in
+  let answered, answer_came = Eio.Promise.create () in
+  let post, _, answer = recording () in
+  let client = connect_or_fail post answer in
+  (answer :=
+     fun body ->
+       let reply result =
+         response
+           (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":%s}|} (request_id body) result)
+       in
+       match method_of body with
+       | "tools/call" ->
+           Eio.Fiber.fork ~sw (fun () ->
+               Domain_pool.submit_cpu ~name:"occupying" pool (fun () ->
+                   Eio.Promise.resolve occupy ();
+                   Eio.Promise.await release));
+           Eio.Promise.await occupied;
+           Eio.Promise.resolve answer_came ();
+           reply {|{"content":[{"type":"text","text":"done"}],"isError":false}|}
+       | _ -> reply {|{"tools":[{"name":"kept"}]}|});
+  let caller = ref None in
+  let outcome = ref None in
+  Eio.Fiber.both
+    (fun () ->
+      match
+        Eio.Cancel.sub (fun context ->
+            caller := Some context;
+            outcome := Some (Mcp_client.call_tool ~post client ~name:"kept" ~arguments:(`Assoc [])))
+      with
+      | () -> ()
+      | exception Eio.Cancel.Cancelled Stdlib.Exit -> ())
+    (fun () ->
+      Eio.Promise.await answered;
+      check Alcotest.bool "the answer waits for the worker" true (Option.is_none !outcome);
+      Option.iter (fun context -> Eio.Cancel.cancel context Stdlib.Exit) !caller;
+      Eio.Promise.resolve release_worker ());
+  match !outcome with
+  | Some (Ok (result : Mcp_client.tool_result)) ->
+      check Alcotest.string "the tool's answer" "done" result.text
+  | Some (Error err) ->
+      Alcotest.failf "the answer was lost: %s" (Mcp_client.error_to_string err)
+  | None -> Alcotest.fail "the cancelled caller has no answer"
+
 (* Compact, the way a server sends it: one message on one [data:] line. *)
 let one_line json = Yojson.Safe.to_string (Yojson.Safe.from_string json)
 
@@ -1629,6 +1756,10 @@ let () =
       ( "tools",
         [ Alcotest.test_case "tools come back with their schemas" `Quick
             test_tools_come_back_with_their_schemas;
+          Alcotest.test_case "tool lists and answers are read on the pool" `Quick
+            test_answers_are_read_on_the_pool;
+          Alcotest.test_case "a cancelled caller gets the answer that came" `Quick
+            test_a_cancelled_caller_gets_the_answer_that_came;
           Alcotest.test_case "all tool pages and opaque cursors" `Quick
             test_all_tool_pages_are_read_with_opaque_cursors;
           Alcotest.test_case "repeated cursor remains opaque" `Quick

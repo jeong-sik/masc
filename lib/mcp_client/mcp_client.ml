@@ -451,7 +451,14 @@ let rpc_attempt ?discovery_version ?deadline ?(capabilities = `Assoc []) ~extra_
       else [ "content-type", "application/json" ]
     in
     let discovery_version = if status = 400 then discovery_version else None in
-    match Wire.select_http_reply ?discovery_version ~id:(`Int id) ~headers response.body with
+    (* A service's tool list or a tool's answer can run to hundreds of KB, so a
+       pool worker parses it. The service has already answered: a caller
+       cancelled meanwhile still gets the answer, as it did when this fiber
+       parsed it. *)
+    match
+      Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+        Wire.select_http_reply ?discovery_version ~id:(`Int id) ~headers response.body)
+    with
     | No_reply detail -> if success then Error (Failed (malformed detail)) else refused ()
     | Conflicting_reply detail -> Error (Conflicting (malformed detail))
     | Selected json ->
@@ -749,7 +756,10 @@ let catalog_with_deadline ~post ~deadline t =
     let* () = current () in
     Ok (next_request_id t.request_ids ~slot:t.request_ids.list_used ~primary:2)
   in
+  (* One page is one pool job. The pages are read one after another, so
+     [names] has one writer at a time. *)
   let append acc rows =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
     Ok (List.fold_left (fun acc row ->
       observe row;
       match tool_of_json ~era:t.era row with

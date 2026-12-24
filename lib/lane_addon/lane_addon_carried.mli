@@ -1,8 +1,8 @@
 (** The Lane Add-on packages this server carries: the DOS and MSX packages
     (RFC server-carries-its-machine-addon-packages 3.1) and the
-    candle-appraiser, webhook, camera, operator-quiz, signal-triggers and
-    trpg-table packages, whose worker is [masc-addon-worker] (add-on OCaml RFC
-    #60623 §3). Every one runs on the host.
+    candle-appraiser, webhook, camera, operator-quiz, signal-triggers,
+    trpg-table and vst-phrase packages, whose worker is [masc-addon-worker]
+    (add-on OCaml RFC #60623 §3). Every one runs on the host.
 
     A declaration names one with [package = "<name>"]. The server resolves it
     to the folder {!folder}, and attaches it only when that folder holds
@@ -12,7 +12,7 @@
 
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
-  | Signal_triggers | Trpg_table
+  | Signal_triggers | Trpg_table | Vst_phrase
 
 val all : id list
 
@@ -30,8 +30,8 @@ type file = { path : string; contents : string }
 
 val package_files : id -> file list
 (** The carried package in path order. The DOS and MSX packages carry
-    [lane.host.toml] and the [.md] files under [skills]. The webhook, camera
-    and signal-triggers packages carry their [lane.toml] alone; the
+    [lane.host.toml] and the [.md] files under [skills]. The webhook, camera,
+    signal-triggers and vst-phrase packages carry their [lane.toml] alone; the
     candle-appraiser, operator-quiz and trpg-table packages carry their
     [lane.toml] and the exact-output schemas under [schemas], which the
     manifest names, and the trpg-table package its Skill under [skills]. *)

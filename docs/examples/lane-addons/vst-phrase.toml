@@ -4,7 +4,7 @@
 id = "vst-phrase"
 operator_authority = true
 run_id = "native-midi-phrases"
-manifest_path = "../../../addons/vst-phrase/lane.toml"
+package = "vst-phrase"
 
 [[binding.sources]]
 source_id = "vst-phrase"

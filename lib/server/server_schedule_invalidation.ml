@@ -14,7 +14,7 @@ let start ~sw ~mono_clock =
     Atomic.incr notice_count;
     publish ~base_path
   in
-  let enqueue = Server_workspace_invalidation.start ~sw ~mono_clock ~publish in
+  let enqueue = Server_workspace_invalidation.start ~sw ~mono_clock ~name:"schedules" ~publish in
   Schedule_store.install_change_observer enqueue;
   Eio.Switch.on_release sw (fun () ->
     ignore (Schedule_store.replace_change_observer_if_current

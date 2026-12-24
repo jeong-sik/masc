@@ -4,7 +4,7 @@
 module Make (Key : Map.OrderedType) = struct
   module Keys = Set.Make (Key)
 
-  let start ~sw ~mono_clock ~publish =
+  let start ~sw ~mono_clock ~name ~publish =
     let pending = ref Keys.empty in
     let active = ref Keys.empty in
     let wake = Eio.Stream.create 1 in
@@ -32,9 +32,10 @@ module Make (Key : Map.OrderedType) = struct
           (match exn with
            | Eio.Cancel.Cancelled _ -> Eio.Fiber.check ()
            | _ -> ());
-          (* A transport exception can contain source data; the event itself
-             carries no rows, and logs must not expose confirmation tokens. *)
-          Log.Server.warn "workspace invalidation publish failed; retrying";
+          (* The text of a transport exception can contain source data, such as
+             a confirmation token, so the log names the exception and no more. *)
+          Log.Server.warn "%s: workspace invalidation publish failed (%s); retrying"
+            name (Printexc.exn_slot_name exn);
           Eio.Time.Mono.sleep mono_clock delay;
           attempt (Server_observation_retry.next_delay_s delay)
       in
@@ -68,8 +69,8 @@ end
 
 module Workspaces = Make (String)
 
-let start ~sw ~mono_clock ~publish =
-  let enqueue = Workspaces.start ~sw ~mono_clock
+let start ~sw ~mono_clock ~name ~publish =
+  let enqueue = Workspaces.start ~sw ~mono_clock ~name
       ~publish:(fun base_path -> publish ~base_path) in
   fun ~base_path -> enqueue base_path
 ;;

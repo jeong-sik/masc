@@ -392,7 +392,7 @@ let test_a_change_joins_a_key_that_still_waits () =
       let order = ref [] in
       let note entry = order := entry :: !order in
       let enqueue =
-        Notices.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env)
+        Notices.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env) ~name:"letters"
           ~publish:(fun key -> note ("publish " ^ key))
       in
       List.iter enqueue [ "a"; "b"; "c" ];

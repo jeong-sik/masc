@@ -247,10 +247,6 @@ module Code : sig
     | Conversation_not_deleted
     | Server_unavailable
 
-  type shared_board =
-    | Invalid_board_comment_page
-    | Unsupported_board_post_response_format
-
   type keeper_read =
     | Keeper_efficiency_invalid_month
     | Keeper_efficiency_invalid_active_only
@@ -334,7 +330,6 @@ module Code : sig
     | Memory_act of memory_act
     | Key_account of key_account
     | Preview_keeper of preview_keeper
-    | Shared_board of shared_board
     | Keeper_read of keeper_read
     | Observer of observer
     | Runtime_config of runtime_config

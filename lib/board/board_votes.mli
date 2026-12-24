@@ -303,27 +303,11 @@ val get_all_karma : store -> (string * int) list
 val available_flairs : (string * string * string) list
 (** Curated flair catalogue.  Each entry is
     [(name, emoji, label)] (e.g. [("insight", "💡",
-    "Insight")]).  Consumed by the dashboard badge renderer
-    and by {!flair_to_yojson} when serialising a
-    karma-enriched post. *)
+    "Insight")]), read by {!extract_flair}. *)
 
 val extract_flair : string -> (string * string * string) option
 (** Extract the first known [\[flair:<name>\]] tag from post content,
     returning [(name, emoji, label)] when it matches {!available_flairs}. *)
-
-val flair_to_yojson :
-  string * string * string -> Yojson.Safe.t
-(** Wire encoder for a single flair entry.  Emits
-    [`Assoc [("name", _); ("emoji", _); ("label", _)]]. *)
-
-val post_to_yojson_with_karma :
-  post -> author_karma:int -> Yojson.Safe.t
-(** Karma-enriched serialiser used by the dashboard:
-    extends {!post_to_yojson} with [author_karma],
-    caller-supplied [classification_reason] when present in metadata,
-    extracted [flair], and a
-    pre-computed [score = votes_up - votes_down] so the
-    client does not have to derive it. *)
 
 val get_karma_by_post : store -> (string * (string * int) list) list
 (** Cached recipient -> parent post -> earned delta, sharing the lifetime and

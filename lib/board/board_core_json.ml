@@ -6,8 +6,6 @@ include Board_core_classify
 (** {1 JSON Serialization} *)
 
 let post_to_yojson = Board_content_json.post_to_yojson
-let post_origin_to_yojson = Board_content_json.post_origin_to_yojson
-let post_close_state_to_yojson = Board_content_json.post_close_state_to_yojson
 let comment_to_yojson = Board_content_json.comment_to_yojson
 let audience_to_yojson = Board_content_json.audience_to_yojson
 

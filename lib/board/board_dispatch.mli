@@ -399,9 +399,6 @@ val search : reader:Board_access.reader ->
   limit:int ->
   Board.post list
 
-val post_to_yojson_with_karma :
-  Board.post -> author_karma:int -> Yojson.Safe.t
-
 (** {1 Comments} *)
 
 val add_comment :
@@ -497,13 +494,6 @@ val toggle_reaction : reader:Board_access.reader ->
   emoji:string ->
   (reaction_write, Board.board_error) Result.t
 
-val list_reactions : reader:Board_access.reader ->
-  target_type:Board.reaction_target_type ->
-  target_id:string ->
-  ?user_id:string ->
-  unit ->
-  (Board.reaction_summary list, Board.board_error) Result.t
-
 val list_reactions_batch : reader:Board_access.reader ->
   targets:(Board.reaction_target_type * string) list ->
   ?user_id:string ->
@@ -541,19 +531,10 @@ val get_agent_karma : reader:Board_access.reader -> agent_name:string -> int
 
 (** {1 Aggregates} *)
 
-val list_hearths
-  :  reader:Board_access.reader
-  -> ?choose:(Board.post -> bool)
-  -> ?exclude_system:bool
-  -> ?exclude_automation:bool
-  -> unit
-  -> (string * int) list
-(** Aggregates hearth counts over the same typed post-kind filter axis used by
-    [list_posts]. Omitted filters preserve the complete Board aggregate. Most
-    posts first, then by name. It schedules the periodic sweep and flush, as
-    [list_posts] does. [choose] counts only the posts it accepts, as in
-    [list_posts]: it runs under the Board lock and must neither call the Board
-    nor raise. *)
+val list_hearths : reader:Board_access.reader -> unit -> (string * int) list
+(** How many of the posts the reader can read each hearth holds, most posts
+    first, then by name. It schedules the periodic sweep and flush, as
+    [list_posts] does. *)
 
 val stats : reader:Board_access.reader -> unit -> Yojson.Safe.t
 (** Board snapshot ([post_count] / [comment_count] / per-author /

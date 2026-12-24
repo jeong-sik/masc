@@ -19,17 +19,6 @@ let invalidate_planning_projections ?base_path () =
   Graphql_api.invalidate_planning_cache ?base_path ()
 ;;
 
-(* Every cached projection of the board store. A board write drops all of
-   them so the SSE-triggered refetch reads the write instead of the
-   previous projection for the rest of the TTL. *)
-let board_projection_cache_prefixes =
-  [ "board:list:"; "board:hearths:" ]
-;;
-
-let invalidate_board_projections () =
-  List.iter Dashboard_cache.invalidate_prefix board_projection_cache_prefixes
-;;
-
 (* The directory the cached state actually lives in, so the cache is
    partitioned exactly like the store it caches. A constant partition once let
    a scope switch serve the previous workspace's projection (#24504). *)

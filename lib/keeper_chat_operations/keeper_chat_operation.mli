@@ -80,8 +80,8 @@ type t =
 
 val state_to_string : state -> string
 (** Lowercase label for logs and for the replies that only acknowledge a
-    submission: the board context inference response, the Keeper message tool
-    result and the channel gate's reply text. The operation API spells the
+    submission: the Keeper message tool result and the channel gate's reply
+    text. The operation API spells the
     state with {!State_name.to_wire}. *)
 
 val is_terminal : state -> bool

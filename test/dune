@@ -846,7 +846,7 @@
   test_env_keeper_scrub
   test_keeper_wire_capture
   test_board_rest_routes
-  test_board_context_inference_resolution
+  test_runtime_param_changes
   test_runtime_model_input_tail_window
   test_keeper_model_input_demotion
   test_keeper_message_measurement_memo
@@ -1190,7 +1190,7 @@
   test_log_severity_outcome_level
   test_keeper_wire_capture
   test_board_rest_routes
-  test_board_context_inference_resolution
+  test_runtime_param_changes
   test_runtime_model_input_tail_window
   test_keeper_model_input_demotion
   test_keeper_message_measurement_memo

@@ -10,11 +10,6 @@ val invalidate_planning_projections : ?base_path:string -> unit -> unit
 (** Invalidate the GraphQL [Query.planning] snapshot cache for the given
     workspace (or across all workspaces when omitted, as on Task mutations). *)
 
-val invalidate_board_projections : unit -> unit
-(** Drop every cached board projection. Called on each board write so the
-    next read, including the one the [notifications/board] SSE event
-    triggers in the dashboard, computes from the store. *)
-
 val dashboard_cache_key : Workspace.config -> string -> string -> string
 val dashboard_query_cache_key :
   Workspace.config -> string -> (string * string option) list -> string

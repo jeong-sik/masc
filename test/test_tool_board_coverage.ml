@@ -398,26 +398,6 @@ let json_member_string json key =
   | `String value -> value
   | _ -> Alcotest.failf "expected string field %s" key
 
-let json_member_int json key =
-  match Yojson.Safe.Util.member key json with
-  | `Int value -> value
-  | _ -> Alcotest.failf "expected int field %s" key
-
-let json_member_bool json key =
-  match Yojson.Safe.Util.member key json with
-  | `Bool value -> value
-  | _ -> Alcotest.failf "expected bool field %s" key
-
-let json_member_list json key =
-  match Yojson.Safe.Util.member key json with
-  | `List values -> values
-  | _ -> Alcotest.failf "expected list field %s" key
-
-let json_lacks_field json key =
-  match json with
-  | `Assoc fields -> not (List.mem_assoc key fields)
-  | _ -> false
-
 (* keeper-ness is a registry lookup, not a name shape. With no
    registered keeper, the old wrapper spelling is an ordinary agent name —
    nothing is recovered from the string. *)
@@ -442,138 +422,6 @@ let test_board_actor_identity_keeps_non_keeper_agent () =
   Alcotest.(check string) "key" "agent:codex" (json_member_string json "key");
   Alcotest.(check string) "source" "raw_agent"
     (json_member_string json "source")
-
-let test_board_dashboard_json_embeds_reaction_summaries () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let post =
-    match
-      Board_dispatch.create_post ~author:"reaction-author"
-        ~content:"reactable post" ~post_kind:Board.Human_post ()
-    with
-    | Ok post -> post
-    | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
-  in
-  let post_id = Board.Post_id.to_string post.id in
-  (match
-     Board_dispatch.toggle_reaction ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_post
-       ~target_id:post_id ~user_id:"reactor" ~emoji:"🚀"
-   with
-   | Ok _ -> ()
-   | Error e -> Alcotest.fail (Board.show_board_error e));
-  let comment =
-    match
-      Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id ~author:"commenter"
-        ~content:"reactable comment" ()
-    with
-    | Ok comment -> comment
-    | Error e -> Alcotest.fail (Board.show_board_error e)
-  in
-  let comment_id = Board.Comment_id.to_string comment.id in
-  (match
-     Board_dispatch.toggle_reaction ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_comment
-       ~target_id:comment_id ~user_id:"reactor" ~emoji:"👏"
-   with
-   | Ok _ -> ()
-   | Error e -> Alcotest.fail (Board.show_board_error e));
-  let post_reactions =
-    Server_utils.board_reactions_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:(Some "reactor") ~post_id
-  in
-  let post_json =
-    Server_utils.board_post_dashboard_json ?reactions:post_reactions
-      ~author_karma:0 post
-  in
-  let post_summary =
-    match json_member_list post_json "reactions" with
-    | summary :: _ -> summary
-    | [] -> Alcotest.fail "expected post reaction summary"
-  in
-  Alcotest.(check string) "post reaction emoji" "🚀"
-    (json_member_string post_summary "emoji");
-  Alcotest.(check int) "post reaction count" 1
-    (json_member_int post_summary "count");
-  Alcotest.(check bool) "post reaction selected" true
-    (json_member_bool post_summary "reacted");
-  Alcotest.(check bool) "post reaction has one selection field" true
-    (json_lacks_field post_summary "has_reacted");
-  let comment_reactions =
-    Server_utils.board_reactions_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:(Some "reactor") ~comment_id
-  in
-  let comment_json =
-    Server_utils.board_comment_dashboard_json ?reactions:comment_reactions comment
-  in
-  let comment_summary =
-    match json_member_list comment_json "reactions" with
-    | summary :: _ -> summary
-    | [] -> Alcotest.fail "expected comment reaction summary"
-  in
-  Alcotest.(check string) "comment reaction emoji" "👏"
-    (json_member_string comment_summary "emoji");
-  Alcotest.(check bool) "comment reaction selected" true
-    (json_member_bool comment_summary "reacted");
-  Alcotest.(check bool) "comment reaction has one selection field" true
-    (json_lacks_field comment_summary "has_reacted")
-
-(* task-1758/#39356 completion criterion 4: the dashboard/TUI-facing post
-   JSON must show closed state and successor. board_post_dashboard_json
-   goes through Board_dispatch.post_to_yojson_with_karma, a hand-rolled
-   encoder that does NOT derive from the same record as post_to_yojson, so
-   adding the field to Board.post alone does not put it on this wire shape
-   -- this test would have caught that gap directly. *)
-let test_board_dashboard_json_shows_closed_state_and_successor () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let post =
-    match
-      Board_dispatch.create_post ~author:"dashboard-close-author"
-        ~content:"closeable dashboard post" ~post_kind:Board.Human_post ()
-    with
-    | Ok post -> post
-    | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
-  in
-  let post_id = Board.Post_id.to_string post.id in
-  let open_json =
-    Server_utils.board_post_dashboard_json ~author_karma:0 post
-  in
-  Alcotest.(check bool) "open post has no closed key" true
-    (json_lacks_field open_json "closed");
-  let successor =
-    match
-      Board_dispatch.create_post ~author:"dashboard-close-author"
-        ~content:"successor post" ~post_kind:Board.Human_post ()
-    with
-    | Ok post -> post
-    | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
-  in
-  let successor_id = Board.Post_id.to_string successor.id in
-  (match
-     Board_votes.set_closed (Board.global ()) ~post_id
-       ~closed_by:"dashboard-close-author"
-       ~successor:(Board.Successor successor_id)
-       ~summary:"wrapped up on the dashboard" ()
-   with
-   | Ok () -> ()
-   | Error e -> Alcotest.fail (Board.show_board_error e));
-  let closed_post =
-    match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
-    | Ok p -> p
-    | Error e -> Alcotest.fail (Board.show_board_error e)
-  in
-  let closed_json =
-    Server_utils.board_post_dashboard_json ~author_karma:0 closed_post
-  in
-  let closed_field = Yojson.Safe.Util.member "closed" closed_json in
-  (match closed_field with
-   | `Assoc _ -> ()
-   | _ -> Alcotest.fail "expected a closed object on the dashboard JSON");
-  Alcotest.(check string) "dashboard closed_by" "dashboard-close-author"
-    (json_member_string closed_field "closed_by");
-  Alcotest.(check string) "dashboard successor_id" successor_id
-    (json_member_string closed_field "successor_id");
-  Alcotest.(check string) "dashboard summary" "wrapped up on the dashboard"
-    (json_member_string closed_field "summary")
 
 let test_inline_board_post_author_rewrites_caller_claim () =
   let args =
@@ -4415,12 +4263,6 @@ let () =
             `Quick test_board_actor_identity_is_registry_backed;
           Alcotest.test_case "board actor identity keeps non-keeper agent"
             `Quick test_board_actor_identity_keeps_non_keeper_agent;
-          Alcotest.test_case "board dashboard json embeds reaction summaries"
-            `Quick test_board_dashboard_json_embeds_reaction_summaries;
-          Alcotest.test_case
-            "board dashboard json shows closed state and successor"
-            `Quick
-            test_board_dashboard_json_shows_closed_state_and_successor;
           Alcotest.test_case "MCP runtime board post author rewrites caller claim"
             `Quick test_inline_board_post_author_rewrites_caller_claim;
         ] );

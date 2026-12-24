@@ -56,30 +56,7 @@ val take : int -> 'a list -> 'a list
 val drop : int -> 'a list -> 'a list
 (** [drop n xs] is [List.drop n xs], symmetric with {!take}. *)
 
-(** {1 Board sort helpers} *)
-
-val board_sort_order_of_request :
-  Httpun.Request.t -> Board_dispatch.sort_order
-(** [board_sort_order_of_request request] reads [sort_by] query
-    param and resolves it through
-    {!Board_dispatch.sort_order_of_string_opt}.  Missing or
-    invalid values fall back to {!Board_dispatch.Hot} — graceful
-    UI degradation, not silent data corruption. *)
-
-val board_sort_label : Board_dispatch.sort_order -> string
-(** Thin alias over {!Board_dispatch.sort_order_to_string}. *)
-
-(** {1 Board post / comment filtering} *)
-
-(** [filter_board_posts ~exclude_system ~exclude_automation posts]
-    applies {!Board.post_matches_filters} to every entry. *)
-
-(** [5200] — the upper bound on [base_fetch] when either filter
-    flag is active.  Pinned because the dashboard pagination
-    contract depends on it: the worst-case fetch fans out to 5200
-    rows when both filters are on, then the page is sliced.  A
-    future "let's bump the window" change must orchestrate with
-    the dashboard scroll-buffer behaviour. *)
+(** {1 Board page size} *)
 
 val board_fetch_limit :
   exclude_system:bool ->
@@ -90,8 +67,8 @@ val board_fetch_limit :
 (** [board_fetch_limit ~exclude_system ~exclude_automation ~limit
     ~offset] computes the underlying fetch size.  Without any
     filter, returns [limit + offset].  With either filter active,
-    returns [max (limit + offset) max_filtered_board_window] so
-    downstream filtering has enough rows to slice. *)
+    returns at least 5200 so downstream filtering has enough rows to
+    slice. *)
 
 (** {1 Board actor identity}
 
@@ -102,48 +79,17 @@ val board_fetch_limit :
     keeper_name. Misses fall through as [`agent`] kind with
     [source: "raw_agent"]. *)
 
-(** The identity's [key] is [keeper:<keeper_name>] for a registry keeper,
-    whose name is already lowercase, and [agent:<lowercased trimmed raw>]
-    otherwise.  Used by the dashboard's actor-aggregation pipeline. *)
-
-(** [board_actor_keeper_identity raw] returns
-    [Some (keeper_name, source)] when [raw] is a registry keeper
-    name, [None] otherwise.  [source] is one of the two literals
-    listed above — operator runbooks grep on these. *)
-
 val board_actor_identity_json : string -> Yojson.Safe.t
 (** [board_actor_identity_json raw] renders the resolved identity
     as a JSON object with fields [kind] (["keeper"] or ["agent"])
-    / [id] / [key] / [display_name] / [raw] / [source]. *)
+    / [id] / [key] / [display_name] / [raw] / [source].  [key] is
+    [keeper:<keeper_name>] for a registry keeper, whose name is already
+    lowercase, and [agent:<lowercased trimmed raw>] otherwise. *)
 
 val board_actor_entity : string -> Activity_graph.entity_ref
 (** [board_actor_entity raw] returns the graph entity (kind +
     id pair) for graph-API consumers — the same resolution logic
     as {!board_actor_identity_json} but in the graph-typed shape. *)
-
-val board_voter_query : Httpun.Request.t -> string option
-(** Reads the board [voter] query parameter, trimmed; [None] when it is
-    absent or blank. *)
-
-val board_current_vote_for_post :
-  reader:Masc_board_handlers.Board_access.reader ->
-  voter:string option -> post_id:string -> Board.vote_direction option option
-(** [None] omits vote-state fields when no voter was supplied or the vote is
-    unavailable. [Some None] is a known absence from a readable vote model. *)
-
-val board_current_vote_for_comment :
-  reader:Masc_board_handlers.Board_access.reader ->
-  voter:string option -> comment_id:string -> Board.vote_direction option option
-(** Same observation rule as {!board_current_vote_for_post}. *)
-
-val board_reactions_for_post :
-  reader:Masc_board_handlers.Board_access.reader ->
-  voter:string option -> post_id:string -> Board.reaction_summary list option
-
-val board_reactions_for_comment :
-  reader:Masc_board_handlers.Board_access.reader ->
-  voter:string option -> comment_id:string -> Board.reaction_summary list option
-(** None preserves an unavailable reaction observation; Some [] is known empty. *)
 
 val board_reactions_batch :
   reader:Masc_board_handlers.Board_access.reader ->
@@ -157,7 +103,8 @@ val board_reactions_lookup :
   ((Board.reaction_target_type * string) * Board.reaction_summary list) list option ->
   Board.reaction_target_type * string ->
   Board.reaction_summary list option
-(** Preserve unavailable rows through the optional dashboard serializer fields. *)
+(** [None] for every target when the batch could not be read, and [Some []] for
+    one it read and found no reactions on. *)
 
 val board_current_vote_lookup :
   reader:Masc_board_handlers.Board_access.reader ->
@@ -165,50 +112,9 @@ val board_current_vote_lookup :
   targets:(Board.reaction_target_type * string) list ->
   Board.reaction_target_type * string ->
   Board.vote_direction option option
-(** {!board_current_vote_for_post} and {!board_current_vote_for_comment} for
-    many targets from one reading of the Board, made when [targets] is given. A
-    target that was not in [targets] has no known vote. *)
-
-(** {1 Dashboard helpers} *)
-
-val board_comment_dashboard_json :
-  ?base_path:string ->
-  ?current_vote:Board.vote_direction option ->
-  ?reactions:Board.reaction_summary list ->
-  Board.comment ->
-  Yojson.Safe.t
-(** [board_comment_dashboard_json c] renders a comment with the
-    [author_identity] field appended for dashboard inspection. *)
-
-val board_post_dashboard_json :
-  ?base_path:string ->
-  ?current_vote:Board.vote_direction option ->
-  ?reactions:Board.reaction_summary list ->
-  author_karma:int ->
-  Board.post ->
-  Yojson.Safe.t
-(** [board_post_dashboard_json ~author_karma p] renders a post
-    with explicit operator-visible fields:
-
-    - [title] / [body] (raw strings, not the SDK's structured
-      shape).
-    - [votes] = [votes_up - votes_down] (a single net score).
-    - [comment_count] = [reply_count].
-    - [created_at_iso] / [updated_at_iso] via {!iso8601_of_unix}.
-    - [hearth_count] = 0 or 1 (boolean-as-int for the dashboard's
-      column that aggregates across multiple hearths).
-    - [author_identity] from {!board_actor_identity_json}.
-
-    The base fields [title] / [votes] / [comment_count] /
-    [created_at_iso] / [updated_at_iso] / [hearth_count] are
-    {b removed} from the underlying [post_to_yojson_with_karma]
-    output and re-injected with the dashboard-specific shapes —
-    so the dashboard never sees the SDK's structured shapes by
-    accident. *)
-
-(** [dashboard_compact_mode request] returns [true] iff the
-    [mode] query param equals ["compact"] (case-insensitive,
-    trimmed). *)
+(** The voter's vote on each target, from one reading of the Board made when
+    [targets] is given. [None] where the vote is not known: there is no voter,
+    the target was not in [targets], or the Board could not be read. *)
 
 (** {1 Path-param extraction} *)
 

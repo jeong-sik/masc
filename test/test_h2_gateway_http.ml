@@ -646,8 +646,6 @@ let test_board_workspace_admission () =
       let expected = [ "expected_base_path", [ base ]; "expected_masc_root", [ root ] ] in
       let foreign = [ "expected_base_path", [ base ^ "/foreign" ]; "expected_masc_root", [ root ] ] in
       let receipt = Masc.Workspace.read_precondition_admission_header in
-      (* A Board read requires CanReadState, which a Player lacks (D2). *)
-      let read_as token path fields = request_with_headers ~token ~meth:`GET client (target path fields) in
       Masc.Board.reset_global_for_test ();
       Masc.Board_dispatch.reset_for_test ();
       Result.get_ok (Masc.Board_dispatch.init_jsonl ~base_path:base
@@ -656,21 +654,28 @@ let test_board_workspace_admission () =
           ~post_kind:Masc.Board.System_post () with
         | Ok post -> post
         | Error error -> fail (Masc.Board.Post_publication_failure.to_string error) in
-      let board = "/api/v1/board/" ^ Masc.Board.Post_id.to_string post.id ^ "?format=flat" in
-      let board_target fields = Uri.with_query (Uri.of_string board) (("format", ["flat"]) :: fields) |> Uri.to_string in
-      let read_board_anon fields = request_with_headers ~meth:`GET client (board_target fields) in
-      let read_board fields = request_with_headers ~token:reader ~meth:`GET client (board_target fields) in
-      let code, _, _ = read_board_anon expected in
+      (* [/graphql] requires a signed-in reader, and a Player is not one (D2). *)
+      let board_query fields =
+        ("query",
+         [ Printf.sprintf "{ boardPost(id: %S) { ... on BoardPostFound { post { body } } } }"
+             (Masc.Board.Post_id.to_string post.id) ]) :: fields in
+      let read_board ?token fields =
+        request_with_headers ?token ~meth:`GET client (target "/graphql" (board_query fields)) in
+      let code, _, _ = read_board expected in
       check int "anonymous Board read requires authentication" 401 code;
-      let code, headers, _ = read_board expected in
+      let code, headers, body = read_board ~token:reader expected in
       check int "bound Board original is readable" 200 code;
+      check string "and is the post" "original"
+        Yojson.Safe.Util.(
+          Yojson.Safe.from_string body |> member "data" |> member "boardPost" |> member "post"
+          |> member "body" |> to_string);
       check bool "bound Board original attests workspace" true (List.mem receipt headers);
-      let code, headers, _ = read_board foreign in
+      let code, headers, _ = read_board ~token:reader foreign in
       check int "foreign Board original is refused before lookup" 409 code;
       check bool "foreign Board original has no receipt" false (List.mem receipt headers);
-      let code, _, _ = read_as player board expected in
+      let code, _, _ = read_board ~token:player expected in
       check int "Player is denied on Board read" 403 code;
-      let code, _, _ = read_as player board foreign in
+      let code, _, _ = read_board ~token:player foreign in
       check int "Player is denied before workspace check on Board read" 403 code)
 
 
@@ -845,9 +850,6 @@ let test_a_credential_free_request_opens_a_path_by_its_kind () =
     ; "/graphql", false
     ; "/api/v1/status", false
     ; "/api/v1/openapi.json", false
-    ; "/api/v1/board/hearths", false
-    ; "/api/v1/board/sub-boards", false
-    ; "/api/v1/board/sub-boards/some-board", false
     ; "/api/v1/board/karma/ledger", false
     ]
 

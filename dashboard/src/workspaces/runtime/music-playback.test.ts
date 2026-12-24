@@ -38,10 +38,44 @@ const sounds = ({ notes, events }: Performance) => notes.map(({ id, port, channe
     before.filter(bytes => bytes[0]! >> 4 === 0xb && bytes[1] === 7).at(-1)?.[2]]
 })
 
+interface Wish { repeat: { startTick: number; endTick: number } | null; speed: number; metronome: boolean; countIn: boolean }
+type Asked = { how: 'play' | 'move'; tick: number; wish: Wish } | { how: 'change'; wish: Wish }
+interface Listener { began(): void; place(tick: number): void; ended(): void; loading(count: number): void; failed(error: Error, playing: boolean): void }
+
+/** A player without a sound, what it was asked for, and each song that it was given. */
+function quietPlayer(listener: Listener, given: (song: Performance) => void) {
+  const asked: Asked[] = []
+  let last = 0, busy = false, song: Uint8Array | null = null
+  async function tell(make: () => Promise<Uint8Array>, order: Asked) {
+    const id = ++last, waits = asked.push(order) && (order.how !== 'change' || !busy)
+    busy = true
+    const bytes = await make()
+    if (id !== last) return
+    if (bytes !== song) given(midiSourcePattern(importMidiSource(bytes)) as Performance)
+    song = bytes
+    if (waits) listener.began()
+  }
+  return {
+    asked, listener,
+    play: (make: () => Promise<Uint8Array>, wish: Wish, tick: number) => void tell(make, { how: 'play', wish, tick }),
+    change: (make: () => Promise<Uint8Array>, wish: Wish) => { if (busy) void tell(make, { how: 'change', wish }) },
+    move: (make: () => Promise<Uint8Array>, wish: Wish, tick: number) => { if (busy) void tell(make, { how: 'move', wish, tick }) },
+    stop() { last += 1; busy = false },
+    close() {},
+  }
+}
+
+/** How the only note of a preview sounds. */
+const soundOf = ({ events }: Performance) => {
+  const last = (status: number, controller?: number) => events
+    .filter(({ kind, bytes }) => kind === 'channel' && bytes[0]! >> 4 === status && (controller === undefined || bytes[1] === controller)).at(-1)!.bytes
+  return { program: last(0xc)[1], level: last(0xb, 7)[2], pan: last(0xb, 10)[2] }
+}
+
 /** The page with one opened song, the songs it played and the pitches of each. */
 async function studio(song: { id: string }, firstTrack: string, reply?: (request: { op: string }) => unknown, drafts = new Map<string, unknown>()) {
-  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = [], players: { tickPosition: number; countInVolume?: number; metronomeVolume?: number }[] = []
-  let moved: (event: { currentTick: number }) => void = () => {}, announce = () => {}
+  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = [], players: ReturnType<typeof quietPlayer>[] = []
+  let announce = () => {}
   const host = document.createElement('main')
   document.body.append(host)
   const command = vi.fn(async (request: { op: string }) => {
@@ -54,34 +88,22 @@ async function studio(song: { id: string }, firstTrack: string, reply?: (request
       default: throw new Error('Unexpected command: ' + request.op)
     }
   })
-  const paused = 0, playing = 1
   close = mountStudio(host, {
     command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,
-    remember: (id: string, state: unknown) => { drafts.set(id, state) }, recall: (id: string) => drafts.get(id), playingState: playing, follow: (changed: () => void) => { announce = changed },
-    loadSoundFont: async () => new Uint8Array(),
-    previewMidi: (_channel: number, sound: unknown) => { previews.push(sound); return { notes: [] } },
-    readSmf: (bytes: Uint8Array) => midiSourcePattern(importMidiSource(bytes)),
-    swapSong: (synth: { loadMidiFile(song: Performance): void }, song: Performance) => synth.loadMidiFile(song),
-    createSynth() {
-      let changed: (event: { state: number }) => void = () => {}
-      const player = {
-        positionChanged: { on(listener: typeof moved) { moved = listener } }, finished: { on() {} },
-        stateChanged: { on(listener: typeof changed) { changed = listener } },
-        tickPosition: 0, loadSoundFont() {}, stop() {}, destroy() {}, pause() { changed({ state: paused }) },
-        loadMidiFile(file: Performance) {
-          if (!file.notes.length) return
-          files.push(file)
-          heard.push(file.notes.map(note => note.pitch))
-        },
-        play() { changed({ state: playing }); return true },
-      }
+    remember: (id: string, state: unknown) => { drafts.set(id, state) }, recall: (id: string) => drafts.get(id), follow: (changed: () => void) => { announce = changed },
+    createPlayer(listener: Listener) {
+      // The page has one player for single notes, and then one for the song.
+      const player = players.length === 0
+        ? quietPlayer(listener, note => previews.push(soundOf(note)))
+        : quietPlayer(listener, file => { files.push(file); heard.push(file.notes.map(note => note.pitch)) })
       players.push(player)
       return player
     },
   })
+  const [, player] = players
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe(firstTrack))
-  return { host, field, heard, files, previews, command, players, moveTo: (currentTick: number) => moved({ currentTick }), announce: () => announce() }
+  return { host, field, heard, files, previews, command, asked: player!.asked, moveTo: (tick: number) => player!.listener.place(tick), listener: player!.listener, announce: () => announce() }
 }
 
 const conflict = () => Object.assign(new Error('Saved by another editor'), { code: 'conflict', studioSaveDisposition: 'rejected' })
@@ -140,7 +162,7 @@ it('plays, mutes and edits an opened song without asking the host again', async 
 
 it('plays slower, repeats, clicks and counts in as chosen before, while it is prepared and while it plays', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
-  const { field, players } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+  const { field, asked } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
     ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
   const choose = (speed: string) => {
     field('speed').value = speed
@@ -148,24 +170,45 @@ it('plays slower, repeats, clicks and counts in as chosen before, while it is pr
   }
   field('countIn').click()
   field('play').click()
-  const [player] = players
   choose('.7')
   field('loop').click()
   field('seek').value = '960'
   field('seek').dispatchEvent(new Event('input'))
-  // alphaTab cannot go to a place in a player without a song.
-  expect(player).toMatchObject({ tickPosition: 0 })
-  expect(player).not.toHaveProperty('playbackSpeed')
-  expect(player).not.toHaveProperty('playbackRange')
+  expect(field('play').textContent).toBe('준비 취소')
   await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
-  expect(player).toMatchObject({ playbackSpeed: 0.7, metronomeVolume: 0, playbackRange: { startTick: 0, endTick: 1920 }, isLooping: true, tickPosition: 960 })
-  expect(player!.countInVolume).toBeGreaterThan(0)
+  const repeat = { startTick: 0, endTick: 1920 }
+  expect(asked.at(-1)).toEqual({ how: 'move', tick: 960, wish: { speed: 70, metronome: false, countIn: true, repeat } })
   choose('.5')
   field('countIn').click()
   field('metronome').click()
-  expect(player).toMatchObject({ playbackSpeed: 0.5, countInVolume: 0 })
-  expect(player!.metronomeVolume).toBeGreaterThan(0)
-  expect(players).toHaveLength(1)
+  expect(asked.at(-1)).toEqual({ how: 'change', wish: { speed: 50, metronome: true, countIn: false, repeat } })
+})
+
+it('says why nothing is heard, and that a new instrument is on its way', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, listener, asked } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  const shown = () => [field('play').textContent, field('message').textContent]
+  field('play').click()
+  listener.loading(1)
+  listener.loading(0)
+  expect(shown()).toEqual(['준비 취소', ''])
+  await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
+  listener.place(700)
+  listener.loading(1)
+  expect(shown()).toEqual(['일시정지', '바꾼 악기를 받고 있습니다. 그동안 앞의 소리로 이어집니다.'])
+  listener.loading(0)
+  expect(shown()).toEqual(['일시정지', ''])
+  // The song before goes on, and later it breaks off.
+  listener.failed(new Error('악기를 받지 못했습니다.'), true)
+  expect(shown()).toEqual(['일시정지', '악기를 받지 못했습니다.'])
+  listener.failed(new Error('소리 스레드가 멈췄습니다.'), false)
+  expect(shown()).toEqual(['재생', '소리 스레드가 멈췄습니다.'])
+  field('play').click()
+  expect(asked.at(-1)).toMatchObject({ how: 'play', tick: 700 })
+  await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
+  listener.ended()
+  expect([field('play').textContent, field('seek').value]).toEqual(['재생', '0'])
 })
 
 it('turns the page of a playing song only after a drag, which would carry the notes along', async () => {
@@ -957,10 +1000,9 @@ it('repeats a range to its end when the notes before it stop earlier', async () 
   expect(field('loop').getAttribute('aria-pressed')).toBe('true')
 })
 
-// The player finishes only by playing the last tick. Started after it, it waits in silence.
 it('starts where the page stands, and over again where nothing is left to play', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
-  const { field, players } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+  const { field, asked } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
     ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
   const goTo = (tick: string) => {
     field('seek').value = tick
@@ -969,35 +1011,36 @@ it('starts where the page stands, and over again where nothing is left to play',
   goTo('1920')
   field('play').click()
   await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
-  expect(players[0]!.tickPosition).toBe(0)
+  const last = () => asked.at(-1)
+  expect(last()).toMatchObject({ how: 'play', tick: 0 })
   goTo('1920')
-  expect(players[0]!.tickPosition).toBe(1919)
+  expect(last()).toMatchObject({ how: 'move', tick: 1919 })
 
   field('play').click()
+  expect(field('play').textContent).toBe('재생')
   field('loopA').value = '1'
   field('loopB').value = '2'
   field('loop').click()
   goTo('1200')
   field('play').click()
-  expect(field('play').textContent).toBe('일시정지')
-  expect(players[0]!.tickPosition).toBe(480)
-  // Placed before the range, the player would play it once and then nothing.
+  await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
+  expect(last()).toMatchObject({ how: 'play', tick: 480 })
+  // Before the range that repeats.
   goTo('0')
-  expect(players[0]!.tickPosition).toBe(480)
+  expect(last()).toMatchObject({ how: 'move', tick: 480 })
 
   // After the range in the pause, which is then taken off.
   field('play').click()
   goTo('1200')
-  expect(players[0]!.tickPosition).toBe(959)
   field('loop').click()
   field('play').click()
-  expect(players[0]!.tickPosition).toBe(1200)
+  expect(last()).toMatchObject({ how: 'play', tick: 1200 })
 
   field('stop').click()
   field('play').click()
+  expect(last()).toMatchObject({ how: 'play', tick: 0 })
   goTo('1920')
-  await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
-  expect(players[1]!.tickPosition).toBe(1919)
+  expect(last()).toMatchObject({ how: 'move', tick: 1919 })
 })
 
 // Beside a band's score each of these has Chrome lay the page out again for 30 ms,

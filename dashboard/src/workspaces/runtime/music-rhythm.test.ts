@@ -34,7 +34,7 @@ async function editor(song: Song = source, recordDiagnostic?: (event: string, ou
   document.body.append(host)
   const command = vi.fn(async (req: { op: string }) => reply?.(req) ?? (req.op === 'list' ? { projects: [song] } : song))
   close = mountStudio(host, { command, recordDiagnostic, arrangements, signal: new AbortController().signal, project: song.id,
-    remember() {}, recall() {} })
+    remember() {}, recall() {}, createPlayer: () => ({ play() {}, change() {}, move() {}, stop() {}, close() {} }) })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe('Bass'))
   const select = (id: string, value: string) => {

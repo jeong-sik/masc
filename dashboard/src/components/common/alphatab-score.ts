@@ -45,7 +45,7 @@ export function loadAlphaTab(): Promise<AlphaTabModule> {
   return cachedAlphaTabPromise
 }
 
-export function loadSoundFontBytes(): Promise<Uint8Array> {
+function loadSoundFontBytes(): Promise<Uint8Array> {
   if (!cachedSoundFontPromise) {
     cachedSoundFontPromise = fetch(soundFontUrl)
       .then((res) => {

@@ -507,13 +507,7 @@ let test_linked_frontier_and_staged_run_recovery () =
           |> Result.map_error Lane_addon_tool_request_owner.error_to_string) in
         ignore (get (Lane_addon_tool_request_owner.advance ~store ~expected:parent_record
           ~event:(P.Successor_intended successor)
-          |> Result.map_error Lane_addon_tool_request_owner.update_error_to_string));
-        let orphan = Yojson.Safe.to_string (`String "unreferenced interrupted retain") in
-        get (Lane_addon_store.save_tool_request_body store ~scope:"unused-scope"
-          ~request_digest:(Lane_addon_store.digest orphan) orphan);
-        let report = get (Lane_addon_original_body_inventory.run ~store
-          |> Result.map_error Lane_addon_original_body_inventory.error_to_string) in
-        Alcotest.(check int) "restart retains the unprotected body and staged Goal input" 1 report.unprotected_files);
+          |> Result.map_error Lane_addon_tool_request_owner.update_error_to_string)));
       let authority_calls, current_authority = counted_authority authority in
       let next () = match checked (W.frontier ~authority:current_authority ~store ~installation_id ~package_id
           ~goal_id:subject.goal_id ~request_id:subject.request_id ~new_run:(fun () ->

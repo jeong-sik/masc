@@ -369,17 +369,6 @@ val fold_startup_tool_request_owners :
     quiescent boundary. Staged entries must be owned regular single-link files,
     although their incomplete contents are not parsed. *)
 
-type tool_request_body_entry = private {
-  scope_directory : string;
-  request_digest : string;
-  snapshot : Unix.stats;
-}
-val tool_request_body_inventory_all : t -> (tool_request_body_entry list, string) result
-(** Inspect all published live bodies, verifying owned single-link files and
-    their content digests with bounded-memory streaming. Body contents are not
-    parsed. Incomplete owned regular atomic staging entries are preserved.
-    A malformed name, digest mismatch or unsafe or changing entry rejects the
-    entire inventory. *)
 val prune_empty_tool_request_body_scopes : t -> (int, string) result
 (** Remove empty 64-hex scope directories under [tool-request-bodies] using
     [rmdir] (never recursively). Returns [Ok 0] when [tool-request-bodies] is

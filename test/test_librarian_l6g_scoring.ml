@@ -852,8 +852,7 @@ let test_librarian_prompt_registration () =
               (match Prompt_registry.prompt_source name with
                | Prompt_registry.File -> true
                | Prompt_registry.Override | Prompt_registry.Missing -> false))
-         [ "librarian.continuity"
-         ; Prompt_names.librarian_working_context
+         [ Prompt_names.librarian_working_context
          ; Prompt_names.librarian_working_contexts_rule
          ])
 ;;

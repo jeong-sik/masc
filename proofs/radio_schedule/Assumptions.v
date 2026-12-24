@@ -15,5 +15,12 @@ Print Assumptions the_first_clash_is_one_of_an_hour.
 Print Assumptions a_refused_schedule_shares_a_presenter.
 Print Assumptions an_empty_hour_has_no_panel.
 Print Assumptions a_closed_channel_has_no_panel.
+Print Assumptions a_popped_up_channel_has_no_host_outside_its_programme.
+Print Assumptions naming_a_host_moves_no_hour.
+Print Assumptions the_hosted_programme_of_an_hour.
+Print Assumptions naming_a_host_changes_no_presenter.
+Print Assumptions a_timetable_decides_every_hour.
+Print Assumptions naming_a_host_breaks_no_rule.
+Print Assumptions a_timetable_keeps_the_schedule_right.
 Print Assumptions minutes_ok_pairs.
 Print Assumptions timed_windows_never_meet.

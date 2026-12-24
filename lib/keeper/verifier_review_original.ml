@@ -512,10 +512,14 @@ let content_to_json t =
     ]
 ;;
 
+(* The digest writes the whole original out again, evidence images included,
+   and every read of a retained attempt seals what it read. A fiber hands that
+   to the CPU pool; it reads nothing but [content]. *)
 let seal content =
   let digest =
-    let* canonical = Lane_addon_action.canonical (content_to_json content) in
-    Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical))
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      let* canonical = Lane_addon_action.canonical (content_to_json content) in
+      Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical)))
   in
   { content; digest }
 ;;

@@ -1162,7 +1162,10 @@ let load_tool_request t ~scope ~request_id ~name_body =
 (* A body is named by its bytes. Observe an existing file under this same
    serializer before writing: a retry must not erase conflicting evidence. *)
 let save_tool_request_body t ~scope ~request_digest bytes =
-  let* () = if String.equal (digest bytes) request_digest then Ok ()
+  (* Hashing a body of megabytes is work for the CPU pool, not for the fiber. *)
+  let named = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    String.equal (digest bytes) request_digest) in
+  let* () = if named then Ok ()
     else Error "a request body must be named by the digest of its bytes" in
   protect (fun () -> with_tool_request_owner_serialization t ~scope (fun () ->
     let* existing = tool_request_body t ~scope ~request_digest in

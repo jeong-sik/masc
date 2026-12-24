@@ -163,6 +163,18 @@ let pages folder =
   check "and is not listed" "finished" (state (read worker "large"));
   texts "the others still are" [ "id-0" ] (List.filteri (fun at _ -> at = 0) (ids (list_after worker None)))
 
+let smaller_replies folder =
+  let worker = start folder in
+  check "a large one waits" "pending" (state (submit worker (request ~prompt:(String.make 2000 'a') "a-large")));
+  check "a small one waits" "pending" (state (submit worker (request "b-small")));
+  let limit = 1000 in
+  let worker = start ~max_reply_bytes:limit folder in
+  texts "the large one does not hide the small one" [ "b-small" ] (ids (list_after worker None));
+  let too_large = `Assoc [ "status", `String "input_refused"; "kind", `String "request_body_refused" ] in
+  same "the large one is told that it is too large" too_large (get "result" (body (read worker "a-large")));
+  let worker = start folder in
+  same "that stays when replies grow again" too_large (get "result" (body (read worker "a-large")))
+
 let () =
   Alcotest.run "candle appraisal worker"
     [ "requests",
@@ -171,4 +183,5 @@ let () =
           "after a write in doubt the worker tells nothing", in_doubt;
           "only the server asks", who_asks;
           "a broken record is not an absent one", broken_record;
-          "the pages show each waiting request once", pages ] ]
+          "the pages show each waiting request once", pages;
+          "a request that no longer fits hides no other", smaller_replies ] ]

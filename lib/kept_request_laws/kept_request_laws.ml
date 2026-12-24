@@ -4,6 +4,11 @@
 let fst = function
 | (x, _) -> x
 
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
 
 
 module Nat =
@@ -26,6 +31,7 @@ type ('request, 'judgment) call =
 | Judge_this of caller * 'request * int * int * 'judgment * int
 | What_came_of_it
 | Here_is_the_judgment of 'judgment * int * int
+| Does_it_still_fit of int * int * 'judgment * int
 
 type refusal =
 | Only_the_operator_asks
@@ -90,7 +96,19 @@ let first_step mark_of same_mark same_judgment seen asked =
              if same_judgment before its
              then Say now
              else Refuse Another_judgment)
-        | None -> Refuse Nobody_asked))
+        | None -> Refuse Nobody_asked)
+     | Does_it_still_fit (alone, limit, too_large, told) ->
+       (match now with
+        | Some h ->
+          (match h with
+           | Waiting sent ->
+             if (<=) alone limit
+             then Say now
+             else if (<=) told limit
+                  then Write (Judged ((mark_of sent), too_large))
+                  else Refuse Too_large_to_tell
+           | Judged (_, _) -> Say now)
+        | None -> Say now))
   | Unsure -> Refuse Cannot_tell
 
 (** val after_write :
@@ -110,26 +128,25 @@ let still_to_list before after waiting =
   | Some last -> Stdlib.List.filter (fun one -> before last (fst one)) waiting
   | None -> waiting
 
-(** val fill : int -> int -> bool -> ('a1 * int) list -> 'a1 list option **)
+(** val what_fits : int -> int -> ('a1 * int) list -> ('a1 * int) list **)
 
-let fill limit =
-  let rec fill0 limit0 used is_first = function
-  | [] -> Some []
-  | p :: rest ->
-    let (one, size) = p in
-    let total =
-      (+) ((+) used size) (if is_first then 0 else Stdlib.Int.succ 0)
-    in
-    if (<=) total limit0
-    then (match fill0 limit0 total false rest with
-          | Some others -> Some (one :: others)
-          | None -> None)
-    else if is_first then None else Some []
-  in fill0 limit
+let what_fits limit empty waiting =
+  Stdlib.List.filter (fun one -> (<=) ((+) empty (snd one)) limit) waiting
+
+(** val fill : int -> int -> bool -> ('a1 * int) list -> 'a1 list **)
+
+let rec fill limit used is_first = function
+| [] -> []
+| p :: rest ->
+  let (one, size) = p in
+  let total = (+) ((+) used size) (if is_first then 0 else Stdlib.Int.succ 0)
+  in
+  if (<=) total limit then one :: (fill limit total false rest) else []
 
 (** val page :
     ('a1 -> 'a1 -> bool) -> int -> int -> 'a1 option -> ('a1 * int) list ->
-    'a1 list option **)
+    'a1 list **)
 
 let page before limit empty after waiting =
-  fill limit empty true (still_to_list before after waiting)
+  fill limit empty true
+    (still_to_list before after (what_fits limit empty waiting))

@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import type { AssistantStreamHost } from './chat-assistant-stream'
+import { createObserverFollower } from './chat-observer-follower'
+import type { ChatOperations } from './chat-operations'
+import {
+  confirmSubmission,
+  onSubmissionReleased,
+  projectConfirmedSubmission,
+  projectPendingSubmission,
+  releasedSubmissions,
+} from './chat-pending-submissions'
+import { createChatReads, type ChatRead, type ChatReadRun, type ChatReads } from './chat-reads'
+import type { BtwQuery } from './keeper-chat-btw'
+import type { ChatHistory } from './keeper-chat-history'
+import type { LiveTurnReadings } from './keeper-chat-live-turn'
+import type { ChatMessages } from './keeper-chat-messages'
+import type { ChatQueue } from './keeper-chat-queue'
+import type { ChatScope } from './keeper-chat-scope'
+import type { ChatSend } from './keeper-chat-send'
+import { fetchKeeperWaitingInventoryApi, parseKeeperLiveObserverEvent } from './keepers-api'
+import type { KeeperOwnership, KeeperWaitingInventoryData } from './types'
+
+/** Asks for reads from anywhere in the chat. It does nothing while no Keeper is followed. */
+interface ChatRefresh {
+  readonly refresh: (...reads: ChatRead[]) => void
+  readonly restart: (read: ChatRead) => void
+  readonly follow: (reads: ChatReads | null) => void
+}
+
+export function useChatRefresh(): ChatRefresh {
+  const followed = useRef<ChatReads | null>(null)
+  return {
+    refresh: useCallback((...reads: ChatRead[]) => followed.current?.refresh(...reads), []),
+    restart: useCallback((read: ChatRead) => followed.current?.restart(read), []),
+    follow: useCallback((reads: ChatReads | null) => {
+      followed.current = reads
+    }, []),
+  }
+}
+
+/**
+ * Keeps the chat of one Keeper current: reads what it shows, and reads again
+ * or draws along when the observer reports a change. Answers what the Keeper
+ * waits for.
+ */
+export function useChatLive(keeperName: string, ownership: KeeperOwnership | undefined, chat: {
+  readonly scope: ChatScope
+  readonly messages: ChatMessages
+  readonly history: ChatHistory
+  readonly queue: ChatQueue
+  readonly liveTurn: LiveTurnReadings
+  readonly operations: ChatOperations
+  readonly streamHost: AssistantStreamHost
+  readonly send: ChatSend
+  readonly btw: BtwQuery
+  readonly follow: ChatRefresh['follow']
+  readonly report: (problem: string | null) => void
+  readonly rereadAutonomous: () => void
+}): KeeperWaitingInventoryData | null {
+  const { scope, operations, streamHost, report, rereadAutonomous, follow } = chat
+  const { write, edit, drawn, updateEntry } = chat.messages
+  const { loadLatest, dropEarlierRead, clearCursor, markLoading } = chat.history
+  const { markAsked: markQueueAsked, load: loadQueue, reset: resetQueue } = chat.queue
+  const { receivePreview, invalidate: invalidateTurn, reset: resetTurn } = chat.liveTurn
+  const { abandon: abandonSend } = chat.send
+  const { abort: abortBtw, reset: resetBtw } = chat.btw
+  const [waiting, setWaiting] = useState<KeeperWaitingInventoryData | null>(null)
+  useEffect(() => setWaiting(null), [keeperName])
+
+  useEffect(() => {
+    let stopped = false
+    const isActive = () => !stopped && scope.shows(keeperName)
+
+    const confirmDeliveries = async (run: ChatReadRun) => {
+      const released = releasedSubmissions(keeperName).filter(([id]) => operations.streaming()?.operationId !== id)
+      await Promise.all(released.map(async ([id, candidate]) => {
+        const confirmed = await confirmSubmission(id, candidate, ownership, run)
+        if (confirmed === null) return
+        if (confirmed.terminal) reads.refresh('history', 'queue', 'waiting')
+        edit(keeperName, (entries) => projectConfirmedSubmission(entries, id, confirmed.submission))
+      }))
+    }
+    const readWaiting = async (run: ChatReadRun) => {
+      const result = await fetchKeeperWaitingInventoryApi(keeperName, run.signal)
+      if (run.isCurrent() && result.ok) setWaiting(result.value)
+    }
+
+    const reads = createChatReads({
+      isShown: () => scope.shows(keeperName),
+      onAsked: (asked) => {
+        if (asked.includes('queue')) markQueueAsked()
+      },
+      // Returns the read itself. A read asked for again goes out when the one
+      // before it settles, and another `async` around it would delay that.
+      read: (read, run) => {
+        switch (read) {
+          case 'history':
+            return loadLatest(run)
+          case 'queue':
+            return loadQueue(run, () => reads.isAskedAgain('queue'))
+          case 'delivery':
+            return confirmDeliveries(run)
+          case 'waiting':
+            return readWaiting(run)
+        }
+      },
+    })
+    follow(reads)
+
+    const recover = () => {
+      // The preceding connection's reads cannot settle this observation.
+      reads.abort()
+      dropEarlierRead()
+      invalidateTurn()
+      reads.refresh('history', 'queue', 'waiting', 'delivery')
+      rereadAutonomous()
+    }
+
+    const followOperation = createObserverFollower({
+      keeperName,
+      isActive,
+      operations,
+      messages: { drawn, edit, updateEntry },
+      streamHost,
+      refresh: reads.refresh,
+    })
+    const unsubscribeFrames = subscribeObserverFrames((frame) => {
+      const event = parseKeeperLiveObserverEvent(frame.event, frame.data, keeperName)
+      switch (event?.kind) {
+        case 'turn_preview':
+          if (event.ownerKey) receivePreview(event.ownerKey, event.preview)
+          break
+        case 'turn_changed':
+          invalidateTurn()
+          break
+        case 'turn_succeeded':
+          rereadAutonomous()
+          break
+        case 'chat_appended':
+          reads.refresh('history', 'delivery')
+          break
+        case 'waiting_changed':
+          reads.refresh('waiting')
+          if (event.queueChanged) reads.refresh('queue', 'delivery')
+          break
+        case 'chat_operation_event':
+          followOperation(event)
+          break
+        case undefined:
+          break
+      }
+    })
+    const unsubscribeResync = subscribeObserverResync(recover)
+    const unsubscribeReconnect = subscribeObserverReconnect(recover)
+    let epoch = currentSessionEpoch()
+    const unsubscribeEpoch = sessionEpoch.subscribe((nextEpoch) => {
+      if (nextEpoch === epoch) return
+      epoch = nextEpoch
+      operations.forget()
+      write(keeperName, () => [])
+      resetQueue()
+      clearCursor()
+      setWaiting(null)
+      resetTurn()
+      report(null)
+      markLoading()
+      resetBtw()
+      recover()
+    })
+    const unsubscribeReleased = onSubmissionReleased((target, asked) => {
+      if (!stopped && target === keeperName) reads.refresh(...asked)
+    })
+
+    markLoading()
+    report(null)
+    const released = releasedSubmissions(keeperName)
+    if (released.length > 0) {
+      write(keeperName, (entries) => released.reduce(
+        (shown, [id, submission]) => projectPendingSubmission(shown, id, submission),
+        entries,
+      ))
+    }
+    reads.refresh('history', 'queue', 'waiting', 'delivery')
+
+    return () => {
+      stopped = true
+      unsubscribeReleased()
+      reads.stop()
+      dropEarlierRead()
+      unsubscribeFrames()
+      unsubscribeResync()
+      unsubscribeReconnect()
+      unsubscribeEpoch()
+      operations.forget()
+      follow(null)
+      abandonSend()
+      abortBtw()
+    }
+    // `streamHost` changes with the Keeper's owner, whose rights decide what a reply may read.
+  }, [
+    keeperName, scope, operations, streamHost, follow, report, rereadAutonomous, write, edit, drawn, updateEntry,
+    loadLatest, dropEarlierRead, clearCursor, markLoading, markQueueAsked, loadQueue, resetQueue,
+    receivePreview, invalidateTurn, resetTurn, abandonSend, abortBtw, resetBtw,
+  ])
+
+  return waiting
+}

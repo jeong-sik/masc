@@ -8,6 +8,7 @@
  */
 
 import { html } from '../../lib/html'
+import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { formatElapsedCompact, formatWaitingSourceLabel } from './chat-blocks'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
 import type { KeeperWaitingInventoryData, KeeperWaitingRow } from './types'
@@ -105,9 +106,10 @@ export function compactWaitingPreviewText(text: string): string {
 
 export function KeeperWaitingStrip(props: {
   readonly inventory: KeeperWaitingInventoryData
-  readonly nowUnix: number
 }) {
-  const { inventory, nowUnix } = props
+  useNowSecondsTicker()
+  const nowUnix = nowSecondsSignal.value
+  const { inventory } = props
   const groups = groupWaitingRows(inventory.rows)
   const total = Math.max(inventory.total_row_count, inventory.rows.length)
   const unlisted = Math.max(0, total - inventory.rows.length)

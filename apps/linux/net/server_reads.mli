@@ -30,7 +30,7 @@ val history_path : keeper:string -> string list
 (** [api/v1/keepers/:k/chat/history/page], by segment. *)
 
 val history_page_limit : int
-(** 40 rows a page, as the Dashboard's keeper-chat-tab.ts and the Swift app. *)
+(** 40 rows a page, as the Dashboard's keeper-chat-history.ts and the Swift app. *)
 
 val whoami_path : string list
 (** [api/v1/auth/whoami], by segment. *)

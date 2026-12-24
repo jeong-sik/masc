@@ -5,6 +5,7 @@ import { stepBody } from '../models/changes'
 import type { Edit } from '../models/edit'
 import { accountsOfJob, offerOf, orderNamed, ownSteps, serviceNamed, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
 import { describeChanges, drawDescribed, drawStep, offersSaid, type StepDraft } from '../models/step-draft'
+import { modelWords } from '../models/words'
 import { takesPictures, unfitOf, unfitWords, votersOf, type Called, type ReviewRole, type Team } from './addon-role-plan'
 
 /** One place in a role. */
@@ -110,9 +111,14 @@ function unfitWordsOf(settings: ModelSettings, called: Called, draft: StepDraft)
 export function setReviewers(stored: ModelSettings, called: Called, seats: readonly Seat[], chosen: readonly StepDraft[]): Edit | null {
   const [first, ...rest] = seats
   if (!first) return null
+  // The reason stands beside whichever step is open, so among several it says whose it is.
+  const named = (draft: StepDraft, why: BilingualCopy | null): BilingualCopy | null => {
+    const model = modelWords(draft)
+    return why === null || chosen.length === 1 ? why : { ko: `${model.ko}: ${why.ko}`, en: `${model.en}: ${why.en}` }
+  }
   const misfit = [
     ...seats.flatMap(({ role }) => chosen.map((draft) => misfitOf(stored, role, draft))),
-    ...chosen.map((draft) => unfitWordsOf(stored, called, draft)),
+    ...chosen.map((draft) => named(draft, unfitWordsOf(stored, called, draft))),
   ].find((why) => why !== null)
   const who = rest.length === 0 ? seatWords(first)
     : { ko: `역할 ${seats.length}개의 첫 검수자`, en: `The first reviewer of ${seats.length} roles` }

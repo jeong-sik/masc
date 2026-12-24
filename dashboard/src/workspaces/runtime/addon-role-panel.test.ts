@@ -439,6 +439,15 @@ it.each([
   expect(studio.wrote).toEqual([])
 })
 
+it('names the model that cannot review while another step of the same reviewer is open', async () => {
+  const studio = new Studio().give('outline', [makeStep('antigravity', 'gemini-4-carbon-high', { ownAccounts: ['g'] }), glm])
+  studio.judged = { 'gemini-4-carbon-high': 'model_unsupported' }
+  mount(studio)
+  await press('설계 검수', /gemini-4-carbon-high/)
+  fireEvent.click((await editor()).getByRole('button', { name: /^2\s*glm-6/ }))
+  expect((await editor()).getByText('gemini-4-carbon-high: 이 모델은 이 일을 할 수 없습니다.')).toBeTruthy()
+})
+
 it('makes no team out of a reviewer that falls back on another model', async () => {
   const { studio } = mount(new Studio().give('outline', [opus, glm]).give('outline_peer', [sonnet]))
   await pick('설계 검수', '2명 모두 통과')

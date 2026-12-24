@@ -3,9 +3,12 @@ type kind = Memory_os | Librarian
 type pin_observation = Absent | Retired | Published of string
 
 let decode_pin body =
+  let open Result.Syntax in
   try match Yojson.Safe.from_string body with
   | `Null -> Ok Retired
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = ["artifact"; "generation"] ->
+  | json ->
+      let* fields = Json_decode_fields.object_fields ~context:"recall pin"
+          ~required:["generation"; "artifact"] json in
       (match List.assoc "generation" fields,
              Tool_output.normalized_artifact_ref_of_json (List.assoc "artifact" fields) with
        | `String generation, Tool_output.Decoded_normalized_artifact_ref _ ->
@@ -15,8 +18,6 @@ let decode_pin body =
        | `String _, (Tool_output.Not_normalized_artifact_ref | Invalid_normalized_artifact_ref _)
        | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _), _ ->
            Error "recall pin requires a generation and normalized artifact")
-  | `Assoc _ | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ ->
-      Error "recall pin requires a versioned publication or null"
   with Yojson.Json_error detail -> Error detail
 
 let current_path ~config ~keeper_id ~kind =

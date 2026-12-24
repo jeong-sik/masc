@@ -4,9 +4,6 @@
 
 type fields = (string * Yojson.Safe.t) list
 
-val exact_fields : string list -> fields -> bool
-(** Whether the fields are these keys, each once, and no other. *)
-
 val field : string -> fields -> (Yojson.Safe.t, string) result
 val nonempty_string : string -> Yojson.Safe.t -> (string, string) result
 (** The first argument names the value in the error. *)

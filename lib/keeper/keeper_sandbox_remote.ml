@@ -1344,12 +1344,6 @@ module Stdio_request = struct
     try Ok (getter json) with
     | Yojson.Safe.Util.Type_error _ -> Error (path ^ " has the wrong JSON type")
 
-  let exact_binding_fields ~path expected json =
-    let* fields = typed_binding_field ~path Yojson.Safe.Util.to_assoc json in
-    if List.sort String.compare (List.map fst fields) = List.sort String.compare expected
-    then Ok fields
-    else Error (path ^ " has unknown, duplicate or missing fields")
-
   let binding_text ~path = typed_binding_field ~path Yojson.Safe.Util.to_string
   let binding_int ~path = typed_binding_field ~path Yojson.Safe.Util.to_int
   let binding_strings ~path =
@@ -1392,14 +1386,15 @@ module Stdio_request = struct
     in
     match kind with
     | "process" ->
-      let* fields = exact_binding_fields ~path [ "kind"; "argv"; "env_sha256" ] json in
+      let* fields = Json_decode_fields.object_fields ~context:path
+          ~required:[ "kind"; "argv"; "env_sha256" ] json in
       let* argv = binding_strings ~path:(path ^ ".argv") (List.assoc "argv" fields) in
       let* env_sha256 = binding_digest ~path:(path ^ ".env_sha256")
           (List.assoc "env_sha256" fields) in
       Ok (Process_binding { argv; env_sha256 })
     | "guest" ->
-      let* fields = exact_binding_fields ~path
-          [ "kind"; "socket"; "uid"; "gid"; "connect_budget_sec" ] json in
+      let* fields = Json_decode_fields.object_fields ~context:path
+          ~required:[ "kind"; "socket"; "uid"; "gid"; "connect_budget_sec" ] json in
       let* socket = binding_text ~path:(path ^ ".socket") (List.assoc "socket" fields) in
       let* uid = binding_int ~path:(path ^ ".uid") (List.assoc "uid" fields) in
       let* gid = binding_int ~path:(path ^ ".gid") (List.assoc "gid" fields) in
@@ -1409,9 +1404,9 @@ module Stdio_request = struct
     | _ -> Error (path ^ ".kind is unknown")
 
   let binding_of_json json : (binding, string) result =
-    let* fields = exact_binding_fields ~path:"binding"
-        [ "schema"; "base_path"; "keeper_name"; "frame_sha256"; "frame_bytes"
-        ; "payload_argv"; "carrier"; "endpoint_sha256"; "budget_sec" ] json in
+    let* fields = Json_decode_fields.object_fields ~context:"binding"
+        ~required:[ "schema"; "base_path"; "keeper_name"; "frame_sha256"; "frame_bytes"
+          ; "payload_argv"; "carrier"; "endpoint_sha256"; "budget_sec" ] json in
     let field name = List.assoc name fields in
     let* schema = binding_text ~path:"binding.schema" (field "schema") in
     let* () = if String.equal schema binding_schema then Ok ()

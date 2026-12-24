@@ -21,8 +21,8 @@ let message hear port status first second =
     (whole ~most:most_data "first" first)
     (whole ~most:most_data "second" second)
 
-let moment player =
-  let state = ref Sounder.Notes.silence in
+let rec moment player heard =
+  let state = ref heard in
   let hear port status first second =
     state := message (Sounder.hear_silently !state) port status first second
   in
@@ -36,6 +36,7 @@ let moment player =
     [|
       ("hear", method4 hear);
       ("takeUp", method1 take_up);
+      ("copy", method0 (fun () -> moment player !state));
     |]
 
 (* A page has a sound for each font that it read. *)
@@ -51,11 +52,12 @@ let read t bytes =
   | Error why -> refuse why
   | Ok font ->
       let prepare sound bank program =
-        numbers
-          (Sounder.prepare t font
-             (whole ~most:most_sounds "sound" sound)
-             (whole ~most:most_bank "bank" bank)
-             (whole ~most:most_data "program" program))
+        Sounder.prepare t font
+          (whole ~most:most_sounds "sound" sound)
+          (whole ~most:most_bank "bank" bank)
+          (whole ~most:most_data "program" program)
+        |> List.map (fun step -> method0 (fun () -> numbers (step ())))
+        |> Array.of_list |> Js.array
       in
       Js.obj
         [|
@@ -89,7 +91,7 @@ let player rate =
           ("hear", method4 hear);
           ("pass", method1 pass);
           ("stop", method0 (fun () -> numbers (Sounder.stop t)));
-          ("moment", method0 (fun () -> moment t));
+          ("moment", method0 (fun () -> moment t Sounder.Notes.silence));
         |]
 
 (* Which instruments the messages of a song ask for, each as bank and program. *)

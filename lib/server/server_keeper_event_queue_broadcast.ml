@@ -19,8 +19,8 @@ let announce (base_path, keeper_name) =
 ;;
 
 (* Both stores call the observer on the writer -- the event queue under the
-   Keeper's queue owner lock -- so the observer only drops caches, records
-   which Keeper changed and wakes this fiber. A burst of writes for one Keeper
+   Keeper's queue owner lock -- so the observer only records which
+   Keeper changed and wakes this fiber. A burst of writes for one Keeper
    is announced once. *)
 let install ~sw =
   let wake = Eio.Stream.create 1 in
@@ -30,10 +30,6 @@ let install ~sw =
     Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Scheduled_automation
   in
   let observer ~base_path ~keeper_name =
-    (* Each schedule row carries its target Keeper's queue and reaction
-       evidence; a reader woken by the announcement must not get the list
-       cached before this write (RFC-0480 §3.4). *)
-    Server_dashboard_http_core_cache.invalidate_scheduled_automation ~base_path;
     Stdlib.Mutex.protect pending_mu (fun () ->
       Hashtbl.replace pending (base_path, keeper_name) ();
       if Eio.Stream.is_empty wake then Eio.Stream.add wake ())

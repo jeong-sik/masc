@@ -17,7 +17,7 @@ KEEPER_NAME="contract-scheduler-keeper"
 NOW_UNIX="$(date +%s)"
 INTERVAL_SEC="${SCHEDULER_LIVE_INTERVAL_SEC:-3600}"
 DUE_AT_UNIX="$((NOW_UNIX + INTERVAL_SEC))"
-DASHBOARD_JSON="$(mcp_mktemp_file "masc-scheduler-live-supported-projection" ".json")"
+SCHEDULE_JSON="$(mcp_mktemp_file "masc-scheduler-live-supported-schedule" ".json")"
 AUTH_HEADER_FILE=""
 CREATED_SCHEDULE_ID=""
 
@@ -68,7 +68,7 @@ cleanup() {
       printf '%s\n' "$cancel_response" >&2
     fi
   fi
-  rm -f "$DASHBOARD_JSON" "$AUTH_HEADER_FILE"
+  rm -f "$SCHEDULE_JSON" "$AUTH_HEADER_FILE"
   if [[ "$status" -eq 0 && "$cleanup_status" -ne 0 ]]; then
     exit "$cleanup_status"
   fi
@@ -78,38 +78,38 @@ trap cleanup EXIT
 
 AUTH_HEADER_FILE="$(_mcp_auth_header_file)"
 
-curl_scheduled_automation() {
-  local curl_command
+# Asks the schedule the screens open: Query.scheduledAutomation by its id.
+ask_schedule() {
+  local schedule_id="$1" curl_command body
   curl_command="$(mcp_curl_command)"
-  local -a headers=()
+  # shellcheck disable=SC2016
+  body="$(
+    jq -cn --arg id "$schedule_id" '{
+      query: "query($id: String) { scheduledAutomation(scheduleId: $id) { __typename ... on ScheduledAutomationDetail { request { scheduleId status payloadKind payloadSupport recurrenceKind dueAt nextDueAt } } } }",
+      variables: { id: $id }
+    }'
+  )"
+  local -a headers=( -H "Content-Type: application/json" )
   if [[ -n "$AUTH_HEADER_FILE" ]]; then
     headers+=( -H "@$AUTH_HEADER_FILE" )
   fi
   "$curl_command" -fsS --max-time "${CURL_TIMEOUT_SEC:-25}" "${headers[@]}" \
-    "${BASE_URL}/api/v1/dashboard/scheduled-automation" >"$DASHBOARD_JSON"
+    --data-binary "$body" "${BASE_URL}/graphql" >"$SCHEDULE_JSON"
 }
 
-assert_dashboard_matched_supported_non_terminal() {
+assert_supported_and_waiting() {
   local schedule_id="$1"
   jq -e --arg schedule_id "$schedule_id" '
-    . as $automation
-    | ($automation.live_supported_non_terminal_evidence // {}) as $evidence
-    | ($automation.requests // []) as $requests
-    | ($requests[] | select(.schedule_id == $schedule_id)) as $row
-    | $evidence.schema == "masc.dashboard.scheduled_automation.live_supported_non_terminal_evidence.v1"
-      and $evidence.source == "schedule_store"
-      and $evidence.projection_status == "matched_supported_non_terminal"
-      and $evidence.criteria == "payload_support=supported && status is non-terminal"
-      and ($evidence.supported_request_count >= 1)
-      and ($evidence.supported_non_terminal_count >= 1)
-      and ($evidence.supported_live_count >= 1)
-      and (($evidence.matched_schedule_ids // []) | index($schedule_id) != null)
-      and $row.payload_kind == "masc.keeper_wake"
-      and $row.payload_support == "supported"
-      and $row.recurrence_kind == "interval"
-      and $row.next_due_at == $row.due_at
-      and (($row.status | IN("succeeded", "failed", "cancelled", "expired")) | not)
-  ' "$DASHBOARD_JSON" >/dev/null
+    .data.scheduledAutomation
+    | .__typename == "ScheduledAutomationDetail"
+      and (.request
+        | .scheduleId == $schedule_id
+          and .payloadKind == "masc.keeper_wake"
+          and .payloadSupport == "SUPPORTED"
+          and .recurrenceKind == "interval"
+          and .nextDueAt == .dueAt
+          and (.status | IN("SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED") | not))
+  ' "$SCHEDULE_JSON" >/dev/null
 }
 
 echo "[1/3] initialize MCP session"
@@ -162,12 +162,12 @@ if [[ "$created_schedule_id" != "$SCHEDULE_ID" ]]; then
 fi
 echo "  PASS: ${SCHEDULE_ID}"
 
-echo "[3/3] dashboard scheduled-automation reports matched_supported_non_terminal"
-curl_scheduled_automation
-if ! assert_dashboard_matched_supported_non_terminal "$SCHEDULE_ID"; then
+echo "[3/3] the schedule reads as supported and waiting for its due time"
+ask_schedule "$SCHEDULE_ID"
+if ! assert_supported_and_waiting "$SCHEDULE_ID"; then
   mcp_fail_with_context \
-    "dashboard scheduled automation did not prove matched_supported_non_terminal" \
-    "$(jq -c '.live_supported_non_terminal_evidence as $evidence | {evidence:$evidence,requests:(.requests // [])}' "$DASHBOARD_JSON" 2>/dev/null || cat "$DASHBOARD_JSON")"
+    "the schedule did not read as a supported wake waiting for its due time" \
+    "$(cat "$SCHEDULE_JSON")"
 fi
 echo "  PASS: ${SCHEDULE_ID}"
 

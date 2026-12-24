@@ -459,7 +459,6 @@ let receiving_receipts () =
 
 let two_returns kind order () =
   let module S = Keeper_event_queue_state in
-  let module Consumer = Server_schedule_consumers in
   with_root (fun base_path ->
     let other = "receiver" in
     let original = match kind with
@@ -484,7 +483,7 @@ let two_returns kind order () =
         Alcotest.(check bool) "published state agrees with last admission" true (expected = actual)
       | `Schedule ->
         let resolve owner =
-          ok (Consumer.resolve_keeper_wake_occurrence ~base_path ~keeper_name:owner
+          ok (Masc.Schedule_wake_evidence.resolve ~base_path ~keeper_name:owner
                 ~stimulus_id:original.post_id) in
         List.iter (fun owner ->
           match resolve owner, expected with
@@ -541,7 +540,6 @@ let two_returns kind order () =
 
 let schedule_round_trip newest_first () =
   let module S = Keeper_event_queue_state in
-  let module Consumer = Server_schedule_consumers in
   with_root (fun base_path ->
     let occurrence_id = "round-trip" in
     let schedule = scheduled occurrence_id in
@@ -577,7 +575,7 @@ let schedule_round_trip newest_first () =
       | _ -> Alcotest.fail "expected a fresh completion" in
     let enqueue source =
       ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source)) in
-    let resolve () = Consumer.resolve_keeper_wake_occurrence
+    let resolve () = Masc.Schedule_wake_evidence.resolve
         ~base_path ~keeper_name ~stimulus_id:occurrence_id in
     let finished () =
       P.For_testing.reset_snapshot_cache_for_testing ();
@@ -605,10 +603,10 @@ let schedule_round_trip newest_first () =
       let read_state ~base_path:_ owner =
         if not (String.equal first_owner owner) then Ok (load owner)
         else (incr reads; Ok (if !reads = 1 then initial else load owner)) in
-      let results = Consumer.resolve_keeper_wake_occurrences_with ~read_state ~base_path requests in
+      let results = Masc.Schedule_wake_evidence.resolve_with ~read_state ~base_path requests in
       !reads, List.map (fun (_, _, result) -> ok result) results in
     let check_pending label = function
-      | Consumer.Pending_at item when String.equal item.owner keeper_name -> ()
+      | Masc.Schedule_wake_evidence.Pending_at item when String.equal item.owner keeper_name -> ()
       | _ -> Alcotest.fail label in
     let reads, results = batch keeper_name outgoing
         [keeper_name, "elsewhere"; other, occurrence_id; other, occurrence_id] in
@@ -618,7 +616,7 @@ let schedule_round_trip newest_first () =
     check_pending "a stale first hop is not a real transfer cycle" (List.hd results);
     let read_cycle ~base_path:_ owner =
       Ok (if String.equal owner keeper_name then projected else load owner) in
-    (match Consumer.resolve_keeper_wake_occurrences_with ~base_path ~read_state:read_cycle
+    (match Masc.Schedule_wake_evidence.resolve_with ~base_path ~read_state:read_cycle
              [keeper_name, occurrence_id] with
      | [_, _, Error _] -> ()
      | _ -> Alcotest.fail "a stable transfer cycle must remain an error");

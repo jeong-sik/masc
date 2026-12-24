@@ -133,8 +133,7 @@ val permits
   -> (unit, reason) result
 
 (** The permission the tool catalog registers for [tool_name], which a
-    route of [Tool], [Tool_observation] or [Tool_actor] needs, or
-    [Unregistered_tool]. *)
+    route of [Tool] or [Tool_actor] needs, or [Unregistered_tool]. *)
 val tool_permission : string -> (Masc_domain.permission, reason) result
 
 (** [who] manages the provider accounts they link: a [Human] principal whose

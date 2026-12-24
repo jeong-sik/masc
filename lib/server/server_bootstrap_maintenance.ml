@@ -127,11 +127,9 @@ let wake_enqueue_counts_of_dispatches dispatches =
 
 (* One tick of the schedule runner, from its start to the record of its outcome.
    It catches its own failures so a corrupt schedule row or a transient write
-   error cannot cancel the loop. Once the outcome is on record the cached fleet
-   schedule list is dropped, and the change is announced if a reader may now
-   read something else: the page reports the runner's status and holds, and
-   would otherwise keep the previous tick's for up to its cache lifetime
-   (#38411). *)
+   error cannot cancel the loop. Once the outcome is on record the change is
+   announced if a reader may now read something else: the schedule list reports
+   the runner's status and holds (#38411). *)
 type active_schedule_runner =
   { held : Schedule_runner.held list
   ; pending_settlements : Schedule_runner.pending_settlement list
@@ -147,20 +145,23 @@ let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
      it the same is not announced. A list read while the tick ran says
      [running], and a reader answering an announcement made meanwhile (a
      store write of this tick, say) read it then, so such a tick is announced
-     too. The cache is dropped after every tick: a read while it ran may have
-     cached [running]. *)
+     too. *)
   let runner_view () =
-    Server_dashboard_schedule_projection.runner_page_view ~now:(clock ())
-      (Schedule_runner_status.snapshot ())
+    let snapshot = Schedule_runner_status.snapshot () in
+    let held =
+      match snapshot.last_success with
+      | None | Some { held = []; _ } -> None
+      | Some { held; held_at; _ } -> Some (held_at, held)
+    in
+    Server_schedule_runner_policy.status ~now:(clock ()) snapshot, held
   in
   let view_before = runner_view () in
   let announced_before = Server_schedule_invalidation.notices () in
   let announce_if_changed () =
-    if Yojson.Safe.equal view_before (runner_view ())
-       && Server_schedule_invalidation.notices () = announced_before
-    then Server_dashboard_http_core_cache.invalidate_scheduled_automation
-        ~base_path:config.base_path
-    else Server_schedule_invalidation.announce ~base_path:config.base_path
+    if not
+         (view_before = runner_view ()
+          && Server_schedule_invalidation.notices () = announced_before)
+    then Server_schedule_invalidation.announce ~base_path:config.base_path
   in
   let last_observed_at = ref started_at in
   let observe_clock () =

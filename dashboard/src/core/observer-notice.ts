@@ -86,7 +86,7 @@ export const TOPIC_READS: ReadsByName = {
   tool_approval_mode: ['tool_approval_modes'],
   keeper_asks: ['keeper_asks'],
   // The REST composite holds the queue depth, which no read here selects. A schedule's page and history
-  // show what each Keeper's queue holds for it (`server_dashboard_schedule_evidence.ml`).
+  // show what each Keeper's queue holds for it (`schedule_wake_evidence.ml`).
   keeper_queue: ['schedules'],
   gate_queue: ['gate_queue'],
   // The approval rules and both Gate modes.

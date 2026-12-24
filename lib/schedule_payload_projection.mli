@@ -27,23 +27,9 @@ type dispatch_rejection =
 
 type payload_view
 
-type unsupported_kind_count =
-  { raw_kind : string
-  ; count : int
-  }
-
-type support_summary =
-  { supported_kinds : string list
-  ; unsupported_request_count : int
-  ; unsupported_kinds : unsupported_kind_count list
-  ; unknown_request_count : int
-  }
-
 val support_status_to_string : support_status -> string
 val creation_rejection_message : creation_rejection -> string
 val dispatch_rejection_message : dispatch_rejection -> string
-val supported_contracts_to_yojson : unit -> Yojson.Safe.t
-val support_summary_to_yojson : Schedule_domain.schedule_request list -> Yojson.Safe.t
 
 val validate_request_payload_for_creation_detailed
   :  payload:Yojson.Safe.t

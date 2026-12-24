@@ -1026,7 +1026,15 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
     ]
     ids;
   let watch_row = List.nth rows 0 in
+  Alcotest.(check string) "keeper wake support SUPPORTED" "SUPPORTED"
+    (watch_row |> member "payloadSupport" |> to_string);
+  Alcotest.(check string) "the target keeps its keeper: prefix" "keeper:alpha"
+    (watch_row |> member "payloadTarget" |> to_string);
+  Alcotest.(check string) "the bare Keeper name has its own field" "alpha"
+    (watch_row |> member "payloadKeeperName" |> to_string);
   let watch_def = watch_row |> member "definition" in
+  Alcotest.(check string) "the message is whole" "check release CI"
+    (watch_def |> member "message" |> to_string);
   Alcotest.(check string) "keeper wake definition"
     "ScheduleKeeperWakeDefinition"
     (watch_def |> member "__typename" |> to_string);

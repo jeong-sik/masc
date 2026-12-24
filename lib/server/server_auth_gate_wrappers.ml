@@ -347,17 +347,6 @@ let with_tool_auth ~tool_name handler request reqd =
     reqd
 ;;
 
-let with_tool_observation_auth ~tool_name handler request reqd =
-  with_multi
-    ~route_access:(Route_access.Tool_observation { tool_name })
-    ~require_ready:false
-    ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
-    ~check_read_precondition:false
-    handler
-    request
-    reqd
-;;
-
 let with_tool_actor_auth ~tool_name handler request reqd =
   with_multi_actor
     ~route_access:(Route_access.Tool_actor { tool_name })

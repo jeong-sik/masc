@@ -1114,28 +1114,6 @@ let test_known_fields_still_create () =
     (Tool_result.is_success result)
 ;;
 
-let test_payload_contracts_are_schema_only () =
-  let contracts =
-    Schedule_payload_projection.supported_contracts_to_yojson ()
-    |> Yojson.Safe.Util.to_list
-  in
-  check (list string) "a contract per supported kind"
-    [ Schedule_supported_kinds.keeper_wake; Schedule_supported_kinds.lane_act ]
-    (List.map (fun contract -> Yojson.Safe.Util.(contract |> member "kind" |> to_string)) contracts);
-  List.iter
-    (fun contract ->
-       let open Yojson.Safe.Util in
-       (* kind, creation_contract, dispatch_contract. [dispatch_tool] was the
-          fourth until #31712 removed it as a key nothing read. *)
-       check int "contract field count" 3
-         (contract |> to_assoc |> List.length);
-       check string "creation contract" "per_kind_validator_required"
-         (contract |> member "creation_contract" |> to_string);
-       check string "dispatch contract" "consumer_supported"
-         (contract |> member "dispatch_contract" |> to_string))
-    contracts
-;;
-
 let test_keeper_wake_schema_validation () =
   with_config
   @@ fun config ->
@@ -1229,7 +1207,7 @@ let test_lane_act_schedule_is_created_from_its_own_fields () =
   check bool "the wake schema refuses a Lane action alone" false (wake lane_fields)
 ;;
 
-let test_due_signal_and_dashboard_projection () =
+let test_due_signal_is_emitted_and_kept () =
   with_config
   @@ fun config ->
   let request =
@@ -1263,29 +1241,7 @@ let test_due_signal_and_dashboard_projection () =
   (match Schedule_runner.wake_signal_of_yojson signal_json with
    | Ok persisted ->
      check string "persisted signal request" signal.schedule_id persisted.schedule_id
-   | Error detail -> failf "persisted wake signal did not decode: %s" detail);
-  let dashboard =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-  in
-  let open Yojson.Safe.Util in
-  check string "dashboard status" "ok" (dashboard |> member "status" |> to_string);
-  check string "dashboard fsm" "due"
-    (dashboard |> member "fsm" |> member "state" |> to_string);
-  let row =
-    match dashboard |> member "requests" |> to_list with
-    | [ row ] -> row
-    | rows -> failf "expected one dashboard row, got %d" (List.length rows)
-  in
-  check string "stored status is the dashboard SSOT" "due"
-    (row |> member "status" |> to_string);
-  check string "payload support" "supported"
-    (row |> member "payload_support" |> to_string);
-  check string "display target keeps its keeper: prefix" "keeper:schedule-keeper"
-    (row |> member "payload_target" |> to_string);
-  check string "bare keeper name rides its own field" "schedule-keeper"
-    (row |> member "payload_keeper_name" |> to_string);
-  check string "exact editable message is not truncated" "signal me"
-    (row |> member "payload" |> member "body" |> member "message" |> to_string)
+   | Error detail -> failf "persisted wake signal did not decode: %s" detail)
 ;;
 
 let test_schedule_store_error_is_explicit () =
@@ -1398,36 +1354,6 @@ let test_keeper_wake_creation_respects_shutdown_fence () =
          (Tool_result.message result);
        check int "shutdown-fenced schedule is not persisted" 0
          (List.length (Schedule_store.read_state config).schedules))
-;;
-
-(* A schedule-ledger read failure must reach the operator as "we could not
-   read it", never as zero schedules. The projection reports it as a typed
-   fact: status unknown, every count null, and the reason carried alongside. *)
-let test_projection_reports_read_failure_as_unknown () =
-  with_config
-  @@ fun config ->
-  Workspace_core.write_text
-    config
-    (Filename.concat (Workspace_utils.masc_dir config) "schedules.json")
-    "{not-json";
-  let dashboard =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-  in
-  let open Yojson.Safe.Util in
-  check string "status is unknown" "unknown"
-    (dashboard |> member "status" |> to_string);
-  check bool "store is not claimed as known" false
-    (dashboard |> member "schedule_store_known" |> to_bool);
-  check bool "read error is reported" true
-    (String_util.contains_substring
-       (dashboard |> member "schedule_store_read_error" |> to_string)
-       "schedule store read failed");
-  check bool "counts stay null rather than zero" true
-    (dashboard |> member "counts" = `Null);
-  check bool "request_count stays null rather than zero" true
-    (dashboard |> member "request_count" = `Null);
-  check bool "fsm active_count stays null rather than zero" true
-    (dashboard |> member "fsm" |> member "active_count" = `Null)
 ;;
 
 let test_tool_response_carries_structured_recurrence () =
@@ -3609,18 +3535,14 @@ let () =
             test_empty_call_is_rejected_by_name
         ; test_case "every declared field still creates" `Quick
             test_known_fields_still_create
-        ; test_case "payload contracts are schema only" `Quick
-            test_payload_contracts_are_schema_only
         ; test_case "keeper wake schema validation" `Quick
             test_keeper_wake_schema_validation
         ; test_case "lane act schedule is created from its own fields" `Quick
             test_lane_act_schedule_is_created_from_its_own_fields
         ; test_case "due signal and dashboard projection" `Quick
-            test_due_signal_and_dashboard_projection
+            test_due_signal_is_emitted_and_kept
         ; test_case "schedule store error is explicit" `Quick
             test_schedule_store_error_is_explicit
-        ; test_case "projection reports read failure as unknown" `Quick
-            test_projection_reports_read_failure_as_unknown
         ; test_case "Keeper wake target validation is fenced" `Quick
             test_keeper_wake_target_validation_is_inside_creation_fence
         ; test_case "Keeper wake creation respects shutdown fence" `Quick

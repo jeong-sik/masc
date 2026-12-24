@@ -865,6 +865,21 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
     end
   end
 
+(* How far the held call still scrolls. It stands on the row of the keys, so
+   that it covers nothing of the call. *)
+let rows_left_keycap (model : Model.t) =
+  let left =
+    Work_scroll_limits.work_detail_max_scroll model
+    - Int.max 0 model.work.detail_scroll_offset
+  in
+  if left <= 0 then []
+  else
+    [ ( "▼"
+      , Ops_common.say model
+          ~ko:(Printf.sprintf "%d줄 더" left)
+          ~en:(Printf.sprintf "%d more" left) )
+    ]
+
 let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   if Rect.is_empty rect then ()
   else
@@ -1186,10 +1201,11 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                            (Rect.make ~x:content.x ~y:(bot - 1) ~w:content.w
                               ~h:1)
                          ~theme ~bg:card_bg
-                         [
-                           ("Y", Ops_common.say model ~ko:"승인" ~en:"Approve");
-                           ("N", Ops_common.say model ~ko:"거절" ~en:"Deny");
-                         ])
+                         ([
+                            ("Y", Ops_common.say model ~ko:"승인" ~en:"Approve");
+                            ("N", Ops_common.say model ~ko:"거절" ~en:"Deny");
+                          ]
+                          @ rows_left_keycap model))
               | Attention.Payload_gate g ->
                   Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
                     ~bg:card_bg ~label_w:12
@@ -1230,14 +1246,17 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                            (Rect.make ~x:content.x ~y:(bot - 1) ~w:content.w
                               ~h:1)
                          ~theme ~bg:card_bg
-                         [
-                           ("Y", Ops_common.say model ~ko:"승인" ~en:"Approve");
-                           ("N", Ops_common.say model ~ko:"거절" ~en:"Reject");
-                           ( "/gate"
-                           , Ops_common.say model
-                               ~ko:"approve-always / retry"
-                               ~en:"approve-always / retry" );
-                         ])
+                         ([
+                            ("Y", Ops_common.say model ~ko:"승인" ~en:"Approve");
+                            ("N", Ops_common.say model ~ko:"거절" ~en:"Reject");
+                          ]
+                          @ rows_left_keycap model
+                          @ [
+                              ( "/gate"
+                              , Ops_common.say model
+                                  ~ko:"approve-always / retry"
+                                  ~en:"approve-always / retry" );
+                            ]))
               | Attention.Payload_ask ask ->
                   let q_total = List.length ask.questions in
                   let ctx_md =

@@ -1198,7 +1198,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         err_401 = urllib.error.HTTPError("https://api.spotify.com/v1/search", 401, "Unauthorized", {}, BytesIO(b""))
         try:
             with patch.object(search_mod._NO_REDIRECT_OPENER, "open", side_effect=err_401):
-                self.assertEqual(sp_search._search_spotify_api_sync("jazz", 4), [])
+                self.assertIsNone(sp_search._search_spotify_api_sync("jazz", 4))
                 self.assertIsNone(sp_search._spotify_token)
         finally:
             err_401.close()
@@ -1213,7 +1213,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
                 {"wrapperType": "track", "trackId": 111111111, "artistName": "Artist", "trackName": "Track 1", "trackTimeMillis": 180000},
             ]
         }):
-            self.assertIsNone(sp_search._verify_apple_lookup_sync("999999999", "KR"))
+            self.assertEqual(sp_search._verify_apple_lookup_sync("999999999", "KR"), {})
 
         # P2-5: _mirror_asset_to_catalog preserves existing verified track duration and artist
         self.store.upsert_track(
@@ -3270,7 +3270,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             try:
                 with patch("search.YOUTUBE_QUERY_TIMEOUT", 0.05):
                     hits = await search._fetch_youtube_candidates("fixture", 1)
-                self.assertEqual(hits, Videos([]))
+                self.assertIsNone(hits)
                 self.assertIsNotNone(children[0].returncode)
                 started.clear()
                 pending = asyncio.create_task(search._fetch_youtube_candidates("fixture", 1))

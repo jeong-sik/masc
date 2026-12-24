@@ -45,6 +45,8 @@ participating Keepers through Patchbay cables.
   result. Confirm the uploader and recording version before selection.
   Explicit provider searches and supported direct lookups keep their selected
   source. Search does not change requests or scheduled recordings.
+  `unanswered` names the services that gave no answer, or only part of it. A song
+  missing from `tracks` can still be there, so search again later.
 
   Supply a second public artist and title in `compare_with` to run two lookups
   concurrently. Compare `tracks` and `comparison.tracks` under the same channel,

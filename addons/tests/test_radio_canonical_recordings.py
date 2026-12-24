@@ -1713,6 +1713,72 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual({t["id"] for t in bundle} >= {track["id"], *(t["id"] for t in found)}, True)
                 self.assertEqual(self.store.get_resolution(track["id"])["status"], status)
 
+    async def test_a_private_video_is_an_answer_and_a_refused_station_is_not(self):
+        app = build_app(self.store, self.live, self.search, self.air,
+                        allowed_origin="http://127.0.0.1:8080", local_only=True)
+        video, song = ("https://www.youtube.com/watch?v=PRIVATE0001",
+                       "https://open.spotify.com/track/3333333333333333333333")
+
+        def forbidden(req, timeout=6.0):
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(b""))
+
+        async with TestClient(TestServer(app)) as client:
+            with patch("search._NO_REDIRECT_OPENER.open", side_effect=forbidden):
+                asked = await self.worker.call("lane_call", {
+                    "tool": "radio_search", "arguments": {"query": video, "channel": "main"},
+                    "caller": {"kind": "keeper", "name": "host-a"},
+                })
+                private, refused = [
+                    await client.get("/discover", params={"q": link}, headers={"Host": "127.0.0.1:8080"})
+                    for link in (video, song)
+                ]
+                shown = await private.json()
+        reply = asked["structuredContent"]
+        self.assertEqual((reply["tracks"], reply.get("unanswered")), ([], None))
+        self.assertEqual((private.status, shown, refused.status), (200, {"items": []}, 503))
+
+    async def test_a_service_that_gave_no_answer_is_not_one_without_the_song(self):
+        yt_dlp = self.root / "yt-dlp"
+        yt_dlp.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        yt_dlp.chmod(0o700)
+        self.search.yt_dlp = str(yt_dlp)
+        self.search._recording_decider = ScriptedProgram({SPOTIFY_TRACK: "tier_isrc"})
+        self.store.upsert_track(track_id=APPLE_TRACK, source=TrackSource.APPLE_MUSIC, artist="IU", title="Palette",
+                                seconds=217, isrc=ISRC)
+        self.store.upsert_track(track_id=YT_ID, source=TrackSource.YOUTUBE, artist="IU", title="Palette", seconds=217)
+        spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 218,
+                   "isrc": ISRC, "url": "https://open.spotify.com/track/3333333333333333333333",
+                   "duration_measured": True}
+        app = build_app(self.store, self.live, self.search, self.air,
+                        allowed_origin="http://127.0.0.1:8080", local_only=True)
+
+        def too_many(req, timeout=6.0):
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, io.BytesIO(b""))
+
+        async with TestClient(TestServer(app)) as client:
+            def look_up():
+                return client.get("/discover?q=Together", headers={"Host": "127.0.0.1:8080"})
+
+            with patch("search._NO_REDIRECT_OPENER.open", side_effect=too_many):
+                with patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[spotify]):
+                    found = await self.search.resolve_track_bundle_async(APPLE_TRACK, country="KR")
+                with patch.object(self.search, "_search_apple_catalog_sync", return_value=[]):
+                    await self.search.resolve_track_bundle_async(YT_ID, country="KR")
+                asked = await self.worker.call("lane_call", {
+                    "tool": "radio_search", "arguments": {"query": "Everyone - Together", "channel": "main"},
+                    "caller": {"kind": "keeper", "name": "host-a"},
+                })
+                self.assertEqual((await look_up()).status, 503)
+            with patch("search._NO_REDIRECT_OPENER.open", return_value=_FakeHTTPResp({"results": [
+                {"trackId": 777, "artistName": "Everyone", "trackName": "Together", "trackTimeMillis": 200000},
+            ]})):
+                again = await (await look_up()).json()
+        # The song that Spotify has is used at once. YouTube is asked again for the first track, Spotify for the second.
+        self.assertEqual({t["id"] for t in found}, {APPLE_TRACK, SPOTIFY_TRACK})
+        self.assertEqual([self.store.get_resolution(tid)["status"] for tid in (APPLE_TRACK, YT_ID)], ["error", "error"])
+        self.assertEqual(asked["structuredContent"]["unanswered"], ["apple_music", "spotify", "youtube"])
+        self.assertEqual([item["title"] for item in again["items"]], ["Together"])
+
     async def test_health_says_whether_the_program_runs(self):
         program = self.root / "matcher"
         program.write_text(f"#!/bin/sh\necho '{names_line()}'\ncat >/dev/null\n", encoding="utf-8")

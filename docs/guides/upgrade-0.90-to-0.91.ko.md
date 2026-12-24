@@ -2,6 +2,185 @@
 
 괄호 안 번호는 근거가 되는 변경의 PR 번호입니다.
 
+## 올리는 순서
+
+이 안내에는 0.90.0 뒤에 바뀐 것만 있습니다. 백업, 검사, 설치, 되돌리기의 명령은
+[0.89.0에서 0.90.0으로 올리기](upgrade-0.89-to-0.90.ko.md)의 것을 이름만 바꿔 씁니다. 그 안내의
+1단계와 3단계는 하지 않습니다.
+
+1. **0.90.0이 도는 동안** [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구),
+   [메모리와 주소 공간](#메모리와-주소-공간), [Antigravity Keeper의 폴더](#antigravity-keeper의-폴더)를
+   봅니다.
+2. **멈추고 백업합니다.** [0.90 안내의 준비](upgrade-0.89-to-0.90.ko.md#준비)에서 [준비-1]과
+   [준비-2]를, [2단계](upgrade-0.89-to-0.90.ko.md#2-멈추고-백업하기)를 모두 실행합니다. 두 곳을 바꿉니다.
+   - [준비-2]의 `TAG=v0.90.0`은 `TAG=v0.91.0`으로.
+   - **[백업-1]의 `masc-0.89.0-backup.tar`는 `masc-0.90.0-backup.tar`로.** 그대로 두면 0.90.0으로 올릴 때
+     만든 백업을 덮어씁니다.
+3. **설정을 고칩니다.** 이 안내의 나머지 절에서 `runtime.toml`과 `.masc`의 파일을 고치라는 것을 합니다.
+4. **검사하고 설치합니다.** 0.90 안내의 [4단계](upgrade-0.89-to-0.90.ko.md#4-검사하고-설치하기)에서
+   [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 거기 있는 [고치기-task]는 0.90.0으로 올릴 때의
+   일입니다. 검사가 거절하면 고친 뒤에 설치합니다. 설치 끝에 `a carried Add-on package` 경고가 나오면
+   [설치-2]도 실행합니다.
+   `lane-addon tool request owners`를 거절하면 11월에 없앤 Add-on이 남긴 요청 기록이 있는 것입니다. 0.91.0은
+   `preparation_intended`, `preparation_observed`, `replacement_intended`, `replacement_observed`,
+   `refusal_settled` 이벤트를 읽지 않습니다. 서버를 멈춘 채로 `.masc/lane-addons/tool-request-owners/`
+   아래에서 검사가 말하는 요청을 지웁니다 (#62674).
+5. **켠 뒤** [화면을 새로 엽니다](#켠-뒤).
+
+돌아가려면 [되돌아가야 한다면](#되돌아가야-한다면)을 봅니다.
+
+## masc 밖의 앱과 감시 도구
+
+아래 이름을 읽는 앱이나 스크립트가 있으면 고친 판을 준비한 뒤에 올립니다. `WATCHERS`에는 그 파일이 있는
+폴더를 적습니다. 아무것도 나오지 않으면 이 절은 끝입니다.
+
+```sh
+WATCHERS=/path/to/scripts
+grep -rnE \
+  -e '(runtimeResolved|defaultRoute|defaultRuntime|spareLane|maxContextSource|assignmentSource)' \
+  -e 'Runtime(MediaOverrides|Transport|AssignmentSource)([^a-zA-Z]|$)' \
+  -e 'masc_keeper_telemetry_events_consumed_total' \
+  -e '(keepers/oauth/disconnect|scheduledAutomation|ScheduleHold)' \
+  "$WATCHERS"
+```
+
+**GraphQL `runtimeResolved`에서 다음 칸이 없어집니다** (#62670). 하나라도 물으면 쿼리 전체가 거절됩니다.
+대신 `modelSettings`로 읽습니다.
+
+| 없어지는 것 | `modelSettings`에서 읽을 것 |
+|---|---|
+| `defaultRuntime`, `defaultRoute` | `defaultOrder`. 런타임이 아니라 **순서의 이름**입니다. 부르는 모델은 `orders`에서 그 이름의 단계로 봅니다 |
+| `spareLane` | `spareOrder` |
+| `media` | `media` |
+| Keeper의 `assignmentSource` | Keeper의 `followsDefault` |
+| 런타임의 `transport`와 `maxContextSource`, 레인의 `declared` | 없습니다 |
+| 타입 `RuntimeMediaOverrides`, `RuntimeTransport`, `RuntimeAssignmentSource` | 없습니다. 위 칸만 쓰던 타입입니다 |
+
+**`modelSettings`는 관리자만 읽습니다.** 관리자가 아닌 토큰으로 `runtimeResolved`를 읽던 앱은 이 값을 더
+읽지 못합니다.
+
+**지표 `masc_keeper_telemetry_events_consumed_total`이 없어집니다** (#62689). 이 지표로 만든 그래프와 알림을
+지웁니다. 세던 이벤트는 전처럼 `.masc/agent-core-events/`에 남습니다.
+
+**Keeper에서 서비스를 떼어도 로그인은 서비스 쪽에 살아 있습니다** (#62623).
+`POST /api/v1/keepers/oauth/disconnect`는 `"revoke": true`를 보낼 때만 서비스에 로그인을 끝내 달라고 합니다.
+전처럼 끝내야 하는 스크립트는 이 값을 더합니다. Google은 로그인 하나를 끝내면 같은 앱으로 한 로그인을 모두
+끝내므로, 다른 Keeper의 연결도 끊길 수 있습니다. 대시보드에서는 떼는 창의 체크 상자로 고릅니다.
+
+**예약한 Lane 동작은 작업자가 실제로 시작했을 때 성공이 됩니다** (#62671). 전에는 요청을 줄에 넣으면
+성공이었습니다. 시작할 때까지는 예정 상태로 남고, GraphQL에는 까닭이 새 타입
+`ScheduleHoldTargetNotStarted`로 나옵니다. 까닭의 종류를 모두 나열한 앱은 이것을 더합니다. 한 일정에서는 한
+번에 하나만 기다리고, 스케줄 실행기가 두 번 도는 시간보다 짧은 간격은 새로 만들거나 고칠 때 거절됩니다.
+
+## 메모리와 주소 공간
+
+서버가 도메인마다 쓰는 minor heap이 32 MiB에서 128 MiB로 커집니다 (#62699). 바쁜 도메인마다 메모리를
+최대 96 MiB 더 씁니다. 서버를 켤 때 예약하는 주소 공간은 4 GiB에서 16 GiB가 됩니다. 예약한 만큼 메모리를
+쓰는 것은 아니지만, **주소 공간을 16 GiB 가까이나 그 아래로 제한했다면 서버가 켜지지 않습니다.** 그때는
+`Not enough heap memory to reserve minor heaps`가 나옵니다.
+
+서버를 켜는 사용자와 셸에서 봅니다. systemd로 켠다면 서비스 파일의 `LimitAS=`도 봅니다.
+
+```sh
+ulimit -v
+```
+
+`unlimited`이면 할 일이 없습니다. 숫자(KiB)가 나오면 제한을 없애거나 넉넉히 올립니다. 제한을 바꿀 수 없거나
+컴퓨터의 메모리가 적으면 예전 크기로 켭니다. 두 값을 **함께** 적습니다. 이 변수가 있으면 서버는 둘 다
+스스로 정하지 않습니다.
+
+```sh
+export OCAMLRUNPARAM='s=4M,o=100'
+```
+
+전부터 `OCAMLRUNPARAM`을 적어 두었다면 그 값이 그대로 쓰이고, 달라지는 것은 없습니다.
+
+## Antigravity Keeper의 폴더
+
+모델 계정에 Antigravity(`driver = "antigravity"`)가 있을 때만 봅니다. 0.91.0은 그 Keeper의 대화를 사용자
+설정 폴더 아래 `masc/official-clients/`에 둡니다. **그 폴더가 작업 공간 안에 있으면 Antigravity로 답하는
+Keeper가 시작하지 않습니다** (#62657). 홈 폴더를 작업 공간으로 쓸 때 그렇습니다. Codex와 Muse Code는
+0.90.0에서도 같았습니다.
+
+서버를 켜는 사용자와 환경 변수로 실행합니다.
+
+```sh
+BASE=/path/to/workspace
+grep -nE "^[[:space:]]*driver[[:space:]]*=[[:space:]]*[\"']antigravity[\"']" "$BASE/.masc/config/runtime.toml"
+python3 - "$BASE" <<'PY'
+import os, sys
+
+base = os.path.realpath(sys.argv[1])
+home = os.environ.get("XDG_CONFIG_HOME", "")
+home = home if os.path.isabs(home) else os.path.expanduser("~/.config")
+folder = os.path.realpath(os.path.join(home, "masc"))
+print(folder, "→ 작업 공간 안입니다" if os.path.commonpath([base, folder]) == base else "→ 괜찮습니다")
+PY
+```
+
+`driver` 줄이 나오지 않거나 「괜찮습니다」가 나오면 이 절은 끝입니다. 둘 다 아니면 **서버를 멈추고 백업한
+뒤에** 설정 폴더를 작업 공간 밖으로 옮깁니다. `NEWCONF`에는 서버를 켜는 사용자가 가진, 작업 공간 밖의
+폴더를 적습니다. 링크를 거치는 경로는 쓰지 못합니다.
+
+```sh
+NEWCONF=/path/outside/workspace/config
+OLDCONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+mkdir -p "$NEWCONF" && test ! -e "$NEWCONF/masc" && cp -Rp "$OLDCONF/masc" "$NEWCONF/masc" && echo '복사했습니다'
+```
+
+그다음 서버와 `masc` 명령을 켜는 곳마다 `XDG_CONFIG_HOME`을 `NEWCONF`의 경로로 정합니다.
+
+- **`masc` 폴더를 복사하지 않고 변수만 바꾸면 서버가 켜지지 않습니다.** 그 폴더에 이 작업 공간의 계정
+  기록이 어디 있는지가 적혀 있습니다. `the external store does not confirm it`이 나오면 이 경우입니다.
+- 옛 `masc` 폴더는 지우지 않습니다. 계정 저장소가 아직 그 안에 있을 수 있고, 되돌아갈 때도 씁니다.
+- `XDG_CONFIG_HOME`은 서버가 켜는 다른 프로그램도 봅니다. 서버와 Keeper가 옛 폴더에 있던 설정을 쓴다면(예:
+  `gh`, `git`, `muse`) 그 폴더도 복사합니다.
+
+## 켠 뒤
+
+- **TUI를 서버와 함께 0.91.0으로 설치하고, 열려 있던 TUI는 다시 켭니다.** 옛 TUI는 새 한도의 종류를 읽지
+  못해 모델 화면이 열리지 않습니다 (#62711). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다.
+- **열려 있던 대시보드 탭은 모두 새로 고칩니다.** 옛 탭은 결제가 막힌 계정의 알림이 있으면 알림 목록을
+  읽지 못합니다 (#62720).
+- Keeper를 Google Drive, Dropbox, Box에 로그인시키는 일은 **공유 폴더** 화면이 아니라 그 Keeper의 설정에서
+  합니다 (#62536).
+
+## 되돌아가야 한다면
+
+0.91.0이 쓴 기록을 0.90.0이 모두 읽는지는 확인하지 않았습니다. 바이너리만 바꾸지 말고 백업을 풉니다.
+0.90 안내의 [되돌아가야 한다면](upgrade-0.89-to-0.90.ko.md#되돌아가야-한다면)에서 **번호 1부터** 차례로
+실행하고, 명령마다 아래 이름을 바꿉니다. 그 앞의 글은 0.90.0의 설정에 관한 것이라 하지 않습니다.
+
+| 그 안내의 이름 | 바꿀 이름 |
+|---|---|
+| `masc-0.89.0-backup` | `masc-0.90.0-backup` |
+| `.masc-0.90.0` | `.masc-0.91.0` |
+| `v0.89.0` | `v0.90.0` |
+
+백업한 뒤에 한 일은 되돌린 작업 공간에 없습니다. `XDG_CONFIG_HOME`을 바꿨다면 서버를 켜기 전에 옛 값으로
+되돌립니다. 백업에 든 로그인은 백업한 때의 것입니다. 그 뒤에 갱신되거나 끝난 로그인은 다시 합니다.
+
+0.90.0에서 문제가 되는 것으로 알려진 기록입니다. 백업을 풀면 모두 백업한 때로 돌아갑니다.
+
+- **Candle 장부:** 모델들이 질문을 거절해서 실패로 끝난 정산이 한 번이라도 있으면, 0.90.0은 장부 전체를
+  읽지 못합니다 (#62672). 정산과 구매가 멈춥니다. 검사 도구는 이 장부를 보지 않습니다. 아래 명령이 그런
+  정산의 목표를 보여 줍니다.
+
+  ```sh
+  LEDGER="$BASE/.masc/candle-ledger.jsonl"
+  test ! -e "$LEDGER" ||
+    jq -r 'select(.kind == "payout_failed" and .reason == "judgment_refused") | .goal_id' "$LEDGER"
+  ```
+
+- **채팅 요청:** 승인을 기다리며 멈추는 중에 취소되거나 실패한 요청이 있으면, 0.90.0은 그 Keeper의 채팅
+  기록을 열지 못합니다 (#62682). 서버를 멈추고 0.90.0의 도구로
+  `masc-deployment-preflight-helper validate-stores --base-path "$BASE"`를 실행하면
+  `keeper chat operations`에서 거절합니다. 백업이 없으면
+  [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md)대로 그 Keeper의 기록을 새로 만듭니다.
+- **여러 Keeper가 함께 쓰는 로그인:** 0.90.0에는 없는 기능입니다 (#62642, #62652). 함께 쓰게 한 Keeper는
+  자기 로그인이 지워지고 함께 쓰는 로그인만 남으므로, 백업 없이 돌아가면 그 서비스에 다시 로그인해야
+  합니다.
+
 ## 웹 검색 순서
 
 **`runtime.toml`의 `[web_search]`에 `provider`나 `fallbacks`가 있으면 0.91.0을 켜기 전에 고칩니다.**
@@ -31,3 +210,6 @@ awk '/^[[:space:]]*\[/ { search = /^[[:space:]]*\[web_search\]/ }
   쓸 수 있는 이름은 `searxng`, `brave`, `brave_llm_context`, `tavily`, `exa`, `ollama`, `zai`입니다.
 
 `masc web-search-setup`의 `--provider`와 `--fallbacks`도 없어졌습니다. `--provider-order`를 씁니다.
+
+서버를 켜는 셸이나 서비스 파일에 환경 변수 `MASC_WEB_SEARCH_PROVIDER`나 `MASC_WEB_SEARCH_FALLBACKS`를
+적었다면 그것도 `provider_order`로 옮기고 지웁니다. 0.91.0은 두 변수를 읽지 않고, 알리지도 않습니다.

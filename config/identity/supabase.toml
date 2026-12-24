@@ -18,3 +18,29 @@ refresh_token_file = "/home/keeper/.supabase/refresh_token"
 # Margin, not a copy of a lifetime: the server states its own expiry on every
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
+
+# The tools that only read, from this server's tool list on 2026-12-11.
+# Any other tool counts as one that writes (atlassian.toml).
+# Left out though the server calls them reads: confirm_cost.
+read_tools = [
+  "generate_typescript_types",
+  "get_advisors",
+  "get_cost",
+  "get_edge_function",
+  "get_issues",
+  "get_notebook",
+  "get_organization",
+  "get_project",
+  "get_project_url",
+  "get_publishable_keys",
+  "list_branches",
+  "list_edge_functions",
+  "list_extensions",
+  "list_migrations",
+  "list_notebooks",
+  "list_organizations",
+  "list_projects",
+  "list_tables",
+  "query_logs",
+  "search_docs",
+]

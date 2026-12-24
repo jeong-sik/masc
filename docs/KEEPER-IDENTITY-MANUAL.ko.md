@@ -822,6 +822,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `callback` | `"loopback"`은 로컬 RFC 8252 콜백, `"https"`는 HTTPS 전용, `"https_or_loopback"`은 HTTPS 우선으로 로컬 `127.0.0.1` 또는 `localhost`의 HTTP도 허용합니다. 생략하면 접속한 서버의 주소를 따릅니다. |
 | `[authorize_params]` | 그 서비스가 추가로 요구하는 항목 |
 | `[[works_on]]` | 호출이 다룬 대상을 알려 주는 인자. `id` 의 `{이름}` 자리에 그 호출 인자의 값이 들어가고, `label` 과 `id` 가 같으면 같은 대상입니다. 예: `label = "PR·이슈"`, `id = "{owner}/{repo}#{pullNumber}"`. `url` 은 선택이고 `https://호스트/` 로 시작하며 `id` 에 있는 이름만 씁니다. `opaque = true` 면 화면이 `id` 대신 `label` 만 보여 줍니다 |
+| `read_tools` | 읽기만 하는 도구 이름 목록. 서비스가 부르는 이름 그대로 적습니다. Patchbay 의 `[[outside_text]]` 규칙은 여기 적힌 도구를 `sends_to_network`, 나머지를 `writes_outside` 로 봅니다. 서비스가 실행 중에 「읽기 전용」이라고 말하는 것은 쓰지 않습니다. 표(`[...]`)보다 먼저 적습니다 |
 | `client_setup = "group"` | 같은 `client_group`의 공용 안내를 `config/identity-client-setup/<client_group>.toml`에서 불러옵니다. 파일 최상위에 `url`, `limits`, `[[steps]]`를 적으세요. |
 | `[client_setup]` | 앱을 직접 만들어야 하는 서비스의 안내. `url` 은 앱을 만드는 https 페이지, `limits` 는 그렇게 만든 앱이 못 하는 일입니다. 그 페이지에서 할 일은 `[[client_setup.steps]]` 에 순서대로 적습니다. `look` 은 `type_in`(입력칸, `value` 나 `value_from = "callback_url"` 중 하나, 선택 `button`)·`tick`(체크박스)·`press`(버튼)·`copy_back`(`fields` 를 masc 로 가져옴) 중 하나이고, `field` 는 그 페이지에 적힌 이름, `say` 는 할 일입니다. 대시보드 `앱 설정` 창이 단계마다 그 칸 모양을 그려 보여 줍니다 |
 

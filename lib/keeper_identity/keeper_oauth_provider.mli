@@ -206,6 +206,14 @@ type t = private {
           worked on: a pull request, a ticket, a mail conversation. Empty when
           the service declares none. Only screens that put one piece of work
           together read it. *)
+  read_tools : string list;
+      (** The service's own names of the tools that only read. A Patchbay
+          [outside_text] rule takes a tool named here for one that sends a
+          request ([sends_to_network]) and any other tool of the service for
+          one that writes ([writes_outside]). Declared in the file, because
+          what the service says of its tools while it runs is not the
+          operator's word. Empty when the
+          service declares none. *)
 }
 
 val load : file_name:string -> contents:string -> (t, error) result

@@ -268,8 +268,8 @@ type effect_kind =
   | Posts_elsewhere   (* 다른 대화·채널·사람에게 글이나 반응, 공유 폴더로 파일 *)
   | Hands_off         (* 다른 Keeper 에게 위임·메시지, Board 글, Task 만들기 *)
   | Persists          (* 기억, 헌장, 스킬, 위키, 목표, 예약, 작업 공간 파일처럼 다음 세션이 읽을 곳에 남김 *)
-  | Writes_outside    (* 연결된 서비스(Jira 등), Add-on 동작, 브라우저 폼 제출 *)
-  | Sends_to_network  (* 모델이 고른 주소·검색어로 요청: 웹 가져오기·검색, 브라우저 이동, 파일 올리기 *)
+  | Writes_outside    (* 조회로 선언하지 않은 연결된 서비스(Jira 등) 도구, Add-on 동작, 브라우저 폼 제출 *)
+  | Sends_to_network  (* 모델이 고른 주소·검색어로 요청: 웹 가져오기·검색, 연결된 서비스 조회, 브라우저 이동, 파일 올리기 *)
   | Runs_code         (* 샌드박스 명령, 언어 서버 질문 *)
 ```
 
@@ -298,6 +298,10 @@ type effect_kind =
   - 예약: 만들기는 `Persists`. Add-on 동작 예약은 `Writes_outside`. 둘 다 줄에 세션 기록과 주인공을 싣는다(§3.5).
   - 기다림(`keeper_receipt_wait`): 결과 신원은 기다린 원래 호출의 결과 신원이다.
 - 연결된 서비스 도구(`Attached_service`)는 `Writes_outside` 다. 서비스가 실행 중에 「읽기 전용」이라고 말해도 그렇다.
+  - 서비스 선언 파일(`config/identity/<id>.toml`)의 `read_tools` 에 적힌 도구는 `Sends_to_network` 다. 모델이 고른 검색어가 그 서비스로 나간다. 서비스 문서를 읽는 `keeper_identity_resource` 와 같다. 이 목록은 서비스가 실행 중에 하는 말이 아니라 운영자가 고칠 수 있는 파일이다. Add-on 선언(§3.8)과 같은 까닭으로 믿는다.
+  - 결과 신원은 그대로 `Unknown` 이다. 읽은 문서는 누가 썼는지 모른다.
+  - 부를 일을 인자로 받는 도구(Atlassian `executeRead`)는 적지 않는다.
+  - 까닭: 12-24 에 한 Keeper 가 부른 연결된 서비스 도구 14번이 모두 조회였다. 조회와 쓰기가 한 종류라, 쓰기만 묻는 규칙을 적을 수 없었다.
 - 제어 도구(스킬 도구, 도구 찾기)는 이름을 적어 `Within` 으로 둔다.
 
 ### 3.5 글이 들어오는 길과, 넘기고 남기는 줄

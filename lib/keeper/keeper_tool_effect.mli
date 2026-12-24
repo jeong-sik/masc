@@ -75,8 +75,11 @@ val ask_effect :
     turn. *)
 
 val attached_service : t
-(** A tool of a connected service: [Writes_outside], whatever the service says
-    of it while it runs, and its result [{Unknown}] (§3.4). *)
+(** A tool of a connected service that its declaration does not name in
+    [read_tools]: [Writes_outside], whatever the service says of it while it
+    runs. A declared read is [Sends_to_network]
+    ({!Keeper_tool_approval_policy.undescribed_effect}). The result of either
+    is [{Unknown}] (§3.4). *)
 
 val skill_reader : t
 (** [Within]. A skill that came with the repository has no writer, and one a

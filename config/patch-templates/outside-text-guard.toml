@@ -14,4 +14,8 @@ keeper = "host"
 # 글쓴이 기록이 없어서, unknown을 더하면 거의 모든 일을 묻습니다.
 # web은 웹 글의 도메인을 기록하는 기능이 들어온 뒤부터 적용됩니다.
 writers = ["linked_person", "guest", "stranger", "bot", "web", "addon_outside"]
+# 연결된 서비스(Jira 등)의 도구는 조회면 sends_to_network, 나머지는
+# writes_outside입니다. 조회 도구는 config/identity/<서비스>.toml의
+# read_tools에 적습니다. sends_to_network를 빼면 조회와 웹 검색은 묻지 않고,
+# 서비스에 쓰는 일은 계속 묻습니다.
 ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_network", "runs_code"]

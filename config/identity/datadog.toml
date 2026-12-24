@@ -30,3 +30,39 @@ refresh_token_file = "/home/keeper/.datadog/refresh_token"
 # Margin, not a copy of a lifetime: the server states its own expiry on every
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
+
+# The tools that only read, from this server's tool list on 2026-12-24.
+# Any other tool counts as one that writes (atlassian.toml).
+# Left out though the server calls them reads: ask_widget_expert, execute_code.
+read_tools = [
+  "aggregate_events",
+  "aggregate_rum_events",
+  "aggregate_spans",
+  "analyze_datadog_logs",
+  "get_change_stories",
+  "get_datadog_dashboard",
+  "get_datadog_entity_schema",
+  "get_datadog_incident",
+  "get_datadog_metric",
+  "get_datadog_metric_context",
+  "get_datadog_notebook_sections",
+  "get_datadog_notebook_v2",
+  "get_datadog_trace",
+  "get_widget_reference",
+  "list_datadog_skills",
+  "load_datadog_skill",
+  "read_datadog_documentation",
+  "search_datadog_dashboards",
+  "search_datadog_documentation",
+  "search_datadog_entities",
+  "search_datadog_events",
+  "search_datadog_hosts",
+  "search_datadog_incidents",
+  "search_datadog_logs",
+  "search_datadog_metrics",
+  "search_datadog_monitors",
+  "search_datadog_notebooks",
+  "search_datadog_rum_events",
+  "search_datadog_sdk",
+  "search_datadog_spans",
+]

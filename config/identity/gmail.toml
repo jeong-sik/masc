@@ -11,6 +11,18 @@ expires_at_env = "GMAIL_ACCESS_TOKEN_EXPIRES_AT"
 refresh_token_file = "/home/keeper/.google/gmail_refresh_token"
 renew_before_sec = 600
 
+# The tools that only read, from this server's tool list on 2026-12-17.
+# Any other tool counts as one that writes (atlassian.toml).
+read_tools = [
+  "get_draft",
+  "get_message",
+  "get_thread",
+  "list_drafts",
+  "list_filters",
+  "list_labels",
+  "search_threads",
+]
+
 # Ask again for account selection and offline access when reconnecting.
 [authorize_params]
 access_type = "offline"

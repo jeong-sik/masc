@@ -1292,6 +1292,40 @@ let test_a_name_from_no_service_stays_unknown () =
   check Alcotest.bool "not classifiable" false
     (Policy.classifies ~identity_tool_index:Index.empty ~tool_name:"atlassian_neverOffered")
 
+let test_a_declared_read_is_not_a_write () =
+  (* The declaration decides, not the hint: the fixture declares no read, so
+     the same tool with [readOnlyHint] true still counts as a write. *)
+  let base_path = temp_base () in
+  let tools = [ tool ~read_only:true "getJiraIssue"; tool ~read_only:true "editJiraIssue" ] in
+  let effect_under contents tool_name =
+    let provider =
+      match Provider.load ~file_name:"atlassian" ~contents with
+      | Ok provider -> provider
+      | Error err -> Alcotest.failf "declaration rejected: %s" (Provider.error_to_string err)
+    in
+    write_catalog ~base_path ~keeper_name:"attaching-fixture" tools;
+    match
+      Identity_tools.load ~account:Keeper_oauth_account.default ~base_path
+        ~keeper_name:"attaching-fixture" ~provider_id:"atlassian"
+    with
+    | Ok None | Error _ -> Alcotest.fail "the catalog did not come back"
+    | Ok (Some catalog) ->
+        let offering =
+          Identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider catalog
+        in
+        Policy.undescribed_effect
+          ~identity_tool_index:(Index.of_tools offering.offered) ~tool_name
+        |> Outside_text_vocabulary.effect_name
+  in
+  let reads = {|read_tools = ["getJiraIssue"]|} ^ "\n" ^ declaration in
+  check Alcotest.string "declared" "sends_to_network" (effect_under reads "atlassian_getJiraIssue");
+  check Alcotest.string "not in the list" "writes_outside"
+    (effect_under reads "atlassian_editJiraIssue");
+  check Alcotest.string "no list" "writes_outside"
+    (effect_under declaration "atlassian_getJiraIssue");
+  check Alcotest.string "a name no service offered" "writes_outside"
+    (effect_under reads "atlassian_neverOffered")
+
 let test_turn_declarations_are_isolated () =
   let base_path = temp_base () in
   let first = offer ~base_path [tool ~read_only:true "sharedTool"] in
@@ -1300,9 +1334,9 @@ let test_turn_declarations_are_isolated () =
   let second_index = Index.of_tools second.offered in
   let tool_name = "atlassian_sharedTool" in
   check Alcotest.bool "first turn retains its tool" true
-    (Index.mem first_index ~tool_name);
+    (Option.is_some (Index.find first_index ~tool_name));
   check Alcotest.bool "second turn retains its own" true
-    (Index.mem second_index ~tool_name);
+    (Option.is_some (Index.find second_index ~tool_name));
   check Alcotest.bool "catalog projection cannot register a tool in another turn" false
     (Policy.classifies ~identity_tool_index:Index.empty
        ~tool_name);
@@ -2498,6 +2532,8 @@ let () =
             test_a_read_only_hint_still_reaches_the_gate;
           Alcotest.test_case "a writing tool belongs to the durable Gate"
             `Quick test_a_writing_tool_belongs_to_the_durable_gate;
+          Alcotest.test_case "a declared read is not a write" `Quick
+            test_a_declared_read_is_not_a_write;
           Alcotest.test_case "silence is not permission" `Quick
             test_silence_is_not_permission;
           Alcotest.test_case "a name from no service stays unknown" `Quick

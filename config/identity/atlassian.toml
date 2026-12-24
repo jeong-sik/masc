@@ -40,6 +40,30 @@ refresh_token_file = "/home/keeper/.atlassian/refresh_token"
 # a lifetime that could change.
 renew_before_sec = 600
 
+# The tools that only read, under this server's own names. A Patchbay
+# [[outside_text]] rule takes them for `sends_to_network` and every other tool
+# of this server for `writes_outside`, so a rule can ask before a write and let
+# a search through. Read from the server's tool list on 2026-12-24.
+# `executeRead` runs an operation the call names, so it stays out.
+read_tools = [
+  "atlassianUserInfo",
+  "discover",
+  "getAccessibleAtlassianResources",
+  "getCollaborators",
+  "getConfluenceContent",
+  "getGraphContext",
+  "getGraphObject",
+  "getJiraIssue",
+  "getLoomObjectsContent",
+  "getPeopleInfo",
+  "getWorkActivity",
+  "getWorkPortfolio",
+  "listJiraIssueComments",
+  "search",
+  "searchConfluence",
+  "searchJiraIssuesUsingJql",
+]
+
 # Parameters this server wants on the authorize call beyond what the OAuth
 # and MCP specs define. `resource` is not here: it is RFC 8707 and comes from
 # discovery, so every provider gets it without saying so.

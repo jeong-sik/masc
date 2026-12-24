@@ -13,6 +13,42 @@ refresh_token_file = "/home/keeper/.figma/refresh_token"
 # exchange and this only decides how early to go back.
 renew_before_sec = 600
 
+# The tools that only read, from this server's tool list on 2026-12-23.
+# Any other tool counts as one that writes (atlassian.toml).
+read_tools = [
+  "download_assets",
+  "export_video",
+  "get_code_connect_map",
+  "get_code_connect_suggestions",
+  "get_comments",
+  "get_context_for_code_connect",
+  "get_design_context",
+  "get_figjam",
+  "get_generative_plugin",
+  "get_interaction_context",
+  "get_libraries",
+  "get_library_guidelines",
+  "get_metadata",
+  "get_motion_context",
+  "get_screenshot",
+  "get_shader",
+  "get_variable_defs",
+  "list_file_shaders",
+  "list_generative_plugins",
+  "list_library_guidelines",
+  "list_shaders",
+  "search_design_system",
+  "weave_find_model",
+  "weave_get_model_run_output",
+  "weave_get_node_catalog",
+  "weave_get_tool_inputs",
+  "weave_get_tool_run_output",
+  "weave_get_workflow",
+  "weave_list_tools",
+  "weave_search_workspace",
+  "whoami",
+]
+
 # Figma's registration endpoint admits the names of clients in its catalog and
 # refuses every other name. It points a new client to a waitlist.
 # This declaration registers under a catalog name, as Hermes Agent does for the

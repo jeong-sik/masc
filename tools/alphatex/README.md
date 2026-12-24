@@ -1110,10 +1110,12 @@ playing backing and simultaneous WAV/MIDI recording. Changing a live route does
 not finalize the recorder. Backing and live routes must own disjoint physical
 destination/group/channel state, including replayed source prefixes. Native
 preflight uses the actual playback parsers, not track names; conflicting routes
-fail before a new backing/live combination is admitted. Route replacement,
-backing restart, source-view suspension and exit wait for owned live process
-closure and scoped cleanup. A live route that fails to open drops only that
-route; already-open live routes stay connected and are not closed and reopened.
+fail before a new backing/live combination is admitted. Backing restart,
+source-view suspension and exit wait for owned live process closure and scoped
+cleanup. Adding, changing or removing a route keeps the other live routes
+connected. A route that shares channels with the backing or another live route,
+or that fails to open, is refused by itself and the status line says why; a pair
+whose new scope is refused keeps the scope it had.
 See [native MIDI transport](native/MIDI-TRANSPORT.md) for protocol details.
 
 ### Audio loopback calibration candidates

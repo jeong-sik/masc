@@ -9,10 +9,12 @@ const directory=await mkdtemp(join(tmpdir(),'masc-live-midi-decisions-'))
 try {
  let output=await readFile(new URL('UmpOutput.swift',import.meta.url),'utf8')
  const replace=(first,last,value)=>{const a=output.indexOf(first),b=output.indexOf(last,a);assert.ok(a>=0&&b>a);output=output.slice(0,a)+value+'\n'+output.slice(b)}
+ replace('    func prepare()', '    func checkDestinations()', '    func prepare() throws { for binding in bindings { guard binding.destination != "44" else { throw MidiFailure("instrument is unplugged") }; selected[binding.source]=Destination(endpoint:1,uid:Int32(binding.destination)!,name:"Instrument");nativeProtocols[binding.destination] = .midi2 } }')
  replace('    func checkDestinations()', '    func send(', '    func checkDestinations() throws { if unavailable { throw MidiFailure("endpoint lost") } }')
  replace('    func send(', '    func apply(', '    func send(_ words:[UInt32],source:String)throws { sent.append((source,words));if failNext {failNext=false;throw MidiFailure("uncertain acquisition")} }')
  await writeFile(join(directory,'Output.swift'),output+'\nvar sent:[(String,[UInt32])]=[];var unavailable=false;var failNext=false\n')
  const live=(await readFile(new URL('UmpLiveInput.swift',import.meta.url),'utf8')).replaceAll('MIDIObjectGetIntegerProperty(', 'reviewProperty(').replaceAll('kMIDIPropertyUniqueID', 'reviewIdentityKey').replaceAll('kMIDIPropertyOffline', 'reviewOfflineKey')
+  .replaceAll('MIDIObjectFindByUniqueID(', 'reviewFind(').replaceAll('MIDIPortConnectSource(', 'reviewConnect(').replaceAll('MIDIPortDisconnectSource(', 'reviewDisconnect(')
  const tail=live.slice(live.indexOf('        state = .running\n'),live.indexOf('\n    }\n    func fail('))
  assert.ok(tail.length>0)
  await writeFile(join(directory,'Live.swift'),live+'\nextension UmpLiveInput { func reviewStartup() throws {\n'+tail+'\n} }\n')
@@ -22,12 +24,15 @@ func refuses(_ action:()throws->Void){do{try action();preconditionFailure("inval
 let reviewIdentityKey = "uniqueID" as CFString,reviewOfflineKey = "offline" as CFString
 var identity:Int32=10,propertyFailure=false,offline:Int32=0
 func reviewProperty(_ object:MIDIObjectRef,_ key:CFString,_ value:UnsafeMutablePointer<Int32>)->OSStatus {
- if propertyFailure{return -1};value.pointee = key == reviewIdentityKey ? identity : offline;return 0
+ if propertyFailure{return -1};value.pointee = key == reviewIdentityKey ? (object==9 ? identity : Int32(object)) : offline;return 0
 }
+func reviewFind(_ uid:Int32,_ object:UnsafeMutablePointer<MIDIObjectRef>,_ type:UnsafeMutablePointer<MIDIObjectType>)->OSStatus{guard uid != 99 else{return kMIDIObjectNotFound};object.pointee=MIDIObjectRef(uid);type.pointee = .source;return 0}
+func reviewConnect(_ port:MIDIPortRef,_ source:MIDIEndpointRef,_ context:UnsafeMutableRawPointer?)->OSStatus{0}
+func reviewDisconnect(_ port:MIDIPortRef,_ source:MIDIEndpointRef){}
 func pump(until condition:()->Bool){let end=Date().addingTimeInterval(3);while !condition(){precondition(Date()<end,"owned lifecycle did not drain");RunLoop.main.run(until:Date().addingTimeInterval(0.001))}}
 func scope(_ group:UInt8,_ channel:UInt8)->UmpLiveScope{.channels([UmpLiveChannel(group:group,channel:channel)])}
 func plan(_ routes:[UmpLiveRoute],_ reserved:[UmpLiveClaim]=[])->UmpLivePlan{UmpLivePlan(schemaVersion:1,routes:routes.enumerated().map{UmpLiveRoute(key:"k\\($0.offset)",source:$0.element.source,destination:$0.element.destination,scope:$0.element.scope)},reserved:reserved)}
-func route(_ source:String="10",_ destination:String="42",_ scope:UmpLiveScope = .endpoint)->UmpLiveRoute{UmpLiveRoute(key:"\(source):\(destination)",source:source,destination:destination,scope:scope)}
+func route(_ source:String="10",_ destination:String="42",_ scope:UmpLiveScope = .endpoint)->UmpLiveRoute{UmpLiveRoute(key:"\\(source):\\(destination)",source:source,destination:destination,scope:scope)}
 let on:[UInt32]=[0x43953c03,0x90012345],off:[UInt32]=[0x43853c00,0x12340000],bend:[UInt32]=[0x43e50000,0x87654321]
 let pedal:[UInt32]=[0x43b54000,0xffffffff],sx:[UInt32]=[0x33120102,0]
 // Admission compares physical destination/group/channel, including reservations.
@@ -73,6 +78,25 @@ future.now={2_000_000_000_000};future.tick();precondition(sent.map{$0.1}==[bend,
 let selected=try owner(plan([route("10","42",scope(3,5)),route("10","42",scope(1,2))]));sent=[]
 let other:[UInt32]=[0x41923d00,0x80010000];input(selected,on+other+sx);pump{selected.pendingWords==0}
 precondition(sent.map{$0.1}==[on,other] && selected.forwarded==2 && selected.filtered==4);close(selected)
+// A set refuses each route it cannot use by itself, with a reason: shared channels,
+// the backing's channels, a missing keyboard, a closed instrument. The route that
+// plays keeps its output and its held note, also when its own change is refused.
+func set(_ owner:UmpLiveInput,_ routes:[UmpLiveRoute],_ reserved:[UmpLiveClaim]=[],live:[String],refused:[String]=[])throws{
+ var ack:[String:Any]=[:];owner.onEvent={ack=$0};try owner.set(routes:routes,reserved:reserved)
+ let rejected=ack["rejected"] as! [[String:String]]
+ precondition((ack["bindings"] as! [[String:Any]]).map{$0["key"] as! String}==live && rejected.map{$0["key"]!}==refused && rejected.allSatisfy{!$0["reason"]!.isEmpty})
+}
+let playing=route("10","42",scope(3,5)),taken=UmpLiveClaim(destination:"42",scope:scope(0,1))
+let changing=try owner(UmpLivePlan(schemaVersion:1,routes:[playing],reserved:[])),kept=changing.outputs[0]
+try kept.prepare();sent=[];input(changing,on);pump{changing.pendingWords==0}
+try set(changing,[playing,route("11","42")],live:["10:42"],refused:["11:42"])
+try set(changing,[playing,route("11","42",scope(0,1))],[taken],live:["10:42"],refused:["11:42"])
+try set(changing,[playing,route("99","43"),route("11","44")],live:["10:42"],refused:["99:43","11:44"])
+try set(changing,[route("10","42",scope(0,1))],[taken],live:["10:42"],refused:["10:42"])
+precondition(changing.state == .running && changing.activeRoutes==[playing] && changing.outputs[0]===kept && changing.sources.count==1 && sent.map{$0.1}==[on])
+try set(changing,[playing,route("11","43")],live:["10:42","11:43"]);precondition(changing.outputs[0]===kept && changing.sources.count==2)
+try set(changing,[route("11","43")],live:["11:43"]);precondition(kept.closed && sent.map{$0.1}==[on,[0x43853c00,0]])
+try set(changing,[route("11","43"),playing],[UmpLiveClaim(destination:"43",scope:scope(0,1))],live:["10:42"],refused:["11:43"]);close(changing)
 // Shutdown closes callback admission before queued handoffs. None can send, and
 // the stopped acknowledgement follows their reservation release.
 let handoff=try owner();sent=[];input(handoff,on);input(handoff,bend,host:1_000_000_000_000)
@@ -92,7 +116,7 @@ pump{saturated.state == .closed};precondition(saturated.firstFailure != nil && s
 let reused=try owner();sent=[];for _ in 0..<9{input(reused,Array(repeating:UInt32(0),count:8_192));pump{reused.pendingWords==0}}
 precondition(reused.forwarded==73_728);close(reused)
 let protocolFailure=try owner();sent=[];input(protocolFailure,[0x20903c7f],protocolID:._1_0);pump{protocolFailure.state == .closed};precondition(protocolFailure.firstFailure != nil && sent.isEmpty)
-print("LIVE_MIDI_DECISIONS_PASS: physical leases, UID pinning, raw variable packet fidelity, exact ordered future deadlines, filtering, queued callback stop barrier, scoped/uncertain cleanup, truncated framing, explicit bounded in-flight overflow, reusable capacity, protocol refusal")
+print("LIVE_MIDI_DECISIONS_PASS: physical leases, UID pinning, routes refused one by one, raw variable packet fidelity, exact ordered future deadlines, filtering, queued callback stop barrier, scoped/uncertain cleanup, truncated framing, explicit bounded in-flight overflow, reusable capacity, protocol refusal")
 `
  await writeFile(join(directory,'main.swift'),main)
  const files=['MidiTransport.swift','UmpTransport.swift','UmpState.swift'].map(file=>new URL(file,import.meta.url).pathname)

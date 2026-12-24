@@ -854,7 +854,7 @@ let posted ~ground keeper route =
   in
   let sent = ref false in
   let result =
-    Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+    Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
       ~config:keeper.config ~meta ~continuation_channel:route
       ~release_post:
         (Keeper_connector_answer.release_post ~ground ~config:keeper.config ~keeper_name

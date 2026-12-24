@@ -3,7 +3,6 @@
    The fixture comes from a formula, so each run reads the same rows. *)
 
 module K = Masc.Keeper_chat_store
-module H = Masc.Keeper_tool_in_process_runtime
 
 let rec remove_tree path =
   if Sys.file_exists path then
@@ -120,7 +119,7 @@ let make_meta () =
 let read ~base_dir ?cursor ?(limit = 100) () =
   let args = ["surface", `String "discord"; "limit", `Int limit]
     @ (match cursor with None -> [] | Some cursor -> ["cursor", `String cursor]) in
-  H.handle_surface_read_with_outcome
+  Masc.Keeper_surface_read_tool.handle_surface_read_with_outcome
     ~continuation_channel:None ~config:(Masc.Workspace.default_config base_dir) ~meta:(make_meta ())
     ~principal:Outside_text_laws.Nobody
     ~args:(`Assoc args)

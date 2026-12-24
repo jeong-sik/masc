@@ -1,0 +1,60 @@
+(** Runs an effect outside masc only when the Gate allows it. *)
+
+open Keeper_meta_contract
+
+val with_gate_execution :
+  intent:Keeper_tool_execute_typed_input.intent ->
+  config:Workspace.config ->
+  meta:keeper_meta ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  ?gate_context:(unit -> Keeper_gate.causal_context) ->
+  ?gate_grant:Keeper_gate.cycle_grant ->
+  operation:string ->
+  input:Yojson.Safe.t ->
+  call_summary:string option ->
+  (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
+  Keeper_tool_execution.t
+(** [Auto] lets the Gate sort an observation before it pays the judge.
+    [Request_effect] sends the call to the judge, or to the operator, as an
+    effect. *)
+
+val with_external_gate_execution :
+  config:Workspace.config ->
+  meta:keeper_meta ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  ?gate_context:(unit -> Keeper_gate.causal_context) ->
+  ?gate_grant:Keeper_gate.cycle_grant ->
+  operation:string ->
+  input:Yojson.Safe.t ->
+  call_summary:string option ->
+  (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
+  Keeper_tool_execution.t
+(** With the intent [Auto]. *)
+
+val with_prepared_gate_execution :
+  config:Workspace.config ->
+  meta:keeper_meta ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  ?gate_context:(unit -> Keeper_gate.causal_context) ->
+  ?gate_grant:Keeper_gate.cycle_grant ->
+  operation:string ->
+  input:Yojson.Safe.t ->
+  call_summary:string option ->
+  (unit ->
+   (Keeper_gate.authorization_source -> Keeper_tool_execution.t, Keeper_tool_execution.t)
+   result) ->
+  Keeper_tool_execution.t
+(** For an effect that needs long work first. The work runs before an approval
+    the call brings is spent, and after the Gate allowed any other call. *)
+
+val with_external_gate_tool_result_option :
+  config:Workspace.config ->
+  meta:keeper_meta ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  ?gate_context:(unit -> Keeper_gate.causal_context) ->
+  ?gate_grant:Keeper_gate.cycle_grant ->
+  operation:string ->
+  input:Yojson.Safe.t ->
+  call_summary:string option ->
+  (unit -> Tool_result.result option) ->
+  Tool_result.result option

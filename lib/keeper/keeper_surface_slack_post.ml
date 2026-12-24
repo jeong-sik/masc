@@ -1,0 +1,133 @@
+let slack_post_team ~slack_reach ~continuation_channel ~channel_id =
+  let _, origin =
+    External_activity_capture.post_channel `Slack ~channel_id continuation_channel
+    |> External_activity.origin
+  in
+  match origin, slack_reach with
+  | Some _ as team, _ -> team
+  | None, Channel_gate_slack_state.Through_own_app { team_id } -> Some team_id
+  | None, Unreachable _ -> None
+;;
+
+let slack_files_held ~base_path ~keeper = function
+  | Keeper_surface_post.Slack_text_only -> Ok ()
+  | Keeper_surface_post.Slack_files (first, rest) ->
+    Keeper_discord_post_files.held ~base_path ~keeper
+      (Keeper_surface_post.Files (first, rest))
+
+let slack_files_promoted ~base_path = function
+  | Keeper_surface_post.Slack_text_only -> Ok ()
+  | Keeper_surface_post.Slack_files (first, rest) ->
+    Keeper_discord_post_files.promoted ~base_path
+      (Keeper_surface_post.Files (first, rest))
+
+(* Approval, replay and the chat receipt must see the same generated blocks
+   as chat.postMessage, including any omission notice. *)
+let slack_text_blocks ~mention_user_ids content =
+  Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids content
+  |> Keeper_chat_slack_blocks.limit_blocks_for_slack
+
+(* The blocks a Slack post carries. A message that shares files has no text
+   of its own, so beside custom blocks its mentions and content go first as
+   blocks; without custom blocks it carries none and they go in its comment.
+   chat.postMessage keeps content as the fallback text of custom blocks. *)
+let slack_post_blocks ~mention_user_ids ~content slack_files blocks =
+  match slack_files, blocks with
+  | Keeper_surface_post.Slack_files _, None -> []
+  | Keeper_surface_post.Slack_files _, Some blocks ->
+    Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids content @ blocks
+  | Keeper_surface_post.Slack_text_only, Some blocks -> blocks
+  | Keeper_surface_post.Slack_text_only, None ->
+    slack_text_blocks ~mention_user_ids content
+
+(* Only a message that shares files is counted here: chat.postMessage keeps
+   49 blocks and says how many it left out (Keeper_chat_slack). *)
+let slack_post_blocks_fit ~mention_user_ids ~content slack_files blocks =
+  match slack_files with
+  | Keeper_surface_post.Slack_text_only -> Ok ()
+  | Keeper_surface_post.Slack_files _ ->
+    Keeper_surface_post.slack_file_message_blocks_fit
+      (slack_post_blocks ~mention_user_ids ~content slack_files blocks)
+
+let slack_upload_of_attachment ~approved ~index store id =
+  let open Result.Syntax in
+  let* file = Keeper_post_uploads.load approved ~index store ~id in
+  Ok
+    { Slack_rest_client.filename = file.filename
+    ; title = Some file.filename
+    ; content_type = file.mime_type
+    ; bytes = file.bytes
+    }
+
+let slack_files_prepare ~base_path ~approved = function
+  | Keeper_surface_post.Slack_text_only -> Ok []
+  | Keeper_surface_post.Slack_files (first, rest) ->
+    let store = Attachment_store.create ~base_path in
+    let rec collect index acc = function
+      | [] -> Ok (List.rev acc)
+      | id :: more ->
+        Result.bind (slack_upload_of_attachment ~approved ~index store id) (fun spec ->
+          collect (index + 1) (spec :: acc) more)
+    in
+    collect 1 [] (first :: rest)
+
+(* The post and its mention lookup require the same authority.
+   Questions always require a verified direct sender. *)
+let slack_post_check = function
+  | None -> Slack_sender_access.authorize_action
+  | Some _ -> Slack_sender_access.authorize_reply
+;;
+
+(* A one-shot decision is evidence only inside the callback that spent
+   it. Compare the actual post, including its target, thread, files and
+   blocks, with the stored request. Never trust the wake's route alone. *)
+type slack_post_review =
+  | Ordinary_post
+  | Reviewed_elsewhere of { reviewer : string; origin : Keeper_continuation_channel.t }
+  | Review_without_registration
+  | Review_mismatch
+
+let slack_post_review ~base_path ~keeper_name ~continuation_channel ~channel_id ~ask_id
+    ~actual_input (authority : Keeper_gate.authorization_source) =
+  match authority with
+  | One_shot_resolution id ->
+    let stored =
+      Option.bind (Result.to_option (Keeper_gate_authorization.canonical_base_path base_path))
+        (fun base_path ->
+          Keeper_approval_queue.consumed_resolution_origin ~base_path ~id ~keeper_name
+            ~tool_name:Keeper_gate.connector_post_gate_operation ~input:(actual_input ()))
+    in
+    (match stored with
+     | None -> Review_mismatch
+     (* A pending post predating app registration cannot borrow the
+        installation that happens to be open when the decision arrives. *)
+     | Some (Slack { registration = None; _ }, _) -> Review_without_registration
+     | Some ((Slack { channel_id = source; registration = Some _; _ } as origin), reviewer) ->
+       if not (Option.fold ~none:false ~some:(Keeper_continuation_channel.same_route origin)
+                 continuation_channel)
+       then Review_mismatch
+       else
+         (match reviewer, ask_id with
+          | Some reviewer, None when not (String.equal source (String.trim channel_id)) ->
+            Reviewed_elsewhere { reviewer; origin }
+          | (Some _ | None), (Some _ | None) -> Ordinary_post)
+     | Some ((Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _) ->
+       Ordinary_post)
+  | Exact_always_rule _ | Keeper_always_allow | Workspace_always_allow | Readonly_sandbox
+  | Local_output | Observed_in_box _ -> Ordinary_post
+;;
+
+let authorize_slack_post ~keeper ~continuation_channel ~ask_id review token =
+  let ordinary () =
+    Keeper_surface_channel.authorize_slack_tool ~check:(slack_post_check ask_id) ~keeper ~token ~continuation_channel ()
+  in
+  match review with
+  | Review_without_registration | Review_mismatch -> false
+  | Ordinary_post -> ordinary ()
+  | Reviewed_elsewhere { reviewer; origin } ->
+    ordinary ()
+    || Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
+         Slack_sender_access.current_guest_of_reviewer
+           (Runtime_account_access.keeper_access_environment ())
+           ~keeper ~app_workspace ~reviewer origin)
+;;

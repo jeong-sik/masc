@@ -823,7 +823,7 @@ let test_dispatch_refuses_unknown_operations () =
 ;;
 
 let test_large_connector_post_preserves_exact_durable_request () =
-  let open Masc.Keeper_tool_in_process_runtime in
+  let open Masc.Keeper_connector_post_replay in
   let content =
     "CONNECTOR-BEGIN\n"
     ^ String.make (512 * 1024) 'x'
@@ -846,7 +846,7 @@ let test_large_connector_post_preserves_exact_durable_request () =
       ]
   in
   match
-    Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+    Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
       input
   with
   | Ok
@@ -884,7 +884,7 @@ let test_large_connector_post_preserves_exact_durable_request () =
 ;;
 
 let test_slack_connector_post_retains_thread_ts () =
-  let open Masc.Keeper_tool_in_process_runtime in
+  let open Masc.Keeper_connector_post_replay in
   let input =
     `Assoc
       [ "connector", `String "slack"
@@ -896,7 +896,7 @@ let test_slack_connector_post_retains_thread_ts () =
       ]
   in
   match
-    Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+    Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
       input
   with
   | Ok (Replay_slack_post { thread_ts; channel_id; _ }) ->
@@ -912,7 +912,7 @@ let test_slack_connector_post_retains_thread_ts () =
 ;;
 
 let test_slack_connector_post_retains_attachment_ids () =
-  let open Masc.Keeper_tool_in_process_runtime in
+  let open Masc.Keeper_connector_post_replay in
   let att_id = "att_" ^ String.make 64 'b' in
   let input =
     `Assoc
@@ -926,7 +926,7 @@ let test_slack_connector_post_retains_attachment_ids () =
       ]
   in
   match
-    Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+    Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
       input
   with
   | Ok (Replay_slack_post { files; _ }) ->
@@ -938,7 +938,7 @@ let test_slack_connector_post_retains_attachment_ids () =
 ;;
 
 let test_slack_connector_post_keeps_blocks_with_attachment_ids () =
-  let open Masc.Keeper_tool_in_process_runtime in
+  let open Masc.Keeper_connector_post_replay in
   let att_id = "att_" ^ String.make 64 'c' in
   let divider = `Assoc [ "type", `String "divider" ] in
   let input blocks =
@@ -978,7 +978,7 @@ let test_slack_connector_post_keeps_blocks_with_attachment_ids () =
 ;;
 
 let test_connector_post_replay_retains_terminal_target () =
-  let open Masc.Keeper_tool_in_process_runtime in
+  let open Masc.Keeper_connector_post_replay in
   let input =
     `Assoc
       [ "connector", `String "discord"
@@ -1012,7 +1012,7 @@ let test_connector_post_replay_requires_mention_user_ids () =
       ]
   in
   match
-    Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input input
+    Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input input
   with
   | Error detail ->
     Alcotest.check
@@ -1027,7 +1027,7 @@ let test_connector_post_rejects_heuristic_or_truncated_input () =
   List.iter
     (fun input ->
        match
-         Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+         Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
            input
        with
        | Error _ -> ()
@@ -1249,7 +1249,7 @@ let test_network_read_summary_is_the_leaf_argument () =
 ;;
 
 let test_connector_post_summary_names_where_and_what () =
-  let open Masc.Keeper_tool_in_process_runtime in
+  let open Masc.Keeper_connector_post_replay in
   match
     connector_post_replay_of_gate_input
       (`Assoc

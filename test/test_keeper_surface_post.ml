@@ -488,7 +488,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          |> Result.get_ok
        in
        let discord_replay =
-         Masc.Keeper_tool_in_process_runtime.Replay_discord_post
+         Masc.Keeper_connector_post_replay.Replay_discord_post
            { input =
                `Assoc
                  [ "connector", `String "discord"
@@ -506,7 +506,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            }
        in
        let discord_result =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config
            ~meta
            ~continuation_channel:discord_cont
@@ -553,7 +553,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          |> Result.get_ok in
        let sent_names = ref None and chart_bytes = ref None in
        let file_result =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
            ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id ~mention_user_ids:_
                ~attachments ~on_posted:_ ~on_file_post ->
@@ -617,7 +617,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
           a clip needs ffmpeg, which the runner lacks; the answer to this
           error does not depend on which attachments the seam is handed. *)
        let half_sent =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
            ~discord_send:(fun ~channel_id:_ ~content ~reply_to_message_id:_ ~mention_user_ids:_
                ~attachments:_ ~on_posted ~on_file_post ->
@@ -642,7 +642,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        check bool "the Keeper is told the text's id" true
          (Astring.String.is_infix ~affix:"discord-text-7" half_sent.raw_output);
        let first_chunk_only =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
            ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
                ~attachments:_ ~on_posted ~on_file_post:_ ->
@@ -665,7 +665,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          ~post_state:"unconfirmed" ~expected:"not_sent" ~count:1 [];
        let missing_id = "att_" ^ String.make 64 'a' in
        let missing_result =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
            ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
                ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
@@ -683,7 +683,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        (* MIDI is notes, not sound: a voice message naming it stops before
           ffmpeg runs or anything is sent. *)
        let midi_voice_result =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
            ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
                ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
@@ -714,7 +714,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          |> Result.get_ok
        in
        let slack_replay =
-         Masc.Keeper_tool_in_process_runtime.Replay_slack_post
+         Masc.Keeper_connector_post_replay.Replay_slack_post
            { input =
                `Assoc
                  [ "connector", `String "slack"
@@ -735,7 +735,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            }
        in
        let slack_result =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config
            ~meta
            ~continuation_channel:slack_cont
@@ -751,7 +751,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
           Slack says applied nothing is correctable in the same turn. The body
           is Slack's answer to an [alert] block, measured 2026-12-14. *)
        let refused_slack_post answer =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont
            ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
              match Gate_rest_json.parse ~context:"test" answer with
@@ -1416,7 +1416,7 @@ let test_registered_post_context () =
     let input = Replay.connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids:[] ?blocks () in
     let replay = match Replay.connector_post_replay_of_gate_input input with
       | Ok value -> value | Error detail -> fail detail in
-    let result = Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+    let result = Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
         ~config ~meta ?continuation_channel ?discord_send ?slack_send replay in
     check bool content true (result.disposition = Tool_result.Completed ()) in
   let discord_send ~channel_id ~content:_ ~reply_to_message_id ~mention_user_ids:_ ~attachments:_
@@ -1503,7 +1503,6 @@ let test_a_text_here_waits_for_its_answer_cable () =
   let module Discord = Channel_gate_discord_state in
   let module Replay = Masc.Keeper_connector_post_replay in
   let module Session = Masc.Keeper_surface_slack_session in
-  let module Tool = Masc.Keeper_tool_in_process_runtime in
   let base_path = Filename.temp_dir "post-release-" "" in
   let keeper_name = "answerer" in
   let parent = "123456789012345678" and thread = "223456789012345678" in
@@ -1550,7 +1549,7 @@ let test_a_text_here_waits_for_its_answer_cable () =
   (* The channels the text went to, and how often the cable was asked. *)
   let post ~cable here replay =
     let sent = ref [] and asked = ref 0 in
-    let result = Tool.For_testing.replay_connector_post_with_senders ~config ~meta
+    let result = Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders ~config ~meta
         ~continuation_channel:here
         ~release_post:(fun route ~draft ->
           incr asked;
@@ -1570,7 +1569,7 @@ let test_a_text_here_waits_for_its_answer_cable () =
   in
   let title action =
     let sent = ref false in
-    let result = Tool.For_testing.replay_connector_slack_session_with_exec ~config ~meta
+    let result = Masc.Keeper_surface_slack_session_tool.For_testing.replay_connector_slack_session_with_exec ~config ~meta
         ~continuation_channel:in_slack
         ~release_post:(fun _ ~draft:_ -> blocked)
         ~exec:(fun ~token:_ (_ : Session.session_control) ->
@@ -1675,7 +1674,7 @@ let test_reaction_channel_comes_from_the_conversation () =
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
        let react ?continuation_channel fields =
-         Masc.Keeper_tool_in_process_runtime.handle_surface_react_with_outcome ~config ~meta
+         Masc.Keeper_surface_react_tool.handle_surface_react_with_outcome ~config ~meta
            ?continuation_channel
            ~args:
              (`Assoc
@@ -1742,7 +1741,7 @@ let test_reaction_channel_comes_from_the_conversation () =
        (* A thread starts from a message in a bound channel, never inside the
           thread the conversation is in. *)
        let start ?continuation_channel fields =
-         Masc.Keeper_tool_in_process_runtime.handle_surface_start_thread_with_outcome ~config
+         Masc.Keeper_surface_thread_tool.handle_surface_start_thread_with_outcome ~config
            ~meta ~release_post:no_answer_cable ?continuation_channel
            ~args:
              (`Assoc
@@ -1781,7 +1780,7 @@ let test_reaction_channel_comes_from_the_conversation () =
               (route = Keeper_continuation_channel.discord_thread_parent before_registration
                          ~parent_channel_id:"223456789012345678");
             waits "a post into a registered thread"
-              (Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config
+              (Masc.Keeper_surface_post_tool.surface_post_with_outcome ~config
                  ~meta ~release_post:no_answer_cable
                  ~args:
                    (`Assoc
@@ -1841,7 +1840,7 @@ let test_reaction_channel_comes_from_the_conversation () =
            |> Result.map_error (fun error -> State.Rest_error error)
          in
          let replay =
-           Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_reaction_with_sender
+           Masc.Keeper_surface_react_tool.replay_connector_reaction_with_sender
              ~config ~meta ~continuation_channel:before_registration ~discord_react
              (approved_reaction registered)
          in
@@ -1854,7 +1853,7 @@ let test_reaction_channel_comes_from_the_conversation () =
        Fs_compat.save_file bindings
          (discord_channel_bindings_json [ "223456789012345678", "alice" ]);
        refused "a channel unbound since approval" ~reason:"is not bound to keeper"
-         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
+         (Masc.Keeper_surface_react_tool.replay_connector_reaction_with_outcome
             ~config ~meta approved);
        let approved_thread =
          match
@@ -1873,7 +1872,7 @@ let test_reaction_channel_comes_from_the_conversation () =
          "discord 123456789012345678 start thread \"설계\" from message 400000000000000001"
          (Masc.Keeper_surface_thread.call_summary approved_thread);
        refused "a thread channel unbound since approval" ~reason:"is not bound to keeper"
-         (Masc.Keeper_tool_in_process_runtime.replay_connector_thread_with_outcome
+         (Masc.Keeper_surface_thread_tool.replay_connector_thread_with_outcome
             ~config ~meta ~release_post:no_answer_cable approved_thread))
 
 (* reactions.add through the Keeper's own app (RFC
@@ -1928,7 +1927,7 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
          | Error detail -> fail detail
        in
        let react ?continuation_channel ?(surface = "slack") fields =
-         Masc.Keeper_tool_in_process_runtime.handle_surface_react_with_outcome ~config ~meta
+         Masc.Keeper_surface_react_tool.handle_surface_react_with_outcome ~config ~meta
            ?continuation_channel
            ~args:
              (`Assoc
@@ -2005,16 +2004,16 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
            failf "%s was not recorded as unsent: %s" label result.raw_output
        in
        withdrawn "reaction"
-         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
+         (Masc.Keeper_surface_react_tool.replay_connector_reaction_with_outcome
             ~config ~meta ~continuation_channel:dm_turn approved);
        withdrawn "session close"
-         (Masc.Keeper_tool_in_process_runtime.replay_connector_slack_session_with_outcome
+         (Masc.Keeper_surface_slack_session_tool.replay_connector_slack_session_with_outcome
             ~config ~meta ~release_post:no_answer_cable ~continuation_channel:dm_turn
             { channel_id = "D777"; thread_ts = "1712345678.000100"; action = Close });
        Slack_apps.set_keeper_apps ~folder_problems:[] [];
        refused "an approved reaction of a Keeper whose app is gone"
          ~reason:"no Slack app of its own"
-         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome ~config ~meta
+         (Masc.Keeper_surface_react_tool.replay_connector_reaction_with_outcome ~config ~meta
             ~continuation_channel:dm_turn approved))
 
 (* A Keeper can queue a post to any valid Slack channel id while its own app
@@ -2035,7 +2034,7 @@ let check_slack_post_receipts ~base_path ~config ~meta =
       | Ok replay -> replay
       | Error detail -> fail detail in
     let result =
-      Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+      Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
         ~config ~meta ~slack_send:(fun ~thread_ts:address ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
           check (option string) "sent to the requested thread" thread_ts address;
           Ok (Some ts)) replay in
@@ -2130,7 +2129,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
          |> Yojson.Safe.from_string |> Yojson.Safe.Util.member "blocks" |> Yojson.Safe.Util.to_list
        in
        let queued_result =
-         Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+         Masc.Keeper_surface_post_tool.surface_post_with_outcome
            ~config
            ~meta
            ~release_post:no_answer_cable
@@ -2155,7 +2154,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
            fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
          | Ok [ entry ] ->
            (match
-              Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+              Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
                 (Yojson.Safe.Util.member "input" entry)
             with
             | Ok replay -> replay
@@ -2170,7 +2169,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        (* While alice's own app is still open, replay to COTHER99 is allowed. *)
        let sent_while_own_app = ref false in
        let own_app_result =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config
            ~meta
            ~slack_send:
@@ -2204,7 +2203,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        in
        let sent_after_switch = ref false in
        let switched_sender_result =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config
            ~meta
            ~slack_send:
@@ -2221,7 +2220,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        (* The production path (no ~slack_send override) also refuses before
           touching Slack HTTP. *)
        let switched_prod_result =
-         Masc.Keeper_tool_in_process_runtime.replay_connector_post_with_outcome
+         Masc.Keeper_surface_post_send.replay_connector_post_with_outcome
            ~config
            ~meta
            ~release_post:no_answer_cable
@@ -2236,7 +2235,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
          [ "alice", Slack_apps.Starting { bot_token = "own-alice" } ];
        let sent_while_verifying = ref false in
        let verifying_result =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config
            ~meta
            ~slack_send:
@@ -2318,7 +2317,7 @@ let test_discord_attachments_held_before_approval () =
            | first :: rest -> SP.Files (first, rest)
            | [] -> SP.Text_only
          in
-         Masc.Keeper_tool_in_process_runtime.For_testing.discord_files_held
+         Masc.Keeper_discord_post_files.held
            ~base_path ~keeper files
        in
        let retention_of id =
@@ -2343,7 +2342,7 @@ let test_discord_attachments_held_before_approval () =
         | Error detail -> fail detail);
        check bool "a passed check changes no file" true (retention () = ephemeral);
        let promoted files =
-         Masc.Keeper_tool_in_process_runtime.For_testing.discord_files_promoted ~base_path
+         Masc.Keeper_discord_post_files.promoted ~base_path
            files
        in
        (match promoted (SP.Files (ephemeral_id, [])) with
@@ -2353,7 +2352,7 @@ let test_discord_attachments_held_before_approval () =
          (retention () = Attachment_store.Durable);
        (* A voice message must be sound MASC can transcode. *)
        let voice id =
-         Masc.Keeper_tool_in_process_runtime.For_testing.discord_files_held
+         Masc.Keeper_discord_post_files.held
            ~base_path ~keeper:"alice" (SP.Voice_message id)
        in
        let midi_id = alice_file ~mime:"audio/midi" ~filename:"riff.mid" tiny_midi in
@@ -2440,7 +2439,7 @@ let resolve_held_post ~base_path =
     | Ok _ | Error _ -> fail "expected one persisted connector post" in
   let id = pending.id and continuation_channel = pending.continuation_channel in
   let replay =
-    match Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input pending.input with
+    match Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input pending.input with
     | Ok replay -> replay
     | Error detail -> fail detail
   in
@@ -2495,7 +2494,7 @@ let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id 
     discord_file_sent ~on_file_post "377700000000000001"
   in
   let post ?release_post ?(here = continuation_channel) () =
-    Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+    Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
       ~config ~meta ?release_post ~continuation_channel:here ~gate_grant ~discord_document_send
       replay in
   (* The review of the answer cable ends without a verdict. *)
@@ -2604,7 +2603,7 @@ let staged_post ~rich () =
        in
        let id = (put ~declared_mime:"image/png" tiny_png).id in
        let post ~ids ?(content = "그림이에요") fields =
-         Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
+         Masc.Keeper_surface_post_tool.surface_post_with_outcome ~config ~meta
            ~release_post:no_answer_cable
            ~args:
              (`Assoc
@@ -2672,7 +2671,7 @@ let staged_post ~rich () =
           | _ -> fail "expected a Discord file post");
          let sent = ref [] in
          let result =
-           Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
              ~config ~meta ~continuation_channel ~gate_grant
              ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
                  ~attachments ~on_posted:_ ~on_file_post ->
@@ -2752,7 +2751,7 @@ let test_spoken_clip_is_a_voice_message_file () =
         | Ok None -> fail "the clip is not in the attachment store"
         | Error error -> fail (Attachment_store.get_error_to_string error));
        (match
-          Masc.Keeper_tool_in_process_runtime.For_testing.discord_files_held
+          Masc.Keeper_discord_post_files.held
             ~base_path ~keeper:"alice" (SP.Voice_message id)
         with
         | Ok () -> ()
@@ -2922,7 +2921,7 @@ let test_slack_files_args_and_replay () =
      whole message is counted: one mention block and one content block leave
      room for 48 of the Keeper's own. *)
   let file_post_blocks blocks =
-    Masc.Keeper_tool_in_process_runtime.For_testing.slack_post_blocks
+    Masc.Keeper_surface_slack_post.slack_post_blocks
       ~mention_user_ids:[ "U123ABC" ] ~content:"차트 공유해요"
       (SP.Slack_files (id 'b', [])) blocks
   in
@@ -3022,12 +3021,12 @@ let test_slack_files_args_and_replay () =
        let ephemeral = Attachment_store.Ephemeral { keeper = "alice" } in
        check bool "another keeper's ephemeral Slack file is refused" true
          (Result.is_error
-            (Masc.Keeper_tool_in_process_runtime.For_testing.slack_files_held
+            (Masc.Keeper_surface_slack_post.slack_files_held
                ~base_path ~keeper:"bob" (SP.Slack_files (ephemeral_id, []))));
        check bool "refused Slack check leaves file ephemeral" true
          (retention_of ephemeral_id = ephemeral);
        (match
-          Masc.Keeper_tool_in_process_runtime.For_testing.slack_files_held
+          Masc.Keeper_surface_slack_post.slack_files_held
             ~base_path ~keeper:"alice" (SP.Slack_files (ephemeral_id, []))
         with
         | Ok () -> ()
@@ -3035,7 +3034,7 @@ let test_slack_files_args_and_replay () =
        check bool "passed Slack hold check leaves file ephemeral" true
          (retention_of ephemeral_id = ephemeral);
        (match
-          Masc.Keeper_tool_in_process_runtime.For_testing.slack_files_promoted
+          Masc.Keeper_surface_slack_post.slack_files_promoted
             ~base_path (SP.Slack_files (ephemeral_id, []))
         with
         | Ok () -> ()
@@ -3055,7 +3054,7 @@ let test_slack_files_args_and_replay () =
           block too, so the message would carry 51. It is refused before any
           target, approval or upload. *)
        let over_limit_res =
-         Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+         Masc.Keeper_surface_post_tool.surface_post_with_outcome
            ~config ~meta ~release_post:no_answer_cable
            ~args:
              (`Assoc
@@ -3119,7 +3118,7 @@ let test_slack_files_args_and_replay () =
        let unnamed = put () in
        let binary = store_opaque ~filename:"staging/report.bin" store in
        install_upload_approval ~config ~meta ~base_path;
-       let waiting = Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+       let waiting = Masc.Keeper_surface_post_tool.surface_post_with_outcome
            ~config ~meta ~release_post:no_answer_cable ~continuation_channel:slack_cont
            ~args:(`Assoc [ "surface", `String "slack"; "content", `String "보고서"
                          ; "attachment_ids", `List [`String unnamed.id; `String binary] ]) () in
@@ -3134,7 +3133,7 @@ let test_slack_files_args_and_replay () =
           check bool "Slack records the approved name" true (List.mem_assoc Uploads.field fields)
         | _ -> fail "missing Slack file post");
        let received = ref [] in
-       let posted = Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+       let posted = Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
           ~config ~meta ~continuation_channel ~gate_grant
           ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files ->
             received := List.map (fun (file : Slack_rest_client.upload_file_spec) ->
@@ -3160,7 +3159,7 @@ let test_slack_files_args_and_replay () =
         | Ok _ -> ()
         | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error));
        let _, continuation_channel, gate_grant, request = resolve_held_post ~base_path in
-       let refused = Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+       let refused = Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel ~gate_grant
            ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ ->
              fail "an unregistered post must not reach Slack") request in
@@ -3181,7 +3180,7 @@ let test_slack_files_args_and_replay () =
         | Error detail -> fail detail);
        let observed = ref None in
        let res =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont
            ~slack_files_send:
              (fun ~channel_id ~thread_ts ~message ~files ->
@@ -3209,7 +3208,7 @@ let test_slack_files_args_and_replay () =
               , [ ("chart.png", "image/png") ] ));
        let shared_with = ref None in
        let with_blocks_res =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont
            ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
              fail "blocks beside files must not go through chat.postMessage")
@@ -3230,7 +3229,7 @@ let test_slack_files_args_and_replay () =
           fail (Printf.sprintf "expected one shared file, got %d" n)
         | None -> fail "the upload was not called");
        let root_upload =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta
            ~slack_files_send:(fun ~channel_id:_ ~thread_ts ~message:_ ~files:_ ->
              check (option string) "top-level upload" None thread_ts;
@@ -3244,7 +3243,7 @@ let test_slack_files_args_and_replay () =
        assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected:"confirmed" ~count:1 [];
        List.iter (fun (failure, expected) ->
          let failed =
-           Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
              ~config ~meta ~continuation_channel:slack_cont
              ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ -> Error failure)
              (replay (SP.Slack_files (png_id, []))) in
@@ -3254,7 +3253,7 @@ let test_slack_files_args_and_replay () =
          [Slack_rest_client.refusal_of_code "invalid_blocks", "not_sent";
           Slack_rest_client.Other "response lost", "unconfirmed"];
        let missing_res =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont
            ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ ->
              fail "missing file must fail before calling Slack")
@@ -3306,7 +3305,7 @@ let test_a_stopped_post_leaves_its_trace () =
        let stopped_while_sending ?(parts = []) replay answer =
          match
            Eio.Cancel.sub (fun turn ->
-             Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+             Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
                ~config ~meta ~continuation_channel
                ~discord_send:
                  (fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
@@ -3498,7 +3497,7 @@ let test_a_question_post_is_masc_s_own () =
            | Error detail -> fail detail));
        let sent = ref [] in
        let replay_post () =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+         Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel
            ~discord_send:
              (fun ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
@@ -3541,7 +3540,7 @@ let test_a_question_post_is_masc_s_own () =
           failf "an approval after the question closed still posted: %s" late.raw_output);
        check int "a question no longer open is not posted again" 1 (List.length !sent);
        let refused =
-         Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
+         Masc.Keeper_surface_post_tool.surface_post_with_outcome ~config ~meta
            ~release_post:no_answer_cable ~continuation_channel
            ~args:
              (`Assoc
@@ -3925,7 +3924,7 @@ let test_slack_session_own_app_routing_and_exec () =
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
        let call fields =
-         Masc.Keeper_tool_in_process_runtime.handle_surface_slack_session_with_outcome
+         Masc.Keeper_surface_slack_session_tool.handle_surface_slack_session_with_outcome
            ~config ~meta ~release_post:no_answer_cable ~args:(`Assoc fields) ()
        in
        let dm_rename =
@@ -3962,7 +3961,7 @@ let test_slack_session_own_app_routing_and_exec () =
          }
        in
        let ok_res =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
+         Masc.Keeper_surface_slack_session_tool.For_testing.replay_connector_slack_session_with_exec
            ~config ~meta
            ~exec:(fun ~token _control ->
              seen_tokens := token :: !seen_tokens;
@@ -3992,7 +3991,7 @@ let test_slack_session_own_app_routing_and_exec () =
          { channel_id = "D888"; thread_ts = "1712345678.000500"; action = SS.Close }
        in
        let err_res =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
+         Masc.Keeper_surface_slack_session_tool.For_testing.replay_connector_slack_session_with_exec
            ~config ~meta
            ~exec:(fun ~token:_ _control ->
              Error (Slack_chat_stream.Rejected { error = "channel_not_found"; messages = [] }))
@@ -4003,7 +4002,7 @@ let test_slack_session_own_app_routing_and_exec () =
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
           failf "Slack Rejected must fail as Proven_pre_effect: %s" err_res.raw_output);
        let uncertain =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
+         Masc.Keeper_surface_slack_session_tool.For_testing.replay_connector_slack_session_with_exec
            ~config ~meta
            ~exec:(fun ~token:_ _control ->
              Error (Slack_chat_stream.Transport (Slack_rest_client.Http_status { code = 503; body = "" })))
@@ -4016,7 +4015,7 @@ let test_slack_session_own_app_routing_and_exec () =
        check (option string) "failed close leaves status alone" (Some "active")
          (stop_status ());
        let closed_res =
-         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
+         Masc.Keeper_surface_slack_session_tool.For_testing.replay_connector_slack_session_with_exec
            ~config ~meta
            ~exec:(fun ~token _control ->
              seen_tokens := token :: !seen_tokens;

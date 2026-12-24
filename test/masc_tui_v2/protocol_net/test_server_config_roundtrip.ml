@@ -1298,7 +1298,8 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          Alcotest.(check (option string)) "live Env_config_imessage reply_mode synced"
            (Some "source-chat") (Env_config_imessage.reply_mode_opt ());
          Alcotest.(check (result (float 0.) string)) "live Env_config_imessage poll_interval_sec synced"
-           (Ok 4.5) (Env_config_imessage.poll_interval_sec ());
+           (Ok 4.5)
+           (Env_config_imessage.poll_interval_sec () :> (float, string) result);
          let noncanonical_req : Wc.patch_request =
            { target = Wc.Target_runtime
            ; keeper_name = None
@@ -1402,7 +1403,8 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
               ~runtime_config:
                 { Env_config_imessage.empty_runtime_config with
                   reply_mode = Some "source-chat"
-                ; poll_interval_sec = Some 2.5
+                ; poll_interval_sec =
+                    Result.to_option (Env_config_imessage.Poll_interval.of_seconds 2.5)
                 }
               ()
           with

@@ -16,6 +16,8 @@ type connector_state =
   | Invalid_configuration of string
 
 module Poll_interval = struct
+  type t = float
+
   let default = 2.
   let min = 0.5
 
@@ -33,7 +35,7 @@ end
 
 type runtime_config = {
   reply_mode : string option;
-  poll_interval_sec : float option;
+  poll_interval_sec : Poll_interval.t option;
   chat_db_path : string option;
   self_chat_guid : string option;
   cursor_path : string option;

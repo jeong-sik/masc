@@ -656,10 +656,12 @@ export function SimpleConnectorSection({
     const parsedPoll = Number(trimmedPoll)
     const pollChanged = trimmedPoll !== pollIntervalDraft(serverImessageConfig)
     if (
-      trimmedPoll === ''
-      || !Number.isFinite(parsedPoll)
-      || parsedPoll < IMESSAGE_MIN_POLL_SEC
-      || parsedPoll > IMESSAGE_MAX_POLL_SEC
+      pollChanged && (
+        trimmedPoll === ''
+        || !Number.isFinite(parsedPoll)
+        || parsedPoll < IMESSAGE_MIN_POLL_SEC
+        || parsedPoll > IMESSAGE_MAX_POLL_SEC
+      )
     ) {
       setImessageFeedback({
         kind: 'err',

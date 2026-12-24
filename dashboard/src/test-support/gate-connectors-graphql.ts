@@ -133,7 +133,7 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
   const imessageConfig = rawImCfg
     ? {
         replyMode: String(rawImCfg.reply_mode ?? 'self-chat'),
-        pollIntervalSec: typeof rawImCfg.poll_interval_sec === 'number' ? rawImCfg.poll_interval_sec : 2,
+        pollIntervalSec: typeof rawImCfg.poll_interval_sec === 'number' ? rawImCfg.poll_interval_sec : null,
         chatDbPath: String(rawImCfg.chat_db_path ?? ''),
         selfChatGuid: String(rawImCfg.self_chat_guid ?? ''),
         selfChatGuidConfigured: rawImCfg.self_chat_guid_configured === true,

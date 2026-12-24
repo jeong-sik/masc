@@ -9330,7 +9330,7 @@ let gate_connector_imessage_config_typ =
           ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (cfg : Channel_gate_connector.imessage_config) ->
-            cfg.poll_interval_sec)
+            (cfg.poll_interval_sec :> float option))
       ; Schema.field "chatDbPath"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]

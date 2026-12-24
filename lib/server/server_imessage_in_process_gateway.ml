@@ -430,7 +430,8 @@ let start_for_host_if_enabled (host : host_runtime) =
              Error msg
            | Ok initial_cursor ->
              State.clear_startup_error ();
-             start_supervised_poll host ~db_path ~reply_mode ~poll_interval ~initial_cursor;
+             start_supervised_poll host ~db_path ~reply_mode
+               ~poll_interval:(poll_interval :> float) ~initial_cursor;
              Ok ())))
 ;;
 

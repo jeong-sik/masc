@@ -663,7 +663,7 @@ let test_poll_interval_is_bounded ~fs () =
   in
   with_interval "5" (fun () ->
     check bool "a valid value is taken" true
-      (Env_config_imessage.poll_interval_sec () = Ok 5.));
+      (Env_config_imessage.poll_interval_sec () = Env_config_imessage.Poll_interval.of_seconds 5.));
   (* Refused rather than replaced by the default: a cadence the operator did
      not choose is worse than a startup that says why it stopped. *)
   List.iter

@@ -184,7 +184,7 @@ type imessage_reply_mode =
 (** Redacted iMessage configuration values exposed by the connector descriptor. *)
 type imessage_config = {
   reply_mode : string;
-  poll_interval_sec : float option;
+  poll_interval_sec : Env_config_imessage.Poll_interval.t option;
       (** [None] when the setting is refused; the connector does not start. *)
   chat_db_path : string;
   self_chat_guid : string;

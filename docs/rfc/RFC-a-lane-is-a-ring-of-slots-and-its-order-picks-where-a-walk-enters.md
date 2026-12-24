@@ -3,7 +3,7 @@ rfc: "a-lane-is-a-ring-of-slots-and-its-order-picks-where-a-walk-enters"
 title: "exact lane 은 슬롯 고리이고, 분배 방식은 걷기가 고리에 들어가는 자리를 정한다"
 status: Draft
 created: 2026-12-19
-updated: 2026-12-23
+updated: 2026-12-24
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -175,6 +175,9 @@ type walk_entry =
 - preset: `order` 를 담는 PR 뒤로 옛 preset 은 운영자가 한 번 다시 쓴다. 호환 reader 는 만들지 않는다.
 
 ## 5. 나눠 올리는 순서
+
+슬롯 목록을 하나로 줄이는 hard cut 은 2026-12-19 에 끝났다(#60825). 그래서 「hard cut 뒤에 한다」는 전제를 2026-12-24 에 뺐다.
+CLI 슬롯을 안 보여 주던 옛 화면은 #62206 이 지웠다. 그 결함을 적은 1.1 의 목록과 0층도 함께 뺐다.
 
 1. **exact 분배와 기록.** `exact_order` 와 `order` 키, `walk_entry`, `Exact_lane_slots.walk` 의 뽑기, run 기록 v8, `Query.modelSettings` 와 `/api/v1/runtime/resolved` 의 `order`, 대시보드·TUI 디코더, preset, GraphQL.
 2. **판정 run 기록의 슬롯 관측.** verifier 의 뽑기와 기록.

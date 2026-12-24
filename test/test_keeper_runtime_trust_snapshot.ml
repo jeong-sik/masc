@@ -52,8 +52,6 @@ let write_file path content =
 
 let runtime_toml =
   {|
-version = 1
-
 [runtime]
 default = "main"
 

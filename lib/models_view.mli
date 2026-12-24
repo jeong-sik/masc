@@ -130,8 +130,8 @@ type turn_start =
         up what it may, the other steps on that account are not called before the
         time it states, or are called last when it states none. *)
   ; leaves_orders : bool
-    (** Whether the turn also calls what no order of these has, first or later:
-        the spare is then a lane or one runtime. Nothing is said of who that is. *)
+    (** Whether the turn also calls what no order of these has, first or later.
+        Nothing is said of who that is. *)
   ; resumes_at : float option  (** As {!order.resumes_at}. *)
   ; skipped : skip list
     (** What it passes over to get to the one it calls first, and every account
@@ -144,9 +144,7 @@ type turn_start =
 type given =
   | Order of turn_start
   | Outside_orders
-    (** No order of these: a lane or one runtime. It may well be answered;
-        nothing is said of who does. In a text the server refuses it can be a
-        name that nothing has. *)
+    (** A name that no order of these has, as in a text the server refuses. *)
   | Nothing  (** There is no default either, so nobody answers it. *)
 
 type keeper =
@@ -180,9 +178,8 @@ type t =
   ; services : Models_account_view.t list
   ; keepers : keeper list
   ; jobs : job list
-    (** Every job of MASC and of its add-ons, but one that lists runtime ids. A
-        change writes steps alone, so it could not put the ids back. *)
-  ; media : seat list  (** Every seat, but one that names a runtime id. *)
+    (** Every job of MASC and of its add-ons. *)
+  ; media : seat list  (** Every seat, filled or not. *)
   }
 
 val job_lacks :

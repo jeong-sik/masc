@@ -38,7 +38,6 @@ type runtime =
   ; provider : string
   ; provider_id : string
   ; model : string
-  ; model_table_id : string
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind
@@ -55,7 +54,6 @@ type runtime =
   ; effective_max_context : int
   ; max_context_source : Runtime_instance.max_context_source
   ; max_output_tokens : int option
-  ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
@@ -216,27 +214,20 @@ let review_model_of_runtime
       ~antigravity_rows
       (rt : Runtime_instance.t)
     : review_model =
-  let is_antigravity, provider_effort =
+  let is_antigravity =
     match rt.provider.acp with
-    | Some { Runtime_schema.driver = Runtime_acp_client.Antigravity; effort; _ } ->
-      true, effort
+    | Some { Runtime_schema.driver = Runtime_acp_client.Antigravity; _ } -> true
     | Some
         { Runtime_schema.driver =
             Runtime_acp_client.Kimi_code
             | Runtime_acp_client.Mistral_vibe
             | Runtime_acp_client.Muse_code
             | Runtime_acp_client.Grok_build
-        ; effort
         ; _
-        } -> false, effort
-    | None -> false, None
+        }
+    | None -> false
   in
-  let declared_effort =
-    Runtime_acp_client.resolve_effective_effort
-      ?model_effort:rt.model.reasoning_effort
-      ?provider_effort
-      ()
-  in
+  let declared_effort = rt.model.reasoning_effort in
   let trimmed = String.trim rt.model.api_name in
   let lower = String.lowercase_ascii trimmed in
   if is_unspecified_model rt.model.api_name
@@ -333,7 +324,6 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   ; provider = rt.provider.display_name
   ; provider_id = rt.provider.id
   ; model = rt.model.api_name
-  ; model_table_id = rt.model.table_id
   ; declared_reasoning_effort =
       Option.map Llm_provider.Reasoning_effort.to_string rt.model.reasoning_effort
   ; transport =
@@ -356,7 +346,6 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   ; effective_max_context
   ; max_context_source
   ; max_output_tokens = Runtime_instance.max_output_tokens_of_runtime rt
-  ; is_default = rt.binding.is_default
   ; quota_rest = evidence.quota_rest
   ; account_fact_noted_at = evidence.account_fact_noted_at
   ; failed_attempt = evidence.failed_attempt

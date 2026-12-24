@@ -23,7 +23,7 @@ export interface SettingsPage {
 
 /** Tables of runtime.toml that the Models screen edits, by the section id the server gives them
  *  (`classify_entity_metadata`, config_schema_projection.ml). */
-const SECTIONS_ON_THE_MODELS_SCREEN: ReadonlySet<string> = new Set(['runtime:default', 'runtime:assignments', 'model_sets'])
+const SECTIONS_ON_THE_MODELS_SCREEN: ReadonlySet<string> = new Set(['runtime:default', 'runtime:assignments'])
 
 /** Whether another screen or control edits the field, so these pages leave it out. */
 function isEditedElsewhere(field: ConfigFieldSpec): boolean {
@@ -32,9 +32,6 @@ function isEditedElsewhere(field: ConfigFieldSpec): boolean {
   const { entity } = field.entity
   switch (entity.kind) {
     case 'provider':
-    case 'model':
-    case 'binding':
-    case 'lane':
     case 'exact_lane':
     case 'addon_lane':
       return true

@@ -6,7 +6,7 @@
    닫힌 record (option-dual 없음); preset이 [panel_group list]를 deriving하므로
    nested deriving 필수. *)
 type panel_group =
-  { models : string list  (** provider.model ids *)
+  { models : string list  (** 자리마다 순서 이름 *)
   ; label : string
       (** 패널 정체성 라벨. 같은 model을 다른 system_prompt로 여러 그룹에
           둘 때(identity ensemble) 패널을 구분한다. ""(기본)이면 정체성=model 그대로
@@ -24,7 +24,7 @@ type panel_group =
    복수가 아니라 단수다 (심판은 한 모델이 한 종합을 낸다). [label]로 같은 model을 다른
    lens(system_prompt)로 여러 1차 심판에 둘 수 있다 (judge_id로 정체성 derive). *)
 type judge_spec =
-  { jmodel : string  (** provider.model id *)
+  { jmodel : string  (** 순서 이름 *)
   ; jlabel : string  (** 정체성 라벨 ([panelist_id]와 동형). ""면 정체성=jmodel *)
   ; jsystem_prompt : string  (** 이 1차 심판의 lens (config 필수) *)
   ; jweb_tools : bool  (** web_search/web_fetch 주입 여부 *)
@@ -131,8 +131,7 @@ let preset_panelist_ids (p : preset) =
    같은 "x (y)"로 렌더될 수 있는데, 이 둘은 정체성 namespace에서 *실제로* 충돌한다(심판이
    동일 <panel model="x (y)"> 태그 둘을 받아 구분 불가). 따라서 같은 문자열이면 거부하는 게
    sound하다 — fail-closed. 튜플로 dedup하면 둘 다 통과시켜 그 모호성을 silent하게 흘린다(더
-   나쁨). 단, provider.model id가 " (...)"를 포함하는 경우에만 이 충돌이 닿으므로(실제 id는
-   "provider.model" opaque 문자열) 현실 config에선 latent하다. *)
+   나쁨). 단, 순서 이름이 " (...)"를 포함하는 경우에만 이 충돌이 닿는다. *)
 let preset_duplicate_panelist (p : preset) =
   let rec find_dup seen = function
     | [] -> None

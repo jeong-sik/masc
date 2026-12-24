@@ -64,12 +64,12 @@ let settings text =
   | Error detail -> failf "edited runtime.toml does not parse: %s" detail
 
 let test_each_change_writes_its_key () =
-  let original = "# reader's note\n[runtime]\ndefault = \"x.y\"\n" in
+  let original = "# reader's note\n[runtime]\ndefault = \"main\"\n" in
   let edited = edit (P.Theme_chosen (Some "ayu-dark")) original in
   check (option string) "theme" (Some "ayu-dark") (settings edited).theme;
   check bool "the comment stays" true
     (List.mem "# reader's note" (String.split_on_char '\n' edited));
-  check (option string) "other tables stay" (Some "x.y")
+  check (option string) "other tables stay" (Some "main")
     (Toml.toml_string_opt (doc_of edited) "runtime.default");
   check (option string) "no theme goes back to none" None
     (settings (edit (P.Theme_chosen None) edited)).theme;
@@ -83,7 +83,7 @@ let test_each_change_writes_its_key () =
 let test_a_repeated_pick_leaves_the_text_as_it_is () =
   List.iter
     (fun change ->
-       let first = edit change "[runtime]\ndefault = \"x.y\"\n" in
+       let first = edit change "[runtime]\ndefault = \"main\"\n" in
        check string (P.change_kind change) first (edit change first))
     [ P.Theme_chosen (Some "ayu-dark"); P.Language_chosen P.Lang_en ]
 

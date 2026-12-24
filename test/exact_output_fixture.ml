@@ -456,7 +456,6 @@ let publish_registry
     ; steps = Own []
     ; slot_ids = slot_ids @ official_clients
     ; max_output_tokens
-    ; thinking = None
     }
   in
   match

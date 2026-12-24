@@ -54,11 +54,11 @@ let mandatory_exact_output_lane_violations lanes =
            (fun (lane : Runtime_schema.exact_output_lane_decl) ->
               String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
            lanes
-         |> Option.map Runtime_schema.models_of_job
        with
        | None -> Some (Mandatory_lane_missing { lane_id })
-       | Some No_model -> Some (Mandatory_lane_without_slots { lane_id })
-       | Some (Steps _ | Runtime_ids _) -> None)
+       | Some lane when Runtime_schema.names_no_model lane ->
+         Some (Mandatory_lane_without_slots { lane_id })
+       | Some (_ : Runtime_schema.exact_output_lane_decl) -> None)
     Standalone_lane.required_ids
 ;;
 
@@ -947,6 +947,15 @@ let install_run_change_broadcasts () =
     (broadcast Sse_event.Internal_agent_runs.Exact_lane)
 ;;
 
+(* Every run of a preset with such a seat fails there. A server that starts goes on
+   with the file as it is, and a save refuses only the seats it adds. *)
+let warn_fusion_seats_on_no_order text =
+  match Runtime.fusion_seats_on_no_order text with
+  | Ok [] -> ()
+  | Ok (_ :: _ as seats) -> Log.Server.warn "%s" (String.concat "; " seats)
+  | Error detail -> Log.Server.warn "The Fusion seats could not be read: %s" detail
+;;
+
 let initialize_owner_state_blocking
       ~sw
       ~runtime_sw
@@ -1200,6 +1209,9 @@ let initialize_owner_state_blocking
     | Error reason -> Error reason
     | Ok observation ->
       Runtime.init_default_degraded_observation observation
+      |> Result.map (fun started ->
+        warn_fusion_seats_on_no_order observation.Runtime.source_text;
+        started)
       |> Result.map_error (fun error ->
         Runtime_startup_state.Config_invalid
           { detail = Runtime.strict_init_error_to_string error })

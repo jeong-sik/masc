@@ -7616,7 +7616,6 @@ type RuntimeResolvedRuntime {
   provider: String!
   providerId: String!
   model: String!
-  modelTableId: String!
   declaredReasoningEffort: String
   transport: RuntimeTransport!
   exactSlotKind: ExactSlotKind!
@@ -7633,7 +7632,6 @@ type RuntimeResolvedRuntime {
   effectiveMaxContext: Int!
   maxContextSource: String!
   maxOutputTokens: Int
-  isDefault: Boolean!
   lastAnsweredAt: Float
   quotaRest: RuntimeQuotaRest
   failedAttempt: RuntimeFailedAttempt

@@ -106,7 +106,6 @@ type question_side =
   { prompt : string
   ; answer_schemas : answer_schemas
   ; max_output_tokens : int
-  ; thinking : bool option
   }
 [@@deriving eq, show]
 
@@ -219,7 +218,7 @@ let resolve ~prompt ~answer_schemas registry =
        in
        Result.map
          (fun slots ->
-            ( { question = { prompt; answer_schemas; max_output_tokens = reserve; thinking = decl.thinking }
+            ( { question = { prompt; answer_schemas; max_output_tokens = reserve }
               ; slots
               ; unadmitted = unadmitted registry
               }

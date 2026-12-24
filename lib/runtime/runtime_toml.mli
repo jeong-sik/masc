@@ -1,15 +1,15 @@
 (** Declarative Runtime TOML parser.
 
-    Parses these tables into a self-standing {!Runtime_schema.config}:
+    Parses runtime.toml into a self-standing {!Runtime_schema.config}:
 
-    - [\[providers.*\]] — Layer 1; unknown provider fields are rejected with
+    - [\[providers.<account>\]] — the accounts; unknown fields are rejected with
       their full TOML path
-    - [\[models.*\]] — Layer 2
-    - [<provider>.<model>] binding tables — Layer 3
-    - [model_sets.<name>].models — shared model ids. A provider's
-      [model-set] references one list, materializing its provider × model
-      bindings. Explicit binding tables override the generated defaults.
-    - [\[runtime\].default] — the default Runtime id ([provider.model])
+    - [\[runtime.services.<service>\]] — which accounts of a service answer, and
+      the models it does not describe itself
+    - [\[runtime.orders.<order>\]] — the steps that answer, in order; each step
+      becomes one runtime for each of its accounts
+    - [\[runtime\]] — the default order and the other places that name an order
+      or a step
     - [\[exec.ssh.endpoints.*\]] — SSH remote execution endpoint registry
       (Phase 1 SSH lane, spec §4.2); exposed as
       {!Runtime_schema.config.exec_ssh_endpoints}
@@ -17,11 +17,8 @@
       in source order without selecting or executing a reader; exposed as
       {!Runtime_schema.config.media_readers}
 
-    The routing layers are intentionally NOT parsed: Layer 4 aliases
-    ([<p>.<m>.<a>]), Layer 5 [\[routes\]]/[\[system\]]/[\[profiles\]], and the
-    strategy/cycle-policy/scoring tables are dropped. A Runtime is a single
-    pre-selected (provider × model) binding, so there is no routing
-    indirection to model. *)
+    A table another parser reads is left to it. One that nothing reads
+    ({!Runtime_toml_namespace}) is refused. *)
 
 type parse_error =
   { path : string  (** TOML path where the error occurred *)
@@ -60,16 +57,23 @@ val editor_protocols : editor_protocol list
     Protocols that parse but cannot materialize as a production runtime are
     deliberately absent. *)
 
-val reserved_provider_ids : string list
-(** Names no provider may take. A provider's bindings are a top-level table
-    named after its id, so these are the top-level tables another reader
-    owns, plus the obsolete ones the loader refuses. Editors read this list
-    from the server instead of keeping a copy. *)
-
 val parse_toml : Otoml.t -> (Runtime_schema.config, parse_error list) result
 (** Interpret a parsed document without parsing source again. A non-table root
     is refused. Runtime semantic validation and environment-dependent home
     expansion are the same as {!parse_string}. *)
+
+type unread =
+  | Not_toml of parse_error
+      (** What the TOML parser said. It can quote a line of the file, so it can
+          hold a value nobody should see. *)
+  | Refused of parse_error list
+      (** What MASC refuses in a file that is TOML, at the key to repair, or why
+          the file could not be opened. *)
+
+val errors_of_unread : unread -> parse_error list
+
+val read_text : string -> (Runtime_schema.config, unread) result
+(** The settings a text states, or why they are not read. *)
 
 val parse_string : string -> (Runtime_schema.config, parse_error list) result
 (** Parse a TOML string into a Runtime config.
@@ -79,8 +83,8 @@ val parse_string : string -> (Runtime_schema.config, parse_error list) result
 val parse_file : string -> (Runtime_schema.config, parse_error list) result
 (** Parse a TOML file into a Runtime config. *)
 
-val read_file : string -> (string * Runtime_schema.config, parse_error list) result
-(** {!parse_file} with the text it parsed. *)
+val read_file : string -> (string * Runtime_schema.config, unread) result
+(** {!read_text} of a file, with the text it read. *)
 
 val parse_typesafeai :
   shipped:(unit -> (Otoml.t, string) result)
@@ -97,4 +101,3 @@ val parse_typesafeai :
 val shipped_typesafeai : unit -> (Runtime_schema.typesafeai, parse_error list) result
 (** What a runtime.toml without a [\[typesafeai\]] table means: that table of
     the runtime.toml this masc build carries. *)
-

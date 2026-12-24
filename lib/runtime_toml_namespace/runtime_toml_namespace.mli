@@ -1,26 +1,13 @@
-(** The top-level tables of runtime.toml that belong to a reader other than
-    a provider's model bindings.
+(** The top-level tables of runtime.toml. A table that is not here is refused
+    with the file, so a new one is added here before anything reads it.
 
-    A provider's bindings are a top-level table too, named after the provider
-    id ([[codex.gpt-5.6]]). A provider called [voice] would make [[voice.tts]]
-    both its bindings and the voice settings, so no provider may be called by
-    any name here. Model ids never become top-level tables and may use
-    these names.
-
-    Each reader takes its table's name from {!key}, which keeps the spelling
-    in one place and makes a new table something that is added here before
-    anything reads it.
-
-    The tables of the typed runtime settings ([maintenance], [transport],
-    [turn]) are here too: a setting whose table is missing would leave its name
-    free for a provider. *)
+    Each reader takes its table's name from {!key}, which keeps the spelling in
+    one place. *)
 
 type t =
-  | Providers  (** the provider catalogue *)
-  | Models  (** model declarations *)
+  | Providers  (** the accounts *)
   | Media_readers  (** external audio/document reader declarations *)
-  | Model_sets  (** shared model lists referenced by providers *)
-  | Runtime  (** default runtime, lanes, assignments *)
+  | Runtime  (** the orders, the services, and what each place asks *)
   | Exec  (** SSH execution endpoints *)
   | Egress  (** per-keeper egress allowances *)
   | Lsp  (** language servers *)
@@ -37,7 +24,7 @@ type t =
   | Repositories  (** the pull-request reader *)
   | Browser  (** the browser lane *)
   | Machines  (** activity of the workspace MSX and DOS machines *)
-  | Memory_os  (** keeper memory settings, and the judge scripts/memory_os_judge_eval.py reads *)
+  | Memory_os  (** keeper memory settings *)
   | Keeper_settings  (** runtime.toml schema version metadata *)
   | Bootstrap  (** keeper lifecycle listener settings at server start *)
   | Reactive  (** reactive keeper turn settings *)
@@ -87,8 +74,8 @@ val key : t -> string
 
 val path : t -> string -> string
 (** [path table rest] is [rest] under the table, dotted the way runtime.toml
-    and its error locations spell it: [path Runtime "lanes"] is
-    ["runtime.lanes"]. [rest] is used as written. *)
+    and its error locations spell it: [path Runtime "orders"] is
+    ["runtime.orders"]. [rest] is used as written. *)
 
 val of_key : string -> t option
 (** The table a top-level name belongs to; [None] for any other name. *)

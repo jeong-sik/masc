@@ -12,10 +12,10 @@ let settings ~base_path =
   let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   Runtime_toml.read_file path
   |> Result.map (fun (content, config) -> { content; config })
-  |> Result.map_error (fun errors ->
+  |> Result.map_error (fun unread ->
     Runtime_config_error.to_diagnostic_text
       ~config_path:(Filename.basename path)
-      (Toml_unparsable errors))
+      (File_unread unread))
 ;;
 
 let steps_of_body body =

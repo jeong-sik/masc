@@ -461,8 +461,8 @@ streaming = true
 supports-image-input = true
 |}
 
-(* A lane that holds two image-capable candidates, with the vision runtimes
-   ([runtime].media_failover) outside it. *)
+(* A lane that holds two image-capable candidates, with the vision reader
+   of [runtime.media] outside it. *)
 let runtime_toml_media_lane_with_two_vision_candidates =
   {|
 [runtime]
@@ -533,30 +533,6 @@ streaming = true
 
 [runtime.services.outsidevision.models.vision_model.capabilities]
 supports-image-input = true
-|}
-
-let runtime_toml_unknown_lane_candidate =
-  {|
-[runtime]
-default = "primary.test_model"
-
-[runtime.lanes.resilient]
-candidates = [ "primary.test_model", "missing.test_model" ]
-
-[providers.primary]
-display-name = "Primary Provider"
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1"
-
-[models.test_model]
-api-name = "test-model"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[primary.test_model]
-is-default = true
-max-concurrent = 1
 |}
 
 let runtime_toml_lane_shadows_runtime =
@@ -1397,21 +1373,6 @@ max-concurrent = 1
     start
 
 let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
-  let order_testable =
-    Alcotest.testable Runtime_lane.pp_order Runtime_lane.equal_order
-  in
-  Alcotest.(check (option order_testable))
-    "order_of_string parses fixed"
-    (Some Runtime_lane.Fixed)
-    (Runtime_lane.order_of_string "fixed");
-  Alcotest.(check (option order_testable))
-    "order_of_string parses spread_by_keeper"
-    (Some Runtime_lane.Spread_by_keeper)
-    (Runtime_lane.order_of_string "spread_by_keeper");
-  Alcotest.(check (option order_testable))
-    "order_of_string rejects unknown values"
-    None
-    (Runtime_lane.order_of_string "round_robin");
   let fixed_three =
     Runtime_lane.make ~order:Runtime_lane.Fixed ~id:"fixed3" [ "a"; "b"; "c" ]
   in
@@ -1446,7 +1407,7 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
   with_runtime_config (runtime_toml_with_spread_lane ~start:"by_keeper") (fun () ->
     (match Runtime.resolve_assignment "spread_pool" with
      | `Lane lane ->
-       Alcotest.(check order_testable)
+       Alcotest.(check (testable Runtime_lane.pp_order Runtime_lane.equal_order))
          "loaded lane preserves spread_by_keeper order"
          Runtime_lane.Spread_by_keeper
          (Runtime_lane.order lane)
@@ -1864,7 +1825,7 @@ let test_assignment_to_lane_id_loads () =
        match load_list_text ~config_path:path with
        | Error msg ->
          Alcotest.failf "a lane-targeted assignment must load: %s" msg
-       | Ok (_runtimes, _default, assignments, _media_failover, lanes) ->
+       | Ok (_runtimes, _default, assignments, _media, lanes) ->
          Alcotest.(check (option string))
            "the assignment keeps its lane target" (Some "resilient")
            (List.assoc_opt "canary" assignments);
@@ -1874,20 +1835,6 @@ let test_assignment_to_lane_id_loads () =
            (List.exists
               (fun lane -> String.equal (Runtime_lane.id lane) "resilient")
               lanes))
-
-let test_unknown_lane_candidate_rejected_at_load () =
-  let path = Filename.temp_file "runtime_failover_bad_" ".toml" in
-  write_file path runtime_toml_unknown_lane_candidate;
-  Fun.protect
-    ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
-    (fun () ->
-       match load_list_text ~config_path:path with
-       | Ok _ -> Alcotest.fail "expected load to fail on unknown lane candidate"
-       | Error msg ->
-         Alcotest.(check bool)
-           "error names unknown candidate"
-           true
-           (contains ~needle:"missing.test_model" msg))
 
 let assoc_member key = function
   | `Assoc fields -> List.assoc_opt key fields
@@ -3940,7 +3887,7 @@ let test_lane_media_reroute_prefers_lane_candidate () =
 
 (* An image turn reroutes over its lane only. A lane with no candidate that
    takes the image gets [No_capable_runtime] and walks its own runtime, even
-   though [runtime.media_failover] holds an image-capable runtime; a deferred
+   though [runtime.media] names an image-capable model; a deferred
    lane offers no candidates, because its walk dispatches the frozen suffix
    and would never perform the move. *)
 let test_lane_media_reroute_stays_in_lane () =
@@ -13152,10 +13099,6 @@ let () =
             "resolve_assignment reports missing id"
             `Quick
             test_resolve_assignment_missing;
-          Alcotest.test_case
-            "unknown lane candidate rejected at load"
-            `Quick
-            test_unknown_lane_candidate_rejected_at_load;
           Alcotest.test_case
             "assignment to lane id loads"
             `Quick

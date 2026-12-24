@@ -32,7 +32,6 @@ const runtimeResolvedRuntimeFragment = graphql`
     provider
     providerId
     model
-    modelTableId
     declaredReasoningEffort
     exactSlotKind
     exactBodyDeadlineMissing
@@ -40,7 +39,6 @@ const runtimeResolvedRuntimeFragment = graphql`
     maxContextSource
     maxOutputTokens
     isLocal
-    isDefault
     credentialState
     credentialReady
     reviewModel {
@@ -432,7 +430,6 @@ function mapRuntimeResolution(
     provider: raw.provider,
     provider_id: raw.providerId,
     model: raw.model,
-    model_table_id: raw.modelTableId,
     declared_reasoning_effort: raw.declaredReasoningEffort,
     exact_body_deadline_missing: raw.exactBodyDeadlineMissing,
     effective_max_context: requireFiniteNumber(raw.effectiveMaxContext, 'effectiveMaxContext'),
@@ -443,7 +440,6 @@ function mapRuntimeResolution(
         ? null
         : requireFiniteNumber(raw.maxOutputTokens, 'maxOutputTokens'),
     is_local: raw.isLocal,
-    is_default: raw.isDefault,
     credential_state: mapCredentialState(raw.credentialState),
     credential_ready: raw.credentialReady,
     review_model: {

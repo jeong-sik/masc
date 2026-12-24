@@ -10654,10 +10654,6 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.model)
-      ; Schema.field "modelTableId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.model_table_id)
       ; Schema.field "declaredReasoningEffort"
           ~typ:Schema.string
           ~args:Arg.[]
@@ -10729,10 +10725,6 @@ let runtime_resolved_runtime_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
             r.max_output_tokens)
-      ; Schema.field "isDefault"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.is_default)
       ; Schema.field "lastAnsweredAt"
           ~typ:Schema.float
           ~args:Arg.[]

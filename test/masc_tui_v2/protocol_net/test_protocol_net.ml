@@ -3877,10 +3877,10 @@ let test_settings_leave_models_to_the_models_screen () =
       (Wire_config.decode_config_schema
          (schema
             [ ( "runtime_providers",
-                [ field ~table:"models.sonnet" ~key:"max-context" [];
+                [ field ~table:"runtime.services.claude-code.models.sonnet" ~key:"max-context" [];
                   field ~table:"keeper" ~key:"max_context_override" readable ] );
               ( "routing_failover",
-                [ field ~table:"runtime.lanes.primary" ~key:"members" [];
+                [ field ~table:"runtime.orders.primary" ~key:"max-context" [];
                   field ~table:"fusion.presets.main" ~key:"seats" readable ] ) ]))
   in
   Alcotest.(check (list (pair bool (list string))))
@@ -3897,7 +3897,7 @@ let test_settings_leave_models_to_the_models_screen () =
       (Wire_config.decode_config_schema
          (schema ~target:"keeper_create"
             [ ( "runtime_providers",
-                [ field ~table:"models.sonnet" ~key:"max-context" [];
+                [ field ~table:"runtime.services.claude-code.models.sonnet" ~key:"max-context" [];
                   field ~table:"runtime.assignments" ~key:"runtime" readable ] ) ]))
   in
   Alcotest.(check (list string)) "a new Keeper still picks its order"

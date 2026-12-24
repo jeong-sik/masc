@@ -148,7 +148,6 @@ let acp_exclusive_option_keys =
   ; "args"
   ; "strip-env"
   ; "skills-dirs"
-  ; "effort"
   ; "mode"
   ; "contributor-mode"
   ]
@@ -225,25 +224,6 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
                 (path ^ ".skills-dirs")
                 (Printf.sprintf "skills-dirs entries must be absolute paths, got %S" rel)))
     in
-    let effort_result =
-      match driver_result with
-      | Error _ -> Ok None
-      | Ok driver ->
-        (match optional_trimmed_string ~path tbl "effort" with
-         | Error _ as err -> err
-         | Ok None -> Ok None
-         | Ok (Some raw) ->
-           (match Runtime_acp_client.effort_of_driver_string ~driver raw with
-            | Some _ as effort -> Ok effort
-            | None ->
-              Error
-                (error
-                   (path ^ ".effort")
-                   (Printf.sprintf
-                      "effort must be one of %s; got %S"
-                      (Runtime_acp_client.effort_values_for_log ~driver)
-                      raw))))
-    in
     let mode_result = optional_trimmed_string ~path tbl "mode" in
     let contributor_mode_result =
       match driver_result with
@@ -271,21 +251,19 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
                | Error detail -> Error (error (path ^ ".contributor-mode") detail))))
     in
     (match
-       driver_result, args_result, strip_env_result, skills_dirs_result, effort_result,
-       mode_result, contributor_mode_result
+       driver_result, args_result, strip_env_result, skills_dirs_result, mode_result,
+       contributor_mode_result
      with
-     | Error e, _, _, _, _, _, _
-     | _, Error e, _, _, _, _, _
-     | _, _, Error e, _, _, _, _
-     | _, _, _, Error e, _, _, _
-     | _, _, _, _, Error e, _, _
-     | _, _, _, _, _, Error e, _
-     | _, _, _, _, _, _, Error e -> Error e
+     | Error e, _, _, _, _, _
+     | _, Error e, _, _, _, _
+     | _, _, Error e, _, _, _
+     | _, _, _, Error e, _, _
+     | _, _, _, _, Error e, _
+     | _, _, _, _, _, Error e -> Error e
      | ( Ok driver
        , Ok args
        , Ok strip_env
        , Ok skills_dirs
-       , Ok effort
        , Ok mode
        , Ok contributor_mode ) ->
        Ok
@@ -294,7 +272,6 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
             ; args
             ; strip_env
             ; skills_dirs
-            ; effort
             ; mode
             ; contributor_mode
             }))
@@ -363,7 +340,8 @@ let non_empty_host uri =
 
 (* The read sends the provider's key, so only an absolute https URL is
    accepted, and only on the host the provider's own [endpoint] names: a typo
-   or another host in [url] would otherwise receive the key on every boot. *)
+   or another host in [url] would otherwise receive the key on every boot.
+   An address can hold a key itself, so a refusal repeats a host at most. *)
 let usage_read_url_field ~path ~(transport : Runtime_schema.transport) tbl =
   match typed_find "a string" path tbl "url" Otoml.get_string with
   | Error _ as error -> error
@@ -391,15 +369,9 @@ let usage_read_url_field ~path ~(transport : Runtime_schema.transport) tbl =
                      host
                      endpoint_host))
            | None ->
-             Error
-               (error
-                  (path ^ ".url")
-                  (Printf.sprintf "the provider endpoint %S has no host" endpoint))))
+             Error (error (path ^ ".url") "the provider's endpoint has no host")))
      | Some _, (Some _ | None) | None, (Some _ | None) ->
-       Error
-         (error
-            (path ^ ".url")
-            (Printf.sprintf "url must be an absolute https:// URL, got %S" url)))
+       Error (error (path ^ ".url") "url must be an absolute https:// URL"))
 ;;
 
 let healthcheck_path_key = "path"
@@ -646,7 +618,7 @@ let provider_keys =
   [ "enabled"; "display-name"; "provider-name"; "protocol"; "endpoint"; "command"
   ; "credentials"; "capabilities"; "healthcheck"; "headers"
   ; "kind"; Runtime_number_key.(name Max_context); Runtime_number_key.(name Max_concurrent)
-  ; "account-home"; "request-path"; "model-set"
+  ; "account-home"; "request-path"
   ; usage_read_key
   ; Runtime_schema.catalog_provider_key
   ; Runtime_schema.connect_timeout_s_key; Runtime_schema.exact_body_timeout_s_key
@@ -960,7 +932,7 @@ let parse_providers ~home (toml : Otoml.t)
       (List.map
          (fun (id, tbl) ->
             match
-              validate_provider_id ~path:(Ns.(path Providers) id) id
+              validate_runtime_id_component ~kind:"provider" ~path:(Ns.(path Providers) id) id
             with
             | Error _ as error -> error
             | Ok () -> parse_provider ~home id tbl)

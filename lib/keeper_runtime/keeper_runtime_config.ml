@@ -189,41 +189,43 @@ let is_direct_namespace_child key =
 ;;
 
 (* Keys another reader owns inside a table that also holds Keeper settings.
-   scripts/memory_os_judge_eval.py reads [memory_os] judge, the model its
-   value eval asks. The existing Slack connector parsers own [slack] enabled
+   The existing Slack connector parsers own [slack] enabled
    and trigger_policy. The retired [slack] poll_enabled and poll_interval_sec
    keys are still ignored for compatibility with existing files. Every other
    key in such a table must be a Keeper setting, so a misspelt one is refused. *)
 let keys_other_readers_own =
-  [ "memory_os.judge"
-  ; "slack.enabled"
+  [ "slack.enabled"
   ; "slack.trigger_policy"
   ; "slack.poll_enabled"
   ; "slack.poll_interval_sec"
   ]
 ;;
 
-(* Settings the shipped runtime.toml used to carry and nothing reads any more.
-   A file that still holds one is accepted with a warning, so an installation
-   made from an earlier shipped file starts after an upgrade. A setting that
-   moved to another key does not belong here: ignoring it would silently put
-   the operator's value back to the default. *)
-let retired_keys =
-  [ "bootstrap.listener_retry_interval_sec"
-  ; "dashboard.execution_timeout_sec"
-  ; "dashboard.execution_trust_timeout_sec"
-  ; "dashboard.shell_light_timeout_sec"
-  ; "dashboard.shell_prewarm_inner_timeout_sec"
-  ; "dashboard.shell_prewarm_outer_timeout_sec"
-  ; "dashboard.shell_timeout_sec"
-  ; "operator.cache_background_revalidate"
-  ; "operator.cache_stale_grace_factor"
-  ; "operator.cache_ttl_sec"
-  ; "operator.refresh_interval_sec"
-  ]
+(* Settings of an earlier version that nothing reads any more. A file that
+   still holds one is accepted with a warning, so the server starts after an
+   upgrade. A setting that moved to another key does not belong here: ignoring
+   it would silently put the operator's value back to the default. *)
+let what_a_retired_key_says =
+  let gone = "no longer used; the line can be deleted" in
+  function
+  | "bootstrap.listener_retry_interval_sec"
+  | "dashboard.execution_timeout_sec"
+  | "dashboard.execution_trust_timeout_sec"
+  | "dashboard.shell_light_timeout_sec"
+  | "dashboard.shell_prewarm_inner_timeout_sec"
+  | "dashboard.shell_prewarm_outer_timeout_sec"
+  | "dashboard.shell_timeout_sec"
+  | "operator.cache_background_revalidate"
+  | "operator.cache_stale_grace_factor"
+  | "operator.cache_ttl_sec"
+  | "operator.refresh_interval_sec" -> Some gone
+  | "memory_os.judge" ->
+    Some
+      (gone
+       ^ ". The model that picks what a Keeper remembers is a step of \
+          [runtime.exact_output_lanes.librarian_memory]")
+  | _ -> None
 ;;
-
-let is_retired_key key = List.exists (String.equal key) retired_keys
 
 let is_owned_key key =
   (not (List.exists (String.equal key) keys_other_readers_own))
@@ -422,17 +424,11 @@ let validate_doc doc =
   let issues =
     List.fold_left
       (fun issues (key, value) ->
-         if is_retired_key key
-         then
-           validation_issue
-             ~key
-             ~kind:Retired_key
-             ~severity:Warning
-             "no longer used; the line can be deleted"
-           :: issues
-         else if String.equal key schema_version_key || not (is_owned_key key)
-         then issues
-         else
+         match what_a_retired_key_says key with
+         | Some says ->
+           validation_issue ~key ~kind:Retired_key ~severity:Warning says :: issues
+         | None when String.equal key schema_version_key || not (is_owned_key key) -> issues
+         | None ->
            match Keeper_runtime_setting_registry.find_by_toml_key key with
            | Some row ->
              (match validate_setting_value key row value with

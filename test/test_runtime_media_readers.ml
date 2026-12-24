@@ -102,15 +102,11 @@ let test_invalid_fields_are_rejected () =
   require_refusal ~path:"media_readers[1].id"
     (row () ^ row ~replace:["revision","\"changed\""] () ^ runtime_source)
 
-let test_section_shape_and_namespace_are_owned () =
+let test_the_section_is_an_array_of_tables () =
   List.iter (fun section -> require_refusal ~path:"media_readers" (section ^ runtime_source))
     ["media_readers = 1\n";
      "media_readers = [\"not a row\"]\n";
-     "[media_readers.docx]\ncommand = 'reader'\n"];
-  check bool "provider namespace is reserved" true
-    (List.mem "media_readers" Runtime_toml.reserved_provider_ids);
-  require_refusal ~path:"providers.media_readers"
-    (runtime_source ^ "\n[providers.media_readers]\nprotocol = 'openai-compatible-http'\nendpoint = 'http://127.0.0.1:9/v1'\n")
+     "[media_readers.docx]\ncommand = 'reader'\n"]
 
 let test_parsed_input_does_not_overwrite_duplicate_keys () =
   let values = List.map (fun (key,_) ->
@@ -140,6 +136,6 @@ let () = run "runtime media reader declarations"
     test_case "absent, empty and overlapping declarations" `Quick test_absent_empty_and_overlapping_rows;
     test_case "inline tables retain the same declaration" `Quick test_array_of_inline_tables_matches_rows;
     test_case "strict field validation" `Quick test_invalid_fields_are_rejected;
-    test_case "section shape and provider namespace" `Quick test_section_shape_and_namespace_are_owned;
+    test_case "the section is an array of tables" `Quick test_the_section_is_an_array_of_tables;
     test_case "duplicate parsed keys cannot overwrite" `Quick test_parsed_input_does_not_overwrite_duplicate_keys;
   ]]

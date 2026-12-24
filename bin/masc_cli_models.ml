@@ -72,21 +72,20 @@ let text value : Yojson.Safe.t = `String value
 let texts values : Yojson.Safe.t = `List (List.map text values)
 let nullable json = Option.fold ~none:`Null ~some:json
 
-let settings_of text =
-  Runtime_toml.parse_string text
-  |> Result.map_error (fun errors ->
-    Runtime_config_error.to_diagnostic_text
-      ~config_path:Config_dir_resolver.runtime_toml_filename
-      (Toml_unparsable errors))
+let settings_of ~path text =
+  Runtime_toml.read_text text
+  |> Result.map_error (fun unread ->
+    Runtime_config_error.to_diagnostic_text ~config_path:path (File_unread unread))
   |> or_unavailable
 ;;
 
 (* The settings a new workspace starts with. *)
 let first_settings () =
-  Embedded_config.read Config_dir_resolver.runtime_toml_filename
+  let path = Config_dir_resolver.runtime_toml_filename in
+  Embedded_config.read path
   |> Option.to_result ~none:"this binary carries no runtime.toml"
   |> or_unavailable
-  |> Fun.flip Result.bind settings_of
+  |> Fun.flip Result.bind (settings_of ~path)
 ;;
 
 let order_called (config : Schema.config) name =
@@ -128,7 +127,7 @@ let default_order ~path (config : Schema.config) =
      | None ->
        stopped
          (Printf.sprintf "has %S as [runtime].default, which is not an order" name)
-         [ Runtime_models_edit.Order_absent name ])
+         [ Runtime_models_edit.Order_absent { order = name; named_by = [ Default_runtime ] } ])
 ;;
 
 let steps_of (order : Schema.order) =
@@ -294,7 +293,7 @@ let found base_path port =
            , Runtime.config_source_revision_to_string observation.source_revision
            , path )
        in
-       let* config = settings_of content in
+       let* config = settings_of ~path content in
        let* default = default_order ~path config in
        let+ first = first_settings () in
        let here = Connect.load ~base_path config in

@@ -161,7 +161,6 @@ let judge_failure_of_route_failure
   : Fusion_seat.route_failure -> Fusion_types.judge_failure
   = function
   | Fusion_seat.Unknown_route route -> Fusion_types.Unknown_route route
-  | Fusion_seat.Route_unavailable detail -> Fusion_types.Route_unavailable detail
 
 (* 공식 클라이언트(Claude Code·Codex·Antigravity) 후보 한 번. 이 런타임은 spawn 되는
    프로세스라 [build_agent] 가 Agent 를 만들 수 없으므로, 여기서 한 턴을 직접 돌린다.

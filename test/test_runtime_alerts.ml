@@ -466,7 +466,6 @@ max-context = 1000000
               ; steps = Own []
               ; slot_ids
               ; max_output_tokens = Some 4096
-              ; thinking = None
               }
             ]
           snapshot
@@ -783,7 +782,6 @@ model_id = "wide-model"
                   ; steps = Own []
                   ; slot_ids = [ "own_a.wide-model" ]
                   ; max_output_tokens = Some 4096
-                  ; thinking = None
                   }
                 ]
               snapshot

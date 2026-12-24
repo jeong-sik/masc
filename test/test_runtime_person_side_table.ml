@@ -374,7 +374,7 @@ let test_person_side_table () =
                 Alcotest.(check (option string))
                   "the person's Runtime asks for the effort its record says"
                   (Some (Llm_provider.Reasoning_effort.to_string effort))
-                  (Option.map Llm_provider.Reasoning_effort.to_string rt.binding.effort))
+                  (Option.map Llm_provider.Reasoning_effort.to_string rt.model.reasoning_effort))
               [ rt1; rt2 ];
             Alcotest.(check bool)
               "candidate_backpressure physical cell preserved when the operator changes a step"

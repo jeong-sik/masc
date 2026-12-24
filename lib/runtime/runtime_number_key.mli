@@ -1,5 +1,5 @@
-(** A number a provider, model or binding table of runtime.toml holds: its
-    TOML key, the tables it belongs to, and what it measures. The runtime
+(** A number an account, a model of a service or a step of runtime.toml holds:
+    its TOML key, the tables it belongs to, and what it measures. The runtime
     parsers read each key by {!name}, and the settings projection gives a
     written one the kind from {!kind}, so a settings screen shows its unit
     (「1,048,576 토큰」) instead of a bare 1048576. *)
@@ -20,9 +20,10 @@ type table =
   | Provider  (** [\[providers.<id>\]] *)
   | Provider_usage_read  (** [\[providers.<id>.usage-read\]] *)
   | Provider_shared_dispatch  (** [\[providers.<id>.shared-dispatch\]] *)
-  | Model  (** [\[models.<id>\]] *)
-  | Model_capabilities  (** [\[models.<id>.capabilities\]] *)
-  | Binding  (** [\[<provider>.<model>\]] *)
+  | Service_model  (** [\[runtime.services.<service>.models.<model>\]] *)
+  | Service_model_capabilities
+      (** [\[runtime.services.<service>.models.<model>.capabilities\]] *)
+  | Step  (** One of the [steps] of an order or a job. *)
 [@@deriving eq]
 
 type t =
@@ -55,8 +56,8 @@ val name : t -> string
 (** The TOML key, such as ["max-context"]. *)
 
 val tables : t -> table list
-(** The tables that read the key. [max-context] is read in a provider, a
-    model and a binding table. *)
+(** The tables that read the key. [max-context] is read in the table of an
+    account and in that of a model of a service. *)
 
 (** The lowest and highest value a bounded number takes, both included. *)
 type closed_range =

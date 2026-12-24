@@ -1,16 +1,12 @@
 (** Fusion 자리 — 경로 이름을 후보 목록으로 풀고, 후보를 차례로 시도한다.
 
-    panel 한 명과 judge 하나가 각각 한 자리다. 자리에 적힌 값은 경로 이름이며
-    Keeper 배정과 같은 규칙으로 푼다: [\[runtime.lanes.<이름>\]] 이 있으면 그 lane 의
-    후보, 없고 런타임 id 이면 그 런타임 하나. 한 자리는 후보를 적힌 순서로 시도하고
+    panel 한 명과 judge 하나가 각각 한 자리다. 자리에 적힌 값은
+    [\[runtime.orders.<이름>\]] 의 이름이고, 후보는 그 순서가 부르는 런타임이다.
+    한 자리는 후보를 적힌 순서로 시도하고
     처음 쓸 수 있는 답에서 멈춘다. 실패는 종류와 상관없이 다음 후보로 넘어간다 —
     Fusion 자리는 답만 내고 밖에 효과를 남기지 않는다. *)
 
-type route_failure =
-  | Unknown_route of string  (** 적힌 이름이 로드된 lane 도 런타임도 아니다. *)
-  | Route_unavailable of string
-      (** 런타임의 카탈로그 행이 없다. payload 는
-          [Runtime.missing_catalog_model_to_string] 이다. *)
+type route_failure = Unknown_route of string  (** 적힌 이름의 순서가 없다. *)
 
 (** 비어 있지 않은 후보 목록. 첫 후보와 나머지로 나눠, 시도가 한 번도 없는 walk 를
     타입으로 없앤다. *)
@@ -20,10 +16,7 @@ type candidates =
   }
 
 val resolve : string -> (candidates, route_failure) result
-(** 앞뒤 공백을 뗀 이름을 [Runtime.resolve_assignment] 로 푼다. 후보가 없는 lane 은
-    설정 로드가 거절하므로 [`Lane] 은 항상 후보가 있다. [`Missing] 은 이름이 선언되지
-    않았을 때뿐 아니라, 선언된 lane 의 후보가 전부 카탈로그에서 빠져 lane 째로 떨어졌을
-    때도 온다. *)
+(** 앞뒤 공백을 뗀 이름의 순서를 찾는다. 런타임 id 는 이름이 아니다. *)
 
 type ('answer, 'failure) walk =
   | Answered of

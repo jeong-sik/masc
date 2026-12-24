@@ -193,8 +193,8 @@ let test_current_schema_unknown_keeper_key_is_rejected () =
 
 (* A key whose row left the registry (turn.capacity_limit, removed with its
    consumer) is an unknown key under an owned namespace: rejected on the
-   current schema like any other typo. Only the keys an earlier shipped file
-   carried are named as retired. *)
+   current schema like any other typo. The retired settings are a list of
+   their own. *)
 let test_removed_keeper_key_is_unknown () =
   let report =
     Keeper_runtime_config.validate_doc
@@ -210,7 +210,7 @@ let test_removed_keeper_key_is_unknown () =
       (issue.severity = Keeper_runtime_config.Error)
   | issues -> failf "expected one issue, got %d" (List.length issues)
 
-(* The lines v0.89.0's shipped file carried and nothing reads any more. *)
+(* What a file for v0.89.0 can hold and nothing reads any more. *)
 let retired_lines =
   {|[bootstrap]
 listener_retry_interval_sec = 0.25
@@ -226,6 +226,8 @@ shell_light_timeout_sec = 8.0
 shell_prewarm_inner_timeout_sec = 30.0
 shell_prewarm_outer_timeout_sec = 35.0
 shell_timeout_sec = 16.0
+[memory_os]
+judge = "provider.model"
 |}
 
 let test_retired_keys_warn_and_the_file_loads () =
@@ -246,6 +248,10 @@ let test_retired_keys_warn_and_the_file_loads () =
     ; "dashboard.shell_prewarm_inner_timeout_sec: " ^ gone
     ; "dashboard.shell_prewarm_outer_timeout_sec: " ^ gone
     ; "dashboard.shell_timeout_sec: " ^ gone
+    ; "memory_os.judge: "
+      ^ gone
+      ^ ". The model that picks what a Keeper remembers is a step of \
+         [runtime.exact_output_lanes.librarian_memory]"
     ; "operator.cache_background_revalidate: " ^ gone
     ; "operator.cache_stale_grace_factor: " ^ gone
     ; "operator.cache_ttl_sec: " ^ gone
@@ -254,7 +260,7 @@ let test_retired_keys_warn_and_the_file_loads () =
     (List.sort String.compare (Keeper_runtime_config.validation_warnings report));
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
-  write_toml base_path (retired_lines ^ "[memory_os]\nfacts_max_bytes = 4096\n");
+  write_toml base_path (retired_lines ^ "facts_max_bytes = 4096\n");
   match Keeper_runtime_config.load_and_apply ~base_path with
   | Error failure ->
     failf "the file was refused: %s" (Keeper_runtime_config.load_failure_to_string failure)
@@ -302,31 +308,6 @@ let test_unrelated_runtime_namespaces_are_not_claimed () =
     (Keeper_runtime_config.validation_report_is_valid report);
   check int "no Keeper issues" 0 (List.length report.issues)
 
-(* [memory_os] holds a Keeper setting and the judge model that
-   scripts/memory_os_judge_eval.py asks. The judge is left to the script, and
-   any other key there is still checked against the Keeper settings. *)
-let test_the_memory_os_judge_is_left_to_its_script () =
-  let report =
-    Keeper_runtime_config.validate_doc
-      (parse_or_fail
-         "[memory_os]\njudge = \"provider.model\"\nfacts_max_bytes = 524288\n")
-  in
-  check bool "the judge beside a Keeper setting is valid" true
-    (Keeper_runtime_config.validation_report_is_valid report);
-  check int "no Keeper issues" 0 (List.length report.issues);
-  let misspelt =
-    Keeper_runtime_config.validate_doc
-      (parse_or_fail "[memory_os]\njudge = \"provider.model\"\nfacts_max_byte = 1\n")
-  in
-  match misspelt.issues with
-  | [ issue ] ->
-    check string "the misspelt key is named" "memory_os.facts_max_byte" issue.key;
-    check bool "classified unknown" true
-      (issue.kind = Keeper_runtime_config.Unknown_key);
-    check bool "the misspelt key rejects" true
-      (issue.severity = Keeper_runtime_config.Error)
-  | issues -> failf "expected one issue, got %d" (List.length issues)
-
 let test_slack_ping_accepts_connector_and_retired_keys () =
   let report =
     Keeper_runtime_config.validate_doc
@@ -343,12 +324,11 @@ ping_interval_sec = 30.0
     (Keeper_runtime_config.validation_report_is_valid report);
   check int "no Keeper issues" 0 (List.length report.issues)
 
-(* The file with both keys loads, and the Keeper reads its threshold from it. *)
-let test_a_file_with_the_judge_loads_the_facts_threshold () =
+let test_a_file_sets_the_facts_threshold () =
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
   write_toml base_path
-    "[memory_os]\njudge = \"provider.model\"\nfacts_max_bytes = 4096\n";
+    "[memory_os]\nfacts_max_bytes = 4096\n";
   match Keeper_runtime_config.load_and_apply ~base_path with
   | Error failure ->
     failf "the file was refused: %s" (Keeper_runtime_config.load_failure_to_string failure)
@@ -1740,12 +1720,10 @@ let () =
             test_unrelated_runtime_namespaces_are_not_claimed
         ; test_case "provider binding under Keeper namespace remains separately owned" `Quick
             test_runtime_provider_binding_under_keeper_namespace_is_not_claimed
-        ; test_case "the memory_os judge is left to its script" `Quick
-            test_the_memory_os_judge_is_left_to_its_script
         ; test_case "Slack ping accepts connector and retired keys" `Quick
             test_slack_ping_accepts_connector_and_retired_keys
-        ; test_case "a file with the judge loads the facts threshold" `Quick
-            test_a_file_with_the_judge_loads_the_facts_threshold
+        ; test_case "a file sets the facts threshold" `Quick
+            test_a_file_sets_the_facts_threshold
         ; test_case "boot enforces supervisor and rotation bounds" `Quick test_supervisor_and_rotation_bounds_reach_boot
         ; test_case "strict readers fail during boot with or without TOML" `Quick test_strict_reader_validation_happens_at_boot
         ; test_case "load_and_apply records boot override" `Quick test_load_and_apply_records_boot_override

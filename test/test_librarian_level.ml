@@ -70,7 +70,6 @@ let declared ?(prompt = "memory prompt") () : Machine.declared =
               ; room = `Assoc [ "type", `String "object" ]
               }
           ; max_output_tokens = 4096
-          ; thinking = None
           }
       ; slots =
           [ { id = "claude_code.fast"

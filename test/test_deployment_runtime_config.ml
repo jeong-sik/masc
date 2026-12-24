@@ -165,41 +165,6 @@ let test_dev_origin_settings exe () = with_workspace (fun root ->
     ignore (passes "a valid development Origin list is accepted" (run_helper exe root [])))
     [" , http://localhost:4173, https://[::1]:5173, "; ""])
 
-(* Boot keeps running a file whose runtime the model catalog does not carry,
-   with that runtime off and the Keeper assigned to it unable to run. *)
-let degraded_runtime_toml =
-  {|[runtime]
-default = "openai-responses.good"
-[runtime.assignments]
-affected = "fixture.missing"
-healthy = "openai-responses.good"
-[providers.openai-responses]
-protocol = "openai-compatible-http"
-endpoint = "https://api.openai.com"
-[providers.openai-responses.credentials]
-type = "env"
-key = "OPENAI_API_KEY"
-[models.good]
-api-name = "gpt-5.6-luna"
-[openai-responses.good]
-[providers.fixture]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9"
-[models.missing]
-api-name = "missing"
-max-context = 8192
-streaming = false
-[fixture.missing]
-|}
-
-let test_degraded_boot_refused exe () = with_workspace (fun root ->
-  write_runtime_config root degraded_runtime_toml;
-  let output =
-    with_env [ "OPENAI_API_KEY", Some "synthetic-no-network" ] (fun () ->
-      refuses "a Keeper left without its runtime is refused" (run_helper exe root []))
-  in
-  reports output "Keeper affected assigned to fixture.missing")
-
 (* Boot keeps running a file with a step whose model neither the catalog nor
    the file describes: a walk goes past that step to the next one. *)
 let passed_over_runtime_toml =
@@ -260,10 +225,24 @@ endpoint = "https://api.openai.com"
 [providers.unused.credentials]
 type = "file"
 path = "/nowhere/no-such-key"
-[models.unused]
-[unused.unused]
 |});
   ignore (passes "an account nobody calls is no reason to refuse" (run_helper exe root [])))
+
+(* Boot goes on with such a seat and a save finds it on disk already, but every
+   run of its preset fails. *)
+let test_fusion_seat_on_no_order_refused exe () = with_workspace (fun root ->
+  write_runtime_config root
+    (seed ()
+     ^ {|
+[fusion.presets.stray]
+panel = ["main"]
+judge = "claude-code.claude-opus-5-6"
+panel_system_prompt = "Answer."
+judge_system_prompt = "Judge."
+|});
+  let output = refuses "a Fusion seat no order answers is refused" (run_helper exe root []) in
+  reports output
+    {|[fusion.presets.stray].judge: no order is called "claude-code.claude-opus-5-6"; the orders are main|})
 
 (* Boot writes this build's runtime.toml where it is missing unless seeding is
    off, so absence alone refuses nothing. *)
@@ -480,10 +459,11 @@ let () =
         (test_seed_of_0_89_passes exe);
       test_case "development Origins are checked before deployment" `Quick
         (test_dev_origin_settings exe);
-      test_case "a degraded boot is refused" `Quick (test_degraded_boot_refused exe);
       test_case "a step boot goes past is refused" `Quick (test_passed_over_step_refused exe);
       test_case "an account boot goes past is refused" `Quick
         (test_passed_over_account_refused exe);
+      test_case "a Fusion seat on no order is refused" `Quick
+        (test_fusion_seat_on_no_order_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick
         (test_absent_is_seeded_by_boot exe);
       test_case "an unseeded absent runtime.toml needs an empty workspace" `Quick

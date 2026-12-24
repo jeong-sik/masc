@@ -132,13 +132,15 @@ let no_errors = function
   | errors -> Error errors
 ;;
 
-let table_fields ~path ~what = function
+let fields_or ~otherwise ~path = function
   | Otoml.TomlTable fields | Otoml.TomlInlineTable fields -> Ok fields
   | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
   | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
   | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ->
-    Error (error path (what ^ " must be a table"))
+    Error (error path otherwise)
 ;;
+
+let table_fields ~path ~what = fields_or ~otherwise:(what ^ " must be a table") ~path
 
 let only_keys ~path expected fields = no_errors (unknown_table_keys ~path ~expected fields)
 
@@ -195,23 +197,10 @@ let transport_of_provider ~(path : string) (tbl : Otoml.t) (id : string)
 
 module Ns = Runtime_toml_namespace
 
-let obsolete_top_level_namespaces = [ "system"; "routes"; "profiles" ]
-
-(* A provider's bindings are a top-level table named after its id, so the id
-   may not be a table another reader owns ([Runtime_toml_namespace]) or an
-   obsolete table this loader still refuses. Only provider ids become top-level tables; a model id sits under
-   [[models]] and inside [[<provider>.<model>]], and an SSH endpoint under
-   [[exec.ssh.endpoints]], so neither can collide and neither is checked. *)
-let reserved_provider_ids = List.map Ns.key Ns.all @ obsolete_top_level_namespaces
-
-let is_reserved name = List.exists (String.equal name) reserved_provider_ids
-
-(* Provider ids stay dot-free: a Runtime id is the literal string
-   "<provider>.<model>", so a dot inside the provider id would make that
-   compound ambiguous. Model ids admit '.' because they carry upstream API
-   model names verbatim (gpt-5.3-codex-spark, mimo-v2.5), written as quoted
-   TOML keys that Otoml already parses. *)
-let valid_runtime_id_component ~allow_dot value =
+(* An account's id stays dot-free: a runtime id is the literal string
+   "<account>.<model>", so a dot inside the account's half would make that
+   compound ambiguous. *)
+let valid_runtime_id_component value =
   let length = String.length value in
   length > 0
   &&
@@ -221,35 +210,41 @@ let valid_runtime_id_component ~allow_dot value =
     else (
       match value.[index] with
       | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' -> loop (index + 1)
-      | '.' when allow_dot -> loop (index + 1)
       | _ -> false)
   in
   loop 0
 ;;
 
-let runtime_id_charset ~allow_dot =
-  if allow_dot then "[A-Za-z0-9._-]+" else "[A-Za-z0-9_-]+"
-;;
-
-let validate_runtime_id_component ~allow_dot ~kind ~path value =
-  if valid_runtime_id_component ~allow_dot value
+let validate_runtime_id_component ~kind ~path value =
+  if valid_runtime_id_component value
   then Ok ()
-  else
-    Error
-      (error
-         path
-         (Printf.sprintf "%s id must match %s" kind (runtime_id_charset ~allow_dot)))
+  else Error (error path (Printf.sprintf "%s id must match [A-Za-z0-9_-]+" kind))
 ;;
 
-let validate_provider_id ~path value =
-  match validate_runtime_id_component ~allow_dot:false ~kind:"provider" ~path value with
-  | Error _ as refused -> refused
-  | Ok () when is_reserved value ->
-    Error
-      (error
-         path
-         (Printf.sprintf
-            "provider id %S collides with a reserved top-level runtime.toml namespace"
-            value))
-  | Ok () -> Ok ()
+(* Everything at the top of the file has a reader, and {!Runtime_toml_namespace}
+   lists them. A name that is not in the list would be read by nobody, so what
+   it states would be lost without a word. *)
+let unread_names toml =
+  let holds_settings = function
+    | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ -> true
+    | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _ | Otoml.TomlArray _ -> false
+  in
+  let tables, keys =
+    Otoml.get_table toml
+    |> List.filter (fun (name, _) -> Option.is_none (Ns.of_key name))
+    |> List.partition (fun (_, value) -> holds_settings value)
+  in
+  let refused message = function
+    | [] -> []
+    | unread -> error (String.concat ", " (List.map fst unread)) message
+  in
+  refused
+    "MASC reads no such table, so remove it. If it holds an account or a model, write that where \
+     MASC reads it: an account at [providers.<account>], a model that answers as a step of \
+     [runtime.orders.<order>], and a model its service does not describe at \
+     [runtime.services.<service>.models.<model>]"
+    tables
+  @ refused "MASC reads no such key. A setting is written in a table" keys
 ;;

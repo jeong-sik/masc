@@ -35,9 +35,8 @@ type review_model =
         (** Server-projected display label for this runtime's model and
             effective effort. *)
   ; effective_effort : string option
-        (** Effective reasoning effort resolved from any catalog effort suffix
-            on the model ID, the model binding's effort, or the ACP provider's
-            default effort ({!Runtime_acp_client.resolve_effective_effort}). *)
+        (** The effort in the catalog effort suffix of the model ID, else the
+            one that the step states. *)
   ; is_antigravity : bool
         (** Whether this runtime uses the Antigravity ACP driver. *)
   ; status : review_model_status
@@ -61,10 +60,6 @@ type runtime =
   ; provider : string
   ; provider_id : string
   ; model : string
-  ; model_table_id : string
-        (** The [[models.<id>]] table this runtime's model comes from,
-            before [efforts] expand it. A settings screen puts the runtime
-            under that model by this. *)
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind
@@ -83,7 +78,6 @@ type runtime =
   ; effective_max_context : int
   ; max_context_source : Runtime_instance.max_context_source
   ; max_output_tokens : int option
-  ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option

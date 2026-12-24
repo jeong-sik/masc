@@ -789,13 +789,13 @@ let test_lane_resolution_preserves_frozen_order_and_drops_rejected_slots () =
            ; steps = Own []
            ; slot_ids =
                [ "http.verifier-b"; "verifier-missing"; "http.verifier-a"; "official.verifier" ]
-           ; max_output_tokens = Some 4_096; thinking = None
+           ; max_output_tokens = Some 4_096
            }
          ; { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
            ; enabled = true
            ; steps = Own []
            ; slot_ids = [ "http.verifier-a" ]
-           ; max_output_tokens = Some 4_096; thinking = None
+           ; max_output_tokens = Some 4_096
            }
          ]
        snapshot
@@ -860,7 +860,7 @@ let test_rejected_slot_diagnosis_names_a_runtime_id () =
            ; enabled = true
            ; steps = Own []
            ; slot_ids = [ "http.verifier-a"; "verifier-missing" ]
-           ; max_output_tokens = Some 4_096; thinking = None
+           ; max_output_tokens = Some 4_096
            }
          ]
        snapshot
@@ -905,7 +905,7 @@ let test_rejected_slot_diagnosis_names_a_runtime_id () =
 (* ------------------------------------------------------------ *)
 
 (* [verifier_exact] dispatches each slot as a judge, so a cli slot naming a
-   model that takes no tools is unusable there. Such a slot used to load
+   client that no order calls is unusable there. Such a slot used to load
    and then fail every review with Evaluator_unavailable, one per attempt,
    because the first rejected id failed the whole lane. *)
 let mixed_client_config =
@@ -930,11 +930,6 @@ max-context = 8192
 tools-support = true
 [runtime.services.http.models.verifier-a.capabilities]
 supports-system-prompt = true
-[models.no_tools]
-api-name = "verifier"
-max-context = 400000
-tools-support = false
-[official.no_tools]
 |}
 ;;
 
@@ -945,7 +940,7 @@ let judging_catalog_slot = "http.verifier-a"
 let target_only_catalog_slot = "http.target-only"
 
 let judging_client = "official.verifier"
-let client_without_tools = "official.no_tools"
+let absent_client = "official.absent"
 
 let with_mixed_verifier_clients f =
   let saved = Runtime.For_testing.snapshot () in
@@ -972,7 +967,7 @@ let publish_verifier_lane ~slot_ids ~official_clients =
           ; enabled = true
           ; steps = Own []
           ; slot_ids = slot_ids @ official_clients
-          ; max_output_tokens = Some 4_096; thinking = None
+          ; max_output_tokens = Some 4_096
           }
         ]
       (load_verifier_snapshot ())
@@ -996,7 +991,7 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
   @@ fun () ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot ]
-    ~official_clients:[ client_without_tools; judging_client ];
+    ~official_clients:[ absent_client; judging_client ];
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
     (Result.is_error (Runtime.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
@@ -1027,7 +1022,7 @@ let test_the_cli_slot_that_cannot_judge_is_named () =
   @@ fun () ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot ]
-    ~official_clients:[ client_without_tools; judging_client ];
+    ~official_clients:[ absent_client; judging_client ];
   Alcotest.(check bool) "retained CLI kind cannot admit an HTTP runtime" true
     (Result.is_error (Runtime.verifier_exact_slot_admission
       ~candidate_kind:Types_core.Cli_slot ~runtime_id:judging_catalog_slot));
@@ -1035,18 +1030,18 @@ let test_the_cli_slot_that_cannot_judge_is_named () =
   | [ rejection ] ->
     Alcotest.(check string)
       "the slot is named"
-      client_without_tools
+      absent_client
       rejection.Runtime.slot_id;
     Alcotest.(check int)
       "the position counts across the whole lane declaration"
       2
       rejection.Runtime.position;
     Alcotest.(check bool)
-      "the reason names the model's tools"
+      "the reason says that no runtime has the name"
       true
       (String_util.contains_substring
          rejection.Runtime.detail
-         "tools-support")
+         "not configured")
   | rejections ->
     Alcotest.failf "expected one rejection, got %d" (List.length rejections)
 ;;
@@ -1054,7 +1049,7 @@ let test_the_cli_slot_that_cannot_judge_is_named () =
 let test_lane_with_no_judge_refuses_before_dispatch () =
   with_mixed_verifier_clients
   @@ fun () ->
-  publish_verifier_lane ~slot_ids:[] ~official_clients:[ client_without_tools ];
+  publish_verifier_lane ~slot_ids:[] ~official_clients:[ absent_client ];
   (match Result.map (List.map fst) (Runtime.verifier_exact_lane_slots ()) with
    | Ok slots ->
      Alcotest.failf
@@ -1064,7 +1059,7 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
      Alcotest.(check bool)
        "the refusal names the slot that cannot judge"
        true
-       (String_util.contains_substring detail client_without_tools));
+       (String_util.contains_substring detail absent_client));
   Alcotest.(check (option (list string)))
     "the lane is still listed, with nobody to judge"
     (Some [])
@@ -1080,12 +1075,12 @@ let test_positions_count_catalog_slots_the_registry_rejected () =
   @@ fun () ->
   publish_verifier_lane
     ~slot_ids:[ judging_catalog_slot; "verifier-missing" ]
-    ~official_clients:[ client_without_tools; judging_client ];
+    ~official_clients:[ absent_client; judging_client ];
   (match rejections_beside_a_judge () with
    | [ rejection ] ->
      Alcotest.(check string)
        "the slot is named"
-       client_without_tools
+       absent_client
        rejection.Runtime.slot_id;
      Alcotest.(check int)
        "the rejected catalog slot still holds its position"

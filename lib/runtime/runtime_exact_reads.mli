@@ -31,8 +31,8 @@ type t =
           model emits in one reply. *)
 
 val key : t -> string
-(** Where runtime.toml states it, relative to the model's [\[models.<id>\]]
-    table. *)
+(** Where runtime.toml states it, relative to the model's own table under
+    [runtime.services]. *)
 
 (** The five reads as runtime.toml states them. Only {!parse} makes one, so
     a value of this type states every read. *)

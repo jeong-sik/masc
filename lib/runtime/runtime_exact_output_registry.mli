@@ -25,14 +25,6 @@ type publication_error =
       ; slot_id : string
       ; cause : Agent_core.Exact_output.target_ref_error
       }
-  | Lane_thinking_not_encodable of
-      { lane_id : string
-      ; slot_id : string
-      ; thinking : bool
-      ; rejection : Llm_provider.Complete_common.thinking_control_request_rejection
-      }
-      (** The lane declares [thinking] and this admitted slot's model cannot
-          carry it, so every request on the slot would be refused. *)
   | Required_lane_unavailable of { lane_id : string }
   | Required_lane_disabled of { lane_id : string }
   | Resolver_snapshot_rejected of Agent_core.Exact_output.resolver_snapshot_error
@@ -187,11 +179,11 @@ val publish
     [required_lane_ids] whole, so a replacement requires an excused lane again
     unless it excuses it too.
     Disabled declarations retain their candidates and may be empty. An enabled
-    one that names neither slots nor steps is an [Empty_lane]. One whose steps
+    one that names no model is an [Empty_lane]. One whose steps
     no account answers has no slot; it is published, and {!resolve_lane} finds
     nothing to run in it. Blank
-    and duplicate candidates are still rejected; live target and thinking
-    capability admission apply only when enabled. A required lane cannot be disabled,
+    and duplicate candidates are still rejected; live target
+    admission applies only when enabled. A required lane cannot be disabled,
     even through [excused_lane_ids].
     Returns [Publication_busy] while a replacement reservation is active. *)
 

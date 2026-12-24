@@ -717,6 +717,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     expect(workspaceTargets.value.some((t) => t.id === 'prod-lab' && t.baseUrl === '/prod-lab')).toBe(true)
+    expect(container.textContent).toContain(`${window.location.origin}/prod-lab`)
     const switchBtn = container.querySelector('[data-ws-row="prod-lab"] button') as HTMLButtonElement
     await act(async () => {
       fireEvent.click(switchBtn)

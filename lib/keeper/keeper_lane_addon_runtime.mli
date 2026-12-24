@@ -1,5 +1,10 @@
 val snapshot : config:Workspace.config -> keeper_name:string ->
   Lane_addon_runtime.export_snapshot
+
+val still_starting : config:Workspace.config -> keeper_name:string -> bool
+(** {!Lane_addon_runtime.still_starting} for what this Keeper reads. A turn
+    keeps the tools it opened with, so one that opens now lacks theirs. *)
+
 val data_of_worker_result : Mcp_protocol.Mcp_types.tool_result -> Yojson.Safe.t
 (** The worker's reply as the call's [data]: the reply's JSON with each image
     or audio block cut to its type, MIME type and base64 length. On a

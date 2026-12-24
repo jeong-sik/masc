@@ -7,6 +7,9 @@ let snapshot ~config ~keeper_name =
     (Lane_addon_tool_export.conflict_to_string conflict)) snapshot.conflicts;
   snapshot
 
+let still_starting ~config ~keeper_name =
+  Lane_addon_runtime.still_starting ~config ~access:(Lane_addon_sources.Keeper keeper_name)
+
 let content_block (content : Mcp_protocol.Mcp_types.tool_content) =
   match content with
   | TextContent { text; _ } -> Llm_provider.Types.Text text

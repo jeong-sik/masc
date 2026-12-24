@@ -253,11 +253,16 @@ type turn_rollover =
   | Turn_was_rolled_over
   | No_rollover
 
+type awaited =
+  | Slack_verification
+  | Addon_start
+
 type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
-  waiting_for_slack : bool;
-      (** Recheck a held conversation when verification settles. *)
+  awaiting : awaited option;
+      (** What held work back in this cycle. The sleep after it ends when that
+          settles. *)
   stimuli_acked : bool;
       (** A nonempty batch settled, counting both committed receipts and
           confirmed withdrawals. Only the queue check uses this flag. *)
@@ -712,7 +717,7 @@ let interrupted_cycle_outcome ~(meta : keeper_meta) ~decided_channel ~wake =
     meta.name;
   { meta
   ; cycle_status = Turn_cycle_interrupted
-  ; waiting_for_slack = false
+  ; awaiting = None
   ; stimuli_acked = false
   ; after_failure = None
   ; due_schedule = No_due_schedule_served
@@ -741,7 +746,7 @@ let handle_cycle_exception
       exn;
     { meta
     ; cycle_status = Turn_cycle_crashed
-    ; waiting_for_slack = false
+    ; awaiting = None
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1262,12 +1267,30 @@ let run_keepalive_unified_turn
   (match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta:meta_after_triage with
    | Ok () -> ()
    | Error detail -> Log.Keeper.warn "Gate continuation reconciliation: %s" detail);
-  if not proactive_warmup_elapsed
-     && not (Stimulus_intake.immediate_patchbay_pending ~ctx ~keeper_name:meta_after_triage.name)
+  let early_delivery =
+    (not proactive_warmup_elapsed)
+    && Stimulus_intake.immediate_patchbay_pending ~ctx ~keeper_name:meta_after_triage.name
+  in
+  (* A turn keeps the tools it opened with. After a server start the Add-ons
+     come up some seconds after the Keepers do, so an early delivery waits for
+     the ones this Keeper reads, at most until the startup delay is over. *)
+  let addons_starting =
+    early_delivery
+    && Keeper_lane_addon_runtime.still_starting
+         ~config:ctx.config
+         ~keeper_name:meta_after_triage.name
+  in
+  if not proactive_warmup_elapsed && ((not early_delivery) || addons_starting)
   then (
+    if addons_starting
+    then
+      Log.Keeper.info
+        ~keeper_name:meta_after_triage.name
+        "%s: a Patchbay delivery waits for this Keeper's Add-ons to start"
+        meta_after_triage.name;
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_without_turn
-    ; waiting_for_slack = false
+    ; awaiting = (if addons_starting then Some Addon_start else None)
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1774,7 +1797,7 @@ let run_keepalive_unified_turn
         announcement;
       { meta = meta_after_cycle
       ; cycle_status
-      ; waiting_for_slack = !waiting_for_slack
+      ; awaiting = (if !waiting_for_slack then Some Slack_verification else None)
       ; stimuli_acked = batch_settled batch
       ; after_failure =
           after_failure_of_cycle_outcome
@@ -1838,7 +1861,7 @@ let run_keepalive_unified_turn
          (Keeper_owner.Turn_busy (Some in_flight)));
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_busy block
-    ; waiting_for_slack = false
+    ; awaiting = None
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1853,7 +1876,7 @@ let run_keepalive_unified_turn
          | Keeper_owner.Shutdown_requested _ ) as block)) ->
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_busy block
-    ; waiting_for_slack = false
+    ; awaiting = None
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1875,7 +1898,7 @@ let run_keepalive_unified_turn
      | Turn_cycle_rested -> ());
     { meta = meta_after_triage
     ; cycle_status
-    ; waiting_for_slack = false
+    ; awaiting = None
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -2065,7 +2088,7 @@ let run_heartbeat_loop
           then (
             { meta = meta_current
             ; cycle_status = Turn_cycle_lifecycle_blocked
-            ; waiting_for_slack = false
+            ; awaiting = None
             ; stimuli_acked = false
             ; after_failure = None
             ; due_schedule = No_due_schedule_served
@@ -2298,14 +2321,27 @@ let run_heartbeat_loop
             (fun () -> invalidated ~now:(Time_compat.now ()))
           | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
             (fun () ->
-              (* The app can finish during intake, another turn or sleep.
-                 Use the existing wake check without polling the queue or
-                 shortening a provider's mandatory rest. *)
-              (turn_outcome.waiting_for_slack && not (Slack_apps.verification_pending ~keeper_name:m.name))
+              (* What the cycle awaited can settle during intake, another turn
+                 or sleep. Use the existing wake check without polling the
+                 queue or shortening a provider's mandatory rest. *)
+              (match turn_outcome.awaiting with
+               | None -> false
+               | Some Slack_verification ->
+                 not (Slack_apps.verification_pending ~keeper_name:m.name)
+               | Some Addon_start ->
+                 not
+                   (Keeper_lane_addon_runtime.still_starting
+                      ~config:ctx.config
+                      ~keeper_name:m.name))
               || Keeper_keepalive_signal.at_tick_due
                 ~base_path:ctx.config.base_path
                 ~keeper_name:m.name
                 ~now:(Time_compat.now ()))
+        in
+        let waiting_for_slack =
+          match turn_outcome.awaiting with
+          | Some Slack_verification -> true
+          | Some Addon_start | None -> false
         in
         (* The cadence handshake stays offered while a path rests. A cadence
            change taken during a wait is honoured when the wait ends; the
@@ -2327,7 +2363,7 @@ let run_heartbeat_loop
                      ~cycle_status:turn_outcome.cycle_status
                      ~decided_channel:turn_outcome.decided_channel))
                && pending_at_tick_stimulus_remains ~ctx ~keeper_name:m.name
-                 ~waiting_for_slack:turn_outcome.waiting_for_slack
+                 ~waiting_for_slack
             then
               let wall_now = Time_compat.now () in
               Keeper_keepalive_signal.wait_with_pending_at_tick ~now:wall_now
@@ -2344,7 +2380,7 @@ let run_heartbeat_loop
             ~stimuli_acked:turn_outcome.stimuli_acked
             ~pending_stimulus:(fun () ->
               pending_stimulus_remains ~ctx ~keeper_name:m.name
-                 ~waiting_for_slack:turn_outcome.waiting_for_slack)
+                 ~waiting_for_slack)
         in
         if not next_cycle_now
         then (

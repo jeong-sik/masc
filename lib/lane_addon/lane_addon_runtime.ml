@@ -6961,6 +6961,39 @@ let start_configuration_service ~config ~sw ~clock =
       m.configuration_nudge <- (fun () -> ()));
     Pulse.run ~sw pulse)
 
+(* A pass attaches a declaration only when no earlier instance of it is left. It
+   first cleans that instance up, and a later pass attaches the next worker, so
+   after a server start this is the state of every declaration whose instance
+   the previous server left behind. A pass that refuses a declaration, or fails
+   to attach it, leaves an issue that names it. One that cannot read the records
+   of earlier instances attaches nothing and names only their folder. *)
+let between_workers m (reading : configuration_reading) (d : Lane_addon_config.declaration) =
+  reading.snapshot.complete && d.enabled
+  && not (List.exists (fun (e : entry) -> match e.configuration with
+       | Some owner -> String.equal owner.id d.id
+       | None -> false) (entries m))
+  && not (List.exists (fun (issue : Lane_addon_config.issue) ->
+       issue.id = Some d.id || String.equal issue.source_path d.source_path) reading.issues)
+
+let still_starting ~config ~access = Eio_context.run_on_owner_domain (fun () ->
+  match Hashtbl.find_opt managers (store_directory config) with
+  | None -> false
+  | Some m ->
+      let exports (package : Lane_addon_types.package) =
+        serves_public_tools package.worker_service && package.exported_tools <> [] in
+      (match m.configuration_status with
+       | None -> Hashtbl.mem configuration_services (Workspace.masc_dir config)
+       | Some reading ->
+           List.exists (fun (d : Lane_addon_config.declaration) ->
+             exports d.package && reads_declaration m ~access d.id && between_workers m reading d)
+             reading.snapshot.declarations)
+      || List.exists (fun (e : entry) ->
+           exports e.package && can_read access e.visibility
+           && match readiness e with
+              | Unready Lane_addon_unready.Starting -> true
+              | Ready _ | Unready (Lane_addon_unready.Stopping | Detaching | Failed _) | Gone -> false)
+           (entries m))
+
 let nudge_configuration ~config =
   if Eio_guard.is_ready () then
     Eio_context.run_on_owner_domain (fun () ->

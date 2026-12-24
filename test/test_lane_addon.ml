@@ -413,21 +413,33 @@ let attach_exporting config dir mode names =
   unwrap (dispatch config Runtime.Attach ["manifest_path",`String path;
     "run_id",`String "world";"binding",`Assoc ["sources",`List []]]) |> text "instance_id"
 
+(* Whether a Keeper that opens a turn now misses tools that are still coming. *)
+let still_starting config =
+  Runtime.still_starting ~config ~access:(Lane_addon_sources.Keeper "reader")
+
 (* A failed installation exports nothing, and the same read names it with its
    failure instead of leaving the callers to report that none exists. *)
 let test_a_failed_installation_is_read_as_unready () = with_fixture (fun env _ config dir state ->
   let clock = Eio.Stdenv.clock env in
   let observed name = Runtime.observation_for_export ~config ~access:Lane_addon_sources.Unauthenticated ~name in
+  let toolless = attach config dir "start-hang" in
+  await clock (fun () -> Hashtbl.mem state.modes toolless);
+  check bool "a starting installation that exports nothing has no tools to come" false (still_starting config);
+  detach config toolless;
+  await_phase clock config toolless "detached";
   let starting = attach_exporting config dir "start-hang" ["masc_msx_screen"] in
   await clock (fun () -> Hashtbl.mem state.modes starting);
   check bool "a starting installation's observation is refused as starting, not failed" true
     (match observed "masc_msx_screen" with
      | Error (Runtime.Unready_installations ({reason=Starting;_}, [])) -> true
      | Error (Runtime.Unready_installations _ | Not_yet_observed _ | Ambiguous_installations _) | Ok _ -> false);
+  check bool "a starting installation's tools are still coming" true (still_starting config);
   detach config starting;
   await_phase clock config starting "detached";
+  check bool "a detached installation's tools are not" false (still_starting config);
   let id = attach_exporting config dir "start-error" ["masc_msx_step"] in
   await_phase clock config id "failed";
+  check bool "a failed installation's tools are not" false (still_starting config);
   check bool "a failed installation's observation is refused with its failure" true
     (match observed "masc_msx_step" with
      | Error (Runtime.Unready_installations ({reason=Failed _;_}, [])) -> true
@@ -449,6 +461,16 @@ let test_a_failed_installation_is_read_as_unready () = with_fixture (fun env _ c
   check bool "a detached installation is no longer unready" true
     ((Runtime.tool_export_snapshot ~config
       ~access:Lane_addon_sources.Unauthenticated ~reserved:[]).unready = []))
+
+(* Until the first configuration pass after a server start ends, a declared
+   installation may have no entry to read. *)
+let test_tools_are_coming_until_the_first_pass_ends () = with_fixture (fun env sw config _ _ ->
+  let clock = Eio.Stdenv.clock env in
+  Fs_compat.mkdir_p (Runtime.configuration_directory config);
+  check bool "without configuration maintenance nothing is coming" false (still_starting config);
+  Runtime.start_configuration_service ~config ~sw ~clock;
+  check bool "the first pass has not ended" true (still_starting config);
+  await clock (fun () -> not (still_starting config)))
 
 (* A caller learns which installation failed, never the host facts of why:
    its text is the same whatever the failure. The operator's text renders the
@@ -2932,6 +2954,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     test_request_refusals_preserve_runtime_failure_distinction;
   test_case "hung and failed observers preserve primary progress" `Quick test_hang_error_coalescing_and_primary_progress;
   test_case "startup and cleanup failures stay local" `Quick test_start_and_cleanup_failures_remain_optional;
+  test_case "tools are coming until the first configuration pass ends" `Quick
+    test_tools_are_coming_until_the_first_pass_ends;
   test_case "a failed installation is read as unready with its failure" `Quick
     test_a_failed_installation_is_read_as_unready;
   test_case "a failure is explained only to the operator" `Quick test_a_failure_is_explained_only_to_the_operator;

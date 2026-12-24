@@ -5,7 +5,7 @@ import { stepBody } from '../models/changes'
 import type { Edit } from '../models/edit'
 import { accountsFor, offerOf, ownSteps, serviceNamed, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
 import { describeChanges, drawDescribed, drawStep, offersSaid, type StepDraft } from '../models/step-draft'
-import { takesPictures, votersOf, type Called, type ReviewRole, type Team } from './addon-role-plan'
+import { takesPictures, unfitOf, unfitWords, votersOf, type Called, type ReviewRole, type Team } from './addon-role-plan'
 
 /** One place in a role. */
 export interface Seat {
@@ -47,15 +47,15 @@ export function withAccountsOn(settings: ModelSettings, draft: StepDraft): StepD
 }
 
 /** Why the plugin could not hold a role to its reviewers once an edit of some of them is saved, or `null`. */
-export function troubleAfter(edit: Edit | null, stored: ModelSettings, { admitted, names }: Called, seats: readonly Seat[], { role, team }: { readonly role: ReviewRole; readonly team: Team }): string | null {
+export function troubleAfter(edit: Edit | null, stored: ModelSettings, called: Called, seats: readonly Seat[], { role, team }: { readonly role: ReviewRole; readonly team: Team }): string | null {
   const drawn = edit?.draw(stored)
   if (!drawn) return null
-  const next = new Map(admitted)
+  const next = new Map(called.admitted)
   for (const seat of seats.filter((entry) => entry.role.id === role.id)) {
-    const calls = stepsOfJob(drawn, seat.job).flatMap((step) => step.calls.filter(({ enabled }) => enabled).map(({ account }) => ({ id: `${account} ${step.model}`, model: step.model })))
+    const calls = stepsOfJob(drawn, seat.job).flatMap((step) => step.calls.filter(({ enabled }) => enabled).map(({ account }) => ({ id: `${account} ${step.model}`, model: step.model, unfit: unfitOf(called, step, [account]) })))
     next.set(role.seats[seat.index]!, calls)
   }
-  const voters = votersOf(role, team, { admitted: next, names })
+  const voters = votersOf(role, team, { ...called, admitted: next })
   return voters.ok ? null : voters.error
 }
 
@@ -82,11 +82,20 @@ function misfitOf(settings: ModelSettings, role: ReviewRole, { service, model, l
   }
 }
 
+/** What the server said of a call like it, which another step makes or made when the models were read, or `null`. */
+function unfitWordsOf(settings: ModelSettings, called: Called, draft: StepDraft): BilingualCopy | null {
+  const unfit = unfitOf(called, draft, accountsFor(settings, draft.service, draft.accounts).map(({ name }) => name))
+  return unfit && unfitWords(unfit)
+}
+
 /** The same models for some reviewers, in one save. `chosen` takes the place of all the steps they had. */
-export function setReviewers(stored: ModelSettings, seats: readonly Seat[], chosen: readonly StepDraft[]): Edit | null {
+export function setReviewers(stored: ModelSettings, called: Called, seats: readonly Seat[], chosen: readonly StepDraft[]): Edit | null {
   const [first, ...rest] = seats
   if (!first) return null
-  const misfit = seats.flatMap(({ role }) => chosen.map((draft) => misfitOf(stored, role, draft))).find((why) => why !== null)
+  const misfit = [
+    ...seats.flatMap(({ role }) => chosen.map((draft) => misfitOf(stored, role, draft))),
+    ...chosen.map((draft) => unfitWordsOf(stored, called, draft)),
+  ].find((why) => why !== null)
   const who = rest.length === 0 ? seatWords(first)
     : { ko: `역할 ${seats.length}개의 첫 검수자`, en: `The first reviewer of ${seats.length} roles` }
   const models = chosen.map(({ model }) => model).join(', ')

@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { defaultPatchbayTransport } from '../lanes/patchbay-relay'
-import { makeAccount } from '../../test-support/model-settings'
+import { makeAccount, makeStep } from '../../test-support/model-settings'
 import type { ModelSettings } from '../models/model-types'
 import { modelsLine } from '../models/models-read'
 import { modulesOf, rackOf } from './addon-rack'
@@ -356,6 +356,22 @@ it.each([
   await pick('설계 검수', '2명 모두 통과')
   await says(why)
   await assign()
+  expect(studio.wrote).toEqual([])
+})
+
+it.each([
+  ['a model that cannot review', 'model_unsupported', '이 모델은 이 일을 할 수 없습니다.'],
+  ['an effort the model does not take', 'effort_invalid', '이 모델이 받지 않는 강도입니다. 다른 것을 고르세요.'],
+] as const)('says on the step that the server refuses %s, and saves it neither in the list nor for another reviewer', async (_, status, why) => {
+  const studio = team().give('outline_peer', [makeStep('antigravity', 'gemini-4-carbon-high', { ownAccounts: ['g'] })])
+  studio.judged = { 'gemini-4-carbon-high': status }
+  mount(studio)
+  await says(why)
+  await says(`2번 검수자: ${why}`)
+  await assign()
+  await press('설계 검수', /claude-opus-5-6/)
+  await choose(/^gemini-4-carbon-high/)
+  expect((await editor()).getByText(why)).toBeTruthy()
   expect(studio.wrote).toEqual([])
 })
 

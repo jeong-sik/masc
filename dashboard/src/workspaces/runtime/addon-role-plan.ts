@@ -3,10 +3,11 @@
  * the steps of internal jobs, one for each seat, and are read and saved like those of any other job.
  */
 
+import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { err, ok, type Result } from '../../lib/result'
 import { isJsonRecord } from '../../lib/wire-decode'
-import { say } from '../models/words'
-import type { RuntimeResolution, RuntimeReviewModelFamily } from './types'
+import { CANNOT_JUDGE, EFFORT_NOT_TAKEN, say } from '../models/words'
+import type { RuntimeResolution, RuntimeReviewModelFamily, RuntimeReviewModelStatus } from './types'
 
 /** What went wrong, in words for the person. */
 export class RoleError extends Error {}
@@ -44,13 +45,34 @@ export interface ReviewPanel {
 /** Nobody knows what an older plugin sends, so its models have to take pictures too. */
 export const takesPictures = (role: ReviewRole): boolean => role.images !== false
 
-/** The calls the server makes for each seat now, in their order. The plugin writes down their ids as they are. */
-export type Admitted = ReadonlyMap<string, readonly { readonly id: string; readonly model: string }[]>
+/** Why the server says that a call cannot review. */
+export type Unfit = Extract<RuntimeReviewModelStatus, 'model_unsupported' | 'effort_invalid'>
 
-/** What the server says of the models: which it calls, and what their names mean. */
+/** The calls the server makes for each seat now, in their order. The plugin writes down their ids as they are. */
+export type Admitted = ReadonlyMap<string, readonly { readonly id: string; readonly model: string; readonly unfit: Unfit | null }[]>
+
+/** What the server says of the models: which it calls, which of all its calls cannot review, and what their names mean. */
 export interface Called {
   readonly admitted: Admitted
+  /** By `callKey`. The server judges a call once some step of the settings makes it. */
+  readonly unfit: ReadonlyMap<string, Unfit>
   readonly names: ModelNames
+}
+
+export const callKey = (account: string, model: string, effort: string | null | undefined): string => JSON.stringify([account, model, effort ?? null])
+
+/** Why the server says that a step cannot review, whichever of its accounts it says it of. */
+export const unfitOf = ({ unfit }: Pick<Called, 'unfit'>, { model, effort }: { readonly model: string; readonly effort: string | null | undefined }, accounts: readonly string[]): Unfit | null =>
+  accounts.map((account) => unfit.get(callKey(account, model, effort))).find((why) => why !== undefined) ?? null
+
+/** In the words the Models screen has for the same. */
+export function unfitWords(unfit: Unfit): BilingualCopy {
+  switch (unfit) {
+    case 'model_unsupported':
+      return CANNOT_JUDGE
+    case 'effort_invalid':
+      return EFFORT_NOT_TAKEN
+  }
 }
 
 /** How many models review in a role. All of them have to agree. */
@@ -231,6 +253,8 @@ export function votersOf(role: ReviewRole, team: Team, { admitted, names }: Call
         `${first.model} does not say which model answers. Choose one by its name.`,
       ))
     }
+    const unfit = calls.find((call) => call.unfit !== null)?.unfit
+    if (unfit) return err(`${say(`${index + 1}번 검수자`, `Reviewer ${index + 1}`)}: ${resolveCopy(unfitWords(unfit))}`)
     if (calls.some(({ model }) => model !== first.model)) {
       return err(say(
         `검수자 한 명은 한 모델이어야 합니다. ${index + 1}번에서 예비로 둔 다른 모델을 빼세요.`,

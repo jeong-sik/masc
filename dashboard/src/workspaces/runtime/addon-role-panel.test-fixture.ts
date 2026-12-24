@@ -3,7 +3,7 @@ import { makeAccount, makeCall, makeJob, makeOffer, makeService, makeSettings, m
 import { runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { stepBody, type Change } from '../models/changes'
 import { accountsFor, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
-import type { LaneAddonsPayload } from './types'
+import type { LaneAddonsPayload, RuntimeReviewModelStatus } from './types'
 
 export const roles = [
   { id: 'outline', title: '설계 검수', images: false, task: '구성과 근거를 확인해요.' },
@@ -73,6 +73,8 @@ export class Studio {
   refuses?: string
   worker = installed
   legacy = false
+  /** What the server says of a model as a reviewer, where that is not that it is one. */
+  judged: Readonly<Record<string, RuntimeReviewModelStatus>> = {}
   /** Whether the server leaves out which names are one model. */
   omitsNames = false
 
@@ -99,7 +101,7 @@ export class Studio {
     return job.steps.flatMap(({ service, model, effort, ownAccounts }) =>
       accountsFor(settings, service, ownAccounts).filter(({ enabled }) => enabled).map(({ name }) => ({
         id: `${name}.${model}${effort ? `-${effort}` : ''}`, provider_id: name, provider: name, model, declared_reasoning_effort: effort,
-        review_model: { model_identity: identityOf(model) },
+        review_model: { model_identity: identityOf(model), status: this.judged[model] },
         exact_slot_kind: service === 'zai' ? 'http' : 'cli', exact_body_deadline_missing: service !== 'zai',
       })))
   }

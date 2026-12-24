@@ -71,7 +71,7 @@ function EveryRole({ owner, reading }: { readonly owner: Owner; readonly reading
         uses=${seats.some(({ role }) => takesPictures(role)) ? ['job', 'reads_images'] : ['job']}
         reach=${(_at: number, _isShared: boolean, edit: Edit | null) => reach(edit)}
         saveLabel=${say('저장', 'Save')}
-        edit=${(drafts: readonly StepDraft[]) => setReviewers(stored, seats, drafts)}
+        edit=${(drafts: readonly StepDraft[]) => setReviewers(stored, reading, seats, drafts)}
         onSave=${(edit: Edit, save: Save) => {
           followSave(edit, owner, seats)
           save(edit, close)

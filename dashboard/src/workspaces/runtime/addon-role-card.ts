@@ -10,6 +10,7 @@ import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
 import { StepRefusal } from '../models/chain'
 import type { Edit } from '../models/edit'
+import type { ModelStep } from '../models/model-types'
 import { useModels } from '../models/models-view'
 import { CardNote } from '../models/save-note'
 import type { Save } from '../models/saving'
@@ -19,7 +20,7 @@ import { StepEditor } from '../models/step-editor'
 import { counted, say } from '../models/words'
 import { jobNamed, seatWords, setReviewers, stepsOfJob, troubleAfter, withAccountsOn, type Seat } from './addon-role-edit'
 import { followSave, sendLists } from './addon-role-lists'
-import { isApart, isBound, RoleError, takesPictures, teamOf, teamsOf, votersOf, type Called, type ReviewRole, type Team } from './addon-role-plan'
+import { isApart, isBound, RoleError, takesPictures, teamOf, teamsOf, unfitOf, unfitWords, votersOf, type Called, type ReviewRole, type Team } from './addon-role-plan'
 import { jobOf, loadCalled, saveVoters, type Owner, type RoleReading } from './addon-role-store'
 
 interface RoleCardProps {
@@ -55,6 +56,11 @@ function Reviewer({ seat, owner, saved, called }: {
     setWas(null)
     button.current?.focus({ preventScroll: true })
   }
+  /** The step with what is wrong with it, also where the server calls it and says that it cannot review. */
+  const refused = (step: ModelStep): ModelStep => {
+    const unfit = unfitOf(called, step, step.calls.map(({ account }) => account))
+    return step.refusal || unfit === null ? step : { ...step, refusal: resolveCopy(unfitWords(unfit)) }
+  }
   const reach = (edit: Edit | null) => {
     if (!isListed) return say('아래에서 이 인원으로 배정해야 이 모델이 검수합니다.', 'It reviews once it is assigned below.')
     if (!isBound(saved)) return say('다음 검수부터 이 모델을 부릅니다.', 'Called from the next review on.')
@@ -81,7 +87,7 @@ function Reviewer({ seat, owner, saved, called }: {
             /></li>`)}
           </ol>`}
       ${!isListed && steps.length > 0 && html`<span className="mdl-hint">${say('명단에는 없습니다.', 'Not on the list.')}</span>`}
-      ${!isOpen && steps.map((step, at) => html`<${StepRefusal} key=${at} step=${step} number=${steps.length > 1 ? at + 1 : null} />`)}
+      ${!isOpen && steps.map((step, at) => html`<${StepRefusal} key=${at} step=${refused(step)} number=${steps.length > 1 ? at + 1 : null} />`)}
       ${!isOpen && html`<${CardNote} spot=${`job ${name}`} />`}
       ${isOpen && html`
         <${StepEditor}
@@ -89,7 +95,7 @@ function Reviewer({ seat, owner, saved, called }: {
           caller=${{ kind: 'job', name }} uses=${takesPictures(role) ? ['job', 'reads_images'] : ['job']}
           reach=${(_at: number, _isShared: boolean, edit: Edit | null) => reach(edit)}
           saveLabel=${say('저장', 'Save')}
-          edit=${(drafts: readonly StepDraft[]) => setReviewers(stored, [seat], drafts)}
+          edit=${(drafts: readonly StepDraft[]) => setReviewers(stored, called, [seat], drafts)}
           onSave=${(edit: Edit, save: Save) => {
             followSave(edit, owner, [seat])
             save(edit, close)

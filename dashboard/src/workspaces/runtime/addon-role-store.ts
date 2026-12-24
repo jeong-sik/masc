@@ -6,12 +6,12 @@ import { say } from '../models/words'
 import { callOperator, currentAdmin } from './addon-operator'
 import type { RackModule } from './addon-rack'
 import {
-  buildModelIdentityIndex, decodePanel, manualRoles, RoleError, samePlan,
-  type Admitted, type Called, type ModelNames, type ReviewPanel, type ReviewPlan, type Voter,
+  buildModelIdentityIndex, callKey, decodePanel, manualRoles, RoleError, samePlan,
+  type Admitted, type Called, type ModelNames, type ReviewPanel, type ReviewPlan, type Unfit, type Voter,
 } from './addon-role-plan'
 import {
   isServingWorker, loadRuntimeResolved, RUNTIME_RESOLVED_KEY, RUNTIME_RESOLVED_NOTICES, RUNTIME_RESOLVED_TTL_MS,
-  type RuntimeResolvedPayload,
+  type RuntimeResolution, type RuntimeResolvedPayload,
 } from './types'
 
 export { currentAdmin }
@@ -95,14 +95,25 @@ export async function loadOutputLabels(owner: Owner): Promise<ReadonlyMap<string
   return panelOf(owner, answer, namesIn(resolved.data)).outputs
 }
 
+/** The server's own word. A name that leaves the model open is known by the name, before anything calls it. */
+function unfitAs({ review_model }: RuntimeResolution): Unfit | null {
+  const status = review_model?.status
+  return status === 'model_unsupported' || status === 'effort_invalid' ? status : null
+}
+
+const unfitIn = ({ runtimes }: RuntimeResolvedPayload): Called['unfit'] => new Map(runtimes.flatMap((runtime) => {
+  const unfit = unfitAs(runtime)
+  return unfit === null ? [] : [[callKey(runtime.provider_id, runtime.model, runtime.declared_reasoning_effort), unfit] as const]
+}))
+
 function admittedIn(target: RoleTarget, { exact_lanes, runtimes }: RuntimeResolvedPayload): Admitted {
   if (exact_lanes.state !== 'read') throw unread()
   const lanes = new Map(exact_lanes.lanes.map(({ id, runtime_ids }) => [id, runtime_ids]))
-  const models = new Map(runtimes.map(({ id, model }) => [id, model]))
+  const known = new Map(runtimes.map((runtime) => [runtime.id, runtime]))
   const call = (id: string) => {
-    const model = models.get(id)
-    if (model === undefined) throw new RoleError(say('서버가 부르는 모델 하나를 알아보지 못했습니다.', 'One of the models the server calls is not known here.'))
-    return { id, model }
+    const runtime = known.get(id)
+    if (runtime === undefined) throw new RoleError(say('서버가 부르는 모델 하나를 알아보지 못했습니다.', 'One of the models the server calls is not known here.'))
+    return { id, model: runtime.model, unfit: unfitAs(runtime) }
   }
   return new Map(target.outputs.map((seat) => [seat, (lanes.get(jobOf(target, seat)) ?? []).map(call)]))
 }
@@ -111,7 +122,7 @@ function admittedIn(target: RoleTarget, { exact_lanes, runtimes }: RuntimeResolv
 export async function loadCalled(target: RoleTarget): Promise<Called> {
   const resolved = await loadRuntimeResolved(untilAnswered())
   if (!resolved.ok) throw unread()
-  return { admitted: admittedIn(target, resolved.value), names: namesIn(resolved.value) }
+  return { admitted: admittedIn(target, resolved.value), unfit: unfitIn(resolved.value), names: namesIn(resolved.value) }
 }
 
 export async function loadRoles(owner: Owner): Promise<RoleReading> {

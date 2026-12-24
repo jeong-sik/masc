@@ -1,4 +1,8 @@
-(** Runs one turn on a Codex app-server. *)
+(** Runs one turn on a Codex app-server.
+
+    This is an agent-runtime boundary, not an {!Llm_provider.Llm_transport}
+    implementation. Codex owns the whole turn. MASC owns process lifetime,
+    typed CLI authentication admission, and terminal projection. *)
 
 val validate_turn :
   ?dynamic_tools:Runtime_codex_turn.dynamic_tool list ->

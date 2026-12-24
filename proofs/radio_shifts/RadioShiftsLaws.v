@@ -468,8 +468,8 @@ Proof.
   apply andb_true_iff in Db. destruct Db as [B0 B1].
   apply Nat.leb_le in A1. apply Nat.leb_le in B1.
   apply Nat.ltb_lt in A2. apply Nat.ltb_lt in B2.
-  assert (sh_start a <? sh_end b = true) as H1 by (apply Nat.ltb_lt; lia).
-  assert (sh_start b <? sh_end a = true) as H2 by (apply Nat.ltb_lt; lia).
+  assert ((sh_start a <? sh_end b) = true) as H1 by (apply Nat.ltb_lt; lia).
+  assert ((sh_start b <? sh_end a) = true) as H2 by (apply Nat.ltb_lt; lia).
   rewrite A0, B0, Hh, String.eqb_refl, H1, H2 in Hc. cbn [andb] in Hc.
   rewrite andb_true_r in Hc. apply negb_false_iff in Hc.
   apply String.eqb_eq in Hc. exact Hc.
@@ -547,7 +547,7 @@ Theorem a_booking_does_not_reach_back :
     held_at host moment planned t = false.
 Proof.
   intros host moment planned t Hb Hm.
-  assert (tn_created t <=? moment = false) as Hc by (apply Nat.leb_gt; exact Hm).
+  assert ((tn_created t <=? moment) = false) as Hc by (apply Nat.leb_gt; exact Hm).
   unfold held_at. rewrite Hb, Hc. cbn [andb].
   destruct (sh_status (tn_shift t)); try reflexivity; apply andb_false_r.
 Qed.

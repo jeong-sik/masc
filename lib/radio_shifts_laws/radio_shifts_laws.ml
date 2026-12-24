@@ -376,13 +376,17 @@ let decides host s was =
   match was.sh_status with
   | Invited -> false
   | Committed ->
+    (&&) ((&&) ((=) was.sh_end s.sh_end) ((=) was.sh_title s.sh_title))
+      ((=) was.sh_host host)
   | On_air ->
+    (&&) ((&&) ((=) was.sh_end s.sh_end) ((=) was.sh_title s.sh_title))
+      ((=) was.sh_host host)
   | Completed -> false
   | Declined -> false
   | Released ->
-  | Superseded -> true
     (&&) ((&&) ((=) was.sh_end s.sh_end) ((=) was.sh_title s.sh_title))
       ((=) was.sh_host host)
+  | Superseded -> true
 
 (** val released_before : string -> shift -> shift list -> bool **)
 

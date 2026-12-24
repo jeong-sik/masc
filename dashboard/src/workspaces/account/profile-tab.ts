@@ -28,7 +28,12 @@ import { AppearancePanel } from '../settings/appearance-panel'
 import { MicrophonePrefsPanel } from '../settings/microphone-prefs-panel'
 import { fetchWhoami, formatIdentityProviderName, postLogout, type WhoamiInfo } from './wire'
 
-const INVALID_BASE_URL = '올바른 경로 접두사(/workspace-b) 또는 동일 Origin URL을 입력하세요.'
+const WRONG_ADDRESS = '이 사이트 안의 주소만 넣을 수 있습니다. /workspace-b처럼 적으세요. //와 \\는 쓸 수 없습니다.'
+
+/** The path on this site a typed address stands for, or null when it is not one of this site.
+ *  `staging.example.com` would resolve to a path here, so only a path or a full URL is read. */
+const workspacePath = (typed: string): string | null =>
+  /^(\/|https?:\/\/)/i.test(typed) ? sameOriginBasePath(typed) : null
 
 type SignedInSession = Extract<AuthSession, { readonly kind: 'signed_in' }>
 
@@ -101,31 +106,10 @@ export function ProfileSessionsTab({
       setWsError('워크스페이스 이름을 입력하세요.')
       return
     }
-    let normalizedBaseUrl: string | undefined
-    if (baseUrl) {
-      if (/^\/(?!\/)/.test(baseUrl) && sameOriginBasePath(baseUrl) !== null) {
-        normalizedBaseUrl = baseUrl.replace(/\/+$/, '') || '/'
-      } else {
-        try {
-          const parsed = new URL(baseUrl)
-          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-            setWsError('동일 Origin의 http(s) URL 또는 상대 경로 접두사(예: /workspace-b)만 등록할 수 있습니다.')
-            return
-          }
-          if (typeof window !== 'undefined' && window.location?.origin && parsed.origin !== window.location.origin) {
-            setWsError('교차 출처(Cross-Origin) URL은 보안 정책상 차단됩니다. 동일 Origin URL 또는 상대 경로 접두사(/prefix)를 사용하세요.')
-            return
-          }
-          if (sameOriginBasePath(baseUrl) === null) {
-            setWsError(INVALID_BASE_URL)
-            return
-          }
-          normalizedBaseUrl = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`
-        } catch {
-          setWsError(INVALID_BASE_URL)
-          return
-        }
-      }
+    const path = baseUrl === '' ? '' : workspacePath(baseUrl)
+    if (path === null) {
+      setWsError(WRONG_ADDRESS)
+      return
     }
     const slug = label.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || `ws-${Date.now()}`
     let id = slug
@@ -136,7 +120,7 @@ export function ProfileSessionsTab({
     }
     registerWorkspaceTargets([
       ...targets,
-      { id, label, ...(normalizedBaseUrl ? { baseUrl: normalizedBaseUrl } : {}) },
+      { id, label, ...(path === '' ? {} : { baseUrl: path }) },
     ])
     setWsLabel('')
     setWsBaseUrl('')
@@ -145,8 +129,9 @@ export function ProfileSessionsTab({
 
   const handleRemoveWorkspace = (id: string) => {
     if (targets.length <= 1) return
+    const label = targets.find((t) => t.id === id)?.label ?? id
     registerWorkspaceTargets(targets.filter((t) => t.id !== id))
-    pushShellToast(`워크스페이스 제거됨 (${id})`, 'info')
+    pushShellToast(`워크스페이스 제거됨: ${label}`, 'info')
   }
 
   return html`
@@ -186,75 +171,6 @@ export function ProfileSessionsTab({
             whoami 조회 실패: ${whoamiError}
           </div>
         `}
-      </section>
-
-      <section className="ap-card">
-        <header className="ap-card-head">
-          <h2 className="ap-card-title">워크스페이스 (${targets.length})</h2>
-        </header>
-
-        <ul className="ap-acct-list">
-          ${targets.map((target) => {
-            const active = target.id === activeWs
-            return html`
-              <li key=${target.id} className="ap-acct-row" data-ws-row=${target.id}>
-                <div>
-                  <strong>${target.label}</strong>
-                  <div className="mono ap-muted">${target.baseUrl ?? 'same-origin'} · id=${target.id}</div>
-                </div>
-                <div className="ap-acct-actions">
-                  <button
-                    type="button"
-                    className=${active ? 'btn-primary' : 'btn-ghost'}
-                    disabled=${active}
-                    onClick=${() => {
-                      if (selectWorkspace(target.id)) {
-                        pushShellToast(`워크스페이스 전환: ${target.label}`, 'info')
-                        void startObserverStream()
-                      }
-                    }}
-                  >
-                    ${active ? '사용 중' : '전환'}
-                  </button>
-                  ${targets.length > 1 && target.id !== 'default' && html`
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick=${() => handleRemoveWorkspace(target.id)}
-                    >
-                      제거
-                    </button>
-                  `}
-                </div>
-              </li>
-            `
-          })}
-        </ul>
-
-        <form className="ap-form-row" onSubmit=${handleAddWorkspace}>
-          <label className="ap-field">
-            <span>워크스페이스 이름</span>
-            <input
-              type="text"
-              className="ap-input"
-              placeholder="예: 스테이징 MASC"
-              value=${wsLabel}
-              onInput=${(e: SyntheticEvent) => setWsLabel((e.currentTarget as HTMLInputElement).value)}
-            />
-          </label>
-          <label className="ap-field ap-field--grow">
-            <span>같은 출처의 경로 접두사 또는 URL (선택)</span>
-            <input
-              type="text"
-              className="ap-input mono"
-              placeholder="/workspace-b"
-              value=${wsBaseUrl}
-              onInput=${(e: SyntheticEvent) => setWsBaseUrl((e.currentTarget as HTMLInputElement).value)}
-            />
-          </label>
-          <button type="submit" className="btn-ghost">워크스페이스 추가</button>
-        </form>
-        ${wsError && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${wsError}</div>`}
       </section>
 
       <section className="ap-card" data-testid="account-user-prefs">
@@ -301,6 +217,75 @@ export function ProfileSessionsTab({
               : html`<${MicrophonePrefsPanel} />`}
           </div>
         `}
+      </section>
+
+      <section className="ap-card">
+        <header className="ap-card-head">
+          <h2 className="ap-card-title">워크스페이스 (${targets.length})</h2>
+        </header>
+
+        <ul className="ap-acct-list">
+          ${targets.map((target) => {
+            const active = target.id === activeWs
+            return html`
+              <li key=${target.id} className="ap-acct-row" data-ws-row=${target.id}>
+                <div>
+                  <strong>${target.label}</strong>
+                  <div className="mono ap-muted">${target.baseUrl ?? window.location.origin}</div>
+                </div>
+                <div className="ap-acct-actions">
+                  <button
+                    type="button"
+                    className=${active ? 'btn-primary' : 'btn-ghost'}
+                    disabled=${active}
+                    onClick=${() => {
+                      if (selectWorkspace(target.id)) {
+                        pushShellToast(`워크스페이스 전환: ${target.label}`, 'info')
+                        void startObserverStream()
+                      }
+                    }}
+                  >
+                    ${active ? '사용 중' : '전환'}
+                  </button>
+                  ${targets.length > 1 && target.id !== 'default' && html`
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick=${() => handleRemoveWorkspace(target.id)}
+                    >
+                      제거
+                    </button>
+                  `}
+                </div>
+              </li>
+            `
+          })}
+        </ul>
+
+        <form className="ap-form-row" onSubmit=${handleAddWorkspace}>
+          <label className="ap-field">
+            <span>워크스페이스 이름</span>
+            <input
+              type="text"
+              className="ap-input"
+              placeholder="예: 스테이징 MASC"
+              value=${wsLabel}
+              onInput=${(e: SyntheticEvent) => setWsLabel((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+          <label className="ap-field ap-field--grow">
+            <span>이 사이트 안의 주소 (선택)</span>
+            <input
+              type="text"
+              className="ap-input mono"
+              placeholder="/workspace-b"
+              value=${wsBaseUrl}
+              onInput=${(e: SyntheticEvent) => setWsBaseUrl((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+          <button type="submit" className="btn-ghost">워크스페이스 추가</button>
+        </form>
+        ${wsError && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${wsError}</div>`}
       </section>
     </div>
   `

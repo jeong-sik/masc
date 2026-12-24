@@ -46,7 +46,7 @@ describe('personal runtime choices', () => {
     })
     const list = runtimeList(data, [
       CLAUDE,
-      { integration_id: 'codex', display_name: 'Codex', connect: ['login'], models: [{ model: 'gpt', efforts: [], thinkingSwitch: false }], calls: 'refused' },
+      { integration_id: 'codex', display_name: 'Codex', connect: ['login'], models: [{ model: 'gpt', efforts: [], thinkingSwitch: false }], calls: 'refused', refusal: 'native_unpublished' },
     ])
     const offered = menuChoices(list.menu)
     expect(offered.map((c) => c.runtimeId)).toEqual(['pa-login.sonnet', 'pa-key.sonnet'])

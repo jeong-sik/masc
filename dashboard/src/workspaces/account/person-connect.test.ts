@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { keyConnectableRows, personConnectRows } from './person-connect'
-import type { MultiAccountIntegration } from '../runtime/types'
+import { personConnectRows, refusalWords } from './person-connect'
+import type { MultiAccountIntegration, PersonIntegrationCalls } from '../runtime/types'
 
-function integration(overrides: Partial<MultiAccountIntegration> = {}): MultiAccountIntegration {
+function integration(
+  overrides: { readonly integration_id?: string; readonly display_name?: string; readonly connect?: readonly string[] } = {},
+  calls: PersonIntegrationCalls = { calls: 'allowed' },
+): MultiAccountIntegration {
   return {
     integration_id: 'claude_code',
     display_name: 'Claude Code',
     connect: ['login'],
     models: [],
-    calls: 'allowed',
     ...overrides,
+    ...calls,
   }
 }
 
@@ -31,32 +34,22 @@ describe('personConnectRows', () => {
     expect(row?.unknownWays).toEqual(['device_code'])
   })
 
-  it('reads a refused provider with its code, and one without a code as refused', () => {
+  it('keeps why the server refuses a service', () => {
     const rows = personConnectRows(
-      [
-        integration({ calls: 'refused', refusal: 'native_unavailable' }),
-        integration({ integration_id: 'x', calls: 'refused' }),
-      ],
+      [integration({}, { calls: 'refused', refusal: 'person_homes_unread' }), integration()],
       new Set(),
     )
-    expect(rows.map((row) => row.calls)).toEqual([
-      { kind: 'refused', code: 'native_unavailable' },
-      { kind: 'refused', code: null },
-    ])
+    expect(rows.map((row) => row.refusal)).toEqual(['person_homes_unread', null])
   })
 })
 
-describe('keyConnectableRows', () => {
-  it('offers only providers that take a key and whose calls the server allows', () => {
-    const rows = personConnectRows(
-      [
-        integration({ integration_id: 'login_only', connect: ['login'] }),
-        integration({ integration_id: 'key_ok', connect: ['key'] }),
-        integration({ integration_id: 'key_refused', connect: ['key'], calls: 'refused' }),
-        integration({ integration_id: 'both', connect: ['login', 'key'] }),
-      ],
-      new Set(),
-    )
-    expect(keyConnectableRows(rows).map((row) => row.integrationId)).toEqual(['key_ok', 'both'])
+describe('refusalWords', () => {
+  it.each([
+    ['native_unpublished', '아직 준비되지 않았습니다'],
+    ['native_tools_reach_other_homes', '다른 사람의 계정 파일을 읽을 수 있어'],
+    ['native_tools_reach_person_homes', '다른 사람의 계정 파일을 읽을 수 있어'],
+    ['person_homes_unread', '계정 폴더를 읽지 못해'],
+  ] as const)('says %s in words', (why, words) => {
+    expect(refusalWords(why)).toContain(words)
   })
 })

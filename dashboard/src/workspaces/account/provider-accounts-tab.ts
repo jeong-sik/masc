@@ -32,11 +32,11 @@ import { pushShellToast } from '../../shell/shell-state'
 import { checkDeadlineMs, checkPath, readChecked, type CheckChoice, type Checked, type CheckRequest } from './account-check'
 import { checkOffer, firstCheck, noModelsWords } from './account-check-offer'
 import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from './account-key-add'
-import { keyConnectableRows, personConnectRows, PersonConnectList } from './person-connect'
+import { personConnectRows, PersonConnectList } from './person-connect'
 import { askedName } from '../provider-credentials/account-facts'
 import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
-import { PersonalKeyForm, type PersonalKeyFormValue } from './personal-key-form'
+import { PersonalKeyForm } from './personal-key-form'
 import './account-ux.css'
 import {
   AccountFilterBar,
@@ -54,6 +54,12 @@ import {
   ProviderAccountList,
 } from './provider-account-list'
 
+interface KeyForm {
+  readonly providerId: string
+  readonly secret: string
+  readonly failure: string | null
+}
+
 type Busy = 'save-key' | `verify:${string}` | `remove:${string}`
 
 export interface ProviderAccountsTabProps {
@@ -64,7 +70,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   const session = authSession.value
   const epoch = sessionEpoch.value
   const { accountsObs, integrationsObs, accounts, integrations } = useProviderAccountsRead()
-  const [keyForm, setKeyForm] = useState<PersonalKeyFormValue | null>(null)
+  const [keyForm, setKeyForm] = useState<KeyForm | null>(null)
   const [busy, setBusy] = useState<Busy | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -93,7 +99,10 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     }
     return personConnectRows(integrations, connected)
   }, [integrations, accounts])
-  const keyRows = useMemo(() => keyConnectableRows(connectRows), [connectRows])
+  /* The list can fail to load, or stop taking the service, while its form is open. */
+  const orphanedFailure = keyForm === null || connectRows.some((row) => row.integrationId === keyForm.providerId && row.refusal === null)
+    ? null
+    : keyForm.failure
   const numbers = useMemo(() => accountNumbersOf(accounts), [accounts])
   const phraseOf = (integrationId: string, ref: string) =>
     accountPhrase(accountName(integrationId, integrations), numbers.get(ref))
@@ -193,7 +202,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     const startEpoch = currentSessionEpoch()
     const providerId = keyForm.providerId.trim()
     setBusy('save-key')
-    setBanner(null)
+    setKeyForm((form) => form && { ...form, failure: null })
     const result = await apiMutate<unknown>('POST', addPath, {
       integration_id: providerId,
       key: keyForm.secret.trim(),
@@ -225,12 +234,16 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
       setKeyForm(null)
       pushShellToast(resolveCopy({ ko: `${accountName(providerId, integrations)} API 키를 저장했습니다.`, en: `The API key of ${accountName(providerId, integrations)} is saved.` }), 'success')
     } else if (uncertain) {
-      setKeyForm((form) => form && { ...form, secret: '' })
-      setBanner(resolveCopy({ ko: 'API 키가 저장됐는지 확인하지 못했습니다. 다시 저장하기 전에 계정 목록을 확인하세요.', en: 'It is not known whether the API key was saved. See the list of accounts before you save it again.' }))
+      setKeyForm((form) => form && { ...form, secret: '', failure: resolveCopy({ ko: 'API 키가 저장됐는지 확인하지 못했습니다. 다시 저장하기 전에 계정 목록을 확인하세요.', en: 'It is not known whether the API key was saved. See the list of accounts before you save it again.' }) })
     } else {
       const { reason, accountId } = sent
       const detail = reason ?? (result.ok ? resolveCopy({ ko: '서버의 답을 읽지 못했습니다.', en: 'The answer of the server could not be read.' }) : result.error.message)
-      setBanner(resolveCopy({ ko: `키를 저장하지 못했습니다: ${detail}${accountId ? ` (계정 ${accountId})` : ''}`, en: `The key was not saved: ${detail}${accountId ? ` (account ${accountId})` : ''}` }))
+      const failure = resolveCopy({ ko: `키를 저장하지 못했습니다: ${detail}${accountId ? ` (계정 ${accountId})` : ''}`, en: `The key was not saved: ${detail}${accountId ? ` (account ${accountId})` : ''}` })
+      if (sent.code === 'unknown_integration' || sent.code === 'integration_takes_no_key') {
+        // The page offered what the server does not take: the form goes with the offer.
+        setKeyForm(null)
+        setBanner(failure)
+      } else setKeyForm((form) => form && { ...form, failure })
     }
     if (refresh) void loadProviderAccounts('manual')
   }
@@ -281,23 +294,12 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   return html`
     <div className="ap-acct-stack" data-testid="account-provider-accounts">
       ${banner !== null && html`<div role="alert" className="ap-error">${banner}</div>`}
+      ${orphanedFailure !== null && html`<div role="alert" className="ap-error">${orphanedFailure}</div>`}
       ${accountsObs.kind === 'failed' && html`
         <div className="ap-error" role="alert">${resolveCopy({ ko: `내 계정을 읽지 못했습니다: ${accountsObs.error.message}`, en: `Your accounts could not be read: ${accountsObs.error.message}` })}</div>
       `}
       ${integrationsObs.kind === 'failed' && html`
         <div className="ap-error" role="alert">${resolveCopy({ ko: `연결할 수 있는 서비스를 읽지 못했습니다: ${integrationsObs.error.message}`, en: `The services you can connect could not be read: ${integrationsObs.error.message}` })}</div>
-      `}
-
-      ${keyForm !== null && html`
-        <${PersonalKeyForm}
-          value=${keyForm}
-          keyRows=${keyRows}
-          saving=${busy === 'save-key'}
-          onProvider=${(providerId: string) => setKeyForm((prev) => (prev ? { ...prev, providerId } : prev))}
-          onSecret=${(secret: string) => setKeyForm((prev) => (prev ? { ...prev, secret } : prev))}
-          onClose=${() => setKeyForm(null)}
-          onSubmit=${saveKey}
-        />
       `}
 
       ${login.receipt !== null && html`
@@ -317,7 +319,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
               <span className="ap-badge" data-testid="personal-provider-scope-badge">${resolveCopy({ ko: '내 개인 Keeper만 사용', en: 'Only your personal Keepers use it' })}</span>
             </div>
             <p className="ap-card-sub">
-              ${resolveCopy({ ko: '내 개인 Keeper가 답할 때만 쓰는 구독과 API 키입니다. 이 서버에 설정된 서비스를 연결할 수 있습니다.', en: 'Subscriptions and API keys that only your personal Keepers answer with. You can connect the services set up on this server.' })}
+              ${resolveCopy({ ko: '내 개인 Keeper가 답할 때만 쓰는 구독과 API 키입니다.', en: 'Subscriptions and API keys that only your personal Keepers answer with.' })}
             </p>
           </div>
           <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
@@ -331,25 +333,9 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
                 호스트 프로바이더 · 모델 설정 →
               </button>
             `}
-            <button
-              type="button"
-              className="btn-primary"
-              onClick=${() => setKeyForm({ providerId: keyRows[0]?.integrationId ?? '', secret: '' })}
-            >
-              + ${resolveCopy({ ko: 'API 키 등록', en: 'Add an API key' })}
-            </button>
             <${RefreshButton} onRefresh=${() => loadProviderAccounts('manual')} />
           </div>
         </header>
-
-        ${integrationsObs.kind === 'value' && html`
-          <${PersonConnectList}
-            rows=${connectRows}
-            busy=${anyBusy}
-            onLogin=${(id: string) => void login.start(id)}
-            onKey=${(id: string) => setKeyForm({ providerId: id, secret: '' })}
-          />
-        `}
 
         ${accounts.length > 0 && html`
           <${AccountFilterBar}
@@ -371,7 +357,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
             : html`<div className="dtable-absent">${accountsObs.kind === 'loading'
               ? resolveCopy({ ko: '불러오는 중…', en: 'Loading…' })
               : integrationsObs.kind === 'value'
-                ? resolveCopy({ ko: '연결한 계정이 없습니다. 위 목록에서 연결하세요.', en: 'No account is connected. Connect one from the list above.' })
+                ? resolveCopy({ ko: '연결한 계정이 없습니다. 아래에서 연결하세요.', en: 'No account is connected. Connect one below.' })
                 : resolveCopy({ ko: '연결한 계정이 없습니다.', en: 'No account is connected.' })}</div>`)
           : filteredAccounts.length === 0
             ? html`<div className="dtable-absent">${resolveCopy({ ko: '검색 조건에 맞는 계정이 없습니다.', en: 'No account matches the filter.' })}</div>`
@@ -386,6 +372,30 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
                 onRemove=${(ref: string, integrationId: string) => void removeKey(ref, integrationId)}
               />
             `}
+
+        ${integrationsObs.kind === 'value' && html`
+          <${PersonConnectList}
+            rows=${connectRows}
+            busy=${anyBusy}
+            keyForm=${keyForm && {
+              integrationId: keyForm.providerId,
+              form: html`
+                <${PersonalKeyForm}
+                  key=${keyForm.providerId}
+                  service=${accountName(keyForm.providerId, integrations)}
+                  secret=${keyForm.secret}
+                  saving=${busy === 'save-key'}
+                  failure=${keyForm.failure}
+                  onSecret=${(secret: string) => setKeyForm((form) => form && { ...form, secret })}
+                  onClose=${() => setKeyForm(null)}
+                  onSubmit=${saveKey}
+                />
+              `,
+            }}
+            onLogin=${(id: string) => void login.start(id)}
+            onKey=${(id: string) => setKeyForm({ providerId: id, secret: '', failure: null })}
+          />
+        `}
       </section>
     </div>
   `

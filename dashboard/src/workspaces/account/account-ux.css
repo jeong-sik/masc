@@ -3,6 +3,25 @@
  * Phone overrides live strictly under :where(:root:has(.ap-shell[data-mobile="true"])).
  */
 
+.ap-key-form {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
+}
+
+.ap-key-form-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.ap-key-form-line .ap-input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
 .ap-acct-filter {
   display: flex;
   align-items: center;

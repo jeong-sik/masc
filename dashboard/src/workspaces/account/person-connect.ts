@@ -3,7 +3,7 @@
 // (lib/server/server_person_integrations.mli, `answer`): each provider of
 // runtime.toml the person may use, how it is connected (`login` through its
 // official client, `key` with an API key), and whether the server refuses its
-// calls. Account → 모델 계정 lists them below the accounts the person has
+// calls. 계정 → 내 모델 계정 lists them below the accounts the person has
 // connected.
 
 import { resolveCopy } from '../../lib/copy'

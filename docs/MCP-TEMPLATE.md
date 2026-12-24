@@ -30,7 +30,7 @@ masc mcp-config --base-path /path/to/project --port 8935 --client env
 - `--expiring`(24시간)이나 `--expiry-hours N`을 주지 않으면 만료되지 않습니다.
   서버를 다시 시작해도 그대로 씁니다.
 - 실행할 때마다 새 PAT가 발급되고 저장된 파일을 바꿉니다. 이전 PAT는 대시보드의
-  Account → Personal Access Tokens 에서 폐기할 때까지 계속 씁니다.
+  계정 → 액세스 토큰에서 폐기할 때까지 계속 씁니다.
 
 ## quickstart로 실행한 경우
 

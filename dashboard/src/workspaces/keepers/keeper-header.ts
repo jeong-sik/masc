@@ -172,6 +172,9 @@ function undoneText(answer: Readonly<Record<string, unknown>>): string | null {
   return typeof why === 'string' ? why : say('끝내지 못했습니다.', 'It was not done.')
 }
 
+/** How this Keeper asks about a tool in its chat. What the Gate decides is decided there either way. */
+const APPROVAL_WORDS = { auto: '규칙에 따라 묻기', yolo: '대화에서 묻지 않음 (YOLO)' } as const
+
 const APPROVAL_RESTORE_WARNING = '승인 모드 복구 오류'
 
 /** How many slots the header gives the marks of the Keeper's attached services. */
@@ -326,7 +329,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     : statusWarning || (waitingSummary?.state_holding_count ?? waitingSummary?.count ?? 0) > 0
       ? 'kp-meta-trigger kp-meta-trigger--warn'
       : 'kp-meta-trigger'
-  const statusLabel = approvalMode === 'yolo' ? '상태 · ⚠ YOLO' : statusWarning ? '상태 · ⚠' : '상태'
+  const statusLabel = approvalMode === 'yolo' ? '상태 · ⚠ 묻지 않음' : statusWarning ? '상태 · ⚠' : '상태'
   const metaTriggerLabel = html`
     <span className="kp-status-label">${statusLabel}${waitingParts.map(part => html`<span key=${part}>· ${part}</span>`)} ▾</span>
   `
@@ -577,7 +580,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 triggerTitle=${[
                   status.says,
                   waitingSummary?.primary_reason ?? waitingUnavailable?.reason,
-                  approvalMode === 'yolo' ? '도구 승인: YOLO (자동 통과)' : null,
+                  approvalMode === 'yolo' ? `도구 승인: ${APPROVAL_WORDS.yolo}` : null,
                   approvalModeRestoreError ? APPROVAL_RESTORE_WARNING : null,
                 ].filter(Boolean).join(' · ')}
               >
@@ -612,7 +615,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   <div className="kp-meta-row">
                     <span className="kp-meta-key">도구 승인</span>
                     <span className="kp-meta-val">
-                      ${approvalMode === 'yolo' ? '⚠ YOLO (자동 통과)' : approvalMode}
+                      ${approvalMode === 'yolo' ? '⚠ ' : ''}${APPROVAL_WORDS[approvalMode]}
                     </span>
                   </div>
                 `}

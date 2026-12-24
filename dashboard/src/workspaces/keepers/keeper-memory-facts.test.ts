@@ -99,7 +99,7 @@ function layOutClaims() {
 
 async function openTab(section: 'Ordinary Memory Facts' | 'Source-Bound Memory Facts') {
   const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
-  fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
+  fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
   const table = await waitFor(() => {
     const found = view.container.querySelector(`[aria-label="${section}"] table`)
     expect(found?.querySelector('tbody tr td[data-label="Claim"]')).toBeTruthy()
@@ -145,7 +145,7 @@ describe('Keeper memory fact tables', () => {
       }],
     })
     const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
-    fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
+    fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
 
     expect(await view.findByText(/Memory OS 내부 상태 조회 실패.*observationsCount/)).toBeTruthy()
     expect(view.queryByRole('region', { name: 'Memory OS 내부 상태' })).toBeNull()
@@ -264,7 +264,7 @@ describe('Keeper memory fact tables', () => {
     const second = rowOf('second')
     expect(second).toBeTruthy()
 
-    fireEvent.input(view.getByLabelText('메모리 검색'), { target: { value: 'second' } })
+    fireEvent.input(view.getByLabelText('기억 찾기'), { target: { value: 'second' } })
 
     await waitFor(() => expect(cells(table, 'Claim')).toHaveLength(1))
     expect(rowOf('second')).toBe(second)
@@ -283,7 +283,7 @@ describe('Keeper memory fact tables', () => {
 
     // The other keeper holds a fact of the same content, so of the same id.
     view.rerender(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="another-keeper" ownership=${{ kind: 'operator' }} />`)
-    fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
+    fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
 
     await waitFor(() => {
       const claim = view.container.querySelector('[aria-label="Ordinary Memory Facts"] .kp-mem-claim')

@@ -302,7 +302,7 @@ describe('Account → 접근 변경 registration', () => {
 
     const account = WORKSPACE_NAV.find((workspace) => workspace.id === 'account')!
     expect(ACCOUNT_SUBROUTES.find((tab) => tab.id === 'changes')).toMatchObject({
-      label: '접근 변경',
+      labelCopy: { ko: '접근 변경' },
       path: '/account/changes',
       access: 'admin',
     })

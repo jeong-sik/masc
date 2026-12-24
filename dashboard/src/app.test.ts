@@ -175,7 +175,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     const calledUrls = fetchSpy.mock.calls.map(([u]) => String(u))
     if (path === timelineSetup) {
       const gate = container.querySelector('[data-testid="route-gate-admin-only"]')
-      expect(gate?.textContent).toContain('커넥터 타임라인')
+      expect(gate?.textContent).toContain('「커넥터 타임라인」')
       expect(calledUrls.some(url => url.includes('/tool-calls') || url.includes('/tool-result'))).toBe(false)
     }
     expect(calledUrls.some((u) => u.includes('/api/v1/infra/'))).toBe(false)

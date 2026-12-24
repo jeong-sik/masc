@@ -190,6 +190,7 @@ import type {
   KeeperRetainedProjection,
   KeeperRosterItem,
   KeeperSandboxData,
+  KeeperToolApprovalMode,
   KeeperToolApprovalModesData,
   KeeperToolCallEntry,
   KeeperToolCallsData,
@@ -1879,7 +1880,7 @@ function relayDecodeFailed(message: string): ApiError {
 
 type RelayToolApprovalMode = KeepersApiToolApprovalModesQuery$data['keeperToolApprovalModes']['defaultMode']
 
-function mapToolApprovalMode(mode: RelayToolApprovalMode): 'auto' | 'yolo' | null {
+function mapToolApprovalMode(mode: RelayToolApprovalMode): KeeperToolApprovalMode | null {
   switch (mode) {
     case 'AUTO':
       return 'auto'
@@ -1903,7 +1904,7 @@ export function decodeToolApprovalModes(
   if (defaultMode === null) {
     return err(`알 수 없는 기본 도구 승인 모드입니다: ${String(raw.defaultMode)}`)
   }
-  const overrides: Record<string, string> = {}
+  const overrides: Record<string, KeeperToolApprovalMode> = {}
   for (const row of raw.overrides) {
     if (row == null || typeof row !== 'object') return err('도구 승인 모드 override 항목이 객체가 아닙니다.')
     const k = asStr(row.keeper)

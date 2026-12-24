@@ -72,7 +72,7 @@ export type WorkspaceCopyKey = keyof typeof WORKSPACE_COPY
 /**
  * Dashboard L0 trunk & footer anchor labels (`ko` | `en`).
  * Domain proper nouns (`Lanes`, `Work`, `Keepers`, `Knowledge`, `Pulse`,
- * `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Inbox`, `Slack`)
+ * `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Slack`)
  * follow `SPEC.md` §7.1.1 & §7.4.
  */
 export const NAV_TRUNK_COPY = Object.freeze({
@@ -104,7 +104,7 @@ export const NAV_SUBTAB_COPY = Object.freeze({
   goals: { ko: 'Goal', en: 'Goals' },
   tasks: { ko: 'Task', en: 'Tasks' },
   schedules: { ko: '예약', en: 'Schedules' },
-  inbox: { ko: 'Inbox', en: 'Inbox' },
+  inbox: { ko: '승인 · 질문', en: 'Inbox' },
   candle: { ko: 'Candle', en: 'Candle' },
   board: { ko: 'Board', en: 'Board' },
   wiki: { ko: 'Wiki', en: 'Wiki' },
@@ -129,7 +129,7 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
   logs: { ko: '로그', en: 'Logs' },
   profile: { ko: '프로필 · 화면', en: 'Profile & UI' },
   pats: { ko: '액세스 토큰', en: 'Access Tokens' },
-  providers: { ko: '모델 계정', en: 'Model Accounts' },
+  providers: { ko: '내 모델 계정', en: 'My Model Accounts' },
   slack: { ko: 'Slack', en: 'Slack' },
   members: { ko: '구성원', en: 'Members' },
   'permission-sets': { ko: '권한 묶음', en: 'Permission Sets' },

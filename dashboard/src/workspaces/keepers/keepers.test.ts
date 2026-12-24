@@ -3432,7 +3432,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
 
     const mem = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
-    fireEvent.click(mem.getByRole('button', { name: 'Dive · 상세' }))
+    fireEvent.click(mem.getByRole('button', { name: '자세히 보기' }))
     await waitFor(() => {
       expect(mem.container.querySelector('[data-branch="read_error"]')?.textContent).toContain('corrupted ordinary snapshot')
       expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('present: false')
@@ -4645,7 +4645,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     const open = () => render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     let view = open()
-    fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
+    fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
     fireEvent.click(await view.findByRole('button', { name: 'Retract 선택' }))
     const submit = () => view.getByRole('button', { name: 'Fact 철회' }) as HTMLButtonElement
     fireEvent.click(submit())
@@ -4653,7 +4653,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     if (reopen) {
       view.unmount()
       view = open()
-      fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
+      fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
       expect((await view.findByRole('button', { name: 'Retract 선택' }) as HTMLButtonElement).disabled).toBe(true)
       const tools = view.getByTestId('memory-tools-disclosure') as HTMLDetailsElement
       tools.open = true
@@ -4709,7 +4709,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return json({})
     }))
     const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
-    fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
+    fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
     const facts = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
     await facts.findByText('Keeper fact body')
     expect(view.getByRole('heading', { name: 'Memory Journal (—)' })).toBeTruthy()
@@ -5254,8 +5254,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
     await waitFor(() => {
       const status = hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
-      expect(status.textContent).toContain('⚠ YOLO')
-      expect(status.title).toContain('도구 승인: YOLO')
+      expect(status.textContent).toContain('⚠ 묻지 않음')
+      expect(status.title).toContain('도구 승인: 대화에서 묻지 않음')
       expect(status.title).toContain('승인 모드 복구 오류')
       expect(hdr.container.textContent).toContain('corrupt tool-approval-modes.json line 2')
     })
@@ -5274,7 +5274,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     chat.unmount()
 
     const mem = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
-    fireEvent.click(mem.getByRole('button', { name: 'Dive · 상세' }))
+    fireEvent.click(mem.getByRole('button', { name: '자세히 보기' }))
     await waitFor(() => {
       expect(mem.container.textContent).toContain('permission denied on events.jsonl')
       expect(mem.container.textContent).toContain('compaction crc mismatch')
@@ -5616,7 +5616,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     ))
     const memView = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
-    fireEvent.click(memView.getByRole('button', { name: 'Dive · 상세' }))
+    fireEvent.click(memView.getByRole('button', { name: '자세히 보기' }))
     const memDisclosure = memView.container.querySelector('[data-testid="memory-tools-disclosure"]') as HTMLDetailsElement | null
     expect(memDisclosure).not.toBeNull()
     expect(memDisclosure?.open).toBe(false)

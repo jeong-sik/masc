@@ -110,6 +110,7 @@ import type {
 import './pulse.css'
 import './pulse-ux.css'
 import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
+import { openScreenLabel } from '../../routes/screen-name'
 
 const KPI_ICONS: Record<PulseKpiCard['id'], ShellIconName> = {
   active_keepers: 'keepers',
@@ -773,7 +774,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               className="btn-ghost btn-compact"
               onClick=${() => props.onNavigate(ROUTE.workInbox)}
             >
-              Inbox →
+              ${resolveCopy(NAV_SUBTAB_COPY.inbox)} →
             </button>
           </div>
         </section>
@@ -1040,7 +1041,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                   ${attentionPillText}
                 </span>
                 <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workInbox)}>
-                  Inbox →
+                  ${resolveCopy(NAV_SUBTAB_COPY.inbox)} →
                 </button>
               </div>
             </div>
@@ -1129,7 +1130,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                   </span>
                 `}
                 <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workGoals)}>
-                  Goals →
+                  ${openScreenLabel(ROUTE.workGoals)} →
                 </button>
               </div>
             </div>
@@ -1186,7 +1187,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                 <div className="pulse-card-head">
                   <h2>${resolveCopy(NAV_SUBTAB_COPY.memory)}</h2>
                   <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeMemory)}>
-                    ${resolveCopy(NAV_SUBTAB_COPY.memory)} →
+                    ${openScreenLabel(ROUTE.knowledgeMemory)} →
                   </button>
                 </div>
                 ${bundle.worldMemory.kind === 'failed'

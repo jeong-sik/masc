@@ -32,7 +32,8 @@ import { readOpenAsksFeed, readSchedulesFeed } from './notifications/feed'
 import { resetTimeWindowForTests, timeWindow } from '../core/time-window'
 import { apiGet, apiMutate } from '../core/transport'
 import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
-import { currentRoute, navigate, resetRouterForTests } from '../routes/router'
+import { ROUTE } from '../routes/paths'
+import { ACCOUNT_SUBROUTES, currentRoute, navigate, OBSERVABILITY_SUBROUTES, resetRouterForTests, WORKSPACE_NAV } from '../routes/router'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../workspaces/runtime/types'
 import { App, ShellToastHost } from '../app'
 import { CommandPalette, buildPaletteCommands } from './command-palette'
@@ -474,6 +475,27 @@ describe('Proposal A+ Shell components', () => {
     expect(strip?.textContent).toContain('rev-7')
     const approveBtn = strip?.querySelector('.btn-primary') as HTMLButtonElement
     expect(approveBtn.disabled).toBe(true)
+  })
+
+  it('lists a screen under the name and the menu that open it', () => {
+    const row = (path: string) => {
+      const found = buildPaletteCommands(makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })).find((c) => c.destination === path)!
+      return [found.category, found.label]
+    }
+    expect([ROUTE.workInbox, ROUTE.accountProviders, ROUTE.runtimeEfficiency, ROUTE.settingsRepositories].map(row)).toEqual([
+      ['Work', '승인 · 질문'], ['계정', '내 모델 계정'], ['관측', '비용 · 캐시'], ['설정', 'Git 저장소'],
+    ])
+  })
+
+  it('finds a screen by every name on the menu that leads to it, in both languages', () => {
+    const search = createCommandSearcher(buildPaletteCommands(makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })))
+    const tabs = WORKSPACE_NAV.flatMap((nav) => nav.subtabs)
+    const segments = [...OBSERVABILITY_SUBROUTES, ...ACCOUNT_SUBROUTES]
+    for (const { labelCopy, path } of [...tabs, ...segments]) {
+      for (const name of [labelCopy.ko, labelCopy.en]) {
+        expect(search.search(name).map(({ item }) => item.destination), name).toContain(path)
+      }
+    }
   })
 
   it('finds a single destination by a route or its provider and preference aliases', () => {
@@ -1536,12 +1558,12 @@ describe('Proposal A+ Shell components', () => {
     const inboxSubtabBadge = container.querySelector('[data-testid="subtab-inbox-badge"]')
     expect(inboxSubtabBadge?.textContent?.trim()).toBe('2')
     expect(inboxSubtabBadge?.closest('[data-subtab="inbox"]')).toBe(inboxSubtabLink)
-    expect(inboxSubtabLink?.getAttribute('aria-label')).toBe('Inbox (2건 대기)')
+    expect(inboxSubtabLink?.getAttribute('aria-label')).toBe('승인 · 질문 (2건 대기)')
 
     const workRailBadge = container.querySelector('[data-nav-id="work"] .ap-rail-badge')
     expect(workRailBadge?.textContent?.trim()).toBe('2')
-    expect(workRailBadge?.getAttribute('aria-label')).toBe('Inbox 2건 대기 중')
-    expect(workRailBadge?.getAttribute('title')).toBe('Inbox 2건 대기 중')
+    expect(workRailBadge?.getAttribute('aria-label')).toBe('승인 · 질문 2건 대기 중')
+    expect(workRailBadge?.getAttribute('title')).toBe('승인 · 질문 2건 대기 중')
 
     // Authenticated with unchecked sources preserves count alongside '?' instead of hiding '2'.
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })

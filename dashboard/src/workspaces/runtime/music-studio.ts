@@ -64,7 +64,7 @@ function placementMessage(placement: Exclude<Placement, { readonly kind: 'here' 
     case 'elsewhere':
       return `실행 중인 Music Studio Lane 은 다른 Add-on 설치(${placement.address})에 있습니다.`
     case 'nowhere':
-      return '실행 중인 Music Studio Lane 을 가진 Add-on 설치를 찾지 못했습니다. Lanes → Add-ons 에서 확인하세요.'
+      return '실행 중인 Music Studio Lane 을 가진 Add-on 설치를 찾지 못했습니다. Lanes → Add-on 에서 확인하세요.'
     case 'unread':
       return placement.reason
   }
@@ -221,9 +221,9 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
     ${(available === 'absent' || available === 'inactive' || available === 'unavailable') &&
     html`<p>
       ${available === 'absent'
-        ? 'Music Studio companion을 설치한 뒤 Lanes → Add-ons에서 Music Studio Lane을 연결하세요.'
+        ? 'Music Studio companion을 설치한 뒤 Lanes → Add-on에서 Music Studio Lane을 연결하세요.'
         : available === 'inactive'
-          ? `Music Studio 동반 프로그램(${latestCapability?.state === 'inactive' ? latestCapability.revision.slice(0, 12) : '설치됨'})은 준비되었으나 일치하는 Music Studio Lane이 실행 중이지 않습니다. Lanes → Add-ons에서 연결 상태와 리비전을 확인하세요.`
+          ? `Music Studio 동반 프로그램(${latestCapability?.state === 'inactive' ? latestCapability.revision.slice(0, 12) : '설치됨'})은 준비되었으나 일치하는 Music Studio Lane이 실행 중이지 않습니다. Lanes → Add-on에서 연결 상태와 리비전을 확인하세요.`
         : 'Music Add-on 을 확인할 수 없습니다.'}
       ${available === 'inactive' && html`
         <button type="button" className="btn-ghost btn-compact" onClick=${() => navigate(entityPath(ROUTE.lanesAddons, installationId))}>

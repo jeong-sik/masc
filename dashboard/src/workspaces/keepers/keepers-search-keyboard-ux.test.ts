@@ -340,7 +340,7 @@ describe('Keepers search & keyboard UX', () => {
         ownership=${{ kind: 'operator' }}
       />`)
 
-      const search = view.getByRole('searchbox', { name: '메모리 검색' }) as HTMLInputElement
+      const search = view.getByRole('searchbox', { name: '기억 찾기' }) as HTMLInputElement
       expect(search.getAttribute('data-shortcut-search')).toBe('true')
 
       // Reading mode: `/` focuses, Escape clears then blurs.
@@ -358,7 +358,7 @@ describe('Keepers search & keyboard UX', () => {
       expect(document.activeElement).not.toBe(search)
 
       // Switch to Dive mode.
-      fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
+      fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
       await waitFor(() => expect(view.getByRole('button', { name: '기억 읽기로' })).toBeTruthy())
 
       fireEvent.keyDown(document.body, { key: '/' })

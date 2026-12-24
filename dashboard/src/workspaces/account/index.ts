@@ -37,6 +37,7 @@ import { ProfileSessionsTab } from './profile-tab'
 import { ProviderAccountsTab } from './provider-accounts-tab'
 import { SlackLinksTab } from './slack-links-tab'
 import { ROUTE } from '../../routes/paths'
+import { openScreenLabel } from '../../routes/screen-name'
 
 const accountGroups = WORKSPACE_NAV_BY_ID.account.subtabs
 
@@ -77,7 +78,7 @@ function AccountL2Bar({
   return html`
     <div className="ap-l2-bar" data-testid="account-l2-bar">
       <${SegmentedControl}
-        ariaLabel=${group?.labelCopy ? resolveCopy(group.labelCopy, lang) : group?.label ?? 'Account'}
+        ariaLabel=${resolveCopy(group?.labelCopy ?? NAV_TRUNK_COPY.account, lang)}
         value=${activeTab}
         options=${options}
         onChange=${(nextId: string) => {
@@ -283,7 +284,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                     권한 없는 API 요청은 전송하지 않습니다.
                   </p>
                   <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
-                    Profile로 돌아가기
+                    ${openScreenLabel(ROUTE.accountProfile)}
                   </button>
                 </section>
               `
@@ -292,10 +293,10 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                   <section className="ap-card" role="status" data-testid="account-role-restricted">
                     <h2 className="ap-card-title">멤버 전용 영역</h2>
                     <p className="ap-muted">
-                      현재 역할(<code className="mono">${session.role}</code>)은 ${activeTab === 'pats' ? 'Personal Access Token' : '모델 계정'}을 관리할 수 없습니다.
+                      현재 역할(<code className="mono">${session.role}</code>)은 <strong>${resolveCopy(activeSection.labelCopy, lang)}</strong> 화면을 쓸 수 없습니다.
                     </p>
                     <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
-                      Profile로 돌아가기
+                      ${openScreenLabel(ROUTE.accountProfile)}
                     </button>
                   </section>
                 `

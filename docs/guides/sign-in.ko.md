@@ -73,7 +73,7 @@ masc mcp-config --client codex           # claude-desktop, env 도 있습니다
 없습니다. 클라이언트별 설정과 Claude Code의 `.mcp.json` 항목은
 [MCP 템플릿](../MCP-TEMPLATE.md)에 있습니다.
 
-PAT는 대시보드의 Account → Personal Access Tokens에서 폐기합니다.
+PAT는 대시보드의 계정 → 액세스 토큰에서 폐기합니다.
 
 ## 스크립트와 `curl`
 
@@ -108,7 +108,7 @@ admin_curl "$MASC/health?full=1" | jq '.paths'
 
 ## 다른 컴퓨터의 사람
 
-Admin이 대시보드의 Account → Invites에서 초대를 만들고 링크를 보냅니다. 받은
+Admin이 대시보드의 계정 → 초대에서 초대를 만들고 링크를 보냅니다. 받은
 사람이 링크를 열고 GitHub나 Google로 로그인합니다. 서버에는 먼저 https 주소와
 GitHub나 Google 로그인 클라이언트가 있어야 합니다.
 [계정 서버 설정](account-server-setup.md)과 [초대](account-server-invitations.md)를
@@ -135,7 +135,7 @@ GitHub나 Google 로그인 클라이언트가 있어야 합니다.
 | `/api/v1/auth/events`에서 `?token=`으로 `401` 또는 PAT로 `403` | 관찰 이벤트에는 세션 쿠키가 필요합니다 | 같은 출처의 대시보드에 로그인하면 브라우저가 세션 쿠키를 보냅니다. |
 | 첫 화면 `/`에 「이 컴퓨터에서 로그인」 카드가 없다 | 이 컴퓨터에서 온 요청이 아니거나, 작업 공간에 `local-operator.key`가 없거나, 로컬 운영자가 꺼졌거나 Admin이 아닙니다 | 서버를 띄운 컴퓨터에서 `http://127.0.0.1:8935/`를 엽니다. 다른 곳에서는 초대로 들어옵니다. |
 | `masc dashboard`: `no local operator key is installed` 또는 `the server has no local operator sign-in` | 키 파일이 없습니다. 처음 띄울 때만 만들어집니다. | 다른 Admin의 초대로 로그인합니다. |
-| `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | 로컬 운영자가 꺼졌거나 Admin이 아닙니다 | 다른 Admin이 Account → Members에서 켜거나 Admin을 다시 줍니다. |
+| `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | 로컬 운영자가 꺼졌거나 Admin이 아닙니다 | 다른 Admin이 계정 → 구성원에서 켜거나 Admin을 다시 줍니다. |
 | `masc dashboard`가 `Nothing was sent.`로 끝난다 | 커널이 그 포트에서 이 작업 공간의 서버를 찾지 못했습니다 | 서버를 띄우거나, 서버가 쓰는 `--base-path`와 `--port`를 넘깁니다. |
 | 링크 페이지: 링크가 만료됐거나 이미 쓰였다 | 링크는 한 번만, 2분 안에 씁니다 | `masc dashboard`를 다시 실행합니다. |
 | 링크 페이지: 브라우저가 로그인 쿠키를 저장하지 않았다 | `http://`의 Safari | 링크를 Chrome이나 Firefox로 엽니다. |

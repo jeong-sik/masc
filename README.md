@@ -397,7 +397,7 @@ the shell that starts it.
 
 The PAT does not expire unless you pass `--expiring` (24 hours) or
 `--expiry-hours N`. Each run issues another PAT and replaces the saved one; the
-earlier PAT keeps working until you revoke it in the dashboard under Account → Tokens.
+earlier PAT keeps working until you revoke it in the dashboard under Account → Access Tokens.
 
 <details>
 <summary>Claude Code configuration and connection checks</summary>

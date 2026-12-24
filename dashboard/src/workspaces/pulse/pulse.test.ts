@@ -907,7 +907,7 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(line.querySelector('[data-part="blocked_accounts"]')?.getAttribute('data-tone')).toBe('warn')
       expect(line.querySelector('[data-part="cost_24h"]')?.textContent).toContain('$1.45')
     })
-    fireEvent.click(getAllByRole('button', { name: 'Quotas →' })[0]!)
+    fireEvent.click(getAllByRole('button', { name: '한도 · 실행 열기 →' })[0]!)
     expect(onNavigate).toHaveBeenCalledWith(ROUTE.runtimeQuotas)
 
     // Zero inline style attributes on Pulse elements (outside uPlot/primitive internals)
@@ -1369,9 +1369,9 @@ describe('PulseWorkspace DOM Integration', () => {
     const elsewherePill = view.container.querySelector('[data-attention-elsewhere="true"]')
     expect(elsewherePill?.textContent?.trim()).toBe('판정 대기 2건')
     expect(elsewherePill?.getAttribute('title'))
-      .toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 1건 (Inbox · Tasks 에 있음)')
+      .toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 1건 (「승인 · 질문」·「Task」에 있음)')
     expect(elsewherePill?.getAttribute('aria-label'))
-      .toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 1건 (Inbox · Tasks 에 있음)')
+      .toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 1건 (「승인 · 질문」·「Task」에 있음)')
 
     const go = (row: HTMLElement): void => {
       fireEvent.click([...row.querySelectorAll('button')].find((button) => button.textContent?.trim() === '이동')!)
@@ -1617,7 +1617,7 @@ describe('PulseWorkspace DOM Integration', () => {
     const gateElsewhere = view.container.querySelector('[data-attention-elsewhere="true"]')
     expect(gateElsewhere?.textContent?.trim()).toBe('판정 대기 1건')
     expect(gateElsewhere?.getAttribute('title'))
-      .toBe('목록 밖: 판정 중인 Channel Gate 1건 (Inbox · Tasks 에 있음)')
+      .toBe('목록 밖: 판정 중인 Channel Gate 1건 (「승인 · 질문」·「Task」에 있음)')
 
     act(() => { pendingGateApprovals.value = [] })
     await waitFor(() => expect(view.container.querySelector('[data-attention-elsewhere="true"]')).toBeNull())

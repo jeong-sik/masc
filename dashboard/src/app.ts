@@ -43,14 +43,12 @@ import { releaseAllViewStreams } from './core/view-stream-slot'
 import { isEditableTarget, isImeComposing, isNonEditableKeyCode } from './lib/keyboard'
 import {
   KEEPER_NAV_GROUPS,
-  KEEPER_TIMELINE,
   TRUNK_NAV,
   WORKSPACE_NAV_BY_ID,
   currentRoute,
   evaluateRouteAccess,
   initAPlusRouter,
   isKeeperDetail,
-  isKeeperTimeline,
   isRouteLockedForSession,
   isSubtabActive,
   navigate,
@@ -58,6 +56,7 @@ import {
   type ResolvedRoute,
   type RouteGuardDecision,
 } from './routes/router'
+import { resolveCopy } from './lib/copy'
 import { screenName } from './routes/screen-name'
 import { entryPreloader, getWorkspaceComponent, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
@@ -513,7 +512,7 @@ function drawWorkspace(
             </p>
             <div className="ap-placeholder-actions">
               <button type="button" className="btn-primary" onClick=${() => navigate(ROUTE.account)}>
-                Account 확인
+                계정 열기
               </button>
             </div>
           </div>
@@ -521,14 +520,13 @@ function drawWorkspace(
       `
     }
     if (decision.reason === 'admin_only') {
-      const destination = isKeeperTimeline(route) ? KEEPER_TIMELINE.label : route.path
       return html`
         <section className="ap-gate" role="status" data-testid="route-gate-admin-only">
           <div className="ap-card">
             <span className="ap-eyebrow">RBAC · ADMIN ONLY</span>
             <h1 className="ap-card-title">관리자 전용 경로입니다</h1>
             <p className="ap-muted">
-              현재 계정은 <code className="mono">${destination}</code> 접근 권한이 없습니다.
+              현재 계정은 「${screenName(route)}」 화면의 <code className="mono">${route.path}</code> 접근 권한이 없습니다.
               권한 없는 API 요청은 전송하지 않습니다.
             </p>
             <div className="ap-placeholder-actions">
@@ -536,7 +534,7 @@ function drawWorkspace(
                 1 Lanes로 이동
               </button>
               <button type="button" className="btn-ghost" onClick=${() => navigate(ROUTE.account)}>
-                Account 확인
+                계정 열기
               </button>
             </div>
           </div>
@@ -571,11 +569,11 @@ function drawWorkspace(
           <span className="ap-eyebrow">AUTHENTICATION REQUIRED</span>
           <h1 className="ap-card-title">로그인이 필요합니다</h1>
           <p className="ap-muted">
-            인증되지 않은 상태에서는 보호된 데이터를 요청하지 않습니다. Account 화면에서 로그인하세요.
+            인증되지 않은 상태에서는 보호된 데이터를 요청하지 않습니다. 계정 화면에서 로그인하세요.
           </p>
           <div className="ap-placeholder-actions">
             <button type="button" className="btn-primary" onClick=${() => navigate(ROUTE.account)}>
-              Account 로그인으로 이동
+              계정 열기
             </button>
           </div>
         </div>
@@ -842,8 +840,8 @@ export function App(): ReactElement {
         if (isRouteLockedForSession(nav.access, authSession.peek())) {
           pushShellToast(
             nav.access === 'member'
-              ? `${nav.label} 워크스페이스에 접근할 권한이 없습니다.`
-              : `${nav.label} 워크스페이스는 관리자 전용입니다.`,
+              ? `${resolveCopy(nav.labelCopy)} 워크스페이스에 접근할 권한이 없습니다.`
+              : `${resolveCopy(nav.labelCopy)} 워크스페이스는 관리자 전용입니다.`,
             'info',
           )
           return

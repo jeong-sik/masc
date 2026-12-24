@@ -11,7 +11,7 @@
  */
 
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
-import { resolveCopy } from '../../lib/copy'
+import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import {
   Suspense,
@@ -775,7 +775,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
               onPointerEnter=${() => void connectorTimeline.preload().catch(() => {})}
               onFocus=${() => void connectorTimeline.preload().catch(() => {})}
               onClick=${openTimeline}>
-              ${openingTimeline ? '타임라인 여는 중…' : KEEPER_TIMELINE.label}
+              ${openingTimeline ? '타임라인 여는 중…' : resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}
             </button>
           `}
         />

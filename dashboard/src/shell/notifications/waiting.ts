@@ -11,6 +11,7 @@
 import { effect } from '@preact/signals-react'
 import { decodeApprovalQueuePhase } from '../../lib/gate-approval-labels'
 import { readInstantMs } from '../../lib/format-time'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { inboxItemPath } from '../../routes/paths'
 import type { ApprovalQueuePhase } from '../../types/gate'
 import {
@@ -85,7 +86,7 @@ function gatePhaseText(phase: Exclude<ApprovalQueuePhase, 'judging'> | null): st
     case 'queued': return '승인이나 거절을 기다립니다.'
     case 'human_required': return '자동 판정이 사람에게 넘겼습니다.'
     case 'blocked': return '자동 판정이 멈췄습니다. 재개하거나 직접 판정하세요.'
-    case null: return '판정 단계를 알 수 없습니다. Inbox에서 확인하세요.'
+    case null: return `판정 단계를 알 수 없습니다. 「${resolveCopy(NAV_SUBTAB_COPY.inbox)}」에서 확인하세요.`
   }
 }
 

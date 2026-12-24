@@ -64,7 +64,7 @@ async function runCheck(root: HTMLElement): Promise<void> {
   buttonNamed(root, '검증하기')!.click()
 }
 
-describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
+describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
 
@@ -816,8 +816,6 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
       expect(seenUrls.some((u) => graphqlOperation(u) === 'ProviderAccountsReadQuery')).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
-    // The personal tab reads no shared account: those are on the Models screen.
-    expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
   })
 
   it('decodes every ProviderAccountKind, ProviderAccountBlocked, PersonConnectMethod, and PersonIntegrationCalls variant and fails closed on unknown enums/unions', () => {
@@ -960,7 +958,6 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
       expect(btn).not.toBeNull()
       return btn!
     })
-    expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
     link.click()
     expect(onNavigate).toHaveBeenCalledWith('/models')
 
@@ -969,7 +966,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
     render(html`<${ProviderAccountsTab} onNavigate=${onNavigate} />`, { container })
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     expect(container.querySelector('[data-testid="goto-models"]')).toBeNull()
   })

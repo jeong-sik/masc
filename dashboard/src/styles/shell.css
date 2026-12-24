@@ -1577,15 +1577,12 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   min-width: 0;
 }
 
+/* The menu a row is under, in a column of its own, so that the names below each other start at one line. */
 .ap-cmdk-group {
-  padding: 0 var(--sp-1);
-  border-radius: var(--radius-xs);
-  background: var(--bg-1);
-  border: 1px solid var(--line-1);
-  color: var(--fg-3);
-  font-family: var(--font-mono);
-  font-size: var(--fs-10);
   flex: none;
+  width: 5.5rem;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
 }
 
 .ap-cmdk-label {

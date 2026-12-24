@@ -1587,7 +1587,7 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const chipsBar = html`
     <div className="wk-toolbar">
-      <div className="wk-chips" role="group" aria-label="인박스 필터">
+      <div className="wk-chips" role="group" aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox)} 거르기`}>
         ${chips.map((chip) => html`
           <button key=${chip.id} type="button" className="wk-chip" aria-pressed=${filter === chip.id} onClick=${() => { leaveLinkedItem(); setFilter(chip.id) }}>
             ${chip.label} <span className="wk-chip-count">${chip.ready ? chip.count : '—'}</span>
@@ -1605,8 +1605,8 @@ export function InboxTab(props: WorkspaceViewProps) {
         data-shortcut-search="true"
         data-testid="inbox-search"
         className="wk-input wk-filter-search"
-        aria-label="인박스 검색"
-        placeholder=${mobile ? '인박스 검색' : 'Keeper · 도구 · 질문 · 목표 · 사유 검색…'}
+        aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox)} 찾기`}
+        placeholder=${mobile ? '찾기' : 'Keeper, 도구, 질문, 목표, 사유로 찾기'}
         value=${searchQuery}
         onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
         onKeyDown=${handleSearchKeyDown}
@@ -1620,7 +1620,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   `
 
   const accessNotice = !canReadMember
-    ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-member-locked" role="status">워크스페이스 구성원(Admin/Worker)만 HITL Inbox를 조회할 수 있습니다.</div>`
+    ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-member-locked" role="status">워크스페이스 구성원만 승인과 질문을 볼 수 있습니다.</div>`
     : selectedEntry !== null && !canDecideInboxEntry(selectedEntry, session)
       ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-answer-locked" role="status">${selectedEntry.kind === 'tool_approval' || selectedEntry.kind === 'keeper_ask' ? KEEPER_ANSWER_LOCKED : ADMIN_DECISION_LOCKED}</div>`
       : null

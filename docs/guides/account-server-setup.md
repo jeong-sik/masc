@@ -442,7 +442,7 @@ signed in: its Invites, Allowlist and Members tabs
   prints it.
 - The person makes Keepers on their own Runtimes, from the console or from
   an MCP client. See [The MCP endpoint of a person](account-server-mcp.md).
-- Account → 모델 계정 (`/dashboard#/account/providers`) lists the
+- Account → My Model Accounts (`/dashboard#/account/providers`) lists the
   subscriptions a signed-in person may connect, with a button for each way
   the server offers (a login through the official client, an API key), below
   the accounts the person holds.

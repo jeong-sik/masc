@@ -6,6 +6,7 @@ import {
   isKeeperTimeline,
   isSubtabActive,
   OBSERVABILITY_SUBROUTES,
+  resolveRoute,
   WORKSPACE_NAV_BY_ID,
   type ResolvedRoute,
 } from './router'
@@ -24,7 +25,19 @@ function menuCopy(route: ResolvedRoute): BilingualCopy | undefined {
 export function screenName(route: ResolvedRoute): string {
   if (isKeeperDetail(route)) return route.entityId!
   if (isKeeperTimeline(route)) return resolveCopy(NAV_ACCESS_COPY.connectorTimeline)
-  const nav = WORKSPACE_NAV_BY_ID[route.workspace]
-  const copy = menuCopy(route) ?? nav.labelCopy
-  return copy ? resolveCopy(copy) : nav.label
+  return resolveCopy(menuCopy(route) ?? WORKSPACE_NAV_BY_ID[route.workspace].labelCopy)
+}
+
+/** The words on a button that opens a screen. */
+export function openScreenLabel(path: string): string {
+  const name = screenName(resolveRoute(path))
+  return resolveCopy({ ko: `${name} 열기`, en: `Open ${name}` })
+}
+
+/** Where the menu keeps a screen, for a sentence that sends a person there: 「계정 → 내 모델 계정」. */
+export function menuPath(path: string): BilingualCopy {
+  const route = resolveRoute(path)
+  const trunk = WORKSPACE_NAV_BY_ID[route.workspace].labelCopy
+  const screen = menuCopy(route)
+  return screen ? { ko: `${trunk.ko} → ${screen.ko}`, en: `${trunk.en} → ${screen.en}` } : trunk
 }

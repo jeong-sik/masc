@@ -4,6 +4,7 @@ import { html } from '../../lib/html'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { askReturnNote } from '../../lib/ask-return-note'
 import { approvalPhaseView, decisionSourceBadge } from '../../lib/gate-approval-labels'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { ApprovalInputPreview } from '../work/approval-input-preview'
 import { formatIdentityArguments } from './connector-identity-arguments'
@@ -184,7 +185,7 @@ export function DecisionPanel({ row, controls }: Props) {
       ${taskId && html`<a data-scope="task" href=${'#' + entityPath(ROUTE.workTasks, taskId)}>Task 열기</a>`}
       ${goalId && html`<a data-scope="goal" href=${'#' + entityPath(ROUTE.workGoals, goalId)}>Goal 열기</a>`}
       <code>${row.requestId}</code>
-      ${row.outcome === 'waiting' && html`<a href=${'#' + inbox}>Inbox <${ChevronRight} size=${13} aria-hidden="true" /></a>`}
+      ${row.outcome === 'waiting' && html`<a href=${'#' + inbox}>${resolveCopy(NAV_SUBTAB_COPY.inbox)} <${ChevronRight} size=${13} aria-hidden="true" /></a>`}
     </div>
   </div>`
 }

@@ -243,7 +243,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 
 #### 7.1.1 Dashboard Navigation Hierarchy (`L0` → Grouped `L1` → `L2` `<SegmentedControl>`)
 
-대시보드 탐색은 3단계 위계(L0 트렁크 → 그룹 L1 탭 → L2 `<SegmentedControl>`)로 묶이며, 화면 언어(`ko` | `en`) 변경 시 `currentUiLang()` 신호로 즉시 반영된다. 도메인 고유명사(`Keeper`, `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Pulse`, `Inbox`, `Slack`)는 영문 표기를 유지한다(§7.4). §7.1은 TUI `Say.t`와 공유하는 `WORKSPACE_COPY` 용어집(`work`=`작업`, `keepers`=`키퍼`, `knowledge`=`지식`)이며, 아래 표는 대시보드 탐색 크롬(`NAV_TRUNK_COPY`·`NAV_SUBTAB_COPY`)의 표기를 정의한다. 모바일 하단 탭(`NAV_TRUNK_SHORT_COPY`)은 좁은 폭에서 `키퍼`·`지식` 축약형을 사용한다.
+대시보드 탐색은 3단계 위계(L0 트렁크 → 그룹 L1 탭 → L2 `<SegmentedControl>`)로 묶이며, 화면 언어(`ko` | `en`) 변경 시 `currentUiLang()` 신호로 즉시 반영된다. 도메인 고유명사(`Keeper`, `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Pulse`, `Slack`)는 영문 표기를 유지한다(§7.4). §7.1은 TUI `Say.t`와 공유하는 `WORKSPACE_COPY` 용어집(`work`=`작업`, `keepers`=`키퍼`, `knowledge`=`지식`)이며, 아래 표는 대시보드 탐색 크롬(`NAV_TRUNK_COPY`·`NAV_SUBTAB_COPY`)의 표기를 정의한다. 모바일 하단 탭(`NAV_TRUNK_SHORT_COPY`)은 좁은 폭에서 `키퍼`·`지식` 축약형을 사용한다.
 
 **L0 트렁크 / 푸터**
 
@@ -260,7 +260,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 
 **그룹 L1 탭 및 L2 세그먼트 (`Observability` 10→4, `Account` 9→2, `Keeper Detail` 7→5)**
 
-화면 제목(`h1`)과 브라우저 탭 제목은 그 화면을 여는 메뉴 이름과 같다. 화면은 이름을 따로 적지 않고 `lib/copy.ts`의 메뉴 이름을 읽는다. Keeper 화면의 제목은 그 Keeper의 이름이다. `src/routes/screen-title.test.ts`가 화면마다 견준다.
+화면 제목(`h1`)과 브라우저 탭 제목은 그 화면을 여는 메뉴 이름과 같다. 화면은 이름을 따로 적지 않고 `lib/copy.ts`의 메뉴 이름을 읽는다. 명령 팔레트와, 다른 화면으로 보내는 글도 같은 이름을 읽는다(`routes/screen-name.ts`의 `screenName`, `menuPath`). Keeper 화면의 제목은 그 Keeper의 이름이다. `src/routes/screen-title.test.ts`가 화면마다 견준다.
 
 | 영역 | L1 그룹 (`ko` / `en`) | L2 세그먼트 (`ko` / `en`) | 기본 권한 |
 |------|------------------------|---------------------------|-----------|
@@ -268,7 +268,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `Observability` | `사용량 · 한도` / `Usage & Quotas` | `한도 · 실행` / `Limits & Live`, `비용 · 캐시` / `Cost & Cache`, `내부 작업 기록` / `Internal Job Runs` (`admin`) | `member` |
 | `Observability` | `도구` / `Tools` | — | `member` |
 | `Observability` | `인프라` / `Infra` | `샌드박스 · 디스크` / `Sandboxes & Disk`, `로그` / `Logs` | `admin` |
-| `Account` | `내 계정` / `My Account` | `프로필 · 화면` / `Profile & UI` (`public`), `액세스 토큰` / `Access Tokens` (`member`), `모델 계정` / `Model Accounts` (`member`), `Slack` / `Slack` (`public`) | `public` |
+| `Account` | `내 계정` / `My Account` | `프로필 · 화면` / `Profile & UI` (`public`), `액세스 토큰` / `Access Tokens` (`member`), `내 모델 계정` / `My Model Accounts` (`member`), `Slack` / `Slack` (`public`) | `public` |
 | `Account` | `접근 관리` / `Access Control` | `구성원` / `Members`, `권한 묶음` / `Permission Sets`, `초대` / `Invites`, `허용 목록` / `Allowlist`, `접근 변경` / `Access Changes` | `admin` |
 | `Keeper Detail` | `대화` / `Chat` | — | `member` |
 | `Keeper Detail` | `기억` / `Memory` | — | `member` |

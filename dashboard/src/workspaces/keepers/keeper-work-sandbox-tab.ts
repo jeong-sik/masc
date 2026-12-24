@@ -49,6 +49,7 @@ import {
 } from './keepers-api'
 import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
 import { ROUTE, keeperPath } from '../../routes/paths'
+import { openScreenLabel } from '../../routes/screen-name'
 import { isImeComposing } from '../../lib/keyboard'
 
 export interface KeeperWorkSandboxTabProps {
@@ -143,7 +144,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
             <h3>Linked Tasks (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
             ${canReadMember && html`
               <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workTasks)}>
-                Tasks →
+                ${openScreenLabel(ROUTE.workTasks)} →
               </button>
             `}
           </div>
@@ -194,7 +195,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                   data-testid="keeper-sandbox-infra-btn"
                   onClick=${() => props.onNavigate(ROUTE.infraSandboxes)}
                 >
-                  Infra →
+                  ${openScreenLabel(ROUTE.infraSandboxes)} →
                 </button>
               </div>
             `}

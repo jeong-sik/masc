@@ -17,8 +17,8 @@ import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../cor
 import { RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
-import { connectorTimelinePath, settingsConnectorsPath } from '../../routes/paths'
-import { SETTINGS_CONNECTORS } from '../../routes/router'
+import { connectorTimelinePath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import { openScreenLabel } from '../../routes/screen-name'
 import {
   channelBindingsFailure,
   channelsOf,
@@ -199,7 +199,7 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
 
             <div className="kp-lifecycle-bar kp-messenger-footer">
               <a className="btn-ghost btn-sm" href=${allConnectorsHref}>
-                ${SETTINGS_CONNECTORS.label} 열기 →
+                ${openScreenLabel(ROUTE.settingsConnectors)} →
               </a>
             </div>
           `}

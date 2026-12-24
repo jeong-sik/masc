@@ -16,7 +16,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
-import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type UiLang } from '../lib/copy'
+import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy, type UiLang } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
   FOOTER_NAV,
@@ -54,7 +54,7 @@ function renderNavItem(
   lang: UiLang,
 ): ReactElement {
   const badge = item.id === 'work' ? badgeText : null
-  const label = item.labelCopy ? resolveCopy(item.labelCopy, lang) : item.label
+  const label = resolveCopy(item.labelCopy, lang)
   const lockReason = resolveCopy(item.access === 'admin' ? NAV_ACCESS_COPY.adminOnly : NAV_ACCESS_COPY.memberOnly, lang)
   const baseTooltip = locked
     ? `${label} (${lockReason})`
@@ -122,8 +122,8 @@ export function NavRail(): ReactElement {
   const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
   const workBadge = formatInboxBadge(pending, pendingUnchecked)
   const workBadgeLabel = pendingUnchecked
-    ? `Inbox ${formatInboxPendingCount(pending, true)}`
-    : `Inbox ${pending}건 대기 중`
+    ? `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${formatInboxPendingCount(pending, true)}`
+    : `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${pending}건 대기 중`
 
   return html`
     <nav

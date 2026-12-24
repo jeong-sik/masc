@@ -95,8 +95,8 @@ Theorem the_token_stays_with_its_origin first nexts one :
   In one (chain first nexts) -> carries one = true ->
   origin_of (at_place one) = origin_of (at_place first).
 Proof.
-  apply (chain_keeps (fun one => carries one = true ->
-    origin_of (at_place one) = origin_of (at_place first))).
+  intros I C. refine (chain_keeps (fun one => carries one = true ->
+    origin_of (at_place one) = origin_of (at_place first)) _ nexts first _ one I C); cbn beta.
   - intros now next later H F C. destruct (follow_spec now next later F) as [_ [A [_ [_ T]]]].
     destruct (T C) as [C' O]. rewrite A, <- O. exact (H C').
   - intros _. reflexivity.
@@ -107,9 +107,9 @@ Theorem an_https_chain_stays_https first nexts one :
   secure (origin_of (at_place first)) = true -> In one (chain first nexts) ->
   secure (origin_of (at_place one)) = true.
 Proof.
-  intros H. apply (chain_keeps (fun one => secure (origin_of (at_place one)) = true)); [|exact H].
-  intros now next later S F. destruct (follow_spec now next later F) as [_ [A [T _]]].
-  rewrite A. exact (T S).
+  intros H I. refine (chain_keeps (fun one => secure (origin_of (at_place one)) = true) _ nexts first H one I).
+  cbn beta. intros now next later Held F. destruct (follow_spec now next later F) as [_ [A [T _]]].
+  rewrite A. exact (T Held).
 Qed.
 
 (** A server on the internet cannot send the bridge to an address inside the
@@ -117,9 +117,9 @@ Qed.
 Theorem nobody_outside_reaches_inside first nexts one :
   public (at_place first) = true -> In one (chain first nexts) -> public (at_place one) = true.
 Proof.
-  intros H. apply (chain_keeps (fun one => public (at_place one) = true)); [|exact H].
-  intros now next later S F. destruct (follow_spec now next later F) as [_ [A [_ [T _]]]].
-  rewrite A. exact (T S).
+  intros H I. refine (chain_keeps (fun one => public (at_place one) = true) _ nexts first H one I).
+  cbn beta. intros now next later Held F. destruct (follow_spec now next later F) as [_ [A [_ [T _]]]].
+  rewrite A. exact (T Held).
 Qed.
 
 Theorem a_chain_ends first nexts : length (chain first nexts) <= S (hops first).
@@ -136,9 +136,9 @@ Theorem a_move_within_the_origin_keeps_the_token now next rest :
   follow now next = Follow (Request next (carries now) rest).
 Proof.
   intros H O P. unfold follow. rewrite H, O, P.
-  assert (S : same_origin (origin_of (at_place now)) (origin_of (at_place now)) = true)
+  cbn beta iota. assert (Same : same_origin (origin_of (at_place now)) (origin_of (at_place now)) = true)
     by (apply same_origin_iff; reflexivity).
-  rewrite S, andb_true_r, !andb_negb_r. reflexivity.
+  rewrite Same, andb_true_r, !andb_negb_r. reflexivity.
 Qed.
 
 End Follow.

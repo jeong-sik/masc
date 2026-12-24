@@ -137,27 +137,31 @@ module Auth_error = struct
 end
 
 module System_error = struct
+  type lock_refusal =
+    | Attempts_spent of { attempts : int }
+    | Circular_wait
+
   type t =
     | NotInitialized
     | IoError of string
     | ValidationError of string
-    | LockContention of { key : string; attempts : int }
-      (** Distributed lock acquire budget exhausted under transient
-          fleet contention.  Carries the structured key + attempt count
-          so callers can dispatch on the typed variant instead of
-          substring-matching the IoError message. *)
+    | LockContention of { key : string; refusal : lock_refusal }
     | StructuredValidation of { field : string option; reason : string }
     | StorageUnavailable of { store : string; detail : string }
+
+  let lock_refusal_to_string = function
+    | Attempts_spent { attempts } ->
+        Printf.sprintf "%d attempts exhausted; transient contention, retry later" attempts
+    | Circular_wait ->
+        "this caller has it already, or its holder waits for a lock that this caller has; retry later"
 
   let to_string = function
     | NotInitialized -> "[SystemError] MASC not initialized."
     | IoError msg -> Printf.sprintf "[SystemError] IO error: %s" msg
     | ValidationError msg -> Printf.sprintf "[SystemError] Validation error: %s" msg
-    | LockContention { key; attempts } ->
-        Printf.sprintf
-          "[SystemError] Failed to acquire distributed lock for key: %s \
-           (%d attempts exhausted; transient contention, retry later)"
-          key attempts
+    | LockContention { key; refusal } ->
+        Printf.sprintf "[SystemError] Failed to acquire distributed lock for key: %s (%s)"
+          key (lock_refusal_to_string refusal)
     | StructuredValidation { field = Some field; reason } ->
         Printf.sprintf "[SystemError] Validation error (%s): %s" field reason
     | StructuredValidation { field = None; reason } ->

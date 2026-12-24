@@ -488,7 +488,10 @@ let test_only_a_stop_that_time_can_clear_requests_a_retry () =
     ; ( "a verdict that met a held Task lock"
       , refused_by_task
           (Masc_domain.System
-             (Masc_domain.System_error.LockContention { key = "tasks:.backlog"; attempts = 50 })) )
+             (Masc_domain.System_error.LockContention
+                { key = "tasks:.backlog"
+                ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 50 }
+                })) )
     ; ( "a verdict whose Task could not be read"
       , refused_by_task (Masc_domain.System (Masc_domain.System_error.IoError "unreadable backlog")) )
     ; ( "a verdict whose record store did not answer"

@@ -165,14 +165,25 @@ val read_agent :
     Eio fibers of this process that are given a clock take their turns at
     one key: a fiber that finds another on the key waits behind it, attempts
     nothing while it waits, and is woken by the release, in the order the
-    fibers waited ({!Workspace_lease_acquisition.in_turn}). It waits no
-    longer than a caller that only polls would. A fiber still at work when
-    the lifetime of its lease has passed stops keeping the others waiting.
+    fibers waited ({!Workspace_lease_acquisition.in_turn}). It waits as long
+    as the turns before it last. A fiber still at work when the lifetime of
+    its lease has passed stops keeping the others waiting.
 
-    Raises [Invalid_argument] when the retries are spent; bumps the
-    [Workspace_hooks.distributed_lock_acquire_failed_fn] counter. The 50
-    attempts both report are the retry schedule's: a fiber that waited its
-    turn out slept their sleeps and made none of them. *)
+    A circle of fibers that wait for each other is found only when every wait
+    in it is for a lease. A fiber that keeps something else others wait for
+    takes it in this order: the lock of the mention outbox, a Keeper's intake,
+    the leases (Goals before the Task list), a job of the shared worker pool.
+    A circle that breaks the order lasts until a lease in it runs out.
+
+    Raises [Invalid_argument] when the lock is refused
+    ({!Masc_domain.System_error.lock_refusal}). Either the lease answered none
+    of the attempts of the fiber's own turn: another process has it, a holder
+    of this process kept it past its turn or polls beside the line, or its
+    store could not be read. Or the caller holds the lock already, or it holds
+    one that the fiber in front waits for. A fiber forked by the work under a
+    lock counts as a holder of that lock while the work runs, because the work
+    may wait for it. Bumps the
+    [Workspace_hooks.distributed_lock_acquire_failed_fn] counter then. *)
 val with_distributed_lock :
   ?clock:_ Eio.Time.clock ->
   config ->

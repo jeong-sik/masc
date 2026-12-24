@@ -1039,10 +1039,16 @@ let of_masc_error (err : Masc_domain.masc_error) =
     make ~status:`Bad_request ~fields Code.Validation_error message
   | Masc_domain.System (Masc_domain.System_error.IoError _) ->
     make ~status:`Service_unavailable Code.Service_unavailable message
-  | Masc_domain.System (Masc_domain.System_error.LockContention { key; attempts }) ->
+  | Masc_domain.System (Masc_domain.System_error.LockContention { key; refusal }) ->
+    let attempts =
+      match refusal with
+      | Masc_domain.System_error.Attempts_spent { attempts } ->
+        [ "attempts", `Int attempts ]
+      | Masc_domain.System_error.Circular_wait -> []
+    in
     make
       ~status:`Service_unavailable
-      ~fields:[ "key", `String key; "attempts", `Int attempts ]
+      ~fields:(("key", `String key) :: attempts)
       Code.Service_unavailable
       message
   | Masc_domain.System (Masc_domain.System_error.StorageUnavailable { store; detail = _ }) ->

@@ -133,7 +133,9 @@ let test_task_create_failure_route_splits_workflow_from_runtime () =
       , Workspace_task.Goal_lock_failed
           (Masc_domain.System
              (Masc_domain.System_error.LockContention
-                { key = "goals"; attempts = 50 })) )
+                { key = "goals"
+                ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 50 }
+                })) )
     ; "Goal_link_write_failed", Workspace_task.Goal_link_write_failed "disk error"
     ; "Backlog_write_failed", Workspace_task.Backlog_write_failed "disk error"
     ; "Unexpected_error", Workspace_task.Unexpected_error "Failure(\"boom\")"

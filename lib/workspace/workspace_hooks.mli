@@ -185,7 +185,8 @@ val operator_pending_confirm_read_result_fn :
 val operator_pending_confirm_remove_fn :
   (Workspace_utils_backend_setup.config -> string -> (unit, string) result) Atomic.t
 
-val distributed_lock_acquire_failed_fn : (key:string -> attempts:int -> unit) Atomic.t
+val distributed_lock_acquire_failed_fn :
+  (key:string -> Masc_domain.System_error.lock_refusal -> unit) Atomic.t
 val tool_assigned_fn : (agent_id:string ->
             profile:string ->
             tool_list:string list ->

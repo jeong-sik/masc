@@ -68,21 +68,28 @@ module Auth_error : sig
 end
 
 module System_error : sig
+  (** Why a lock was not given. *)
+  type lock_refusal =
+    | Attempts_spent of { attempts : int }
+        (** None of the attempts got it. *)
+    | Circular_wait
+        (** The caller has it already, or whoever has it waits for a lock that
+            the caller has. *)
+
   type t =
     | NotInitialized
     | IoError of string
     | ValidationError of string
-    | LockContention of { key : string; attempts : int }
-      (** Distributed lock acquire budget exhausted under transient
-          fleet contention.  Carries the structured key + attempt count
-          so callers can dispatch on the typed variant instead of
-          substring-matching the IoError message. *)
+    | LockContention of { key : string; refusal : lock_refusal }
+      (** The lock named [key] was not given, and nothing was done under it.
+          The same request may succeed later. *)
     | StructuredValidation of { field : string option; reason : string }
       (** Structured input/domain validation failure identifying an optional
           offending field alongside the deterministic failure reason. *)
     | StorageUnavailable of { store : string; detail : string }
       (** Transient storage/backend unavailability naming the store boundary
           separately from its diagnostic detail. *)
+  val lock_refusal_to_string : lock_refusal -> string
   val to_string : t -> string
 end
 

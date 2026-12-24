@@ -9,11 +9,10 @@
     acquired non-blocking after it; if another process holds it, we yield
     and retry.
 
-    An Eio fiber with a clock that acquires a keyed workspace lease (Some key
-    in workspace_utils_ops.ml) waits its turn on a layer 1 mutex of this
-    registry, named after the lease, through {!with_mutex_canonical_until}.
-    That name has no layer 2 lock: across processes the lease is the lock,
-    and each attempt at it takes the lease's own fence file. *)
+    A keyed workspace lease (Some key in workspace_utils_ops.ml) has a line of
+    its own for the fibers of this process ([Workspace_lease_line]). Each
+    attempt at the lease takes the lease's own fence file through both
+    layers. *)
 
 module SMap = Set_util.StringMap
 
@@ -288,12 +287,6 @@ let with_mutex_canonical canonical f =
   Common.protect ~module_name:"file_lock_eio" ~finally_label:"release_entry"
     ~finally:(fun () -> release_entry key)
     (fun () -> Cross_context_mutex.with_lock lock f)
-
-let with_mutex_canonical_until canonical ~stop_waiting f =
-  let key, lock = get_entry_canonical canonical in
-  Common.protect ~module_name:"file_lock_eio" ~finally_label:"release_entry"
-    ~finally:(fun () -> release_entry key)
-    (fun () -> Cross_context_mutex.with_lock_until lock ~stop_waiting f)
 
 (** Run [f] while holding only the cross-context per-path mutex.
     Use this for in-memory backends that need single-process fiber

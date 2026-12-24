@@ -2131,7 +2131,7 @@ let reconcile_verification_original_r
           (Masc_domain.System
              (Masc_domain.System_error.LockContention
                 { key = Printf.sprintf "%s:%s" task_id expected_verification_id
-                ; attempts = 1
+                ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 1 }
                 }))
   in
   let check_backlog_awaiting () =

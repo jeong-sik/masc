@@ -993,15 +993,20 @@ let test_delete_and_binding_share_membership_lock () =
   with_test_env (fun config ->
     make_goal config ~id:"goal-a";
     let events = ref [] in
+    let held, hold = Eio.Promise.create () in
     let submitted, submit = Eio.Promise.create () in
     let deletion, deleted = Eio.Promise.create () in
     Eio.Switch.run (fun sw ->
+      (* Forked before the lock is taken: a fiber that its holder forks counts
+         as the holder. *)
+      Eio.Fiber.fork ~sw (fun () ->
+        Eio.Promise.await held;
+        Eio.Promise.resolve submit ();
+        let result = Goal_store.delete_goal config ~goal_id:"goal-a" in
+        events := !events @ ["deleted"];
+        Eio.Promise.resolve deleted result);
       let result = Goal_store.with_existing_goals config ~goal_ids:["goal-a"] (fun () ->
-        Eio.Fiber.fork ~sw (fun () ->
-          Eio.Promise.resolve submit ();
-          let result = Goal_store.delete_goal config ~goal_id:"goal-a" in
-          events := !events @ ["deleted"];
-          Eio.Promise.resolve deleted result);
+        Eio.Promise.resolve hold ();
         Eio.Promise.await submitted;
         Eio.Fiber.yield ();
         let created = Workspace_task.add_task_with_result ~goal_id:"goal-a" config

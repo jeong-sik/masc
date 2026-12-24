@@ -6,6 +6,8 @@
 open Alcotest
 open Masc
 
+module Refusal = Masc_domain.System_error
+
 (* The retry schedule this suite holds the locks to. *)
 let attempts_of_one_acquisition = 50
 let longest_retry_delay_s = 0.5
@@ -18,14 +20,13 @@ type retry_sleep =
    is the lifetime of a lease, and ends when the case has moved time past it.
    A retry sleep is [Frozen] or [Instant]: on a frozen clock a fiber that gets
    its lease was woken by something other than a retry, and on an instant one
-   a fiber spends its whole retry schedule at once. [sleeping] counts the
-   fibers inside a retry sleep and [retry_sleeps] the retry sleeps made. *)
+   a polling fiber spends its whole retry schedule at once. [retry_sleeps]
+   counts the retry sleeps made. *)
 module Test_clock = struct
   type t =
     { retry_sleep : retry_sleep
     ; mutable time : float
     ; moved : Eio.Condition.t
-    ; sleeping : int Atomic.t
     ; retry_sleeps : int Atomic.t
     }
 
@@ -43,9 +44,7 @@ module Test_clock = struct
       Atomic.incr t.retry_sleeps;
       match t.retry_sleep with
       | Instant -> Eio.Fiber.yield ()
-      | Frozen ->
-        Atomic.incr t.sleeping;
-        Fun.protect ~finally:(fun () -> Atomic.decr t.sleeping) Eio.Fiber.await_cancel)
+      | Frozen -> Eio.Fiber.await_cancel ())
   ;;
 
   let move_to t time =
@@ -91,7 +90,6 @@ let with_workspace retry_sleep f =
     { Test_clock.retry_sleep
     ; time = 0.0
     ; moved = Eio.Condition.create ()
-    ; sleeping = Atomic.make 0
     ; retry_sleeps = Atomic.make 0
     }
   in
@@ -113,7 +111,6 @@ let with_workspace retry_sleep f =
          f test_clock config))
 ;;
 
-let sleeping (clock : Test_clock.t) = Atomic.get clock.sleeping
 let retry_sleeps (clock : Test_clock.t) = Atomic.get clock.retry_sleeps
 
 let rec wait_until condition =
@@ -133,6 +130,14 @@ let locked config path body =
   | Error error -> failf "lock %s: %s" (Filename.basename path) (error_text error)
 ;;
 
+(* How many fibers wait for the lock of [path]. The lock tells its name to
+   whoever holds it, so the name is asked for while the lock is free. *)
+let line_of config path =
+  match Workspace_utils_ops.with_named_file_lock_r config path (fun ~lock_name -> lock_name) with
+  | Ok name -> fun () -> Workspace_lease_line.For_testing.standing ~name
+  | Error error -> failf "lock %s: %s" (Filename.basename path) (error_text error)
+;;
+
 (* One attempt at a key the case expects to be free. *)
 let locked_once config path body =
   match Workspace_utils_ops.try_with_file_lock config path body with
@@ -141,21 +146,28 @@ let locked_once config path body =
   | Lock_unavailable detail -> fail detail
 ;;
 
-let contended_attempts = function
-  | Error (Masc_domain.System (Masc_domain.System_error.LockContention { attempts; _ })) ->
-    Some attempts
+let refusal =
+  testable
+    (fun ppf refusal -> Format.pp_print_string ppf (Refusal.lock_refusal_to_string refusal))
+    ( = )
+;;
+
+let attempts_spent = Refusal.Attempts_spent { attempts = attempts_of_one_acquisition }
+
+let refusal_of = function
+  | Error (Masc_domain.System (Refusal.LockContention { refusal; _ })) -> Some refusal
   | Ok () -> None
   | Error error -> failf "lock: %s" (error_text error)
 ;;
 
 (* Eight fibers ask for a key while a ninth holds it, and the holder leaves
-   once all eight sleep on their first retry. Time does not pass, so each
-   gets the lease only because a release woke it, and they get it in the
-   order they asked. *)
+   once all eight wait. Time does not pass, so each gets the lease only
+   because a release woke it, and they get it in the order they asked. *)
 let test_release_wakes_the_waiters_in_order () =
   with_workspace Frozen
   @@ fun clock config ->
   let path = masc_path config "contended.json" in
+  let waiting = line_of config path in
   let waiters = List.init 8 (fun index -> index + 1) in
   let inside = ref 0 in
   let overlaps = ref 0 in
@@ -185,7 +197,7 @@ let test_release_wakes_the_waiters_in_order () =
          Eio.Fiber.fork ~sw (fun () -> enter ~id ~hold:Eio.Fiber.yield);
          (* The next fiber asks once this one waits, so the order they asked
             in is the order of [waiters]. *)
-         wait_until (fun () -> sleeping clock = id))
+         wait_until (fun () -> waiting () = id))
       waiters;
     Eio.Promise.resolve notify_leave ());
   check int "every fiber returned" (List.length waiters + 1) (List.length !outcomes);
@@ -194,33 +206,51 @@ let test_release_wakes_the_waiters_in_order () =
   check int "bodies never overlapped" 0 !overlaps;
   check (list int) "the fibers entered in the order they asked" (0 :: waiters)
     (List.rev !entered);
-  check int "no fiber is left in a retry sleep" 0 (sleeping clock)
+  check int "no fiber slept" 0 (retry_sleeps clock);
+  check int "no fiber is left waiting" 0 (waiting ())
 ;;
 
 (* A fiber that already holds another key waits the same way. *)
 let test_release_wakes_a_fiber_that_holds_another_key () =
   with_workspace Frozen
-  @@ fun clock config ->
+  @@ fun _clock config ->
   let outer = masc_path config "outer.json" in
   let inner = masc_path config "inner.json" in
+  let waiting = line_of config inner in
   let inner_held, notify_inner_held = Eio.Promise.create () in
   let reached = ref false in
   Eio.Fiber.both
     (fun () ->
        locked config inner (fun () ->
          Eio.Promise.resolve notify_inner_held ();
-         wait_until (fun () -> sleeping clock = 1)))
+         wait_until (fun () -> waiting () = 1)))
     (fun () ->
        Eio.Promise.await inner_held;
        locked config outer (fun () -> locked config inner (fun () -> reached := true)));
   check bool "the nested acquisition got its lease" true !reached
 ;;
 
-(* Two fibers take two keys in opposite orders. Neither second acquisition
-   can be given its key, so each spends its sleeps: the pair ends, and a
-   fiber that could not get its second key is told so. *)
-let test_opposite_orders_end () =
-  with_workspace Instant
+(* A second request for a key that the caller has is refused at once. [inside]
+   says which fiber asks: the one that has the key, or one that it forked and
+   waits for. *)
+let a_key_is_not_given_twice ~inside () =
+  with_workspace Frozen
+  @@ fun clock config ->
+  let path = masc_path config "own.json" in
+  let answers = ref [] in
+  locked config path (fun () ->
+    inside (fun () -> answers := refusal_of (lock config path ignore) :: !answers));
+  check (list (option refusal)) "the second request was refused"
+    [ Some Refusal.Circular_wait ] !answers;
+  check int "no fiber slept" 0 (retry_sleeps clock)
+;;
+
+(* Two fibers take two keys in opposite orders. The one that asks second is
+   told at once that they would wait for each other, and gives up the key it
+   has; the other then gets its second key. Time does not pass. [inside] is
+   as above. *)
+let one_of_two_opposite_orders_is_refused ~inside () =
+  with_workspace Frozen
   @@ fun clock config ->
   let first = masc_path config "first.json" in
   let second = masc_path config "second.json" in
@@ -232,16 +262,17 @@ let test_opposite_orders_end () =
       incr holding;
       if !holding = 2 then Eio.Promise.resolve notify_both_hold ();
       Eio.Promise.await both_hold;
-      let outcome = lock config inner ignore in
-      nested := outcome :: !nested)
+      inside (fun () ->
+        let answer = lock config inner ignore in
+        nested := refusal_of answer :: !nested))
   in
   Eio.Fiber.both
     (fun () -> take ~outer:first ~inner:second)
     (fun () -> take ~outer:second ~inner:first);
-  check int "both nested acquisitions returned" 2 (List.length !nested);
-  check bool "a nested acquisition was refused as contended" true
-    (List.exists (fun outcome -> Option.is_some (contended_attempts outcome)) !nested);
-  check bool "the nested acquisitions made retry sleeps" true (retry_sleeps clock > 0)
+  check (list (option refusal)) "one was refused, and then the other got its key"
+    [ Some Refusal.Circular_wait; None ]
+    (List.rev !nested);
+  check int "no fiber slept" 0 (retry_sleeps clock)
 ;;
 
 (* Counts the calls of the hook that reports a refused acquisition. *)
@@ -249,38 +280,36 @@ let counting_refusals f =
   let refusals = ref [] in
   let hook = Workspace_hooks.distributed_lock_acquire_failed_fn in
   let previous = Atomic.get hook in
-  Atomic.set hook (fun ~key ~attempts -> refusals := (key, attempts) :: !refusals);
+  Atomic.set hook (fun ~key:_ refusal -> refusals := refusal :: !refusals);
   Fun.protect ~finally:(fun () -> Atomic.set hook previous) (fun () -> f refusals)
 ;;
 
-(* A holder that does not leave. The waiter behind it sleeps the sleeps a
-   polling fiber sleeps and is refused, and the refusal is reported once. *)
-let test_waiter_is_refused_after_its_sleeps () =
+(* The holder stays longer than the whole schedule of a poller whose sleeps
+   end at once. The fiber behind it is not refused, and gets the key. *)
+let test_a_waiter_outlasts_the_retry_schedule () =
   with_workspace Instant
   @@ fun clock config ->
   let path = masc_path config "held.json" in
+  let waiting = line_of config path in
   let held, notify_held = Eio.Promise.create () in
-  let leave, notify_leave = Eio.Promise.create () in
-  let waiter_outcome = ref (Ok ()) in
+  let entered = ref false in
   counting_refusals
   @@ fun refusals ->
   Eio.Fiber.both
     (fun () ->
        locked config path (fun () ->
          Eio.Promise.resolve notify_held ();
-         Eio.Promise.await leave))
+         wait_until (fun () -> waiting () = 1);
+         for _ = 1 to 10 * attempts_of_one_acquisition do
+           Eio.Fiber.yield ()
+         done;
+         check int "the fiber still waits" 1 (waiting ())))
     (fun () ->
        Eio.Promise.await held;
-       waiter_outcome := lock config path ignore;
-       Eio.Promise.resolve notify_leave ());
-  (match contended_attempts !waiter_outcome with
-   | Some attempts -> check int "the refusal names the attempts" attempts_of_one_acquisition attempts
-   | None -> fail "the waiter ran its body while the lease was held");
-  check int "one sleep between two attempts" (attempts_of_one_acquisition - 1)
-    (retry_sleeps clock);
-  check (list int) "the refusal was reported once, with the attempts"
-    [ attempts_of_one_acquisition ]
-    (List.map snd !refusals)
+       locked config path (fun () -> entered := true));
+  check bool "the waiter got the key" true !entered;
+  check int "it did not sleep" 0 (retry_sleeps clock);
+  check int "no refusal was reported" 0 (List.length !refusals)
 ;;
 
 (* A fiber is still at work when its lease runs out. From then on it keeps
@@ -291,6 +320,7 @@ let overrunning_holder_stops_keeping_the_others_waiting ~first_enters () =
   with_workspace Frozen
   @@ fun clock config ->
   let path = masc_path config "overrun.json" in
+  let waiting = line_of config path in
   let lease_lifetime_s = float_of_int (config.Workspace_utils.lock_expiry_minutes * 60) in
   let holder_inside, notify_holder_inside = Eio.Promise.create () in
   let taken_over, notify_taken_over = Eio.Promise.create () in
@@ -314,7 +344,7 @@ let overrunning_holder_stops_keeping_the_others_waiting ~first_enters () =
           holder_was_inside := !inside = 2;
           Eio.Promise.resolve notify_taken_over ()))
     ; (fun () ->
-        wait_until (fun () -> sleeping clock = 1);
+        wait_until (fun () -> waiting () = 1);
         check int "the waiter has not entered" 1 !inside;
         Test_clock.move_to clock (lease_lifetime_s +. 1.0))
     ];
@@ -327,8 +357,9 @@ exception Stop_waiting
 (* A waiter cancelled while it waits takes nothing with it. *)
 let test_cancelled_waiter_leaves_the_key_free () =
   with_workspace Frozen
-  @@ fun clock config ->
+  @@ fun _clock config ->
   let path = masc_path config "cancelled.json" in
+  let waiting = line_of config path in
   let held, notify_held = Eio.Promise.create () in
   let leave, notify_leave = Eio.Promise.create () in
   let waiter_context, notify_waiter_context = Eio.Promise.create () in
@@ -349,13 +380,13 @@ let test_cancelled_waiter_leaves_the_key_free () =
         with
         | Eio.Cancel.Cancelled _ -> waiter_was_cancelled := true)
     in
-    wait_until (fun () -> sleeping clock = 1);
+    wait_until (fun () -> waiting () = 1);
     Eio.Cancel.cancel (Eio.Promise.await waiter_context) Stop_waiting;
     Eio.Promise.await_exn waiter_done;
     Eio.Promise.resolve notify_leave ());
   check bool "the waiter was cancelled" true !waiter_was_cancelled;
   check bool "its body did not run" false !entered;
-  check int "it left its retry sleep" 0 (sleeping clock);
+  check int "it left the line" 0 (waiting ());
   match Workspace_utils_ops.try_with_file_lock config path ignore with
   | Workspace_utils_ops.Lock_acquired () -> ()
   | Lock_contended -> fail "the cancelled waiter left the key held"
@@ -367,8 +398,9 @@ let test_cancelled_waiter_leaves_the_key_free () =
    time does not pass, so nothing else could wake that fiber. *)
 let test_one_attempt_takes_its_turn () =
   with_workspace Frozen
-  @@ fun clock config ->
+  @@ fun _clock config ->
   let path = masc_path config "one-attempt.json" in
+  let waiting = line_of config path in
   let once body = Workspace_utils_ops.try_with_file_lock config path body in
   let held, notify_held = Eio.Promise.create () in
   let leave, notify_leave = Eio.Promise.create () in
@@ -389,11 +421,11 @@ let test_one_attempt_takes_its_turn () =
      | Lock_acquired () -> fail "one attempt took a key another fiber holds"
      | Lock_unavailable detail -> fail detail);
     Eio.Fiber.fork ~sw (fun () -> locked config path (fun () -> waiter_entered := true));
-    wait_until (fun () -> sleeping clock = 1);
+    wait_until (fun () -> waiting () = 1);
     check bool "the waiter has not entered" false !waiter_entered;
     Eio.Promise.resolve notify_leave ());
   check bool "the release woke the waiter" true !waiter_entered;
-  check int "no fiber is left in a retry sleep" 0 (sleeping clock)
+  check int "no fiber is left waiting" 0 (waiting ())
 ;;
 
 (* One attempt cancelled inside its work takes nothing with it either. *)
@@ -443,9 +475,10 @@ let test_lease_held_elsewhere_is_polled () =
   (match Backend.FileSystem.acquire_lock backend ~key ~owner:other ~ttl_seconds:120 with
    | Ok true -> ()
    | Ok false | Error _ -> fail "could not place the other holder's lease");
-  (match contended_attempts (lock config path ignore) with
-   | Some attempts -> check int "the refusal names the attempts" attempts_of_one_acquisition attempts
-   | None -> fail "the fiber ran its body under another holder's lease");
+  counting_refusals (fun refusals ->
+    check (option refusal) "the fiber was refused after its attempts" (Some attempts_spent)
+      (refusal_of (lock config path ignore));
+    check (list refusal) "the refusal was reported once" [ attempts_spent ] !refusals);
   check int "one sleep between two attempts" (attempts_of_one_acquisition - 1)
     (retry_sleeps clock);
   (match Backend.FileSystem.release_lock backend ~key ~owner:other with
@@ -462,9 +495,17 @@ let () =
             test_release_wakes_the_waiters_in_order
         ; test_case "a release wakes a fiber that holds another key" `Quick
             test_release_wakes_a_fiber_that_holds_another_key
-        ; test_case "opposite orders end" `Quick test_opposite_orders_end
-        ; test_case "a waiter is refused after its sleeps" `Quick
-            test_waiter_is_refused_after_its_sleeps
+        ; test_case "a key is not given twice" `Quick
+            (a_key_is_not_given_twice ~inside:(fun ask -> ask ()))
+        ; test_case "a key is not given to a forked fiber of its holder" `Quick
+            (a_key_is_not_given_twice ~inside:(fun ask -> Eio.Fiber.both ask ignore))
+        ; test_case "one of two opposite orders is refused" `Quick
+            (one_of_two_opposite_orders_is_refused ~inside:(fun ask -> ask ()))
+        ; test_case "one of two opposite orders in forked fibers is refused" `Quick
+            (one_of_two_opposite_orders_is_refused ~inside:(fun ask ->
+               Eio.Fiber.both ask ignore))
+        ; test_case "a waiter outlasts the retry schedule" `Quick
+            test_a_waiter_outlasts_the_retry_schedule
         ; test_case "an overrunning holder stops keeping the others waiting" `Quick
             (overrunning_holder_stops_keeping_the_others_waiting ~first_enters:locked)
         ; test_case "an overrunning single attempt stops keeping the others waiting" `Quick

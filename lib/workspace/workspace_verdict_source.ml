@@ -1,6 +1,6 @@
-(* A single shared worker can already be trying to enter the Keeper
-   intake held by a verdict issuer. A read under that intake must finish
-   without waiting for another job on the same pool. *)
+(* The verdict issuer holds a Keeper's intake here. A read under it must
+   finish without a job of the shared pool: a single worker that waited for
+   that intake would never take the job. *)
 let read config f =
   match config.Workspace_utils_backend_setup.backend with
   | FileSystem _ -> Eio_guard.run_in_systhread ~label:"verdict-source" f
@@ -18,7 +18,10 @@ let under_lock config f =
 
 (* A Memory writer may hold this mutex while waiting for a decode on
    the shared worker. Never wait for it while holding Keeper intake.
-   File leases already have a bounded acquisition and a commit fence. *)
+   A file lease is waited for in its line ([Workspace_lease_line]). The turns
+   before this one wait for no intake, and no job of the shared pool waits
+   for an intake or a lease ([Keeper_event_queue_recovery]), so they go on.
+   A turn ends anyway once its lease has run out, and a commit is fenced. *)
 let enter_for_publication config f =
   match config.Workspace_utils_backend_setup.backend with
   | FileSystem _ -> under_lock config f

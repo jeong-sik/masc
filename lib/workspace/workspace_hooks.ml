@@ -227,12 +227,8 @@ let operator_pending_confirm_remove_fn
 (** #9645: distributed lock acquire failure observability.
 
     [Workspace_utils_ops.with_distributed_lock] / [..._r] raise
-    [Invalid_argument] (or return [Error]) after exhausting the
-    retry budget when keeper fleet contention prevents acquiring
-    a lock (production observed [tasks:.backlog] starvation under
-    16-keeper load).  The error path is the only signal — there
-    is no fleet-wide rate metric for "how often does this fail,
-    on which key?".
+    [Invalid_argument] (or return [Error]) when a lock is refused.
+    This hook says how often that happens, on which key and why.
 
     This hook decouples the emit from [masc.Otel_metric_store] (which
     sits above [masc_workspace] in the dep graph).  [lib/workspace.ml]
@@ -240,8 +236,8 @@ let operator_pending_confirm_remove_fn
     callers fire it from the failure branches without taking a
     direct Otel_metric_store dependency. *)
 let distributed_lock_acquire_failed_fn
-  : (key:string -> attempts:int -> unit) Atomic.t
-  = Atomic.make (fun ~key:_ ~attempts:_ -> ())
+  : (key:string -> Masc_domain.System_error.lock_refusal -> unit) Atomic.t
+  = Atomic.make (fun ~key:_ _refusal -> ())
 
 (** Tool assignment telemetry — wraps Tool_assignment_telemetry.emit_assigned.
     Wired at startup to record which tools were provisioned to which agent. *)

@@ -73,10 +73,11 @@ let test_auth_other_non_retryable () =
 
 let test_system_io_retryable () =
   assert (E.is_retryable (E.System (E.System_error.IoError "x")));
-  assert (
-    E.is_retryable
-      (E.System
-         (E.System_error.LockContention { key = "k"; attempts = 3 })))
+  List.iter
+    (fun refusal ->
+       assert (
+         E.is_retryable (E.System (E.System_error.LockContention { key = "k"; refusal }))))
+    [ E.System_error.Attempts_spent { attempts = 3 }; E.System_error.Circular_wait ]
 
 let test_system_caller_invariants_non_retryable () =
   assert (

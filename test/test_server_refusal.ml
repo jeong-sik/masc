@@ -444,10 +444,20 @@ let test_of_masc_error () =
       , [] )
     ; ( "system lock_contention"
       , Masc_domain.System
-          (Masc_domain.System_error.LockContention { key = "backlog"; attempts = 12 })
+          (Masc_domain.System_error.LockContention
+             { key = "backlog"
+             ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 12 }
+             })
       , 503
       , C.Service_unavailable
       , [ "key", `String "backlog"; "attempts", `Int 12 ] )
+    ; ( "system lock_contention in a circular wait"
+      , Masc_domain.System
+          (Masc_domain.System_error.LockContention
+             { key = "backlog"; refusal = Masc_domain.System_error.Circular_wait })
+      , 503
+      , C.Service_unavailable
+      , [ "key", `String "backlog" ] )
     ; ( "system storage_unavailable"
       , Masc_domain.System
           (Masc_domain.System_error.StorageUnavailable

@@ -1,0 +1,19 @@
+From MascLeaseLine Require Import LeaseLineLaws.
+
+Print Assumptions every_reached_state_is_settled.
+Print Assumptions a_newcomer_stands_behind_everybody.
+Print Assumptions a_file_is_taken_at_once_only_when_nobody_waits.
+Print Assumptions the_longest_waiter_is_next.
+Print Assumptions a_turn_that_stops_waiting_changes_nothing_for_the_others.
+Print Assumptions a_file_is_given_back_once.
+Print Assumptions asking_without_waiting_is_the_same_question.
+Print Assumptions waits_never_form_a_circle.
+Print Assumptions somebody_ahead_is_always_at_work.
+Print Assumptions a_refusal_names_a_real_circle.
+Print Assumptions a_real_circle_is_refused.
+Print Assumptions a_fiber_without_files_is_never_refused.
+Print Assumptions a_waiter_sees_only_the_turns_before_it.
+Print Assumptions one_more_fiber_adds_one_turn_behind_it.
+Print Assumptions a_waiting_turn_is_never_lost.
+Print Assumptions without_the_question_two_fibers_wait_for_each_other.
+Print Assumptions the_second_of_two_opposite_fibers_is_refused.

@@ -15,7 +15,7 @@ let store_error error_value =
   let code = Read.error_code_of_journal error_value in
   let status = match code with
     | Read.Store_missing -> `Not_found
-    | Invalid_scope | Invalid_query | Invalid_keeper -> `Bad_request
+    | Invalid_scope | Invalid_observation | Invalid_query | Invalid_keeper -> `Bad_request
     | Cursor_store_mismatch | Cursor_ahead | Conflicting_uuid -> `Conflict
     | Store_corrupt | Sequence_exhausted | Io_failed | Directory_prepare_failed
     | Store_unavailable | Commit_unconfirmed -> `Service_unavailable in

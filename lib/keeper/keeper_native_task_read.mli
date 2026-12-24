@@ -2,7 +2,7 @@
     distinct from journal records/publications and private runtime/input owners.
     No decoder constructs any of those capabilities. *)
 type error_code =
-  | Store_missing | Invalid_scope | Cursor_store_mismatch | Cursor_ahead
+  | Store_missing | Invalid_scope | Invalid_observation | Cursor_store_mismatch | Cursor_ahead
   | Store_corrupt | Conflicting_uuid | Sequence_exhausted | Io_failed
   | Directory_prepare_failed | Store_unavailable | Commit_unconfirmed
   | Invalid_query | Invalid_keeper

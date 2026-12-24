@@ -1,4 +1,4 @@
-(* GET /api/v1/runtime/resolved names the keeper fleet in two places: one
+(* The runtime view names the keeper fleet in two places: one
    assignment row per keeper, and the lanes those assignments resolve to. The
    fleet is every keeper with metadata in the keeper directory and every
    keeper [runtime.assignments] names. *)
@@ -84,30 +84,42 @@ let with_fleet ~directory_keepers f =
        f config)
 ;;
 
-let resolved config =
-  Server_dashboard_runtime_resolved_json.build
-    ~generated_at_iso:"2026-09-30T00:00:00Z"
-    ~config
+module View = Runtime_resolved_view
+
+let load config = View.load ~now:0. ~config
+
+let assignment_rows (view : View.t) =
+  List.map
+    (fun ({ keeper; assignment_source; resolved } : View.assignment) ->
+       ( keeper
+       , (match assignment_source with
+          | Runtime_dispatch_lanes.Explicit -> "explicit"
+          | Default -> "default")
+       , match resolved with
+         | Assignment_lane id -> id
+         | Assignment_unavailable _ | Assignment_missing -> failf "%s has no lane" keeper ))
+    view.assignments
 ;;
 
-let assignment_rows json =
-  Yojson.Safe.Util.(json |> member "assignments" |> to_list)
-  |> List.map (fun row ->
-    Yojson.Safe.Util.
-      ( row |> member "keeper" |> to_string
-      , row |> member "assignment_source" |> to_string
-      , row |> member "resolved" |> member "id" |> to_string ))
+let lanes (view : View.t) =
+  List.map
+    (fun (lane : View.lane) ->
+       ( lane.lane_id
+       , match lane.origin with
+         | Runtime_dispatch_lanes.Declared -> true
+         | From_assignment -> false ))
+    view.lanes
 ;;
 
-let lanes json =
-  Yojson.Safe.Util.(json |> member "lanes" |> to_list)
-  |> List.map (fun lane ->
-    Yojson.Safe.Util.(lane |> member "id" |> to_string, lane |> member "declared" |> to_bool))
+let row (view : View.t) id =
+  match List.find_opt (fun (row : View.runtime) -> row.runtime_id = id) view.runtimes with
+  | Some row -> row
+  | None -> failf "no row for runtime %s" id
 ;;
 
 let test_every_keeper_has_a_row_and_its_lane () =
   with_fleet ~directory_keepers:[ "both"; "rider" ] @@ fun config ->
-  let json = resolved config in
+  let view = load config in
   check
     (list (triple string string string))
     "one row per keeper in the directory or the assignments"
@@ -115,12 +127,12 @@ let test_every_keeper_has_a_row_and_its_lane () =
     ; "both", "explicit", "main"
     ; "rider", "default", "main"
     ]
-    (assignment_rows json);
+    (assignment_rows view);
   check
     (list (pair string bool))
     "each order is listed once, whether or not a row resolves to it"
     [ "main", true; "sol", true; "small", true ]
-    (lanes json)
+    (lanes view)
 ;;
 
 (* RFC exact-lane-walks-one-slot-list: every runtime's row says which kind
@@ -128,19 +140,16 @@ let test_every_keeper_has_a_row_and_its_lane () =
    the other official clients are CLI slots; the rest are HTTP slots. *)
 let test_every_runtime_row_names_its_exact_slot_kind () =
   with_fleet ~directory_keepers:[] @@ fun config ->
-  let rows = Yojson.Safe.Util.(resolved config |> member "runtimes" |> to_list) in
+  let view = load config in
   let kind id =
-    Yojson.Safe.Util.(
-      List.find (fun row -> row |> member "id" |> to_string = id) rows
-      |> member "exact_slot_kind"
-      |> to_string)
+    match (row view id).exact_slot_kind with
+    | Exact_cli -> "cli"
+    | Exact_http -> "http"
   in
   check (list (pair string string)) "each row's kind"
     [ "fleet_claude.sonnet", "cli"; "fleet_codex.gpt-5.6-sol", "cli"; "fleet_http.small", "http" ]
     (List.map (fun id -> id, kind id)
-       [ "fleet_claude.sonnet"; "fleet_codex.gpt-5.6-sol"; "fleet_http.small" ]);
-  check bool "no exact_slot_group field is written" true
-    (List.for_all (fun row -> Yojson.Safe.Util.member "exact_slot_group" row = `Null) rows)
+       [ "fleet_claude.sonnet"; "fleet_codex.gpt-5.6-sol"; "fleet_http.small" ])
 ;;
 
 let () =
@@ -156,22 +165,14 @@ let () =
             `Quick
             test_every_runtime_row_names_its_exact_slot_kind
         ; test_case
-            "resolved image admission distinguishes unreported declarations"
+            "an image reaches a runtime that declares it and one whose client takes it"
             `Quick
             (fun () -> with_fleet ~directory_keepers:[] @@ fun config ->
-               let open Yojson.Safe.Util in
-               let rows = resolved config |> member "runtimes" |> to_list in
-               let row id = List.find (fun row -> row |> member "id" |> to_string = id) rows in
-               let vision = row "fleet_codex.gpt-5.6-sol" in
+               let view = load config in
                check bool "declared images reach a capable transport" true
-                 (vision |> member "supports_image_input" |> to_bool);
-               check bool "declaration is visible" true
-                 (vision |> member "declared_image_input" |> to_bool);
-               let undeclared = row "fleet_claude.sonnet" in
-               check bool "Claude Code has effective image input without a declaration" true
-                 (undeclared |> member "supports_image_input" |> to_bool);
-               check bool "unreported stays null rather than false" true
-                 (undeclared |> member "declared_image_input" = `Null))
+                 (row view "fleet_codex.gpt-5.6-sol").supports_image_input;
+               check bool "Claude Code takes images without a declaration" true
+                 (row view "fleet_claude.sonnet").supports_image_input)
         ] )
     ]
 ;;

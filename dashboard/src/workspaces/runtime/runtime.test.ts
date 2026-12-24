@@ -189,9 +189,8 @@ type AccountRow = Omit<ProviderUsageScope, keyof AccountFields | 'runtime_ids'>
   & Partial<AccountFields>
   & { readonly runtime_ids: readonly [string, ...string[]] }
 
-/** One row of GET /api/v1/runtime/accounts for an account the runtime config
- *  uses (build_accounts in server_dashboard_runtime_resolved_json.ml): it lists
- *  at least one runtime, and the test's runtime document holds each one. What
+/** One row of `Query.runtimeAccounts` for an account the runtime config uses:
+ *  it lists at least one runtime, and the test's runtime document holds each one. What
  *  a test leaves out reads as a runtime.toml provider row with a configured
  *  credential. */
 function account(row: AccountRow): ProviderUsageScope {
@@ -4319,7 +4318,7 @@ describe('workspaces/runtime', () => {
     await flushUi(30)
     expect(requests.some(requestedRawConfig)).toBe(false)
     // The operator accounts and their history are Admin reads: no tab sent either request.
-    expect(requests.some(({ url }) => isRuntimeAccountsGqlUrl(url) || url.startsWith('/api/v1/runtime/accounts'))).toBe(false)
+    expect(requests.some(({ url }) => isRuntimeAccountsGqlUrl(url))).toBe(false)
     expect(requests.some(({ url }) => isProviderUsageHistoryGqlUrl(url))).toBe(false)
     // A worker has the now tab alone: no tab bar, and a link to limits or
     // usage opens now.
@@ -4402,7 +4401,6 @@ describe('workspaces/runtime', () => {
 
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(requests.some(({ url }) => isRuntimeResolvedGqlUrl(url))).toBe(true))
-    expect(requests.some(({ url }) => url.includes('/api/v1/runtime/resolved'))).toBe(false)
     await flushUi(30)
 
     // Worker never reads the model settings or runtime/config/raw
@@ -4747,7 +4745,6 @@ describe('workspaces/runtime', () => {
       expect(requests.some(({ url }) => isRuntimeResolvedGqlUrl(url))).toBe(true)
       expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
-    expect(requests.some(({ url }) => url.includes('/api/v1/runtime/resolved'))).toBe(false)
     expect(requests.some(({ operation }) => operation === 'modelsScreenQuery')).toBe(false)
     expect(requests.some(requestedRawConfig)).toBe(false)
 

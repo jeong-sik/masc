@@ -15,9 +15,6 @@ type assignment_source =
   | Explicit
   | Default
 
-val assignment_source_to_wire : assignment_source -> string
-(** [explicit] or [default]. *)
-
 val target :
   assignments:(string * string) list ->
   default:string option ->

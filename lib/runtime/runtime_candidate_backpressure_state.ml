@@ -7,16 +7,6 @@ type attempt_failure = Runtime_standing_laws.attempt_failure =
   | Network_transient
   | Provider_timeout
 
-let attempt_failure_to_wire_name = function
-  | Server_error -> "server_error"
-  | Provider_capacity -> "provider_capacity"
-  | Network_transient -> "network_transient"
-  | Provider_timeout -> "provider_timeout"
-
-let attempt_failure_of_wire_name s =
-  List.find_opt (fun v -> String.equal (attempt_failure_to_wire_name v) s)
-    Runtime_standing_laws.all_attempt_failures
-
 type recorder = Keeper_recorder of { keeper_name : string }
 
 let recorder_keeper_name (Keeper_recorder { keeper_name }) = keeper_name

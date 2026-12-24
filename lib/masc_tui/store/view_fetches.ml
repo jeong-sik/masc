@@ -1417,7 +1417,7 @@ let fetches_for_workspace ~force (m : Model.t) =
              (needs_fetch ~force m.work.schedules)
              (Cmd.Get_schedules { cursor = None })
         (* The dive header's runtime label, the chat and the image pills
-           draw the runtime options in runtime/resolved, another Runtime
+           draw the runtime options in [Query.runtimeResolved], another Runtime
            screen read shared through the store. *)
         |> add_if
              (needs_fetch ~force m.runtime.runtime_resolved)

@@ -36,7 +36,7 @@ The front-door promise is level 1. Levels 2-3 are supported surfaces.
 | Remote-safe operator | Working | Supporting | `docs/spec/09-server-transport.md`, `docs/guides/sign-in.md` | auth and release posture still need tightening | keep surface reduced and explicit |
 | Multi-transport matrix | Working but not front-door | Experimental | implementation status appendix, live transport issues | reachable state and reported state can diverge | fix health truth before promotion |
 | Auth and API contract posture | Not done for product promise | Advanced / supporting | — | non-local default is still too weak, REST contract is not crisp | design + narrow hardening slices |
-| Config introspection | Working | Supporting | `masc_config`, `/api/v1/runtime/resolved`, `/api/v1/runtime/config/raw` | dashboard and MCP config read surfaces coexist | keep runtime config read/write contracts consistent |
+| Config introspection | Working | Supporting | `masc_config`, `Query.runtimeResolved`, `/api/v1/runtime/config/raw` | dashboard and MCP config read surfaces coexist | keep runtime config read/write contracts consistent |
 | Release evidence and local proof | Working | Front door | `docs/RELEASE-EVIDENCE.md`, `scripts/release-evidence.sh`, release workflow artifact | deployment-specific proof is still env-gated | keep release/main evidence bundle attached to artifacts |
 | Release and doc truth | Working | Front door | doc truth lane + version truth + agent core pin doc sync | release/doc changes previously bypassed runtime gates | keep build/lint/health tied to release/doc/version changes |
 

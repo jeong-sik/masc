@@ -14,7 +14,7 @@
  * The tool approvals, Keeper asks, Gate rows, Goal confirmations and
  * verifications the screen lists are the shell's (`../../shell/shell-state.ts`).
  *
- * The operator accounts (`/api/v1/runtime/accounts`) are an Admin read
+ * The operator accounts (`Query.runtimeAccounts`) are an Admin read
  * (`../runtime/operator-accounts-read.ts`): another session sends no request
  * and reads them as absent.
  */

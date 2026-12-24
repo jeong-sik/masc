@@ -1784,13 +1784,16 @@ let test_the_default_names_an_order () =
     Alcotest.(check string) "the route is the order" "coding" (Runtime.get_default_route ());
     Alcotest.(check string) "the runtime it enters on is the order's head" "openai.gpt"
       (Runtime.get_default_runtime_id ());
-    let projection = Server_dashboard_runtime_resolved_json.build
-        ~generated_at_iso:"2026-10-02T00:00:00Z"
-        ~config:(Workspace.default_config (Filename.dirname path)) in
-    Alcotest.(check string) "resolved document keeps the configured route"
-      "coding" (projection |> J.member "default_route" |> J.to_string);
-    Alcotest.(check string) "resolved document names its separate entry runtime"
-      "openai.gpt" (projection |> J.member "default_runtime" |> J.member "id" |> J.to_string))
+    let view =
+      Runtime_resolved_view.load ~now:0.
+        ~config:(Workspace.default_config (Filename.dirname path))
+    in
+    Alcotest.(check (option string)) "the resolved view keeps the configured route"
+      (Some "coding") view.default_route;
+    Alcotest.(check (option string)) "the resolved view names its separate entry runtime"
+      (Some "openai.gpt")
+      (Option.map (fun (row : Runtime_resolved_view.runtime) -> row.runtime_id)
+         view.default_runtime))
 ;;
 
 (* An official client whose account declares [seats], or no [max-concurrent]. *)
@@ -3141,36 +3144,31 @@ let test_resolved_rows_carry_their_own_binding () =
       (match Runtime.init_default ~config_path:path with
        | Ok () -> ()
        | Error msg -> Alcotest.failf "runtime init_default failed: %s" msg);
-      let json =
-        Server_dashboard_runtime_resolved_json.build
-          ~generated_at_iso:"2026-09-30T00:00:00Z"
-          ~config:(Workspace.default_config dir)
-      in
+      let view = Runtime_resolved_view.load ~now:0. ~config:(Workspace.default_config dir) in
       let row id =
         match
           List.find_opt
-            (fun row -> String.equal (row |> J.member "id" |> J.to_string) id)
-            (json |> J.member "runtimes" |> J.to_list)
+            (fun (row : Runtime_resolved_view.runtime) -> String.equal row.runtime_id id)
+            view.runtimes
         with
         | Some row -> row
         | None -> Alcotest.failf "no resolved row for %s" id
       in
-      let fields row =
-        ( Yojson.Safe.to_string (J.member "max_output_tokens" row)
-        , Yojson.Safe.to_string (J.member "declared_reasoning_effort" row) )
+      let fields (row : Runtime_resolved_view.runtime) =
+        row.max_output_tokens, row.declared_reasoning_effort
       in
-      Alcotest.(check (list (triple string string string)))
+      Alcotest.(check (list (triple string (option int) (option string))))
         "each row's ceiling and declared effort come from its own binding"
-        [ "effortful", "65536", {|"high"|}; "bigout", "200000", "null"; "think", "null", "null" ]
+        [ "effortful", Some 65536, Some "high"; "bigout", Some 200000, None; "think", None, None ]
         (List.map
            (fun route ->
               let ceiling, effort = fields (row (entry_runtime route)) in
               route, ceiling, effort)
            [ "effortful"; "bigout"; "think" ]);
-      Alcotest.(check (pair string string))
+      Alcotest.(check (option (pair (option int) (option string))))
         "the default runtime's row carries its own binding"
-        ("65536", {|"high"|})
-        (fields (J.member "default_runtime" json)))
+        (Some (Some 65536, Some "high"))
+        (Option.map fields view.default_runtime))
 ;;
 
 let test_max_context_accessor_clamps_to_provider_cap () =

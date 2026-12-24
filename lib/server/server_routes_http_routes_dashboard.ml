@@ -149,27 +149,6 @@ let add_routes ~sw ~clock router =
        "/api/v1/dashboard/execute-output/"
        (handle_execute_output_stream ~sw ~clock)
   |> Server_routes_http_routes_setup.add_routes
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/runtime/resolved" (fun state req reqd ->
-         let json =
-           Server_dashboard_runtime_resolved_json.build
-             ~generated_at_iso:(Masc_domain.now_iso ())
-             ~config:(Mcp_server.workspace_config state)
-         in
-         Http.Response.json_value ~compress:true ~request:req json reqd)
-  (* The operator's accounts: where each credential lives and the usage
-     windows its provider reported. Admin only (RFC
-     operator-quota-under-accounts §4.2); the public document above names no
-     account. *)
-  |> Server_route.get (Server_route.Token_permission Server_provider_usage_history.read_permission) "/api/v1/runtime/accounts" (fun _state _agent_name req reqd ->
-         let json =
-           Server_dashboard_runtime_resolved_json.build_accounts
-             ~generated_at_iso:(Masc_domain.now_iso ())
-         in
-         Http.Response.json_value ~compress:true ~request:req json reqd)
-  (* What only a person can clear (RFC
-     a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told, 제안 2).
-     The list names account scopes, so it takes the accounts read's
-     permission. *)
   |> Server_route.get (Server_route.Token_permission Server_provider_usage_history.read_permission) "/api/v1/runtime/alerts" (fun state _agent_name req reqd ->
          (* One workspace scope names the list and is the one it was read
             under: a read crossing a workspace replacement is refused. *)

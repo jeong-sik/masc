@@ -1478,12 +1478,10 @@ does not establish unsupported image input. Neither do model/provider names,
 older skill instructions, file/artifact failures or account quota errors; diagnose
 those failures separately.
 
-If a model that reads images still rejects direct reading, look at what
-`/api/v1/runtime/resolved` says of it: `supports_image_input` is what a request is
-allowed, and `declared_image_input` is what its table in `runtime.toml` says. A null
-declaration means the table says nothing and the catalog decides; false means it is
-turned off there. A true declaration can still be blocked by a client that cannot
-carry images. This tool does not change the settings.
+If a model that reads images still rejects direct reading, look at what the GraphQL
+field `runtimeResolved` says of it: `supportsImageInput` is what a request is
+allowed. It is false when its table in `runtime.toml` turns image input off, and when
+the client that calls it cannot carry images. This tool does not change the settings.
 
 Connecting an account and a successful text or tool check do not establish that an
 image was read. Verify image delivery with an actual pixel-reading request on that

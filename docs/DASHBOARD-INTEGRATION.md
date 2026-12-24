@@ -43,10 +43,12 @@ status: reference
 - `GET /graphql?query=...` (`Query.modelSettings`)
   - Admin-protected (`CanAdmin`) accounts, services, orders, jobs and Keepers of the
     Models screen ([Accounts, orders and models](guides/models.md))
-- `GET /api/v1/providers`, `GET /api/v1/runtime/resolved`
-  - The accounts and models the server loaded, and what each Keeper calls
+- `GET /api/v1/providers`
+  - The accounts and models the server loaded
+- `GET /graphql?query=...` (`Query.runtimeResolved`)
+  - What each Keeper calls, with the standing of each account and model
 - `GET /graphql?query=...` (`Query.runtimeAccounts`, `Query.providerUsageHistory`)
-  - Admin-protected (`CanAdmin`) operator account usage: current windows per account, with where its credential lives (`credential_source`) and the runtimes that use it (`runtime_ids`), and the daily history
+  - Admin-protected (`CanAdmin`) operator account usage: current windows per account, with where its credential lives (`credentialSource`) and the runtimes that use it (`runtimeIds`), and the daily history
 - `GET /api/v1/runtime/config/raw`
   - runtime config inspector read models
 - `GET /graphql?query=...` (`Query.laneRunsPage`, `Query.laneRun`)

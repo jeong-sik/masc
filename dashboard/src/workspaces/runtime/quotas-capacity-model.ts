@@ -3,7 +3,7 @@
  *
  * All numbers derive strictly from observed ledger metrics (`Query.runtimeMetrics`,
  * `GET /api/v1/dashboard/keeper-costs?window=1440`) and provider-reported quota windows
- * (`GET /api/v1/runtime/accounts`, `Query.providerUsageHistory`).
+ * (`Query.runtimeAccounts`, `Query.providerUsageHistory`).
  *
  * Quota windows do NOT roll over unused percentage across resets: `computePoolEnvelope`
  * models each window cycle as a bounded interval `[start, end, amountPct]` clipped to

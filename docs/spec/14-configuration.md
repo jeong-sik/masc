@@ -137,7 +137,7 @@ max-context = 400000
 
 These values declare deployment intent; they do not prove an account supports
 that window. The resolved MASC window is passed to Codex on start and resume,
-independently of the selected account home's config. `/api/v1/runtime/resolved`
+independently of the selected account home's config. The GraphQL field `runtimeResolved`
 reports the window of each call and whether the settings or the catalog decided it.
 Signing in to an account does not change it.
 

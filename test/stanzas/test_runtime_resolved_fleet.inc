@@ -1,4 +1,4 @@
-; GET /api/v1/runtime/resolved over a fixture keeper directory: one assignment
+; The runtime view over a fixture keeper directory: one assignment
 ; row per keeper and the lanes those rows resolve to.
 
 (test

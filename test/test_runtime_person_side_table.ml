@@ -646,28 +646,29 @@ tools-support = false
             (* The admin accounts read shows the operator's own credential
                state and the usage recorded above. *)
             let accounts =
-              Server_dashboard_runtime_resolved_json.build_accounts
-                ~generated_at_iso:"2026-12-03T00:00:00Z"
-              |> Yojson.Safe.Util.member "provider_usage_windows"
-              |> Yojson.Safe.Util.to_list
+              (Masc.Runtime_accounts_view.load ~now:(Unix.gettimeofday ())).accounts
             in
-            let field name row = Yojson.Safe.Util.(row |> member name |> to_string) in
-            let lists_runtime id row =
-              List.exists
-                (fun runtime_id -> String.equal (Yojson.Safe.Util.to_string runtime_id) id)
-                Yojson.Safe.Util.(row |> member "runtime_ids" |> to_list)
-            in
-            (match List.find_opt (lists_runtime "operator_cli.first") accounts with
+            (match
+               List.find_opt
+                 (fun (account : Masc.Runtime_accounts_view.account) ->
+                    List.mem "operator_cli.first" account.runtime_ids)
+                 accounts
+             with
              | None -> Alcotest.fail "the accounts read lists the operator runtime"
-             | Some row ->
-               Alcotest.(check string)
+             | Some account ->
+               Alcotest.(check bool)
                  "the operator's credential state is its own, not person_scoped"
-                 "client_managed"
-                 (field "credential_state" row));
+                 true
+                 (account.credential_state = Runtime_credential_state.Client_managed));
             Alcotest.(check bool)
               "the accounts read shows the operator's recorded usage"
               true
-              (List.exists (fun row -> String.equal (field "state" row) "reported") accounts);
+              (List.exists
+                 (fun (account : Masc.Runtime_accounts_view.account) ->
+                    match account.usage with
+                    | Reported _ -> true
+                    | Reported_no_windows _ | Not_reported_since_start -> false)
+                 accounts);
             (* The service stops taking the effort of her record. The operator's
                step on the same model and account still answers, and she does not
                get it. *)

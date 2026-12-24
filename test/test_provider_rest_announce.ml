@@ -247,12 +247,12 @@ max-context = 8192
    | _ -> fail "the assignment alert did not clear");
   U.restore ~scope ~now [now, spent rest_retry_after_s];
   check (option (float 0.)) "a stale restore cannot bring back a released model"
-    None (Server_dashboard_runtime_resolved_json.next_standing_change_at ~now)
+    None (Runtime_resolved_view.next_standing_change_at ~now)
 ;;
 
 (* A quota observation without a reset stops showing the runtime exhausted
    at its fallback cap, and nothing is written then. The time the runtime
-   document names for its next change must be that end, or the loop sleeps
+   view names for its next change must be that end, or the loop sleeps
    past it and the Usage view keeps the stale standing. *)
 let test_an_observation_without_a_reset_names_its_end_as_the_next_change () =
   Eio_main.run @@ fun env ->
@@ -285,7 +285,7 @@ let test_an_observation_without_a_reset_names_its_end_as_the_next_change () =
       match Runtime_quota_window.rest ~scope ~now with
       | Some (Runtime_quota_window.Observed_until ends_at) ->
         check (option (float 0.0)) "the next change is the observation's end" (Some ends_at)
-          (Server_dashboard_runtime_resolved_json.next_standing_change_at ~now)
+          (Runtime_resolved_view.next_standing_change_at ~now)
       | Some (Runtime_quota_window.Reset_stated _) | None ->
         fail "an observation without a reset rests until its fallback cap")
 ;;

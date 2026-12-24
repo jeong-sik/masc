@@ -14,11 +14,6 @@ type assignment_source =
   | Explicit
   | Default
 
-let assignment_source_to_wire = function
-  | Explicit -> "explicit"
-  | Default -> "default"
-;;
-
 (* Mirrors [Keeper_meta_contract.runtime_id_of_meta]: a keeper with no
    [\[runtime.assignments\]] entry (or a blank one) runs on [\[runtime\].default].
    Duplicating that exact fallback here (rather than only reporting explicit

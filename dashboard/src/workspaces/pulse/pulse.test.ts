@@ -164,8 +164,7 @@ type AccountRow = Omit<ProviderUsageScope, AccountFields | 'runtime_ids'>
   & Partial<Pick<ProviderUsageScope, AccountFields>>
   & { readonly runtime_ids: readonly [string, ...string[]] }
 
-/** GET /api/v1/runtime/accounts for accounts the runtime config uses
- *  (build_accounts in server_dashboard_runtime_resolved_json.ml): each lists
+/** `Query.runtimeAccounts` for accounts the runtime config uses: each lists
  *  at least one runtime. A row a test leaves partial reads as a runtime.toml
  *  provider row. */
 function accountsOf(rows: readonly AccountRow[]): RuntimeAccountsPayload {
@@ -1207,7 +1206,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataRuntimeMetricsQuery')).toBe(false)
     // The operator accounts are an Admin read: a worker sends none and sees
     // the open turns alone on the Quotas line.
-    expect(requestedUrls.some((u) => isRuntimeAccountsGqlUrl(u) || u.includes('/api/v1/runtime/accounts'))).toBe(false)
+    expect(requestedUrls.some(isRuntimeAccountsGqlUrl)).toBe(false)
     expect(requestedUrls.some((u) => isProviderUsageHistoryGqlUrl(u))).toBe(false)
     const parts = view.container.querySelectorAll('[data-testid="pulse-quotas-line"] [data-part]')
     expect(Array.from(parts, (el) => el.getAttribute('data-part'))).toEqual(['open_turns'])

@@ -256,7 +256,7 @@ grep -rnE \
   -e '(masc_keeper_event_bus_drain_total|background_poll|masc_keeper_clear|session_record_started)' \
   -e '(dashboardShell|DashboardShell|dashboardTools|DashboardTool|[rR]untimeDefault|setupInventory|Setup(Inventory|Integration|CredentialKind|HostLogin|Support))' \
   -e '([mM]ergedActivity|Preset(Lane|Snapshot|BoolSetting|IntSetting|SavedSettingState|PreservedLaneSetting|SkippedLane)|KeeperMemory(ChangesSinceStart|PassChanges))' \
-  -e '(^|[^a-zA-Z0-9_/-])(preset|lanes)([^a-zA-Z0-9_/-]|$)' \
+  -e '(^|[^a-zA-Z0-9_/-]|%[0-9A-Fa-f][0-9A-Fa-f]|\\[nrt])(preset|lanes)([^a-zA-Z0-9_/-]|$)' \
   -e '/api/v1/dashboard/(shell|project-snapshot|execution|execution/publication|execution-trust|bootstrap|goals/candle|tasks/search-text|tasks/detail|tasks/deletions|tasks/deletions/retry|telemetry|telemetry/summary|tools|board|config|exact-lane-runs|gate|keeper-costs|nav-event|provider-usage-history|runtime-probe|scheduled-automation|standalone-lanes|tool-quality|workspace|workspace-memory-(context|inventory|ledger))([^a-zA-Z_-]|$)' \
   -e '/api/v1/keepers/[^/]+/(metrics|board-attention/status|chat/history/initial-reply|file-changes|trajectory|transitions|lifecycle|eval|state-diagram|clear)([^a-zA-Z/_-]|$)' \
   -e 'MASC_KEEPER_MEMORY_OS_(RECALL|LIBRARIAN)' \
@@ -277,9 +277,10 @@ grep -rnE \
   "$WATCHERS"
 ```
 
-아무것도 나오지 않으면 이 폴더에는 이 이름을 그대로 적은 줄이 없습니다. **이름을 나눠 적은 앱은 나오지
-않습니다.** 예를 들어 `/api/v1/dashboard`를 변수에 두고 `/shell`만 적은 앱입니다. 그런 앱이 있으면 위의 표와
-직접 견줍니다.
+아무것도 나오지 않으면 이 폴더에는 이 이름을 그대로 적은 줄이 없습니다. **이름을 나누거나 바꿔 적은 앱은 나오지
+않습니다.** 예를 들어 `/api/v1/dashboard`를 변수에 두고 `/shell`만 적거나, 주소의 `/`를 `\/`로 적은 앱입니다. 그런
+앱이 있으면 위의 표와 직접 견줍니다. 폴더 안의 심볼릭 링크도 따라가지 않습니다. 링크가 가리키는 폴더는 `WATCHERS`에
+그 경로를 적어 한 번 더 찾습니다.
 
 나온 줄이 모두 고칠 줄은 아닙니다. 0.90.0에도 있는 이름이 함께 나옵니다. 다음과 같이 보고 고칩니다.
 
@@ -306,7 +307,8 @@ grep -rnE \
 - `dashboardShell`, `dashboardTools`, `setupInventory`, `preset`, `mergedActivityConnection`과 `Dashboard`, `Setup`,
   `Preset`, `MergedActivity`로 시작하는 타입은 이름이 남고 안의 칸이나 값이 줄었습니다. 그 쿼리나 fragment가 위 표의
   칸이나 값을 쓰는지 봅니다. 표에 타입째 없어진다고 적힌 것은 모두 고칩니다.
-- `lanes`는 이벤트 이름일 때만 고칩니다. 위의 「Add-on이 바뀐 것을 `lanes` 이벤트로 알던 앱」을 봅니다.
+- `lanes`는 이벤트 이름이거나 `preset` 쿼리 안에 있을 때만 고칩니다. 이벤트면 위의 「Add-on이 바뀐 것을 `lanes`
+  이벤트로 알던 앱」을 보고, 쿼리면 그 안에서 `available`, `slots`, `thinking`, `maxOutputTokens`를 묻는지 봅니다.
 - `maxOutputTokens`, `pollIntervalSec`, `poll_interval_sec`가 나오면 프리셋이나 iMessage 연결을 읽는 줄인지
   보고, 맞으면 위의 타입 표대로 고칩니다.
 - `runtimeResolved`도 이름은 남고 안의 칸이 줄었습니다. 위 표의 칸을 묻는지 봅니다.

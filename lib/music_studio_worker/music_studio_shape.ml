@@ -9,12 +9,27 @@ let read shape = shape.read
 
 let typed kind more : Yojson.Safe.t = `Assoc (("type", `String kind) :: more)
 
+let letters text =
+  let rec from at found =
+    if at >= String.length text then List.rev found
+    else
+      let letter = String.get_utf_8_uchar text at in
+      from (at + Uchar.utf_decode_length letter) (Uchar.utf_decode_uchar letter :: found) in
+  from 0 []
+
+(* The wide blank of a Korean keyboard (U+3000) is a blank, too. *)
+let is_blank = Uucp.White.is_white_space
+
+let blank_at_an_end text =
+  let letters = letters text in
+  List.exists is_blank (List.take 1 letters @ List.take 1 (List.rev letters))
+
 let text_of ?longest () =
   let more = match longest with Some longest -> [ "maxLength", `Int longest ] | None -> [] in
   { schema = typed "string" (("minLength", `Int 1) :: more);
     read = fun name value -> match value with
       | `String text ->
-        if String.trim text = "" then Error (name ^ " must not be blank")
+        if List.for_all is_blank (letters text) then Error (name ^ " must not be blank")
         else if not (String_util.is_valid_utf8 text) then Error (name ^ " must be UTF-8")
         else (match longest with
             | Some longest when String_util.utf8_length text > longest ->

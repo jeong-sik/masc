@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for the requests that an add-on worker keeps
+;; until they are judged (proofs/kept_requests/KeptRequestLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_kept_request_laws)
+ (public_name masc.kept_request_laws)
+ (wrapped false))

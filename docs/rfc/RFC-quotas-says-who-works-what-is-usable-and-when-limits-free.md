@@ -445,9 +445,9 @@ Keeper       확인된 계정 없음 e
 - 12-03 결정대로 켜기·끄기는 RunPod autoscale 에 맡긴다. masc 에 Pod 수명 코드를 넣지 않는다.
 - 한도 탭의 RunPod 계정 줄에 셋을 보인다.
   - 잔액: 새 `usage-read` 모양 `runpod-balance` 가 `GET https://api.runpod.io/v2/billing/balance` 를 읽는다(§2 출처 3, Q2).
-  - worker 대기·실행 수: 이미 있는 `healthcheck.url` 응답의 `workers{idle,running}` 을 읽는다(출처 4). 유료 worker 를 깨우지 않는 길이다.
+  - worker 대기·실행 수: `https://api.runpod.ai/v2/<endpoint-id>/health` 응답의 `workers{idle,running}` 을 읽는다(출처 4). 유료 worker 를 깨우지 않는 길이다. 이 주소를 적을 설정 칸은 구현할 때 만든다.
   - 「선언됨 · lane 없음」 칩(D6). 서버 로그의 binding 경고만으로는 운영자가 알 수 없었다.
-- 같은 호스트 규칙: 다섯 모양은 지금 가드를 그대로 둔다. `runpod-balance` 모양만 #56702 의 healthcheck 처럼 운영자가 적은 호스트를 받는다. 키에 `billing:read` scope 가 필요하다는 것을 설정 문서에 적는다.
+- 같은 호스트 규칙: 다섯 모양은 지금 가드를 그대로 둔다. `runpod-balance` 모양만 운영자가 적은 호스트를 받는다. 키에 `billing:read` scope 가 필요하다는 것을 설정 문서에 적는다.
 - 시간당 지출(`GET /v2/account/limits`)은 넣지 않는다. URL 이 하나 더 필요하고, 조직 계정은 403 이다. 잔액으로 운영자의 질문(얼마 남았나)에 답한다.
 
 ### D10 Pulse
@@ -691,7 +691,7 @@ R — 디스패처가 같은 함수를 부른다(A1 병합 뒤 `main` 에서, �
 
 stack 3 — 한도 탭(A1 병합 뒤 `main` 에서. B4 가 A1 의 필드를 읽는다):
 1. A2 Anthropic 응답 헤더를 분당 갈래로 잇는다(D5-1).
-2. A4 `usage-read` 모양 `runpod-balance` 와 healthcheck worker 수(D9). Q2 확인 뒤.
+2. A4 `usage-read` 모양 `runpod-balance` 와 worker 수(D9). Q2 확인 뒤.
 3. B4 한도 탭(D5-3·D6·D9 화면). 둘로 나눈다(12-11).
    - B4a 리셋이 지난 창의 값을 지우고 창마다 관측 시각을 단다(D5-3). 서버 필드가 필요 없어 A2 보다 먼저 `main` 에서 연다. 한도 탭은 리셋이 지난 `%` 창을 이미 「리셋 경과 · 대기」로 적었고, 계정 서랍과 달러·잔액 창은 옛 값을 그대로 적었다.
    - B4b 줄마다 가장 빠듯한 한도 하나(D6)와 RunPod 줄(D9). A2·A4 가 병합된 뒤 연다.

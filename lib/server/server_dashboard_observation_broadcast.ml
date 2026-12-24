@@ -92,7 +92,6 @@ let observations = function
   | Dataset (Memory_health { keeper = name }) ->
       keeper name [`Keeper_memory_health]
   | Dataset Verification_requests -> workspace [`Verification_requests]
-  | Dataset Runtime_probe -> workspace [`Runtime_probe]
   | Dataset Runtime_config -> workspace [`Runtime_resolved; `Tools; `Skills]
   | Dataset (Provider_usage | Provider_standing | Account_emails) ->
       workspace [`Runtime_resolved]

@@ -196,79 +196,24 @@ endpoint = "https://example.invalid"
   | Error errors -> Alcotest.(check bool) "request path typo identifies its provider field"
       true (refused_at "providers.first.request_path" errors)
 
-let healthcheck =
-  Alcotest.testable Runtime_schema.pp_healthcheck Runtime_schema.equal_healthcheck
-
-let healthcheck_or_fail = function
-  | Ok value -> value
-  | Error message -> Alcotest.fail message
-
-let test_provider_fields_are_declared_and_healthcheck_is_retained () =
-  let config extra = provider_named "first" ^
-    "[providers.first.healthcheck]\npath = \"/health\"\n" ^ extra in
-  let valid = parse_config (config "") in
-  Alcotest.(check (option healthcheck)) "healthcheck remains retained provider metadata"
-    (Some (healthcheck_or_fail (Runtime_schema.healthcheck_path "/health")))
-    (List.hd valid.providers).Runtime_schema.healthcheck;
-  match Runtime_toml.parse_string (config "[providers.first.log]\nlevel = \"debug\"\n") with
+let test_undeclared_provider_table_is_refused () =
+  match
+    Runtime_toml.parse_string
+      (provider_named "first" ^ "[providers.first.log]\nlevel = \"debug\"\n")
+  with
   | Ok _ -> Alcotest.fail "undeclared provider log table was accepted"
   | Error errors -> Alcotest.(check bool) "unsupported table has its exact provider path"
       true (refused_at "providers.first.log" errors)
 
-(* A Runpod Serverless endpoint starts a paid worker to answer its own model
-   list and states its status on another host, so [url] may name any https
-   host. The probe sends the provider's key there, so plain http is refused,
-   and a misspelled key is refused rather than falling back to the model list. *)
-let test_healthcheck_names_a_path_or_an_https_url () =
-  let config table = provider_named "first" ^ "[providers.first.healthcheck]\n" ^ table in
-  let declared text = (List.hd (parse_config text).providers).Runtime_schema.healthcheck in
-  let status_url = "https://api.runpod.ai/v2/abc123/health" in
-  let status = Some (healthcheck_or_fail (Runtime_schema.healthcheck_url status_url)) in
-  Alcotest.(check (option healthcheck)) "a url on another host is kept as written" status
-    (declared (config (Printf.sprintf "url = %S\n" status_url)));
-  Alcotest.(check (option healthcheck)) "an inline table is read the same way" status
-    (declared
-       (provider_named "first" ^ Printf.sprintf "healthcheck = { url = %S }\n" status_url));
-  Alcotest.(check (option healthcheck)) "an empty table declares no healthcheck" None
-    (declared (config ""));
-  (match Runtime_toml.parse_string
-           (config {|url = "http://status.invalid/ready?signature=fixture-healthcheck-marker"
-|}) with
-   | Ok _ -> Alcotest.fail "a plain http healthcheck URL was accepted"
-   | Error errors ->
-     Alcotest.(check bool) "the invalid URL is reported at its provider field" true
-       (refused_at "providers.first.healthcheck.url" errors);
-     Alcotest.(check bool) "the validation error keeps the URL private" false
-       (List.exists
-          (fun (err : Runtime_toml.parse_error) ->
-            String_util.contains_substring err.message "fixture-healthcheck-marker")
-          errors));
+(* 0.92.0 and earlier wrote this table when they connected an account. *)
+let test_a_healthcheck_of_an_earlier_version_is_read_past () =
+  let without = parse_config (provider_named "first") in
   List.iter
-    (fun (label, table, field) ->
-      match Runtime_toml.parse_string (config table) with
-      | Ok _ -> Alcotest.failf "%s was accepted" label
-      | Error errors ->
-        Alcotest.(check bool) (label ^ " is refused at " ^ field) true
-          (refused_at field errors))
-    [ ("a url without a host", "url = \"/v2/abc123/health\"\n", "providers.first.healthcheck.url")
-    ; ( "a url with a trailing space"
-      , "url = \"https://api.runpod.ai/v2/abc123/health \"\n"
-      , "providers.first.healthcheck.url" )
-    ; ("a relative path", "path = \"health\"\n", "providers.first.healthcheck.path")
-    ; ( "a path and a url together"
-      , "path = \"/models\"\nurl = \"https://api.runpod.ai/v2/abc123/health\"\n"
-      , "providers.first.healthcheck" )
-    ; ( "a misspelled url key"
-      , "ulr = \"https://api.runpod.ai/v2/abc123/health\"\n"
-      , "providers.first.healthcheck.ulr" )
-    ; ( "another key beside a valid path"
-      , "path = \"/models\"\ninterval-s = 30\n"
-      , "providers.first.healthcheck.interval-s" )
-      (* One load reports every problem: the url is checked although path
-         already failed. *)
-    ; ( "a plain http url beside a mistyped path"
-      , "path = 1\nurl = \"http://api.runpod.ai/v2/abc123/health\"\n"
-      , "providers.first.healthcheck.url" )
+    (fun (label, text) ->
+      Alcotest.(check bool) (label ^ " changes nothing") true
+        (Runtime_schema.equal_config without (parse_config (provider_named "first" ^ text))))
+    [ "the table MASC wrote", "[providers.first.healthcheck]\npath = \"/models\"\n"
+    ; "an inline table", "healthcheck = { url = \"https://example.invalid/health\" }\n"
     ]
 
 let test_unknown_provider_fields_are_refused_in_all_table_forms () =
@@ -425,10 +370,10 @@ let () =
     [ ( "namespaces"
       , [ Alcotest.test_case "provider request path retains its decoder" `Quick
             test_provider_request_path_survives_unknown_key_validation
-        ; Alcotest.test_case "provider fields retain supported healthcheck metadata" `Quick
-            test_provider_fields_are_declared_and_healthcheck_is_retained
-        ; Alcotest.test_case "healthcheck names a path or an https url" `Quick
-            test_healthcheck_names_a_path_or_an_https_url
+        ; Alcotest.test_case "undeclared provider table is refused" `Quick
+            test_undeclared_provider_table_is_refused
+        ; Alcotest.test_case "a healthcheck of an earlier version is read past" `Quick
+            test_a_healthcheck_of_an_earlier_version_is_read_past
         ; Alcotest.test_case "unknown provider fields in all table forms" `Quick
             test_unknown_provider_fields_are_refused_in_all_table_forms
         ; Alcotest.test_case "provider typo is refused by the file loader" `Quick

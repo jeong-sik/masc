@@ -15309,6 +15309,28 @@ let models_metrics_query_field =
                  ~bucket_minutes:(Option.value bucket_minutes ~default:0)
                |> Result.map_error Gql_field_error.failed))
 
+(* Executes on a pool domain ([Graphql_execution.create]'s [pool_fields]): the
+   root reads the runtime snapshot, the quota cells and the slots of each
+   account held in memory, looks for each program of a client once and lists
+   the keeper directory, and every field below it takes its value from what the
+   root read. A field added below it that reaches state of the main domain
+   breaks that. *)
+let runtime_resolved_query_field =
+  Schema.io_field "runtimeResolved"
+    ~typ:(Schema.non_null runtime_resolved_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match authorize_entry info.ctx ~parent:"Query" ~field:"runtimeResolved" with
+      | Error msg -> Error msg
+      | Ok live ->
+          Ok
+            { rr_generated_at = Masc_domain.now_iso ()
+            ; rr_view =
+                Runtime_resolved_view.load
+                  ~now:(Time_compat.now ())
+                  ~config:live.workspace_config
+            })
+
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -15318,7 +15340,9 @@ let execution =
     ~pool_fields:
       (keepers_query_fields @ patchbay_query_fields @ lane_addons_bundle.pool_fields
       @ gate_bundle.pool_fields
-      @ [ world_memory_and_skills_fields.world_memory_field ])
+      @ [ world_memory_and_skills_fields.world_memory_field
+        ; runtime_resolved_query_field
+        ])
     ~read_first_fields:[ models_metrics_query_field ]
     ([ Schema.io_field "node"
         ~typ:node_typ
@@ -15841,25 +15865,7 @@ let execution =
                          ; arr_record_errors =
                              List.length inventory.record_errors
                          })))
-    ; Schema.io_field "runtimeResolved"
-        ~typ:(Schema.non_null runtime_resolved_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            authorize_entry info.ctx ~parent:"Query" ~field:"runtimeResolved"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (* Reads the runtime snapshot and the quota cells held in
-                 memory, looks for each program of a client once, and lists
-                 the keeper directory, as the REST builder does. *)
-              Ok
-                { rr_generated_at = Masc_domain.now_iso ()
-                ; rr_view =
-                    Runtime_resolved_view.load
-                      ~now:(Time_compat.now ())
-                      ~config:live.workspace_config
-                })
+    ; runtime_resolved_query_field
     ; Schema.io_field "modelSettings"
         ~typ:(Schema.non_null model_types.settings)
         ~args:Arg.[]

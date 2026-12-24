@@ -903,6 +903,7 @@ let test_other_roots_execute_on_the_pool () =
     ; "laneAddons { __typename ... on LaneAddonsSnapshot { instances { instanceId } rows { rowId } } }"
     ; "scheduledAutomation { __typename ... on ScheduledAutomationPage { requestCount runnerStatus } }"
     ; "worldMemory { state indexCount claims { claimId claim facets proposals { keeperId } } writers { errorCount } }"
+    ; "runtimeResolved { defaultRoute runtimes { runtimeId credentialState } lanes { laneId runtimeIds } exactLanes { __typename } assignments { keeper assignmentSource resolved { __typename } } }"
     ]
   in
   let answers () =

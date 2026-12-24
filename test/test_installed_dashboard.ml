@@ -251,33 +251,22 @@ let test_read_only_install () = with_fixture (fun _ root binary _ ->
       List.iter (fun dir -> Unix.chmod dir 0o555) dirs;
       check (result string error) "read-only installed release serves" (Ok "<p>exact release</p>")
         (load_body (bound binary) "index.html")))
-(* Read the executable list actually checked by the offline install smoke.  A
-   new smoke companion must be accepted by the real receipt parser, not merely
-   by a second hard-coded fixture list. *)
+(* The offline install smoke checks the executables this list names.  A new one
+   must be accepted by the real receipt parser, not merely by a second
+   hard-coded fixture list. *)
 let smoke_companions () =
-  let input = open_in "../scripts/install-smoke.sh" in
-  Fun.protect ~finally:(fun () -> close_in input) (fun () ->
-    let prefix = "for a in masc " in
-    let rec find () =
-      match input_line input with
-      | line when String.starts_with ~prefix line ->
-        (match String.index_opt line ';' with
-         | None -> fail "install smoke executable loop has no terminator"
-         | Some stop ->
-           let start = String.length "for a in " in
-           let names = String.sub line start (stop - start)
-             |> String.split_on_char ' '
-             |> List.filter (fun name -> name <> "") in
-           check bool "smoke includes primary executable" true (List.mem "masc" names);
-           check int "smoke executable names are unique" (List.length names)
-             (List.length (List.sort_uniq String.compare names));
-           let companions = List.filter (fun name -> name <> "masc") names in
-           check bool "smoke names companions" true (companions <> []);
-           companions)
-      | _ -> find ()
-      | exception End_of_file -> fail "install smoke executable loop not found"
-    in
-    find ())
+  let open Yojson.Safe.Util in
+  let names =
+    Yojson.Safe.from_file "../scripts/release-companions.json"
+    |> member "executables" |> to_list
+    |> List.map (fun entry -> entry |> member "asset_name" |> to_string)
+  in
+  check bool "smoke includes primary executable" true (List.mem "masc" names);
+  check int "smoke executable names are unique" (List.length names)
+    (List.length (List.sort_uniq String.compare names));
+  let companions = List.filter (fun name -> name <> "masc") names in
+  check bool "smoke names companions" true (companions <> []);
+  companions
 
 let test_smoke_companions_accepted () =
   let names = smoke_companions () in

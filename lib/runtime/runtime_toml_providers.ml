@@ -374,48 +374,6 @@ let usage_read_url_field ~path ~(transport : Runtime_schema.transport) tbl =
        Error (error (path ^ ".url") "url must be an absolute https:// URL"))
 ;;
 
-let healthcheck_path_key = "path"
-let healthcheck_url_key = "url"
-let healthcheck_keys = [ healthcheck_path_key; healthcheck_url_key ]
-
-let healthcheck_field ~path tbl key make =
-  match typed_find "a string" path tbl key Otoml.get_string with
-  | Error _ as error -> error
-  | Ok None -> Ok None
-  | Ok (Some raw) ->
-    (match make raw with
-     | Ok healthcheck -> Ok (Some healthcheck)
-     | Error message -> Error (error (path ^ "." ^ key) message))
-;;
-
-(* Unlike usage-read, [url] may name any host: a Runpod Serverless endpoint
-   answers its status on api.runpod.ai, while its own model list starts a
-   paid worker. An [Error] below always means the key is present, so every
-   problem in the table is reported in one load. *)
-let parse_healthcheck ~path healthcheck_tbl entries =
-  let path = path ^ ".healthcheck" in
-  let both = error path "healthcheck declares both path and url; declare one" in
-  let declared =
-    match
-      ( healthcheck_field ~path healthcheck_tbl healthcheck_path_key
-          Runtime_schema.healthcheck_path
-      , healthcheck_field ~path healthcheck_tbl healthcheck_url_key
-          Runtime_schema.healthcheck_url )
-    with
-    | Ok None, Ok None -> Ok None
-    | Ok (Some healthcheck), Ok None | Ok None, Ok (Some healthcheck) ->
-      Ok (Some healthcheck)
-    | Ok (Some _), Ok (Some _) -> Error both
-    | Error errors, Ok None | Ok None, Error errors -> Error errors
-    | Error errors, Ok (Some _) | Ok (Some _), Error errors -> Error (errors @ both)
-    | Error path_errors, Error url_errors -> Error (path_errors @ url_errors @ both)
-  in
-  match unknown_table_keys ~path ~expected:healthcheck_keys entries, declared with
-  | [], declared -> declared
-  | unknown, Ok _ -> Error unknown
-  | unknown, Error errors -> Error (unknown @ errors)
-;;
-
 let parse_credit_url ~path ~transport ~shape tbl =
   let path = path ^ "." ^ usage_read_credit_key in
   match Otoml.find_opt tbl Fun.id [ usage_read_credit_key ] with
@@ -616,7 +574,7 @@ let parse_shared_dispatch ~home ~path ~api_format ~request_path ~account tbl =
 
 let provider_keys =
   [ "enabled"; "display-name"; "provider-name"; "protocol"; "endpoint"; "command"
-  ; "credentials"; "capabilities"; "healthcheck"; "headers"
+  ; "credentials"; "capabilities"; "headers"
   ; "kind"; Runtime_number_key.(name Max_context); Runtime_number_key.(name Max_concurrent)
   ; "account-home"; "request-path"
   ; usage_read_key
@@ -636,7 +594,12 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
   let* () =
     match tbl with
     | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-      (match unknown_table_keys ~path ~expected:provider_keys entries with
+      let read =
+        List.filter
+          (fun (key, _) -> not (List.mem key Keeper_runtime_config.retired_account_tables))
+          entries
+      in
+      (match unknown_table_keys ~path ~expected:provider_keys read with
        | [] -> Ok ()
        | errors -> Error errors)
     | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
@@ -736,18 +699,6 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
          | None -> Ok None
          | Some capabilities_tbl ->
            Result.map Option.some (parse_capabilities ~path capabilities_tbl)
-       in
-       let healthcheck_result =
-         match Otoml.find_opt tbl Fun.id [ "healthcheck" ] with
-         | None -> Ok None
-         | Some ((Otoml.TomlTable entries | Otoml.TomlInlineTable entries) as healthcheck_tbl) ->
-           parse_healthcheck ~path healthcheck_tbl entries
-         | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
-         | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
-         | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
-         | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) ->
-           Error
-             (error (path ^ ".healthcheck") "healthcheck must be a TOML table")
        in
        let usage_read_result = parse_usage_read ~path ~api_format ~credentials ~transport tbl in
        let headers =
@@ -866,7 +817,6 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
         let* truncation = truncation_result in
         let* capabilities = capabilities_result in
         let* enabled_opt = enabled_result in
-        let* healthcheck = healthcheck_result in
         let* connect_timeout_s = connect_timeout_result in
         let* exact_body_timeout_s = exact_body_timeout_result in
         let* wire_kind = wire_kind_result in
@@ -889,7 +839,6 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             ; max_concurrent
             ; account_home
             ; capabilities
-            ; healthcheck
             ; headers
             ; connect_timeout_s
             ; exact_body_timeout_s

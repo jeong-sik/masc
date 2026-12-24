@@ -124,9 +124,10 @@ let test_vertex_endpoint_and_bearer () =
     (Result.is_error (Vertex_endpoint.base_url ~project:"wrong/path" ~location:Global));
   let config = Provider_config.make ~kind:Gemini ~model_id:"gemini-3.7-flash"
       ~base_url:global ~auth_scheme:Bearer_token ~api_key:"fixture-access-token" () in
-  Alcotest.check (Alcotest.list (Alcotest.pair Alcotest.string Alcotest.string))
-    "OAuth bearer is not a Gemini API key" ["Authorization", "Bearer fixture-access-token"]
-    (Provider_config.auth_headers_for_config config);
+  Alcotest.check
+    (Alcotest.result (Alcotest.list (Alcotest.pair Alcotest.string Alcotest.string)) Alcotest.string)
+    "OAuth bearer is not a Gemini API key" (Ok ["Authorization", "Bearer fixture-access-token"])
+    (Provider_config.resolve_auth_headers config);
   Alcotest.check Alcotest.bool "token absent from persistent nonsecret headers" true
     (not (List.mem_assoc "Authorization" config.headers));
   Alcotest.check Alcotest.string "native streaming resource"
@@ -147,7 +148,7 @@ let test_auth_headers_for_kind_and_key_matches_config () =
        in
        check_headers
          (Provider_config.string_of_provider_kind kind)
-         (Provider_config.auth_headers_for_config cfg)
+         (Result.get_ok (Provider_config.resolve_auth_headers cfg))
          (Provider_config.auth_headers_for_kind_and_key ~kind ~api_key:"provider-key"))
     Provider_config.all_provider_kinds
 ;;

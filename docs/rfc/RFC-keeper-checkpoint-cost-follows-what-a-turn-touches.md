@@ -3,7 +3,7 @@ rfc: "keeper-checkpoint-cost-follows-what-a-turn-touches"
 title: "턴 하나의 체크포인트 비용은 그 턴이 만지는 양을 따른다"
 status: Draft
 created: 2026-12-03
-updated: 2026-12-12
+updated: 2026-12-24
 author: claude
 related: ["main-domain-scheduler-latency"]
 ---
@@ -310,7 +310,7 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 
 - 턴의 로드는 `Keeper_context_core.load_context_from_checkpoint_classified` 한 곳이다(`keeper_context_core.ml:213-217`, `keeper_run_context.ml:196-206`). 값은 `ctx_work`·`existing_history_messages`·`resume_agent_core_checkpoint` 로 bridge, hydrate, forecast, 입력 checkpoint producer, approval, driver 로 간다.
 - Claude Code, Codex, ACP 는 체크포인트를 따로 읽지 않는다. driver 의 `initial_messages` 를 받는다.
-- 운영 실측은 아직 없다. #58475 가 턴 로드마다 `checkpoint_load` 시간 줄을 남긴다. 구현은 그 값을 본 뒤 시작한다(사용자 결정).
+- #58475 가 턴 로드마다 `checkpoint_load` 시간 줄을 남긴다. 운영에서 잰 값은 아래 S3f 판정에 있다.
 
 턴 경로의 history 는 닫힌 합이다.
 
@@ -482,7 +482,18 @@ S3d 는 여덟 단계로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8
   - 남기려면 서버를 멈춘 뒤 `turn-records` 와 raw trace 폴더를 함께 저장소 밖으로 옮긴다. 하나만 옮기면 turn 과 raw trace 를 잇는 참조가 끊긴다.
   - 모든 lane 이 seed 를 잃는다. 재시작 뒤 첫 요청은 Librarian 지점이나 `Turn_start` 에서 시작한다.
 - S3c1~S3e 의 판정은 같은 체크포인트에서 꼬리와 전체가 같은 위치, 이름, 자르기를 푸는 시험이다. 성능 판정은 S3f 에서 한다.
-- S3f 판정: 메시지 4만 개 넘는 체크포인트에서 턴의 체크포인트 로드가 1초 아래다. 지금은 5.9~8.5초다.
+- S3f 판정: 메시지 4만 개 넘는 체크포인트에서 턴의 체크포인트 로드가 1초 아래다. S3 앞에서는 5.9~8.5초였다.
+  - 1,101번 가운데 1,085번(98.5%)이 1초 아래다. 운영 서버의 `checkpoint_load` 로그 줄에서 `base` 와 `messages` 를 더한 수가 4만을 넘는 것만 셌다. 꼬리만 읽은 줄의 `messages` 는 해독한 수라서 둘을 더해야 전체 수가 된다. S3f 는 2026-12-23 14:30 에 켠 서버부터 들어 있다.
+
+    | 언제(KST) | 읽은 횟수 | 중앙값 | p90 | 최대 | 1초 넘음 |
+    |---|---:|---:|---:|---:|---:|
+    | S3f 전, 2026-12-23 09:00~14:00 | 363 | 10.5초 | 29.2초 | 72.1초 | 363 |
+    | S3f 뒤, 2026-12-24 01:00~14:22 | 1,101 | 0.08초 | 0.35초 | 4.72초 | 16 |
+
+  - 1초를 넘긴 16번은 모두 08:59 뒤에 있다. 해독한 메시지는 79~1,755개이고, 같은 자리를 읽은 로드들의 중앙값은 62~141ms 다. 이 시간은 CPU 풀을 기다린 시간도 센다.
+  - 승인 해결 턴과 직접 재개 턴은 지금도 전체를 읽는다. `checkpoint_load` 줄을 남기지 않아 이 표에 없다.
+  - 줄 하나는 턴 하나가 아니라 읽기 하나다. 꼬리가 모자라 더 앞에서 다시 읽으면 줄이 또 남는다. S3f 뒤의 이 줄들에는 같은 대화를 5초 안에 더 앞부터 다시 읽은 것이 없었다.
+  - S3f 뒤 숫자에는 그 사이 병합된 다른 PR 의 효과도 섞여 있다.
 
 ## 5. 하지 않는 것
 

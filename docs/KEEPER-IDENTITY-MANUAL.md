@@ -319,6 +319,36 @@ the service, so it asks for no approval. A document too long to show whole
 is stored, and the Keeper reads the rest from its marker with
 `keeper_artifact_read`.
 
+### List Figma folders and files
+
+Figma's MCP server has no tool that lists a team's folders or files. Its REST
+API does. A Keeper reads that API with `keeper_identity_rest`, and does not
+have to be attached to Figma.
+
+1. Make a personal access token in Figma's settings, with the scopes
+   `folders:read` and `file_metadata:read`.
+2. In the Dashboard's Keeper settings, open `시크릿`, leave the scope on this
+   Keeper, and store the token under the name `FIGMA_API_KEY`.
+3. Give the Keeper the team's address and ask for the list. The team ID is
+   the number after `team` in the address of the team's page.
+
+| Read | Takes | Returns |
+|---|---|---|
+| `list_team_folders` | `team_id` | The folders at the top of the team |
+| `list_folder_folders` | `folder_id` | The folders directly inside a folder |
+| `list_folder_files` | `folder_id` | The files directly inside a folder |
+| `file_metadata` | `file_key` | A file's name, its folder, when it was last changed, its address and its version |
+
+These only read, so they normally ask for no approval. A Patchbay
+`[[outside_text]]` rule that asks about `sends_to_network` asks about them
+too. A list holds the folders and files the token's owner can see. Figma also
+sends the address of a preview image and the people who made or changed a
+file; masc does not hand those to the Keeper. A token in
+the shared secrets is used only when that Keeper's commands receive it. A
+`remote_ssh` Keeper receives it when its endpoint's `env_allowlist` has the
+name. Another service is read by the same tool once its declaration has a
+`[rest]` table.
+
 Readers with access to private tool details can view result cards in Keeper
 chat and the tool inspector. Supported searches and lookups include Confluence
 pages, Jira issues, Atlassian Rovo search results, GitHub issues and pull requests,
@@ -908,6 +938,7 @@ file to the distribution copy. The file name and `id` must match.
 | `[authorize_params]` | anything the service asks for beyond the specs |
 | `[[works_on]]` | the arguments that name what a call worked on. Each `{name}` in `id` is filled with that argument of the call, and two calls whose `label` and `id` agree are about the same thing. Example: `label = "PR·이슈"`, `id = "{owner}/{repo}#{pullNumber}"`. `url` is optional, starts with `https://host/` and holds only names that `id` holds. With `opaque = true` a screen shows `label` instead of `id` |
 | `read_tools` | the tools that only read, under the service's own names. A Patchbay `[[outside_text]]` rule takes a tool listed here for `sends_to_network` and any other for `writes_outside`. What the service says of its tools while it runs does not count. Write it before the tables |
+| `[rest]` | what `keeper_identity_rest` can read of this service's REST API. `base_url` is an https address, `token_env` the name of the secret that holds the key, and `token_header` the header that carries it (default `Authorization`). Each read is a `[[rest.reads]]` with `name`, `description` and `path`, and each argument a `[[rest.reads.params]]` with `name`, `in` (`path` or `query`) and `description`. A read's `fields` names what is kept of a JSON answer, at every depth, and an answer that is not JSON is then dropped; without it the answer is given as it is. Only GET. Never write the key's value here. Example: [figma.toml](../config/identity/figma.toml) |
 | `client_setup = "group"` | Load the shared guide from `config/identity-client-setup/<client_group>.toml` with top-level `url`, `limits` and `[[steps]]`. |
 | `[client_setup]` | for a service whose app you make yourself: `url` is the https page that makes it, `limits` what an app made there cannot do. What to do on that page goes in `[[client_setup.steps]]`, in order. `look` is `type_in` (a text field: `value` or `value_from = "callback_url"`, and an optional `button`), `tick` (a checkbox), `press` (a button) or `copy_back` (`fields` brought back to masc); `field` is the page's own label and `say` the instruction. The dashboard's app form draws each step as that control |
 

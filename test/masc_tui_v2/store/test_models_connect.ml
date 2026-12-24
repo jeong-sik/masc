@@ -316,24 +316,18 @@ let test_no_key_is_not_a_refused_key () =
 (* Nothing is connected on this screen yet, and there are two Keepers. *)
 let test_the_first_account () =
   let connect settings = press (letters "claude" @ [ enter ]) (looking settings) in
-  let on_no_order (k : keeper) =
+  let waits (k : keeper) =
     if List.mem k.name [ "planner"; "novelist" ] then
       Some
         {
           k with
-          order = None; follows_default = true; outside_orders = true; next = None;
-          next_after = []; skipped = [];
+          order = None; follows_default = true; next = None; next_after = []; skipped = [];
         }
     else None
   in
-  let answered =
-    { Fixture.blank with keepers = List.filter_map on_no_order Fixture.settings.keepers }
+  let blank =
+    { Fixture.blank with keepers = List.filter_map waits Fixture.settings.keepers }
   in
-  Alcotest.check requests "Keepers that are answered stay with what answers them"
-    (connects "claude-code" Own_login)
-    (snd (connect answered));
-  let waits (k : keeper) = { k with outside_orders = false } in
-  let blank = { answered with keepers = List.map waits answered.keepers } in
   let store, sent = connect blank in
   let first =
     {
@@ -351,7 +345,7 @@ let test_the_first_account () =
       Setting (Set_default { order = "main" });
     ]
   in
-  Alcotest.check requests "when none is, the first order goes along for all of them"
+  Alcotest.check requests "the first order goes along for all of them"
     (connects "claude-code" Own_login ~along)
     sent;
   let had_one =

@@ -36,11 +36,7 @@ function calledBy(settings: ModelSettings, account: string, places: readonly Mod
   const told = places.map((place) => callerSpot(place.in))
   const names = listWords(callers.filter((caller) => !told.includes(callerSpot(caller))).map((caller) => resolveCopy(callerWords(caller))))
   if (places.length > 0) return names === '' ? null : say(`그 밖에 부르는 곳: ${names}.`, `Also called by ${names}.`)
-  if (callers.length > 0) return say(`부르는 곳: ${names}.`, `Called by ${names}.`)
-  // The settings do not say which accounts those call.
-  return settings.keepers.some(({ outsideOrders }) => outsideOrders)
-    ? say('순서를 쓰지 않는 Keeper가 이 계정을 부를 수 있습니다.', 'A Keeper on no order may call this account.')
-    : say('부르는 곳이 없습니다.', 'Nothing calls it.')
+  return callers.length > 0 ? say(`부르는 곳: ${names}.`, `Called by ${names}.`) : say('부르는 곳이 없습니다.', 'Nothing calls it.')
 }
 
 export interface AccountRemovalProps {

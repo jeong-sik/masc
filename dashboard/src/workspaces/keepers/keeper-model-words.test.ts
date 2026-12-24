@@ -27,9 +27,6 @@ const SETTINGS = makeExample({
   keepers: [
     makeKeeper('planner', 'main', { followsDefault: true, next: { order: 'main', step: 0, account: 'codex_work' } }),
     makeKeeper('reviewer', 'review'),
-    // Two that are not on an order: a lane of its own, and the default the file gives the old way.
-    makeKeeper('on-lane', null, { outsideOrders: true }),
-    makeKeeper('on-default', null, { followsDefault: true, outsideOrders: true }),
     makeKeeper('empty', null),
   ],
 })
@@ -102,6 +99,7 @@ it('names the model and account of a call, the order of a Keeper that is not in 
   expect(rowOf(keeper('reviewer', { active_turn: inTurn }))).toContain('sol high · Codex 「work」')
   expect(rowOf(mine)).toContain('sol high · Codex 「work」')
   expect(assignedWords(callNames.value, keeper('new', { runtime_id: null }))).toBeNull()
+  expect(assignedWords(callNames.value, keeper('empty', { runtime_id: CALL }))).toBeNull()
 })
 
 it('says in the header what is called now, by which order, and who answers next in the words of the Models screen', async () => {
@@ -111,17 +109,6 @@ it('says in the header what is called now, by which order, and who answers next 
   expect(view.getByTestId('keeper-model-now').textContent).toBe('지금 부르는 모델sol high · Codex 「work」')
   expect(view.getByTestId('keeper-goes-by').textContent).toBe('모델 순서「main」 순서')
   expect((await view.findByText(/계정을 씁니다/)).textContent).toContain('다음 턴은 sol medium 모델을 부릅니다. Codex 「work」 계정을 씁니다.')
-})
-
-it.each(['on-lane', 'on-default'])('says of a Keeper given its model the old way that it is on no order, and not the id it goes by: %s', async (name) => {
-  serve()
-  await loadCallNames('mount')
-  const old = keeper(name, { runtime_id: CALL })
-  expect(rowOf(old)).toBe('순서를 쓰지 않습니다')
-  const view = headerOf(old)
-  expect(view.getByTestId('keeper-goes-by').textContent).toBe('모델 순서순서를 쓰지 않습니다')
-  expect(view.container.textContent).not.toContain(CALL)
-  expect(assignedWords(callNames.value, keeper('empty', { runtime_id: CALL }))).toBeNull()
 })
 
 it('gives the account of the next turn with its login, and none where nobody is ready', async () => {

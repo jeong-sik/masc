@@ -46,14 +46,8 @@ val last_resort :
 (** The order the turn goes on to when every step of its own fails. [None] while the
     turn is there already, or comes to it with the next step. *)
 
-val is_ready : Wire_models.t -> keeper_position -> bool
-(** Whether the last call on that account answered, or it was not called yet. *)
-
 type outlook =
   | Answers  (** One of its calls goes to an account that is ready. *)
-  | Outside
-      (** None does, and it also calls a model that no order has. The server does
-          not say whether that one is ready. *)
   | Retried  (** Every call it makes goes to an account that did not answer last time. *)
   | Stuck  (** It calls nobody. *)
 

@@ -68,7 +68,6 @@ export function makeKeeper(name: string, order: string | null, over: Partial<Mod
     followsDefault: false,
     next: null,
     nextAfter: [],
-    outsideOrders: false,
     resumesAt: null,
     skipped: [],
     lastAnswered: null,

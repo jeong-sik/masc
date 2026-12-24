@@ -206,16 +206,6 @@ let test_a_whole_name_stands_first () =
   Alcotest.(check (list string)) "the whole name comes first"
     [ "triage"; "triage-night" ] (found "triage")
 
-let test_nothing_is_picked_before_an_account () =
-  let store =
-    Models_store.show (Models_panel.find_keeper "triage") (opened Fixture.blank)
-  in
-  List.iter
-    (fun key ->
-      Alcotest.(check bool) "there is nothing to pick from, so the app has the key" true
-        (Models_keys.press ~page:10 key store = None))
-    [ enter; plain (Char "@"); plain Escape ]
-
 let test_the_other_keys_stay_the_apps () =
   let store = on_order "main" Fixture.settings in
   List.iter
@@ -398,7 +388,6 @@ let () =
           case "the last model" test_the_last_model_stays;
           case "text" test_a_letter_is_text_where_text_is_written;
           case "a whole name" test_a_whole_name_stands_first;
-          case "no account yet" test_nothing_is_picked_before_an_account;
           case "keys of the app" test_the_other_keys_stay_the_apps;
         ] );
       ( "the screen",

@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
 import { makeAccount, makeJob, makeKeeper, makeOrder, makeService, makeSettings, makeStep } from '../../../test-support/model-settings'
-import type { ModelKeeper, ModelStep } from '../model-types'
+import type { ModelStep } from '../model-types'
 import { placesOnlyOf } from '../only-steps'
-import { planFor, turnOf, type Put } from './connect-plan'
+import { planFor, planWords, toSend, turnOf, type Put } from './connect-plan'
 import { stepNumber } from './place-words'
 import { canTakeOut, losesMore, staysBehind, takingOut } from './take-out'
 
@@ -18,11 +18,16 @@ const inOrders = (...orders: ReturnType<typeof makeOrder>[]) => {
   return makeSettings({ orders, services: [...new Set(steps.map(({ service }) => service))].map((service) => makeService(service, accountsOf(service).map((name, place) => makeAccount(name, place)))) })
 }
 
-it('makes the first order only while no Keeper has a model from the old way', () => {
-  const waiting = makeKeeper('writer', null, { followsDefault: true })
-  const plan = (...keepers: ModelKeeper[]) => planFor(makeSettings({ defaultOrder: null, keepers }), GLM).kind
-
-  expect([plan(), plan(waiting), plan(waiting, { ...waiting, outsideOrders: true })]).toEqual(['begin', 'begin', 'untouched'])
+it('sends the default with the first account of a file that names an order it does not have', () => {
+  const settings = makeSettings({
+    running: false, refusal: 'no order is called "main"', orders: [], defaultOrder: null, services: [],
+    keepers: [makeKeeper('planner', null, { followsDefault: true }), makeKeeper('reviewer', null, { followsDefault: false })],
+  })
+  expect(toSend(settings, { service: 'glm', with: { key: 'k' } }, planFor(settings, GLM)).changes).toMatchObject([
+    { change: 'set_order', order: 'main', steps: [{ service: 'glm', ...GLM.suggested }] },
+    { change: 'set_default', order: 'main' },
+    { change: 'assign', keepers: ['reviewer'], order: null },
+  ])
 })
 
 it('goes by the settings of the moment for the model and the place a person picked', () => {
@@ -35,6 +40,12 @@ it('goes by the settings of the moment for the model and the place a person pick
   expect(plan([{ ...main, name: 'renamed' }], 'main')).toEqual({ kind: 'join', order: 'renamed', first: OTHER })
   expect(plan([main], null)).toEqual({ kind: 'left_out' })
   expect(plan([makeOrder('main', [called('glm', 'g')])], null)).toEqual({ kind: 'called', orders: ['main'] })
+})
+
+it('says that an account alone cannot be connected to a file without an order', () => {
+  const words = (...orders: ReturnType<typeof makeOrder>[]) => planWords(makeSettings({ orders }), { kind: 'left_out' }).en
+  expect(words()).toContain('Make a new order first')
+  expect(words(makeOrder('main', [called('codex', 'c')]))).toContain('only connected')
 })
 
 it('gives an account the number it is called at, and none where no other comes before it', () => {

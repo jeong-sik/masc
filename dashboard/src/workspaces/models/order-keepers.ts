@@ -5,7 +5,7 @@ import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
 import { dragged, dragProps, landed } from './dragging'
 import { KeeperReason } from './keeper-reason'
-import { haltOf, hasNoModel, isStuck, type ModelKeeper } from './model-types'
+import { haltOf, isStuck, walksAnOrder, type ModelKeeper } from './model-types'
 import { modelsLine } from './models-read'
 import { useModels } from './models-view'
 import { useInSight } from './use-in-sight'
@@ -91,7 +91,7 @@ export function OrderKeepers({ keepers, jobs, onNewOrder }: {
 
   if (keepers.length + jobs === 0) return null
   // Read off what the server said: a Keeper on its way to this order has no next turn yet, and is not stuck for that.
-  const unanswered = new Set(stored.keepers.filter((keeper) => (isHalted ? !hasNoModel(keeper) : isStuck(keeper))).map(({ name }) => name))
+  const unanswered = new Set(stored.keepers.filter((keeper) => (isHalted ? walksAnOrder(keeper) : isStuck(keeper))).map(({ name }) => name))
   const sorted = inShownOrder(keepers, arrived?.keeper, unanswered)
   const listed = all ? sorted : sorted.slice(0, NAMES_SHOWN)
   const opened = sorted.find((keeper) => keeper.name === open)

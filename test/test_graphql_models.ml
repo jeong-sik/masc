@@ -185,7 +185,7 @@ let query =
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts thinkingSwitch takesTools takesImages makesImages described }
         unknownModelEfforts }
-      keepers { name order followsDefault outsideOrders resumesAt
+      keepers { name order followsDefault resumesAt
         next { order step account runtimeId }
         nextAfter { order step account runtimeId }
         skipped { order step account standing { state cause } }
@@ -1134,7 +1134,7 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
          let keeper = keeper_of settings name in
          List.map
            (fun field -> member field keeper)
-           [ "order"; "followsDefault"; "outsideOrders"; "next"; "nextAfter"; "skipped" ])
+           [ "order"; "followsDefault"; "next"; "nextAfter"; "skipped" ])
       [ "assigned"; "follower" ]
   in
   let nothing_to_follow =
@@ -1160,8 +1160,8 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
   check
     (list (list json))
     "the Keepers have what the file gives them, and one has nothing"
-    [ [ `String "backup"; `Bool false; `Bool false; `Null; `List []; `List [] ]
-    ; [ `Null; `Bool true; `Bool false; `Null; `List []; `List [] ]
+    [ [ `String "backup"; `Bool false; `Null; `List []; `List [] ]
+    ; [ `Null; `Bool true; `Null; `List []; `List [] ]
     ]
     (given refused);
   let corrected = shown settings_text in
@@ -1172,7 +1172,7 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
   check
     (list json)
     "the other one is on an order again, and nobody answers yet"
-    [ `String "main"; `Bool false; `Bool false; `Null; `List []; `List [] ]
+    [ `String "main"; `Bool false; `Null; `List []; `List [] ]
     (List.nth (given corrected) 1)
 ;;
 

@@ -361,7 +361,7 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
     let start read (keeper : View.keeper) =
       match keeper.given with
       | Order start -> read start
-      | Outside_orders | Nothing -> None
+      | Nothing -> None
     in
     let places read keeper =
       Option.value (start (fun start -> Some (read start)) keeper) ~default:[]
@@ -371,11 +371,6 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
         [ field "name" (req string) (fun (keeper : View.keeper) -> keeper.name)
         ; field "order" string (start (fun (start : View.turn_start) -> Some start.order))
         ; field "followsDefault" (req bool) (fun (keeper : View.keeper) -> keeper.follows_default)
-        ; field "outsideOrders" (req bool) (fun (keeper : View.keeper) ->
-            match keeper.given with
-            | Outside_orders -> true
-            | Order { leaves_orders; _ } -> leaves_orders
-            | Nothing -> false)
         ; field "next" keeper_position_type (start (fun (start : View.turn_start) -> start.next))
         ; field "nextAfter" (all keeper_position_type)
             (places (fun (start : View.turn_start) -> start.next_after))

@@ -63,19 +63,15 @@ let order view columns (order : order) =
         order.steps;
     ]
 
-let without_order view (apart : Models_rows.apart) =
-  match Models_rows.without_order view.settings apart with
+let without_order view =
+  match Models_rows.without_order view.settings with
   | [] -> []
   | _ :: _ as keepers ->
       let names = String.concat ", " (List.map (fun (k : keeper) -> k.name) keepers) in
       let count = Models_reach.keepers (List.length keepers) in
-      let title =
-        match apart with
-        | No_model -> say view ~ko:"모델이 없는 Keeper" ~en:"Keepers without a model"
-        | Outside_orders -> say view ~ko:"순서를 쓰지 않는 Keeper" ~en:"Keepers on no order"
-      in
+      let title = say view ~ko:"모델이 없는 Keeper" ~en:"Keepers without a model" in
       [
-        selectable view (Without_order apart)
+        selectable view Without_order
           (T.line
              ~right:[ T.text Soft (Say.resolve view.lang count) ]
              [ T.gap margin; T.text Resting title; T.gap 2; T.text Soft names ]);
@@ -103,12 +99,6 @@ let lines view =
   in
   let none =
     if settings.orders <> [] then []
-    else if Models_edit.keeps_old_ways settings then
-      let line words = { row = None; text = T.line [ T.gap margin; T.text Soft words ] } in
-      let lines says =
-        T.wrap ~width:(view.width - margin - 1) (Say.resolve view.lang says) |> List.map line
-      in
-      [ List.concat_map lines (Models_about.old_ways settings) ]
     else
       [
         [
@@ -119,8 +109,7 @@ let lines view =
                 [
                   T.gap margin;
                   T.text Soft
-                    (say view ~ko:"아직 순서가 없습니다. n 을 눌러 첫 순서를 만드세요."
-                       ~en:"There is no order yet. Press n to make the first one.");
+                    (say view ~ko:"아직 순서가 없습니다." ~en:"There are no orders yet.");
                 ];
           };
         ];
@@ -150,7 +139,6 @@ let lines view =
          [
            none;
            List.map (order view columns) used;
-           without_order view No_model;
-           without_order view Outside_orders;
+           without_order view;
            folded;
          ])

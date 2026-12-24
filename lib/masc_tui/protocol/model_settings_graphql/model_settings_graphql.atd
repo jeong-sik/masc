@@ -139,7 +139,6 @@ type keeper = {
   name : string;
   order : string nullable;
   follows_default <json name="followsDefault"> : bool;
-  outside_orders <json name="outsideOrders"> : bool;
   next : keeper_position nullable;
   next_after <json name="nextAfter"> : keeper_position list;
   resumes_at <json name="resumesAt"> : float nullable;

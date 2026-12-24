@@ -262,6 +262,15 @@ let found ({ action; says; _ } : sent) t =
   in
   { t with undo; said = Some { what = says; warnings = [] } }
 
+(* Where nothing is out, a file waits for the read it was asked for with, and for no
+   later one. *)
+let without_file t =
+  let is_kept = function
+    | Read_file -> false
+    | Change _ | Connect _ | Take_back -> true
+  in
+  { t with waiting = List.filter is_kept t.waiting }
+
 let read (settings : Wire_models.t) t =
   let stays t = (t, [], None) in
   let goes_on (t, requests) = (t, requests, None) in
@@ -270,7 +279,16 @@ let read (settings : Wire_models.t) t =
     (t, requests, Some action)
   in
   match t.progress with
-  | Quiet -> goes_on (resume settings t)
+  | Quiet ->
+      let t =
+        match settings.file with
+        | Wire_models.Unread { is_running = false; _ } -> t
+        (* It goes on with what it has, and the person is asked. *)
+        | Wire_models.Unread { is_running = true; _ }
+        | Wire_models.Running | Wire_models.Rejected _ ->
+            without_file t
+      in
+      goes_on (resume settings t)
   | Sending _ | Stopped _ -> stays t
   | Settling { action; on; before; saved_as; joined = _ } ->
       if has_it settings ~on ~saved_as then
@@ -395,10 +413,13 @@ let answered settings answer t =
           in
           (t, [ Read ]))
 
+let read_in t = (after ~out:None Read_file t, [ Read ])
+
 (* What was asked for next is made on settings nobody has read yet. *)
 let read_failed t =
   match t.progress, t.waiting with
-  | (Quiet | Sending _ | Stopped _ | Unanswered _), _ -> t
+  | Quiet, _ -> without_file t
+  | (Sending _ | Stopped _ | Unanswered _), _ -> t
   | Rereading { action; _ }, _ -> stop action (Not_saved None) t
   | Settling _, [] -> { t with progress = Quiet }
   | Settling _, action :: waiting -> stop action (Not_saved None) { t with waiting }

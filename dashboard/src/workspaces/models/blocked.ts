@@ -1,12 +1,11 @@
 /** What keeps everything from being changed: the settings have to be read before that. */
 
-import { useState } from 'react'
 import { html } from '../../lib/html'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { modelsLine, modelsRead } from './models-read'
 import { useModels } from './models-view'
 import { reasonsOf } from './refusal-reasons'
-import type { NotSaved } from './save-line'
+import type { Outcome } from './save-line'
 import { clockWords, say } from './words'
 
 export function Banner({ text, action, onAct }: { readonly text: string; readonly action: string; readonly onAct: () => void }) {
@@ -18,27 +17,40 @@ export function Banner({ text, action, onAct }: { readonly text: string; readonl
   `
 }
 
+/**
+ * Reads the settings, and a server that waits for its settings file takes in the one there is with that. One that runs is
+ * left with what it has, and `FileChanged` asks. While something else is out, or by somebody who may not change anything, it
+ * is only a read.
+ */
+export function readAgain(mayChange: boolean, onReadIn?: () => void): void {
+  void (mayChange && modelsLine.now.peek() === null ? heard(modelsLine.readAgain(), onReadIn) : modelsRead.refresh('manual'))
+}
+
+async function heard(reading: Promise<Outcome>, onReadIn?: () => void): Promise<void> {
+  if ((await reading).kind === 'saved') onReadIn?.()
+}
+
+interface Heard {
+  /** Called once the settings are read again, for what else on the screen was read before that. */
+  readonly onReadIn?: () => void
+}
+
 /** The settings are those of the last read that came through, which may have been days ago. */
-function Behind() {
-  const { now: read } = useModels()
+function Behind({ onReadIn }: Heard) {
+  const { now: read, mayChange } = useModels()
   useNowSecondsTicker()
   const when = clockWords(read, nowSecondsSignal.value)
   return html`<${Banner}
     text=${say(`지금 상태를 읽지 못했습니다. ${when.ko}에 읽은 내용입니다.`, `Could not read what holds now. Last read: ${when.en}.`)}
-    action=${say('다시 읽기', 'Read again')} onAct=${() => { void modelsRead.refresh('manual') }}
+    action=${say('다시 읽기', 'Read again')} onAct=${() => readAgain(mayChange, onReadIn)}
   />`
 }
 
 /** The server has not read the file as it is on disk. Somebody changed it by hand, so it may not be able to use it. */
-function FileChanged({ onReadIn }: { readonly onReadIn?: () => void }) {
+function FileChanged({ file, onReadIn }: Heard & { readonly file: string }) {
   const { stored } = useModels()
-  const [trouble, setTrouble] = useState<NotSaved | null>(null)
-  const readIn = async () => {
-    if (modelsLine.now.peek() !== null) return
-    const outcome = await modelsLine.readFile()
-    setTrouble(outcome.kind === 'saved' ? null : outcome)
-    if (outcome.kind === 'saved') onReadIn?.()
-  }
+  const last = modelsLine.notTakenIn.value
+  const trouble = last?.file === file ? last.why : null
   const text = () => {
     switch (trouble?.kind) {
       case undefined:
@@ -66,15 +78,12 @@ function FileChanged({ onReadIn }: { readonly onReadIn?: () => void }) {
     }
   }
   const action = stored.running || trouble ? say('다시 읽기', 'Read again') : say('지금 읽기', 'Read it now')
-  return html`<${Banner} text=${text()} action=${action} onAct=${() => { void readIn() }} />`
+  return html`<${Banner} text=${text()} action=${action} onAct=${() => { void heard(modelsLine.readFile(), onReadIn) }} />`
 }
 
-/**
- * Stands at the top of the screen, and in a form that is open: neither can save until it is gone. `onReadIn` is called
- * once the server goes by the file, for what else on the screen was read before that.
- */
-export function Blocked({ onReadIn }: { readonly onReadIn?: () => void }) {
+/** Stands at the top of the screen, and in a form that is open: neither can save until it is gone. */
+export function Blocked({ onReadIn }: Heard) {
   const { stored, isBehind } = useModels()
-  if (isBehind) return html`<${Behind} />`
-  return typeof stored.changedRevision === 'string' && html`<${FileChanged} key=${stored.changedRevision} onReadIn=${onReadIn} />`
+  if (isBehind) return html`<${Behind} onReadIn=${onReadIn} />`
+  return typeof stored.changedRevision === 'string' && html`<${FileChanged} file=${stored.changedRevision} onReadIn=${onReadIn} />`
 }

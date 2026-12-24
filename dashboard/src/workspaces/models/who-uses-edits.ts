@@ -6,13 +6,6 @@ import type { Edit } from './edit'
 import { followingJobs, keepersOf, orderNamed, type ModelKeeper, type ModelSettings } from './model-types'
 import { counted, usersWords } from './words'
 
-/**
- * Whether there is no order yet, and a Keeper was given its model the old way. The first order then leaves every Keeper
- * and the default where they are: what it would take away was written the old way, and nothing here can write it back.
- */
-export const keepsOldWays = ({ orders, keepers }: ModelSettings): boolean =>
-  orders.length === 0 && keepers.some(({ outsideOrders }) => outsideOrders)
-
 /** The Keepers with a choice of their own, which they lose once an order is everybody's. */
 const setApart = ({ keepers }: ModelSettings): readonly string[] => keepers.filter((keeper) => !keeper.followsDefault).map(({ name }) => name)
 
@@ -38,7 +31,7 @@ export function everybodyWords(before: ModelSettings, order: string): BilingualC
 
 /** A Keeper as it is once it walks this order. */
 export const walking = (keeper: ModelKeeper, order: string, followsDefault: boolean): ModelKeeper =>
-  ({ ...keeper, order, followsDefault, outsideOrders: false })
+  ({ ...keeper, order, followsDefault })
 
 /** Everybody walks this order: it becomes the default, and no Keeper is set apart any more. */
 export function everybodyOn(settings: ModelSettings, order: string): ModelSettings {

@@ -47,7 +47,7 @@ let answer =
     "unknownModelEfforts": ["low", "high"]
   }],
   "keepers": [{
-    "name": "planner", "order": "main", "followsDefault": true, "outsideOrders": false,
+    "name": "planner", "order": "main", "followsDefault": true,
     "next": null, "nextAfter": [], "resumesAt": 1797914400.0,
     "skipped": [{ "order": "main", "step": 0, "account": "claude-talk",
                   "standing": { "state": "BLOCKED_ACCOUNT", "cause": "CREDENTIAL",
@@ -55,10 +55,10 @@ let answer =
     "lastAnswered": { "runtimeId": "gone.model-high", "model": null, "effort": null,
                       "at": 1797912600.0 }
   }, {
-    "name": "writer", "order": null, "followsDefault": false, "outsideOrders": true,
+    "name": "writer", "order": null, "followsDefault": false,
     "next": null, "nextAfter": [], "resumesAt": null, "skipped": [], "lastAnswered": null
   }, {
-    "name": "novelist", "order": "main", "followsDefault": false, "outsideOrders": false,
+    "name": "novelist", "order": "main", "followsDefault": false,
     "next": { "order": "main", "step": 0, "account": "claude-talk",
               "runtimeId": "claude-talk.sonnet" },
     "nextAfter": [
@@ -175,12 +175,9 @@ let test_what_is_not_said_stays_unsaid () =
   Alcotest.(check (list (option string))) "a step the server goes past says why"
     [ None; Some "the catalog does not say how large its window is" ]
     (List.map (fun (s : step) -> s.refusal) order.steps);
-  Alcotest.(check (list (option string))) "a Keeper may be on something else than an order"
+  Alcotest.(check (list (option string))) "a Keeper may be on no order"
     [ Some "main"; None; Some "main" ]
     (List.map (fun (k : keeper) -> k.order) settings.keepers);
-  Alcotest.(check (list bool)) "and the server says which one"
-    [ false; true; false ]
-    (List.map (fun (k : keeper) -> k.outside_orders) settings.keepers);
   Alcotest.(check (list (list (pair string string)))) "who is called after the first call fails"
     [ []; []; [ ("main", "workshop"); ("spare", "backup") ] ]
     (List.map

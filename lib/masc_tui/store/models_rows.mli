@@ -6,12 +6,8 @@ open Wire_models
 open Wire_models_write
 open Wire_models_answer
 
-type apart =
-  | No_model  (** Nothing was chosen for them yet, and nobody answers them. *)
-  | Outside_orders  (** They use something else than an order. *)
-
 type t =
-  | Without_order of apart  (** The Keepers that are on no order. *)
+  | Without_order  (** The Keepers that are on no order, which have no model. *)
   | Order of string  (** The order itself: its name, and who uses it. *)
   | Step of Models_edit.at
   | Empty_seat of media_seat  (** Where MASC picks until a person does. *)
@@ -49,7 +45,7 @@ val folded : folds
 
 val list : folds -> Wire_models.t -> t list
 (** In the order they are drawn: the orders, the accounts, the jobs MASC runs
-    itself. Empty while no account is connected. *)
+    itself. *)
 
 val first : section -> t list -> int option
 (** Where a person starts in a part of the list: below its title. *)
@@ -66,7 +62,7 @@ val orders : Wire_models.t -> orders
 val walkers : Wire_models.t -> string -> keeper list
 (** The Keepers that walk an order. *)
 
-val without_order : Wire_models.t -> apart -> keeper list
+val without_order : Wire_models.t -> keeper list
 
 val follows_default : job -> bool
 
@@ -79,9 +75,8 @@ val followers : Wire_models.t -> string -> job list
 
 type jobs = {
   waiting : job list;
-      (** While the first order would be everybody's: the jobs without a model.
-          It brings them one, and there is nothing else to do about them, so
-          nobody can stand on them. *)
+      (** Before the first order: the jobs without a model. It brings them one, and
+          there is nothing else to do about them, so nobody can stand on them. *)
   shown : job list;
 }
 
@@ -98,8 +93,7 @@ type halt =
   | Not_accepted of string  (** In the server's own words. *)
 
 val halt : Wire_models.t -> halt option
-(** [None] too while there is no order and no Keeper on anything else: there is
-    nothing to run yet, and the screen says that there is no order. *)
+(** [None] while the server runs some settings. *)
 
 val answers_in : Wire_models.t -> order -> position option
 (** What answers the turns the order gets now. A turn that comes from another order

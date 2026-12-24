@@ -64,7 +64,6 @@ val may_get_in : line -> bool
 
 type follow_up =
   | Nothing_left
-  | First_order  (** There is no order yet. *)
   | Into_order of string
       (** No order calls the new account yet. This is the one to put it in: the
           default when there is one. *)

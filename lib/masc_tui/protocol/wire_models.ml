@@ -126,7 +126,6 @@ type keeper = {
   name : string;
   order : string option;
   follows_default : bool;
-  outside_orders : bool;
   next : keeper_position option;
   next_after : keeper_position list;
   resumes_at : float option;

@@ -4,7 +4,7 @@ open Wire_models_write
 
 let of_row settings (row : Models_rows.t) =
   match row with
-  | Without_order _ | Unused_orders | Off_services -> None
+  | Without_order | Unused_orders | Off_services -> None
   | Order name | Described { model = name; _ } -> Some (Say.literal name)
   | Context_cap -> Some (Say.make ~ko:"기본 컨텍스트 상한" ~en:"Default context limit")
   | Service name -> Some (Say.literal (Models_words.service settings name))

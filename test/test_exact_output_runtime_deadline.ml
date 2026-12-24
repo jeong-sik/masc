@@ -584,6 +584,25 @@ let test_the_first_save_publishes_a_registry () =
   check bool "the server no longer waits for a model" false
     (Runtime_startup_state.requires_setup ())
 
+(* What the Models screen sends to have a file read that was corrected on disk. *)
+let test_a_file_corrected_on_disk_starts_a_waiting_server () =
+  with_runtime_fixture @@ fun ~path ~boot:_ ~save:_ ->
+  Runtime.enter_setup_required
+    ~reason:(Runtime_startup_state.Config_invalid { detail = "no order \"gone\"" })
+    ();
+  let text = runtime_toml ~connect:None ~body:(Some 91.5) () in
+  Fs_compat.save_file path text;
+  let expected_source_revision =
+    Runtime.config_source_revision_to_string
+      (Runtime.config_observation ~path text).source_revision
+  in
+  (match Runtime.edit_models ~runtime_config_path:path ~expected_source_revision [] with
+   | Ok (_ : Runtime.models_edit) -> ()
+   | Error
+       ( Runtime.Models_edit_failed _ | Runtime.Models_refused _
+       | Runtime.Models_source_conflict _ ) -> fail "the corrected file was not taken in");
+  check bool "the server no longer waits" false (Runtime_startup_state.requires_setup ())
+
 let degradation_status () =
   Runtime.startup_report_to_yojson ()
   |> Yojson.Safe.Util.member "status"
@@ -783,6 +802,8 @@ let () =
           test_preview_reads_an_account_the_edit_turns_off;
         test_case "the first save publishes a registry" `Quick
           test_the_first_save_publishes_a_registry;
+        test_case "a file corrected on disk starts a waiting server" `Quick
+          test_a_file_corrected_on_disk_starts_a_waiting_server;
         test_case "saving the key restores an emptied mandatory lane" `Quick
           test_saving_the_key_restores_an_emptied_mandatory_lane;
         test_case "listing and refusal share the gap predicate" `Quick

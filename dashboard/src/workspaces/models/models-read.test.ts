@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
 import { lookAgain, modelsLine, modelsRead } from './models-read'
+import { ModelsScreen } from './models-screen'
 import { setContextCap } from './order-edits'
 import { isUnheard } from './save-line'
 import { useAsDefault } from './who-uses-edits'
@@ -19,12 +22,39 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   modelsLine.clear()
   resourceCache.clearAll()
   resetAuthStateForTests()
   resetRelayEnvironmentForTest()
+})
+
+it.each([
+  ['has a corrected file read in with one press', false, [{ expected_revision: 'corrected', changes: [] }]],
+  ['leaves a running server with what it has', true, []],
+])('%s where the settings could not be read', async (_, running, saves) => {
+  const sent: unknown[] = []
+  let isCorrected = false
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      sent.push(JSON.parse(String(init.body)))
+      return Promise.resolve(answer({ ok: true, revision: 'r2', undo: null, keys_left: [], warnings: [] }))
+    }
+    if (!String(url).includes('modelsScreenQuery')) return Promise.resolve(answer({}))
+    if (!isCorrected) return Promise.resolve(answer({ data: null, errors: [{ message: '[runtime.lanes] is no table MASC reads' }] }))
+    return Promise.resolve(answer({ data: { modelSettings: sent.length === 0 ? { ...settings('r1'), running, changedRevision: 'corrected' } : settings('r2') } }))
+  }))
+  render(html`<${ModelsScreen} onNavigate=${() => {}} />`)
+  const again = await screen.findByRole('button', { name: '다시 읽기' })
+  isCorrected = true
+  fireEvent.click(again)
+  await waitFor(() => expect(modelsLine.now.value).toBeNull())
+  expect(sent).toMatchObject(saves)
+  // One that runs takes it in only when the person asks for just that.
+  await waitFor(() => expect(screen.queryAllByRole('button', { name: /읽기/ }).length > 0).toBe(running))
 })
 
 it('sends a change again on what a newer read brings, when that one took the place of its own', async () => {

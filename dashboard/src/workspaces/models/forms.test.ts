@@ -112,19 +112,6 @@ it('offers no order for one Keeper before there is a default one, which the serv
   expect(screen.queryByRole('button', { name: '새 순서로 따로 정하기' })).toBeNull()
 })
 
-it.each(['nothing', 'the pointer', 'the keys'])('keeps the form of the first order once there is one from elsewhere only for a person who has begun on it, here with %s', async (by) => {
-  cleanup()
-  server.begin(at('r1', { orders: [] }))
-  render(html`<${Scene} />`)
-  const form = within(screen.getByTestId('models-new-order'))
-  if (by === 'the pointer') await press(form.getByRole('option', { name: /^sol/ }))
-  if (by === 'the keys') {
-    for (const key of ['ArrowDown', 'Enter']) await act(async () => { fireEvent.keyDown(form.getByRole('combobox'), { key }) })
-  }
-  act(() => { server.held.value = server.now = at('r2') })
-  expect(screen.queryByTestId('models-new-order') !== null).toBe(by !== 'nothing')
-})
-
 /** Opens the form that replaces a model, with a model on the right that its service does not list. */
 async function replaceWithNova() {
   await press(screen.getByRole('button', { name: '모든 곳에서 모델 바꾸기' }))

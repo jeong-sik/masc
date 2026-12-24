@@ -285,62 +285,21 @@ let named ~ko ~en names =
   let names = String.concat ", " names in
   [ Say.make ~ko:(Printf.sprintf "%s: %s." ko names) ~en:(Printf.sprintf "%s: %s." en names) ]
 
-(* Why there is no order to see though the Keepers have models. *)
-let old_ways (settings : Wire_models.t) =
-  let they_go_on =
-    match Models_rows.halt settings with
-    | None ->
-        [
-          Say.make ~ko:"Keeper는 지금 쓰는 모델을 그대로 씁니다."
-            ~en:"Your Keepers go on with the models they use now.";
-        ]
-    (* Nobody answers, and the top of the screen says so. *)
-    | Some (Not_read_yet | Not_accepted _) -> []
+let without_order (settings : Wire_models.t) =
+  let names =
+    named ~ko:"모델이 없는 Keeper" ~en:"Keepers without a model"
+      (List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings))
   in
-  [
-    Say.concat ~sep:" "
-      (Say.make
-         ~ko:"설정 파일에 모델이 옛 방식으로 적혀 있어 여기에 순서로 나오지 않습니다."
-         ~en:
-           "The settings file gives the models the old way, so they are not shown here as \
-            orders."
-      :: they_go_on);
-    Say.make
-      ~ko:
-        "화면에서 고치려면 n 으로 새 순서를 만들고, w 로 Keeper를 그 순서로 옮기세요. 지금 쓰는 모델은 runtime.toml 에 적혀 있습니다."
-      ~en:
-        "To change a model on the screen, make a new order with n and move the Keepers to \
-         it with w. The models they use now are in runtime.toml.";
-  ]
-
-let without_order (settings : Wire_models.t) (apart : Models_rows.apart) =
-  let names = List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings apart) in
-  let first =
-    match settings.orders with
-    | [] -> [ Say.make ~ko:"첫 순서를 만드세요." ~en:"Make the first order." ]
-    | _ :: _ -> []
-  in
-  match apart with
-  | No_model when Models_edit.answers_everybody settings ->
-      first @ [ Say.make ~ko:"모든 Keeper가 그 순서를 씁니다." ~en:"Every Keeper will go by it." ]
-  | No_model ->
-      first
-      @ [
-          Say.make ~ko:"순서로 옮기면 답할 수 있습니다."
-            ~en:"Move them to an order, and they can answer.";
-        ]
-      @ named ~ko:"모델이 없는 Keeper" ~en:"Keepers without a model" names
-  | Outside_orders ->
-      first
-      @ [
-          Say.make ~ko:"순서로 옮기면 누가 답하는지 보이고, 여기서 바꿀 수 있습니다."
-            ~en:"Once they are on an order, you see who answers them and can change it here.";
-        ]
-      @ named ~ko:"순서를 쓰지 않는 Keeper" ~en:"Keepers on no order" names
+  match settings.orders with
+  | [] -> names
+  | _ :: _ ->
+      Say.make ~ko:"순서로 옮기면 답할 수 있습니다."
+        ~en:"Move them to an order, and they can answer."
+      :: names
 
 let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
-  | Without_order apart -> without_order settings apart
+  | Without_order -> without_order settings
   | Order name -> order settings name
   | Step { owner; step = index; was = _ } -> step ~clock settings owner index
   | Empty_seat seat -> not_set :: Option.to_list (Models_words.seat seat).about

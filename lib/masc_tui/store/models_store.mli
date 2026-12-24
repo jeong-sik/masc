@@ -98,6 +98,9 @@ val ask_from :
     that waits for it stays open meanwhile. The panel is opened again whatever
     keeps the account from being connected, with all that was written in it. *)
 
+val read_in : t -> t * Models_request.t list
+(** {!Models_save.read_in}, whether or not the settings were read before. *)
+
 val go_on : t -> t * Models_request.t list
 val let_go : t -> t * Models_request.t list
 
@@ -137,8 +140,7 @@ val tell : Say.t -> t -> t
 val hush : t -> t
 
 val over : t -> (Wire_models.t * Models_panel.t) option
-(** What is open over the list. [None] while the settings are not read yet.
-    Without an account only the windows that connect one are open. *)
+(** What is open over the list. [None] while the settings are not read yet. *)
 
 val types_text : t -> bool
 (** Whether a letter is text now, not a key. *)

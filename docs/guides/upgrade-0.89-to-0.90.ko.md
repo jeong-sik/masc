@@ -104,7 +104,7 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 | `MergedActivitySource.SYSTEM_LOG` | 없습니다. 활동 기록에 서버 로그가 섞이지 않습니다. 로그는 대시보드 Logs의 「서버 로그」에서 봅니다 |
 | `MergedActivitySeverity.DEBUG`, `MergedActivitySeverity.ERROR` | 없습니다. 서버 로그만 쓰던 값입니다. `INFO`와 `WARN`은 남습니다 |
 | `PresetLane.available`, `slots`, `thinking` | `steps`. 단계는 `PresetStep`이고 저마다 `thinking`이 있습니다. 기본 순서를 따르면 `null`입니다. 켜져 있는지는 전처럼 `enabled`입니다 |
-| `PresetSnapshot.preservedLaneSettings`, `skippedLanes` | 없습니다. 되돌리면 기본 순서로 가는 작업은 `PresetDetailFound.jobsBackToDefault`에 있습니다 |
+| `PresetSnapshot.preservedLaneSettings`, `skippedLanes` | 없습니다. 프리셋을 되돌릴 때 작업 일부를 빼놓지 않습니다. 기본 순서로 돌아가는 작업은 `PresetDetailFound.jobsBackToDefault`에 있습니다 |
 | 타입 `PresetBoolSetting`, `PresetIntSetting`, `PresetSavedSettingState`, `PresetPreservedLaneSetting`, `PresetSkippedLane` | 없습니다. 위 칸만 쓰던 타입입니다 |
 | `Query.dashboardShell`의 인자 `light`, `DashboardShell.light`, `source`, `capabilities`, `configResolution` | 없습니다 |
 | `DashboardShellCounts.tasksDone24h`, `persistedKeepers`, `totalRuntimes`, `DashboardShellScorecard.goalsCompleted24h` | 24시간 동안 끝난 Task 수는 `DashboardShellScorecard.tasksDone24h`에 있습니다. 나머지는 없습니다 |
@@ -115,12 +115,12 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 | `RuntimeResolvedRuntime.isDefault` | `RuntimeResolved.defaultRuntime` |
 | `RuntimeResolved.configPath` | `RuntimeConfigRaw.path` |
 | `RuntimeResolvedRuntime.modelTableId`, `bindingTableKey`, `exactBodyDeadlineMissing`, `RuntimeConfigRaw.matchesLoadedConfig`, `ModelKeeper.outsideOrders`, 타입 `RuntimeAssignmentUnavailable` | 없습니다 |
-| `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings` |
+| `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings`. 계정의 이메일(`accountEmails`)은 남습니다 |
 | `AsyncRequest.completedAt`, 타입 `AsyncRequestStatus`와 그 안의 `AsyncRequestInFlight`, `AsyncRequestDone`, `AsyncRequestCancelling`, `AsyncRequestCancelled`, `AsyncRequestLost`, `AsyncRequestPersistenceFailed` | `AsyncRequest.status`가 이제 `QUEUED`나 `RUNNING` 값 하나입니다. `completedAt`은 없습니다. 이 목록은 전에도 끝나지 않은 요청만 답했습니다 |
 | `KeeperMemoryHealthRow.changesSinceStart`, 타입 `KeeperMemoryChangesSinceStart`, `KeeperMemoryPassChanges` | 없습니다. 0.89.0에서도 늘 0이었습니다 |
 
-`PresetLane.maxOutputTokens`는 남지만 이제 숫자이거나 `null`입니다. `state`와 `value`를 묻는
-쿼리는 거절됩니다.
+`PresetLane.maxOutputTokens`는 남지만 이제 한도인 숫자이고, 파일에 한도가 없으면 `null`입니다. `state`와
+`value`를 묻는 쿼리는 거절됩니다.
 
 `DashboardShellCounts.tasks`와 `DashboardShellScorecard`의 Task 수도 이제 `null`일 수 있습니다.
 Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224).
@@ -292,7 +292,8 @@ grep -rnE \
 - `runtimeResolved`도 이름은 남고 안의 칸이 줄었습니다. 위 표의 칸을 묻는지 봅니다.
 - `/health?full=1`의 `runtime_startup_degradation`에서 `missing_catalog_model_count`,
   `missing_catalog_models`, `disabled_runtime_ids`, `unavailable_assignments`,
-  `configured_default_runtime_id`가 빠집니다 (#62530).
+  `configured_default_runtime_id`가 빠집니다. 시작할 때 모델 카탈로그에 없는 런타임을 알려 주던 칸이고, 늘
+  비어 있었습니다 (#62530).
 - MCP 도구 `masc_keeper_up`과 `masc_keeper_runtime_assign`의 `runtime_id`는 순서 이름만 받습니다.
   `<계정>.<모델>`을 보내던 스크립트는 그 모델을 부르는 순서의 이름으로 바꿉니다. 대시보드의 배정 요청도
   같습니다. 거절하는 답에 지금 있는 순서의 이름이 나옵니다 (#62526).
@@ -485,7 +486,8 @@ echo '== 끝'
 ### 1-3. 모델 설정을 사본에 새로 적기
 
 [찾기-1]의 「1-3」에 `runtime.toml refused`가 나왔을 때만 합니다. `runtime.toml`에 아래 가운데
-하나라도 있으면 0.90.0은 파일 전체를 거절합니다 (#62528).
+하나라도 있으면 0.90.0은 파일 전체를 거절합니다. 서버는 켜져서 까닭을 보여 주지만, 파일을 고칠 때까지
+어느 Keeper도 시작하지 않습니다. 옛 파일을 바꿔 주는 도구는 없습니다 (#62528).
 
 - `[models]`, `[model_sets]`, `[<계정>.<모델>]`, `[runtime.lanes]` 표
 - 내부 작업의 `slots`와 `thinking`, 계정의 `model-set`과 `effort`
@@ -573,7 +575,7 @@ runtime.toml refused path=…: runtime config parse failed (…):
    | `[runtime.lanes.<이름>]`의 `candidates` | `[runtime.orders.<이름>]`의 `steps`. 이름은 그대로 써도 됩니다 |
    | `candidates`에 같은 모델이 계정마다 있음 | 칸 하나와 `[runtime.services.<서비스>]`의 `accounts` |
    | 여러 계정 가운데 하나만 부르던 후보, 배정, 작업 | 칸의 `accounts = ["<계정>"]`. 적지 않으면 첫 계정부터 차례로 부릅니다 |
-   | 레인의 `order = "spread_by_keeper"` | `[runtime.services.<서비스>]`의 `start = "by_keeper"`. 한 서비스의 계정끼리만 나눕니다. Keeper마다 다른 모델로 나누는 순서는 없습니다 |
+   | 레인의 `order = "spread_by_keeper"` | `[runtime.services.<서비스>]`의 `start = "by_keeper"`. 모델 화면에서는 「Keeper마다 나눠서」입니다. 한 서비스의 계정끼리만 나눕니다. Keeper마다 다른 모델로 나누는 순서는 없습니다 |
    | `[models.<모델>]`의 `api-name` | 칸의 `model`. `api-name`이 없으면 표 이름의 `<모델>`을 적습니다 |
    | `reasoning-effort`, `efforts`로 생긴 `<모델>-high` | 칸의 `effort = "high"` |
    | `thinking-support`로 생각을 켜거나 끔 | API 서비스 칸의 `thinking` |
@@ -772,8 +774,9 @@ cp -p "$(realpath "$M/config/runtime.toml").new" "$TOOLS/copy/.masc/config/runti
 
 - **승인 요청에 답합니다.** 비밀값이 든 호출이 승인을 기다리는 동안 올리면 같은 호출을 한
   번 더 물을 수 있습니다 (#62299).
-- **파일이 붙은 Slack·Discord 요청이 끝나기를 기다리거나 취소합니다.** 답하기 전에 올리면
-  그 요청은 채널에 아무 말 없이 실패하고, 보낸 사람이 다시 보내야 합니다 (#62305).
+- **파일이 붙은 Slack·Discord 요청이 끝나기를 기다리거나 취소합니다.** 0.90.0은 옛 버전이 줄에 넣은 이런
+  요청(Discord는 `discord_image`)을 읽지 못합니다. 답하기 전에 올리면 그 요청은 채널에
+  아무 말 없이 실패하고, 보낸 사람이 다시 보내야 합니다 (#62305).
 - **팀이나 한 모델을 고정한 플러그인에 맡긴 의뢰를 끝냅니다.** 플러그인도 새 버전으로 바꾸고
   검수자를 다시 배정해야 해서([5-6](#5-6-알아둘-것)), 하던 검수가 멈춥니다.
 - **열린 Candle 정산이 없을 때 멈춥니다.** [3-5](#3-5-candle-감정사)를 해야 할 때만
@@ -1280,8 +1283,9 @@ PY
 
 ### 3-4. 늦은 승인 기록
 
-기다리는 시간이 지난 뒤에 온 승인 답은 파일에 남습니다. 0.90.0은 0.89.0이 쓴
-줄(`masc.late_approval.v2`)을 읽지 않고, 남아 있으면 시작할 때마다 줄마다 경고를 남깁니다 (#62301). 지우기 전에, 승인은 됐지만
+기다리는 시간이 지난 뒤에 온 승인 답은 `.masc/gate/late-approval.log.jsonl`에 남습니다. 0.90.0은 새 형식
+(`masc.late_approval.v3`)으로 적습니다. 0.89.0이 쓴 줄(`masc.late_approval.v2`)은 읽지 않고,
+남아 있으면 시작할 때마다 줄마다 경고를 남깁니다 (#62301). 지우기 전에, 승인은 됐지만
 **실행됐는지 알 수 없는 호출**이 있는지 봅니다. 0.90.0은 그 수를 `late_uncertain`에 세지 않고 알려 주지도
 않습니다.
 
@@ -1420,7 +1424,9 @@ grep -nE '^[[:space:]]*(id|run_id|package|arguments)[[:space:]]*=' "$MUSIC"
 ### 3-8. masc가 싣는 패키지의 사본
 
 [찾기-1]의 「3-8」에 `→ 3-8`로 끝나는 줄이 있을 때만 합니다. masc가 함께 싣는 패키지를 따로 복사해
-두고 `manifest_path`로 가리킨 선언입니다. 0.90.0은 이런 선언을 켜지 않습니다 (#62601). 직접 만든
+두고 `manifest_path`로 가리킨 선언입니다. `camera`, `candle-appraiser`, `music-studio`, `operator-quiz`,
+`signal-triggers`, `trpg-table`, `vst-phrase`, `webhook`과 DOS·MSX의 host 패키지가 그렇습니다. 0.90.0은 이런
+선언을 켜지 않습니다 (#62601). 직접 만든
 패키지와 DOS·MSX의 컨테이너 패키지는 전과 같습니다.
 
 `operator-quiz, 컨테이너`는 1-5에서 정리했으니 여기서는 건너뜁니다. 나머지는 줄마다 `DECL`에 그 파일
@@ -1718,7 +1724,7 @@ curl -fsS -H "Cookie: __Host-masc_session=$(cat "$M/auth/local-operator.session"
 **대시보드의 Music Studio는 이제 masc에 들어 있습니다.** 서버의 `PATH`에 Node.js 22 이상만 있으면
 됩니다. masc를 소스에서 직접 빌드한다면 `dune build` 전에 `scripts/build-music-studio.sh`를
 실행합니다. 이 스크립트에는 `pnpm`도 있어야 합니다. 대시보드도 직접 빌드한다면 `cargo`가 필요합니다. 없으면 대시보드는 빌드되지만
-Studio에서 소리가 나지 않습니다 (#62395). **Lanes → Add-ons**에서 `music-studio`를 고르고
+Studio에서 소리가 나지 않고 까닭이 나옵니다 (#62395). **Lanes → Add-ons**에서 `music-studio`를 고르고
 **Music Studio 열기**로 편집기가 열리는지 봅니다. 열리지 않으면 그 자리에 까닭이 나옵니다.
 
 **터미널에서 곡을 열거나 녹음하거나 Keeper가 WAV를 만든다면 0.90.0 소스에서 `scripts/install-alphatex.sh`를
@@ -1743,7 +1749,8 @@ Studio에서 소리가 나지 않습니다 (#62395). **Lanes → Add-ons**에서
 ### 5-3. 없어진 프롬프트에 저장한 글
 
 [찾기-1]의 「5-3」에 출력이 있을 때만 합니다. 0.90.0은 쓰는 곳이 없던 프롬프트 33개를
-지웠습니다. 거기에 저장해 둔 글은 전에도 동작을 바꾸지 않았고, 서버는 그대로 시작합니다.
+지웠습니다. `keeper.md`에서 기억 조회의 상태와 내용을 적던 줄과, `librarian.md`의 continuity, admission,
+retirement, absorb 글입니다. 설정 화면에서는 `librarian.continuity`를 고칠 수 있었습니다. 저장해 둔 글은 전에도 동작을 바꾸지 않았고, 서버는 그대로 시작합니다.
 다만 지울 때까지 시작할 때마다 로그에 남습니다 (#62312).
 
 대시보드의 **공유 프롬프트** 화면에서 지웁니다. 서버가 쓰지 않는 글로 표시됩니다. 프리셋은 지운 뒤에
@@ -1764,7 +1771,8 @@ Studio에서 소리가 나지 않습니다 (#62395). **Lanes → Add-ons**에서
 ### 5-5. 신호 다리
 
 UDP, MQTT, 소리, 크론 같은 신호를 Patchbay로 보내려고 대시보드가 준 `python3
-addons/signal-triggers/…` 명령을 띄워 둔 때만 합니다. 0.90.0에는 그 Python 파일이 없습니다. 같은 일을
+addons/signal-triggers/…` 명령을 띄워 둔 때만 합니다. 0.90.0에는 그 Python 파일(`hub.py`, `bridge.py`,
+`detectors.py`, `watchers.py`)이 없습니다. 같은 일을
 masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python도 masc 소스도 필요 없습니다
 (#62469).
 
@@ -1869,7 +1877,7 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
   - 대시보드는 가린 값이 있으면 그렇다고 알려 줍니다. 원문은 그 요청에 답할 수 있는 사람만
     「민감값 표시」를 눌러 봅니다 (#62451).
   - 승인 화면을 녹화하거나 공유한다면 비밀값이 보일 수 있다고 여깁니다.
-- **모델을 고치는 화면이 하나로 모였습니다.** 대시보드의 **모델** 화면이 Observability의 Model
+- **모델을 고치는 화면이 하나로 모였습니다.** 대시보드의 **모델** 화면이 레인 대신 순서를 고치고, Observability의 Model
   Routing과 설정 원문, Settings의 Providers & Models와 Routing & Failover를 대신합니다. 옛
   주소는 이어지지 않습니다. `runtime.toml` 원문은 **설정 → 설정 파일**에서 고칩니다
   (#62206). 서버가 도는 동안 편집기로 직접 고쳤으면 모델 화면의 **다시 읽기**를 누르거나
@@ -1882,7 +1890,7 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
   **되돌리기**를 누릅니다. 설정 파일 원문을 고칠 때는 전처럼 저장하기 전에 바뀔 곳을 보여 줍니다 (#62206).
 - 모델을 고치던 화면에서 다음은 없어졌습니다 (#62206).
   - 계정마다 진행 중이거나 기다리는 요청의 수와, 계정의 플랜. 대시보드 어디에도 나오지 않습니다.
-  - 모델마다 마지막으로 점검한 결과를 모은 표. 대신 계정의 **불러 보기**로 그때 물어봅니다.
+  - 모델마다 마지막으로 점검한 결과(HTTP 상태와 걸린 시간)를 모은 표. 대신 계정의 **불러 보기**로 그때 물어봅니다.
   - 설정 화면에 있던 계정, 모델, 레인, 내부 작업의 키. 모델 화면에 없는 것은 원문에서 고칩니다. HTTP 계정의
     `exact-body-timeout-s`가 그렇습니다.
   - 설정 하나를 바로 열던 `?key=` 주소와, Model Routing에서 Patchbay를 열던 `mode=fusion` 북마크.
@@ -1915,15 +1923,19 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
   오류는 Tools의 「호출」에서 봅니다 (#62218). 응답 캐시 칸도 없어졌습니다 (#62506).
 - TUI의 설정에서 시작 화면, Candle 모양, 도움말 힌트가 없어졌습니다. 골라도 바뀌는 것이 없던
   설정입니다. `runtime.toml`의 `[tui]`에 남은 그 키는 두어도 되고 지워도 됩니다 (#62502).
-- `.masc/dated-jsonl-count-cache.json`과 `.masc/msx/checkpoint-operations.sqlite3`은 쓰지 않습니다.
+- 날짜별 기록 파일의 줄 수를 세어 두던 표가 없어졌습니다. 서버가 시작할 때 읽고 5분마다 저장하던 것입니다.
+  그 파일 `.masc/dated-jsonl-count-cache.json`과 `.masc/msx/checkpoint-operations.sqlite3`은 쓰지 않습니다.
   0.89.0으로 되돌아갈 일이 없어지면 지워도 됩니다 (#62487, #62500).
 - 다시 시작한 뒤 Board, 설정, 기억 상태를 처음 열 때는 전보다 늦을 수 있습니다. 서버가
-  시작하면서 미리 계산해 두지 않습니다 (#62222).
+  시작하면서 미리 계산해 두지 않습니다. 실행 상태, 운영자 스냅샷과 요약, 텔레메트리 요약을 주기마다 다시
+  계산하던 일과 운영자 스냅샷의 캐시도 없어졌습니다. 볼 때 읽습니다 (#62222, #62490).
+- 요청 저장소에서 운영자 취소, 메모리에서만 하던 조회, 레인별 목록이 없어졌습니다. 부르는 곳이 없던 서버
+  안의 기능이라 할 일은 없습니다 (#62578).
 
 ## 프롬프트 프리셋
 
-0.89.0이나 그 전에 저장한 [프롬프트 프리셋](PROMPT-PRESETS.md)은 읽지 못합니다
-(`schema_version` 2). 목록에는 남고 지울 수만 있습니다. 설정을 다시 맞춘 뒤 새 이름으로
+0.89.0이나 그 전에 저장한 [프롬프트 프리셋](PROMPT-PRESETS.md)은 읽지 못합니다. 옛 프리셋의
+`schema_version`은 2이고 0.90.0은 3만 읽습니다. 목록에는 남고 지울 수만 있습니다. 설정을 다시 맞춘 뒤 새 이름으로
 저장합니다. 프리셋이 없어도 서버와 Keeper는 그대로 돕니다 (#62204).
 
 ## 되돌아가야 한다면
@@ -2197,7 +2209,8 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
   지웁니다.
 - 3-7을 했다면 `.masc/packages/music-studio/` 폴더를 지울 수 있습니다. 전에 설치한 작업자입니다.
 - `.masc/tool_usage/` 폴더를 지울 수 있습니다. 0.90.0은 쓰지 않습니다. 도구 호출 기록은 전처럼
-  `.masc/tool_calls`와 `.masc/audit`에 남고, 저장소 크기 목록에는 `tool_usage`가 나오지 않습니다 (#62227).
+  `.masc/tool_calls`(Keeper의 호출)와 `.masc/audit`(그 밖의 MCP 호출)에, 횟수는 도구 지표에
+  남습니다. 저장소 크기 목록에는 `tool_usage`가 나오지 않습니다 (#62227).
 - `.masc/mcp-tasks/`에 0.89.0이 남긴 파일은 필요한 결과를 옮긴 뒤, 이 작업 공간을 쓰는 서버를
   모두 멈추고 지울 수 있습니다. 0.90.0이 남긴 결과도 같은 폴더에 있으면 함께 지워집니다.
   0.90.0도 `taskId`를 준 호출의 결과를 이 폴더에 남기고 스스로 지우지 않습니다. 도구가 돌려준

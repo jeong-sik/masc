@@ -472,11 +472,11 @@ let run_keeper_turn ?(tools = []) ?(initial_messages = []) ?event_bus
        in
        Fs_compat.save_file path (Fs_compat.load_file path ^ tail))
     keeper_toml_tail;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
       Keeper_tool_call_log.reset_for_testing ();
-      Runtime.For_testing.restore runtime_snapshot)
+      Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        with_runtime_config ~reasoning_effort cli_path (fun runtime_path ->
          Eio_main.run (fun env ->
@@ -572,11 +572,11 @@ let with_unified_autonomous_cycle ?(last_turn_id = 0) ?(takes_up = takes_nothing
     | Error detail -> fail ("keeper meta fixture failed: " ^ detail)
   in
   let shared_context = ref (Agent_core.Context.create ()) in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
       Keeper_tool_call_log.reset_for_testing ();
-      Runtime.For_testing.restore runtime_snapshot)
+      Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        with_runtime_config cli_path (fun runtime_path ->
          Eio_main.run (fun env ->
@@ -4152,11 +4152,11 @@ let run_direct_attempt
   =
   Masc_test_deps.declare_fixture_keeper
     ~base_path ~sandbox_profile:None "claude-pre-dispatch";
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
       Keeper_tool_call_log.reset_for_testing ();
-      Runtime.For_testing.restore runtime_snapshot)
+      Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        with_runtime_config cli_path (fun runtime_path ->
          Eio_main.run (fun env ->
@@ -7012,7 +7012,7 @@ let run_claude_failover_lane_with_stream
   =
   Masc_test_deps.declare_fixture_keeper
     ~base_path ~sandbox_profile:None "claude-fixture";
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let config_path = Filename.temp_file "masc-keeper-claude-failover-" ".toml" in
   let toml =
     Printf.sprintf
@@ -7041,7 +7041,7 @@ let run_claude_failover_lane_with_stream
     ~finally:(fun () ->
       if Sys.file_exists config_path then Sys.remove config_path;
       Keeper_tool_call_log.reset_for_testing ();
-      Runtime.For_testing.restore runtime_snapshot)
+      Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        Out_channel.with_open_bin config_path (fun oc -> output_string oc toml);
        Eio_main.run (fun env ->

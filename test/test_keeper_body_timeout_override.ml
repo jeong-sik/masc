@@ -65,13 +65,13 @@ let test_the_declared_body_timeout_reaches_a_turn_that_named_none () =
   Eio.Switch.run
   @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let base_path = Filename.temp_dir "keeper-body-timeout-override-" "" in
   Config_boot_overrides.reset_for_tests ();
   Keeper_runtime_resolved.reset_for_tests ();
   let inherited_body_timeout = Sys.getenv_opt "MASC_KEEPER_BODY_TIMEOUT_SEC" in
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Config_boot_overrides.reset_for_tests ();
     Keeper_runtime_resolved.reset_for_tests ();
     (match inherited_body_timeout with

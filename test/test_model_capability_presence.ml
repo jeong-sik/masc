@@ -39,11 +39,11 @@ supports-image-input = true
 ;;
 
 let with_config config f =
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "capability-presence-" ".toml" in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore saved;
+      Runtime_config_commit.For_testing.restore saved;
       Sys.remove path)
     (fun () ->
        Out_channel.with_open_bin path (fun out -> output_string out config);

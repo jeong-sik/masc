@@ -66,10 +66,10 @@ let initialize_params =
 let with_state ?(auth = false) f =
   with_dir "mcp-seat-" (fun base_path ->
     Eio_main.run (fun env ->
-      let previous_runtime = Runtime.For_testing.snapshot () in
+      let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Fun.protect ~finally:(fun () ->
-        Runtime.For_testing.restore previous_runtime;
+        Runtime_config_commit.For_testing.restore previous_runtime;
         Fs_compat.clear_fs ()) (fun () ->
         let clock = Eio.Stdenv.clock env in
         Eio.Time.with_timeout_exn clock 30. (fun () ->

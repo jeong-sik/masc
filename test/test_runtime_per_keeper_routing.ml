@@ -26,7 +26,7 @@ let execution_for_binding config binding =
 (* These tests assert on the operator-facing wording, so the typed failure is
    rendered once here instead of at every call below. *)
 let load_list_text ~config_path =
-  Runtime.load_list ~config_path
+  Runtime_config_load.load_list ~config_path
   |> Result.map_error (Runtime_config_error.to_diagnostic_text ~config_path)
 ;;
 
@@ -310,9 +310,9 @@ capabilities_base = "kimi"
 ;;
 
 let with_runtime_text content f =
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        with_model_catalog_content runtime_route_model_catalog @@ fun () ->
        with_temp_dir "runtime-per-keeper-routing-runtime" @@ fun dir ->
@@ -354,9 +354,9 @@ max-context = 400000
 ;;
 
 let with_codex_runtime_initialized f =
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        with_temp_dir "runtime-codex-dashboard" @@ fun dir ->
        let path = Filename.concat dir "runtime.toml" in
@@ -367,9 +367,9 @@ let with_codex_runtime_initialized f =
 ;;
 
 let test_messages_http_runtime_loads_and_assignment_resolves () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_model_catalog_content runtime_route_model_catalog @@ fun () ->
        with_temp_dir "runtime-messages-http" @@ fun dir ->
@@ -404,17 +404,17 @@ let test_assignment_drives_runtime_id_of_meta () =
    transaction of the Keeper. *)
 let assign path ~keeper_name ~runtime_id =
   match
-    Runtime.with_keeper_assignment_transaction ~runtime_config_path:path ~keeper_name
-      (fun transaction -> Runtime.commit_keeper_assignment transaction ~runtime_id)
+    Runtime_config_file.with_keeper_assignment_transaction ~runtime_config_path:path ~keeper_name
+      (fun transaction -> Runtime_keeper_assignment.commit_keeper_assignment transaction ~runtime_id)
   with
-  | Ok locked -> locked.Runtime.value
+  | Ok locked -> locked.Runtime_config_projection.value
   | Error detail -> Error detail
 ;;
 
 let test_runtime_assignment_writer_updates_runtime_toml () =
   with_runtime_file (fun path ->
     (match assign path ~keeper_name:"routingtest" ~runtime_id:(Some "main") with
-     | Ok (_ : Runtime.keeper_assignment_write) -> ()
+     | Ok (_ : Runtime_config_projection.keeper_assignment_write) -> ()
      | Error msg -> Alcotest.failf "the assignment failed: %s" msg);
     let config =
       match Runtime_toml.parse_file path with
@@ -480,7 +480,7 @@ let test_runtime_inventory_hides_where_credentials_live () =
   Unix.chmod key_file 0o600;
   with_runtime_file (fun path ->
     (match
-       Runtime.save_config_text ~runtime_config_path:path
+       Runtime_config_commit.save_config_text ~runtime_config_path:path
          (runtime_config
           ^ Printf.sprintf
               {|
@@ -707,9 +707,9 @@ thinking-support = true
 ;;
 
 let test_a_step_that_says_nothing_sends_no_thinking_request () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_model_catalog_content runtime_route_model_catalog @@ fun () ->
        with_temp_dir "runtime-uncontrolled-thinking" @@ fun dir ->
@@ -778,7 +778,7 @@ let test_step_whose_thinking_request_admission_refuses_is_refused_at_load () =
   with_temp_dir "runtime-unencodable-thinking" @@ fun dir ->
   let path = Filename.concat dir "runtime.toml" in
   write_file path unencodable_thinking_runtime_config;
-  match Runtime.load_list ~config_path:path with
+  match Runtime_config_load.load_list ~config_path:path with
   | Error
       (Runtime_config_error.Orders_refused
          [ Runtime_config_error.Step_refused
@@ -914,7 +914,7 @@ let test_a_keeper_is_put_on_an_order_only () =
     List.iter
       (fun name ->
          match assign path ~keeper_name:"routingtest" ~runtime_id:(Some name) with
-         | Ok (_ : Runtime.keeper_assignment_write) ->
+         | Ok (_ : Runtime_config_projection.keeper_assignment_write) ->
            Alcotest.failf "%s was taken for an order" name
          | Error msg ->
            Alcotest.(check string)
@@ -935,7 +935,7 @@ let test_a_keeper_is_put_on_an_order_only () =
 let test_runtime_assignment_writer_clears_assignment () =
   with_runtime_file (fun path ->
     (match assign path ~keeper_name:"routingtest" ~runtime_id:None with
-     | Ok (_ : Runtime.keeper_assignment_write) -> ()
+     | Ok (_ : Runtime_config_projection.keeper_assignment_write) -> ()
      | Error msg -> Alcotest.failf "the assignment was not cleared: %s" msg);
     Alcotest.(check bool)
       "runtime.toml assignment removed"
@@ -1032,8 +1032,8 @@ let test_assign_tool_answers_and_leaves_one_audit_row_per_answer () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot) @@ fun () ->
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot) @@ fun () ->
   with_model_catalog_content runtime_route_model_catalog @@ fun () ->
   with_temp_dir "runtime-assign-audit" @@ fun root ->
   Masc_test_deps.with_workspace root @@ fun () ->
@@ -1132,8 +1132,8 @@ let test_an_assignment_held_in_an_inline_table_can_be_removed () =
          Alcotest.(check (option string)) "the loader reads the inline assignment"
            (Some "gpt") (Runtime.runtime_id_for_keeper "routingtest");
          (match remove path with
-          | Ok (Runtime.Assignment_committed _) -> ()
-          | Ok (Runtime.Assignment_unchanged _) -> Alcotest.fail "the removal must commit"
+          | Ok (Runtime_config_projection.Assignment_committed _) -> ()
+          | Ok (Runtime_config_projection.Assignment_unchanged _) -> Alcotest.fail "the removal must commit"
           | Error detail -> Alcotest.fail detail);
          Alcotest.(check (option string)) "the running process drops the route"
            None (Runtime.runtime_id_for_keeper "routingtest");
@@ -1142,13 +1142,13 @@ let test_an_assignment_held_in_an_inline_table_can_be_removed () =
          check_no_table_is_defined_twice "the file a strict reader gets" path))
     [ assign ~keeper_name:"routingtest" ~runtime_id:None
     ; (fun path ->
-         match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
+         match Runtime_config_file.with_keeper_assignment_transaction ~runtime_config_path:path
            ~keeper_name:"routingtest"
-           (Runtime.commit_keeper_removal ~own_endpoint:None ~release_endpoint:no_release) with
+           (Runtime_keeper_assignment.commit_keeper_removal ~own_endpoint:None ~release_endpoint:no_release) with
          | Error detail -> Error detail
          | Ok receipt ->
            Result.map
-             (fun (removal : Runtime.keeper_removal) -> removal.assignment_write)
+             (fun (removal : Runtime_config_projection.keeper_removal) -> removal.assignment_write)
              receipt.value)
     ]
 ;;
@@ -1159,7 +1159,7 @@ let test_an_assignment_held_in_an_inline_table_can_be_removed () =
 let test_a_save_is_not_refused_for_what_the_file_already_has () =
   let assign path =
     match assign path ~keeper_name:"budgettest" ~runtime_id:(Some "gpt") with
-    | Ok (_ : Runtime.keeper_assignment_write) -> ()
+    | Ok (_ : Runtime_config_projection.keeper_assignment_write) -> ()
     | Error detail -> Alcotest.failf "the assignment must be saved: %s" detail
   in
   with_runtime_text
@@ -1179,12 +1179,12 @@ let test_a_save_is_not_refused_for_what_the_file_already_has () =
 
 let test_runtime_and_egress_change_share_the_published_revision () =
   with_runtime_file (fun path ->
-    let written = match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
+    let written = match Runtime_config_file.with_keeper_assignment_transaction ~runtime_config_path:path
       ~keeper_name:"routingtest" (fun transaction ->
-        Runtime.commit_keeper_assignment ~egress_allow:["example.com"] transaction
+        Runtime_keeper_assignment.commit_keeper_assignment ~egress_allow:["example.com"] transaction
           ~runtime_id:(Some "main")) with
-      | Ok {value=Ok (Runtime.Assignment_committed write); _} -> write.revision
-      | Ok {value=Ok (Runtime.Assignment_unchanged _); _} -> fail "changed settings were reported unchanged"
+      | Ok {value=Ok (Runtime_config_projection.Assignment_committed write); _} -> write.revision
+      | Ok {value=Ok (Runtime_config_projection.Assignment_unchanged _); _} -> fail "changed settings were reported unchanged"
       | Ok {value=Error error; _} | Error error -> fail error in
     check (option string) "egress write did not undo runtime assignment"
       (Some "main") (Runtime.runtime_id_for_keeper "routingtest");
@@ -1193,12 +1193,12 @@ let test_runtime_and_egress_change_share_the_published_revision () =
     let allow = Option.map Egress_allowlist.allow_strings
       (Egress_allowlist.for_keeper loaded.egress_allowlists ~keeper_name:"routingtest") in
     check (option (list string)) "runtime and egress both survived" (Some ["example.com"]) allow;
-    let observed = match Runtime.observe_keeper_assignment ~runtime_config_path:path
+    let observed = match Runtime_keeper_assignment.observe_keeper_assignment ~runtime_config_path:path
       ~keeper_name:"routingtest" () with
       | Ok observation -> observation.value | Error error -> fail error in
     check string "returned revision is the final file revision"
-      (Yojson.Safe.to_string (Runtime.keeper_assignment_revision_to_yojson written))
-      (Yojson.Safe.to_string (Runtime.keeper_assignment_revision_to_yojson observed)))
+      (Yojson.Safe.to_string (Runtime_config_projection.keeper_assignment_revision_to_yojson written))
+      (Yojson.Safe.to_string (Runtime_config_projection.keeper_assignment_revision_to_yojson observed)))
 ;;
 
 let test_deleted_keeper_loses_assignment_and_egress_together () =
@@ -1209,9 +1209,9 @@ let test_deleted_keeper_loses_assignment_and_egress_together () =
       |> fun text -> Runtime_config_text.update_egress_allow_text text ~keeper_name:"other" ~allow:["example.com"]
       |> Result.get_ok in
     write_file path source;
-    (match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
+    (match Runtime_config_file.with_keeper_assignment_transaction ~runtime_config_path:path
        ~keeper_name:"routingtest"
-       (Runtime.commit_keeper_removal ~own_endpoint:None ~release_endpoint:no_release) with
+       (Runtime_keeper_assignment.commit_keeper_removal ~own_endpoint:None ~release_endpoint:no_release) with
      | Ok { value = Ok _; _ } -> ()
      | Ok { value = Error detail; _ } | Error detail -> fail detail);
     check (option string) "deleted Keeper is no longer assigned in the running process"
@@ -1236,9 +1236,9 @@ let ssh_endpoint_table ?(private_home = true) ?(host = "solo.example") ?(user = 
 ;;
 
 let remove_routingtest ?(release_endpoint = no_release) path ~own_endpoint =
-  match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
+  match Runtime_config_file.with_keeper_assignment_transaction ~runtime_config_path:path
     ~keeper_name:"routingtest"
-    (Runtime.commit_keeper_removal ~own_endpoint ~release_endpoint) with
+    (Runtime_keeper_assignment.commit_keeper_removal ~own_endpoint ~release_endpoint) with
   | Ok { value = Ok removal; _ } -> removal
   | Ok { value = Error detail; _ } | Error detail -> fail detail
 ;;
@@ -1252,10 +1252,10 @@ let declared_ssh_endpoint_names path =
   | Error _ -> fail "the removal wrote a runtime configuration that does not parse"
 ;;
 
-let endpoint_removal : Runtime.keeper_endpoint_removal Alcotest.testable =
+let endpoint_removal : Runtime_config_projection.keeper_endpoint_removal Alcotest.testable =
   Alcotest.testable
     (fun ppf removal ->
-       Format.pp_print_string ppf (Runtime.keeper_endpoint_removal_to_string removal))
+       Format.pp_print_string ppf (Runtime_keeper_assignment.keeper_endpoint_removal_to_string removal))
     ( = )
 ;;
 
@@ -1271,10 +1271,10 @@ let test_deleted_keeper_private_endpoint_goes_with_its_assignment () =
           |> Result.get_ok);
        let removal = remove_routingtest path ~own_endpoint:(Some "solo-routingtest") in
        check endpoint_removal "the private endpoint goes"
-         (Runtime.Keeper_endpoint_removed "solo-routingtest") removal.endpoint_removal;
+         (Runtime_config_projection.Keeper_endpoint_removed "solo-routingtest") removal.endpoint_removal;
        (match removal.assignment_write with
-        | Runtime.Assignment_committed _ -> ()
-        | Runtime.Assignment_unchanged _ -> fail "the removal must commit");
+        | Runtime_config_projection.Assignment_committed _ -> ()
+        | Runtime_config_projection.Assignment_unchanged _ -> fail "the removal must commit");
        check (list string) "only the removed Keeper's endpoint left the registry"
          [ "solo-other" ] (declared_ssh_endpoint_names path);
        check (option string) "the assignment went in the same commit"
@@ -1292,10 +1292,10 @@ let test_deleted_keeper_private_endpoint_goes_with_its_assignment () =
        let before_repeat = read_file path in
        let repeat = remove_routingtest path ~own_endpoint:(Some "solo-routingtest") in
        check endpoint_removal "a repeat finds the endpoint gone"
-         (Runtime.Keeper_endpoint_undeclared "solo-routingtest") repeat.endpoint_removal;
+         (Runtime_config_projection.Keeper_endpoint_undeclared "solo-routingtest") repeat.endpoint_removal;
        (match repeat.assignment_write with
-        | Runtime.Assignment_unchanged _ -> ()
-        | Runtime.Assignment_committed _ -> fail "a repeat must not commit");
+        | Runtime_config_projection.Assignment_unchanged _ -> ()
+        | Runtime_config_projection.Assignment_committed _ -> fail "a repeat must not commit");
        check string "a repeat leaves the file as it is" before_repeat (read_file path))
 ;;
 
@@ -1307,7 +1307,7 @@ let test_deleted_keeper_endpoint_without_a_runtime_config () =
       ~own_endpoint:(Some "solo-routingtest")
   in
   check endpoint_removal "no registry declares it"
-    (Runtime.Keeper_endpoint_undeclared "solo-routingtest") removal.endpoint_removal
+    (Runtime_config_projection.Keeper_endpoint_undeclared "solo-routingtest") removal.endpoint_removal
 ;;
 
 (* The endpoint went though the Keeper had no assignment or egress override
@@ -1316,16 +1316,16 @@ let test_deleted_keeper_private_endpoint_goes_without_an_assignment () =
   with_runtime_text
     (runtime_config ^ ssh_endpoint_table ~user:"k-unassigned" "solo-unassigned")
     (fun path ->
-       match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
+       match Runtime_config_file.with_keeper_assignment_transaction ~runtime_config_path:path
          ~keeper_name:"unassigned"
-         (Runtime.commit_keeper_removal ~own_endpoint:(Some "solo-unassigned")
+         (Runtime_keeper_assignment.commit_keeper_removal ~own_endpoint:(Some "solo-unassigned")
             ~release_endpoint:no_release) with
        | Ok { value = Ok removal; _ } ->
          check endpoint_removal "the private endpoint goes"
-           (Runtime.Keeper_endpoint_removed "solo-unassigned") removal.endpoint_removal;
+           (Runtime_config_projection.Keeper_endpoint_removed "solo-unassigned") removal.endpoint_removal;
          (match removal.assignment_write with
-          | Runtime.Assignment_committed _ -> ()
-          | Runtime.Assignment_unchanged _ -> fail "the registry edit must commit");
+          | Runtime_config_projection.Assignment_committed _ -> ()
+          | Runtime_config_projection.Assignment_unchanged _ -> fail "the registry edit must commit");
          check (list string) "the registry is empty" [] (declared_ssh_endpoint_names path);
          check (option string) "the neighbour's route is preserved"
            (Some "gpt") (Runtime.runtime_id_for_keeper "routingtest")
@@ -1346,7 +1346,7 @@ let test_deleted_keeper_endpoint_is_released_before_it_leaves () =
            ~release_endpoint:(fun _ ~remaining:_ -> Error "the key is still there")
        in
        check endpoint_removal "a release that fails keeps the entry"
-         (Runtime.Keeper_endpoint_not_released
+         (Runtime_config_projection.Keeper_endpoint_not_released
             { endpoint = "solo-routingtest"; detail = "the key is still there" })
          kept.endpoint_removal;
        check (list string) "the entry is still declared"
@@ -1365,7 +1365,7 @@ let test_deleted_keeper_endpoint_is_released_before_it_leaves () =
              Ok ())
        in
        check endpoint_removal "a removal that can release takes the entry"
-         (Runtime.Keeper_endpoint_removed "solo-routingtest") removal.endpoint_removal;
+         (Runtime_config_projection.Keeper_endpoint_removed "solo-routingtest") removal.endpoint_removal;
        check
          (list (triple string (list string) (list string)))
          "asked once, with the entries that stay, while the entry is still declared"
@@ -1376,7 +1376,7 @@ let test_deleted_keeper_endpoint_is_released_before_it_leaves () =
 ;;
 
 let test_deleted_keeper_endpoint_stays_unless_the_registry_says_it_was_its_alone () =
-  let kept reason = Runtime.Keeper_endpoint_kept { endpoint = "solo-routingtest"; reason } in
+  let kept reason = Runtime_config_projection.Keeper_endpoint_kept { endpoint = "solo-routingtest"; reason } in
   List.iter
     (fun (label, tables, own_endpoint, expected, names) ->
        with_runtime_text (runtime_config ^ String.concat "" tables) (fun path ->
@@ -1407,7 +1407,7 @@ let test_deleted_keeper_endpoint_stays_unless_the_registry_says_it_was_its_alone
     ; ( "a name the registry does not declare"
       , [ ssh_endpoint_table ~user:"k-other" "solo-other" ]
       , Some "solo-routingtest"
-      , Runtime.Keeper_endpoint_undeclared "solo-routingtest"
+      , Runtime_config_projection.Keeper_endpoint_undeclared "solo-routingtest"
       , [ "solo-other" ] )
     ; ( "an endpoint written inline in its parent"
       , [ "\n[exec.ssh.endpoints]\nsolo-routingtest = { host = \"solo.example\", user = \"k-routingtest\", port = 22268, remote_root = \"/masc-work\", private_home = true }\n"
@@ -1418,7 +1418,7 @@ let test_deleted_keeper_endpoint_stays_unless_the_registry_says_it_was_its_alone
     ; ( "no endpoint named"
       , [ ssh_endpoint_table "solo-routingtest" ]
       , None
-      , Runtime.Keeper_endpoint_not_named
+      , Runtime_config_projection.Keeper_endpoint_not_named
       , [ "solo-routingtest" ] )
     ]
 ;;
@@ -1427,15 +1427,15 @@ let test_missing_runtime_config_is_typed_without_fabricated_revision () =
   with_temp_dir "runtime-assignment-missing" @@ fun dir ->
   let path = Filename.concat dir "runtime.toml" in
   match
-    Runtime.observe_keeper_assignment ~runtime_config_path:path
+    Runtime_keeper_assignment.observe_keeper_assignment ~runtime_config_path:path
       ~keeper_name:"routingtest" ()
   with
   | Error detail -> Alcotest.failf "missing observation failed: %s" detail
   | Ok receipt ->
-    (match receipt.Runtime.value with
-     | Runtime.Runtime_config_missing ->
+    (match receipt.Runtime_config_projection.value with
+     | Runtime_config_projection.Runtime_config_missing ->
        Alcotest.(check bool) "runtime.toml remains absent" false (Sys.file_exists path)
-     | Runtime.Runtime_config_present _ ->
+     | Runtime_config_projection.Runtime_config_present _ ->
        Alcotest.fail "missing runtime config received a fabricated source revision")
 ;;
 
@@ -1636,7 +1636,7 @@ tools-support = true
 
 let test_runtime_config_text_loads_runtime_toml () =
   with_runtime_file (fun path ->
-    match Runtime.load_config_observation ~runtime_config_path:path () with
+    match Runtime_config_file.load_config_observation ~runtime_config_path:path () with
     | Error msg -> Alcotest.failf "load_config_observation failed: %s" msg
     | Ok observation ->
       Alcotest.(check string) "loaded path" path observation.path;
@@ -1650,7 +1650,7 @@ let test_runtime_config_text_save_reloads_runtime_cache () =
   with_runtime_file (fun path ->
     let receipt =
       match
-        Runtime.save_config_text
+        Runtime_config_commit.save_config_text
           ~runtime_config_path:path
           runtime_config_openai_default
       with
@@ -1663,18 +1663,18 @@ let test_runtime_config_text_save_reloads_runtime_cache () =
       runtime_config_openai_default
       receipt.observation.source_text;
     (match receipt.durability with
-     | Runtime.Durable -> ()
+     | Runtime_config_projection.Durable -> ()
      | Durability_unconfirmed _ ->
        Alcotest.fail "ordinary save unexpectedly reported uncertain durability");
     let loaded_observation =
-      match Runtime.load_config_observation ~runtime_config_path:path () with
+      match Runtime_config_file.load_config_observation ~runtime_config_path:path () with
       | Ok observation -> observation
       | Error msg -> Alcotest.failf "load_config_observation failed: %s" msg
     in
     Alcotest.(check string)
       "receipt revision equals reloaded revision"
-      (Runtime.config_source_revision_to_string receipt.observation.source_revision)
-      (Runtime.config_source_revision_to_string loaded_observation.source_revision);
+      (Runtime_config_projection.config_source_revision_to_string receipt.observation.source_revision)
+      (Runtime_config_projection.config_source_revision_to_string loaded_observation.source_revision);
     Alcotest.(check string)
       "runtime.toml raw source saved exactly"
       runtime_config_openai_default
@@ -1689,7 +1689,7 @@ let test_runtime_config_text_save_rejects_invalid_without_write () =
   with_runtime_file (fun path ->
     let before = Fs_compat.load_file path in
     (match
-       Runtime.save_config_text
+       Runtime_config_commit.save_config_text
          ~runtime_config_path:path
          "[runtime]\ndefault = \"missing.runtime\"\n"
      with
@@ -1733,12 +1733,12 @@ let test_runtime_config_text_save_rejects_invalid_fusion_without_write () =
   with_runtime_file (fun path ->
     let before = Fs_compat.load_file path in
     let broken = runtime_config_openai_default ^ fusion_section ~min_answered:3 in
-    (match Runtime.validate_config_text ~runtime_config_path:path broken with
+    (match Runtime_config_commit.validate_config_text ~runtime_config_path:path broken with
      | Ok () -> Alcotest.fail "preview must refuse a quorum above the panel seat count"
      | Error msg ->
        Alcotest.(check bool) "preview names min_answered" true
          (string_contains msg "min_answered"));
-    (match Runtime.save_config_text ~runtime_config_path:path broken with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path broken with
      | Ok _receipt -> Alcotest.fail "save must refuse a quorum above the panel seat count"
      | Error msg ->
        Alcotest.(check bool) "save names the preset" true (string_contains msg "pair"));
@@ -1747,7 +1747,7 @@ let test_runtime_config_text_save_rejects_invalid_fusion_without_write () =
       before
       (Fs_compat.load_file path);
     match
-      Runtime.save_config_text
+      Runtime_config_commit.save_config_text
         ~runtime_config_path:path
         (runtime_config_openai_default ^ fusion_section ~min_answered:2)
     with
@@ -1766,17 +1766,17 @@ let test_runtime_config_text_save_judges_fusion_only_when_changed () =
     (match Runtime.init_default ~config_path:path with
      | Ok () -> ()
      | Error msg -> Alcotest.failf "boot must not refuse a broken [fusion]: %s" msg);
-    (match Runtime.save_config_text ~runtime_config_path:path (runtime_config_openai_default ^ broken) with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path (runtime_config_openai_default ^ broken) with
      | Ok _receipt -> ()
      | Error msg -> Alcotest.failf "a save that keeps [fusion] as it is must pass: %s" msg);
     Alcotest.(check string) "the unrelated change is on disk" "openai.gpt"
       (Runtime.get_default_runtime_id ());
     let still_broken = runtime_config_openai_default ^ fusion_section ~min_answered:4 in
-    (match Runtime.validate_config_text ~runtime_config_path:path still_broken with
+    (match Runtime_config_commit.validate_config_text ~runtime_config_path:path still_broken with
      | Ok () -> Alcotest.fail "preview must judge a [fusion] the save changes"
      | Error msg ->
        Alcotest.(check bool) "preview names min_answered" true (string_contains msg "min_answered"));
-    match Runtime.save_config_text ~runtime_config_path:path still_broken with
+    match Runtime_config_commit.save_config_text ~runtime_config_path:path still_broken with
     | Ok _receipt -> Alcotest.fail "a save that changes [fusion] must leave it loadable"
     | Error msg ->
       Alcotest.(check bool) "save names min_answered" true (string_contains msg "min_answered"))
@@ -1881,7 +1881,7 @@ let test_rerank_resolver_rejects_missing_declared_env_credential () =
       Unix.putenv env_key "";
       with_runtime_file (fun path ->
         (match
-           Runtime.save_config_text
+           Runtime_config_commit.save_config_text
              ~runtime_config_path:path
              runtime_config_missing_openai_env_credential
          with
@@ -2058,7 +2058,7 @@ let test_of_meta_projection_budgets_against_routed_runtime () =
 
 let test_route_context_budget_resolves_an_order () =
   with_runtime_file (fun path ->
-    (match Runtime.save_config_text ~runtime_config_path:path (runtime_config ^ coding_order) with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path (runtime_config ^ coding_order) with
      | Ok _ -> ()
      | Error msg -> Alcotest.failf "order fixture reload failed: %s" msg);
     (match
@@ -2220,10 +2220,10 @@ supports_reasoning = true
 ;;
 
 let with_runtime_thinking f =
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   with_temp_dir "runtime-thinking-gate" @@ fun dir ->
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
       with_model_catalog_content runtime_thinking_model_catalog @@ fun () ->
       let path = Filename.concat dir "runtime.toml" in
@@ -2446,8 +2446,8 @@ supports-image-input = true
   with_temp_dir "runtime-info-vision-ssot-" (fun dir ->
     let path = Filename.concat dir "runtime.toml" in
     write_file path toml;
-    let saved = Runtime.For_testing.snapshot () in
-    Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
+    let saved = Runtime_config_commit.For_testing.snapshot () in
+    Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved) (fun () ->
       (match Runtime.init_default ~config_path:path with
        | Ok () -> ()
        | Error detail -> Alcotest.fail detail);
@@ -2761,7 +2761,7 @@ thinking-control-format = "reasoning-enabled"
 ;;
 
 let test_resolved_rows_carry_their_own_binding () =
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   with_temp_dir "runtime-resolved-rows" @@ fun dir ->
   (* [Workspace.default_config] points the process at [dir], and the config
      directory resolver keeps what it found there. Both go back after this
@@ -2770,7 +2770,7 @@ let test_resolved_rows_carry_their_own_binding () =
   @@ fun () ->
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore runtime_snapshot;
+      Runtime_config_commit.For_testing.restore runtime_snapshot;
       Config_dir_resolver.reset ())
     (fun () ->
       with_model_catalog_content runtime_thinking_model_catalog @@ fun () ->
@@ -2888,10 +2888,10 @@ streaming = true
 ;;
 
 let test_max_context_of_uncatalogued_model_keeps_runtime_declaration () =
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   with_temp_dir "runtime-uncatalogued-context" @@ fun dir ->
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
       let path = Filename.concat dir "runtime.toml" in
       write_file path runtime_config_uncatalogued_wide_context;
@@ -3221,7 +3221,7 @@ let load_lane_config content =
   with_temp_dir "runtime-lane-name" @@ fun dir ->
   let path = Filename.concat dir "runtime.toml" in
   write_file path content;
-  match Runtime.load_list ~config_path:path with
+  match Runtime_config_load.load_list ~config_path:path with
   | Ok loaded -> Ok loaded
   | Error failure -> Error (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
 ;;
@@ -3272,7 +3272,7 @@ let test_the_kind_of_a_step_comes_from_its_account () =
     Alcotest.(check (list string))
       "the official clients are the CLI set; the Agent Core runtimes are not"
       [ "codex.codex"; "codex.mini" ]
-      (List.sort String.compare (Runtime.exact_output_cli_runtime_ids runtimes))
+      (List.sort String.compare (Runtime_exact_output_publication.exact_output_cli_runtime_ids runtimes))
 ;;
 
 (* A step whose account says [enabled = false] loads and is left to the registry
@@ -3325,7 +3325,7 @@ let test_a_client_step_whose_account_declares_no_seats_is_refused () =
        with_temp_dir "runtime-cli-slot-seats" @@ fun dir ->
        let path = Filename.concat dir "runtime.toml" in
        write_file path config;
-       match Runtime.load_list ~config_path:path with
+       match Runtime_config_load.load_list ~config_path:path with
        | Error
            (Runtime_config_error.Exact_lane_cli_slot_seats_undeclared undeclared as failure) ->
          Alcotest.(check string) "the refusal names the lane" table
@@ -3390,7 +3390,7 @@ let test_an_acp_client_with_declared_seats_answers_an_exact_lane () =
   | Error msg -> Alcotest.failf "an ACP client with declared seats must load: %s" msg
   | Ok (runtimes, _, _, _, _) ->
     Alcotest.(check bool) "the ACP client is in the CLI set" true
-      (List.mem "muse_acp.ember" (Runtime.exact_output_cli_runtime_ids runtimes))
+      (List.mem "muse_acp.ember" (Runtime_exact_output_publication.exact_output_cli_runtime_ids runtimes))
 ;;
 
 (* The size fact of each runtime holds for the output reserve its requests
@@ -3476,7 +3476,7 @@ let test_a_name_no_order_has_is_refused () =
             with_temp_dir "runtime-order-names" @@ fun dir ->
             let path = Filename.concat dir "runtime.toml" in
             write_file path text;
-            match Runtime.load_list ~config_path:path with
+            match Runtime_config_load.load_list ~config_path:path with
             | Error (Runtime_config_error.Order_not_declared refused) ->
               Alcotest.(check (list (pair string string))) "every place, with the name"
                 (List.map (fun site -> site, name) sites)

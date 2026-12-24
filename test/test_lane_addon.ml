@@ -290,11 +290,11 @@ let with_fixture ?acquire ?observe_step ?(msx_worker=false) f =
               let state, backend = make_backend ?observe_step () in
               let backend = match acquire with None -> backend | Some acquire -> {backend with acquire} in
               Runtime.For_testing.with_backend backend (fun () ->
-                let saved_runtime = Host_runtime.For_testing.snapshot () in
-                Fun.protect ~finally:(fun () -> Host_runtime.For_testing.restore saved_runtime) (fun () ->
+                let saved_runtime = Runtime_config_commit.For_testing.snapshot () in
+                Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved_runtime) (fun () ->
                   let path = Filename.concat dir "runtime-fixture.toml" in
                   write path (machine_runtime_config ~enabled:true);
-                  ignore (unwrap (Host_runtime.init_default ~config_path:path));
+                  ignore (unwrap (Runtime.init_default ~config_path:path));
                   let run () = f env sw (Workspace.default_config dir) dir state in
                   if msx_worker then
                     Machine_worker_fixture.with_msx ~other_backend:backend
@@ -2516,7 +2516,7 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
     ["masc_msx_step";"masc_dos_step"];
   let runtime_path = Filename.concat dir "runtime-fixture.toml" in
   write runtime_path (machine_runtime_config ~enabled:false);
-  ignore (unwrap (Host_runtime.init_default ~config_path:runtime_path));
+  ignore (unwrap (Runtime.init_default ~config_path:runtime_path));
   List.iter (fun name ->
     let before = List.length !(state.admissions) in
     check bool "off is an explicit host refusal" true
@@ -2542,7 +2542,7 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
     (match call "masc_dos_restore" (`Assoc ["slot",`String "kept"]) with
      | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Activity_disabled _)) -> true | _ -> false);
   write runtime_path (machine_runtime_config ~enabled:true);
-  ignore (unwrap (Host_runtime.init_default ~config_path:runtime_path));
+  ignore (unwrap (Runtime.init_default ~config_path:runtime_path));
   check bool "reenabling resumes the same attached worker" true (Result.is_ok (call "masc_msx_step" (`Assoc [])));
   detach config id;
   await_phase (Eio.Stdenv.clock env) config id "detached")

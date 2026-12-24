@@ -34,7 +34,7 @@ let add_routes router =
              match decoded with
              | Some (`Assoc ([ _; _; _ ] as fields)) ->
                (match List.assoc_opt "provider_id" fields, List.assoc_opt "secret" fields,
-                      List.assoc_opt "source_revision" fields, Runtime.config_path () with
+                      List.assoc_opt "source_revision" fields, Runtime_config_file.config_path () with
                 | Some (`String provider_id), Some (`String secret),
                   Some (`String expected_source_revision), Some runtime_config_path ->
                   (match Runtime_setup_credentials.save ~secret () with

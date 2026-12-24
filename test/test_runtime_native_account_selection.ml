@@ -258,9 +258,9 @@ let test_reload_identity client credential_change () =
     let key = match client with Claude -> "ANTHROPIC_API_KEY" | Codex -> "OPENAI_API_KEY" in
     with_env (("HOME", Some first) :: environment) (fun () ->
       with_env [key, Some "admitted-fixture-key"] (fun () ->
-        let previous = Runtime.For_testing.snapshot () in
+        let previous = Runtime_config_commit.For_testing.snapshot () in
         let path = Filename.temp_file "masc-native-account-reload-" ".toml" in
-        Fun.protect ~finally:(fun () -> Runtime.For_testing.restore previous; Unix.unlink path)
+        Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore previous; Unix.unlink path)
           (fun () ->
             Out_channel.with_open_bin path (fun out -> output_string out (configuration client));
             let load () = match Runtime.init_default ~config_path:path with

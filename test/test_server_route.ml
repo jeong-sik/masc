@@ -642,8 +642,8 @@ let test_memprof_drain_loop_reopens_an_unread_stack () =
    registered routes rather than at the permission constant they share. *)
 let test_provider_dispatch_service_authority () =
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let saved = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved) @@ fun () ->
   let config_path = Filename.concat base_path "dispatch-runtime.toml" in
   Out_channel.with_open_bin config_path (fun oc -> output_string oc {|
 [runtime]

@@ -153,9 +153,9 @@ type keeper =
 (** What the server does with the text on disk. *)
 type file =
   | Runs  (** It runs it. So too when the disk does not answer. *)
-  | Runs_another of Runtime.config_source_revision
+  | Runs_another of Runtime_config_projection.config_source_revision
     (** This is the one it would run. A save with no change reads it in. *)
-  | Would_run of Runtime.config_source_revision
+  | Would_run of Runtime_config_projection.config_source_revision
     (** It runs none, so no Keeper and no job runs. It would run this one, and a
         save with no change reads it in. *)
   | Refused of string
@@ -164,7 +164,7 @@ type file =
         to show, and {!load} says why instead. *)
 
 type t =
-  { revision : Runtime.config_source_revision
+  { revision : Runtime_config_projection.config_source_revision
     (** The text these settings were read from. *)
   ; file : file
   ; context_cap : int option

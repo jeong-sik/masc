@@ -287,10 +287,10 @@ let found base_path port =
          | No_server ->
            let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
            let+ observation =
-             or_unavailable (Runtime.load_config_observation ~runtime_config_path:path ())
+             or_unavailable (Runtime_config_file.load_config_observation ~runtime_config_path:path ())
            in
            ( observation.source_text
-           , Runtime.config_source_revision_to_string observation.source_revision
+           , Runtime_config_projection.config_source_revision_to_string observation.source_revision
            , path )
        in
        let* config = settings_of ~path content in

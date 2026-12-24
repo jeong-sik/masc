@@ -48,7 +48,7 @@ let test_runtime_save_precondition_rejects_skill_config () =
     ^ "\n[[skills.sources]]\nid = \"broken\"\nanchor = \"base-path\"\npath = \"../escape\"\naccess = \"read-only\"\n"
   in
   match
-    Runtime.validate_config_text
+    Runtime_config_commit.validate_config_text
       ~runtime_config_path:"/tmp/runtime.toml"
       malformed
   with
@@ -88,7 +88,7 @@ let rejected_text =
 let test_seed_passes_save_precondition () =
   let root = repo_root_from (Sys.getcwd ()) in
   let path = Filename.concat root "config/runtime.toml" in
-  match Runtime.validate_config_text ~runtime_config_path:path (read_file path) with
+  match Runtime_config_commit.validate_config_text ~runtime_config_path:path (read_file path) with
   | Ok () -> ()
   | Error detail -> fail ("seed config/runtime.toml refused by save precondition: " ^ detail)
 ;;
@@ -97,7 +97,7 @@ let test_seed_passes_save_precondition () =
    one-line surface that cuts the tail still says what to fix. *)
 let test_rejected_save_names_key_and_file () =
   match
-    Runtime.validate_config_text
+    Runtime_config_commit.validate_config_text
       ~runtime_config_path:"/tmp/live/runtime.toml"
       rejected_text
   with
@@ -129,7 +129,7 @@ let test_a_save_that_leaves_broken_sources_alone_goes_through () =
     ~finally:(fun () -> Sys.remove path)
     (fun () ->
        Out_channel.with_open_bin path (fun out -> output_string out on_disk);
-       let save text = Runtime.validate_config_text ~runtime_config_path:path text in
+       let save text = Runtime_config_commit.validate_config_text ~runtime_config_path:path text in
        (match save ("# edited\n" ^ on_disk) with
         | Ok () -> ()
         | Error detail -> fail ("refused for what the file had already: " ^ detail));
@@ -167,7 +167,7 @@ let refresh ~base_path ~path text () =
   match
     Server_skill_snapshot_runtime.refresh_from_observation
       ~base_path
-      (Runtime.config_observation ~path text)
+      (Runtime_config_projection.config_observation ~path text)
   with
   | Ok publication -> publication
   | Error error -> fail (Server_skill_snapshot_runtime.error_to_string error)

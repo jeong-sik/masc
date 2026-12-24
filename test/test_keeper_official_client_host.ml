@@ -818,9 +818,9 @@ let test_a_url_image_result_is_still_refused_for_a_text_only_model () =
 
 let test_dispatched_image_capability_survives_runtime_replacement () =
   List.iter (fun enabled -> with_active_raw_trace (fun ~path:_ ~active ->
-    let saved = Runtime.For_testing.snapshot () in
+    let saved = Runtime_config_commit.For_testing.snapshot () in
     let config_path = Filename.temp_file "official-image-capability-" ".toml" in
-    Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved; Unix.unlink config_path) (fun () ->
+    Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved; Unix.unlink config_path) (fun () ->
       let load enabled =
         Out_channel.with_open_bin config_path (fun out -> Printf.fprintf out {|[providers.official]
 protocol = "claude-code"

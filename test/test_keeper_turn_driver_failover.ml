@@ -2,7 +2,7 @@
 (* These tests assert on the operator-facing wording, so the typed failure is
    rendered once here instead of at every call below. *)
 let load_list_text ~config_path =
-  Runtime.load_list ~config_path
+  Runtime_config_load.load_list ~config_path
   |> Result.map_error (Runtime_config_error.to_diagnostic_text ~config_path)
 ;;
 
@@ -574,12 +574,12 @@ streaming = true
 |}
 
 let with_runtime_config toml f =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "runtime_failover_" ".toml" in
   write_file path toml;
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       try Sys.remove path with Sys_error _ -> ())
     (fun () ->
        match Runtime.init_default ~config_path:path with
@@ -6825,17 +6825,17 @@ let test_the_runtime_test_snapshot_carries_credential_refusals () =
   let scope = Runtime_quota_window.scope_of_key_file "/runtime-snapshot-test-key" in
   let refused () = Runtime_credential_refusal.refused_at ~scope in
   Runtime_credential_refusal.note_answered ~scope;
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Runtime_credential_refusal.note_refused ~scope ~at:1.
     Runtime_credential_refusal.Credential_rejected;
-  Runtime.For_testing.restore snapshot;
+  Runtime_config_commit.For_testing.restore snapshot;
   Alcotest.(check (option (float 0.))) "a refusal noted after the snapshot is gone" None
     (refused ());
   Runtime_credential_refusal.note_refused ~scope ~at:2.
     Runtime_credential_refusal.Credential_rejected;
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Runtime_credential_refusal.note_answered ~scope;
-  Runtime.For_testing.restore snapshot;
+  Runtime_config_commit.For_testing.restore snapshot;
   Alcotest.(check (option (float 0.))) "a refusal held at the snapshot comes back" (Some 2.)
     (refused ());
   Runtime_credential_refusal.note_answered ~scope

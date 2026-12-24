@@ -1,6 +1,6 @@
 (** Voice_setup — write the [\[voice\]] section of runtime.toml.
 
-    Every change goes through {!Runtime.edit_config_text}, so the read, the edit
+    Every change goes through {!Runtime_config_commit.edit_config_text}, so the read, the edit
     and the commit happen inside one config write lock, and through
     {!Toml_line_editor}, so comments and unrelated tables survive byte-for-byte.
     A live runtime.toml carries an operator's measured notes above the whisper

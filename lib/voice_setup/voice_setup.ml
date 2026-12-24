@@ -242,8 +242,8 @@ let require_command_voices ~check_command_voices contents after =
     (newly_asked ~before ~after:(command_voices after))
 ;;
 
-let revision_of (observation : Runtime.config_observation) =
-  Runtime.config_source_revision_to_string observation.source_revision
+let revision_of (observation : Runtime_config_projection.config_observation) =
+  Runtime_config_projection.config_source_revision_to_string observation.source_revision
 ;;
 
 (* runtime.toml has no [voice] section and the standalone file exists: the
@@ -255,7 +255,7 @@ let standalone_in_effect ~standalone_path config =
 ;;
 
 let observe ~runtime_config_path ~standalone_path =
-  match Runtime.load_config_observation ~runtime_config_path () with
+  match Runtime_config_file.load_config_observation ~runtime_config_path () with
   | Error detail -> Error (Configuration_unavailable detail)
   | Ok observation ->
     (match Voice_config.parse_runtime_toml_text observation.source_text with
@@ -283,7 +283,7 @@ let refuse_over_standalone ~standalone_path contents =
 let preview
     ~check_command_voices ~runtime_config_path ~standalone_path ~expected_revision changes
   =
-  match Runtime.load_config_observation ~runtime_config_path () with
+  match Runtime_config_file.load_config_observation ~runtime_config_path () with
   | Error detail -> Error (Configuration_unavailable detail)
   | Ok observation ->
     if not (String.equal (revision_of observation) expected_revision)
@@ -308,19 +308,19 @@ let commit ~runtime_config_path ~standalone_path ~expected_revision changes =
   (* The revision is checked again here, inside edit_config_text's lock, because
      preview read it outside one. *)
   let edit contents =
-    let observation = Runtime.config_observation ~path:runtime_config_path contents in
+    let observation = Runtime_config_projection.config_observation ~path:runtime_config_path contents in
     if not (String.equal (revision_of observation) expected_revision)
     then raise Revision_changed;
     refuse_over_standalone ~standalone_path contents;
     fst (edited contents changes)
   in
-  match Runtime.edit_config_text ~runtime_config_path edit with
+  match Runtime_config_commit.edit_config_text ~runtime_config_path edit with
   (* The revision this write produced, out of the commit itself. Reading it
      back afterwards is a second, unlocked observation: it answers a failure
      for a write that landed, and when another writer commits in between it
      answers that writer's revision -- which this caller would then hand back
      as [expected_revision] without ever having seen what it described. *)
-  | Ok receipt -> Ok (revision_of receipt.Runtime.observation)
+  | Ok receipt -> Ok (revision_of receipt.Runtime_config_projection.observation)
   | Error detail -> Error (Configuration_rejected detail)
   | exception Revision_changed -> Error Configuration_changed
   | exception Standalone_active path -> Error (Standalone_source_active path)

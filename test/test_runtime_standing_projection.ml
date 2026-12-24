@@ -69,9 +69,9 @@ let with_temp_file ~suffix content f =
 (* Each case loads the catalogue again, so the runtime's observation cell is
    new; the window and the refusal table are cleared for its scope. *)
 let with_runtime f =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_temp_file ~suffix:".toml" runtime_toml (fun path ->
          match Runtime.init_default ~config_path:path with

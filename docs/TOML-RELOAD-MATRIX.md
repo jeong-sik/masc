@@ -98,9 +98,9 @@ Operational meaning:
 - The materialized config is held in memory (`Runtime.loaded_state_ref`).
   It is replaced at boot and when a write commits through
   the shared runtime config commit path. Changes made on the Models screen enter
-  through `Runtime.edit_models`, comparing `expected_source_revision` with the file on
+  through `Runtime_models_commit.edit_models`, comparing `expected_source_revision` with the file on
   disk under the config write lock. Full-source editor saves enter through
-  `Runtime.save_config_text_if_current`, comparing `expected_source_path` and
+  `Runtime_config_commit.save_config_text_if_current`, comparing `expected_source_path` and
   `expected_source_revision` under the config write lock before validating and committing.
   **Read again**, which the Models screen of a running server offers when the file has
   changed, sends the revision of the file on disk and no changes, which commits that

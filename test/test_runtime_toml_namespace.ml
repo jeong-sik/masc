@@ -159,7 +159,7 @@ max-context = 272000
   let path = Filename.temp_file "shared-model-runtime-" ".toml" in
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
     Out_channel.with_open_bin path (fun channel -> output_string channel text);
-    match Runtime.load_list ~config_path:path with
+    match Runtime_config_load.load_list ~config_path:path with
     | Error failure -> Alcotest.fail (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
     | Ok (runtimes, default, assignments, _, lanes) ->
       Alcotest.(check (list string)) "each account has its runtime of the step"
@@ -303,7 +303,7 @@ steps = [{ service = "codex", model = "gpt-6-sol" }]
 max-context = 272000
 |} in
     Out_channel.with_open_bin path (fun channel -> output_string channel content);
-    match Runtime.load_list ~config_path:path with
+    match Runtime_config_load.load_list ~config_path:path with
     | Ok _ -> Alcotest.fail "file loader silently dropped a misspelled account home"
     | Error failure ->
       let message = Runtime_config_error.to_diagnostic_text ~config_path:path failure in

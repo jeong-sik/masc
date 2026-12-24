@@ -103,12 +103,12 @@ type keeper =
 
 type file =
   | Runs
-  | Runs_another of Runtime.config_source_revision
-  | Would_run of Runtime.config_source_revision
+  | Runs_another of Runtime_config_projection.config_source_revision
+  | Would_run of Runtime_config_projection.config_source_revision
   | Refused of string
 
 type t =
-  { revision : Runtime.config_source_revision
+  { revision : Runtime_config_projection.config_source_revision
   ; file : file
   ; context_cap : int option
   ; default_order : string option
@@ -606,13 +606,13 @@ let keeper_view ~now ~base_path ~snapshot ~target_of ~spare ~readings ~positions
    them takes a parse of the whole file, and a screen reads this view again
    whenever an account's usage moves. *)
 type seat_routes =
-  { of_revision : Runtime.config_source_revision
+  { of_revision : Runtime_config_projection.config_source_revision
   ; routes : ((string * Fusion_policy.seat_kind * string) list, string) result
   }
 
 let last_seat_routes : seat_routes option Atomic.t = Atomic.make None
 
-let seat_routes_of ({ source_text; source_revision; path = _ } : Runtime.config_observation) =
+let seat_routes_of ({ source_text; source_revision; path = _ } : Runtime_config_projection.config_observation) =
   match Atomic.get last_seat_routes with
   | Some { of_revision; routes } when of_revision = source_revision -> routes
   | Some _ | None ->
@@ -628,7 +628,7 @@ let seat_routes_of ({ source_text; source_revision; path = _ } : Runtime.config_
 (* The Fusion seats that name an order. Fusion reads its seats from the file at
    each call. A file or a section it cannot read names no seat here, and Fusion
    says so itself. *)
-let fusion_seats settings (on_disk : (Runtime.config_observation, string) result) =
+let fusion_seats settings (on_disk : (Runtime_config_projection.config_observation, string) result) =
   match Result.bind on_disk seat_routes_of with
   | Error (_ : string) -> fun (_ : string) -> []
   | Ok routes ->
@@ -640,7 +640,7 @@ let fusion_seats settings (on_disk : (Runtime.config_observation, string) result
 (* The settings a screen shows, and the text they were read from. *)
 let source
       (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
-      (on_disk : (Runtime.config_observation, string) result)
+      (on_disk : (Runtime_config_projection.config_observation, string) result)
   =
   match snapshot.rs_source, on_disk with
   | Some source, (Ok _ | Error _) -> Ok source
@@ -660,7 +660,7 @@ let source
 ;;
 
 let settings () =
-  source (Runtime.dashboard_runtime_resolved_snapshot ()) (Runtime.load_config_observation ())
+  source (Runtime.dashboard_runtime_resolved_snapshot ()) (Runtime_config_file.load_config_observation ())
   |> Result.map snd
 ;;
 
@@ -668,7 +668,7 @@ let settings () =
    read in. One it refuses stays open to the change that corrects it. *)
 let file_of
       (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
-      (on_disk : (Runtime.config_observation, string) result)
+      (on_disk : (Runtime_config_projection.config_observation, string) result)
   =
   match snapshot.rs_source, on_disk with
   | Some (revision, (_ : Runtime_schema.config)), Ok { source_revision; _ } ->
@@ -676,7 +676,7 @@ let file_of
   | Some _, Error (_ : string) -> Runs
   | None, Ok { source_text; source_revision; path } ->
     (match
-       Runtime.validate_config_text
+       Runtime_config_commit.validate_config_text
          ~runtime_config_path:path
          ~called:(Filename.basename path)
          source_text
@@ -688,7 +688,7 @@ let file_of
 
 let load ~now ~(config : Workspace.config) =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
-  let on_disk = Runtime.load_config_observation () in
+  let on_disk = Runtime_config_file.load_config_observation () in
   let* revision, settings = source snapshot on_disk in
   let fusion_seats_of = fusion_seats settings on_disk in
   let readings = read_runtimes ~now snapshot.rs_runtimes in

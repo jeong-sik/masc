@@ -60,7 +60,7 @@ val start :
     immediately. Cancellation propagates through [~sw]. *)
 
 val set_enabled :
-  ?commit_order:Runtime.config_commit_order ->
+  ?commit_order:Runtime_config_projection.config_commit_order ->
   ?base_path:string ->
   enabled:bool ->
   unit ->
@@ -74,7 +74,7 @@ val set_enabled :
     fail-closed before transitioning to [Enabled]. *)
 
 val reload_config :
-  ?commit_order:Runtime.config_commit_order ->
+  ?commit_order:Runtime_config_projection.config_commit_order ->
   ?base_path:string ->
   ?runtime_config:Env_config_imessage.runtime_config ->
   unit ->

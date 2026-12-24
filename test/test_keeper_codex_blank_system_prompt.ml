@@ -130,11 +130,11 @@ let with_direct_attempt ?admission_timeout_s ~base_path ~cli_path body =
      blank-prompt check, so the fixture keeper is declared. *)
   Masc_test_deps.declare_fixture_keeper
     ~base_path ~sandbox_profile:None "codex-blank-prompt";
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   (* The Keeper's Codex folder is made in the user config directory. *)
   Masc_test_deps.with_user_config_dir @@ fun _ ->
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
     (fun () ->
        Eio_main.run (fun env ->
          Eio.Switch.run (fun sw ->

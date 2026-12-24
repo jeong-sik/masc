@@ -1,7 +1,7 @@
 (** What runtime.toml sets and how it resolves: defaults, runtimes, lanes, assignments, parameters, and the TUI's preferences. *)
 
 val runtime_config_raw_typ :
-  (Graphql_request_context.ctx, Runtime.config_observation option) Gql_field_error.Schema.typ
+  (Graphql_request_context.ctx, Runtime_config_projection.config_observation option) Gql_field_error.Schema.typ
 
 val runtime_credential_state_typ :
   (Graphql_request_context.ctx, Runtime_credential_state.t option) Gql_field_error.Schema.typ

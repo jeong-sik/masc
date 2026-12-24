@@ -759,7 +759,7 @@ path = "/nowhere/no-such-key"
 |} in
   with_bundle_tools ~install_eio_context:true
     ~check_bundle:(fun config bundle _net _sw ->
-      let previous = Runtime.For_testing.snapshot () in
+      let previous = Runtime_config_commit.For_testing.snapshot () in
       let path = Filename.concat config.Workspace.base_path "image-account-runtime.toml" in
       let offered source =
         Out_channel.with_open_text path (fun out -> output_string out source);
@@ -771,7 +771,7 @@ path = "/nowhere/no-such-key"
         let view = bundle.Keeper_tools_agent_core.project_for_runtime ~runtime ~carried:[] in
         List.find_opt (fun (tool : Agent_core.Tool.t) ->
           tool.schema.name = "keeper_generate_image") view.tools in
-      Fun.protect ~finally:(fun () -> Runtime.For_testing.restore previous) (fun () ->
+      Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore previous) (fun () ->
         check bool "without a model that makes images there is no tool" true
           (Option.is_none (offered settings));
         List.iter (fun (place, model) ->
@@ -879,12 +879,12 @@ max-context = 100000
 tools-support = true
 %s|} vision.base_url text.base_url
         (if text_declared then "[runtime.services.projection_text.models.projection-driver-model.capabilities]\nsupports-image-input = true\nsupports-multimodal-inputs = true\n" else "") in
-      let previous=Runtime.For_testing.snapshot () in
+      let previous=Runtime_config_commit.For_testing.snapshot () in
       let path=Filename.concat config.Workspace.base_path "image-driver-runtime.toml" in
       let load text_declared =
         Out_channel.with_open_text path (fun out -> output_string out (config_source ~text_declared));
         match Runtime.init_default ~config_path:path with Ok () -> () | Error detail -> fail detail in
-      Fun.protect ~finally:(fun () -> Runtime.For_testing.restore previous;Sys.remove path) (fun () ->
+      Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore previous;Sys.remove path) (fun () ->
         load false;
         let captured=ref [] and attempts=ref [] and native_reads=ref 0 in
         let project_for_runtime ~runtime ~carried =

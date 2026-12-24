@@ -521,10 +521,10 @@ streaming = true
 let with_default_runtime f =
   let path = Filename.temp_file "observation_boundaries_runtime_" ".toml" in
   Out_channel.with_open_text path (fun oc -> output_string oc default_runtime_toml);
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore saved;
+      Runtime_config_commit.For_testing.restore saved;
       Sys.remove path)
     (fun () ->
       match Runtime.init_default ~config_path:path with

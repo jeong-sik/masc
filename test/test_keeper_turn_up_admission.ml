@@ -14,14 +14,14 @@ let revisions = [ Config.Missing; Config.Sha256 "first"; Config.Sha256 "second" 
 
 let assignments =
   let present assignment =
-    Runtime.Runtime_config_present
-      { source_revision = Runtime.config_source_revision_of_text "[runtime]\n"
+    Runtime_config_projection.Runtime_config_present
+      { source_revision = Runtime_config_projection.config_source_revision_of_text "[runtime]\n"
       ; assignment
       }
   in
-  [ Runtime.Runtime_config_missing
-  ; present Runtime.Assignment_missing
-  ; present (Runtime.Assignment_present "local")
+  [ Runtime_config_projection.Runtime_config_missing
+  ; present Runtime_config_projection.Assignment_missing
+  ; present (Runtime_config_projection.Assignment_present "local")
   ]
 ;;
 

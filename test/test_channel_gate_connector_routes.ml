@@ -877,8 +877,8 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                   (* A pending policy edit must clear the older override even
                      when a later enable has already read that policy. *)
                   let save text =
-                    match Runtime.save_config_text ~runtime_config_path:runtime_path text with
-                    | Ok receipt -> receipt.Runtime.order
+                    match Runtime_config_commit.save_config_text ~runtime_config_path:runtime_path text with
+                    | Ok receipt -> receipt.Runtime_config_projection.order
                     | Error detail -> failf "could not save policy fixture: %s" detail
                   in
                   let policy_text = runtime_toml ^ "\n[slack]\ntrigger_policy = \"mention_only\"\n" in

@@ -94,7 +94,7 @@ let with_workspace f =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Masc_test_deps.setup_test_workspace () in
   let declared_before = Keeper_oauth_declarations.runtime_dirs () in
-  let runtime_before = Runtime.For_testing.snapshot () in
+  let runtime_before = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
       Option.iter
@@ -104,7 +104,7 @@ let with_workspace f =
       (match declared_before with
        | Some dirs -> Keeper_oauth_declarations.set_runtime_dirs dirs
        | None -> Keeper_oauth_declarations.clear_runtime_dirs ());
-      Runtime.For_testing.restore runtime_before;
+      Runtime_config_commit.For_testing.restore runtime_before;
       Masc_test_deps.cleanup_test_workspace base_path)
     (fun () ->
       let overrides_dir = Filename.concat base_path "identity-overrides" in

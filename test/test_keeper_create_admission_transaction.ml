@@ -458,10 +458,10 @@ activation_mode = "on_demand"
 let with_boot_runtime_catalog f =
   let path = Filename.temp_file "keeper-boot-runtime-catalog" ".toml" in
   let previous = Llm_provider.Catalog_snapshot.current () in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore runtime_snapshot;
+      Runtime_config_commit.For_testing.restore runtime_snapshot;
       (Llm_provider.Catalog_snapshot.publish previous);
       Sys.remove path)
     (fun () ->

@@ -24,7 +24,7 @@ let with_dispatch_fixture ?(refused_behavior = Fixture.Reply overflow_reply) bod
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  let runtime = Runtime.For_testing.snapshot () in
+  let runtime = Runtime_config_commit.For_testing.snapshot () in
   let catalog = Llm_provider.Catalog_snapshot.current () in
   let base_path = Filename.temp_dir "continuity-dispatch-" "" in
   (* The accepted-range ledger is one table per process, keyed by Keeper,
@@ -33,7 +33,7 @@ let with_dispatch_fixture ?(refused_behavior = Fixture.Reply overflow_reply) bod
   Keeper_model_input_ledger.Table.For_testing.reset ();
   Config_dir_resolver.reset ();
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime;
+    Runtime_config_commit.For_testing.restore runtime;
     (Llm_provider.Catalog_snapshot.publish catalog);
     Config_dir_resolver.reset ();
     Fs_compat.remove_tree base_path);

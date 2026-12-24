@@ -766,16 +766,16 @@ let with_setting_locks ~base_path ~config_root body =
   in
   let* (held : _ Keeper_group_config.held) =
     Keeper_group_config.with_group_config_lock ~base_path (fun () ->
-      Runtime.with_config_lock_observed ~runtime_config_path (fun () ->
+      Runtime_config_file.with_config_lock_observed ~runtime_config_path (fun () ->
         Prompt_registry.with_override_snapshot body))
     |> Result.map_error (fun detail -> Lock_failed detail)
   in
-  let* { Runtime.value; warnings } =
+  let* { Runtime_config_projection.value; warnings } =
     held.value |> Result.map_error (fun detail -> Lock_failed detail)
   in
   let* value = value in
   let warnings =
-    List.map (fun (Runtime.Config_lock_release_unconfirmed detail) -> detail) warnings
+    List.map (fun (Runtime_config_projection.Config_lock_release_unconfirmed detail) -> detail) warnings
   in
   Ok (value, Option.to_list held.release_error @ warnings)
 ;;

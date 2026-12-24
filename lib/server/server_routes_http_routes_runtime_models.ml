@@ -22,7 +22,7 @@ let request_of_body body =
 
 (* --- A save that landed --- *)
 
-let saved state agent_name ~operation (edit : Runtime.models_edit) =
+let saved state agent_name ~operation (edit : Runtime_models_commit.models_edit) =
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   let receipt = edit.receipt in
   let observation = receipt.observation in
@@ -77,7 +77,7 @@ let save state agent_name body =
   in
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   let operation = Editor.Runtime_config_models { accounts = []; changes } in
-  Runtime.edit_models
+  Runtime_models_commit.edit_models
     ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
     ~expected_source_revision
     changes

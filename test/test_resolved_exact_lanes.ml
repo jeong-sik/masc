@@ -21,12 +21,12 @@ let runtime_toml =
 ;;
 
 let with_runtimes f =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "resolved-exact-lanes" ".toml" in
   Out_channel.with_open_bin path (fun oc -> output_string oc runtime_toml);
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       try Sys.remove path with Sys_error _ -> ())
     (fun () ->
        match Runtime.init_default ~config_path:path with

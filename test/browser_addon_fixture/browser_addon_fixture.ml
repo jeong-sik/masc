@@ -223,8 +223,8 @@ let with_env ~env ~config run =
            attaches, and the Lane Add-on store creates only its own root under
            it. Tests that start from a bare temp directory get the same. *)
         Fs_compat.mkdir_p (Workspace.masc_dir config);
-        let saved=Runtime.For_testing.snapshot () in
-        Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
+        let saved=Runtime_config_commit.For_testing.snapshot () in
+        Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved) (fun () ->
           let path=Filename.concat root "runtime.toml" in
           write path {|[providers.codex]
 protocol = "codex-app-server"

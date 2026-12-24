@@ -884,9 +884,9 @@ let test_seat_reads_the_last_dos_observation () =
 
 let test_the_machine_stream_is_passive () =
   with_dir "machine-stream-" (fun base_path ->
-    let previous_runtime = Runtime.For_testing.snapshot () in
+    let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
     Fun.protect ~finally:(fun () ->
-      Runtime.For_testing.restore previous_runtime;
+      Runtime_config_commit.For_testing.restore previous_runtime;
       Fs_compat.clear_fs ()) @@ fun () ->
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     let config = Masc.Workspace.default_config base_path in

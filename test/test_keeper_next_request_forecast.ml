@@ -179,10 +179,10 @@ let forecast_with_checkpoint_file ~name ~write =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let previous_fs = Fs_compat.get_fs_opt () in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     match previous_fs with
     | Some fs -> Fs_compat.set_fs fs
     | None -> Fs_compat.clear_fs ());
@@ -308,10 +308,10 @@ let test_a_superseded_checkpoint_forecasts_no_saved_history () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let previous_fs = Fs_compat.get_fs_opt () in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     match previous_fs with
     | Some fs -> Fs_compat.set_fs fs
     | None -> Fs_compat.clear_fs ());
@@ -418,10 +418,10 @@ let test_the_recorders_forecast_walks_its_marked_head_first () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let previous_fs = Fs_compat.get_fs_opt () in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     match previous_fs with
     | Some fs -> Fs_compat.set_fs fs
     | None -> Fs_compat.clear_fs ());

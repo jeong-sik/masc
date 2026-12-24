@@ -821,9 +821,9 @@ let test_a2_2_person_turn_seams () =
           write_fail_marker_script cli_script ~marker:cli_marker;
           let toml_path = Filename.concat root "runtime.toml" in
           write_runtime_toml toml_path ~cli_script ~operator_home;
-          let rt_snapshot = Runtime.For_testing.snapshot () in
+          let rt_snapshot = Runtime_config_commit.For_testing.snapshot () in
           Fun.protect
-            ~finally:(fun () -> Runtime.For_testing.restore rt_snapshot)
+            ~finally:(fun () -> Runtime_config_commit.For_testing.restore rt_snapshot)
             (fun () ->
               get_text (Runtime.init_default ~config_path:toml_path);
               ignore (Runtime.get_runtime_by_id (Runtime_id.to_string alice.runtime_id));

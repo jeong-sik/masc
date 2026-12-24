@@ -139,8 +139,8 @@ let with_operator_workspace f =
     ~owner:fx.worker_user_id
     ~keeper_id:person_keeper
     ~engine_name:person_keeper;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot)
   @@ fun () ->
   with_model_catalog
   @@ fun () ->

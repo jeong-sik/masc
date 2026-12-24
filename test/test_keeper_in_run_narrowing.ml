@@ -166,7 +166,7 @@ let with_turn ?(receipts = []) ?(reader = false) ?(counting = Per_byte) ~window 
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   let base_path = Filename.temp_dir "in-run-narrowing-" "" in
   (* The accepted-range ledger is one table per process, keyed by Keeper,
@@ -174,7 +174,7 @@ let with_turn ?(receipts = []) ?(reader = false) ?(counting = Per_byte) ~window 
      earlier case's accepted range is a later case's front. *)
   Keeper_model_input_ledger.Table.For_testing.reset ();
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Llm_provider.Catalog_snapshot.publish catalog_snapshot;
     Fs_compat.remove_tree base_path);
   let config = Workspace.default_config base_path in

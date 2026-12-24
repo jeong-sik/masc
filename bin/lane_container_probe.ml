@@ -68,12 +68,12 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
     Masc_test_deps.with_scratch_workspace ~fs:env#fs (fun config ->
       let root = config.Workspace.base_path in
       let old_context = Eio_context.snapshot_state () in
-      let old_runtime = Runtime.For_testing.snapshot () in
+      let old_runtime = Runtime_config_commit.For_testing.snapshot () in
       let old_startup = Runtime_startup_state.get () in
       let old_catalog = Llm_provider.Catalog_snapshot.current () in
       Fun.protect ~finally:(fun () ->
         Eio_context.restore_state old_context;
-        Runtime.For_testing.restore old_runtime;
+        Runtime_config_commit.For_testing.restore old_runtime;
         Runtime_startup_state.set old_startup;
         Llm_provider.Catalog_snapshot.publish old_catalog) (fun () ->
       (* Probe controls include prerequisite and release-time Docker calls, so

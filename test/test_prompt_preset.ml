@@ -167,7 +167,7 @@ budgettest = "light"
 (* A base path with one keeper TOML, a runtime.toml, and a prompt registry
    loaded from a temp markdown dir. *)
 let with_base f =
-  let runtimes = Runtime.For_testing.snapshot () in
+  let runtimes = Runtime_config_commit.For_testing.snapshot () in
   let base_path = test_dir () in
   let masc = Filename.concat base_path ".masc" in
   let config = Filename.concat masc "config" in
@@ -180,7 +180,7 @@ let with_base f =
   write_file (Filename.concat prompts_dir (prompt_key ^ ".md")) prompt_fixture;
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore runtimes;
+      Runtime_config_commit.For_testing.restore runtimes;
       Prompt_registry.clear ();
       cleanup_dir base_path)
     (fun () ->
@@ -1319,7 +1319,7 @@ let test_restore_preserves_concurrent_runtime_edit () =
     let commit ~on_replaced ~observation changes =
       Alcotest.(check bool) "the way back is there before the settings are saved" true
         (keeps_an_autosave ());
-      ignore (or_fail (Runtime.edit_config_text ~runtime_config_path:path (fun _ -> concurrent)));
+      ignore (or_fail (Runtime_config_commit.edit_config_text ~runtime_config_path:path (fun _ -> concurrent)));
       Preset.For_testing.commit_runtime_restore ~on_replaced ~observation changes
     in
     (match Preset.For_testing.restore_with_config_commit ~commit ~base_path "race" with
@@ -1344,7 +1344,7 @@ let test_an_exception_leaves_the_right_autosave () =
   let after_the_file raised ~on_replaced ~observation changes =
     (match Preset.For_testing.commit_runtime_restore ~on_replaced ~observation changes with
      | Ok (_ : Preset.runtime_commit) -> ()
-     | Error (_ : Runtime.models_edit_error) -> Alcotest.fail "the settings were refused");
+     | Error (_ : Runtime_models_commit.models_edit_error) -> Alcotest.fail "the settings were refused");
     raise raised
   in
   let cancelled = Eio.Cancel.Cancelled Exit and failed = Sys_error "disk full" in
@@ -1387,22 +1387,22 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
     let target = or_fail (Preset.capture ~base_path ~name:"commit-proof" ~description:"") in
     or_fail (Preset.save ~base_path target);
     let drifted = runtime_toml "assignments = { routingtest = \"main\" }\n" in
-    ignore (or_fail (Runtime.save_config_text ~runtime_config_path:path drifted));
+    ignore (or_fail (Runtime_config_commit.save_config_text ~runtime_config_path:path drifted));
     let before = or_fail (Preset.capture ~base_path ~name:"before" ~description:"") in
     let calls = ref 0 and syncs = ref 0 and observed = ref None in
-    let commit ~on_replaced ~(observation : Runtime.config_observation) changes =
+    let commit ~on_replaced ~(observation : Runtime_config_projection.config_observation) changes =
       incr calls;
       let outcome =
         if sync_fails then
           let content = Fs_compat.load_file observation.path in
           let current = Result.get_ok (Runtime_toml.parse_string content) in
           let plan = Result.get_ok (Runtime_models_edit.plan ~content current changes) in
-          Runtime.For_testing.save_config_text_with_sync_parent ~runtime_config_path:observation.path
+          Runtime_config_commit.For_testing.save_config_text_with_sync_parent ~runtime_config_path:observation.path
             ~sync_parent:(fun _ -> incr syncs;
               raise (Unix.Unix_error (Unix.EIO, "fsync", "preset commit fixture"))) plan.text
           |> Result.map (fun receipt ->
             { Preset.receipt; comments_lost = plan.comments_lost })
-          |> Result.map_error (fun detail -> Runtime.Models_edit_failed detail)
+          |> Result.map_error (fun detail -> Runtime_models_commit.Models_edit_failed detail)
         else Preset.For_testing.commit_runtime_restore ~on_replaced ~observation changes
       in
       (match outcome with
@@ -1424,9 +1424,9 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
       | Preset.Runtime_committed _, None -> fail "commit has no actual writer observation"
     in
     let detail = match receipt.durability, sync_fails with
-      | Runtime.Durable, false -> None
-      | Runtime.Durability_unconfirmed {detail}, true -> Some detail
-      | Runtime.Durable, true | Runtime.Durability_unconfirmed _, false ->
+      | Runtime_config_projection.Durable, false -> None
+      | Runtime_config_projection.Durability_unconfirmed {detail}, true -> Some detail
+      | Runtime_config_projection.Durable, true | Runtime_config_projection.Durability_unconfirmed _, false ->
         fail "durability must match actual sync outcome"
     in
     check (option string) "visible replacement publishes saved routing" (Some "light")
@@ -1441,22 +1441,22 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
     let commit_json = Yojson.Safe.Util.member "commit" runtime in
     check string "runtime report carries committed status" "committed"
       Yojson.Safe.Util.(runtime |> member "status" |> to_string);
-    let decoded_commit = or_fail (Runtime.Config_commit_wire.of_yojson commit_json) in
+    let decoded_commit = or_fail (Runtime_config_projection.Config_commit_wire.of_yojson commit_json) in
     check bool "Config_commit_wire reads back the commit the server wrote" true
-      (decoded_commit = Runtime.Config_commit_wire.of_receipt receipt);
+      (decoded_commit = Runtime_config_projection.Config_commit_wire.of_receipt receipt);
     let replace key value = function
       | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
       | _ -> fail "report part must be an object" in
-    let warnings = [Runtime.Config_lock_release_unconfirmed "fixture unlock observation"] in
-    let warned = Runtime.attach_lock_warnings warnings receipt in
+    let warnings = [Runtime_config_projection.Config_lock_release_unconfirmed "fixture unlock observation"] in
+    let warned = Runtime_config_file.attach_lock_warnings warnings receipt in
     let decoded_warned =
-      or_fail (Runtime.Config_commit_wire.of_yojson (Runtime.config_commit_receipt_to_yojson warned)) in
+      or_fail (Runtime_config_projection.Config_commit_wire.of_yojson (Runtime_config_projection.config_commit_receipt_to_yojson warned)) in
     check bool "lock warning projection retains original detail" true
-      (decoded_warned.Runtime.Config_commit_wire.lock_warnings
+      (decoded_warned.Runtime_config_projection.Config_commit_wire.lock_warnings
        = receipt.lock_warnings @ warnings);
     List.iter (fun malformed_commit ->
       check bool "incomplete or unknown commit observation is rejected" true
-        (Result.is_error (Runtime.Config_commit_wire.of_yojson malformed_commit)))
+        (Result.is_error (Runtime_config_projection.Config_commit_wire.of_yojson malformed_commit)))
       [ replace "source_revision" (`String "invalid") commit_json
       ; replace "order" (`String "0") commit_json
       ; replace "durability" (`String "unknown") commit_json
@@ -1474,9 +1474,9 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
       ];
     (match detail with
      | Some expected -> check (option string) "wire keeps exact original fsync error"
-         (Some expected) (match decoded_commit.Runtime.Config_commit_wire.durability with
-            | Runtime.Durability_unconfirmed {detail} -> Some detail
-            | Runtime.Durable -> None)
+         (Some expected) (match decoded_commit.Runtime_config_projection.Config_commit_wire.durability with
+            | Runtime_config_projection.Durability_unconfirmed {detail} -> Some detail
+            | Runtime_config_projection.Durable -> None)
      | None -> ());
     check int "reading and rejecting reports never repeats the commit" 1 !calls;
     check (list (pair string string)) "decoder failures do not overwrite undo state"

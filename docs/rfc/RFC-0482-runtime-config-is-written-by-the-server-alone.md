@@ -16,7 +16,7 @@ related: ["0480"]
 
 TUI Config 화면은 2초마다 `GET /api/v1/runtime/config/raw` 로 runtime.toml 전체를 읽는다. 2026-11-04 운영 서버에서 136KB 였다.
 
-서버 안에서 이 파일을 쓰는 곳은 모두 `Runtime.commit_config_text_locked` 를 지난다. #48036 은 그 함수가 새 내용을 디스크에 올릴 때 `runtime_config_changed` 를 알리게 한다. 하지만 TUI 와 CLI 몇 개는 서버를 거치지 않고 자기 프로세스에서 이 파일을 쓴다. 서버는 그 쓰기를 모른다. 그래서 2초 읽기를 지우면 Config 화면은 그 변경을 놓친다(RFC-0480 §3.4 조건 1).
+서버 안에서 이 파일을 쓰는 곳은 모두 `Runtime_config_commit.commit_config_text_locked` 를 지난다. #48036 은 그 함수가 새 내용을 디스크에 올릴 때 `runtime_config_changed` 를 알리게 한다. 하지만 TUI 와 CLI 몇 개는 서버를 거치지 않고 자기 프로세스에서 이 파일을 쓴다. 서버는 그 쓰기를 모른다. 그래서 2초 읽기를 지우면 Config 화면은 그 변경을 놓친다(RFC-0480 §3.4 조건 1).
 
 이 RFC 는 서버가 떠 있는 동안 runtime.toml 을 쓰는 곳을 서버 하나로 모은다. 그러면 모든 쓰기가 같은 저장 함수를 지나고, 같은 알림을 낸다.
 
@@ -66,10 +66,10 @@ Keeper 목록의 정렬과 보기(`submit_keeper_preference`)는 runtime.toml �
 
 - 요청 본문은 변경 하나다. `{"change": <종류>, <값 필드>}` 꼴이고, 종류는 닫혀 있다. 서버는 받는 자리에서 파싱한다(Parse, don't validate). TUI 가 저장하는 값마다 생성자 하나를 둔다(`lib/tui_preference.ml` 의 `change`). 모르는 종류, 빠지거나 남는 필드, 겹친 필드, 읽을 수 없는 값, 빈 테마 이름은 400 이다.
 - 언어는 닫힌 타입으로, board 정렬은 서버의 `Board_dispatch.sort_order` 로 읽는다. 테마 이름은 열린 이름이라 문자열로 받고, `null` 은 저장한 테마를 지운다. 비었거나 앞뒤에 공백이 붙은 이름은 받지 않는다.
-- 편집 결과가 지금 파일과 같으면(이미 저장된 테마를 다시 고를 때) 서버는 쓰지 않는다. audit 도 알림도 없고, 응답은 `state: "unchanged"` 다. 비교는 읽을 때와 같은 쓰기 잠금 안에서 한다(`Runtime.edit_config_text_if_changed`).
-- 서버는 `Runtime.edit_config_text` 로 `tui` 이름공간만 고친다. 그래서 `commit_config_text_locked` 를 지나고, `runtime_config_changed` 가 나간다. audit 에는 `tui_preference` 로 남는다. `tui` 키는 Skill catalog 가 읽지 않으므로 skill catalog 를 다시 만들지 않는다. TUI 가 직접 쓸 때도 그랬다.
+- 편집 결과가 지금 파일과 같으면(이미 저장된 테마를 다시 고를 때) 서버는 쓰지 않는다. audit 도 알림도 없고, 응답은 `state: "unchanged"` 다. 비교는 읽을 때와 같은 쓰기 잠금 안에서 한다(`Runtime_config_commit.edit_config_text_if_changed`).
+- 서버는 `Runtime_config_commit.edit_config_text` 로 `tui` 이름공간만 고친다. 그래서 `commit_config_text_locked` 를 지나고, `runtime_config_changed` 가 나간다. audit 에는 `tui_preference` 로 남는다. `tui` 키는 Skill catalog 가 읽지 않으므로 skill catalog 를 다시 만들지 않는다. TUI 가 직접 쓸 때도 그랬다.
 - 응답은 변경과 commit receipt(`source_revision`, `durability`, `warnings` 등)다. 파일 원문은 싣지 않는다.
-- TUI 의 `Runtime.edit_config_text` 호출은 모두 지운다.
+- TUI 의 `Runtime_config_commit.edit_config_text` 호출은 모두 지운다.
 - TUI 는 시작할 때 `[tui]` 도 서버에서 읽는다(`GET /api/v1/tui/preferences`). 쓰는 곳과 읽는 곳이 서버 하나라서, 두 프로세스가 runtime.toml 을 서로 다른 경로로 찾아도 TUI 는 서버가 쓴 값을 읽는다. 읽기 권한은 `CanReadState` 다.
 - 쓰기 권한은 `CanAdmin` 그대로다. runtime.toml 은 서버 설정 파일이라서다. 운영자가 Worker 로 좁힌 TUI 는 고른 값을 화면에는 바로 쓰고, 저장하지 못했다는 안내를 한 번 보여 준다.
 
@@ -110,7 +110,7 @@ TUI 는 서버에 붙어서만 돈다. 그러니 화면 설정을 쓸 때 서버
 | L2a | 서버: `GET /api/v1/tui/preferences`. `[tui]` 키와 `[voice].send_on_stop` 을 읽는 함수를 `Tui_preference` 로 옮기고, 타입이 있는 JSON 으로 돌려준다. runtime.toml 원문은 싣지 않는다(provider 설정이 들어 있다) | 응답에 `[tui]` 밖의 키가 없는지, 파일이 없을 때·못 읽을 때가 지금 TUI 의 `load` 와 같은 값인지 |
 | L2b | TUI: 시작할 때 L2a 로 읽는다. 토큰 준비와 읽기의 순서, 서버가 아직 없는 첫 설치, 읽기가 실패했을 때 기본값으로 여는 규칙을 둔다 | 서버가 쓴 값으로 열리는지, 서버가 없으면 기본값으로 열리고 그 사실을 알리는지(PTY) |
 | L2c | TUI: 1.2 의 쓰기를 순서를 지키는 writer 하나로 L1 route 에 보낸다(`Masc_tui_preference_writer`). Worker TUI 는 저장하지 못했다고 한 번 알린다 | 빠르게 두 번 고른 값이 고른 순서대로 저장되는지 |
-| L2d | TUI: `[tui]` 는 L2a·L1 로만 읽고 쓴다. 언어는 `Tui_preference` 타입을 쓴다 | bin/ 에 `Runtime.edit_config_text` 가 남지 않는지 |
+| L2d | TUI: `[tui]` 는 L2a·L1 로만 읽고 쓴다. 언어는 `Tui_preference` 타입을 쓴다 | bin/ 에 `Runtime_config_commit.edit_config_text` 가 남지 않는지 |
 | L3 | CLI: 3.2 의 세 명령이 서버가 답하면 서버로 쓴다. L3a 는 서버 찾기와 원문 저장 client, `masc config set`. L3b 는 `masc web-search-setup`, L3c 는 `masc voice-local-setup` | 서버가 떠 있을 때 쓰면 알림이 나가고 서버 설정이 바로 바뀌는지, 서버가 없을 때는 지금처럼 쓰는지 |
 | L3d | CLI: `masc browser-lane-setup` 도 서버가 답하면 서버로 쓴다. L3a 처럼 쓰기를 원문 편집으로 나누고 원문 route 로 저장한다(사용자 결정 2026-11-04) | L3 과 같다 |
 | L4 | TUI Config 화면이 `runtime_config_changed` 에 읽고 실패하면 다시 읽는다. 2초 분기를 지운다 | 알림 하나에 읽기 하나, 주기에는 읽지 않는지(PTY) |

@@ -186,7 +186,7 @@ let validated ~path ~existing ~table ~set text =
   | [] -> Ok ()
   | set ->
     let* edited = edited ~existing ~table ~set text in
-    Runtime.validate_config_text ~runtime_config_path:path edited
+    Runtime_config_commit.validate_config_text ~runtime_config_path:path edited
     |> Result.map_error (fun reason -> Configuration_refused reason)
 
 let plan ~find_ego (request : request) =

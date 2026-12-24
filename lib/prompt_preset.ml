@@ -64,7 +64,7 @@ type part_result =
   }
 
 type runtime_commit =
-  { receipt : Runtime.config_commit_receipt
+  { receipt : Runtime_config_projection.config_commit_receipt
   ; comments_lost : bool
   }
 
@@ -344,9 +344,9 @@ let report_to_json (r : restore_report) : Yojson.Safe.t =
       `Assoc
         [ "effect", `String "runtime_commit"
         ; "status", `String "committed"
-        ; "commit", Runtime.config_commit_receipt_to_yojson receipt
+        ; "commit", Runtime_config_projection.config_commit_receipt_to_yojson receipt
         ; "exact_output_registry",
-          Runtime.exact_output_registry_application_to_yojson receipt.exact_output_registry
+          Runtime_config_projection.exact_output_registry_application_to_yojson receipt.exact_output_registry
         ; "comments_lost", `Bool comments_lost
         ]
   in
@@ -484,12 +484,12 @@ let read_runtime ~base_path =
       settings_of_text text
       |> Result.map_error (Printf.sprintf "runtime.toml: %s")
     in
-    Some (Runtime.config_observation ~path text, config)
+    Some (Runtime_config_projection.config_observation ~path text, config)
 ;;
 
 let held = function
   | None -> [], []
-  | Some ((_ : Runtime.config_observation), config) -> held_of config
+  | Some ((_ : Runtime_config_projection.config_observation), config) -> held_of config
 ;;
 
 let snapshot_over runtime ~base_path ~name ~description =
@@ -1060,7 +1060,7 @@ let restore_instructions ~base_path ~saved instructions =
         { acc with skipped = (keeper, reason) :: acc.skipped }
       | Ok (), Some path when Sys.file_exists path ->
         (match
-           Runtime.with_manifest_config_lock ~manifest_path:path
+           Runtime_config_file.with_manifest_config_lock ~manifest_path:path
              ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
              (fun () ->
                let* () = autosave_has ~saved keeper path in
@@ -1140,7 +1140,7 @@ let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
 ;;
 
 type restore_error =
-  | Settings_not_saved of Runtime.models_edit_error
+  | Settings_not_saved of Runtime_models_commit.models_edit_error
   | Restore_failed of string
   | Restore_unfinished of string
 
@@ -1263,7 +1263,7 @@ let restore_with_config_commit ~commit ~base_path name =
 
 (* [on_replaced] is called as soon as the file holds the new text. What fails
    after that no longer takes it back. *)
-let commit_runtime_restore ~on_replaced ~(observation : Runtime.config_observation) changes =
+let commit_runtime_restore ~on_replaced ~(observation : Runtime_config_projection.config_observation) changes =
   let replace_file path text =
     let outcome = Fs_compat.save_file_atomic_strict_staged path text in
     (match outcome with
@@ -1271,13 +1271,13 @@ let commit_runtime_restore ~on_replaced ~(observation : Runtime.config_observati
      | Error { stage = Before_rename; _ } -> ());
     outcome
   in
-  Runtime.edit_models
+  Runtime_models_commit.edit_models
     ~replace_file
     ~runtime_config_path:observation.path
     ~expected_source_revision:
-      (Runtime.config_source_revision_to_string observation.source_revision)
+      (Runtime_config_projection.config_source_revision_to_string observation.source_revision)
     changes
-  |> Result.map (fun ({ receipt; comments_lost; _ } : Runtime.models_edit) ->
+  |> Result.map (fun ({ receipt; comments_lost; _ } : Runtime_models_commit.models_edit) ->
     { receipt; comments_lost })
 ;;
 
@@ -1397,7 +1397,7 @@ let jobs_back_to_default ~base_path (snapshot : snapshot) =
     let* runtime = read_runtime ~base_path in
     match runtime with
     | None -> Ok []
-    | Some ((observation : Runtime.config_observation), config) ->
+    | Some ((observation : Runtime_config_projection.config_observation), config) ->
       let jobs = taken_out ~held:snapshot.lanes (Models.stated_jobs config) in
       let+ { Models.config = after; _ } =
         Models.plan ~content:observation.source_text config (forgetting jobs)

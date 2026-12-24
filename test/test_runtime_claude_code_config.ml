@@ -3,7 +3,7 @@ open Alcotest
 (* These tests assert on the operator-facing wording, so the typed failure is
    rendered once here instead of at every call below. *)
 let load_list_text ~config_path =
-  Runtime.load_list ~config_path
+  Runtime_config_load.load_list ~config_path
   |> Result.map_error (Runtime_config_error.to_diagnostic_text ~config_path)
 ;;
 
@@ -42,13 +42,13 @@ let load content =
 ;;
 
 let load_typed content =
-  with_runtime_toml content (fun path -> path, Runtime.load_list ~config_path:path)
+  with_runtime_toml content (fun path -> path, Runtime_config_load.load_list ~config_path:path)
 ;;
 
 let init_default_isolated content =
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved)
     (fun () ->
        with_runtime_toml content (fun path ->
          let before_ids = Runtime.get_runtime_ids () in

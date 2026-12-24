@@ -152,12 +152,12 @@ let with_runtime_fixture f =
   let root = Filename.temp_dir "exact-runtime-deadline-" "" in
   Masc_test_deps.with_workspace root @@ fun () ->
   let config_root = Config_dir_resolver.base_path_config_root ~cwd:root root in
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
     Runtime_exact_output_registry.unpublish () |> require_ok "unpublish fixture registry";
-    Runtime.For_testing.restore previous_runtime;
+    Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     (Llm_provider.Catalog_snapshot.publish previous_catalog);
     Fs_compat.remove_tree root) @@ fun () ->
@@ -167,7 +167,7 @@ let with_runtime_fixture f =
   (* What a server does at boot: load the runtimes, then publish the
      exact-output registry from them. A save publishes the first one after a
      boot that could not. *)
-  Runtime.install_first_registry Server_runtime_bootstrap.first_registry;
+  Runtime_config_commit.install_first_registry Server_runtime_bootstrap.first_registry;
   let boot text =
     Fs_compat.save_file path text;
     (match Runtime.init_default ~config_path:path with
@@ -176,7 +176,7 @@ let with_runtime_fixture f =
     Server_runtime_bootstrap.publish_exact_output_registry ()
   in
   (* What POST /api/v1/runtime/config/raw does once the text validates. *)
-  let save text = Runtime.save_config_text ~runtime_config_path:path text in
+  let save text = Runtime_config_commit.save_config_text ~runtime_config_path:path text in
   f ~path ~boot ~save
 
 let with_runtime f =
@@ -447,7 +447,7 @@ let test_a_mandatory_lane_nobody_answers_is_excused () =
   publishes_without ~emptied ~keyed;
   Server_runtime_bootstrap.check_exact_output_registry ();
   match save (text ^ "# an unrelated edit\n") with
-  | Ok { Runtime.exact_output_registry = Exact_output_registry_replaced; _ } ->
+  | Ok { Runtime_config_projection.exact_output_registry = Exact_output_registry_replaced; _ } ->
     let registry = Registry.current () |> require_ok "registry after the save" in
     check bool "the lane is unavailable after the save too" true
       (lane_unavailable registry emptied)
@@ -520,10 +520,10 @@ let test_saved_body_deadline_reaches_published_target () =
   let save_replacing label =
     match save saved with
     | Ok receipt ->
-      (match receipt.Runtime.exact_output_registry with
-       | Runtime.Exact_output_registry_replaced -> ()
-       | Runtime.Exact_output_registry_unpublished _
-       | Runtime.Exact_output_registry_kept _ ->
+      (match receipt.Runtime_config_projection.exact_output_registry with
+       | Runtime_config_projection.Exact_output_registry_replaced -> ()
+       | Runtime_config_projection.Exact_output_registry_unpublished _
+       | Runtime_config_projection.Exact_output_registry_kept _ ->
          failf "%s: the receipt does not name a registry rebuilt from the bindings" label)
     | Error detail -> failf "%s: save refused: %s" label detail
   in
@@ -554,16 +554,16 @@ let test_preview_reads_an_account_the_edit_turns_off () =
   in
   boot (text ~enabled:true);
   let draft = text ~enabled:false in
-  match Runtime.preview_config_text ~runtime_config_path:path draft with
+  match Runtime_config_commit.preview_config_text ~runtime_config_path:path draft with
   | Error detail -> failf "the draft is saveable: %s" detail
   | Ok warnings ->
     check (list string) "a slot the edit turns off has no sentence" [] warnings
 
-let require_replaced label (receipt : Runtime.config_commit_receipt) =
+let require_replaced label (receipt : Runtime_config_projection.config_commit_receipt) =
   match receipt.exact_output_registry with
-  | Runtime.Exact_output_registry_replaced -> ()
-  | Runtime.Exact_output_registry_unpublished _
-  | Runtime.Exact_output_registry_kept _ ->
+  | Runtime_config_projection.Exact_output_registry_replaced -> ()
+  | Runtime_config_projection.Exact_output_registry_unpublished _
+  | Runtime_config_projection.Exact_output_registry_kept _ ->
     failf "%s: the receipt does not name a registry rebuilt from the bindings" label
 
 (* After a boot whose file did not load, nothing is published. The first save
@@ -575,7 +575,7 @@ let test_the_first_save_publishes_a_registry () =
     ~reason:(Runtime_startup_state.Config_invalid { detail = "no order \"gone\"" })
     ();
   let text = runtime_toml ~connect:None ~body:(Some 91.5) () in
-  (match Runtime.preview_config_text ~runtime_config_path:path text with
+  (match Runtime_config_commit.preview_config_text ~runtime_config_path:path text with
    | Ok warnings -> check (list string) "nothing to say of the text" [] warnings
    | Error detail -> failf "the preview refused a text that loads: %s" detail);
   (match save text with
@@ -593,14 +593,14 @@ let test_a_file_corrected_on_disk_starts_a_waiting_server () =
   let text = runtime_toml ~connect:None ~body:(Some 91.5) () in
   Fs_compat.save_file path text;
   let expected_source_revision =
-    Runtime.config_source_revision_to_string
-      (Runtime.config_observation ~path text).source_revision
+    Runtime_config_projection.config_source_revision_to_string
+      (Runtime_config_projection.config_observation ~path text).source_revision
   in
-  (match Runtime.edit_models ~runtime_config_path:path ~expected_source_revision [] with
-   | Ok (_ : Runtime.models_edit) -> ()
+  (match Runtime_models_commit.edit_models ~runtime_config_path:path ~expected_source_revision [] with
+   | Ok (_ : Runtime_models_commit.models_edit) -> ()
    | Error
-       ( Runtime.Models_edit_failed _ | Runtime.Models_refused _
-       | Runtime.Models_source_conflict _ ) -> fail "the corrected file was not taken in");
+       ( Runtime_models_commit.Models_edit_failed _ | Runtime_models_commit.Models_refused _
+       | Runtime_models_commit.Models_source_conflict _ ) -> fail "the corrected file was not taken in");
   check bool "the server no longer waits" false (Runtime_startup_state.requires_setup ())
 
 let degradation_status () =
@@ -683,7 +683,7 @@ let test_listing_and_refusal_share_the_gap_predicate () =
     | Some r -> r
     | None -> Alcotest.failf "runtime %s is not loaded" id
   in
-  let lacks id = Runtime.exact_slot_lacks_body_deadline (runtime id) in
+  let lacks id = Runtime_config_load.exact_slot_lacks_body_deadline (runtime id) in
   check bool "the provider without a body deadline is a gap" true
     (lacks gap_slot);
   check bool "the keyed provider is not" false (lacks (slot luna));
@@ -695,7 +695,7 @@ let test_listing_and_refusal_share_the_gap_predicate () =
 let test_an_unrelated_save_keeps_an_existing_gap () =
   with_runtime_fixture @@ fun ~path ~boot ~save ->
   boot (gap_beside_keyed_toml ());
-  (match Runtime.preview_config_text ~runtime_config_path:path (gap_beside_keyed_toml ()) with
+  (match Runtime_config_commit.preview_config_text ~runtime_config_path:path (gap_beside_keyed_toml ()) with
    | Ok [ warning ] ->
      check bool "the preview names the slot that is left out" true
        (contains ~needle:gap_slot warning)
@@ -757,15 +757,15 @@ let test_a_save_that_breaks_the_registry_is_refused () =
   let before = published () in
   let broken = text_without_a_registry () in
   check bool "the preview says so" true
-    (Result.is_error (Runtime.validate_config_text ~runtime_config_path:path broken));
+    (Result.is_error (Runtime_config_commit.validate_config_text ~runtime_config_path:path broken));
   check bool "the save is refused" true (Result.is_error (save broken));
   check string "the file is unchanged" booted (Fs_compat.load_file path);
   check bool "the registry is the one before" true (before == published ());
   (* Written by hand, it is not the fault of the save after it. *)
   Fs_compat.save_file path broken;
   (match save (text_without_a_registry ~trailer:"# an unrelated edit\n" ()) with
-   | Ok { Runtime.exact_output_registry = Exact_output_registry_kept _; _ } -> ()
-   | Ok { Runtime.exact_output_registry =
+   | Ok { Runtime_config_projection.exact_output_registry = Exact_output_registry_kept _; _ } -> ()
+   | Ok { Runtime_config_projection.exact_output_registry =
             (Exact_output_registry_replaced | Exact_output_registry_unpublished _); _ } ->
      fail "the receipt does not say that the registry was kept"
    | Error detail -> failf "a save over a broken file was refused: %s" detail);

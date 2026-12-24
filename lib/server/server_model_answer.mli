@@ -4,14 +4,14 @@
 
 type fields = (string * Yojson.Safe.t) list
 
-val saved : warnings:string list -> Runtime.models_edit -> fields
+val saved : warnings:string list -> Runtime_models_commit.models_edit -> fields
 (** The new revision, the changes that take the save back and what it left
     beside the file: the accounts whose key files are still there
     ([keys_left]), and [warnings] in sentences, with the caller's own last. *)
 
 val connected :
   Server_model_connection.wanted ->
-  Runtime.models_edit ->
+  Runtime_models_commit.models_edit ->
   Server_model_connection.connected list ->
   fields
 (** Each account the save made, with the orders, jobs and media seats that call it
@@ -28,5 +28,5 @@ val listed_by_account :
     calls it there ({!Runtime_model_thinking}). *)
 
 val unread : string -> Server_refusal.t
-val not_saved : Runtime.models_edit_error -> Server_refusal.t
+val not_saved : Runtime_models_commit.models_edit_error -> Server_refusal.t
 val not_connected : Server_model_connection.failure -> Server_refusal.t

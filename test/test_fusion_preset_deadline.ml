@@ -138,11 +138,11 @@ let check_cancelled_after_input ~client failure =
 
 let test_preset_deadline ~client ~pause_s ~override_s ~expect_timeout () =
   let root = Filename.temp_dir "fusion-preset-deadline-" "" |> Unix.realpath in
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let eio_snapshot = Eio_context.snapshot_state () in
   Masc_test_deps.with_workspace root @@ fun () ->
   Fun.protect ~finally:(fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Eio_context.restore_state eio_snapshot;
     Fs_compat.remove_tree root) @@ fun () ->
   let host = Filename.concat root "host.py" in

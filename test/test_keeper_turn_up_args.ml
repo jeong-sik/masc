@@ -286,12 +286,12 @@ let current_revision_exn config keeper_name =
 let missing_config_revision :
     Keeper_turn_up_config_persistence.config_revision =
   { manifest = Keeper_turn_up_config_persistence.Missing
-  ; runtime_assignment = Runtime.Runtime_config_missing
+  ; runtime_assignment = Runtime_config_projection.Runtime_config_missing
   }
 
 let config_revision_with_manifest manifest :
     Keeper_turn_up_config_persistence.config_revision =
-  { manifest; runtime_assignment = Runtime.Runtime_config_missing }
+  { manifest; runtime_assignment = Runtime_config_projection.Runtime_config_missing }
 
 let test_remote_endpoint_persistence_round_trip () =
   with_persisting_context @@ fun ctx ->
@@ -1026,7 +1026,7 @@ let test_publication_rollback_restores_manifest_and_runtime_bytes () =
        ~meta:{ meta with instructions = "rejected" }
        ~publish:(fun runtime_transaction _ ->
          match
-           Runtime.commit_keeper_assignment runtime_transaction
+           Runtime_keeper_assignment.commit_keeper_assignment runtime_transaction
              ~runtime_id:(Some "main")
          with
          | Error detail -> fail detail
@@ -1056,7 +1056,7 @@ let test_publication_rollback_restores_manifest_and_runtime_bytes () =
       ~meta:{ meta with instructions = "uncertain runtime commit" }
       ~publish:(fun runtime_transaction _ ->
         match
-          Runtime.Assignment_for_testing.commit_with_replace_file
+          Runtime_keeper_assignment.Assignment_for_testing.commit_with_replace_file
             ~replace_file:replace_file_with_parent_sync_failure
             runtime_transaction
             ~runtime_id:(Some "main")
@@ -1096,7 +1096,7 @@ let test_publication_rollback_restores_manifest_and_runtime_bytes () =
        ~meta:{ meta with instructions = "uncertain runtime restore" }
        ~publish:(fun runtime_transaction _ ->
          match
-           Runtime.commit_keeper_assignment runtime_transaction
+           Runtime_keeper_assignment.commit_keeper_assignment runtime_transaction
              ~runtime_id:(Some "main")
          with
          | Error detail -> fail detail
@@ -1323,7 +1323,7 @@ let test_revision_projection_holds_manifest_lock () =
         Eio.Fiber.fork ~sw:ctx.sw (fun () ->
           Eio.Promise.resolve resolve_runtime_reader_started ();
           let result =
-            Runtime.observe_keeper_assignment ~runtime_config_path:runtime_path
+            Runtime_keeper_assignment.observe_keeper_assignment ~runtime_config_path:runtime_path
               ~keeper_name:name ()
           in
           Eio.Promise.resolve resolve_runtime_reader_done result);
@@ -1960,19 +1960,19 @@ let test_retained_journal_protects_all_config_writers () =
       started_at_unix = 0.; phase = Prepared } in
   let calls = ref 0 in
   let writers =
-    [ "save", (fun () -> Runtime.save_config_text ~runtime_config_path source |> Result.map ignore)
-    ; "edit", (fun () -> Runtime.edit_config_text ~runtime_config_path
+    [ "save", (fun () -> Runtime_config_commit.save_config_text ~runtime_config_path source |> Result.map ignore)
+    ; "edit", (fun () -> Runtime_config_commit.edit_config_text ~runtime_config_path
         (fun text -> incr calls; text) |> Result.map ignore)
-    ; "assignment removal", (fun () -> Runtime.with_keeper_assignment_transaction
+    ; "assignment removal", (fun () -> Runtime_config_file.with_keeper_assignment_transaction
         ~runtime_config_path ~keeper_name:"guarded"
         (fun transaction -> incr calls;
-          Runtime.commit_keeper_removal ~own_endpoint:None
+          Runtime_keeper_assignment.commit_keeper_removal ~own_endpoint:None
             ~release_endpoint:(fun _ ~remaining:_ -> Ok ()) transaction)
         |> function Error detail -> Error detail
-           | Ok receipt -> Result.map ignore receipt.Runtime.value)
-    ; "setup activation", (fun () -> Runtime.with_config_lock ~runtime_config_path
+           | Ok receipt -> Result.map ignore receipt.Runtime_config_projection.value)
+    ; "setup activation", (fun () -> Runtime_config_file.with_config_lock ~runtime_config_path
         (fun () -> incr calls; Ok ()))
-    ; "manifest", (fun () -> Runtime.with_manifest_config_lock ~runtime_config_path ~manifest_path
+    ; "manifest", (fun () -> Runtime_config_file.with_manifest_config_lock ~runtime_config_path ~manifest_path
         (fun () -> incr calls; Fs_compat.save_file manifest_path "after"; Ok ())) ] in
   let check_blocked label =
     let journal_before = Fs_compat.load_file journal_path in
@@ -1992,7 +1992,7 @@ let test_retained_journal_protects_all_config_writers () =
   check_blocked "corrupt";
   (match Keeper_config_journal.clear ~journal_path with Ok () -> () | Error detail -> fail detail);
   let synced = ref false in
-  (match Runtime.For_testing.with_config_lock_with_journal_sync_parent
+  (match Runtime_config_commit.For_testing.with_config_lock_with_journal_sync_parent
       ~runtime_config_path
       ~sync_parent:(fun directory ->
         synced := true;
@@ -2069,7 +2069,7 @@ let test_initial_configuration_rechecks_journal_after_early_recovery () =
      manifest_path; runtime_path=Some runtime_path; started_at_unix=0.; phase=Prepared} in
   (* A writer acquires the same lock after the early check, then crashes
      after the first file replacement, before startup's actual read. *)
-  (match Runtime.with_config_lock ~runtime_config_path:runtime_path (fun () ->
+  (match Runtime_config_file.with_config_lock ~runtime_config_path:runtime_path (fun () ->
      match Keeper_config_journal.stage ~base_path record with
      | Error detail -> Error detail
      | Ok () -> Fs_compat.save_file manifest_path "interrupted-manifest"; Ok ()) with
@@ -2078,7 +2078,7 @@ let test_initial_configuration_rechecks_journal_after_early_recovery () =
   (match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
      (fun ~runtime_config_path ->
        constructed := true;
-       Runtime.load_config_observation ~runtime_config_path ()) with
+       Runtime_config_file.load_config_observation ~runtime_config_path ()) with
    | Error detail -> check bool "late journal requires recovery" true
        (String.starts_with ~prefix:"configuration recovery required" detail)
    | Ok _ -> fail "initial configuration accepted an interrupted dual write");
@@ -2086,7 +2086,7 @@ let test_initial_configuration_rechecks_journal_after_early_recovery () =
   check string "retained manifest remains evidence" "interrupted-manifest"
     (Fs_compat.load_file manifest_path);
   check bool "diagnostic configuration reads remain available" true
-    (Result.is_ok (Runtime.load_config_observation ~runtime_config_path:runtime_path ()))
+    (Result.is_ok (Runtime_config_file.load_config_observation ~runtime_config_path:runtime_path ()))
 ;;
 
 let test_initial_configuration_excludes_concurrent_writers () =
@@ -2100,7 +2100,7 @@ let test_initial_configuration_excludes_concurrent_writers () =
       Fs_compat.save_file runtime_config_path "before";
       Eio.Fiber.fork ~sw:ctx.sw (fun () ->
         Eio.Promise.resolve publish_attempt ();
-        let result = Runtime.with_config_lock ~runtime_config_path (fun () ->
+        let result = Runtime_config_file.with_config_lock ~runtime_config_path (fun () ->
           writer_entered := true;
           Fs_compat.save_file runtime_config_path "after";
           Ok ()) in
@@ -2123,7 +2123,7 @@ let test_initial_configuration_preserves_setup_observations () =
   with_persisting_context @@ fun ctx ->
   let base_path = ctx.config.Workspace.base_path in
   let observe () = Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
-    (fun ~runtime_config_path -> Runtime.load_config_observation ~runtime_config_path ()) in
+    (fun ~runtime_config_path -> Runtime_config_file.load_config_observation ~runtime_config_path ()) in
   (match observe () with
    | Ok (Error _) -> ()
    | Error detail -> fail ("missing model configuration became lock failure: " ^ detail)
@@ -2132,7 +2132,7 @@ let test_initial_configuration_preserves_setup_observations () =
   Fs_compat.save_file runtime_path "[invalid TOML";
   (match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
      (fun ~runtime_config_path ->
-       match Runtime.load_config_observation ~runtime_config_path () with
+       match Runtime_config_file.load_config_observation ~runtime_config_path () with
        | Error _ -> fail "invalid model bytes should remain observable"
        | Ok observation -> Runtime.init_default_degraded_observation observation) with
    | Ok (Error _) -> ()

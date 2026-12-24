@@ -106,12 +106,12 @@ let with_model_catalog f =
 
 let with_config ?(more = "") f =
   with_model_catalog @@ fun () ->
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let dir = Filename.temp_dir "fusion-seats" "" in
   let path = Filename.concat dir "runtime.toml" in
   write_file path (fixture ^ more);
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        match Runtime.init_default ~config_path:path with
        | Error detail -> failf "fixture runtime must initialize: %s" detail
@@ -119,8 +119,8 @@ let with_config ?(more = "") f =
 ;;
 
 let revision path =
-  match Runtime.load_config_observation ~runtime_config_path:path () with
-  | Ok observation -> Runtime.config_source_revision_to_string observation.source_revision
+  match Runtime_config_file.load_config_observation ~runtime_config_path:path () with
+  | Ok observation -> Runtime_config_projection.config_source_revision_to_string observation.source_revision
   | Error detail -> failf "observation: %s" detail
 ;;
 
@@ -145,8 +145,8 @@ let save_preset path (preset : Fusion_policy.preset) =
   match Fusion_config_writer.upsert_preset (read path) validated with
   | Error error -> failf "seating %s: %s" preset.name (Fusion_config_writer.error_message error)
   | Ok text ->
-    (match Runtime.save_config_text ~runtime_config_path:path text with
-     | Ok (_ : Runtime.config_commit_receipt) -> ()
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path text with
+     | Ok (_ : Runtime_config_projection.config_commit_receipt) -> ()
      | Error detail -> failf "seating %s: %s" preset.name detail)
 ;;
 
@@ -196,14 +196,14 @@ let order = "both"
 
 let change path changes =
   match
-    Runtime.edit_models ~runtime_config_path:path ~expected_source_revision:(revision path)
+    Runtime_models_commit.edit_models ~runtime_config_path:path ~expected_source_revision:(revision path)
       changes
   with
-  | Ok (_ : Runtime.models_edit) -> Ok ()
-  | Error (Runtime.Models_refused refusals) ->
+  | Ok (_ : Runtime_models_commit.models_edit) -> Ok ()
+  | Error (Runtime_models_commit.Models_refused refusals) ->
     Error (String.concat "; " (List.map Runtime_models_wire.refusal_text refusals))
-  | Error (Runtime.Models_edit_failed detail) -> Error detail
-  | Error (Runtime.Models_source_conflict _) -> Error "the file is not the one that was read"
+  | Error (Runtime_models_commit.Models_edit_failed detail) -> Error detail
+  | Error (Runtime_models_commit.Models_source_conflict _) -> Error "the file is not the one that was read"
 ;;
 
 let create path id =
@@ -387,15 +387,15 @@ let test_a_raw_save_is_refused_while_a_seat_names_the_removed_order () =
         ; "[fusion.presets.trio].judges"
         ]
     in
-    (match Runtime.validate_config_text ~runtime_config_path:path edited with
+    (match Runtime_config_commit.validate_config_text ~runtime_config_path:path edited with
      | Ok () -> fail "the preview accepted an order a Fusion seat names going away"
      | Error detail -> names_the_seats "preview" detail);
-    (match Runtime.save_config_text ~runtime_config_path:path edited with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path edited with
      | Ok _ -> fail "a raw save removed an order a Fusion seat names"
      | Error detail -> names_the_seats "save" detail);
     check string "file untouched" before (read path);
     save_preset path (seats_on ~route:"stub" ~panel:true ~judge:true ~judges:true trio);
-    match Runtime.save_config_text ~runtime_config_path:path (without (read path) order_table) with
+    match Runtime_config_commit.save_config_text ~runtime_config_path:path (without (read path) order_table) with
     | Ok _ -> ()
     | Error detail -> failf "removing an order no seat names by hand: %s" detail)
 ;;
@@ -413,14 +413,14 @@ let test_a_seat_already_broken_on_disk_does_not_block_other_saves () =
     write_file path ghost;
     check string "trio's judge is the ghost on disk" "ghost" (preset_named path "trio").judge;
     (match
-       Runtime.save_config_text ~runtime_config_path:path ("# an unrelated note\n" ^ ghost)
+       Runtime_config_commit.save_config_text ~runtime_config_path:path ("# an unrelated note\n" ^ ghost)
      with
      | Ok _ -> ()
      | Error detail -> failf "a seat already broken blocked an unrelated save: %s" detail);
     (* A run trims a seat before it resolves it, so re-spacing the broken
        route is the same broken seat, not a new one. *)
     (match
-       Runtime.save_config_text ~runtime_config_path:path
+       Runtime_config_commit.save_config_text ~runtime_config_path:path
          (replace_once (read path) "judge = \"ghost\"\n" "judge = \" ghost \"\n")
      with
      | Ok _ -> ()
@@ -431,7 +431,7 @@ let test_a_seat_already_broken_on_disk_does_not_block_other_saves () =
       replace_once before "[fusion.presets.spare]\npanel = [\"stub\"]\n"
         "[fusion.presets.spare]\npanel = [\"phantom\"]\n"
     in
-    (match Runtime.save_config_text ~runtime_config_path:path phantom with
+    (match Runtime_config_commit.save_config_text ~runtime_config_path:path phantom with
      | Ok _ -> fail "a save added a seat that resolves to nothing"
      | Error detail ->
        check bool "the refusal names the new seat" true

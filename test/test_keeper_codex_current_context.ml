@@ -187,8 +187,8 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
      client is spawned, so the fixture keeper is declared. *)
   Masc_test_deps.declare_fixture_keeper
     ~base_path:root ~sandbox_profile:None "context-fixture";
-  let saved = Runtime.For_testing.snapshot () in
-  Eio.Switch.on_release sw (fun () -> Runtime.For_testing.restore saved; Fs_compat.remove_tree root);
+  let saved = Runtime_config_commit.For_testing.snapshot () in
+  Eio.Switch.on_release sw (fun () -> Runtime_config_commit.For_testing.restore saved; Fs_compat.remove_tree root);
   let command, capture = fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~usage_frame in
   let config_path = Filename.concat root "runtime.toml" in
   write config_path (codex_toml ~command ~max_context:400000 reasoning_effort);

@@ -1360,14 +1360,14 @@ max-context = 200000
 |}
            driver driver script marker scenario driver)
       accounts);
-  let runtime = Runtime.For_testing.snapshot () in
+  let runtime = Runtime_config_commit.For_testing.snapshot () in
   let context = Eio_context.snapshot_state () in
   Runtime_quota_window.reset_for_testing ();
   Fun.protect
     ~finally:(fun () ->
       Eio_context.restore_state context;
       Runtime_quota_window.reset_for_testing ();
-      Runtime.For_testing.restore runtime;
+      Runtime_config_commit.For_testing.restore runtime;
       List.iter
         (fun { marker; _ } ->
            if exists marker

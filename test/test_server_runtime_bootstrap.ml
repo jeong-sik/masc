@@ -802,7 +802,7 @@ let test_created_root_populated_before_lock_is_not_fresh_seeded () =
        must not turn this into a full fresh install. *)
     write_file runtime_path "# operator configuration";
     with_cwd repo @@ fun () ->
-    (match Runtime.with_config_lock ~runtime_config_path:runtime_path (fun () ->
+    (match Runtime_config_file.with_config_lock ~runtime_config_path:runtime_path (fun () ->
        Server_runtime_config_root_bootstrap.bootstrap_initial_config_root ~base_path ~created:true;
        Ok ()) with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
@@ -1520,7 +1520,7 @@ let test_health_json_surfaces_rejected_skill_config () =
         (match
            Server_skill_snapshot_runtime.refresh_from_observation
              ~base_path:dir
-             (Runtime.config_observation
+             (Runtime_config_projection.config_observation
                 ~path:(Filename.concat config_root "runtime.toml")
                 (* A source that leaves its anchor is rejected whatever the
                    read bound is; #39285 made an over-bound

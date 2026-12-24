@@ -41,10 +41,10 @@ let with_attached_worker f =
   let base_path = Filename.temp_dir "msx-worker-routes-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run (fun env ->
-      let previous_runtime = Runtime.For_testing.snapshot () in
+      let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Fun.protect ~finally:(fun () ->
-        Runtime.For_testing.restore previous_runtime;
+        Runtime_config_commit.For_testing.restore previous_runtime;
         Fs_compat.clear_fs ()) (fun () ->
         Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
           Eio.Switch.run (fun sw ->
@@ -316,22 +316,22 @@ let status_of_response response =
 ;;
 
 let test_press_refuses_while_the_machine_is_off () =
-  let unavailable = Runtime.For_testing.snapshot () in
+  let unavailable = Runtime_config_commit.For_testing.snapshot () in
   check bool "fixture begins without published host activity" true
     (Runtime.machine_configuration () = None);
   with_tick_machine (fun () ->
     with_attached_worker (fun ~config ~env:_ ~sw:_ ->
-      let enabled = Runtime.For_testing.snapshot () in
+      let enabled = Runtime_config_commit.For_testing.snapshot () in
       let runtime_path = Filename.concat config.Masc.Workspace.base_path "runtime.toml" in
       let original = In_channel.with_open_bin runtime_path In_channel.input_all in
       Out_channel.with_open_bin runtime_path (fun channel ->
         output_string channel (original ^ "\n[machines.msx]\nenabled = false\n"));
       (match Runtime.init_default ~config_path:runtime_path with
        | Ok () -> () | Error detail -> fail detail);
-      let disabled = Runtime.For_testing.snapshot () in
+      let disabled = Runtime_config_commit.For_testing.snapshot () in
       let before = current_frame_number () in
       List.iter (fun snapshot ->
-        Runtime.For_testing.restore snapshot;
+        Runtime_config_commit.For_testing.restore snapshot;
         let status,body = Route.press_response ~config ~who:"unit-presser"
           ~body:{|{"keys":["space"]}|} in
         check bool "known activity refusal is HTTP 409" true (status=`Conflict);
@@ -339,7 +339,7 @@ let test_press_refuses_while_the_machine_is_off () =
         check int "refusal never advances" before (current_frame_number ());
         check (list string) "refusal sends no input" [] (ledger_whos ()))
         [disabled; unavailable];
-      Runtime.For_testing.restore enabled;
+      Runtime_config_commit.For_testing.restore enabled;
       let status,_ = Route.press_response ~config ~who:"unit-presser"
         ~body:{|{"keys":["space"]}|} in
       check bool "reactivation admits a new press on the same worker" true (status=`OK);

@@ -56,7 +56,7 @@ let silence_of failure =
   }
 ;;
 
-let ask ~env ({ runtime; in_use; account = _ } : Runtime.asked_step) =
+let ask ~env ({ runtime; in_use; account = _ } : Runtime_models_commit.asked_step) =
   (* macOS TMPDIR sits under the /var -> /private/var symlink, and a runtime
      root must be its own realpath, as the runtime-verify command has it. *)
   match Runtime_process_folder.create ~purpose:"model-check" |> Unix.realpath with
@@ -118,7 +118,7 @@ let is_usable answer = Fields.optional_bool_field answer usable_key = Ok (Some t
 
 let ask_runtime ~env (runtime : Runtime_instance.t) =
   let account = runtime.provider.id in
-  answered ~step:0 ~account (ask ~env { Runtime.account; runtime; in_use = [] })
+  answered ~step:0 ~account (ask ~env { Runtime_models_commit.account; runtime; in_use = [] })
 ;;
 
 let not_asked ~step refusals : Yojson.Safe.t =
@@ -136,7 +136,7 @@ let run ~env ~say { content; config } steps =
     (* Each is planned on the whole file; the server's other fibers go on
        between them. *)
     Eio.Fiber.yield ();
-    match Runtime.runtime_of_step ~content config wanted with
+    match Runtime_models_commit.runtime_of_step ~content config wanted with
     | Ok asked -> Either.Right (step, asked)
     | Error (Cannot_be_asked refusals) -> Either.Left (not_asked ~step refusals)
     | Error (Account_unread { account; why }) ->
@@ -149,7 +149,7 @@ let run ~env ~say { content; config } steps =
   in
   let unasked, asked = List.partition_map Fun.id (List.mapi runtime_of steps) in
   List.iter say unasked;
-  let account_of (_, (asked : Runtime.asked_step)) = asked.account in
+  let account_of (_, (asked : Runtime_models_commit.asked_step)) = asked.account in
   let ask_account account =
     List.iter
       (fun ((step, asked) as call) ->

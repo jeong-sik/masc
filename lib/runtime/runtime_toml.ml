@@ -30,7 +30,7 @@ let extract_after_all_errors_guard ~label = function
 
 (* [[runtime.assignments]] — an operator Keeper's name → the name of its order.
    A person's Keeper is assigned in the authorization records instead. Each
-   value must be a TOML string, which {!Runtime.load_list} looks up among the
+   value must be a TOML string, which {!Runtime_config_load.load_list} looks up among the
    orders of the file. A non-string value is a parse error, not a silent drop —
    an operator typo (e.g. an inline table) must fail loud rather than route the
    keeper to the default. *)

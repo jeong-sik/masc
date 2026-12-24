@@ -67,8 +67,8 @@ let remove_under_lock ~runtime_root ~runtime_config_path client ~account_id =
             , "The account home could not be removed completely. Remove it again." )));
     Ok text
   in
-  (match Runtime.edit_config_text_if_changed ~runtime_config_path edit with
-   | Ok (Runtime.Config_text_unchanged _ | Runtime.Config_text_committed _) -> ()
+  (match Runtime_config_commit.edit_config_text_if_changed ~runtime_config_path edit with
+   | Ok (Runtime_config_commit.Config_text_unchanged _ | Runtime_config_commit.Config_text_committed _) -> ()
    | Error detail ->
      Log.Server.warn "The config lock for an account home removal failed: %s" detail);
   !outcome

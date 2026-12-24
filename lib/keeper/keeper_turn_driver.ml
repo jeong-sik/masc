@@ -1199,7 +1199,7 @@ let run_named
           | Keeper_request_source.(Keeper_history _ | Sessionless (Fork_snapshot | Patch_walk)), Provider_default -> Ok ()
           | Keeper_request_source.(Sessionless Completion_review), Provider_default -> complete_media ()
           | Keeper_request_source.(Keeper_history _ | Sessionless (Completion_review | Fork_snapshot | Patch_walk)), Tool_verdict ->
-            Result.bind (Runtime.verifier_runtime_admission runtime) complete_media
+            Result.bind (Runtime_verifier_lane.verifier_runtime_admission runtime) complete_media
         in
         admission
         |> Result.map_error (fun detail ->

@@ -15,7 +15,7 @@ and revision =
 
 type config_revision =
   { manifest : revision
-  ; runtime_assignment : Runtime.keeper_assignment_revision
+  ; runtime_assignment : Runtime_config_projection.keeper_assignment_revision
   }
 
 type conflict =
@@ -103,7 +103,7 @@ let config_revision_to_yojson (revision : config_revision) =
   `Assoc
     [ "manifest", revision_to_yojson revision.manifest
     ; ( "runtime_assignment"
-      , Runtime.keeper_assignment_revision_to_yojson revision.runtime_assignment )
+      , Runtime_config_projection.keeper_assignment_revision_to_yojson revision.runtime_assignment )
     ]
 ;;
 
@@ -117,7 +117,7 @@ let config_revision_of_yojson = function
     in
     let* runtime_assignment =
       match List.assoc_opt "runtime_assignment" fields with
-      | Some value -> Runtime.keeper_assignment_revision_of_yojson value
+      | Some value -> Runtime_config_projection.keeper_assignment_revision_of_yojson value
       | None -> Error "expected_config_revision.runtime_assignment is required"
     in
     Ok ({ manifest; runtime_assignment } : config_revision)
@@ -188,7 +188,7 @@ let warning_to_yojson = function
       ; "detail", `String detail
       ]
   | Runtime_config_lock_release_unconfirmed detail ->
-    Runtime.config_lock_warning_to_yojson (Runtime.Config_lock_release_unconfirmed detail)
+    Runtime_config_projection.config_lock_warning_to_yojson (Runtime_config_projection.Config_lock_release_unconfirmed detail)
   | Group_config_lock_release_unconfirmed detail ->
     `Assoc
       [ "code", `String "group_config_lock_release_unconfirmed"
@@ -196,11 +196,11 @@ let warning_to_yojson = function
       ]
 
 let warnings_of_runtime_assignment_write = function
-  | Runtime.Assignment_unchanged _ -> []
-  | Runtime.Assignment_committed { receipt; _ } ->
-    (match receipt.Runtime.durability with
-     | Runtime.Durable -> []
-     | Runtime.Durability_unconfirmed { detail } ->
+  | Runtime_config_projection.Assignment_unchanged _ -> []
+  | Runtime_config_projection.Assignment_committed { receipt; _ } ->
+    (match receipt.Runtime_config_projection.durability with
+     | Runtime_config_projection.Durable -> []
+     | Runtime_config_projection.Durability_unconfirmed { detail } ->
        [ Runtime_config_parent_sync_unconfirmed detail ])
 
 type manifest_snapshot =
@@ -291,7 +291,7 @@ let with_manifest_lock path f =
   with_manifest_lock_using File_lock_eio.with_durable_lock_observed path f
 
 let runtime_lock_warning = function
-  | Runtime.Config_lock_release_unconfirmed detail ->
+  | Runtime_config_projection.Config_lock_release_unconfirmed detail ->
     Runtime_config_lock_release_unconfirmed detail
 ;;
 
@@ -310,7 +310,7 @@ let with_current_config_revision_at_base_path ~base_path ~keeper_name project =
         Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
       in
       let* runtime =
-        Runtime.observe_keeper_assignment ~runtime_config_path ~keeper_name ()
+        Runtime_keeper_assignment.observe_keeper_assignment ~runtime_config_path ~keeper_name ()
       in
       Ok
         ( project
@@ -466,7 +466,7 @@ let persist_manifest_with_publication_using ~plan_manifest ~with_lock ~restore_s
   let transaction () =
     match with_lock path (fun () ->
     match
-      Runtime.with_keeper_assignment_transaction
+      Runtime_config_file.with_keeper_assignment_transaction
         ~runtime_config_path:
           (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
         ~keeper_name
@@ -480,7 +480,7 @@ let persist_manifest_with_publication_using ~plan_manifest ~with_lock ~restore_s
       let observed : config_revision =
         { manifest = observed_manifest
         ; runtime_assignment =
-            Runtime.keeper_assignment_revision runtime_transaction
+            Runtime_config_file.keeper_assignment_revision runtime_transaction
         }
       in
       let* () =
@@ -563,15 +563,15 @@ let persist_manifest_with_publication_using ~plan_manifest ~with_lock ~restore_s
         let runtime_restore =
           match restore_runtime runtime_transaction with
           | Ok
-              (Runtime.Assignment_committed
-                { receipt = { durability = Runtime.Durability_unconfirmed { detail }; _ }
+              (Runtime_config_projection.Assignment_committed
+                { receipt = { durability = Runtime_config_projection.Durability_unconfirmed { detail }; _ }
                 ; _
                 }) ->
             Error ("runtime assignment restore durability unconfirmed: " ^ detail)
-          | Ok (Runtime.Assignment_unchanged _)
+          | Ok (Runtime_config_projection.Assignment_unchanged _)
           | Ok
-              (Runtime.Assignment_committed
-                { receipt = { durability = Runtime.Durable; _ }; _ }) -> Ok ()
+              (Runtime_config_projection.Assignment_committed
+                { receipt = { durability = Runtime_config_projection.Durable; _ }; _ }) -> Ok ()
           | Error detail -> Error detail
         in
         let manifest_restore = restore_snapshot path snapshot in
@@ -603,7 +603,7 @@ let persist_manifest_with_publication_using ~plan_manifest ~with_lock ~restore_s
             | Ok _ -> None
             | Error detail ->
               Some
-                { path = Runtime.keeper_assignment_transaction_path runtime_transaction
+                { path = Runtime_config_file.keeper_assignment_transaction_path runtime_transaction
                 ; detail
                 }
           in
@@ -783,7 +783,7 @@ let persist_with_publication ~expected_revision ~config ~parsed ~meta ~publish (
   persist_with_publication_using
     ~with_lock:with_manifest_lock
     ~restore_snapshot:restore_snapshot_unlocked
-    ~restore_runtime:Runtime.restore_keeper_assignment_transaction
+    ~restore_runtime:Runtime_keeper_assignment.restore_keeper_assignment_transaction
     ~read_revision:revision_of_path_unlocked
     ~expected_revision
     ~config
@@ -799,19 +799,19 @@ let commit_configuration ~expected_revision ~config
         let runtime_id = match parsed.runtime_id_opt with
           | Some runtime_id -> Some runtime_id
           | None ->
-            match Runtime.keeper_assignment_revision transaction with
-            | Runtime.Runtime_config_missing -> None
-            | Runtime.Runtime_config_present { assignment = Assignment_missing; _ } -> None
-            | Runtime.Runtime_config_present { assignment = Assignment_present runtime_id; _ } ->
+            match Runtime_config_file.keeper_assignment_revision transaction with
+            | Runtime_config_projection.Runtime_config_missing -> None
+            | Runtime_config_projection.Runtime_config_present { assignment = Assignment_missing; _ } -> None
+            | Runtime_config_projection.Runtime_config_present { assignment = Assignment_present runtime_id; _ } ->
               Some runtime_id
         in
-        match Runtime.commit_keeper_assignment ?egress_allow:parsed.egress_allow_opt
+        match Runtime_keeper_assignment.commit_keeper_assignment ?egress_allow:parsed.egress_allow_opt
                 transaction ~runtime_id with
         | Error detail -> Rollback (Error detail)
         | Ok write ->
           let runtime_assignment = match write with
-            | Runtime.Assignment_unchanged revision -> revision
-            | Runtime.Assignment_committed { revision; _ } -> revision in
+            | Runtime_config_projection.Assignment_unchanged revision -> revision
+            | Runtime_config_projection.Assignment_committed { revision; _ } -> revision in
           Commit_then_publish
             (warnings_of_runtime_assignment_write write,
              fun () -> Ok (publish outcome
@@ -843,13 +843,13 @@ let commit_declaration_at_base_path
           (fun path -> true, Fs_compat.save_file_atomic_strict_staged path content))
         ~with_lock:with_manifest_lock
         ~restore_snapshot:restore_snapshot_unlocked
-        ~restore_runtime:Runtime.restore_keeper_assignment_transaction
+        ~restore_runtime:Runtime_keeper_assignment.restore_keeper_assignment_transaction
         ~read_revision:revision_of_path_unlocked
         ~expected_revision ~base_path ~keeper_name ~instructions_result:(Ok ())
         ~publish:(fun transaction outcome ->
           let revision : config_revision =
             { manifest = outcome.revision
-            ; runtime_assignment = Runtime.keeper_assignment_revision transaction
+            ; runtime_assignment = Runtime_config_file.keeper_assignment_revision transaction
             }
           in
           Commit_then_publish ([], fun () -> publish outcome revision)) ()
@@ -879,7 +879,7 @@ module For_testing = struct
       ~restore_snapshot:(fun path snapshot ->
         on_restore ();
         restore_snapshot_unlocked path snapshot)
-      ~restore_runtime:Runtime.restore_keeper_assignment_transaction
+      ~restore_runtime:Runtime_keeper_assignment.restore_keeper_assignment_transaction
       ~read_revision:revision_of_path_unlocked
       ~expected_revision ~config ~parsed ~meta ~publish ()
   ;;
@@ -898,7 +898,7 @@ module For_testing = struct
     persist_with_publication_using
       ~with_lock
       ~restore_snapshot:restore_snapshot_unlocked
-      ~restore_runtime:Runtime.restore_keeper_assignment_transaction
+      ~restore_runtime:Runtime_keeper_assignment.restore_keeper_assignment_transaction
       ~read_revision:revision_of_path_unlocked
       ~expected_revision
       ~config
@@ -929,7 +929,7 @@ module For_testing = struct
     persist_with_publication_using
       ~with_lock:with_manifest_lock
       ~restore_snapshot
-      ~restore_runtime:Runtime.restore_keeper_assignment_transaction
+      ~restore_runtime:Runtime_keeper_assignment.restore_keeper_assignment_transaction
       ~read_revision:revision_of_path_unlocked
       ~expected_revision
       ~config
@@ -944,7 +944,7 @@ module For_testing = struct
     persist_with_publication_using
       ~with_lock:with_manifest_lock
       ~restore_snapshot:restore_snapshot_unlocked
-      ~restore_runtime:Runtime.restore_keeper_assignment_transaction
+      ~restore_runtime:Runtime_keeper_assignment.restore_keeper_assignment_transaction
       ~read_revision:(fun _ -> Error "injected post-write revision read failure")
       ~expected_revision
       ~config
@@ -960,7 +960,7 @@ module For_testing = struct
       ~with_lock:with_manifest_lock
       ~restore_snapshot:restore_snapshot_unlocked
       ~restore_runtime:
-        (Runtime.Assignment_for_testing.restore_with_replace_file ~replace_file)
+        (Runtime_keeper_assignment.Assignment_for_testing.restore_with_replace_file ~replace_file)
       ~read_revision:revision_of_path_unlocked
       ~expected_revision
       ~config

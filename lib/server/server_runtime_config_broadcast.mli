@@ -2,7 +2,7 @@
     (RFC-0480 §3.4).
 
     The server's writers of the file go through
-    {!Runtime.commit_config_text_locked}, which moves
+    {!Runtime_config_commit.commit_config_text_locked}, which moves
     {!Runtime.config_text_revision} once the new text is visible on disk. The
     startup journal rollback and config-root seeding write it before this
     fiber is installed and before the listener starts, so no reader misses

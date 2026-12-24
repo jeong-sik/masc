@@ -102,14 +102,14 @@ let resolved_trigger_policy_for_base_path ~base_path =
 ;;
 
 let trigger_policy_sync_mu = Cross_context_mutex.create ()
-let last_slack_policy_commit_order : Runtime.config_commit_order option ref = ref None
-let last_slack_override_clear_order : Runtime.config_commit_order option ref = ref None
+let last_slack_policy_commit_order : Runtime_config_projection.config_commit_order option ref = ref None
+let last_slack_override_clear_order : Runtime_config_projection.config_commit_order option ref = ref None
 
 let apply_trigger_policy ?commit_order ?clear_override_for_base_path ?actor policy =
   Cross_context_mutex.with_lock trigger_policy_sync_mu (fun () ->
     let apply_in_order latest apply =
       match commit_order, !latest with
-      | Some order, Some prev when Runtime.compare_config_commit_order order prev < 0 -> ()
+      | Some order, Some prev when Runtime_config_projection.compare_config_commit_order order prev < 0 -> ()
       | _ ->
         Option.iter (fun order -> latest := Some order) commit_order;
         apply ()
@@ -2642,7 +2642,7 @@ let approval_ingress () =
 
 let keeper_controllers : (string, fiber_controller) Hashtbl.t = Hashtbl.create 8
 let next_controller_gen = Atomic.make 0
-let last_enabled_commit_order : Runtime.config_commit_order option ref = ref None
+let last_enabled_commit_order : Runtime_config_projection.config_commit_order option ref = ref None
 
 (* Serialize owner-domain lifecycle transitions ([start_gateways],
    [set_enabled], app reload, reconciliation and stop) without poisoning
@@ -2967,7 +2967,7 @@ let set_enabled ?commit_order ~enabled () =
     with_lifecycle_lock (fun () ->
       let superseded =
         match commit_order, !last_enabled_commit_order with
-        | Some order, Some prev -> Runtime.compare_config_commit_order order prev < 0
+        | Some order, Some prev -> Runtime_config_projection.compare_config_commit_order order prev < 0
         | Some _, None | None, (Some _ | None) -> false
       in
       if superseded then Ok ()

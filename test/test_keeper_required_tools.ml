@@ -24,12 +24,12 @@ type candidates =
 let with_candidates ?(more = fun ~native_command:_ -> "") f =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let previous = Runtime.For_testing.snapshot () in
+  let previous = Runtime_config_commit.For_testing.snapshot () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   let root = Filename.temp_file "keeper-required-tools" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore previous;
+    Runtime_config_commit.For_testing.restore previous;
     (Llm_provider.Catalog_snapshot.publish previous_catalog);
     Fs_compat.remove_tree root);
   let server () = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
@@ -267,11 +267,11 @@ let test_frozen_runtime_media_survives_registry_replacement () =
   List.iter (fun (label,initial,replacement,present) ->
     Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
     Masc_test_deps.init_eio_clock ~sw env;
-    let previous=Runtime.For_testing.snapshot () in
+    let previous=Runtime_config_commit.For_testing.snapshot () in
     let catalog=Llm_provider.Catalog_snapshot.current () in
     let root=Filename.temp_dir "keeper-frozen-media-" "" in
     Eio.Switch.on_release sw (fun () ->
-      Runtime.For_testing.restore previous;
+      Runtime_config_commit.For_testing.restore previous;
       Llm_provider.Catalog_snapshot.publish catalog;
       Fs_compat.remove_tree root);
     let expected=initial=Some true in
@@ -402,12 +402,12 @@ let test_unclosed_native_candidate_skipped_when_accounts_present () =
   Masc_test_deps.init_eio_clock ~sw env;
   Eio_context.set_env env;
   Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
-  let previous = Runtime.For_testing.snapshot () in
+  let previous = Runtime_config_commit.For_testing.snapshot () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   let root = Filename.temp_file "keeper-native-fallback" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore previous;
+    Runtime_config_commit.For_testing.restore previous;
     Llm_provider.Catalog_snapshot.publish previous_catalog;
     Fs_compat.remove_tree root);
   let supported = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock

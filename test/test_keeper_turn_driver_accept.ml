@@ -107,7 +107,7 @@ let test_admitted_continuation_requires_checkpoint () =
   | Ok _ -> Alcotest.fail "missing admitted checkpoint must not dispatch a new input"
 
 let test_dispatch_accepts_runtime_without_serialized_request_cap () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "uncapped_keeper_runtime_" ".toml" in
   let uncapped =
     String.concat
@@ -130,7 +130,7 @@ let test_dispatch_accepts_runtime_without_serialized_request_cap () =
   write_file path uncapped;
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       try Sys.remove path with Sys_error _ -> ())
     (fun () ->
        match Runtime.init_default ~config_path:path with

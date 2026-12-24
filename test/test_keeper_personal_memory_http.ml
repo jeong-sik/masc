@@ -682,10 +682,10 @@ let test_memory_scenes () =
   let module Scenes = Server_dashboard_http_keeper_memory_scenes in
   with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
   Eio.Switch.run @@ fun sw ->
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   Fun.protect ~finally:(fun () ->
-    Runtime.For_testing.restore previous_runtime;
+    Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup) @@ fun () ->
   let install_model ~image_output api_name =
     let config_path = Filename.concat base_path "scene-runtime.toml" in

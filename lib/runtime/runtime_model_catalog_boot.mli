@@ -12,7 +12,7 @@ val init_standalone : config_path:string -> (unit, string) result
 (** Check the catalog, then {!Runtime.init_default}. *)
 
 val load_standalone_config_observation :
-  runtime_config_path:string -> (Runtime.config_observation, string) result
+  runtime_config_path:string -> (Runtime_config_projection.config_observation, string) result
 (** Check the catalog, then read one immutable observation of
     [runtime_config_path] for {!Runtime.init_default_degraded_observation}
     and the sibling readers of the same bytes. *)
@@ -26,5 +26,5 @@ val load_standalone_list :
        * Runtime_lane.t list
      , string )
      result
-(** Check the catalog, then {!Runtime.load_list}. Activates nothing. The
+(** Check the catalog, then {!Runtime_config_load.load_list}. Activates nothing. The
     error is the diagnostic text of the load failure. *)

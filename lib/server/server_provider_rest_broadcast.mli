@@ -6,7 +6,7 @@
     ({!Runtime_candidate_backpressure.install_rest_observer}) and when a dated rest ends, with no write.
 
     [install ~sw ~clock ~config] installs the rest-record observer and the
-    runtime.toml commit observer ({!Runtime.install_config_commit_observer}),
+    runtime.toml commit observer ({!Runtime_config_commit.install_config_commit_observer}),
     which only wake a fiber forked on [sw]. It returns after the fiber captures
     the baseline, so the first later record is compared against that baseline.
     On each wake the fiber recomputes every

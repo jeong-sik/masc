@@ -34,13 +34,13 @@ let run_refusal ~body_limit () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   let base_path = Filename.temp_file "completion-evidence-" ".dir" in
   Unix.unlink base_path;
   Unix.mkdir base_path 0o700;
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     (Llm_provider.Catalog_snapshot.publish catalog_snapshot);
     Fs_compat.remove_tree base_path);
   let bodies = ref [] in
@@ -143,13 +143,13 @@ let test_cache_system_prompt_defaults_false_and_forwards_true () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   let base_path = Filename.temp_file "completion-review-cache-" ".dir" in
   Unix.unlink base_path;
   Unix.mkdir base_path 0o700;
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Llm_provider.Catalog_snapshot.publish catalog_snapshot;
     Fs_compat.remove_tree base_path);
   let bodies = ref [] in

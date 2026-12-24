@@ -57,9 +57,9 @@ let with_temp_file ~suffix content f =
    that records into it, and its provider ids are its own, so the scopes it
    reads start empty. *)
 let with_runtimes ?(toml = runtime_toml) f =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_temp_file ~suffix:".toml" toml (fun path ->
          match Runtime.init_default ~config_path:path with
@@ -308,7 +308,7 @@ let test_malformed_window_is_a_typed_error () =
 ;;
 
 let test_official_client_home_owns_usage_across_provider_rows () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let temp = Filename.get_temp_dir_name () in
   let home_a = Filename.concat temp "masc-usage-home-a" in
   let home_b = Filename.concat temp "masc-usage-home-b" in
@@ -345,7 +345,7 @@ max-context = 200000
       | Error msg -> failf "fixture runtime.toml should load: %s" msg)
   in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        load (config home_a home_a);
        let old_scope = scope_of "usage_shared_one.sonnet" in
@@ -433,9 +433,9 @@ account-home = %S
       service model service implicit_id explicit_id service model max_context
       implicit_id protocol explicit_id protocol home
   in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        with_temp_file ~suffix:".toml" source (fun path ->
          match Runtime.init_default ~config_path:path with
@@ -1276,7 +1276,7 @@ let test_claude_first_retraction_orders_allowances () =
 ;;
 
 let test_resolved_credential_state () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let missing_env = "MASC_TEST_CRED_STATE_MISSING_9F2A" in
   let present_env = "MASC_TEST_CRED_STATE_PRESENT_9F2A" in
   Masc_test_deps.with_process_env present_env (Some "test-secret-value") @@ fun () ->
@@ -1284,7 +1284,7 @@ let test_resolved_credential_state () =
   with_temp_file ~suffix:".key" "sk-file-secret" (fun key_file ->
     Unix.chmod key_file 0o600;
     Fun.protect
-      ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+      ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
       (fun () ->
          let config =
            Printf.sprintf
@@ -1783,12 +1783,12 @@ let muse_exec : Runtime_execution.acp_client =
    the Antigravity driver declares. A binding that declares none has no
    account to read. *)
 let test_an_antigravity_read_takes_the_acp_binding () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   with_temp_file ~suffix:".json" (Masc_test_deps.antigravity_oauth_fixture "usage-fixture")
   @@ fun oauth_file ->
   Unix.chmod oauth_file 0o600;
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot)
     (fun () ->
        let config =
          Printf.sprintf

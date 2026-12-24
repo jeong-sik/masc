@@ -3,7 +3,7 @@ module Arg = Schema.Arg
 
 
 (* The runtime.toml the server reads now: where it is, the revision a save must
-   name, and its text. [Runtime.load_config_observation] reads all three from one
+   name, and its text. [Runtime_config_file.load_config_observation] reads all three from one
    read, so the revision belongs to exactly that text. *)
 let runtime_config_raw_typ =
   Schema.obj "RuntimeConfigRaw"
@@ -11,16 +11,16 @@ let runtime_config_raw_typ =
       [ Schema.field "path"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Runtime.config_observation) -> o.path)
+          ~resolve:(fun _ (o : Runtime_config_projection.config_observation) -> o.path)
       ; Schema.field "sourceRevision"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Runtime.config_observation) ->
-            Runtime.config_source_revision_to_string o.source_revision)
+          ~resolve:(fun _ (o : Runtime_config_projection.config_observation) ->
+            Runtime_config_projection.config_source_revision_to_string o.source_revision)
       ; Schema.field "sourceText"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (o : Runtime.config_observation) -> o.source_text)
+          ~resolve:(fun _ (o : Runtime_config_projection.config_observation) -> o.source_text)
       ]
 
 (* ------------------------------------------------------------------------- *)

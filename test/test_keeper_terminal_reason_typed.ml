@@ -1791,8 +1791,8 @@ let () =
       Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       ignore (Masc.Workspace.init config ~agent_name:(Some "test"));
-      let runtime_snapshot = Runtime.For_testing.snapshot () in
-      Fun.protect ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot) @@ fun () ->
+      let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
+      Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot) @@ fun () ->
       let runtime_path = Filename.concat workspace_dir "runtime.toml" in
       Fs_compat.save_file runtime_path {|
 [runtime]
@@ -3579,8 +3579,8 @@ let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   ignore (Masc.Workspace.init config ~agent_name:(Some "test"));
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot) @@ fun () ->
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore runtime_snapshot) @@ fun () ->
   let runtime_path = Filename.concat workspace_dir "runtime.toml" in
   Fs_compat.save_file runtime_path
     (Printf.sprintf {|

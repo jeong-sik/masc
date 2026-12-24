@@ -96,11 +96,11 @@ let with_settings ?(text = settings_text) f =
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
       Runtime_quota_window.reset_for_testing ();
-      Runtime.For_testing.restore saved;
+      Runtime_config_commit.For_testing.restore saved;
       Fs_compat.clear_fs ())
     (fun () ->
        Masc_test_deps.with_workspace base_path
@@ -1138,7 +1138,7 @@ let test_the_media_seats () =
 ;;
 
 let revision text =
-  Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
+  Runtime_config_projection.config_source_revision_to_string (Runtime_config_projection.config_source_revision_of_text text)
 ;;
 
 let test_a_file_changed_outside_says_so () =
@@ -1196,7 +1196,7 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
   let refusal = refused |> member "refusal" |> to_string in
   check string "and says what is wrong with this text, not with the one it came up on"
     (match
-       Runtime.validate_config_text
+       Runtime_config_commit.validate_config_text
          ~runtime_config_path:config_path
          ~called:"runtime.toml"
          nothing_to_follow
@@ -1274,13 +1274,13 @@ let test_one_save_repairs_the_default_of_the_shipped_file () =
             (fun name -> job_of refused name |> member "lacks")
             [ "librarian_memory"; "librarian_exact" ]);
        (match
-          Runtime.edit_models
+          Runtime_models_commit.edit_models
             ~runtime_config_path:config_path
             ~expected_source_revision:(revision text)
             changes
         with
-        | Ok (_ : Runtime.models_edit) -> ()
-        | Error (Runtime.Models_refused refusals) ->
+        | Ok (_ : Runtime_models_commit.models_edit) -> ()
+        | Error (Runtime_models_commit.Models_refused refusals) ->
           failf "%s: the save was refused: %s" label
             (String.concat "; " (List.map Runtime_models_wire.refusal_text refusals))
         | Error (Models_edit_failed detail) -> failf "%s: the save failed: %s" label detail

@@ -4949,11 +4949,11 @@ let test_approved_background_execute_starts_on_a_worker () =
     ~bind_eio_context:true
     "keeper_gate_replay_background_start"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
-      let runtime_snapshot = Runtime.For_testing.snapshot () in
+      let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
       let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
       Fun.protect
         ~finally:(fun () ->
-          Runtime.For_testing.restore runtime_snapshot;
+          Runtime_config_commit.For_testing.restore runtime_snapshot;
           Llm_provider.Catalog_snapshot.publish catalog_snapshot)
       @@ fun () ->
       let runtime_path = Filename.concat config.Workspace.base_path "runtime.toml" in
@@ -8126,10 +8126,10 @@ max-context = 400000
     (fun _ -> incr executions;
       Ok {Agent_core.Types.content=deferred.Masc.Keeper_tool_execution.raw_output; content_blocks=None; _meta=None}) in
   let run ?continuation ?(goal_blocks=None) ?(on_runtime_ready=(fun () -> ())) ~goal ~on_transmitted () =
-    let saved = Runtime.For_testing.snapshot () in
+    let saved = Runtime_config_commit.For_testing.snapshot () in
     (* The Keeper's Codex folder is made in the user config directory. *)
     Masc_test_deps.with_user_config_dir @@ fun _ ->
-    Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
+    Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved) (fun () ->
       (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
       on_runtime_ready ();
       let native_runtime = match Runtime.get_runtime_by_id "official.gate-fixture" with
@@ -8414,8 +8414,8 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
           | Some entry -> entry | None -> fail "the fixture registers its Keeper" in
         (* The cycle names its wake from the meta's runtime assignment, so the
            default runtime is installed as at server start. *)
-        let saved = Runtime.For_testing.snapshot () in
-        Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+        let saved = Runtime_config_commit.For_testing.snapshot () in
+        Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved) @@ fun () ->
         (match Runtime.init_default
                  ~config_path:(Filename.concat config.base_path "native-gate-runtime.toml") with
          | Ok () -> () | Error detail -> fail detail);
@@ -8491,8 +8491,8 @@ tools-support = false
 max-context = 200000
 tools-support = false
 |} keeper_name);
-          let saved = Runtime.For_testing.snapshot () in
-          Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
+          let saved = Runtime_config_commit.For_testing.snapshot () in
+          Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved) (fun () ->
             (match Runtime.init_default ~config_path:runtime_config with
              | Ok () -> ()
              | Error detail -> failf "initialize Gate retry fixture: %s" detail);

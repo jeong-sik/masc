@@ -4,7 +4,7 @@
     The registry ({!Keeper_runtime_setting_registry}) says which keys exist and
     what each one holds, so a key it does not name is refused and a value is
     read as the row's kind before anything is edited. The edit goes through
-    {!Runtime.edit_config_text}, so the read, the edit and the commit happen
+    {!Runtime_config_commit.edit_config_text}, so the read, the edit and the commit happen
     inside one config write lock, and through {!Toml_line_editor}, so comments
     and unrelated tables survive byte-for-byte.
 

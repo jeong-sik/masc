@@ -48,7 +48,7 @@ val reload_scope_to_string : reload_scope -> string
 val classify_runtime_key_reload_scope : string -> reload_scope
 (** Classify a non-Registry [runtime.toml] key as {!Hot_reload} only when it
     belongs to a section republished into {!Runtime}'s materialized state by
-    {!Runtime.commit_config_text_locked} ([providers], [runtime],
+    {!Runtime_config_commit.commit_config_text_locked} ([providers], [runtime],
     [media_readers], [browser], [machines], [typesafeai], [keeper_readers] or
     [lsp.servers]), to [fusion], which
     [Fusion_config_loader.load] reads from the file at each deliberation, or

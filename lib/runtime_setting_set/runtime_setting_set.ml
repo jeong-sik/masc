@@ -321,8 +321,8 @@ let apply ~runtime_config_path changes =
         updated
       | Error error -> raise (Refused error)
     in
-    (match Runtime.edit_config_text ~runtime_config_path edit with
-     | Ok (_ : Runtime.config_commit_receipt) -> Ok !changed
+    (match Runtime_config_commit.edit_config_text ~runtime_config_path edit with
+     | Ok (_ : Runtime_config_projection.config_commit_receipt) -> Ok !changed
      | Error detail -> Error (Configuration_rejected detail)
      | exception Refused error -> Error error)
 ;;

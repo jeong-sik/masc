@@ -110,11 +110,11 @@ let test_review ?(shadow_lane=false) ?(owned=false) mode =
   Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let root = Filename.temp_file "verifier-official-" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore saved;
+    Runtime_config_commit.For_testing.restore saved;
     Fs_compat.remove_tree root);
   let config = Workspace.default_config root in
   let proof_root = Filename.concat root Playground_paths.all_playgrounds_prefix in
@@ -145,7 +145,7 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
   (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
   if shadow_lane then (
     check bool "direct verifier binding admitted despite Keeper shadow lane" true
-      (Result.is_ok (Runtime.verifier_cli_slot_admission ~runtime_id:"official.verifier-fixture"));
+      (Result.is_ok (Runtime_verifier_lane.verifier_cli_slot_admission ~runtime_id:"official.verifier-fixture"));
     match Runtime.resolve_assignment "official.verifier-fixture" with
     | `Lane lane -> check (list string) "ordinary Keeper routing keeps its lane order"
         ["forbidden.verifier-fixture"; "official.verifier-fixture"] (Runtime_lane.ordered_candidates lane)
@@ -175,7 +175,7 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
    with
    | Ok _ -> () | Error detail -> fail detail);
   let previous_slots = Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
-  Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn Runtime.verifier_exact_lane_slots;
+  Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn Runtime_verifier_lane.verifier_exact_lane_slots;
   Eio.Switch.on_release sw (fun () ->
     Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn previous_slots);
   let calls = ref [] in
@@ -320,10 +320,10 @@ let test_unsafe_slots_refused_before_spawn () =
   Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let root = Filename.temp_file "verifier-refusal-" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
-  Eio.Switch.on_release sw (fun () -> Runtime.For_testing.restore saved; Fs_compat.remove_tree root);
+  Eio.Switch.on_release sw (fun () -> Runtime_config_commit.For_testing.restore saved; Fs_compat.remove_tree root);
   let command, capture = fixture_script root ~mode:"must-not-run" in
   let lookup =
     match VAT.create_goal_proof ~submitted_evidence:[] ~config:(Workspace.default_config root) with
@@ -349,7 +349,7 @@ let test_unsafe_slots_refused_before_spawn () =
     write config_path text;
     (match Runtime.init_default ~config_path with Ok () -> () | Error e -> fail e);
     check bool (label ^ " CLI admission") (label <> "unsupported media")
-      (Result.is_error (Runtime.verifier_cli_slot_admission ~runtime_id:slot));
+      (Result.is_error (Runtime_verifier_lane.verifier_cli_slot_admission ~runtime_id:slot));
     let result = AR.run ~evaluator_runtime:slot ~sw:(Some sw)
       ~log_info:(fun _ -> ()) ~log_warn:(fun _ -> ())
       ~render_prompt:(fun () -> Ok "A prose approval must never authorize this review.")
@@ -371,10 +371,10 @@ let test_failed_review_leaves_no_failed_attempt_mark () =
   Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let root = Filename.temp_file "verifier-exit-" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
-  Eio.Switch.on_release sw (fun () -> Runtime.For_testing.restore saved; Fs_compat.remove_tree root);
+  Eio.Switch.on_release sw (fun () -> Runtime_config_commit.For_testing.restore saved; Fs_compat.remove_tree root);
   let lookup =
     match VAT.create_goal_proof ~submitted_evidence:[] ~config:(Workspace.default_config root) with
     | Ok tools -> { AR.schemas = VAT.schemas tools; dispatch = VAT.dispatch tools }
@@ -410,13 +410,13 @@ let test_owned_review_outlives_a_lost_client () =
   Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let previous_slots = Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
   let root = Filename.temp_file "verifier-lost-client-" "" in
   Unix.unlink root; Unix.mkdir root 0o700;
   Eio.Switch.on_release sw (fun () ->
     Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn previous_slots;
-    Runtime.For_testing.restore saved;
+    Runtime_config_commit.For_testing.restore saved;
     Fs_compat.remove_tree root);
   let lookup =
     match VAT.create_goal_proof ~submitted_evidence:[] ~config:(Workspace.default_config root) with

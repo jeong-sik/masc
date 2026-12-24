@@ -38,13 +38,13 @@ let run_turn_against ?on_runtime_observation ~label behavior =
   Eio.Switch.run
   @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let base_path = Filename.temp_dir ("keeper-inference-inflight-" ^ label ^ "-") "" in
   Config_boot_overrides.reset_for_tests ();
   Keeper_runtime_resolved.reset_for_tests ();
   Inference_inflight_observation.For_testing.reset ();
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Config_boot_overrides.reset_for_tests ();
     Keeper_runtime_resolved.reset_for_tests ();
     remove base_path);

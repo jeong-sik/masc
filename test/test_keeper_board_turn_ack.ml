@@ -169,13 +169,13 @@ let run base_path prompt_root =
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
     |> get Runtime_agent_execution_runtime.initialization_error_to_string;
   Masc_test_deps.ensure_rng_initialized ();
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   Eio.Switch.on_release sw (fun () ->
     Board_dispatch.reset_for_test ();
     Board.reset_global_for_test ();
     Keeper_registry.For_testing.clear ();
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Llm_provider.Catalog_snapshot.publish catalog_snapshot);
   let config = Workspace.default_config base_path in
   (match config.backend with

@@ -164,7 +164,7 @@ let prepare_run_context
     in
     resolution.Config_dir_resolver.config_root.path
   in
-  let runtime_config_path = Runtime.config_path () in
+  let runtime_config_path = Runtime_config_file.config_path () in
   let* held =
     match ctx_opt with
     | None -> Ok None

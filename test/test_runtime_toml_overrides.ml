@@ -1426,9 +1426,9 @@ let test_source_validation_checks_stream_timeouts () =
 
 (* PR #28225 review (comment 3761300276): the raw-config preview computed
    can_save from the keeper schema alone, but the raw-save path also runs the
-   runtime parser (Runtime.save_config_text). A config that parses and passes
+   runtime parser (Runtime_config_commit.save_config_text). A config that parses and passes
    the keeper schema but names an unknown [runtime] default therefore advertised
-   can_save=true while save was guaranteed to reject it. Runtime.validate_config_text
+   can_save=true while save was guaranteed to reject it. Runtime_config_commit.validate_config_text
    now runs that runtime precondition and shares it with the writer, so preview
    and save cannot disagree. *)
 let test_preview_precondition_matches_save () =
@@ -1448,10 +1448,10 @@ let test_preview_precondition_matches_save () =
         Config_dir_resolver.runtime_toml_filename
     in
     let validate =
-      Runtime.validate_config_text ~runtime_config_path schema_ok_runtime_bad
+      Runtime_config_commit.validate_config_text ~runtime_config_path schema_ok_runtime_bad
     in
     let save =
-      Runtime.save_config_text ~runtime_config_path schema_ok_runtime_bad
+      Runtime_config_commit.save_config_text ~runtime_config_path schema_ok_runtime_bad
     in
     check
       bool

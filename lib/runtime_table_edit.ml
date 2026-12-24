@@ -53,8 +53,8 @@ type 'e commit_error =
   | Not_written of string
   | Outcome_unknown of string
 
-let revision_of_observation (observation : Runtime.config_observation) =
-  Runtime.config_source_revision_to_string observation.source_revision
+let revision_of_observation (observation : Runtime_config_projection.config_observation) =
+  Runtime_config_projection.config_source_revision_to_string observation.source_revision
 
 exception Stop of [ `Changed | `Refused ]
 
@@ -62,7 +62,7 @@ let commit ~runtime_config_path ~revision ~edit =
   let refusal = ref None in
   let edit_locked text =
     let current =
-      revision_of_observation (Runtime.config_observation ~path:runtime_config_path text)
+      revision_of_observation (Runtime_config_projection.config_observation ~path:runtime_config_path text)
     in
     if not (String.equal current revision) then raise (Stop `Changed);
     match edit text with
@@ -71,7 +71,7 @@ let commit ~runtime_config_path ~revision ~edit =
       refusal := Some error;
       raise (Stop `Refused)
   in
-  match Runtime.edit_config_text ~runtime_config_path edit_locked with
+  match Runtime_config_commit.edit_config_text ~runtime_config_path edit_locked with
   | Ok _receipt -> Ok ()
   | Error reason -> Error (Not_written reason)
   | exception Stop `Changed -> Error Changed_meanwhile
@@ -86,7 +86,7 @@ type observe_error =
 
 type store =
   { path : string
-  ; observe : unit -> (Runtime.config_observation, observe_error) result
+  ; observe : unit -> (Runtime_config_projection.config_observation, observe_error) result
   ; commit :
       'e. revision:string -> edit:(string -> (string, 'e) result) -> (unit, 'e commit_error) result
   }
@@ -98,7 +98,7 @@ let file_store ~runtime_config_path =
         if not (Sys.file_exists runtime_config_path)
         then Error (Missing runtime_config_path)
         else
-          Runtime.load_config_observation ~runtime_config_path ()
+          Runtime_config_file.load_config_observation ~runtime_config_path ()
           |> Result.map_error (fun reason -> Unreadable { path = runtime_config_path; reason }))
   ; commit = (fun ~revision ~edit -> commit ~runtime_config_path ~revision ~edit)
   }

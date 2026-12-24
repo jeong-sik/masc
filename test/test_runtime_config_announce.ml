@@ -43,12 +43,12 @@ let test_committed_text_announces_and_publications_do_not () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
     Runtime_exact_output_registry.unpublish () |> ignore;
-    Runtime.For_testing.restore previous_runtime;
+    Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     Llm_provider.Catalog_snapshot.publish previous_catalog;
     Fs_compat.remove_tree root) @@ fun () ->
@@ -82,7 +82,7 @@ let test_committed_text_announces_and_publications_do_not () =
    | Error detail -> failf "runtime initialization: %s" detail);
   Server_runtime_bootstrap.publish_exact_output_registry ();
   expect_quiet "a startup load writes no text";
-  (match Runtime.save_config_text ~runtime_config_path:path (runtime_toml ()) with
+  (match Runtime_config_commit.save_config_text ~runtime_config_path:path (runtime_toml ()) with
    | Ok _ -> ()
    | Error detail -> failf "save: %s" detail);
   expect_change "a committed text";
@@ -90,13 +90,13 @@ let test_committed_text_announces_and_publications_do_not () =
      and the same pick again leaves the text and the readers alone. *)
   let pick () =
     match
-      Runtime.edit_config_text_if_changed ~runtime_config_path:path
+      Runtime_config_commit.edit_config_text_if_changed ~runtime_config_path:path
         (fun content ->
            Tui_preference.edit (Tui_preference.Theme_chosen (Some "ayu-dark")) content
            |> Result.map_error (fun _ -> "the preference text has a value left open"))
     with
-    | Ok (Runtime.Config_text_committed _) -> `Committed
-    | Ok (Runtime.Config_text_unchanged _) -> `Unchanged
+    | Ok (Runtime_config_commit.Config_text_committed _) -> `Committed
+    | Ok (Runtime_config_commit.Config_text_unchanged _) -> `Unchanged
     | Error detail -> failf "tui preference: %s" detail
   in
   check bool "a new pick commits" true (pick () = `Committed);

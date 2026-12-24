@@ -381,7 +381,7 @@ let with_initial_configuration ~base_path ~fresh_root initialize =
   let created =
     try Unix.mkdir config_root 0o755; true with
     | Unix.Unix_error (Unix.EEXIST, _, _) -> false in
-  Runtime.with_config_lock ~runtime_config_path (fun () ->
+  Runtime_config_file.with_config_lock ~runtime_config_path (fun () ->
     if created then
       (match fresh_root with
        | Seeded ->

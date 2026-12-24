@@ -40,7 +40,7 @@ let parse_runtime_config_raw_save_body body_str =
 ;;
 
 let runtime_config_path_error_status message =
-  if String.equal message Runtime.runtime_config_path_missing_message
+  if String.equal message Runtime_config_file.runtime_config_path_missing_message
   then `Not_found
   else `Internal_server_error
 
@@ -87,13 +87,13 @@ let handle_runtime_config_raw_post state agent_name req reqd body_str =
          ~outcome:(Audit_log.Failure detail) ();
        respond_keeper_validation_error ~request:req reqd report
      | Ok _ ->
-       (match Runtime.save_config_text_if_current ~expected_source_path ~expected_source_revision source_text with
-        | Error (Runtime.Config_edit_failed msg) ->
+       (match Runtime_config_commit.save_config_text_if_current ~expected_source_path ~expected_source_revision source_text with
+        | Error (Runtime_config_projection.Config_edit_failed msg) ->
           audit_runtime_config_write state agent_name
             ~operation:Runtime_config_raw_save ~text:source_text
             ~outcome:(Audit_log.Failure msg) ();
           Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd msg
-        | Error (Runtime.Config_source_conflict current) ->
+        | Error (Runtime_config_projection.Config_source_conflict current) ->
           Http.Response.json_value ~status:`Conflict ~request:req
             (Server_refusal.json
                ~code:Server_refusal.Code.Revision_conflict
@@ -104,7 +104,7 @@ let handle_runtime_config_raw_post state agent_name req reqd body_str =
                        ; "source_text", `String current.source_text
                        ; ( "source_revision"
                          , `String
-                             (Runtime.config_source_revision_to_string
+                             (Runtime_config_projection.config_source_revision_to_string
                                 current.source_revision) )
                        ] )
                  ]
@@ -135,7 +135,7 @@ let handle_tui_preference_post state agent_name req reqd body_str =
     let operation = Runtime_config_tui_preference change in
     let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
     (match
-       Runtime.edit_config_text_if_changed
+       Runtime_config_commit.edit_config_text_if_changed
          ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
          (fun content ->
             Tui_preference.edit change content
@@ -145,19 +145,19 @@ let handle_tui_preference_post state agent_name req reqd body_str =
        audit_runtime_config_write state agent_name ~operation ~text:body_str
          ~outcome:(Audit_log.Failure msg) ();
        Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd msg
-     | Ok (Runtime.Config_text_unchanged { observation; lock_warnings }) ->
+     | Ok (Runtime_config_commit.Config_text_unchanged { observation; lock_warnings }) ->
        Http.Response.json_value ~request:req
          (`Assoc
             [ "ok", `Bool true
             ; "state", `String "unchanged"
             ; "change", Tui_preference.change_to_yojson change
             ; ( "source_revision"
-              , `String (Runtime.config_source_revision_to_string observation.source_revision) )
-            ; "warnings", `List (List.map Runtime.config_lock_warning_to_yojson lock_warnings)
+              , `String (Runtime_config_projection.config_source_revision_to_string observation.source_revision) )
+            ; "warnings", `List (List.map Runtime_config_projection.config_lock_warning_to_yojson lock_warnings)
             ])
          reqd
-     | Ok (Runtime.Config_text_committed receipt) ->
-       let observation = receipt.Runtime.observation in
+     | Ok (Runtime_config_commit.Config_text_committed receipt) ->
+       let observation = receipt.Runtime_config_projection.observation in
        Eio.Cancel.protect (fun () ->
          audit_runtime_config_write state agent_name ~path:observation.path ~receipt ~operation
            ~text:observation.source_text ~outcome:Audit_log.Success ());
@@ -166,14 +166,14 @@ let handle_tui_preference_post state agent_name req reqd body_str =
             [ "ok", `Bool true
             ; "state", `String "committed"
             ; "change", Tui_preference.change_to_yojson change
-            ; "commit", Runtime.config_commit_receipt_to_yojson receipt
+            ; "commit", Runtime_config_projection.config_commit_receipt_to_yojson receipt
             ])
          reqd)
 
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/config/raw" (fun _state _agent_name req reqd ->
-           match Runtime.load_config_observation () with
+           match Runtime_config_file.load_config_observation () with
            | Ok observation ->
              Http.Response.json_value ~compress:true ~request:req
                (runtime_config_raw_json
@@ -205,7 +205,7 @@ let add_routes router =
                   let schema_ok =
                     Keeper_runtime_config.validation_report_is_valid report
                   in
-                  (* The raw-save path (Runtime.save_config_text) rejects text
+                  (* The raw-save path (Runtime_config_commit.save_config_text) rejects text
                      that parses and passes the keeper schema but fails the
                      runtime parser. Run that same precondition here so can_save
                      cannot advertise a save guaranteed to fail. Mirror the save
@@ -214,7 +214,7 @@ let add_routes router =
                   let runtime_error, exact_output_warnings =
                     if schema_ok
                     then (
-                      match Runtime.preview_config_text source_text with
+                      match Runtime_config_commit.preview_config_text source_text with
                       | Ok warnings -> None, warnings
                       | Error msg -> Some msg, [])
                     else None, []

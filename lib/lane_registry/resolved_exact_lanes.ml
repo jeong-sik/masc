@@ -13,16 +13,16 @@ let walked_slots registry (declared : Runtime_schema.exact_output_lane_decl) ~la
   match Registry.resolve_lane registry ~lane_id with
   | Ok { slots } ->
     (match Standalone_lane.of_id lane_id with
-     | Some Runtime.Verifier ->
-       let lane = Runtime.verifier_exact_lane_admission ~declared ~registry_slots:slots in
-       Some (List.map fst lane.Runtime.admitted_slots)
+     | Some Runtime_config_load.Verifier ->
+       let lane = Runtime_verifier_lane.verifier_exact_lane_admission ~declared ~registry_slots:slots in
+       Some (List.map fst lane.Runtime_verifier_lane.admitted_slots)
      | Some
-         ( Runtime.Librarian
-         | Runtime.Hitl_auto_judge
-         | Runtime.Board_attention
-         | Runtime.Candle_appraiser
-         | Runtime.Librarian_memory
-         | Runtime.Workspace_memory_curator )
+         ( Runtime_config_load.Librarian
+         | Runtime_config_load.Hitl_auto_judge
+         | Runtime_config_load.Board_attention
+         | Runtime_config_load.Candle_appraiser
+         | Runtime_config_load.Librarian_memory
+         | Runtime_config_load.Workspace_memory_curator )
      | None -> Some (List.map Registry.lane_slot_id slots))
   | Error (Registry.No_admitted_lane_slots _) -> Some []
   | Error (Registry.Exact_lane_off _ | Registry.Exact_lane_unconfigured _) -> None

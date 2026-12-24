@@ -136,7 +136,7 @@ let install ~sw ~clock ~(config : Workspace.config) ~tell_operator =
   Runtime_candidate_backpressure.install_rest_observer signal;
   (* A commit can move a Keeper to another assignment, name a spare lane or
      change an account's key, and the alerts read all three. *)
-  Runtime.install_config_commit_observer (fun ~runtime_config_path:_ -> signal ());
+  Runtime_config_commit.install_config_commit_observer (fun ~runtime_config_path:_ -> signal ());
   let read ~before =
     match recompute ~config ~now:(Eio.Time.now clock) with
     | result -> result

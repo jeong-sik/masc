@@ -1048,7 +1048,7 @@ let runtime_inventory_json () =
   `Assoc
     [ "updated_at", `String (Masc_domain.now_iso ())
     ; "source", `String runtime_inventory_source
-    ; "config_path", Json_util.string_opt_to_json (Runtime.config_path ())
+    ; "config_path", Json_util.string_opt_to_json (Runtime_config_file.config_path ())
     ; "startup_degradation", Runtime.startup_report_to_yojson ()
     ; ( "summary"
       , `Assoc

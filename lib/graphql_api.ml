@@ -1126,7 +1126,7 @@ let execution =
           | Ok _live ->
               (* Resolves the runtime.toml path and reads the file. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                (fun () -> Runtime.load_config_observation ())
+                (fun () -> Runtime_config_file.load_config_observation ())
               |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "workspaceMemoryContext"
         ~typ:(Schema.non_null Graphql_workspace_memory.workspace_memory_context_typ)

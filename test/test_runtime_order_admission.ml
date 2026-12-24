@@ -193,7 +193,7 @@ let parsed text =
          (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
 ;;
 
-let load text = Runtime.runtimes_of_config (parsed text)
+let load text = Runtime_config_load.runtimes_of_config (parsed text)
 let describe failure = Runtime_config_error.to_diagnostic_text ~config_path:"runtime.toml" failure
 
 let windows text =
@@ -587,11 +587,11 @@ let test_a_service_table_nobody_reads () =
 let gone = {|service = "claude-code", model = "renamed"|}
 
 let with_file use =
-  let loaded = Runtime.For_testing.snapshot () in
+  let loaded = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "order-admission" ".toml" in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore loaded;
+      Runtime_config_commit.For_testing.restore loaded;
       Sys.remove path)
     (fun () ->
        let write text = Out_channel.with_open_bin path (fun channel -> output_string channel text) in
@@ -772,7 +772,7 @@ image_generator = { %s }
            (Runtime_lane.ordered_candidates lane)
        | `Missing -> fail "the order is gone");
     match
-      Runtime.validate_config_text
+      Runtime_config_commit.validate_config_text
         ~runtime_config_path:path
         (config ~runtime:"max-context = 200000\n" [ short; wired ] ^ alone)
     with
@@ -784,7 +784,7 @@ image_generator = { %s }
    against a Keeper's assignment would stop them all. *)
 let test_a_save_answers_for_the_faults_it_adds () =
   with_file (fun ~path ~write ->
-    let save text = Runtime.validate_config_text ~runtime_config_path:path text in
+    let save text = Runtime_config_commit.validate_config_text ~runtime_config_path:path text in
     let saved label text =
       match save text with
       | Ok () -> ()
@@ -822,7 +822,7 @@ let test_a_save_answers_for_the_faults_it_adds () =
    that hid what else is wrong with it. *)
 let test_a_step_that_did_not_run_keeps_no_change_out () =
   with_file (fun ~path ~write ->
-    let save text = Runtime.validate_config_text ~runtime_config_path:path text in
+    let save text = Runtime_config_commit.validate_config_text ~runtime_config_path:path text in
     let saved label ~from text =
       write from;
       match save text with
@@ -905,7 +905,7 @@ let test_a_step_waits_for_the_account_that_takes_its_level () =
     let with_first first = config [ high; local ] ^ first ^ native in
     write (with_first shared);
     match
-      Runtime.validate_config_text
+      Runtime_config_commit.validate_config_text
         ~runtime_config_path:path
         (with_first
            (account
@@ -924,7 +924,7 @@ let test_a_save_stops_nobody_who_answered () =
   with_file (fun ~path ~write ->
     let refused label ~from ~names text =
       write from;
-      match Runtime.validate_config_text ~runtime_config_path:path text with
+      match Runtime_config_commit.validate_config_text ~runtime_config_path:path text with
       | Ok () -> failf "%s was saved" label
       | Error detail ->
         List.iter
@@ -983,7 +983,7 @@ max-context = 1000000
     let twice = [ toolless ^ {|, accounts = ["wire"]|}; toolless ] in
     write (config [ wired ] ^ review ~state:"enabled = false\n" twice);
     match
-      Runtime.validate_config_text ~runtime_config_path:path (config [ wired ] ^ review twice)
+      Runtime_config_commit.validate_config_text ~runtime_config_path:path (config [ wired ] ^ review twice)
     with
     | Ok () -> fail "a review was turned on with a model that cannot judge in both its steps"
     | Error detail ->
@@ -1141,7 +1141,7 @@ let test_an_account_without_a_request_has_no_say () =
       let on_disk = config [ local ] ^ restated ~lines:off in
       write on_disk;
       let saved step =
-        Runtime.validate_config_text
+        Runtime_config_commit.validate_config_text
           ~runtime_config_path:path
           (config [ step; local ] ^ restated ~lines:off)
       in

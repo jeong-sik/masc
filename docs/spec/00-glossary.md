@@ -2336,7 +2336,7 @@ status: reference
 : Keeper 턴 밖에서 MASC가 모델에게 맡기는 정해진 일. 일곱이고(`Librarian`·`Hitl_auto_judge`·
   `Board_attention`·`Verifier`·`Candle_appraiser`·`Librarian_memory`·
   `Workspace_memory_curator`), 닫힌 타입 `Standalone_lane.t` 하나다. `Standalone_lane.all`이
-  열거하고 `to_id`가 이름을 적는다. `Runtime.exact_lane`은 이 타입을 그대로 쓴다.
+  열거하고 `to_id`가 이름을 적는다. `Runtime_config_load.exact_lane`은 이 타입을 그대로 쓴다.
   Add-on이 가져오는 작업은 이 일곱과 별도로 `[runtime.addon_exact_lanes]`에 적는다.
   코드와 설정은 이 작업이 도는 경로를 exact lane이라고 부른다. 화면은 내부 작업(Internal
   jobs)이라고 쓴다. 설정은 작업마다 칸의 목록을

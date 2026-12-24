@@ -66,7 +66,7 @@ let show ~base_path ~(store : Masc.Runtime_table_edit.store) =
    | Error (Masc.Runtime_table_edit.Unreadable { reason; _ }) ->
      Printf.printf "%s cannot be read: %s\n" store.path reason
    | Ok observation ->
-     (match Browser_configuration.of_text observation.Runtime.source_text with
+     (match Browser_configuration.of_text observation.Runtime_config_projection.source_text with
       | Error detail -> Printf.printf "%s does not parse: %s\n" store.path detail
       | Ok { Browser_configuration.live_ego = None } ->
         Printf.printf "%s has no [browser.live.ego] table; --mode ego writes it.\n" store.path
@@ -213,7 +213,7 @@ let runtime_browser_configuration (store : Masc.Runtime_table_edit.store) =
   | Error (Masc.Runtime_table_edit.Missing _) -> Ok Browser_configuration.none
   | Error (Masc.Runtime_table_edit.Unreadable { reason; _ }) -> Error (unknown reason)
   | Ok observation ->
-    Browser_configuration.of_text observation.Runtime.source_text |> Result.map_error unknown
+    Browser_configuration.of_text observation.Runtime_config_projection.source_text |> Result.map_error unknown
 
 let plan_addon ~base_path ~store ~modes choice =
   match choice with

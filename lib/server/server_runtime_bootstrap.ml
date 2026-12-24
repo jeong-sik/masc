@@ -106,7 +106,7 @@ let require_explicit_mandatory_exact_output_lanes lanes =
 let exact_output_catalog ~runtimes ~turned_off_ids lanes =
   require_explicit_mandatory_exact_output_lanes lanes;
   match
-    Runtime.exact_output_resolver_catalog
+    Runtime_exact_output_publication.exact_output_resolver_catalog
       ~turned_off_ids
       ~exact_output_lane_decls:lanes
       runtimes
@@ -119,8 +119,8 @@ let exact_output_catalog ~runtimes ~turned_off_ids lanes =
           ^ Runtime_account_access.refusal_to_string refusal))
 ;;
 
-let exact_output_resolver_snapshot (catalog : Runtime.exact_output_catalog) =
-  match Runtime.load_exact_output_resolver_snapshot catalog.Runtime.catalog_input with
+let exact_output_resolver_snapshot (catalog : Runtime_exact_output_publication.exact_output_catalog) =
+  match Runtime_exact_output_publication.load_exact_output_resolver_snapshot catalog.Runtime_exact_output_publication.catalog_input with
   | Error error ->
     raise
       (Env_config_core.Config_error
@@ -132,11 +132,11 @@ let exact_output_resolver_snapshot (catalog : Runtime.exact_output_catalog) =
 (* A mandatory lane left empty -- every slot a gap or turned off, or steps no
    account answers -- is excused at a publication, so it alone is unavailable
    and every other lane still publishes. A config commit excuses the same lanes
-   from the same derivation ([Runtime.exact_output_resolver_catalog]). A
+   from the same derivation ([Runtime_exact_output_publication.exact_output_resolver_catalog]). A
    mandatory lane empty for any other reason is still required and still stops
    publication. *)
-let exact_output_excused_lane_ids (catalog : Runtime.exact_output_catalog) =
-  catalog.Runtime.catalog_exact_slots.Runtime_config_error.emptied_lane_ids
+let exact_output_excused_lane_ids (catalog : Runtime_exact_output_publication.exact_output_catalog) =
+  catalog.Runtime_exact_output_publication.catalog_exact_slots.Runtime_config_error.emptied_lane_ids
 ;;
 
 let exact_output_registry_refused detail =
@@ -151,26 +151,26 @@ let publish_exact_output_registry () =
   in
   (* Logged before the registry is published, so it is said even when
      publication fails. *)
-  Runtime.warn_exact_slot_degradation catalog.Runtime.catalog_exact_slots;
+  Runtime_exact_output_publication.warn_exact_slot_degradation catalog.Runtime_exact_output_publication.catalog_exact_slots;
   let resolver_snapshot = exact_output_resolver_snapshot catalog in
   match
     Runtime.publish_exact_output_registry
       ~runtime_observations:(Runtime.exact_output_runtime_observations runtimes)
       ~required_lane_ids:Standalone_lane.required_ids
       ~excused_lane_ids:(exact_output_excused_lane_ids catalog)
-      ~cli_runtime_ids:catalog.Runtime.catalog_cli_runtime_ids
+      ~cli_runtime_ids:catalog.Runtime_exact_output_publication.catalog_cli_runtime_ids
       ~lanes
       resolver_snapshot
   with
   | Error detail -> raise (exact_output_registry_refused detail)
   | Ok registry ->
-    Runtime.report_exact_output_registry
-      ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
-      ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
+    Runtime_exact_output_publication.report_exact_output_registry
+      ~turned_off_ids:catalog.Runtime_exact_output_publication.catalog_turned_off_ids
+      ~gaps:catalog.Runtime_exact_output_publication.catalog_exact_slots.Runtime_config_error.gaps
       registry;
     Log.Misc.info
       "exact_output: immutable resolver-and-lane registry published%s"
-      catalog.Runtime.catalog_description
+      catalog.Runtime_exact_output_publication.catalog_description
 ;;
 
 (* Without it the Keepers still talk, and the internal jobs do not run. *)
@@ -193,7 +193,7 @@ let exact_slots_left_out ~runtimes ~turned_off_ids ~lanes =
     Runtime_exact_output_registry.check_publication
       ~required_lane_ids:Standalone_lane.required_ids
       ~excused_lane_ids:(exact_output_excused_lane_ids catalog)
-      ~cli_runtime_ids:catalog.Runtime.catalog_cli_runtime_ids
+      ~cli_runtime_ids:catalog.Runtime_exact_output_publication.catalog_cli_runtime_ids
       ~lanes
       resolver_snapshot
   with
@@ -202,9 +202,9 @@ let exact_slots_left_out ~runtimes ~turned_off_ids ~lanes =
       (exact_output_registry_refused
          (Runtime_exact_output_registry.publication_error_to_string error))
   | Ok rejected ->
-    Runtime.rejected_exact_slot_refusals
-      ~turned_off_ids:catalog.Runtime.catalog_turned_off_ids
-      ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
+    Runtime_exact_output_publication.rejected_exact_slot_refusals
+      ~turned_off_ids:catalog.Runtime_exact_output_publication.catalog_turned_off_ids
+      ~gaps:catalog.Runtime_exact_output_publication.catalog_exact_slots.Runtime_config_error.gaps
       rejected
 ;;
 
@@ -223,7 +223,7 @@ let check_exact_output_registry () =
   | refusals -> raise (exact_output_registry_refused (String.concat "; " refusals))
 ;;
 
-let first_registry : Runtime.first_registry =
+let first_registry : Runtime_config_commit.first_registry =
   { left_out =
       (fun ~runtimes ~turned_off_ids ~lanes ->
         match exact_slots_left_out ~runtimes ~turned_off_ids ~lanes with
@@ -948,7 +948,7 @@ let install_run_change_broadcasts () =
 (* Every run of a preset with such a seat fails there. A server that starts goes on
    with the file as it is, and a save refuses only the seats it adds. *)
 let warn_fusion_seats_on_no_order text =
-  match Runtime.fusion_seats_on_no_order text with
+  match Runtime_config_check.fusion_seats_on_no_order text with
   | Ok [] -> ()
   | Ok (_ :: _ as seats) -> Log.Server.warn "%s" (String.concat "; " seats)
   | Error detail -> Log.Server.warn "The Fusion seats could not be read: %s" detail
@@ -1191,7 +1191,7 @@ let initialize_owner_state_blocking
       ~env
       ()
   in
-  let runtime_config_path = match Runtime.config_path () with
+  let runtime_config_path = match Runtime_config_file.config_path () with
     | Some path when not (String.equal path locked_runtime_config_path) ->
       raise (Owner_initialization_failed
         (Runtime_config_read_failed "runtime configuration path changed during initial configuration admission"))
@@ -1200,14 +1200,14 @@ let initialize_owner_state_blocking
     match runtime_config_path with
     | None -> Error Runtime_startup_state.Config_missing
     | Some runtime_config_path ->
-      Runtime.load_config_observation ~runtime_config_path ()
+      Runtime_config_file.load_config_observation ~runtime_config_path ()
       |> Result.map_error (fun detail -> Runtime_startup_state.Config_unreadable { detail })
   in
   let runtime_initialization = match runtime_config_observation with
     | Error reason -> Error reason
     | Ok observation ->
       Runtime.init_default_degraded_observation observation
-      |> Result.map (fun () -> warn_fusion_seats_on_no_order observation.Runtime.source_text)
+      |> Result.map (fun () -> warn_fusion_seats_on_no_order observation.Runtime_config_projection.source_text)
       |> Result.map_error (fun detail -> Runtime_startup_state.Config_invalid { detail })
   in
   (match runtime_initialization with
@@ -1237,13 +1237,13 @@ let initialize_owner_state_blocking
      Option.iter
        (Log.Server.warn "%s")
        (Server_skill_snapshot_runtime.boot_notice
-          ~runtime_config_path:runtime_config_observation.Runtime.path
-          ~source_text:runtime_config_observation.Runtime.source_text)));
+          ~runtime_config_path:runtime_config_observation.Runtime_config_projection.path
+          ~source_text:runtime_config_observation.Runtime_config_projection.source_text)));
   (match runtime_initialization, runtime_config_path with
    | Ok _, Some _ ->
      ignore (publish_exact_output_registry_or_warn () : (unit, string) result)
    | Error _, _ | Ok _, None -> ());
-  Runtime.install_first_registry first_registry;
+  Runtime_config_commit.install_first_registry first_registry;
   let t1 = Eio.Time.now clock in
   Log.Server.info "State created (runtime state) in %.1fs" (t1 -. t0);
   bootstrap_server_state_blocking state;
@@ -1738,7 +1738,7 @@ let completion_authority_config_observer_installed = Atomic.make false
 let start_completion_authority ~sw ~clock (state : Mcp_server.server_state) =
   if Atomic.compare_and_set completion_authority_config_observer_installed false true
   then
-    Runtime.add_config_commit_observer (fun ~runtime_config_path:_ ->
+    Runtime_config_commit.add_config_commit_observer (fun ~runtime_config_path:_ ->
       Completion_authority_agent.clear_verifier_lane_blocked ();
       ignore (Completion_authority_agent.request_active_sweep ()));
   Completion_authority_agent.start

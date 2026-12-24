@@ -243,12 +243,12 @@ let with_runtime ?(toml = runtime_toml) ?(credential_env = "OPENROUTER_API_KEY")
   Adopted_workspace.with_adopted None @@ fun () ->
   Masc_test_deps.with_process_env credential_env (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "exact-runtime-reasoning-" "" in
-  let previous_runtime = Runtime.For_testing.snapshot () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
     Registry.unpublish () |> require_ok "unpublish fixture registry";
-    Runtime.For_testing.restore previous_runtime;
+    Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     (Llm_provider.Catalog_snapshot.publish previous_catalog);
     Fs_compat.remove_tree root) @@ fun () ->
@@ -415,7 +415,7 @@ let checkpoint_request_body ?lane_budget admitted =
   let runtime_receipt = EO.start_attempt (ready admitted)
     |> require_ok "runtime attempt" |> EO.attempt_receipt in
   let declared =
-    match Runtime.exact_output_targets (Runtime.get_runtimes ()) with
+    match Runtime_exact_output_publication.exact_output_targets (Runtime.get_runtimes ()) with
     | Ok [ declared ] -> wire_declared_target declared
     | Ok _ -> fail "expected the checkpoint binding as the one exact target"
     | Error refusal -> fail (Runtime_account_access.refusal_to_string refusal) in

@@ -332,10 +332,10 @@ let run_phase ?(empty_terminal = false) ?(approved = false) ~child ~cut root =
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   Prompt_defaults.init ();
   Masc_test_deps.init_unified_tool_registry ();
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Llm_provider.Catalog_snapshot.publish catalog_snapshot);
   let catalog = Printf.sprintf
     "[[models]]\nmodel_id=%S\nprovider_name=\"fixture\"\nbase=\"openai_chat\"\nmax_context_tokens=400000\nmax_output_tokens=256\nsupports_tools=true\nsupports_native_streaming=false\n" model_id in

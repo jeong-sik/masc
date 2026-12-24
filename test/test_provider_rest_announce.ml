@@ -76,12 +76,12 @@ let with_broadcast ?(pooled = false) ~toml test =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
   let base_path = Unix.realpath (Filename.temp_dir "provider-rest-announce-" "") in
-  let original = Runtime.For_testing.snapshot () in
+  let original = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore original;
+      Runtime_config_commit.For_testing.restore original;
       Runtime_candidate_backpressure.install_rest_observer ignore;
-      Runtime.install_config_commit_observer (fun ~runtime_config_path:_ -> ());
+      Runtime_config_commit.install_config_commit_observer (fun ~runtime_config_path:_ -> ());
       Keeper_registry.For_testing.clear ();
       Domain_pool_ref.clear_for_tests ();
       Fs_compat.remove_tree base_path)
@@ -294,11 +294,11 @@ let test_an_observation_without_a_reset_names_its_end_as_the_next_change () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Unix.realpath (Filename.temp_dir "provider-rest-standing-" "") in
-  let original = Runtime.For_testing.snapshot () in
+  let original = Runtime_config_commit.For_testing.snapshot () in
   Runtime_quota_window.reset_for_testing ();
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore original;
+      Runtime_config_commit.For_testing.restore original;
       Runtime_quota_window.reset_for_testing ();
       Fs_compat.remove_tree base_path)
     (fun () ->

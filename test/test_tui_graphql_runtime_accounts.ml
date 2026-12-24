@@ -89,9 +89,9 @@ let test_query_fits_get_budget () =
    account that has not reported reads as silent and draws as unreported. *)
 let test_live_roundtrip_via_atdgen () =
   with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved)
     (fun () ->
       let config_path = Filename.concat base_path "runtime.toml" in
       write_raw config_path runtime_toml;

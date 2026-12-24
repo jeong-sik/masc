@@ -1213,7 +1213,7 @@ let test_vision_inflight_rate_stays_on_frozen_candidate () =
           | path::_ -> path | [] -> Alcotest.fail "missing fixture config" in
         let updated = String.concat "https://rebound.example/v1"
           (Str.split_delim (Str.regexp_string "https://p1.example/v1") vision_failover_runtime_toml) in
-        (match Runtime.save_config_text ~runtime_config_path:path updated with
+        (match Runtime_config_commit.save_config_text ~runtime_config_path:path updated with
          | Ok _ -> () | Error detail -> Alcotest.fail detail);
         rebound := Some (vision_standing_runtime a.id);
         Error vision_rate_error)

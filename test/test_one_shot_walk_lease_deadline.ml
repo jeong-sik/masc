@@ -124,14 +124,14 @@ let test_a_reviewing_walk_outlives_the_deadline_turn_by_turn () =
   Eio.Switch.run
   @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let base_path = Filename.temp_dir "one-shot-walk-lease-deadline-" "" in
   let deadline_key = Env_config_keeper.KeeperKeepalive.provider_call_deadline_env_key in
   let inherited_deadline = Sys.getenv_opt deadline_key in
   Config_boot_overrides.reset_for_tests ();
   Keeper_runtime_resolved.reset_for_tests ();
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     Config_boot_overrides.reset_for_tests ();
     Keeper_runtime_resolved.reset_for_tests ();
     (match inherited_deadline with

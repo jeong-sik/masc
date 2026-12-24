@@ -972,7 +972,7 @@ type config =
         assigns the operator's Keepers; a person's Keeper takes the runtime the
         authorization records give it, and keeper TOML carries no runtime
         selector. An operator Keeper absent from this table goes by the default
-        order; a name no order has is rejected at load ({!Runtime.load_list}),
+        order; a name no order has is rejected at load ({!Runtime_config_load.load_list}),
         as in [\[runtime\].default]. *)
   ; media : media_overrides
     (** Optional [\[runtime.media\]] overrides ([vision_reader], [image_generator]).

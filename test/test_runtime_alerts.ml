@@ -133,11 +133,11 @@ let load_runtime ?(toml = runtime_toml) ?(init = Runtime.init_default) path =
 ;;
 
 let with_runtime ?toml ?init f =
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let base_path = Unix.realpath (Filename.temp_dir "runtime-alerts-" "") in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore saved;
+      Runtime_config_commit.For_testing.restore saved;
       Runtime_quota_window.reset_for_testing ();
       Fs_compat.remove_tree base_path)
     (fun () ->
@@ -555,12 +555,12 @@ let with_fiber ?(before_install = fun () -> ()) f =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
   let base_path = Unix.realpath (Filename.temp_dir "runtime-alerts-fiber-" "") in
-  let original = Runtime.For_testing.snapshot () in
+  let original = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore original;
+      Runtime_config_commit.For_testing.restore original;
       Runtime_candidate_backpressure.install_rest_observer ignore;
-      Runtime.install_config_commit_observer (fun ~runtime_config_path:_ -> ());
+      Runtime_config_commit.install_config_commit_observer (fun ~runtime_config_path:_ -> ());
       Runtime_quota_window.reset_for_testing ();
       Keeper_registry.For_testing.clear ();
       Fs_compat.remove_tree base_path)
@@ -648,14 +648,14 @@ let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_kee
   Runtime_candidate_backpressure.notify_rest_recorded ();
   expect_quiet "the same list read again";
   (match
-     Runtime.edit_models ~runtime_config_path:path
+     Runtime_models_commit.edit_models ~runtime_config_path:path
        ~expected_source_revision:
-         (Runtime.config_source_revision_to_string
-            (Runtime.config_observation ~path runtime_toml).source_revision)
+         (Runtime_config_projection.config_source_revision_to_string
+            (Runtime_config_projection.config_observation ~path runtime_toml).source_revision)
        [ Runtime_models_edit.Set_default "elsewhere_e" ]
    with
-   | Ok (_ : Runtime.models_edit) -> ()
-   | Error (Runtime.Models_refused _ | Models_source_conflict _ | Models_edit_failed _) ->
+   | Ok (_ : Runtime_models_commit.models_edit) -> ()
+   | Error (Runtime_models_commit.Models_refused _ | Models_source_conflict _ | Models_edit_failed _) ->
      fail "the default did not move");
   expect_notice "the commit that moves the Keeper";
   check string "the operator is told it cleared" "cleared: assignment main [alpha]"
@@ -719,13 +719,13 @@ let test_verifier_lane_blocked_wire_and_changes () =
 ;;
 
 let test_verifier_lane_blocked_when_observed_exhausted () =
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   let base_path = Unix.realpath (Filename.temp_dir "runtime-alerts-verifier-" "") in
   Fun.protect
     ~finally:(fun () ->
       Completion_authority_agent.clear_verifier_lane_blocked ();
       ignore (Runtime_exact_output_registry.unpublish ());
-      Runtime.For_testing.restore saved;
+      Runtime_config_commit.For_testing.restore saved;
       Fs_compat.remove_tree base_path)
     (fun () ->
       load_runtime (Filename.concat base_path "runtime.toml");

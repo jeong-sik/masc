@@ -5661,7 +5661,7 @@ max-context = 1000000
       (fun () ->
          Out_channel.with_open_bin path (fun channel ->
            Out_channel.output_string channel (config_text 400_000));
-         Runtime.validate_config_text ~runtime_config_path:path
+         Runtime_config_commit.validate_config_text ~runtime_config_path:path
            (config_text order_window))
   in
   (match validate 400_000 with

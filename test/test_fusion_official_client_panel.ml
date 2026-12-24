@@ -408,11 +408,11 @@ let frame_label = function
 ;;
 
 let test_antigravity_judge_receives_its_system_prompt () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let base_dir = Filename.temp_dir "fusion-agy-judge" "" |> Unix.realpath in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       remove_tree base_dir)
   @@ fun () ->
   let input_path = Filename.concat base_dir "agy-input" in
@@ -538,10 +538,10 @@ let review_image : Masc.Fusion_official_client.image_input =
 let test_claude_review_session () =
   let module F = Masc.Fusion_official_client in
   let base_dir = Filename.temp_dir "claude-picture-review-" "" |> Unix.realpath in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let eio_state = Eio_context.snapshot_state () in
   Fun.protect ~finally:(fun () ->
-    Runtime.For_testing.restore snapshot;
+    Runtime_config_commit.For_testing.restore snapshot;
     Eio_context.restore_state eio_state;
     remove_tree base_dir) @@ fun () ->
   let claude_cli = Filename.concat base_dir "review" in
@@ -567,11 +567,11 @@ let test_claude_review_session () =
 
 let test_claude_panel_effort_ignores_http_catalog requested expected_effort expected_thinking () =
   let base_dir = Filename.temp_dir "claude-panel-effort-" "" |> Unix.realpath in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let eio_state = Eio_context.snapshot_state () in
   let catalog = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
-    Runtime.For_testing.restore snapshot;
+    Runtime_config_commit.For_testing.restore snapshot;
     Eio_context.restore_state eio_state;
     (Llm_provider.Catalog_snapshot.publish catalog);
     Fs_compat.remove_tree base_dir) @@ fun () ->
@@ -770,8 +770,8 @@ let test_all_official_client_failed_usage () =
     let effort = if mode="codex-effort" then Some "ultra" else None in
     let runtime_id = String.concat "-" ("paid.paid-fixture" :: Option.to_list effort) in
     let root = Filename.temp_dir "fusion-paid-failure" "" in
-    let snapshot = Runtime.For_testing.snapshot () in
-    Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot; remove_tree root) (fun () ->
+    let snapshot = Runtime_config_commit.For_testing.snapshot () in
+    Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot; remove_tree root) (fun () ->
       let host = Filename.concat root "host.py" in
       let cli = Filename.concat root mode in
       write_file ~path:cli ~perm:0o700
@@ -866,10 +866,10 @@ for line in sys.stdin:
 let test_codex_guard_before_input () =
   let module F = Masc.Fusion_official_client in
   let base_dir = Filename.temp_dir "codex-picture-review-" "" |> Unix.realpath in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let eio_state = Eio_context.snapshot_state () in
   Fun.protect ~finally:(fun () ->
-    Runtime.For_testing.restore snapshot;
+    Runtime_config_commit.For_testing.restore snapshot;
     Eio_context.restore_state eio_state;
     remove_tree base_dir) @@ fun () ->
   let cli = Filename.concat base_dir "codex" in
@@ -1194,10 +1194,10 @@ for line in sys.stdin:
    account's quota window stays open. *)
 let test_a_claude_429_without_events_throttles_only_the_candidate () =
   let base_dir = Filename.temp_dir "claude-panel-throttle-" "" |> Unix.realpath in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let eio_state = Eio_context.snapshot_state () in
   Fun.protect ~finally:(fun () ->
-    Runtime.For_testing.restore snapshot;
+    Runtime_config_commit.For_testing.restore snapshot;
     Eio_context.restore_state eio_state;
     Runtime_quota_window.reset_for_testing ();
     Fs_compat.remove_tree base_dir) @@ fun () ->
@@ -1262,10 +1262,10 @@ let test_claude_cause_priority_standing () =
   in
   let run_case ~label ~assistant_json ~result_json ~expected_status ~expected_cause ~check_standing =
     let base_dir = Filename.temp_dir "claude-panel-cause-" "" |> Unix.realpath in
-    let snapshot = Runtime.For_testing.snapshot () in
+    let snapshot = Runtime_config_commit.For_testing.snapshot () in
     let eio_state = Eio_context.snapshot_state () in
     Fun.protect ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       Eio_context.restore_state eio_state;
       Window.reset_for_testing ();
       Fs_compat.remove_tree base_dir) @@ fun () ->
@@ -1357,10 +1357,10 @@ let test_a_signed_out_client_is_noted_on_its_account () =
   let module F = Masc.Fusion_official_client in
   let module Refusal = Runtime_credential_refusal in
   let base_dir = Filename.temp_dir "signed-out-client-" "" |> Unix.realpath in
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let eio_state = Eio_context.snapshot_state () in
   Fun.protect ~finally:(fun () ->
-    Runtime.For_testing.restore snapshot;
+    Runtime_config_commit.For_testing.restore snapshot;
     Eio_context.restore_state eio_state;
     remove_tree base_dir) @@ fun () ->
   let in_base name = Filename.concat base_dir name in
@@ -1561,11 +1561,11 @@ for line in sys.stdin:
    ends in a timeout when it passes. *)
 let with_selection_host ?(scenario = "silent") ?(model = "gemini-fixture") ?verify
     ?model_guard ~caller ~timeout_s check_result =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let base_dir = Filename.temp_dir "fusion-agy-deadline" "" |> Unix.realpath in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       remove_tree base_dir)
   @@ fun () ->
   let agy_cli = Filename.concat base_dir "agy" in

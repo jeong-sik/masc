@@ -120,9 +120,9 @@ let check_runtime context text =
     else
       Error (Option.value (first_setting_error report) ~default:"a Keeper runtime setting is invalid")
   in
-  Runtime.validate_config_text
+  Runtime_config_commit.validate_config_text
     ~runtime_config_path:context.runtime_config_path
-    ~key_files:Runtime.May_follow
+    ~key_files:Runtime_config_check.May_follow
     text
 ;;
 

@@ -2674,8 +2674,8 @@ let runtime_resolved_toml =
 
 let test_runtime_resolved_review_model_catalog () =
   with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let saved = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved) @@ fun () ->
   let config_path = Filename.concat base_path "runtime.toml" in
   write_raw config_path
     {|[runtime]
@@ -2801,14 +2801,14 @@ max-context = 1048576
 
 let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
       Runtime_quota_window.reset_for_testing ();
       Option.iter
         (fun scope -> Runtime_credential_refusal.note_answered ~scope)
         (Runtime.quota_scope_of_runtime_id "rr_claude.sonnet");
-      Runtime.For_testing.restore saved)
+      Runtime_config_commit.For_testing.restore saved)
     (fun () ->
       let config_path = Filename.concat base_path "runtime.toml" in
       write_raw config_path runtime_resolved_toml;
@@ -4324,9 +4324,9 @@ let runtime_accounts_toml =
 
 let test_runtime_accounts_query () =
   with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
+  let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved)
     (fun () ->
       let module U = Runtime_provider_usage_window in
       let config_path = Filename.concat base_path "runtime.toml" in
@@ -4548,7 +4548,7 @@ let test_a_rejected_skill_says_why () =
     "---\nname: declared-name\ndescription: A Skill in the wrong folder.\n---\nbody";
   (match
      Masc.Server_skill_snapshot_runtime.refresh_from_observation ~base_path
-       (Runtime.config_observation
+       (Runtime_config_projection.config_observation
           ~path:(Filename.concat base_path "runtime.toml")
           "[skills]\n\
            resource-read-max-bytes = 16384\n\n\

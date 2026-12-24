@@ -234,13 +234,13 @@ type lanes =
 
 let with_lanes f =
   let root = Filename.temp_dir "patch-walk-lane-" "" in
-  let runtimes = Runtime.For_testing.snapshot () in
+  let runtimes = Runtime_config_commit.For_testing.snapshot () in
   let catalog = Llm_provider.Catalog_snapshot.current () in
   Runtime_quota_window.reset_for_testing ();
   Fun.protect
     ~finally:(fun () ->
       Runtime_quota_window.reset_for_testing ();
-      Runtime.For_testing.restore runtimes;
+      Runtime_config_commit.For_testing.restore runtimes;
       Llm_provider.Catalog_snapshot.publish catalog;
       Fs_compat.remove_tree root)
     (fun () ->

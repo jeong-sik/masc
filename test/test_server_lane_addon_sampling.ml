@@ -54,8 +54,8 @@ let test_captured_binding_survives_same_id_reload () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock @@ fun () ->
   let root = Filename.temp_dir "sampling-snapshot-" "" in
-  let original = Runtime.For_testing.snapshot () in
-  Eio.Switch.on_release sw (fun () -> Runtime.For_testing.restore original; Fs_compat.remove_tree root);
+  let original = Runtime_config_commit.For_testing.snapshot () in
+  Eio.Switch.on_release sw (fun () -> Runtime_config_commit.For_testing.restore original; Fs_compat.remove_tree root);
   let requests = ref [] in
   let callback _connection request body =
     let json = Eio.Buf_read.(of_flow ~max_size:65536 body |> take_all) |> Yojson.Safe.from_string in
@@ -100,11 +100,11 @@ let test_actual_http_route_and_durable_sampling ?(primary_reply=`Bad_request) ?(
   Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock @@ fun () ->
   Time_compat.set_clock env#clock;
   let root = Filename.temp_dir "server-lane-sampling-" "" |> Unix.realpath in
-  let old_runtime = Runtime.For_testing.snapshot () in
+  let old_runtime = Runtime_config_commit.For_testing.snapshot () in
   let old_startup = Runtime_startup_state.get () in
   let old_catalog = Llm_provider.Catalog_snapshot.current () in
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore old_runtime;
+    Runtime_config_commit.For_testing.restore old_runtime;
     Runtime_startup_state.set old_startup;
     (Llm_provider.Catalog_snapshot.publish old_catalog);
     Fs_compat.remove_tree root);
@@ -354,13 +354,13 @@ let test_invalid_sampling_route_is_stable_until_runtime_update () =
   Fs_compat.set_fs env#fs;
   Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock @@ fun () ->
   let root = Filename.temp_dir "sampling-preflight-" "" |> Unix.realpath in
-  let old_runtime = Runtime.For_testing.snapshot () in
+  let old_runtime = Runtime_config_commit.For_testing.snapshot () in
   let old_startup = Runtime_startup_state.get () in
   let old_catalog = Llm_provider.Catalog_snapshot.current () in
   Lane_addon_runtime.For_testing.reset ();
   Eio.Switch.on_release sw (fun () ->
     Lane_addon_runtime.For_testing.reset ();
-    Runtime.For_testing.restore old_runtime; Runtime_startup_state.set old_startup;
+    Runtime_config_commit.For_testing.restore old_runtime; Runtime_startup_state.set old_startup;
     (Llm_provider.Catalog_snapshot.publish old_catalog);
     Fs_compat.remove_tree root);
   let config = Workspace.default_config root in

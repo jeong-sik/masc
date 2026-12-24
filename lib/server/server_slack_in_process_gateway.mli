@@ -83,7 +83,7 @@ val resolved_trigger_policy :
     which inbound messages start a turn is written in the config file. *)
 
 val apply_trigger_policy :
-  ?commit_order:Runtime.config_commit_order ->
+  ?commit_order:Runtime_config_projection.config_commit_order ->
   ?clear_override_for_base_path:string ->
   ?actor:string ->
   Slack_gateway_state.trigger_policy ->
@@ -258,7 +258,7 @@ val stop_keeper_app : keeper_name:string -> unit
     its entry via {!Slack_apps.remove_keeper_app}. *)
 
 val set_enabled :
-  ?commit_order:Runtime.config_commit_order ->
+  ?commit_order:Runtime_config_projection.config_commit_order ->
   enabled:bool ->
   unit ->
   (unit, string) result

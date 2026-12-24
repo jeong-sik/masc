@@ -164,11 +164,11 @@ let test_a_keeper_spreads_within_a_step () =
 (* The startup check refuses an HTTP model nobody vouches for, so a model the
    file describes has to pass it as described. *)
 let test_an_order_starts_the_server () =
-  let snapshot = Runtime.For_testing.snapshot () in
+  let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let path = Filename.temp_file "runtime_orders" ".toml" in
   Fun.protect
     ~finally:(fun () ->
-      Runtime.For_testing.restore snapshot;
+      Runtime_config_commit.For_testing.restore snapshot;
       Sys.remove path)
     (fun () ->
        Out_channel.with_open_bin path (fun out ->

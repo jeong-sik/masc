@@ -1165,7 +1165,7 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
     Patchbay_runtime.register_active_config config;
     Atomic.set
       Workspace_hooks.get_verifier_exact_lane_slots_fn
-      Runtime.verifier_exact_lane_slots;
+      Runtime_verifier_lane.verifier_exact_lane_slots;
     Atomic.set Task.Handlers.push_event_to_sessions_fn Subscriptions.push_event_to_sessions;
     match Board_dispatch.init_jsonl
             ~base_path:(config.base_path)

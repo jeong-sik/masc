@@ -256,13 +256,13 @@ let with_world ?own_grid ?(log_trace = Some trace_id) ?(history = history)
       ?(turn_ends = turn_ends) f () =
   with_files
   @@ fun ~sw ~base_path ->
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   Ledger.Table.For_testing.reset ();
   Eio.Switch.on_release sw (fun () ->
     Ledger.Table.For_testing.reset ();
     Llm_provider.Catalog_snapshot.publish catalog_snapshot;
-    Runtime.For_testing.restore runtime_snapshot);
+    Runtime_config_commit.For_testing.restore runtime_snapshot);
   let catalog_path = Filename.concat base_path "models.toml" in
   write_file catalog_path models_toml;
   let models = Llm_provider.Model_catalog.load_file catalog_path |> unwrap in

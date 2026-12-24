@@ -467,10 +467,10 @@ supports-image-output = false
     (List.mem "openai.gpt-image-2.6-sunburst" labels);
 
   with_temp_dir "private-generator-selection-" (fun root ->
-    let previous = Runtime.For_testing.snapshot () in
+    let previous = Runtime_config_commit.For_testing.snapshot () in
     let startup = Runtime_startup_state.get () in
     Fun.protect ~finally:(fun () ->
-      Runtime.For_testing.restore previous;
+      Runtime_config_commit.For_testing.restore previous;
       Runtime_startup_state.set startup) @@ fun () ->
     let config_path = Filename.concat root "runtime.toml" in
     let selection config =
@@ -1602,10 +1602,10 @@ let test_image_siblings_come_from_the_catalog () =
          (Runtime_agent.has_image_generator_of ~runtimes:[] ~active_runtime:runtime ()))
     runtimes;
   with_temp_dir "unavailable-image-generator-" (fun root ->
-    let previous = Runtime.For_testing.snapshot () in
+    let previous = Runtime_config_commit.For_testing.snapshot () in
     let startup = Runtime_startup_state.get () in
     Fun.protect ~finally:(fun () ->
-      Runtime.For_testing.restore previous;
+      Runtime_config_commit.For_testing.restore previous;
       Runtime_startup_state.set startup) @@ fun () ->
     let config_path = Filename.concat root "runtime.toml" in
     let config =

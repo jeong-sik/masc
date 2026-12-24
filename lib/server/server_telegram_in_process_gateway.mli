@@ -3,7 +3,7 @@
 val start : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> state:Mcp_server.server_state -> unit
 
 val set_enabled :
-  ?commit_order:Runtime.config_commit_order ->
+  ?commit_order:Runtime_config_projection.config_commit_order ->
   enabled:bool ->
   unit ->
   (unit, string) result

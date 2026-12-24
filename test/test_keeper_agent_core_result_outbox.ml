@@ -21,11 +21,11 @@ let run_case ?(host=false) scenario () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
-  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
   let catalog_snapshot = Llm_provider.Catalog_snapshot.current () in
   let base_path = Filename.temp_dir "agent-core-result-outbox-" "" in
   Eio.Switch.on_release sw (fun () ->
-    Runtime.For_testing.restore runtime_snapshot;
+    Runtime_config_commit.For_testing.restore runtime_snapshot;
     (Llm_provider.Catalog_snapshot.publish catalog_snapshot);
     Fs_compat.remove_tree base_path);
   let config = Workspace.default_config base_path in

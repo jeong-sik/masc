@@ -886,6 +886,39 @@ let activity_events_store_path config = root_dir config
 (* Event emission                                                   *)
 (* ================================================================ *)
 
+(* The number of the next event. A counter that is gone or holds no number is
+   read back from the rows: starting at 1 would sort every new event below the
+   stored ones. A counter that is there and does not read raises, so nothing is
+   saved over it. *)
+let next_seq config =
+  let saved =
+    Option.bind
+      (Fs_compat.load_file_opt (seq_path config))
+      (fun raw -> int_of_string_opt (String.trim raw))
+  in
+  match saved with
+  | Some seq -> seq + 1
+  | None ->
+    let highest_seq path =
+      let highest, (_ : int) =
+        Fs_compat.fold_appended_lines ~path ~from:0 ~init:0 ~f:(fun highest line ->
+          match parse_event_line line with
+          | Some (event : event) -> max highest event.seq
+          | None -> highest)
+      in
+      highest
+    in
+    (* The newest file that holds a row, and the one before it: a clock that
+       moved back appends to an older file. *)
+    List.rev (collect_event_files config)
+    |> List.to_seq
+    |> Seq.map highest_seq
+    |> Seq.filter (fun seq -> seq > 0)
+    |> Seq.take 2
+    |> Seq.fold_left max 0
+    |> succ
+;;
+
 let emit (config : Workspace_utils.config) ?actor ?subject ?(tags = []) ~kind ~payload () =
   let value, json_line =
     Fun.protect ~finally:(fun () -> notify_written ~base_path:config.base_path)
@@ -898,7 +931,7 @@ let emit (config : Workspace_utils.config) ?actor ?subject ?(tags = []) ~kind ~p
            clock. *)
         let day_file = day_path config in
         Workspace_utils.mkdir_p (Filename.dirname day_file);
-        let seq = read_current_seq config + 1 in
+        let seq = next_seq config in
         write_current_seq config seq;
         let value =
           {

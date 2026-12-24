@@ -597,6 +597,35 @@ let test_concurrent_emits_number_each_event_once () =
               ~keep:(fun _ -> true) ())))
 ;;
 
+(* The counter only repeats what the rows say. An event numbered below them is
+   one no reader looks for. *)
+let test_a_lost_counter_continues_above_the_stored_rows () =
+  with_config (fun config ->
+      let counter =
+        Filename.concat
+          (Filename.concat (Workspace_utils.masc_dir config) Activity_graph.store_dirname)
+          "_seq"
+      in
+      let emitted_seq () =
+        (Activity_graph.emit config ~kind:"message.broadcast" ~payload:(`Assoc []) ())
+          .Activity_graph.seq
+      in
+      check int "the first event" 1 (emitted_seq ());
+      check int "the second event" 2 (emitted_seq ());
+      Sys.remove counter;
+      check int "after the counter is gone" 3 (emitted_seq ());
+      Fs_compat.save_file counter "not a number";
+      check int "after the counter lost its number" 4 (emitted_seq ());
+      Sys.remove counter;
+      (* A link to itself does not open, not even for a superuser. *)
+      Unix.symlink counter counter;
+      (match emitted_seq () with
+       | seq -> fail (Printf.sprintf "event %d was written without reading the counter" seq)
+       | exception Sys_error _ -> ());
+      Sys.remove counter;
+      check int "the refused event left no row" 5 (emitted_seq ()))
+;;
+
 let test_cache_gauge_waits_for_a_suspended_read () =
   with_config (fun config ->
       Activity_graph.For_testing.reset_current_day_cache_for_testing ();
@@ -1121,6 +1150,8 @@ let () =
             test_cache_stats_follow_the_cache;
           test_case "concurrent emits number each event once" `Quick
             test_concurrent_emits_number_each_event_once;
+          test_case "a lost counter continues above the stored rows" `Quick
+            test_a_lost_counter_continues_above_the_stored_rows;
           test_case "the cache gauge waits for a suspended read" `Quick
             test_cache_gauge_waits_for_a_suspended_read;
           test_case "readers of one workspace wait for each other" `Quick

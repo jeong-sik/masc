@@ -25,7 +25,7 @@
     Internal helpers stay private at this boundary
     ([root_dir], [month_dir], [day_path], [seq_path],
     [lock_path], [with_store_lock], [read_current_seq],
-    [write_current_seq], [append_line], [parse_event_line],
+    [next_seq], [write_current_seq], [append_line], [parse_event_line],
     [collect_event_files], [read_all_events],
     [matches_filters]). *)
 
@@ -75,6 +75,9 @@ val emit :
     One job on a system thread takes the store's file lock,
     bumps the [seq] counter and appends the JSONL line, so
     concurrent emits serialize and the caller waits once.
+    When the counter is gone or holds no number, numbering
+    goes on above the stored rows. When it is there and does
+    not read, this raises [Sys_error] and writes nothing.
     Cancelling the caller does not stop a job that has begun:
     its line is written.
     Push failures are logged via [Log.Misc.warn] and the

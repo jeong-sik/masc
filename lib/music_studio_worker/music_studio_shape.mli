@@ -1,0 +1,53 @@
+(** What a caller may send. One definition gives the JSON schema that the
+    caller sees and the value that the worker reads. *)
+
+type 'a t
+
+val schema : 'a t -> Yojson.Safe.t
+
+val read : 'a t -> string -> Yojson.Safe.t -> ('a, string) result
+(** The string names the value in the refusal. *)
+
+val text : string t
+(** Not blank, and UTF-8. *)
+
+val at_most : int -> string t
+(** A {!text} of at most this many characters. *)
+
+val whole : least:int -> most:int -> int t
+
+val largest : int
+(** The largest whole number that JavaScript keeps exactly. *)
+
+val count : int t
+(** From 0 to {!largest}. *)
+
+val number : float t
+(** Finite. *)
+
+val flag : bool t
+val many : ?least:int -> 'a t -> 'a list t
+val nothing_in_it : unit t
+(** An empty array. *)
+
+(** {1 Objects} *)
+
+type 'a fields
+
+val nothing : unit fields
+val need : string -> 'a t -> 'a fields
+val may : string -> 'a t -> 'a option fields
+val ( let+ ) : 'a fields -> ('a -> 'b) -> 'b fields
+val ( and+ ) : 'a fields -> 'b fields -> ('a * 'b) fields
+
+val that : ('a -> ('b, string) result) -> 'a fields -> 'b fields
+(** Reads further than one field at a time can. *)
+
+val as_sent : 'a fields -> ('a * (string * Yojson.Safe.t) list) fields
+(** The value with every field that was sent, unchanged. *)
+
+val closed : 'a fields -> 'a t
+(** An object with these fields and no other. *)
+
+val by_kind : (string * 'a fields) list -> 'a t
+(** An object whose ["kind"] says which of these fields it has. *)

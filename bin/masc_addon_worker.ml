@@ -3,7 +3,7 @@
    it beside masc, where a carried host package's command is looked up. *)
 
 let usage = "usage: masc-addon-worker webhook | camera | operator-quiz | signal-triggers | trpg-table | \
-             candle-appraiser | vst-phrase | signal-hub | signal-send [options]"
+             candle-appraiser | vst-phrase | music-studio | music-diagnostic | signal-hub | signal-send [options]"
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
@@ -31,6 +31,13 @@ let () =
     Eio_main.run (fun env ->
       Addon_worker.run (Vst_phrase_worker.server ())
         ~stdin:(Eio.Stdenv.stdin env) ~stdout:(Eio.Stdenv.stdout env))
+  | "music-studio" :: arguments ->
+    (match Music_studio_worker.options_of_args arguments with
+     | Ok options -> Eio_main.run (Music_studio_worker.run options)
+     | Error message -> prerr_endline message; exit 2)
+  (* The editors of Music Studio run this one for what they record. *)
+  | "music-diagnostic" :: arguments ->
+    exit (Music_studio_worker.diagnostic arguments stdin ~now:(Unix.gettimeofday ()))
   | [ "signal-triggers" ] ->
     Eio_main.run (fun env ->
       Addon_worker.run (Signal_triggers_worker.server ())

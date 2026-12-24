@@ -61,7 +61,8 @@ type dry_run_state =
 
 type save_state =
   | Save_idle
-  | Save_in_flight
+  | Save_in_flight of Wire_config.patch_op String_map.t
+      (** The edits the save sent, by [full_key]. *)
   | Save_succeeded of Wire_config.patch_response
   | Save_failed of string
 

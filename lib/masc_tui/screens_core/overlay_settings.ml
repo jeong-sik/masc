@@ -1408,7 +1408,7 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
     (* Optional 1-row Save Receipt / Snapshot Banner at top when present *)
     let save_banner_opt =
       match model.config.save_state with
-      | Config_store.Save_in_flight ->
+      | Config_store.Save_in_flight _ ->
           Some
             ( Typography.status ~bg ~bold:true theme Theme.Status_attention,
               Say.resolve lang

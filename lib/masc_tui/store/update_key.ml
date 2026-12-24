@@ -145,8 +145,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   else
   (* Top-precedence Micro_viewport gate per tui-chat-design/SKILL.md: never
      mutate hidden drafts or underlying overlays. On <40x12 only Quit_app is
-     accepted; on Micro (<80x24) only Quit_app, Refresh, and
-     Teleport_blocked ('J') advertised by the Micro Cockpit are accepted. *)
+     accepted; on Micro (<80x24) with no overlay open, only [micro_allowed]. *)
   if Model.is_too_small_viewport m.viewport then
     match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
     | Some act when Keymap.equal_action act Keymap.Quit_app ->

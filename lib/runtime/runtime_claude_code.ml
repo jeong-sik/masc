@@ -1046,7 +1046,7 @@ let find_dynamic_tool tools name =
 type io =
   { send : Yojson.Safe.t -> unit
   ; send_context : on_write_start:(unit -> unit) -> Yojson.Safe.t -> (unit, error) result
-        (* The same line write, encoded off the scheduler domain. *)
+        (* The same line write, admitted once more after the encoding. *)
   ; receive : unit -> (Yojson.Safe.t, error) result
   }
 
@@ -3854,18 +3854,19 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
     let current_window () =
       window_for_phase config ~turn_admitted:!turn_admitted
     in
+    (* Encoding shares the write's window and runs off the scheduler
+       domain: a prompt or a tool answer with images is megabytes of base64. *)
+    let encode json =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        Yojson.Safe.to_string json)
+    in
     let send json =
       with_optional_idle_timeout clock (current_window ()) (fun () ->
-        Process_eio.write_line stdin_w (Yojson.Safe.to_string json))
+        Process_eio.write_line stdin_w (encode json))
     in
-    (* Encoding shares the write's window and runs off the scheduler
-       domain: a message with images is megabytes of base64. *)
     let send_context ~on_write_start json =
       with_optional_idle_timeout clock (current_window ()) (fun () ->
-        let payload =
-          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-            Yojson.Safe.to_string json)
-        in
+        let payload = encode json in
         let* () = admit () in
         on_write_start ();
         Process_eio.write_line stdin_w payload;

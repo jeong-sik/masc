@@ -135,7 +135,9 @@ val response_observer :
   content_transport -> dynamic_tool_result -> (unit -> unit) option
 (** Bind the optional observer only when the original model-visible content
     can be projected without substitution or UTF-8 repair. [None] also covers
-    results without an observer. Preparing this callback does not invoke it. *)
+    results without an observer. Preparing this callback does not invoke it.
+    It waits for a pool job, as {!project_content} does, so a caller that must
+    act on the result before another call can start does that first. *)
 
 val notify_response_sent : (unit -> unit) option -> unit
 (** Invoke after the complete response write. Observers must be short, pure
@@ -164,14 +166,16 @@ val validate_image_input : where:string -> image_input -> (unit, string) result
 (** Check one image. [where] names it in the error, such as [images[0]]. *)
 
 val validate_image_inputs : image_input list -> (unit, string) result
-(** Check a turn's images before the client starts. The error names the first
-    bad image, as [images[N].media_type ...] or [images[N].base64_data ...]. *)
+(** Check a turn's images before the client starts, as one pool job. The error
+    names the first bad image, as [images[N].media_type ...] or [images[N].base64_data ...]. *)
 
 val project_content :
   content_transport -> content:string ->
   content_blocks:Llm_provider.Types.content_block list option ->
   (Yojson.Safe.t list, string) result
-(** Validate delivery before host settlement and terminal outcome selection. *)
+(** Validate delivery before host settlement and terminal outcome selection.
+    An image is decoded to check it, so the work is a pool job and other fibers
+    run meanwhile. A caller cancelled then still gets the answer. *)
 
 val codex_content_items :
   content:string -> content_blocks:Llm_provider.Types.content_block list option ->

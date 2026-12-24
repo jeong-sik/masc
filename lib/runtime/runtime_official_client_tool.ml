@@ -88,6 +88,9 @@ let official_client_image_media_types =
   [ "image/png"; "image/jpeg"; "image/gif"; "image/webp" ]
 ;;
 
+(* Reads the whole image twice: once for a newline, once to decode it. One
+   megabyte of Base64 costs about 10 ms, so what calls this below runs on the
+   pool. *)
 let validate_base64_image_data data =
   if String.trim data = "" then Error "must not be empty"
   else if String.exists (fun c -> c = '\n' || c = '\r') data then Error "must not contain newlines"
@@ -120,6 +123,10 @@ let validate_image_input ~where image =
     | Ok () -> Ok ())
 ;;
 
+(* A caller cancelled during the check still gets its answer: the tool whose
+   result is checked has already run, and what records that comes after. *)
+let check_on_pool ~name check = Domain_pool_ref.submit_cpu_to_end_or_inline ~name check
+
 let validate_image_inputs images =
   let rec loop index = function
     | [] -> Ok ()
@@ -128,10 +135,12 @@ let validate_image_inputs images =
        | Error _ as error -> error
        | Ok () -> loop (index + 1) rest)
   in
-  loop 0 images
+  match images with
+  | [] -> Ok ()
+  | _ :: _ -> check_on_pool ~name:__FUNCTION__ (fun () -> loop 0 images)
 ;;
 
-let project_content transport ~content ~content_blocks =
+let project_content_in_place transport ~content ~content_blocks =
   (* DET-OK: [None] is the producer's text-only result, so [content] is the payload;
      [Some] stays authoritative even when empty, and unsupported media error below. *)
   let blocks = Option.value ~default:[Llm_provider.Types.Text content] content_blocks in
@@ -212,6 +221,11 @@ let project_content transport ~content ~content_blocks =
   in
   loop [] blocks
 
+let project_content transport ~content ~content_blocks =
+  check_on_pool ~name:__FUNCTION__ (fun () ->
+    project_content_in_place transport ~content ~content_blocks)
+;;
+
 let codex_content_items = project_content Codex
 let mcp_content = project_content Mcp
 
@@ -259,16 +273,20 @@ let response_observer transport (result : dynamic_tool_result) =
   match result.on_response_sent with
   | None -> None
   | Some observer ->
-    let text_is_valid = match result.content_blocks with
+    let text_is_valid () = match result.content_blocks with
       | None -> String_util.is_valid_utf8 result.content
       | Some blocks -> List.for_all (function
           | Llm_provider.Types.Text text -> String_util.is_valid_utf8 text
           | Llm_provider.Types.Image _ | Audio _ | Document _ | Thinking _
           | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolReference _ | ToolResult _ -> true) blocks in
-    if not text_is_valid then None
-    else match project_content transport ~content:result.content ~content_blocks:result.content_blocks with
-      | Ok _ -> Some observer
-      | Error _ -> None
+    let sent_as_it_is =
+      check_on_pool ~name:__FUNCTION__ (fun () ->
+        text_is_valid ()
+        && Result.is_ok
+             (project_content_in_place transport ~content:result.content
+                ~content_blocks:result.content_blocks))
+    in
+    if sent_as_it_is then Some observer else None
 
 let notify_response_sent observer =
   Option.iter (fun observer ->

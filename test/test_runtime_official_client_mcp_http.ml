@@ -168,8 +168,8 @@ let test_turn_scoped_capability_and_protocol () =
               [ Llm_provider.Types.Text "MASC_TOOL_OK"
               ; Llm_provider.Types.Image { media_type="image/png"; source = Llm_provider.Types.Base64 image_data } ]
           }
-      ; stop = None; after_response_sent =
-          (fun () -> responses_sent := call_id :: !responses_sent)
+      ; stop = None; delivery_observer =
+          (fun () () -> responses_sent := call_id :: !responses_sent)
       }
   in
   let bridge =
@@ -337,7 +337,7 @@ let test_turn_scoped_capability_and_protocol () =
       (json_request 5 "tools/call" call_params)
   in
   check int "tools/call" 200 called.status;
-  (* [after_response_sent] runs in the bridge's fiber after the response
+  (* The delivery observer runs in the bridge's fiber after the response
      bytes flush, so the client can observe the completed response before
      that fiber is scheduled again. Yield until the hook lands instead of
      asserting a scheduling order the contract never promised (#28485:
@@ -446,12 +446,13 @@ let test_physical_response_observer_with_reused_string_id () =
     let result : Runtime_official_client_tool.dynamic_tool_result =
       {success=true; content; content_blocks; abort_turn=None;
        on_response_sent=Some (fun () -> delivered := index :: !delivered)} in
-    let observer = Runtime_official_client_tool.response_observer Mcp result in
     Some { Runtime_official_client_mcp_http.outcome =
       {success=result.success; content=result.content; content_blocks=result.content_blocks};
-      stop=None;after_response_sent=(fun () ->
-        Runtime_official_client_tool.notify_response_sent observer;
-        Eio.Promise.resolve (snd completions.(index)) ()) } in
+      stop=None;delivery_observer=(fun () ->
+        let observer = Runtime_official_client_tool.response_observer Mcp result in
+        fun () ->
+          Runtime_official_client_tool.notify_response_sent observer;
+          Eio.Promise.resolve (snd completions.(index)) ()) } in
   let bridge = Runtime_official_client_mcp_http.start ~sw ~net:env#net
     ~secure_random:env#secure_random ~server_name:"masc"
     ~tool_specs:(fun () -> []) ~tool_execution_mode:(fun ~name:_ ~arguments:_ -> Some Agent_core.Tool_contract.Serial)
@@ -710,7 +711,7 @@ let test_unsupported_media_is_a_delivery_error () =
           ; content_blocks = Some [Llm_provider.Types.Document
               {media_type="application/pdf"; source = Llm_provider.Types.Base64 "Zml4dHVyZQ=="}]
           }
-      ; stop = None; after_response_sent = (fun () -> ()) }) () in
+      ; stop = None; delivery_observer = (fun () -> ignore) }) () in
   let endpoint, authorization = config_fields bridge in
   let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
   let response = request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization
@@ -749,7 +750,7 @@ let test_turn_cancel_reaches_active_tool_and_releases_dispatch () =
              raise exn);
           Some { Runtime_official_client_mcp_http.outcome =
               { Runtime_official_client_mcp.success = true; content = "released"; content_blocks = None }
-            ; stop = None; after_response_sent = (fun () -> ()) }) () in
+            ; stop = None; delivery_observer = (fun () -> ignore) }) () in
       Eio.Promise.resolve publish (bridge, turn);
       Eio.Fiber.await_cancel ())
      with Stop_turn -> ());
@@ -798,7 +799,7 @@ let test_image_media_type_outside_the_shared_set_is_refused ?(media_type="image/
           ; content_blocks = Some [Llm_provider.Types.Image
               {media_type; source = Llm_provider.Types.Base64 data}]
           }
-      ; stop = None; after_response_sent = (fun () -> ()) }) () in
+      ; stop = None; delivery_observer = (fun () -> ignore) }) () in
   let endpoint, authorization = config_fields bridge in
   let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
   let response = request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization
@@ -835,7 +836,7 @@ let test_structured_text_is_sanitized_before_it_reaches_the_client () =
           ; content = "note receipt"
           ; content_blocks = Some [Llm_provider.Types.Text raw]
           }
-      ; stop = None; after_response_sent = (fun () -> ()) }) () in
+      ; stop = None; delivery_observer = (fun () -> ignore) }) () in
   let endpoint, authorization = config_fields bridge in
   let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
   let response = request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization
@@ -887,7 +888,7 @@ let test_independent_tool_can_complete_while_another_is_blocked () =
     let first_done, signal_first_done = Eio.Promise.create () in
     let response name = Some {Runtime_official_client_mcp_http.outcome=
       {Runtime_official_client_mcp.success=true;content=name;content_blocks=None};
-      stop=None;after_response_sent=(fun () -> ())} in
+      stop=None;delivery_observer=(fun () -> ignore)} in
     let bridge = Runtime_official_client_mcp_http.start ~sw ~net:env#net
       ~secure_random:env#secure_random ~server_name:"masc"
       ~tool_specs:(fun () -> List.map (fun name -> `Assoc ["name",`String name]) ["slow";"independent"])
@@ -947,7 +948,7 @@ let test_serial_boundary_waits_for_predecessors_and_fences_followers ~fail_seria
         if name="serial" && fail_serial then failwith "controlled serial handler failure";
         Some {Runtime_official_client_mcp_http.outcome=
           {Runtime_official_client_mcp.success=true;content=name;content_blocks=None};
-          stop=None;after_response_sent=(fun () -> ())}) () in
+          stop=None;delivery_observer=(fun () -> ignore)}) () in
     let endpoint, authorization = config_fields bridge in
     let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
     let start id name =
@@ -1028,7 +1029,7 @@ let test_host_stop_drains_admitted_peers_and_refuses_late_execution ~peer_fails 
         Some {Runtime_official_client_mcp_http.outcome=
           {Runtime_official_client_mcp.success=(not (name="peer" && peer_fails));
            content="original " ^ name;content_blocks=None};stop;
-          after_response_sent=(fun () -> ())}) () in
+          delivery_observer=(fun () -> ignore)}) () in
     let endpoint, authorization = config_fields bridge in
     let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
     let call id name = request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization
@@ -1062,6 +1063,74 @@ let test_host_stop_drains_admitted_peers_and_refuses_late_execution ~peer_fails 
         (Runtime_official_client_mcp_http.For_testing.snapshot bridge).retained_tool_reservations))
 ;;
 
+(* Preparing the observer may wait. A call that arrives meanwhile finds the turn
+   closed, and the client has no answer until the observer is ready. *)
+let test_delivery_observer_is_prepared_between_the_stop_and_the_answer () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Eio.Time.with_timeout_exn env#clock 10.0 (fun () ->
+    let stop : Runtime_official_client_tool.host_stop =
+      Terminal_tool_boundary { tool_name = "stop"; outcome = Terminal_completed }
+    in
+    let late_calls = ref 0 and late_answer = ref None and steps = ref [] in
+    let call_late = ref (fun () -> fail "the bridge has no client yet") in
+    let sent, signal_sent = Eio.Promise.create () in
+    let observe_stop () =
+      late_answer := Some (!call_late ());
+      steps := "prepared" :: !steps;
+      fun () ->
+        steps := "observed" :: !steps;
+        Eio.Promise.resolve signal_sent ()
+    in
+    let call_tool ~name ~call_id:_ ~arguments:_ =
+      let stop, delivery_observer =
+        if String.equal name "stop"
+        then Some stop, observe_stop
+        else (
+          incr late_calls;
+          None, fun () -> ignore)
+      in
+      Some
+        { Runtime_official_client_mcp_http.outcome =
+            { Runtime_official_client_mcp.success = true; content = name; content_blocks = None }
+        ; stop
+        ; delivery_observer
+        }
+    in
+    let bridge =
+      Runtime_official_client_mcp_http.start
+        ~sw
+        ~net:env#net
+        ~secure_random:env#secure_random
+        ~server_name:"masc"
+        ~tool_specs:(fun () ->
+          List.map (fun name -> `Assoc [ "name", `String name ]) [ "stop"; "late" ])
+        ~tool_execution_mode:(fun ~name:_ ~arguments:_ ->
+          Some Agent_core.Tool_contract.Concurrent)
+        ~call_tool
+        ()
+    in
+    let endpoint, authorization = config_fields bridge in
+    let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
+    let call id name =
+      request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization
+        (json_request id "tools/call"
+           (`Assoc [ "name", `String name; "arguments", `Assoc [] ]))
+    in
+    call_late := (fun () -> call 42 "late");
+    check int "the stopping call is answered" 200 (call 41 "stop").status;
+    check bool "the observer was ready before the answer" true (List.mem "prepared" !steps);
+    Eio.Promise.await sent;
+    check (list string) "the observer runs once, after the answer" [ "prepared"; "observed" ]
+      (List.rev !steps);
+    check int "the later call never ran" 0 !late_calls;
+    match !late_answer with
+    | None -> fail "the later call was not made"
+    | Some (late : response) ->
+      check bool "the later call is refused" true
+        (Yojson.Safe.from_string late.body |> member "result" |> member "isError" = `Bool true))
+;;
+
 (* A turn image and a tool-result image are judged by the same media-type set
    and the same Base64 rule, and the error names the first bad image. *)
 let test_turn_images_are_judged_by_the_shared_rules () =
@@ -1093,6 +1162,73 @@ let test_turn_images_are_judged_by_the_shared_rules () =
     (refusal [ image "image/png" ""; valid "image/tiff" ])
 ;;
 
+(* A result's image is decoded to check it, and a turn's images are too. The
+   pool gives the answers the caller got in place, and a turn without an image
+   asks it nothing. *)
+let test_image_checks_answer_the_same_on_the_pool () =
+  let image media_type data =
+    Some [ Llm_provider.Types.Image { media_type; source = Llm_provider.Types.Base64 data } ]
+  in
+  let results =
+    [ "text only", None
+    ; "an image", image "image/png" "aGVsbG8="
+    ; "not Base64", image "image/png" "%%%"
+    ; "a media type outside the set", image "image/tiff" "aGVsbG8="
+    ]
+  in
+  let answers () =
+    List.concat_map
+      (fun (content, content_blocks) ->
+         List.map
+           (fun transport ->
+              let items =
+                Runtime_official_client_tool.project_content transport ~content
+                  ~content_blocks
+                |> Result.map (fun items -> Yojson.Safe.to_string (`List items))
+              in
+              let observed =
+                Runtime_official_client_tool.response_observer transport
+                  { success = true
+                  ; content
+                  ; content_blocks
+                  ; abort_turn = None
+                  ; on_response_sent = Some ignore
+                  }
+              in
+              items, Option.is_some observed)
+           [ Runtime_official_client_tool.Codex; Mcp ])
+      results
+  in
+  let turn_images images = Runtime_official_client_tool.validate_image_inputs images in
+  let one_image : Runtime_official_client_tool.image_input =
+    { media_type = "image/png"; base64_data = "aGVsbG8=" }
+  in
+  let in_place = answers () in
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let previous_pool = Domain_pool_ref.get () in
+  Fun.protect
+    ~finally:(fun () ->
+      match previous_pool with
+      | None -> Domain_pool_ref.clear_for_tests ()
+      | Some pool -> Domain_pool_ref.set pool)
+  @@ fun () ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  let jobs () =
+    List.map pool_jobs_named
+      [ "project_content"; "response_observer"; "validate_image_inputs" ]
+  in
+  let before = jobs () in
+  check (list (pair (result string string) bool)) "the same answers" in_place (answers ());
+  check (result unit string) "a turn without an image" (Ok ()) (turn_images []);
+  check (result unit string) "a turn with an image" (Ok ()) (turn_images [ one_image ]);
+  check (list int) "one job for each check of a result and for a turn's images"
+    [ List.length in_place; List.length in_place; 1 ]
+    (List.map2 ( - ) (jobs ()) before)
+;;
+
 let test_reinitialize_without_protocol_header_from_ready () =
   Eio_main.run
   @@ fun env ->
@@ -1118,7 +1254,7 @@ let test_reinitialize_without_protocol_header_from_ready () =
             ; content_blocks = None
             }
         ; stop = None
-        ; after_response_sent = ignore
+        ; delivery_observer = (fun () -> ignore)
         })
     else None
   in
@@ -1178,7 +1314,7 @@ let test_concurrent_per_call_sessions_isolate_handshakes_and_delete () =
               ; content_blocks = None
               }
           ; stop = None
-          ; after_response_sent = ignore
+          ; delivery_observer = (fun () -> ignore)
           })
       else None
     in
@@ -1330,7 +1466,7 @@ let test_begin_turn_reopens_admission_and_resets_host_stop () =
           ; content_blocks = None
           }
       ; stop
-      ; after_response_sent = ignore
+      ; delivery_observer = (fun () -> ignore)
       }
   in
   let bridge =
@@ -1402,6 +1538,8 @@ let () =
             (fun () -> test_image_media_type_outside_the_shared_set_is_refused ())
         ; test_case "turn images are judged by the shared rules" `Quick
             test_turn_images_are_judged_by_the_shared_rules
+        ; test_case "image checks answer the same on the pool" `Quick
+            test_image_checks_answer_the_same_on_the_pool
         ; test_case "malformed Base64 tool image preserves explicit failure and receipt" `Quick
             (fun () -> test_image_media_type_outside_the_shared_set_is_refused
               ~media_type:"image/png" ~data:"%%%" ~expected:["valid Base64"] ())
@@ -1428,6 +1566,8 @@ let () =
             test_absent_producer_contract_cannot_execute_a_tool
         ; test_case "host stop drains admitted peer and refuses late execution" `Quick
             (test_host_stop_drains_admitted_peers_and_refuses_late_execution ~peer_fails:false)
+        ; test_case "delivery observer is prepared between the stop and the answer" `Quick
+            test_delivery_observer_is_prepared_between_the_stop_and_the_answer
         ; test_case "later peer failure outranks host stop after admitted drain" `Quick
             (test_host_stop_drains_admitted_peers_and_refuses_late_execution ~peer_fails:true)
         ] )

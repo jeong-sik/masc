@@ -246,8 +246,15 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
     ?(admission_timeout_s = 2.0) ?on_session_ready_delay_s
     ?on_turn_started_delay_s ?on_stream_event ?on_input_observation ?on_prompt_sent ?on_spawned
     ?authorize_input
+    ?(worker_pool = false)
     ?(prompt = "Return the fixture marker") ?(images = []) path =
   Eio_main.run (fun env ->
+    Eio.Switch.run @@ fun sw ->
+    if worker_pool
+    then
+      Domain_pool_ref.set
+        (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
     let clock = Eio.Stdenv.clock env in
     let config =
       { (Runtime_claude_code.default_config ~cwd:"/tmp") with
@@ -3250,7 +3257,7 @@ let test_host_stop_carries_the_newest_request_input () =
       | Ok _ -> fail "dynamic tool abort did not stop the Claude turn")
 ;;
 
-let test_dynamic_tool_callback ?(content = "MASC_TOOL_RESULT")
+let test_dynamic_tool_callback ?worker_pool ?(content = "MASC_TOOL_RESULT")
     ?content_blocks ?(expected_writes = 1) ?(observer_raises = false) () =
   let response_writes = ref 0 in
   let observed_call_id = ref None in
@@ -3286,7 +3293,7 @@ let test_dynamic_tool_callback ?(content = "MASC_TOOL_RESULT")
     ; Emit result
     ]
     (fun path ->
-      match run_fixture ~dynamic_tools:[ tool ] path with
+      match run_fixture ?worker_pool ~dynamic_tools:[ tool ] path with
       | Error error -> fail (Runtime_claude_code.error_to_string error)
       | Ok turn ->
         check int "only the exact projectable response records its complete write" expected_writes !response_writes;
@@ -3308,6 +3315,27 @@ let test_response_observer_requires_original_projection () =
      "unused fallback\255", [Llm_provider.Types.Text "authoritative original"], 1]
 ;;
 
+(* An answer can hold megabytes of image. It is checked, printed and checked
+   again for the observer on the pool, and it still reaches the client whole. *)
+let test_a_tool_answer_is_prepared_on_the_pool () =
+  let image =
+    Llm_provider.Types.Image { media_type = "image/png"; source = Llm_provider.Types.Base64 "AAAA" }
+  in
+  let jobs suffix =
+    let open Yojson.Safe.Util in
+    let lanes = Pool_wait.to_json () in
+    [ "read"; "background" ]
+    |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+    |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
+    |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+  in
+  let prepared = [ "project_content"; "encode"; "response_observer" ] in
+  let before = List.map jobs prepared in
+  test_dynamic_tool_callback ~worker_pool:true ~content_blocks:[ image ] ();
+  List.iter2
+    (fun name before -> check bool name true (jobs name > before))
+    prepared before
+;;
 
 let test_partial_text_streams_before_complete_block () =
   let partial event =
@@ -6149,6 +6177,8 @@ let () =
     ; ( "response delivery"
       , [ test_case "ordinary response writes once" `Quick
             (fun () -> test_dynamic_tool_callback ())
+        ; test_case "a tool answer is prepared on the pool" `Quick
+            test_a_tool_answer_is_prepared_on_the_pool
         ; test_case "projection substitution is not original delivery" `Quick
             test_response_observer_requires_original_projection
         ; test_case "observer failure does not undo a written response" `Quick

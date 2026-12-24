@@ -204,7 +204,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     vi.restoreAllMocks()
   })
 
-  it('shows cost and cache, and nothing that Tools or 한도 · 실행 shows', async () => {
+  it('shows cost and cache, and nothing that Tools or 한도 shows', async () => {
     mockEfficiencyResponses()
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 

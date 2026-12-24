@@ -166,8 +166,8 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "provider-path
 
 ### D1 탭 셋과 조치 옮기기
 
-- 경로는 `observability/quotas/now`, `observability/quotas/limits`, `observability/quotas/usage` 다. `observability/quotas` 는 `now` 를 연다.
-- 탭이 답하는 질문:
+- 경로는 `observability/quotas`, `observability/quotas/limits`, `observability/quotas/usage` 다. 셋은 「관측」의 「사용량 · 한도」 둘째 줄에서 「지금 실행」, 「한도」, 「사용량」이고, 「비용 · 캐시」, 「내부 작업 기록」과 나란히 선다. 화면 안에는 탭이 없다.
+- 화면이 답하는 질문. 아래에서 「지금 탭」은 「지금 실행」 화면이다.
   - **지금**: 누가 일하고, 무엇을 쓸 수 있나(D2·D3·D4·D8).
   - **한도**: 계정마다 무엇이 얼마나 남았고 언제 풀리나(D5·D6·D9).
   - **사용량**: 토큰·비용·창별 사용률이 어떻게 흘렀나(D7).

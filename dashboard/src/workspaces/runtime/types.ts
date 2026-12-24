@@ -40,14 +40,21 @@ export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '..
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
-export type RuntimeSubroute = 'quotas' | 'efficiency' | 'job-runs' | 'tools' | 'addons'
+export type RuntimeSubroute = 'quotas' | 'quotas-limits' | 'quotas-usage' | 'efficiency' | 'job-runs' | 'tools' | 'addons'
 
 export function normalizeRuntimeSubroute(raw: string): RuntimeSubroute {
   const cleaned = raw.trim().toLowerCase()
-  if (cleaned === 'efficiency' || cleaned === 'job-runs' || cleaned === 'tools' || cleaned === 'addons') {
-    return cleaned
+  switch (cleaned) {
+    case 'quotas-limits':
+    case 'quotas-usage':
+    case 'efficiency':
+    case 'job-runs':
+    case 'tools':
+    case 'addons':
+      return cleaned
+    default:
+      return 'quotas'
   }
-  return 'quotas'
 }
 
 // ── Wire types. The words are written by lib/runtime/runtime_standing.ml and runtime_credential_state.ml ──

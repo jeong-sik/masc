@@ -504,7 +504,7 @@ describe('Proposal A+ Shell components', () => {
     expect(new Set(destinations).size).toBe(destinations.length)
     const search = createCommandSearcher(commands)
     for (const [term, path] of [
-      ['provider quota', '/observability/quotas'],
+      ['provider quota', '/observability/quotas/limits'],
       ['microphone', '/account/profile'],
       ['패치베이', '/lanes?view=patchbay'],
       ['Fusion', '/lanes?view=patchbay'],
@@ -1982,7 +1982,7 @@ describe('Proposal A+ Shell components', () => {
 
     await act(async () => {
       render(h(ObservabilityWorkspace, {
-        route: { path: '/observability/quotas', workspace: 'observability', subroute: 'quotas', query: {}, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+        route: { path: '/observability/quotas', workspace: 'observability', subroute: 'quotas', query: {}, access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
         subroute: 'quotas',
         onNavigate,
         onInspect: vi.fn(),
@@ -1992,14 +1992,16 @@ describe('Proposal A+ Shell components', () => {
     const jobRunsBtn = container.querySelector('[data-testid="obs-l2-job-runs"]') as HTMLButtonElement
     const quotasBtn = container.querySelector('[data-testid="obs-l2-quotas"]') as HTMLButtonElement
     expect(jobRunsBtn.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="obs-l2-quotas-limits"]')!.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="obs-l2-quotas-usage"]')!.disabled).toBe(true)
     expect(quotasBtn.disabled).toBe(false)
     expect(quotasBtn.getAttribute('aria-checked')).toBe('true')
-    expect(quotasBtn.textContent).toContain('한도 · 실행')
+    expect(quotasBtn.textContent).toContain('지금 실행')
 
     setUiLang('en')
     document.documentElement.dataset.lang = 'en'
     await act(async () => { await Promise.resolve() })
-    expect(quotasBtn.textContent).toContain('Limits & Live')
+    expect(quotasBtn.textContent).toContain('Running Now')
     delete document.documentElement.dataset.lang
     setUiLang(null)
   })

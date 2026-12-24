@@ -64,7 +64,7 @@ export function standingCauseLabel(cause: StandingCause, state: StandingState): 
     case 'credential':
       return '인증'
     case 'provider':
-      return '제공사 오류'
+      return '제공자 오류'
     case 'connection':
       return '연결'
     case 'request':
@@ -81,7 +81,7 @@ export function standingCauseLabel(cause: StandingCause, state: StandingState): 
 function untilByLabel(untilBy: 'provider' | 'masc'): string {
   switch (untilBy) {
     case 'provider':
-      return '제공사가 밝힌 시각'
+      return '제공자가 밝힌 시각'
     case 'masc':
       return 'MASC 가 정한 시각'
   }
@@ -199,7 +199,7 @@ export function standingDetail(
   }
 }
 
-/** The accounts of the now tab by standing (D8). Shown open: verified
+/** The accounts of 「지금 실행」 by standing (D8). Shown open: verified
  *  accounts and blocked ones. Folded, each on its own line: deferred
  *  accounts, with the earliest end, then unverified accounts, then accounts no
  *  lane uses. An account no lane uses goes to that last group whatever its
@@ -235,7 +235,7 @@ export function laneRuntimeIds(resolved: RuntimeResolvedPayload): ReadonlySet<st
 }
 
 /** How {@link groupAccountsByStanding} reads an account: the server's
- *  standing, and whether a lane holds one of its runtimes. Quotas · 지금 and
+ *  standing, and whether a lane holds one of its runtimes. 「지금 실행」 and
  *  Pulse's line read accounts with it, so both count the same ones (D8, D10). */
 export function accountStandingRead(
   scope: ProviderUsageScope,

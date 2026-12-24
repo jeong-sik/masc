@@ -1,5 +1,5 @@
 /**
- * Quotas · 지금, the parts drawn from the server's standing (RFC
+ * 「지금 실행」, the parts drawn from the server's standing (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free):
  * - The Keeper line's 「확인된 계정 없음」 (D2): Keepers whose assigned lane
  *   holds no verified account. It reads accounts, which only an Admin may
@@ -71,9 +71,8 @@ export interface NowStandingsProps {
   readonly onNavigate: (path: string) => void
 }
 
-/** The Keeper line (D2) and the Exact lane line (D12). Their turn counts come
- *  with the turns read; until then each says only how many Keepers or Exact
- *  lanes have no verified account, and only when there is one. An Exact lane
+/** How many Keepers (D2) and Exact lanes (D12) have no verified account, each
+ *  only when there is one. An Exact lane
  *  registry the server could not read is said on its line. */
 export function NowLaneLines(props: NowStandingsProps) {
   const { resolved, accounts } = props
@@ -117,17 +116,15 @@ export function NowLaneLines(props: NowStandingsProps) {
     <div className="qo-section">
       ${keepers.length > 0 && html`
         <p className="qo-keeper-line" data-testid="qo-keeper-line">
-          <span className="qo-keeper-line-label">Keeper</span>
           <button type="button" className="qo-keeper-line-note" data-testid="qo-keepers-without-verified" onClick=${openKeepers}>
-            확인된 계정 없음 <span className="mono tnum">${keepers.length}</span>
+            확인된 계정 없는 Keeper <span className="mono tnum">${keepers.length}</span>
           </button>
         </p>
       `}
       ${(exactLanes.length > 0 || exactUnread !== null) && html`
         <p className="qo-keeper-line" data-testid="qo-exact-lane-line">
-          <span className="qo-keeper-line-label">내부 작업</span>
           ${exactUnread !== null
-            ? html`<span className="qo-now-note" data-testid="qo-exact-lanes-unread">읽지 못했습니다 · ${exactUnread}</span>`
+            ? html`<span className="qo-now-note" data-testid="qo-exact-lanes-unread">내부 작업의 순서를 읽지 못했습니다 · ${exactUnread}</span>`
             : html`
                 <button
                   type="button"
@@ -135,7 +132,7 @@ export function NowLaneLines(props: NowStandingsProps) {
                   data-testid="qo-exact-lanes-without-verified"
                   onClick=${openExactLanes}
                 >
-                  확인된 계정 없음 <span className="mono tnum">${exactLanes.length}</span>
+                  확인된 계정 없는 내부 작업 <span className="mono tnum">${exactLanes.length}</span>
                 </button>
               `}
         </p>

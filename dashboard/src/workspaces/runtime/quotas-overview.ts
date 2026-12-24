@@ -355,7 +355,7 @@ function KeeperCapacityCard(props: {
   `
 }
 
-// ── 제공사별 가용 상태 및 남은 한도 ──
+// ── 제공자별 한도 ──
 
 function resetText(resetsAt: number | null, nowUnix: number): string {
   if (resetsAt === null) return '리셋 시각 없음'
@@ -729,7 +729,7 @@ interface FlatAccountTableRow {
 
 function accountTableColumns(nowUnix: number): readonly DataTableColumn<FlatAccountTableRow>[] {
   return [
-    { id: 'provider', header: '제공사', accessor: (r) => r.poolTitle, sortable: true },
+    { id: 'provider', header: '제공자', accessor: (r) => r.poolTitle, sortable: true },
     { id: 'account', header: '계정', accessor: (r) => r.account.label, sortable: true },
     {
       id: 'status',
@@ -805,7 +805,7 @@ function LimitsSection(props: {
   }
 
   if (read.kind !== 'ready' || view === null) {
-    return html`<${Section} title="제공사별 가용 상태 및 한도" testId="qo-limits">${read.kind !== 'ready' ? readNotice(read) : null}<//>`
+    return html`<${Section} title="제공자별 한도" testId="qo-limits">${read.kind !== 'ready' ? readNotice(read) : null}<//>`
   }
 
   const flatRows: FlatAccountTableRow[] = view.pools.flatMap((pool) =>
@@ -830,7 +830,7 @@ function LimitsSection(props: {
 
   return html`
     <${Section}
-      title="제공사별 가용 상태 및 한도"
+      title="제공자별 한도"
       testId="qo-limits"
       aside=${view.pools.length > 0 && html`
         <span className="qo-totals mono tnum">가용 ${view.usablePoolCount} / ${view.totalPoolCount} 풀</span>

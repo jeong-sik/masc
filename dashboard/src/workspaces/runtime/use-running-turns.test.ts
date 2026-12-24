@@ -8,7 +8,7 @@ const failed: Observed<never> = {
   retryable: true,
 }
 
-describe('the turns read the now tab shows', () => {
+describe('the turns read 「지금 실행」 shows', () => {
   it('shows a failed listing read instead of turns held back as loading', () => {
     expect(shownTurns(failed, observedLoading())).toBe(failed)
   })

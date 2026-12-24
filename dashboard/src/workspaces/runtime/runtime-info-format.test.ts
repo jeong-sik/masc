@@ -130,10 +130,10 @@ describe('runtime-info-format', () => {
 
   it('maps every RuntimeAttemptFailure value to formal Korean labels', () => {
     const expected: Record<RuntimeAttemptFailure, string> = {
-      server_error: '제공사 서버 오류',
-      provider_capacity: '제공사 용량 부족',
+      server_error: '제공자 서버 오류',
+      provider_capacity: '제공자 용량 부족',
       network_transient: '일시적 네트워크 오류',
-      provider_timeout: '제공사 응답 시간 초과',
+      provider_timeout: '제공자 응답 시간 초과',
     }
     for (const [failure, label] of Object.entries(expected) as [RuntimeAttemptFailure, string][]) {
       expect(failedAttemptReasonLabel(failure)).toBe(label)
@@ -250,7 +250,7 @@ describe('runtime info clarity surfaces', () => {
     expect(runtimesEl.textContent).toContain('quota.two')
     expect(runtimesEl.textContent).toContain('키 없음')
     expect(runtimesEl.textContent).not.toContain('설정됨')
-    expect(runtimesEl.textContent).toContain('제공사 응답 시간 초과')
+    expect(runtimesEl.textContent).toContain('제공자 응답 시간 초과')
 
     expect(view.container.querySelectorAll('.rt-impact-group')).toHaveLength(3)
     expect(view.container.querySelector('.rt-impact-chips .kb-chip')?.textContent).toContain('alpha-keeper')

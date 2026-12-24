@@ -59,7 +59,7 @@ async function settle(): Promise<void> {
   await act(async () => { await Promise.resolve() })
 }
 
-describe('the open Exact lane runs the now tab reads (RFC quotas D13)', () => {
+describe('the open Exact lane runs 「지금 실행」 reads (RFC quotas D13)', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     resetAuthStateForTests()

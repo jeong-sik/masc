@@ -22,7 +22,7 @@ const page = (runs: LaneRunSummary[], over: Partial<LaneRunsResponse> = {}): Lan
 const valueOf = (data: LaneRunsResponse, over: Partial<{ refreshError: typeof ERROR }> = {}): Observed<LaneRunsResponse> =>
   ({ kind: 'value', data, stale: false, updatedAt: (NOW - 120) * 1000, ...over })
 
-describe('the Exact lane runs open now on the now tab (RFC quotas D13)', () => {
+describe('the Exact lane runs open now on 「지금 실행」 (RFC quotas D13)', () => {
   let host: HTMLElement
 
   beforeEach(() => {

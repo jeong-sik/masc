@@ -103,7 +103,7 @@ function propsFor(
   }
 }
 
-describe('the now tab accounts by standing', () => {
+describe('the accounts of 「지금 실행」 by standing', () => {
   let host: HTMLElement
 
   beforeEach(() => {

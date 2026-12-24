@@ -73,7 +73,7 @@ const SCOPES = [
   account('exact', ['api.exact'], standingOf('verified')),
   account('key', ['cc.key'], standingOf('blocked_account', 'key_missing')),
   account('new', ['cc.new'], UNVERIFIED),
-  // No lane holds this one, so Quotas · 지금 lists it last and does not
+  // No lane holds this one, so 「지금 실행」 lists it last and does not
   // count it as usable.
   account('spare', ['zai.spare'], standingOf('verified')),
 ]
@@ -102,7 +102,7 @@ describe('Pulse Quotas line (RFC quotas D10)', () => {
     const parts = pulseQuotasLine(TWO_OPEN, operator(), ON_TIME)
     expect(text(parts)).toBe(`턴 열림 2 · 쓸 수 있는 계정 2 · 막힘 1 · 24h 비용 ${formatUsd(1.75)}`)
     expect(part(parts, 'blocked_accounts').tone).toBe('warn')
-    // No account usable is what the now tab shows too: after a restart every
+    // No account usable is what 「지금 실행」 shows too: after a restart every
     // account is 미확인 until a call succeeds, so the line does not alarm.
     const none = pulseQuotasLine(TWO_OPEN, operator({ accounts: observedValue(accounts([SCOPES[3]!])) }), ON_TIME)
     expect(part(none, 'usable_accounts')).toMatchObject({ text: '0', tone: 'plain' })
@@ -170,7 +170,7 @@ describe('Pulse Quotas line (RFC quotas D10)', () => {
   })
 })
 
-describe('Pulse Quotas line against Quotas · 지금', () => {
+describe('Pulse Quotas line against 「지금 실행」', () => {
   let host: HTMLElement | null = null
   afterEach(() => {
     if (host !== null) {
@@ -218,7 +218,7 @@ describe('Pulse Quotas line against Quotas · 지금', () => {
   it.each([
     ['every lane read', resolved],
     ['the Exact lanes unread', resolvedWith({ state: 'unavailable', reason: 'registry offline' })],
-  ])('shows the counts the now tab lists, with %s', (_, resolvedDoc) => {
+  ])('shows the counts 「지금 실행」 lists, with %s', (_, resolvedDoc) => {
     const parts = pulseQuotasLine(TWO_OPEN, operator({ resolved: observedValue(resolvedDoc) }), ON_TIME)
     const now = nowTabCounts(resolvedDoc)
     expect(part(parts, 'usable_accounts').text).toBe(now.usable)

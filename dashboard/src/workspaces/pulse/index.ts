@@ -5,7 +5,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  * - Hero Strip (`Active Keepers`, `Tasks Done/24h & Verify`, `Turns/24h`),
  *   zero empty `0.000 Candle` box.
  * - Quotas line (open turns, usable and blocked accounts, 24h cost) under the
- *   strip, counted as Quotas · 지금 counts them (RFC quotas D10).
+ *   strip, counted as 「지금 실행」 counts them (RFC quotas D10).
  * - Attention Queue Card (pending Approvals / Keeper Asks / Channel Gate /
  *   Goal confirmations / awaiting verifications / Failed Keepers).
  * - Company Fleet 24h Sparklines (`uPlot` synced to global `timeWindow` + 28–36px portrait avatars).

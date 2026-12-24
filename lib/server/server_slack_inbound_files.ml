@@ -117,7 +117,7 @@ let resolve_details ~token ~describe (file : Payload.slack_file) =
   | Slack_preview ->
     let open Result.Syntax in
     let* described = describe ~token ~file_id:file.file_id in
-    Ok (file, None, present described.if_preview_url)
+    Ok (file, None, present described.Slack_file_object.if_preview_url)
   | Original _ ->
     let open Result.Syntax in
     let* described = describe ~token ~file_id:file.file_id in

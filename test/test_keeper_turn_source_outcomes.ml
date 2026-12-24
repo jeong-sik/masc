@@ -275,6 +275,89 @@ let receipts_project_closed_public_schema () =
   check bool "non-object receipt rejected" true
     (Option.is_none (Server_dashboard_http_keeper_api_types.execution_receipt_public_of_json (`String "bad")))
 
+(* Every key path of a JSON value; list items share their list's path. *)
+let rec key_paths prefix = function
+  | `Assoc fields ->
+    List.concat_map
+      (fun (key, value) ->
+         let path = if String.equal prefix "" then key else prefix ^ "." ^ key in
+         path :: key_paths path value)
+      fields
+  | `List values -> List.concat_map (key_paths prefix) values
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> []
+
+(* The writer's own output goes through the projection, so a field added there
+   and not here fails this test instead of vanishing from the trace. *)
+let receipts_keep_every_other_written_field () =
+  let module Receipt = Keeper_execution_receipt in
+  let module Evidence = Keeper_runtime_walk_evidence in
+  let failure =
+    Evidence.observe_failure ~runtime_id:"primary-runtime" ~attempt:0
+      ~dispatch:Runtime_attempt_dispatch.Dispatched
+      (Agent_core.Error.Provider
+         (Llm_provider.Error.NetworkError
+            { provider = "private-provider"
+            ; kind = Llm_provider.Http_client.Connection_refused
+            ; timeout_phase = None
+            ; detail = "connection closed"
+            }))
+  in
+  let retry : Keeper_error_classify.degraded_retry =
+    { next_runtime = "second-runtime"; fallback_reason = Keeper_error_classify.Rate_limit }
+  in
+  let receipt : Receipt.t =
+    { keeper_name
+    ; trace_id
+    ; turn_count = Some 7
+    ; agent_core_turn_count = Some 2
+    ; current_task_id = Some "task-1"
+    ; outcome = `Ok
+    ; terminal_reason = Keeper_terminal_reason.Completed
+    ; response_text_present = true
+    ; completion_contract_result = Receipt.Completion_observation_unknown
+    ; actionable_signal = None
+    ; tool_surface = { turn_lane = Keeper_agent_tool_surface.Lane_tool_optional }
+    ; sandbox_kind = Keeper_types_profile_sandbox.Remote_ssh
+    ; sandbox_root = Some "/sandbox"
+    ; network_mode = Keeper_types_profile_sandbox.Network_none
+    ; runtime_id = "primary-runtime"
+    ; runtime_selected_model = Some "private-model"
+    ; runtime_attempt_count = 1
+    ; runtime_lane_attempt_count = 1
+    ; runtime_lane_evidence =
+        Some { Evidence.failures = [ failure ]; terminal = Evidence.Terminal_not_observed }
+    ; runtime_fallback_applied = false
+    ; runtime_outcome = Receipt.Runtime_completed
+    ; agent_core_internal_runtime_allowed = true
+    ; degraded_retry_applied = Some retry
+    ; degraded_retry_deferred = Some retry
+    ; stop_reason = None
+    ; error_kind = None
+    ; error_message = Some "one attempt failed"
+    ; started_at = "2026-12-24T00:00:00Z"
+    ; ended_at = "2026-12-24T00:00:01Z"
+    ; extra_system_context_digest = Some "digest"
+    ; extra_system_context_injected_size = Some 1
+    ; extra_system_context_computed_size = Some 2
+    }
+  in
+  let written = Receipt.to_json receipt in
+  let shown =
+    match Server_dashboard_http_keeper_api_types.execution_receipt_public_of_json written with
+    | Some receipt -> Server_dashboard_http_keeper_api_types.execution_receipt_public_to_json receipt
+    | None -> fail "expected typed public receipt"
+  in
+  let shown_paths = key_paths "" shown in
+  let dropped =
+    List.filter (fun path -> not (List.mem path shown_paths)) (key_paths "" written)
+    |> List.sort_uniq String.compare
+  in
+  check bool "the failure names its provider" true
+    (List.exists (String.ends_with ~suffix:".provider") dropped);
+  check (list string) "only the provider and model identities are left out"
+    [ "runtime.lane_evidence.failures.failure.cause.provider"; "runtime.selected_model" ]
+    dropped
+
 let retained_trace_window () = with_source (fun config ->
   let selection = enqueue config in
   start config 7 selection;
@@ -360,6 +443,7 @@ let () = run "keeper turn source outcomes"
       ; test_case "partial reads preserve positives and repeated starts remain ambiguous" `Quick partial_ledger_and_manifest
       ; test_case "receipts match the requested turn within its trace" `Quick receipts_belong_to_requested_turn
       ; test_case "receipts project only declared public fields" `Quick receipts_project_closed_public_schema
+      ; test_case "receipts keep every other field the writer records" `Quick receipts_keep_every_other_written_field
       ; test_case "retained trace evidence has one bounded window" `Quick retained_trace_window
       ; test_case "cancelled source is not a completed turn" `Quick cancelled_source
       ; test_case "misplaced evidence is unavailable" `Quick misplaced_ledger

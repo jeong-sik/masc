@@ -288,6 +288,9 @@ type public_execution_receipt =
   ; pr_extra_system_context_computed_size : int public_field
   }
 
+(* A value of another shape is left out like a missing one, so the log is what
+   tells a changed writer from a field that was never written. Only the key is
+   named: the value was not checked. *)
 let decode_field decode key fields =
   match List.assoc_opt key fields with
   | None -> Absent
@@ -295,7 +298,11 @@ let decode_field decode key fields =
   | Some value ->
     (match decode value with
      | Some decoded -> Present decoded
-     | None -> Absent)
+     | None ->
+       Log.Keeper.warn
+         "execution receipt field %s has an unexpected shape and is left out of the runtime trace"
+         key;
+       Absent)
 
 let decode_string = function
   | `String value -> Some value
@@ -484,6 +491,23 @@ let encode_string_list values = `List (List.map encode_string values)
 let assoc_of_fields items =
   `Assoc (List.filter_map (fun item -> item) items)
 
+(* The evidence codec records which provider and model a failure named. The
+   trace leaves those two fields out, at any depth, as it does
+   [runtime.selected_model]. *)
+let encode_lane_evidence evidence =
+  let rec without_identity = function
+    | `Assoc fields ->
+      `Assoc
+        (List.filter_map
+           (function
+             | ("provider" | "model"), _ -> None
+             | key, value -> Some (key, without_identity value))
+           fields)
+    | `List values -> `List (List.map without_identity values)
+    | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _) as value -> value
+  in
+  without_identity (Keeper_runtime_walk_evidence.to_yojson evidence)
+
 let encode_degraded_retry (value : public_degraded_retry) =
   assoc_of_fields
     [ encode_field encode_string "runtime" value.dr_runtime
@@ -495,8 +519,7 @@ let encode_receipt_runtime (value : public_receipt_runtime) =
     [ encode_field encode_string "name" value.rt_name
     ; encode_field encode_int "attempt_count" value.rt_attempt_count
     ; encode_field encode_int "lane_attempt_count" value.rt_lane_attempt_count
-    ; encode_field Keeper_runtime_walk_evidence.to_yojson "lane_evidence"
-        value.rt_lane_evidence
+    ; encode_field encode_lane_evidence "lane_evidence" value.rt_lane_evidence
     ; encode_field encode_bool "fallback_applied" value.rt_fallback_applied
     ; encode_field encode_string "outcome" value.rt_outcome
     ; encode_field encode_bool "agent_core_internal_runtime_allowed"

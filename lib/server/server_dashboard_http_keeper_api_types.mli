@@ -145,9 +145,12 @@ val unique_present_paths : string option list -> string list
 
 type public_execution_receipt
 (** Typed closed-schema public projection of a persisted keeper execution
-    receipt. Decodes only explicitly declared public fields and omits private
-    provider/model identities (such as [runtime.selected_model]) and any
-    unrecognized keys without substring matching. *)
+    receipt. Decodes only explicitly declared public fields and drops every
+    other key without substring matching. It leaves out
+    [runtime.selected_model] and, inside [runtime.lane_evidence], the
+    [provider] and [model] fields of a failure. Runtime IDs and error text are
+    returned as recorded and may name a provider. A declared field whose value
+    has an unexpected shape is left out with a warning in the log. *)
 
 val execution_receipt_public_of_json :
   Yojson.Safe.t -> public_execution_receipt option

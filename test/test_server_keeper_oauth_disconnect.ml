@@ -1431,7 +1431,7 @@ let test_google_drive_quota_route_and_cache () =
     seen_token := access_token;
     Ok
       ( 200
-      , {|{"storageQuota":{"limit":"32985348833280","usage":"177533083345","usageInDrive":"121591883199","usageInDriveTrash":"0"},"user":{"displayName":"You Sleep When","emailAddress":"default@example.com"}}|}
+      , {|{"storageQuota":{"limit":"32985348833280","usage":"177533083345","usageInDrive":"121591883199","usageInDriveTrash":"0"},"user":{"displayName":"Example User","emailAddress":"default@example.com"}}|}
       )
   in
   let transports =

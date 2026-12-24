@@ -11,6 +11,7 @@ import asyncio
 import base64
 from datetime import datetime
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -2688,6 +2689,33 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(req_body["model_id"], "eleven_multilingual_v2")
         self.assertLessEqual(req_body["voice_settings"]["stability"], 0.25)
         self.assertGreaterEqual(req_body["voice_settings"]["style"], 0.85)
+
+    async def test_commercial_spot_asks_for_the_set_model_in_its_own_delivery(self):
+        # The spot test above needs ffmpeg and skips without it. The request
+        # leaves before any audio is encoded, so it is checked here alone.
+        requests = []
+
+        def answer(req, timeout):
+            requests.append(json.loads(req.data))
+            return io.BytesIO(b"speech")
+
+        synth = VoiceSynthesizer(
+            self.store.audio_dir,
+            voice_snapshot={"host-a": "HostVoice12345678"},
+            elevenlabs_model="set-by-the-station",
+        )
+        synth.ffmpeg = synth.ffprobe = None
+        with patch.dict(os.environ, {"ELEVENLABS_API_KEY": "test-key"}), \
+             patch("urllib.request.urlopen", side_effect=answer):
+            spot, _ = await synth.synthesize_spot("host-a", "Dumplings at midnight!", kind="ad")
+            talk, _ = await synth.synthesize("host-a", "Dumplings at midnight!")
+        self.assertIsNotNone(spot)
+        self.assertIsNotNone(talk)
+        spot_request, talk_request = requests
+        self.assertEqual(spot_request["model_id"], "set-by-the-station")
+        self.assertEqual(talk_request["model_id"], "set-by-the-station")
+        self.assertLess(spot_request["voice_settings"]["stability"], talk_request["voice_settings"]["stability"])
+        self.assertGreater(spot_request["voice_settings"]["style"], talk_request["voice_settings"]["style"])
 
     async def test_script_history_endpoint_filters_paginates_and_renders_in_ui(self):
         from models import SegmentStatus

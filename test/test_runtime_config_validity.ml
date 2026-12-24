@@ -5836,7 +5836,7 @@ let typesafeai_table =
    ]\n\
    board_attention = false\nboard_attention_confidence_floor = 0.45\n\
    context_review = true\nskill_applicability = true\nworkspace_memory_selection_enabled = true\n\
-   excluded_keepers = [\"kidsnote-slack-context-collector\", \"other\"]\n"
+   excluded_keepers = [\"workplace-chat-context-collector\", \"other\"]\n"
 ;;
 
 let typesafeai_document text =
@@ -5891,7 +5891,7 @@ let test_typesafeai_reads_the_whole_table () =
     check bool "Skill applicability enabled" true t.Runtime_schema.skill_applicability;
     check bool "Shared memory selection enabled" true t.Runtime_schema.workspace_memory_selection_enabled;
     check (list string) "excluded keepers, in order"
-      [ "kidsnote-slack-context-collector"; "other" ]
+      [ "workplace-chat-context-collector"; "other" ]
       t.Runtime_schema.excluded_keepers
 ;;
 
@@ -6014,7 +6014,7 @@ let test_typesafeai_reads_a_left_out_key_from_the_shipped_table () =
     check (float 0.0) "the shipped board_attention_confidence_floor" 0.45
       t.Runtime_schema.board_attention_confidence_floor;
     check (list string) "the shipped excluded_keepers"
-      [ "kidsnote-slack-context-collector"; "other" ]
+      [ "workplace-chat-context-collector"; "other" ]
       t.Runtime_schema.excluded_keepers
 ;;
 

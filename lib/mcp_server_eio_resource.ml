@@ -919,12 +919,6 @@ module For_testing = struct
     filter_ordinary_snapshot_for_reader ?base_path ~reader snap
 end
 
-(* A page's header sits at the top, so the listing reads only this many bytes
-   of a page to find it, not the whole file (task-2309). A page larger than
-   this whose header still does not read from the prefix falls back to the
-   whole file, so a header longer than the bound is listed exactly as before. *)
-let frontmatter_read_limit = 8192
-
 let regular_file_size_nofollow path =
   match Unix.lstat path with
   | st ->
@@ -932,48 +926,6 @@ let regular_file_size_nofollow path =
     then Some st.Unix.st_size
     else None
   | exception Unix.Unix_error _ -> None
-;;
-
-let read_listing_header ~path ~size =
-  if size > Tool_wiki.max_page_bytes
-  then raise (Sys_error "wiki page exceeds max_page_bytes")
-  else if size <= frontmatter_read_limit
-  then (
-    match Tool_wiki.load_regular_page path with
-    | Ok content -> content
-    | Error detail -> raise (Sys_error detail))
-  else (
-    let fd =
-      try Tool_blob_store.open_readonly_nofollow_nonblock path with
-      | Unix.Unix_error (err, op, _) ->
-        raise (Sys_error (Printf.sprintf "%s: %s" op (Unix.error_message err)))
-    in
-    let prefix =
-      let ic =
-        try Unix.in_channel_of_descr fd with
-        | exn ->
-          let bt = Printexc.get_raw_backtrace () in
-          (try Unix.close fd with Unix.Unix_error _ -> ());
-          Printexc.raise_with_backtrace exn bt
-      in
-      Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () ->
-        let st =
-          try Unix.fstat fd with
-          | Unix.Unix_error (err, op, _) ->
-            raise (Sys_error (Printf.sprintf "%s: %s" op (Unix.error_message err)))
-        in
-        if st.st_kind <> Unix.S_REG || st.st_size > Tool_wiki.max_page_bytes
-        then raise (Sys_error "wiki page is not a bounded regular file");
-        let buf = Bytes.create frontmatter_read_limit in
-        let n = input ic buf 0 frontmatter_read_limit in
-        Bytes.sub_string buf 0 n)
-    in
-    match Tool_wiki.parse_frontmatter prefix with
-    | Ok _ -> prefix
-    | Error _ ->
-      (match Tool_wiki.load_regular_page path with
-       | Ok full -> full
-       | Error detail -> raise (Sys_error detail)))
 ;;
 
 (* The log is append-only and grows without bound, so an explicit read returns
@@ -1033,9 +985,10 @@ let read_log_tail ~path ~size =
 ;;
 
 (* One listed resource per page, or [None] when the name is not a valid page
-   topic or the file vanished. The URI comes from the validated topic, never
-   from concatenating the file name. The size is a stat, so a page's body is
-   not read to list it. *)
+   topic or the file vanished. A page that does not read is listed by its file
+   with the reason. The URI comes from the validated topic, never from
+   concatenating the file name. The size is a stat, so a page's body is not
+   read to list it. *)
 let page_resource path : Mcp_server.mcp_resource option =
   let file = Filename.basename path in
   let topic = Filename.chop_suffix file ".md" in
@@ -1046,30 +999,31 @@ let page_resource path : Mcp_server.mcp_resource option =
      | None -> None
      | Some size when size > Tool_wiki.max_page_bytes -> None
      | Some size ->
-       (match read_listing_header ~path ~size with
-        | exception (Sys_error _ | Unix.Unix_error _) -> None
-        | content ->
-          let uri = "masc://" ^ wiki_topic_prefix ^ topic in
-          (match Tool_wiki.parse_frontmatter content with
-           | Ok (fm : Tool_wiki.frontmatter) ->
-             Some
-               (Mcp_server.make_resource
-                  ~title:(fm.title :> string)
-                  ~size
-                  ~uri
-                  ~name:topic
-                  ~description:(fm.summary :> string)
-                  ~mime_type:"text/markdown"
-                  ())
-           | Error error ->
-             Some
-               (Mcp_server.make_resource
-                  ~size
-                  ~uri
-                  ~name:file
-                  ~description:(Tool_wiki.frontmatter_error_to_string error)
-                  ~mime_type:"text/markdown"
-                  ()))))
+       let uri = "masc://" ^ wiki_topic_prefix ^ topic in
+       let unreadable reason =
+         Some
+           (Mcp_server.make_resource
+              ~size
+              ~uri
+              ~name:file
+              ~description:reason
+              ~mime_type:"text/markdown"
+              ())
+       in
+       (match Tool_wiki.read_frontmatter_cached path with
+        | Error Tool_wiki.Gone -> None
+        | Error (Tool_wiki.Unopened reason) -> unreadable reason
+        | Ok (Error error) -> unreadable (Tool_wiki.frontmatter_error_to_string error)
+        | Ok (Ok (fm : Tool_wiki.frontmatter)) ->
+          Some
+            (Mcp_server.make_resource
+               ~title:(fm.title :> string)
+               ~size
+               ~uri
+               ~name:topic
+               ~description:(fm.summary :> string)
+               ~mime_type:"text/markdown"
+               ())))
 ;;
 
 (* One listed resource per wiki page. The pages are otherwise reachable only
@@ -1293,26 +1247,23 @@ let handle_read_resource_eio ~sender state id params =
               let strip_frontmatter content =
                 String.trim (Frontmatter.parse content).Frontmatter.body
               in
-              if not (Sys.file_exists wiki_dir) then
-                if topic <> "" then ("text/plain", None)
-                else if is_json then
-                  ("application/json", Some (Yojson.Safe.to_string
-                    (`Assoc [ ("documents", `List []); ("count", `Int 0) ])))
-                else ("text/markdown", Some "Wiki is empty.")
-              else begin
               let topic_of path = Filename.chop_suffix (Filename.basename path) ".md" in
               let uri_of path = "masc://wiki/" ^ topic_of path in
-              (* The same header rules as the wiki tools: a document that
-                 does not read is named with its reason, never given a title
-                 or a source it does not have. A file that vanishes between
-                 the listing and the read (or is swapped to a symlink or exceeds
-                 [Tool_wiki.max_page_bytes]) is left out, as the tools do. *)
+              let header_of content =
+                Tool_wiki.parse_frontmatter content
+                |> Result.map_error Tool_wiki.frontmatter_error_to_string
+              in
+              (* The same rules as the wiki tools: a document that does not
+                 open, or whose header does not read, is named with its reason,
+                 never given a title or a source it does not have. A file that
+                 vanishes between the listing and the read is left out. *)
               let read_documents () =
                 Tool_wiki.list_pages ~base_path
                 |> List.filter_map (fun path ->
-                  match Tool_wiki.load_regular_page path with
-                  | Ok content -> Some (path, Tool_wiki.parse_frontmatter content)
-                  | Error _ -> None)
+                  match Tool_wiki.read_page path with
+                  | Ok content -> Some (path, header_of content)
+                  | Error (Tool_wiki.Unopened reason) -> Some (path, Error reason)
+                  | Error Tool_wiki.Gone -> None)
               in
               let metadata_fields (fm : Tool_wiki.frontmatter) =
                 [ ("title", `String (fm.title :> string))
@@ -1324,9 +1275,7 @@ let handle_read_resource_eio ~sender state id params =
                 ; ("tags", `List (List.map (fun (t : Tool_wiki.Tag.t) -> `String (t :> string)) fm.tags))
                 ]
               in
-              let unreadable_fields error =
-                [ ("unreadable", `String (Tool_wiki.frontmatter_error_to_string error)) ]
-              in
+              let unreadable_fields reason = [ ("unreadable", `String reason) ] in
               (* [topic] arrives from the client's URI. Resolving it against
                  the listing rather than concatenating it onto [wiki_dir]
                  means a topic like [../../secrets] has nothing to match:
@@ -1345,9 +1294,9 @@ let handle_read_resource_eio ~sender state id params =
                       else " -- " ^ String.concat ", " (List.map (fun (t : Tool_wiki.Tag.t) -> "`" ^ (t :> string) ^ "`") fm.tags) in
                     Printf.sprintf "- **%s** -- `%s` (%s)%s" (fm.title :> string) (uri_of path)
                       (Tool_wiki.source_to_string fm.source) tag_str
-                  | Error error ->
-                    Printf.sprintf "- %s -- `%s`"
-                      (Tool_wiki.describe_unreadable path error) (uri_of path)
+                  | Error reason ->
+                    Printf.sprintf "- %s (%s) -- `%s`"
+                      (Filename.basename path) reason (uri_of path)
                 ) (read_documents ()) in
                 let body = if entries = [] then "Wiki is empty."
                   else "# Wiki index\n\n" ^ String.concat "\n" entries ^ "\n"
@@ -1358,7 +1307,7 @@ let handle_read_resource_eio ~sender state id params =
                   let described =
                     match header with
                     | Ok fm -> metadata_fields fm
-                    | Error error -> unreadable_fields error
+                    | Error reason -> unreadable_fields reason
                   in
                   `Assoc
                     ((("topic", `String (topic_of path)) :: described)
@@ -1374,13 +1323,14 @@ let handle_read_resource_eio ~sender state id params =
                 | Some path ->
                   (* Re-verify lstat S_REG + O_NOFOLLOW + max_page_bytes at read
                      time so symlinks and oversized files can never be served. *)
-                  (match Tool_wiki.load_regular_page path with
-                   | Error _ -> ("application/json", None)
+                  (match Tool_wiki.read_page path with
+                   | Error Tool_wiki.Gone -> ("application/json", None)
+                   | Error (Tool_wiki.Unopened reason) -> raise (Sys_error reason)
                    | Ok raw ->
                      let described =
-                       match Tool_wiki.parse_frontmatter raw with
+                       match header_of raw with
                        | Ok fm -> metadata_fields fm
-                       | Error error -> unreadable_fields error
+                       | Error reason -> unreadable_fields reason
                      in
                      let json =
                        `Assoc
@@ -1392,9 +1342,10 @@ let handle_read_resource_eio ~sender state id params =
               end else begin
                 match wiki_page_path topic with
                 | Some path ->
-                  (match Tool_wiki.load_regular_page path with
+                  (match Tool_wiki.read_page path with
                    | Ok content -> ("text/markdown", Some content)
-                   | Error _ -> ("text/markdown", None))
+                   | Error (Tool_wiki.Unopened reason) -> raise (Sys_error reason)
+                   | Error Tool_wiki.Gone -> ("text/markdown", None))
                 | None when String.equal topic wiki_log_topic ->
                   (* The log is not a page, so the listing above has no
                      entry for it. The path is the constant file name, never
@@ -1407,7 +1358,6 @@ let handle_read_resource_eio ~sender state id params =
                      ("text/markdown", Some (read_log_tail ~path:log_path ~size:st.Unix.st_size))
                    | _ -> ("text/markdown", None))
                  | None -> ("text/markdown", None)
-               end
                end)
            with
            | read -> Ok (match read with _, None -> None | mime_type, Some text -> Some (mime_type, text))

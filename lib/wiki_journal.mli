@@ -31,12 +31,12 @@ type entry =
       }
   | Unreadable of
       { file : string
-      ; reason : string  (** Why its header does not read. *)
+      ; reason : string  (** Why it did not open or its header does not read. *)
       }
 
 val render_entry : entry -> string
 (** One entry's line: [- \[title\](file) — summary] for a page,
-    [- file (reason)] for a file whose header does not read. *)
+    [- file (reason)] for a file that does not read. *)
 
 val render_index : entry list -> string
 (** The heading and one {!render_entry} line per entry in the order given. No

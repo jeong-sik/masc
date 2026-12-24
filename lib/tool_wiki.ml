@@ -129,6 +129,23 @@ let load_regular_page path =
        Error (Printf.sprintf "%s: %s" operation (Unix.error_message error)))
 ;;
 
+type unread =
+  | Gone
+  | Unopened of string
+
+(* Asked again after the failed read: anything but a regular file in its place
+   is no page any more. A stat that fails for another reason than "no such
+   file" cannot say that the page is gone. *)
+let unread path message =
+  match Unix.lstat path with
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Gone
+  | { Unix.st_kind; _ } when st_kind <> Unix.S_REG -> Gone
+  | _ | exception Unix.Unix_error _ ->
+    Unopened (sprintf "the file could not be opened: %s" message)
+;;
+
+let read_page path = Result.map_error (unread path) (load_regular_page path)
+
 (* Verify that neither [<base>/.masc] nor [<base>/.masc/wiki] is a symlink or
    non-directory file. Returns [Ok `Missing] if either directory does not yet
    exist, [Ok `Present] if both exist as real directories, or [Error msg] on
@@ -155,7 +172,8 @@ let verify_wiki_root_is_regular_dir ~base_path =
 
 (* Every regular page file in the wiki, in name order. Only the wiki's own two
    files ([index.md], [log.md]) are left out; symlinks, directories, non-regular
-   files, and oversized files above [max_page_bytes] are excluded via [lstat]. *)
+   files, and oversized files above [max_page_bytes] are excluded via [lstat].
+   An [lstat] that fails on a file that is still there fails the listing. *)
 let list_pages ~base_path =
   let dir = wiki_root ~base_path in
   match verify_wiki_root_is_regular_dir ~base_path with
@@ -176,13 +194,16 @@ let list_pages ~base_path =
            && entry_st.Unix.st_size <= max_page_bytes
         then Some full
         else None
-      | exception Unix.Unix_error _ -> None)
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+      | exception Unix.Unix_error (error, operation, _) ->
+        raise
+          (Sys_error (sprintf "%s: %s: %s" full operation (Unix.error_message error))))
 
 (* What the index says about each file: a page gives its title and summary,
-   a file whose header does not read gives the reason. Reads at most
-   [frontmatter_read_limit] header bytes and caches parsed frontmatter in
-   memory keyed by [(path, mtime, size)]. A file that vanishes between the
-   listing and the read, or is a symlink/oversized file, is left out. *)
+   a file that does not open or whose header does not read gives the reason.
+   Reads at most [frontmatter_read_limit] header bytes and caches parsed
+   frontmatter in memory keyed by [(path, mtime, size)]. A file that vanishes
+   between the listing and the read is left out. *)
 let frontmatter_read_limit = 8192
 
 type cached_frontmatter = {
@@ -202,17 +223,14 @@ let invalidate_frontmatter_cache path =
     Hashtbl.remove frontmatter_cache path)
 
 let read_frontmatter_cached path =
+  let uncached () =
+    invalidate_frontmatter_cache path;
+    Result.map parse_frontmatter (read_page path)
+  in
   match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-    invalidate_frontmatter_cache path;
-    None
-  | exception (Unix.Unix_error _ | Sys_error _) -> None
-  | { Unix.st_kind; _ } when st_kind <> Unix.S_REG ->
-    invalidate_frontmatter_cache path;
-    None
-  | { Unix.st_size = size; _ } when size < 0 || size > max_page_bytes ->
-    invalidate_frontmatter_cache path;
-    None
+  | exception Unix.Unix_error _ -> uncached ()
+  | { Unix.st_kind; st_size = size; _ }
+    when st_kind <> Unix.S_REG || size < 0 || size > max_page_bytes -> uncached ()
   | { Unix.st_mtime = mtime; st_size = size; _ } ->
     let cached =
       Stdlib.Mutex.protect frontmatter_cache_mutex (fun () ->
@@ -227,7 +245,7 @@ let read_frontmatter_cached path =
         | Some _ | None -> None)
     in
     (match cached with
-     | Some result -> Some result
+     | Some parsed -> Ok parsed
      | None ->
        let len = Int.min (Int.max 0 size) frontmatter_read_limit in
        let slice_res =
@@ -245,19 +263,18 @@ let read_frontmatter_cached path =
                with
                | Sys_error detail -> Error detail)
        in
-       (match slice_res with
-        | Error _ -> None
-        | Ok slice ->
-          let parsed =
-            match parse_frontmatter slice with
-            | Ok _ as ok -> ok
-            | Error _ as err ->
-              if size > frontmatter_read_limit then
-                (match load_regular_page path with
-                 | Ok full -> parse_frontmatter full
-                 | Error _ -> err)
-              else err
-          in
+       let read =
+         match slice_res with
+         | Error message -> Error (unread path message)
+         | Ok slice ->
+           (match parse_frontmatter slice with
+            | Error _ when size > frontmatter_read_limit ->
+              Result.map parse_frontmatter (read_page path)
+            | (Ok _ | Error _) as parsed -> Ok parsed)
+       in
+       (match read with
+        | Error _ as unread -> unread
+        | Ok parsed ->
           (match Unix.lstat path with
            | st2 ->
              if st2.Unix.st_kind = Unix.S_REG
@@ -287,19 +304,20 @@ let read_frontmatter_cached path =
                    path
                    { mtime; size; parsed; last_accessed })
            | exception Unix.Unix_error _ -> ());
-          Some parsed))
+          Ok parsed))
 
 let index_entries ~base_path =
   list_pages ~base_path
   |> List.filter_map (fun path ->
     let file = Filename.basename path in
     match read_frontmatter_cached path with
-    | None -> None
-    | Some (Ok fm) ->
+    | Error Gone -> None
+    | Error (Unopened reason) -> Some (Wiki_journal.Unreadable { file; reason })
+    | Ok (Ok fm) ->
       Some
         (Wiki_journal.Page
            { file; title = (fm.title :> string); summary = (fm.summary :> string) })
-    | Some (Error error) ->
+    | Ok (Error error) ->
       Some
         (Wiki_journal.Unreadable
            { file; reason = frontmatter_error_to_string error }))
@@ -327,6 +345,19 @@ let topic_required ~tool_name ~start_time =
 
 let query_required ~tool_name ~start_time =
   workflow_err ~tool_name ~start_time "query is required"
+
+(* A page that did not open may be the one that was asked for, so the answer
+   names it. *)
+let with_unopened answer unopened =
+  match unopened with
+  | [] -> answer
+  | _ :: _ ->
+    sprintf "%s\n\nNot checked:\n%s" answer
+      (unopened
+       |> List.map (fun (path, reason) ->
+         Wiki_journal.render_entry
+           (Wiki_journal.Unreadable { file = Filename.basename path; reason }))
+       |> String.concat "\n")
 
 (* Free-form wiki content remains opaque text. *)
 let text_ok ~tool_name ~start_time body : Tool_result.result =
@@ -369,9 +400,9 @@ let handle_read ~tool_name ~start_time ctx args : Tool_result.result =
     let files = list_pages ~base_path:ctx.base_path in
     let title_matches_cached path =
       match read_frontmatter_cached path with
-      | Some (Ok fm) ->
+      | Ok (Ok fm) ->
         String_util.contains_substring (String.lowercase_ascii (fm.title :> string)) topic_lc
-      | Some (Error _) | None -> false
+      | Ok (Error _) | Error (Gone | Unopened _) -> false
     in
     let is_exact_name path =
       let file_lc = String.lowercase_ascii (Filename.basename path) in
@@ -389,8 +420,16 @@ let handle_read ~tool_name ~start_time ctx args : Tool_result.result =
     in
     match matched with
     | None ->
+        let unopened =
+          List.filter_map
+            (fun path ->
+              match read_frontmatter_cached path with
+              | Error (Unopened reason) -> Some (path, reason)
+              | Error Gone | Ok (Ok _ | Error _) -> None)
+            files
+        in
         workflow_err ~tool_name ~start_time
-          (sprintf "No page matching '%s'" topic)
+          (with_unopened (sprintf "No page matching '%s'" topic) unopened)
     | Some path ->
         (match load_regular_page path with
          | Ok content ->
@@ -948,11 +987,17 @@ let handle_search ~tool_name ~start_time ctx args : Tool_result.result =
   if String.equal query "" then query_required ~tool_name ~start_time
   else begin
     let docs = list_pages ~base_path:ctx.base_path in
-    let pages = List.filter_map (fun path ->
-      match load_regular_page path with
+    let read = List.map (fun path -> path, read_page path) docs in
+    let pages = List.filter_map (fun (path, read) ->
+      match read with
       | Ok content -> Some (path, content, searchable_text content)
-      | Error _ -> None
-    ) docs in
+      | Error (Gone | Unopened _) -> None
+    ) read in
+    let unopened = List.filter_map (fun (path, read) ->
+      match read with
+      | Error (Unopened reason) -> Some (path, reason)
+      | Error Gone | Ok _ -> None
+    ) read in
     (* The corpus for the relevance score is every page, not only the matches,
        so a word found in nearly every page weighs little. *)
     let scores = Wiki_rank.scores ~query (List.map (fun (_, _, text) -> text) pages) in
@@ -983,13 +1028,13 @@ let handle_search ~tool_name ~start_time ctx args : Tool_result.result =
       |> List.map (fun (_, (_, line)) -> line)
     in
     let matches = closest_first whole @ closest_first terms in
-    if Stdlib.List.length matches = 0 then
-      text_ok ~tool_name ~start_time
-        (sprintf "No pages matching '%s'" query)
-    else
-      text_ok ~tool_name ~start_time
-        (sprintf "## Search Results (%d)\n\n%s"
-           (List.length matches) (String.concat "\n" matches))
+    let answer =
+      if Stdlib.List.length matches = 0 then sprintf "No pages matching '%s'" query
+      else
+        sprintf "## Search Results (%d)\n\n%s"
+          (List.length matches) (String.concat "\n" matches)
+    in
+    text_ok ~tool_name ~start_time (with_unopened answer unopened)
   end
 
 (* The nodes the lint reads: one per page file [list_pages] names, a readable
@@ -1002,20 +1047,9 @@ let lint_nodes ~base_path =
   list_pages ~base_path
   |> List.filter_map (fun path ->
     let file = Filename.basename path in
-    match load_regular_page path with
-    | Error message ->
-      (* Gone between the listing and the read: not a page any more. Still
-         there but not opened (permissions, symlink swap, I/O): a page that
-         does not read, not a page that does not exist. *)
-      (match Unix.lstat path with
-       | st ->
-         if st.Unix.st_kind = Unix.S_REG
-         then
-           Some
-             (Wiki_graph.Unreadable
-                { file; reason = Printf.sprintf "the file could not be opened: %s" message })
-         else None
-       | exception Unix.Unix_error _ -> None)
+    match read_page path with
+    | Error Gone -> None
+    | Error (Unopened reason) -> Some (Wiki_graph.Unreadable { file; reason })
     | Ok content ->
       (match parse_frontmatter content with
        | Ok frontmatter ->

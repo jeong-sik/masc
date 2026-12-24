@@ -102,10 +102,6 @@ val parse_frontmatter : string -> (frontmatter, frontmatter_error) result
 val frontmatter_error_to_string : frontmatter_error -> string
 (** The reason as a reader sees it. An unknown [source] is quoted as written. *)
 
-val describe_unreadable : string -> frontmatter_error -> string
-(** [describe_unreadable path error] is ["<basename> (<reason>)"], the line
-    every wiki surface prints for a page that does not read. *)
-
 val page_path : base_path:string -> string -> string
 (** [page_path ~base_path page] is [<wiki_root>/<page>.md]. *)
 
@@ -131,14 +127,23 @@ val frontmatter_read_limit : int
     header does not finish within the prefix fall back to reading the full
     file before caching. *)
 
+(** Why a file {!list_pages} named gave nothing. *)
+type unread =
+  | Gone
+      (** It vanished, or something else than a regular file took its place. *)
+  | Unopened of string
+      (** It is there and did not open: the reason, as every wiki surface
+          prints it. It is a page that does not read, not a page that does not
+          exist. *)
+
 val read_frontmatter_cached :
-  string -> (frontmatter, frontmatter_error) result option
+  string -> ((frontmatter, frontmatter_error) result, unread) result
 (** Read and parse frontmatter from a page path (reading up to
     {!frontmatter_read_limit} bytes first and falling back to the full file
     when larger frontmatter fails to parse from the prefix), memoized in memory
     by [(path, mtime, size)] (external writes that leave both [mtime] and byte
-    size identical are indistinguishable by the stat key). Returns [None] when
-    the file is absent or unreadable. *)
+    size identical are indistinguishable by the stat key). A file that did not
+    open is not memoized. *)
 
 val max_page_bytes : int
 (** Hard upper byte cap (512 KiB) for a single wiki Markdown page read via
@@ -149,6 +154,9 @@ val load_regular_page : string -> (string, string) result
     [O_NOFOLLOW] + [fstat] [S_REG]) and enforce {!max_page_bytes}. Returns
     [Error reason] on symlinks, non-regular files, oversized files, or I/O
     failures. *)
+
+val read_page : string -> (string, unread) result
+(** {!load_regular_page} for a file {!list_pages} named. *)
 
 val list_pages : base_path:string -> string list
 (** Every regular [.md] file directly under {!wiki_root} (verified via
@@ -162,9 +170,9 @@ val list_pages : base_path:string -> string list
 val read_index_entries :
   base_path:string -> (Wiki_journal.entry list, string) result
 (** What [masc_wiki_list] lists, built from the pages on this call, not read
-    from [index.md]: one entry per file in name order. [Ok []] when the wiki
-    has no page or no directory. [Error] carries why the wiki directory could
-    not be listed. *)
+    from [index.md]: one entry per file in name order, a file that did not open
+    included. [Ok []] when the wiki has no page or no directory. [Error]
+    carries why the wiki directory could not be listed. *)
 
 (** {1 Context} *)
 
@@ -191,7 +199,8 @@ val handle_read : tool_name:string -> start_time:Tool_timing.started -> context 
     the first page whose Markdown filename contains [topic] or, for a page
     whose frontmatter reads, whose [title] contains it.
     Failure classes: [Workflow_rejection] when [topic] is missing or
-    no page matches; [Runtime_failure] when read I/O fails;
+    no page matches, naming the pages that did not open and so were not
+    compared by title; [Runtime_failure] when read I/O fails;
     [Ok] with ["## <basename>\n\n<content>"] in [data.text], the heading
     carrying the reason when the frontmatter does not read. *)
 
@@ -201,7 +210,8 @@ val handle_search : tool_name:string -> start_time:Tool_timing.started -> contex
     against page content).
     Failure classes: [Workflow_rejection] when [query] is missing.
     [Ok] always carries a Markdown bullet list or "No pages
-    matching ..." in [data.text]. *)
+    matching ..." in [data.text], and after it the pages that did not open
+    with the reason. *)
 
 (** {1 Dispatch} *)
 

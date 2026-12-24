@@ -2129,7 +2129,8 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
           ~native_posture:Runtime_native_tools.Native_none ~claim_plan prepared))) previous;
     let key : Keeper_acp_pool.key =
       { keeper_name = "surface"; runtime_id = "muse.fixture"; tool_surface_sha256 = digest;
-        process_config_sha256 = "fixed"; cwd = Keeper_acp_pool.Keeper_folder "fixed"; dangerously_skip_permissions = false } in
+        process_config_sha256 = Agent_core_sha256.digest_string "fixed";
+        cwd = Keeper_acp_pool.Keeper_folder "fixed"; dangerously_skip_permissions = false } in
     let cached = Keeper_acp_pool.find_opt pool key in
     check bool "reuses the child with the same pinned catalog" reuse (Option.is_some cached);
     let bridge = match cached with
@@ -2232,7 +2233,7 @@ let test_cancelled_turn_evicts_entry_and_recovers () =
     { keeper_name = "alice"
     ; runtime_id = "antigravity_acp.gemini_4_neon_high"
     ; tool_surface_sha256 = Agent_core_sha256.digest_string "sha-v1"
-    ; process_config_sha256 = "cfg-v1"
+    ; process_config_sha256 = Agent_core_sha256.digest_string "cfg-v1"
     ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice"
     ; dangerously_skip_permissions = false
     }
@@ -2373,7 +2374,7 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
     { keeper_name = "alice"
     ; runtime_id = "antigravity_acp.gemini_4_neon_high"
     ; tool_surface_sha256 = Agent_core_sha256.digest_string "sha-1"
-    ; process_config_sha256 = "cfg-1"
+    ; process_config_sha256 = Agent_core_sha256.digest_string "cfg-1"
     ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-a"
     ; dangerously_skip_permissions = false
     }
@@ -2382,7 +2383,7 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
     { keeper_name = "bob"
     ; runtime_id = "kimi_acp.k3_1_pro"
     ; tool_surface_sha256 = Agent_core_sha256.digest_string "sha-bob"
-    ; process_config_sha256 = "cfg-bob"
+    ; process_config_sha256 = Agent_core_sha256.digest_string "cfg-bob"
     ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/bob"
     ; dangerously_skip_permissions = false
     }
@@ -2430,7 +2431,7 @@ let test_pool_key_switch_evicts_superseded_keeper_entry () =
       , { alice_base with
           runtime_id = "kimi_acp.k3_1_pro"
         ; tool_surface_sha256 = moved_tools
-        ; process_config_sha256 = "cfg-2"
+        ; process_config_sha256 = Agent_core_sha256.digest_string "cfg-2"
         ; cwd = Keeper_acp_pool.Keeper_folder "/tmp/alice-b"
         ; dangerously_skip_permissions = true
         }
@@ -2522,7 +2523,8 @@ let test_pool_drain_finishes_after_client_close_failure () =
       let key : Pool.key =
         { keeper_name; runtime_id = "acp"
         ; tool_surface_sha256 = Agent_core_sha256.digest_string "tools"
-        ; process_config_sha256 = "config"; cwd = Pool.Isolated_per_spawn
+        ; process_config_sha256 = Agent_core_sha256.digest_string "config"
+        ; cwd = Pool.Isolated_per_spawn
         ; dangerously_skip_permissions = false }
       in
       ignore (Pool.install_for_keeper pool ~key ~fresh:keeper_name
@@ -8186,12 +8188,12 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
       ~agent_compaction:None
       base_cfg
   in
-  check string "process_config_sha256 ignores warm-reconfigurable model/effort/mode"
-    h_base h_same_proc_diff_model;
+  check bool "process_config_sha256 ignores warm-reconfigurable model/effort/mode" true
+    (Agent_core_sha256.equal h_base h_same_proc_diff_model);
   check bool "process_config_sha256 changes on oauth_source change" true
-    (not (String.equal h_base h_diff_oauth));
+    (not (Agent_core_sha256.equal h_base h_diff_oauth));
   check bool "process_config_sha256 changes on native_posture change" true
-    (not (String.equal h_base h_diff_posture));
+    (not (Agent_core_sha256.equal h_base h_diff_posture));
   let h_compaction threshold =
     Keeper_acp_runtime.For_testing.process_config_sha256
       ~native_posture:Runtime_native_tools.Native_none
@@ -8200,9 +8202,9 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
       base_cfg
   in
   check bool "process_config_sha256 changes when a compaction point is declared" true
-    (not (String.equal h_base (h_compaction 0.95)));
+    (not (Agent_core_sha256.equal h_base (h_compaction 0.95)));
   check bool "process_config_sha256 changes with the compaction point" true
-    (not (String.equal (h_compaction 0.95) (h_compaction 0.9)));
+    (not (Agent_core_sha256.equal (h_compaction 0.95) (h_compaction 0.9)));
   let h_muse effort =
     Keeper_acp_runtime.For_testing.process_config_sha256
       ~native_posture:Runtime_native_tools.Native_none
@@ -8212,7 +8214,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
   in
   check int "one Keeper's Muse Code hosts at two efforts, and at none, are three processes" 3
     (List.length
-       (List.sort_uniq String.compare
+       (List.sort_uniq Agent_core_sha256.compare
           Llm_provider.Reasoning_effort.
             [ h_muse None; h_muse (Some Low); h_muse (Some High) ]))
 ;;

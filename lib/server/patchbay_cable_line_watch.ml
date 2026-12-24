@@ -18,7 +18,7 @@ let can_wake : Input.t -> bool = function
         keeper = _;
         change =
           ( Phase _ | Row | Composite | Turn | Turn_preview | Chat
-          | Native_tasks | Child_content | Memory_journal | Async_requests
+          | Native_tasks | Child_content | Async_requests
           | Asks | Tool_approval_waits | Tool_approval_mode
           | Waiting_inventory
               Keeper_waiting_inventory_broadcast.(

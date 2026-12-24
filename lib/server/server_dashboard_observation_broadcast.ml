@@ -24,8 +24,6 @@ let observations = function
   | Keeper { change = Turn_preview; _ } -> []
   | Keeper { keeper = name; change = Native_tasks | Child_content } ->
       keeper name [`Keeper_runtime_trace; `Keeper_sandbox]
-  | Keeper { keeper = name; change = Memory_journal } ->
-      keeper name [`Keeper_memory_health]
   | Keeper { keeper = name; change = Async_requests } ->
       keeper name [`Async_requests]
   (* The Keeper row reads none of these (Keeper_tool_surface_ops.keeper_row_json),

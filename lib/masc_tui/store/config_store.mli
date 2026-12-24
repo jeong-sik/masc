@@ -169,6 +169,13 @@ val clear_in_flight : t -> t
 (** Reset in-flight [Save_in_flight] and [Dry_run_loading] states back to idle
     when leaving an epoch whose replies are abandoned, preserving staged
     [dirty_fields]. *)
+
+val patch_diff_rows :
+  Wire_config.patch_response -> Masc_tui_ui.Diff.numbered list
+(** What the patch changes, a row for every line of its hunks. A hunk line has
+    one mark in front of the file's own text, so ["--- x"] is a removed
+    ["-- x"]. *)
+
 val apply_patch_response :
   ?target:Wire_config.config_target ->
   dry_run:bool ->

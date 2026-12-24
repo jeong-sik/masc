@@ -1040,6 +1040,22 @@ let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t
     preserve_selection_after_schema_update ~prev_sec_id ~prev_field_key next
   else t
 
+let patch_diff_rows (resp : Wire_config.patch_response) =
+  let row line =
+    let text () = String.sub line 1 (String.length line - 1) in
+    if String.starts_with ~prefix:"+" line then Masc_tui_ui.Diff.Added (text ())
+    else if String.starts_with ~prefix:"-" line then
+      Masc_tui_ui.Diff.Removed (text ())
+    else if String.starts_with ~prefix:" " line then
+      Masc_tui_ui.Diff.Context (text ())
+    else Masc_tui_ui.Diff.Context line
+  in
+  List.concat_map
+    (fun (h : Wire_config.diff_hunk) ->
+      Masc_tui_ui.Diff.number ~old_start:h.old_start
+        ~new_start:(Some h.new_start) (List.map row h.lines))
+    resp.diff_hunks
+
 let mark_dry_run_loading t =
   { t with dry_run_preview = Dry_run_loading; dry_run_scroll_offset = 0 }
 let mark_save_in_flight t =

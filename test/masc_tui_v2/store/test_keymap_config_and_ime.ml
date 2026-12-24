@@ -301,7 +301,6 @@ let test_pillar1_keeper_config_and_settings_lr () =
                   snapshot_id = None;
                   snapshot_path = None;
                   reload_scope = Wire_config.Hot_reload;
-                  unified_diff = "";
                   diff_hunks = [ kc_dry_hunk ];
                   validation_warnings = [];
                 };
@@ -608,7 +607,6 @@ let test_pillar1_keeper_config_and_settings_lr () =
                 snapshot_id = None;
                 snapshot_path = None;
                 reload_scope = Wire_config.Hot_reload;
-                unified_diff = "";
                 diff_hunks = [ set_dry_hunk ];
                 validation_warnings = [];
               };

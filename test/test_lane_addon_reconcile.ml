@@ -1442,7 +1442,7 @@ let test_inventory_reads_live_manual_without_effects () =
     let id = text "instance_id" attached in
     await_ready (Eio.Stdenv.clock env) config id;
     let events = !(state.events) and observations = !(state.observations) in
-    let current = List.find (fun (i : Runtime.inventory_instance) -> i.instance_id=id)
+    let current = List.find (fun (i : Lane_addon_inventory.inventory_instance) -> i.instance_id=id)
       (Lane_addon_inventory.live_instances ~config) in
     check bool "manual identity and live presence retained" true
       (current.incarnation=id && current.configuration=None && current.presence=Lane_addon_inventory.Live);

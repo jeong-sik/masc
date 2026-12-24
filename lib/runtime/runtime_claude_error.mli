@@ -145,7 +145,7 @@ end
 val parse_json_value : stage:string -> string -> (Yojson.Safe.t, error) result
 
 val optional_int :
-  string -> string -> (string * Yojson.Safe.t) list -> ('a option, error) result
+  string -> string -> (string * Yojson.Safe.t) list -> (int option, error) result
 
 val optional_string_list :
   string -> string -> (string * Yojson.Safe.t) list -> (string list, error) result

@@ -4,7 +4,7 @@ open Masc_tui_core
 
 val runtime_accounts_path : string
 (** [GET /graphql] of [Query.runtimeAccounts]: the operator's accounts and
-    their usage windows. Admin only (RFC operator-quota-under-accounts §4.2). *)
+    their usage windows. Admin only. *)
 
 type usage_window_kind =
   | Window_five_hour

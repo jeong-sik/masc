@@ -1314,7 +1314,7 @@ let execution =
                   in
                   let now = Time_compat.now () in
                   let state = Atomic.get Graphql_harness_health.harness_health_cache in
-                  match Graphql_harness_health.Graphql_harness_health.HarnessHealthCacheMap.find_opt key state.Graphql_harness_health.hhc_entries with
+                  match Graphql_harness_health.HarnessHealthCacheMap.find_opt key state.Graphql_harness_health.hhc_entries with
                   | Some entry when Graphql_harness_health.is_harness_health_entry_live ~now entry ->
                       Graphql_request_context.record_backing_stamp live
                         (Graphql_request_context.Stamp_harness_health
@@ -1346,7 +1346,7 @@ let execution =
                                   if cur.Graphql_harness_health.hhc_gen <> start_gen then None
                                   else
                                     match
-                                      Graphql_harness_health.Graphql_harness_health.HarnessHealthCacheMap.find_opt key
+                                      Graphql_harness_health.HarnessHealthCacheMap.find_opt key
                                         cur.Graphql_harness_health.hhc_entries
                                     with
                                     | Some existing

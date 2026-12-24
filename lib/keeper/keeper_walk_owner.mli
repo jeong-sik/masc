@@ -36,9 +36,10 @@ type person_guest_turn =
   ; engine_name : string
   }
 
-type fork_owner
-(** Constructed only inside [run_fork]. A caller cannot pass a fork owner
-    to [run_named] with an existing agent, checkpoint or continuation. *)
+type fork_owner = fleet_turn
+(** The Keeper whose fork this is. Made only inside
+    {!Keeper_turn_driver.run_fork}, which starts [run_named] with no agent,
+    checkpoint or continuation. *)
 
 (** The walk [walk_id] that the patch [patch_id] declares, run once with the
     persona, lane and accounts of the operator Keeper [host]. Made only inside

@@ -275,7 +275,7 @@ let backing_stamp_is_live ~now = function
       if state.Graphql_harness_health.hhc_gen <> gen then false
       else
         let key = { Graphql_harness_health.Harness_health_cache_key.base_path; since; until } in
-        match Graphql_harness_health.Graphql_harness_health.HarnessHealthCacheMap.find_opt key state.Graphql_harness_health.hhc_entries with
+        match Graphql_harness_health.HarnessHealthCacheMap.find_opt key state.Graphql_harness_health.hhc_entries with
         | Some entry ->
             entry.Graphql_harness_health.hh_entry_id = entry_id
             && Graphql_harness_health.is_harness_health_entry_live ~now entry

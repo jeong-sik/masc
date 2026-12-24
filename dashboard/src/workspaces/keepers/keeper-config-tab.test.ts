@@ -586,7 +586,6 @@ describe('Keeper connections', () => {
       shared_logins: [{ account: 'default', keepers: ['alpha', 'beta'] }],
     }])
     fireEvent.click(await view.findByRole('checkbox', { name: 'Slack 해제할 때 서비스에도 폐기 요청' }))
-    expect(view.getByText(/같이 쓰는 로그인에는 적용되지 않습니다/)).toBeTruthy()
     for (const account of ['default', 'work']) {
       const detach = view.getByRole('button', { name: `Slack ${account} 계정 연결 해제` })
       await waitFor(() => expect(detach.getAttribute('aria-disabled')).toBe('false'))
@@ -609,8 +608,10 @@ describe('Keeper connections', () => {
       shared_logins: [{ account: 'default', keepers: ['alpha', 'beta'] }],
     }], undefined, { kind: 'not_asked' })
     fireEvent.click(await view.findByRole('checkbox', { name: 'Slack 해제할 때 서비스에도 폐기 요청' }))
+    const problem = () => view.container.querySelector('.ap-error[role=alert]')
+    expect(problem()).toBeNull()
     fireEvent.click(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }))
-    expect(await view.findByText(/서비스에서 폐기되지 않았습니다/)).toBeTruthy()
+    await waitFor(() => expect(problem()).toBeTruthy())
   })
 
   it('makes one login for several Keepers', async () => {

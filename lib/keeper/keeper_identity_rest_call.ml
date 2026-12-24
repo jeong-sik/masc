@@ -69,7 +69,7 @@ let call (args : Yojson.Safe.t) : (call, string) result =
 
 type admitted =
   | Listing of Surface.t
-  | Reading of { rest : Surface.t; name : string; url : string }
+  | Reading of { rest : Surface.t; read : Surface.read; url : string }
 
 (* Every service that declares REST reads, in declaration order. *)
 let declaring (declarations : Declarations.declaration list) =
@@ -159,5 +159,5 @@ let admit ~base_path ~keeper_name args =
         (Address.error_to_string ~read)
         (Address.address ~rest ~read ~arguments:(`Assoc arguments))
     in
-    Ok (Reading { rest; name = read.name; url })
+    Ok (Reading { rest; read; url })
 ;;

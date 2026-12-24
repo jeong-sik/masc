@@ -68,6 +68,10 @@ type way_failure =
   | Compressed
       (** The service sent its body compressed, so the body arrived as it was
           sent and nothing of it was kept. Such a read cannot answer later. *)
+  | Not_json
+      (** The read keeps declared fields of a JSON answer alone, and the body
+          is not JSON. What it holds cannot be told, so nothing of it was
+          kept. Such a read cannot answer later. *)
 
 type failure =
   | Status of { status : int; refusal : refusal; retry_after : string option; body : string }
@@ -90,7 +94,16 @@ val compressed : (string * string) list -> bool
     ask. {!outcome_of} refuses such an answer with [Compressed] and tells a
     status without its compressed body. *)
 
-val outcome_of : (Masc_http_client.response, Masc_http_client.failure) result -> outcome
+val outcome_of :
+  fields:string list option ->
+  (Masc_http_client.response, Masc_http_client.failure) result ->
+  outcome
+(** [fields] is the read's {!Keeper_rest_surface.read.fields}. When it names
+    any, every object of the JSON answer keeps the members of those names and
+    loses the others, whatever they hold, at every depth. A field the service
+    adds later is so left out until the declaration names it. An answer that
+    is not JSON is refused with [Not_json], and an empty one stays empty. The
+    body of a refusal is the service's own words and is not read this way. *)
 
 val failure_body : string -> string
 (** The first {!failure_body_limit_bytes} bytes of a body, cut at a UTF-8
@@ -100,8 +113,8 @@ val failure_body : string -> string
 val failure_text : failure -> shown:string option -> string * bool
 (** What the model is told of a failure, and whether the same read may
     answer later: 429, a 5xx, a timeout and a connection failure may; 401,
-    403, any other 4xx, any 3xx, a body over the limit and a compressed body
-    cannot. [shown]
+    403, any other 4xx, any 3xx, a body over the limit, a compressed body and
+    one that is not JSON where fields are declared cannot. [shown]
     is the start of the service's own body as the caller redacted and cut
     it; [None] when there is nothing to show. The text names the status,
     the limit when a body was over it, and the Retry-After when it is

@@ -54,6 +54,7 @@ type way_failure =
   | No_pool
       (** This process has no HTTP client pool. *)
   | Compressed
+  | Not_json
       (** The service sent its body compressed. The client decodes a body
           only when it asked for compression, and this read does not ask, so
           the body arrived as it was sent and nothing of it was kept. *)
@@ -87,7 +88,7 @@ let refusal_may_answer_later = function
   | Rate_limited | Server_error -> true
 
 let way_failure_may_answer_later = function
-  | Body_over_limit _ | Not_sent _ | No_pool | Compressed -> false
+  | Body_over_limit _ | Not_sent _ | No_pool | Compressed | Not_json -> false
   | Timed_out _ | Unreachable _ -> true
 
 let may_answer_later = function
@@ -211,14 +212,37 @@ let compressed headers =
        && not (List.for_all (String.equal "identity") (codings value)))
     headers
 
-let outcome_of (answer : (Http.response, Http.failure) result) : outcome =
+(* Every object of an answer with the members of [fields] alone. A member
+   that is left out goes with all it holds. *)
+let rec with_fields ~fields : Yojson.Safe.t -> Yojson.Safe.t = function
+  | `Assoc members ->
+    `Assoc
+      (List.filter_map
+         (fun (name, value) ->
+            if List.exists (String.equal name) fields then Some (name, with_fields ~fields value)
+            else None)
+         members)
+  | `List items -> `List (List.map (with_fields ~fields) items)
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _) as value -> value
+
+(* An answer as the read's declaration lets it through. *)
+let kept ~fields body =
+  match fields, body with
+  | None, (Text _ | Bytes _) | Some _, Text "" -> Answered body
+  | Some fields, Text text ->
+    (match Yojson.Safe.from_string text with
+     | json -> Answered (Text (Yojson.Safe.to_string (with_fields ~fields json)))
+     | exception Yojson.Json_error _ -> Failed (Way Not_json))
+  | Some _, Bytes _ -> Failed (Way Not_json)
+
+let outcome_of ~fields (answer : (Http.response, Http.failure) result) : outcome =
   match answer with
   | Ok { Http.status; headers; body } ->
     let compressed = compressed headers in
     (match verdict_of_status status with
      | Answer ->
        if compressed then Failed (Way Compressed)
-       else Answered (body_of ~content_type:(header headers "content-type") body)
+       else kept ~fields (body_of ~content_type:(header headers "content-type") body)
      | Refused refusal ->
        (* A status is told whatever its body is. A compressed one is not:
           nothing can be read out of it, and the key may be in it whole. *)
@@ -280,5 +304,8 @@ let failure_text (failure : failure) ~shown =
     | Way Compressed ->
       "The service sent its body compressed, with a coding this client does not decode. Nothing of \
        the body was kept."
+    | Way Not_json ->
+      "The service's answer is not JSON, and this read keeps only the declared fields of a JSON \
+       answer. Nothing of the body was kept."
   in
   text, later

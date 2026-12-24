@@ -30,9 +30,9 @@
 type admitted =
   | Listing of Keeper_rest_surface.t
       (** The [rest] table whose reads are to be listed. *)
-  | Reading of { rest : Keeper_rest_surface.t; name : string; url : string }
-      (** A read to send: the table its header comes from, the read's
-          declared name, and the address built from the arguments. *)
+  | Reading of { rest : Keeper_rest_surface.t; read : Keeper_rest_surface.read; url : string }
+      (** A read to send: the table its header comes from, the read as it is
+          declared, and the address built from the arguments. *)
 
 val admit :
   base_path:string -> keeper_name:string -> Yojson.Safe.t -> (admitted, string) result

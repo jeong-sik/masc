@@ -21,7 +21,7 @@ let contains ~needle haystack =
 
 (* The failure of a status the service answered with. *)
 let failed_status ?(headers = []) status : Answer.failure =
-  match Answer.outcome_of (Ok { Http.status; headers; body = "" }) with
+  match Answer.outcome_of ~fields:None (Ok { Http.status; headers; body = "" }) with
   | Answer.Failed (Answer.Status _ as failure) -> failure
   | Answer.Answered _ -> Alcotest.failf "%d is an answer" status
   | Answer.Failed (Answer.Way _) -> Alcotest.fail "a status was read as a way failure"
@@ -48,7 +48,7 @@ let later status = snd (words status)
    the read may answer later. *)
 let way_words answer =
   let way =
-    match Answer.outcome_of answer with
+    match Answer.outcome_of ~fields:None answer with
     | Answer.Failed (Answer.Way way) -> Answer.Way way
     | Answer.Answered _ -> Alcotest.fail "a client failure was read as an answer"
     | Answer.Failed (Answer.Status _) -> Alcotest.fail "a client failure was read as a status"
@@ -60,7 +60,7 @@ let client failure = way_words (Error (Http.Request_failed failure))
 
 let test_every_2xx_is_an_answer_and_no_other_status_is () =
   let is_answer status =
-    match Answer.outcome_of (Ok { Http.status; headers = []; body = "" }) with
+    match Answer.outcome_of ~fields:None (Ok { Http.status; headers = []; body = "" }) with
     | Answer.Answered _ -> true
     | Answer.Failed _ -> false
   in
@@ -127,7 +127,7 @@ let test_the_words_name_the_case_the_status_and_the_body () =
 let test_a_body_is_text_or_bytes_by_its_content_type () =
   let kind ?content_type body =
     let headers = match content_type with None -> [] | Some type_ -> [ ("content-type", type_) ] in
-    match Answer.outcome_of (Ok { Http.status = 200; headers; body }) with
+    match Answer.outcome_of ~fields:None (Ok { Http.status = 200; headers; body }) with
     | Answer.Answered (Answer.Text _) -> "text"
     | Answer.Answered (Answer.Bytes { content_type; _ }) -> "bytes " ^ content_type
     | Answer.Failed _ -> "failed"
@@ -154,7 +154,7 @@ let test_a_body_is_text_or_bytes_by_its_content_type () =
   check str "the parameters are not part of what a body is named by" "bytes image/png"
     (kind ~content_type:{|image/png; name="a b"|} "x");
   check bool "an empty body is empty text, whatever its type" true
-    (Answer.outcome_of (Ok { Http.status = 200; headers = [ ("content-type", "image/png") ]; body = "" })
+    (Answer.outcome_of ~fields:None (Ok { Http.status = 200; headers = [ ("content-type", "image/png") ]; body = "" })
      = Answer.Answered (Answer.Text ""))
 ;;
 
@@ -259,7 +259,7 @@ let test_a_client_failure_says_what_happened_and_whether_the_read_may_answer_lat
    bytes arrive as they were sent, and the redaction cannot see inside
    them. *)
 let test_a_body_the_service_compressed_is_refused () =
-  let outcome headers status body = Answer.outcome_of (Ok { Http.status = status; headers; body }) in
+  let outcome headers status body = Answer.outcome_of ~fields:None (Ok { Http.status = status; headers; body }) in
   let gzip = [ ("Content-Type", "text/plain"); ("Content-Encoding", "gzip") ] in
   (match outcome gzip 200 "anything" with
    | Answer.Failed (Answer.Way (Answer.Compressed as failure)) ->
@@ -283,12 +283,43 @@ let test_a_body_the_service_compressed_is_refused () =
   (* A status is told without its compressed body, and reads no header for
      it. *)
   (match
-     Answer.outcome_of
+     Answer.outcome_of ~fields:None
        (Ok { Http.status = 500; headers = [ ("Content-Encoding", "gzip"); ("Retry-After", "120") ]; body = "the key" })
    with
    | Answer.Failed (Answer.Status { status = 500; body = ""; retry_after = None; _ }) -> ()
    | Answer.Failed (Answer.Status _) -> Alcotest.fail "a compressed failure kept its body or read a header"
    | Answer.Failed (Answer.Way _) | Answer.Answered _ -> Alcotest.fail "a 500 was read as something else")
+;;
+
+(* A read that names the fields of its answer keeps those members of every
+   object and nothing else. What the service puts in a member no one named,
+   one it adds later included, is not shown. *)
+let test_a_read_keeps_the_declared_fields_of_a_json_answer_alone () =
+  let answer ?(status = 200) ?(headers = []) body =
+    Answer.outcome_of ~fields:(Some [ "name"; "files"; "key" ]) (Ok { Http.status; headers; body })
+  in
+  let shown ?status ?headers body =
+    match answer ?status ?headers body with
+    | Answer.Answered (Answer.Text text) -> text
+    | Answer.Answered (Answer.Bytes _) -> "bytes"
+    | Answer.Failed (Answer.Way Answer.Not_json) -> "not JSON"
+    | Answer.Failed (Answer.Status { body; _ }) -> "refused: " ^ body
+    | Answer.Failed (Answer.Way _) -> "another failure"
+  in
+  check str "at every depth"
+    {|{"name":"Design","files":[{"key":"k1","name":"Home"},{"key":"k2","name":null}]}|}
+    (shown
+       {|{"name":"Design","owner":{"name":"A person"},"files":[{"key":"k1","name":"Home","image":"https://images.test/1"},{"key":"k2","name":null,"seen":[{"name":"x"}]}]}|});
+  check str "an array at the top" {|[{"name":"a"},{}]|} (shown {|[{"name":"a","image":"b"},{"image":"c"}]|});
+  check str "an empty answer stays empty" "" (shown "");
+  check str "text that is not JSON is not shown" "not JSON" (shown "name: Design, image: https://images.test/1");
+  check str "nor is a body that is not text" "not JSON"
+    (shown ~headers:[ ("content-type", "image/png") ] "name");
+  check str "a refusal's words are the service's own" "refused: no such file" (shown ~status:404 "no such file");
+  check Alcotest.bool "the same read cannot answer later" false
+    (match answer "plain" with
+     | Answer.Failed failure -> snd (Answer.failure_text failure ~shown:None)
+     | Answer.Answered _ -> true)
 ;;
 
 let () =
@@ -315,6 +346,8 @@ let () =
         [ Alcotest.test_case
             "a client failure says what happened and whether the read may answer later" `Quick
             test_a_client_failure_says_what_happened_and_whether_the_read_may_answer_later
+        ; Alcotest.test_case "a read keeps the declared fields of a JSON answer alone" `Quick
+            test_a_read_keeps_the_declared_fields_of_a_json_answer_alone
         ; Alcotest.test_case "a body the service compressed is refused" `Quick
             test_a_body_the_service_compressed_is_refused
         ] )

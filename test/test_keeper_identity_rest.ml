@@ -60,8 +60,9 @@ let write_file path content =
 
 (* A service that declares REST reads. Its base address is a closed port of
    this machine. The key goes in the default header, [Authorization], and
-   [read] takes a path argument; [whoami] takes none. *)
-let declaration ?(rest = []) ?(token_env = "ACME_API_KEY") () =
+   [read] takes a path argument; [whoami] takes none. [whoami] is the lines
+   its table has beside those. *)
+let declaration ?(rest = []) ?(token_env = "ACME_API_KEY") ?(whoami = []) () =
   String.concat "\n"
     ( [ {|id = "acme"|}
       ; {|label = "Acme"|}
@@ -87,7 +88,8 @@ let declaration ?(rest = []) ?(token_env = "ACME_API_KEY") () =
       ; {|name = "whoami"|}
       ; {|description = "Who the key's owner is."|}
       ; {|path = "/v1/me"|}
-      ] )
+      ]
+    @ whoami )
 ;;
 
 (* A service that declares no REST read. *)
@@ -107,7 +109,7 @@ let plain =
    context. The declarations are read from that directory until the call
    returns, and what was set before is put back. [acme] left out leaves no
    service that declares REST reads. *)
-let with_declarations ?(acme = true) ?rest ?token_env f =
+let with_declarations ?(acme = true) ?rest ?token_env ?whoami f =
   let base_path =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-identity-rest-%d-%d" (Unix.getpid ()) (Random.int 1_000_000))
@@ -136,7 +138,7 @@ let with_declarations ?(acme = true) ?rest ?token_env f =
               ; client_setup_dir = None
               };
             if acme then
-              write_file (Filename.concat identity_dir "acme.toml") (declaration ?rest ?token_env ());
+              write_file (Filename.concat identity_dir "acme.toml") (declaration ?rest ?token_env ?whoami ());
             write_file (Filename.concat identity_dir "plain.toml") plain;
             if acme then
               write_file (Filename.concat identity_dir "broken.toml")
@@ -328,7 +330,7 @@ let stored ~base_path execution =
 
 (* Whether the same read may answer later, as the handler decides it. *)
 let later_of answer =
-  match Keeper_rest_answer.outcome_of answer with
+  match Keeper_rest_answer.outcome_of ~fields:None answer with
   | Keeper_rest_answer.Failed failure -> (Rest.failure_of failure ~shown:None).Rest.later
   | Keeper_rest_answer.Answered _ -> Alcotest.fail "an answer has no failure to classify"
 ;;
@@ -626,6 +628,42 @@ let test_a_listing_names_the_reads_and_sends_nothing () =
     (Yojson.Safe.from_string (List.hd (blocks_of execution)));
   check bool "the base address is not told" false
     (contains ~needle:"127.0.0.1" execution.Execution.raw_output)
+;;
+
+(* A read that declares the fields of its answer: what it did not declare is
+   neither shown nor stored, the original of a long answer included, and a
+   listing says which fields come back. *)
+let test_only_the_declared_fields_of_an_answer_reach_the_model_and_the_store () =
+  with_declarations ~whoami:[ {|fields = ["files", "name"]|} ] @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let image = "https://images.test/preview" and person = "A Person" in
+  let body files =
+    Yojson.Safe.to_string
+      (`Assoc
+        [ ( "files",
+            `List
+              (List.init files (fun index ->
+                 `Assoc
+                   [ ("name", `String (Printf.sprintf "file %d" index)); ("thumbnail_url", `String image) ])) )
+        ; ("creator", `Assoc [ ("name", `String person) ])
+        ])
+  in
+  let nothing_else text = absent ~needle:image text && absent ~needle:person text in
+  let answered ?ceiling files =
+    let transport, _sent = recording (fun () -> ok 200 (body files)) in
+    completed (handle ~base_path ~transport ?ceiling (read "whoami" ()))
+  in
+  check (Alcotest.list str) "the declared fields alone" [ {|{"files":[{"name":"file 0"}]}|} ]
+    (blocks_of (answered 1));
+  let long = answered ~ceiling:(fun () -> 1_024) 200 in
+  let kept = stored ~base_path long in
+  check bool "a long answer is stored" true (kept <> []);
+  check bool "and holds nothing else either" true
+    (List.for_all nothing_else (kept @ blocks_of long @ [ long.Execution.raw_output ]));
+  let transport, _sent = recording (fun () -> ok 200 "{}") in
+  let listed = String.concat "" (blocks_of (completed (handle ~base_path ~transport (listing "acme")))) in
+  check bool "a listing says which fields come back" true (contains ~needle:{|"fields":["files","name"]|} listed)
 ;;
 
 (* ---- the key ---- *)
@@ -1308,6 +1346,8 @@ let () =
             test_the_header_is_the_one_the_declaration_names
         ; Alcotest.test_case "a listing names the reads and sends nothing" `Quick
             test_a_listing_names_the_reads_and_sends_nothing
+        ; Alcotest.test_case "only the declared fields of an answer reach the model and the store" `Quick
+            test_only_the_declared_fields_of_an_answer_reach_the_model_and_the_store
         ; Alcotest.test_case "the key is the one this Keeper's commands receive" `Quick
             test_the_key_is_the_one_this_keepers_commands_receive
         ; Alcotest.test_case "a shared store that does not read stops only a Keeper that reads with it" `Quick

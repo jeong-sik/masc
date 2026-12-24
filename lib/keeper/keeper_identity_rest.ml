@@ -147,11 +147,15 @@ let listed (read : Surface.read) =
       | description -> [ "description", `String description ] )
   in
   `Assoc
-    [ "name", `String read.name
-    ; "description", `String read.description
-    ; "path", `String read.path
-    ; "params", `List (List.map param read.params)
-    ]
+    ( [ "name", `String read.name
+      ; "description", `String read.description
+      ; "path", `String read.path
+      ; "params", `List (List.map param read.params)
+      ]
+    @
+    match read.fields with
+    | None -> []
+    | Some fields -> [ "fields", `List (List.map (fun name -> `String name) fields) ] )
 ;;
 
 (* The words of an exception the handler caught, redacted and cut as a
@@ -210,7 +214,7 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
     let failure = failure_of failure ~shown in
     Error { failure with message = redacted failure.message }
   in
-  let send ~(rest : Surface.t) ~name ~url =
+  let send ~(rest : Surface.t) ~(read : Surface.read) ~url =
     match resolved ?transport ?clock () with
     | Error message -> refused message
     | Ok transport ->
@@ -223,7 +227,7 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
          key := Some token;
          let headers = [ (rest.token_header, rest.token_prefix ^ token) ] in
          let timeout_sec = Env_config_runtime.Keeper_oauth.request_timeout_sec.read () in
-         (match Answer.outcome_of (transport ~url ~headers ~timeout_sec) with
+         (match Answer.outcome_of ~fields:read.fields (transport ~url ~headers ~timeout_sec) with
           | Answer.Answered (Answer.Text body) -> shown (Ok (text_answer (redacted body)))
           | Answer.Answered (Answer.Bytes { content_type; bytes }) ->
             (* Bytes the model cannot read as text are kept as a byte artifact
@@ -234,7 +238,7 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
               (Ok
                  (Keeper_identity_tools.read_answer_of_contents
                     [ Mcp_client_offer.Blob
-                        { uri = name
+                        { uri = read.name
                         ; mime_type = Some (redacted content_type)
                         ; base64 = Base64.encode_string (redacted bytes)
                         ; annotations = None
@@ -249,5 +253,5 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
   | Error message -> refused message
   | Ok (Call.Listing rest) ->
     shown (Ok (text_answer (Yojson.Safe.to_string (`List (List.map listed rest.reads)))))
-  | Ok (Call.Reading { rest; name; url }) -> send ~rest ~name ~url
+  | Ok (Call.Reading { rest; read; url }) -> send ~rest ~read ~url
 ;;

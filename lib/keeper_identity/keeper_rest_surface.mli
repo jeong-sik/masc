@@ -55,6 +55,11 @@ type read = private {
           parameter is a [{name}] in it. *)
   params : param list;
       (** In declaration order. *)
+  fields : string list option;
+      (** The members of the service's JSON answer that are kept, by name and
+          at every depth ({!Keeper_rest_answer.outcome_of}). One or more
+          names, each once and none blank. [None] when the declaration names
+          none: the whole answer is kept. *)
 }
 
 type t = private {

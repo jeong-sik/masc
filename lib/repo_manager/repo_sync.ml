@@ -62,47 +62,49 @@ let persist_sync_failure ~base_path repo_id reason =
   try ignore (Repo_store.update_status ~base_path repo_id (Error reason))
   with _ -> ()
 
+let cancelled = function
+  | Eio.Cancel.Cancelled _ -> true
+  | _ -> false
+
+(* No later sync visits a row that says [Cloning], so a sync cancelled after it
+   wrote one never leaves it behind, the wait for its last status write
+   included. A sync cancelled while it waits to write that row has done nothing,
+   and the row stays as it was: a paused repository stays paused. *)
 let sync_repository ~base_path repo : (advance_outcome, string) result =
   let local_path = Repo_store.local_path ~base_path repo in
   let repo_with_path = { repo with local_path } in
   let* () = Repo_store.update_status ~base_path repo.id Cloning in
-  let sync_result =
-    try
-      if Sys.file_exists local_path then
-        Repo_git.fetch ~repository:repo_with_path
-      else
-        match Repo_git.clone ~repository:repo_with_path with
-        | Stdlib.Error msg -> Stdlib.Error msg
-        | Stdlib.Ok () -> Repo_git.fetch ~repository:repo_with_path
-    with
-    | Eio.Cancel.Cancelled _ as exn ->
-        let bt = Printexc.get_raw_backtrace () in
-        Eio.Cancel.protect (fun () ->
-          persist_sync_failure ~base_path repo.id "sync cancelled");
-        Printexc.raise_with_backtrace exn bt
-    | exn ->
+  try
+    let sync_result =
+      try
+        if Sys.file_exists local_path then
+          Repo_git.fetch ~repository:repo_with_path
+        else
+          match Repo_git.clone ~repository:repo_with_path with
+          | Stdlib.Error msg -> Stdlib.Error msg
+          | Stdlib.Ok () -> Repo_git.fetch ~repository:repo_with_path
+      with exn when not (cancelled exn) ->
         Stdlib.Error (Printexc.to_string exn)
-  in
-  match sync_result with
-  | Stdlib.Error msg ->
-      let* () = Repo_store.update_status ~base_path repo.id (Error msg) in
-      Stdlib.Error msg
-  | Stdlib.Ok _branches ->
-      let outcome =
-        try advance_working_tree ~repository:repo_with_path
-        with
-        | Eio.Cancel.Cancelled _ as exn ->
-            let bt = Printexc.get_raw_backtrace () in
-            Eio.Cancel.protect (fun () ->
-              persist_sync_failure ~base_path repo.id "sync cancelled");
-            Printexc.raise_with_backtrace exn bt
-        | exn ->
+    in
+    match sync_result with
+    | Stdlib.Error msg ->
+        let* () = Repo_store.update_status ~base_path repo.id (Error msg) in
+        Stdlib.Error msg
+    | Stdlib.Ok _branches ->
+        let outcome =
+          try advance_working_tree ~repository:repo_with_path
+          with exn when not (cancelled exn) ->
             let bt = Printexc.get_raw_backtrace () in
             persist_sync_failure ~base_path repo.id (Printexc.to_string exn);
             Printexc.raise_with_backtrace exn bt
-      in
-      let* () = Repo_store.update_status ~base_path repo.id Active in
-      Stdlib.Ok outcome
+        in
+        let* () = Repo_store.update_status ~base_path repo.id Active in
+        Stdlib.Ok outcome
+  with Eio.Cancel.Cancelled _ as exn ->
+    let bt = Printexc.get_raw_backtrace () in
+    Eio.Cancel.protect (fun () ->
+      persist_sync_failure ~base_path repo.id "sync cancelled");
+    Printexc.raise_with_backtrace exn bt
 
 let should_sync repo ~now =
   if not repo.auto_sync then false

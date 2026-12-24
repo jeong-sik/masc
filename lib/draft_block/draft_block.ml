@@ -12,6 +12,8 @@ module Block_id = struct
     else Error "block id must be canonical lowercase UUIDv7"
   ;;
 
+  let of_field key s = Result.map_error (fun reason -> key ^ ": " ^ reason) (of_string s)
+
   let to_string s = s
   let equal = String.equal
   let compare = String.compare
@@ -28,6 +30,8 @@ module Draft_request_id = struct
     then Ok s
     else Error "draft request id must be canonical lowercase UUIDv7"
   ;;
+
+  let of_field key s = Result.map_error (fun reason -> key ^ ": " ^ reason) (of_string s)
 
   let to_string s = s
   let equal = String.equal

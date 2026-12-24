@@ -551,7 +551,7 @@ let anchor_to_json (a : anchor) =
 let anchor_of_json json =
   let* fields = exact_object [ "block"; "quote"; "prefix"; "suffix" ] json in
   let* block_raw = req_string "block" fields in
-  let* block = Draft_block.Block_id.of_string block_raw in
+  let* block = Draft_block.Block_id.of_field "block" block_raw in
   let* quote = req_string "quote" fields in
   let* prefix =
     match List.assoc_opt "prefix" fields with

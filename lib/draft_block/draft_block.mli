@@ -11,6 +11,10 @@ module Block_id : sig
 
   val fresh : unit -> t
   val of_string : string -> (t, string) result
+  val of_field : string -> string -> (t, string) result
+  (** {!of_string} for the value of a named field: the error starts with that
+      name, so a caller that sent several ids knows which one was refused. *)
+
   val to_string : t -> string
   val equal : t -> t -> bool
   val compare : t -> t -> int
@@ -22,6 +26,10 @@ module Draft_request_id : sig
 
   val fresh : unit -> t
   val of_string : string -> (t, string) result
+  val of_field : string -> string -> (t, string) result
+  (** {!of_string} for the value of a named field: the error starts with that
+      name, so a caller that sent several ids knows which one was refused. *)
+
   val to_string : t -> string
   val equal : t -> t -> bool
   val compare : t -> t -> int

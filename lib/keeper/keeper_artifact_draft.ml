@@ -124,7 +124,7 @@ let parse ~is_keeper json =
         let* ids =
           list_map_result
             (function
-              | `String raw -> Draft_block.Block_id.of_string raw
+              | `String raw -> Draft_block.Block_id.of_field "blocks" raw
               | _ -> Error "blocks must contain block id strings")
             items
         in

@@ -19,7 +19,7 @@ Slack 앱 하나가 Keeper 하나가 된다. 앱에 DM 을 보내거나 채널�
 
 ## 1. Keeper 의 Slack 앱 만들기
 
-1. 대시보드 설정 → 커넥터(`#/settings/connectors`) → Slack 에서 「앱 설정 템플릿 복사」를 누른다.
+1. 대시보드 설정 → 외부 연결(`#/settings/connectors`) → Slack 에서 「앱 설정 템플릿 복사」를 누른다.
 2. <https://api.slack.com/apps> 에서 Create New App → From a manifest 를 고른다.
 3. 워크스페이스를 고르고, 복사한 매니페스트를 붙여 넣는다.
 4. 이름을 바꾸려면 `display_information.name` 과 `features.bot_user.display_name` 을 고친다.
@@ -87,7 +87,7 @@ Slack이 어느 한 토큰을 거절하거나 확인할 수 없으면 기존 설
 대시보드로 저장하면 서버는 확인한 App ID도 `app_id`에 기록한다. 재시작할 때 다시 확인할 때까지 이 ID는 다른 Keeper에 배정하지 않는다.
 기존 두 토큰만 있는 파일도 읽을 수 있다. 확인이 끝나지 않아 새 앱 배정이 보류되면 먼저 기존 앱의 연결 상태를 확인한다.
 
-삭제한 Keeper의 설정이 남았다면 관리자가 설정 → 커넥터 → Slack에서 「삭제 가능한 앱 설정 확인」을 누른다.
+삭제한 Keeper의 설정이 남았다면 관리자가 설정 → 외부 연결 → Slack에서 「삭제 가능한 앱 설정 확인」을 누른다.
 삭제할 파일 이름을 확인하고 「삭제 확인」을 누르면 해당 서버의 앱 설정 파일이 삭제된다.
 Slack에서 앱을 제거하거나 토큰을 폐기하는 작업은 Slack 관리 화면에서 따로 한다.
 복구 중이거나 다시 등록된 Keeper의 파일은 삭제할 수 없다.

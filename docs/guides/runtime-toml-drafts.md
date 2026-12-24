@@ -1,6 +1,6 @@
 # Dashboard에서 runtime.toml 원문 고치기
 
-**Settings → 고급 · TOML / 실시간 파라미터**의 `runtime.toml`에서 파일 전체를 고친다.
+**설정 → 설정 파일**의 `runtime.toml`에서 파일 전체를 고친다.
 워크스페이스 관리자만 열 수 있다. 계정, 모델, 순서는 모델 화면에서 고치고
 ([모델 안내서](models.md)), 그 화면에 없는 설정을 여기서 고친다. 키는
 [Runtime TOML reference](../RUNTIME-TOML-REFERENCE.md)에 있다.

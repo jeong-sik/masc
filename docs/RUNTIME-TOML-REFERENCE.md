@@ -19,7 +19,7 @@ answers, and with which account:
 change them on a screen. This page is for editing the file by hand.
 
 Workspace administrators can edit the whole file under
-**Settings → 고급 · TOML / 실시간 파라미터** in the Dashboard, or press **Ctrl+E** in
+**Settings → Settings file** in the Dashboard, or press **Ctrl+E** in
 the TUI Runtime workspace to open the connected server's source in `$EDITOR`. The
 server validates the TOML and checks the source path and revision at save time. The
 Dashboard offers a preview before saving.

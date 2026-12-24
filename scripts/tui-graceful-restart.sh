@@ -46,7 +46,8 @@
 #   2   the fresh session died within seconds of starting
 #   3   the build failed (old session untouched)
 #   4   usage error
-#   78  EX_CONFIG: a required command is unavailable
+#   78  EX_CONFIG: a required command or the TUI binary is unavailable
+#       (old session untouched)
 #
 # Self-test (no live TUI, no dune, no network; safe on any machine):
 #   TUI_GRACEFUL_RESTART_SELF_TEST=1 scripts/tui-graceful-restart.sh
@@ -161,13 +162,13 @@ start_fresh() {
   if [ -t 0 ] && [ -t 1 ]; then
     # Foreground: hand the pane to the new session; keys and Ctrl-C go to it.
     log "starting fresh TUI in the foreground: $TUI_BINARY ${args[*]:-}"
-    exec "$TUI_BINARY" "${args[@]}"
+    exec "$TUI_BINARY" ${args[@]+"${args[@]}"}
   else
     # Non-interactive: start detached and prove it came up. stdin comes from
     # /dev/null: a detached surface must not hold the caller's stdin open
     # (a script chain or CI harness waits for that pipe to close).
     log "starting fresh TUI detached: $TUI_BINARY ${args[*]:-}"
-    nohup "$TUI_BINARY" "${args[@]}" </dev/null >/dev/null 2>&1 &
+    nohup "$TUI_BINARY" ${args[@]+"${args[@]}"} </dev/null >/dev/null 2>&1 &
     local fresh_pid=$!
     sleep 2
     # still_running, not kill -0: a fresh surface that died in those two
@@ -181,6 +182,28 @@ start_fresh() {
     log "fresh TUI pid $fresh_pid is up"
     return 0
   fi
+}
+
+# Signal the old session(s), prove the end, start the new one. A session that
+# has ended cannot be brought back, so the binary is looked for before the
+# first signal. bash 3.2 refuses a plain "${a[@]}" of an empty array under
+# `set -u`; the longer form here and in start_fresh is for that.
+restart_surfaces() {
+  local pid
+  if [ ! -x "$TUI_BINARY" ]; then
+    log "ERROR: $TUI_BINARY is not built; no session was signalled (--build builds it first)"
+    return 78
+  fi
+  for pid in ${OLD_PIDS[@]+"${OLD_PIDS[@]}"}; do
+    log "sending SIGTERM to pid $pid"
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+
+  for pid in ${OLD_PIDS[@]+"${OLD_PIDS[@]}"}; do
+    wait_for_graceful_exit "$pid" || return 1
+  done
+
+  start_fresh "$@"
 }
 
 # --------------------------------------------------------------------------
@@ -329,6 +352,31 @@ TABLE
   kill -KILL "$stubborn" 2>/dev/null # test cleanup only
   wait "$stubborn" 2>/dev/null       # reap it, so no "Killed" job notice leaks
 
+  # With nothing to start, nothing may be ended. The status of `wait` tells
+  # which signal ended the stand-in: 137 is the KILL below, 143 a SIGTERM.
+  sleep 30 &
+  OLD_PIDS=("$!")
+  TUI_BINARY="$fixture/not-built"
+  restart_surfaces >/dev/null 2>&1
+  check "a missing binary stops the restart" "$?" "78"
+  kill -KILL "${OLD_PIDS[0]}" 2>/dev/null
+  wait "${OLD_PIDS[0]}" 2>/dev/null
+  check "the running session was not signalled" "$?" "137"
+
+  # No old session, no base path, no arguments: every list is empty.
+  printf '#!/bin/sh\nexec sleep 30\n' >"$fixture/bin/fresh-tui"
+  chmod +x "$fixture/bin/fresh-tui"
+  OLD_PIDS=()
+  BASE_PATH=""
+  TUI_BINARY="$fixture/bin/fresh-tui"
+  restart_surfaces </dev/null >/dev/null 2>&1
+  rc=$?
+  check "a fresh surface starts without arguments" "$rc" "0"
+  if [ "$rc" -eq 0 ]; then
+    kill -KILL "$!" 2>/dev/null
+    wait "$!" 2>/dev/null
+  fi
+
   if [ "$failures" -eq 0 ]; then
     log "self-test: all checks passed"
     return 0
@@ -401,20 +449,12 @@ if [ "$DRY_RUN" -eq 1 ]; then
   else
     log "dry run: no running surface found; would just start $TUI_BINARY${BASE_PATH:+ --base-path $BASE_PATH}"
   fi
+  [ -x "$TUI_BINARY" ] || log "dry run: $TUI_BINARY is not built; a restart without --build stops before any signal"
   exit 0
 fi
 
 # ---- Step 2: signal the old session(s), prove the end, start the new one ----
-for pid in "${OLD_PIDS[@]}"; do
-  log "sending SIGTERM to pid $pid"
-  kill -TERM "$pid" 2>/dev/null || true
-done
-
-for pid in "${OLD_PIDS[@]}"; do
-  wait_for_graceful_exit "$pid" || exit 1
-done
-
-start_fresh "$@"
+restart_surfaces "$@"
 rc=$?
 [ "$rc" -eq 0 ] || exit "$rc"
 log "restart complete"

@@ -109,10 +109,11 @@ let with_workspace_clock f =
 let with_workspace f = with_workspace_clock (fun ~clock:_ -> f)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?reads_keeper ?keeper_turn_census ?authz_state ?observer_instance_id
-    ?variables_json query =
+    ?models_metrics ?reads_keeper ?keeper_turn_census ?authz_state
+    ?observer_instance_id ?variables_json query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper ?keeper_turn_census
+    Graphql_api.handle_query ~config ~caller ?models_metrics ?reads_keeper
+      ?keeper_turn_census
       ?authz_state
       ?observer_instance_id ?variables_json ~allow_mutations:false ~query ()
   in
@@ -918,6 +919,111 @@ let test_other_roots_execute_on_the_pool () =
           (domain <> caller))
     roots answered
 
+let graphql_pool_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane ->
+    lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.equal "Graphql_api.execute" (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* [modelsMetrics] may wait for a read that other callers share, so the
+   request's own fiber makes it, once, and the pool job renders what it
+   answered. A pool job that waited there would keep its worker from other
+   reads. *)
+let test_models_metrics_are_read_before_the_pool_job () =
+  with_workspace_env @@ fun ~env ~base_path:_ ~config ->
+  let aggregate window_minutes : Model_inference_metrics.aggregate =
+    { window_minutes
+    ; bucket_minutes = 0
+    ; models = []
+    ; total_entries = 4
+    ; total_error_entries = 1
+    ; latency_buckets = []
+    ; cost_read =
+        Ok { malformed_rows = 0; schema_violation_rows = 0; identity_conflict_rows = 0 }
+    }
+  in
+  let refusal = "the window is out of bounds" in
+  let run ?variables_json query =
+    let read_on = Atomic.make [] in
+    let rec note read =
+      let seen = Atomic.get read_on in
+      if not (Atomic.compare_and_set read_on seen (read :: seen)) then note read
+    in
+    let models_metrics ~window_minutes ~bucket_minutes:_ =
+      note (window_minutes, Domain.self ());
+      if window_minutes > 60 then Error refusal else Ok (aggregate window_minutes)
+    in
+    let jobs = graphql_pool_jobs () in
+    let json = exec_ok ~config ~models_metrics ?variables_json query in
+    json, List.sort compare (Atomic.get read_on), graphql_pool_jobs () - jobs
+  in
+  let read_by_caller label windows read_on =
+    Alcotest.(check (list int)) (label ^ ": each window is read once") windows
+      (List.map fst read_on);
+    Alcotest.(check bool) (label ^ ": on the caller's domain") true
+      (List.for_all (fun (_, domain) -> domain = Domain.self ()) read_on)
+  in
+  let selection = "{ windowMinutes totalEntries }" in
+  let one = "{ modelsMetrics(windowMinutes: 60) " ^ selection ^ " }" in
+  let without_a_pool, read_on, _ = run one in
+  read_by_caller "without a pool" [ 60 ] read_on;
+  let expected = Yojson.Safe.to_string without_a_pool in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let answered, read_on, jobs = run one in
+  Alcotest.(check string) "the pool gives the same answer" expected
+    (Yojson.Safe.to_string answered);
+  read_by_caller "with a pool" [ 60 ] read_on;
+  Alcotest.(check int) "one pool job renders the answer" 1 jobs;
+  let both, read_on, jobs =
+    run
+      ("{ hour: modelsMetrics(windowMinutes: 60) " ^ selection
+       ^ " half: modelsMetrics(windowMinutes: 30) " ^ selection ^ " }")
+  in
+  Alcotest.(check (list string)) "two windows, no error" [] (error_messages both);
+  read_by_caller "two windows" [ 30; 60 ] read_on;
+  Alcotest.(check int) "two windows are one pool job" 1 jobs;
+  (* The document that reads first keeps the operation's variables and
+     directives, and another pool root beside it is left to the job. *)
+  let chosen, read_on, jobs =
+    run
+      ~variables_json:(`Assoc [ ("window", `Int 60); ("skipped", `Bool true) ])
+      ("query Chosen($window: Int!, $skipped: Boolean!) {"
+       ^ " modelsMetrics(windowMinutes: $window) " ^ selection
+       ^ " half: modelsMetrics(windowMinutes: 30) @skip(if: $skipped) " ^ selection
+       ^ " keepers { members { name } } }")
+  in
+  Alcotest.(check (list string)) "variables and a directive, no error" []
+    (error_messages chosen);
+  let data = Yojson.Safe.Util.member "data" in
+  Alcotest.(check string) "the variable's window is answered"
+    (Yojson.Safe.to_string (without_a_pool |> data |> Yojson.Safe.Util.member "modelsMetrics"))
+    (Yojson.Safe.to_string (chosen |> data |> Yojson.Safe.Util.member "modelsMetrics"));
+  read_by_caller "a skipped window is not read" [ 60 ] read_on;
+  Alcotest.(check int) "both roots are one pool job" 1 jobs;
+  let refused, read_on, jobs =
+    run ("{ modelsMetrics(windowMinutes: 90) " ^ selection ^ " }")
+  in
+  Alcotest.(check (list string)) "the read's refusal is the answer's error" [ refusal ]
+    (error_messages refused);
+  read_by_caller "a refused window" [ 90 ] read_on;
+  Alcotest.(check int) "a refusal is rendered by the pool job" 1 jobs;
+  let spread, read_on, jobs =
+    run
+      ("{ ...Metrics } fragment Metrics on Query { modelsMetrics(windowMinutes: 60) "
+       ^ selection ^ " }")
+  in
+  Alcotest.(check string) "a fragment gives the same answer" expected
+    (Yojson.Safe.to_string spread);
+  read_by_caller "a fragment" [ 60 ] read_on;
+  Alcotest.(check int) "a root in a fragment stays with the caller" 0 jobs
+
 let test_keeper_context_observation_measured_estimated_and_missing () =
   with_workspace @@ fun ~base_path ~config ->
   let seed_with_trace name =
@@ -1559,6 +1665,8 @@ let () =
             `Quick test_keeper_turns_filtering_and_owner_states
         ; Alcotest.test_case "Keeper queries execute on the pool"
             `Quick test_keeper_queries_execute_on_the_pool
+        ; Alcotest.test_case "modelsMetrics is read before its pool job"
+            `Quick test_models_metrics_are_read_before_the_pool_job
         ; Alcotest.test_case "the other pool roots execute on the pool"
             `Quick test_other_roots_execute_on_the_pool
         ; Alcotest.test_case "Task holders and Goal.linkedKeepers are Keepers"

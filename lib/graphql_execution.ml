@@ -8,6 +8,7 @@ type 'ctx t = {
   query_name : string;
   queries : ('ctx, unit) Schema.field Fields.t;
   pool_queries : Names.t;
+  read_first_queries : Names.t;
 }
 
 type 'ctx plan =
@@ -17,6 +18,7 @@ type 'ctx plan =
       fields : ('ctx, unit) Schema.field list;
       cache_fields : string list;
       on_pool : bool;
+      read_first : P.document option;
     }
 
 (* The library keeps fields abstract. Asking a singleton schema for its
@@ -33,7 +35,8 @@ let field_name ~introspection ~query_name doc field =
        | [] | _ :: _ :: _ -> invalid_arg "Expected one GraphQL query field")
   | Ok (`Stream _) | Error _ -> invalid_arg "Cannot read GraphQL query field name"
 
-let create ~introspection ~query_name ~mutation_name ~mutations ~pool_fields fields =
+let create ~introspection ~query_name ~mutation_name ~mutations ~pool_fields
+    ~read_first_fields fields =
   let full = Schema.schema ~query_name ~mutation_name ~mutations fields in
   let doc =
     match P.parse "{ __schema { queryType { fields { name } } } }" with
@@ -47,12 +50,39 @@ let create ~introspection ~query_name ~mutation_name ~mutations ~pool_fields fie
       Fields.add name field index)
       Fields.empty fields
   in
-  let pool_queries =
-    List.map (field_name ~introspection ~query_name doc) pool_fields |> Names.of_list
+  let names_of fields =
+    List.map (field_name ~introspection ~query_name doc) fields |> Names.of_list
   in
-  if not (Names.for_all (fun name -> Fields.mem name queries) pool_queries) then
-    invalid_arg "A GraphQL pool field is not a query field";
-  { full; query_name; queries; pool_queries }
+  let pool_queries = names_of pool_fields in
+  let read_first_queries = names_of read_first_fields in
+  if not
+       (Names.for_all
+          (fun name -> Fields.mem name queries)
+          (Names.union pool_queries read_first_queries))
+  then invalid_arg "A GraphQL pool field is not a query field";
+  if not (Names.disjoint pool_queries read_first_queries) then
+    invalid_arg "A GraphQL field is read either on the pool or before it";
+  { full; query_name; queries; pool_queries; read_first_queries }
+
+let typename_only =
+  [ P.Field
+      { alias = None; name = "__typename"; arguments = []; directives = []; selection_set = [] }
+  ]
+
+(* The operation cut down to the roots that are read first, each asked for its
+   type name alone, so that running it is their reads and next to nothing
+   else. [None] when a root sits in a fragment: the cut-down document would
+   need the fragment cut the same way. *)
+let read_first_document t (op : P.operation) =
+  let rec cut kept = function
+    | [] -> Some (List.rev kept)
+    | P.Field field :: tail when Names.mem field.name t.read_first_queries ->
+        cut (P.Field { field with selection_set = typename_only } :: kept) tail
+    | P.Field _ :: tail -> cut kept tail
+    | (P.InlineFragment _ | P.FragmentSpread _) :: _ -> None
+  in
+  cut [] op.selection_set
+  |> Option.map (fun selection_set -> [ P.Operation { op with selection_set } ])
 
 let full_schema t = t.full
 
@@ -102,14 +132,29 @@ let prepare t ~find_fragment ~cacheable (op : P.operation) =
       | Some (fields, eligible) ->
           let bindings = Fields.bindings fields in
           let names = List.map fst bindings in
+          let read_first_names, other_names =
+            List.partition (fun name -> Names.mem name t.read_first_queries) names
+          in
+          let on_pool, read_first =
+            if names = []
+               || not (List.for_all (fun name -> Names.mem name t.pool_queries) other_names)
+            then false, None
+            else
+              match read_first_names with
+              | [] -> true, None
+              | _ :: _ -> (
+                  match read_first_document t op with
+                  | Some document -> true, Some document
+                  | None -> false, None)
+          in
           Query { name = t.query_name; fields = List.map snd bindings;
-                  cache_fields = (if eligible then names else []);
-                  on_pool =
-                    names <> [] && List.for_all (fun name -> Names.mem name t.pool_queries) names }
+                  cache_fields = (if eligible then names else []); on_pool; read_first }
 
 let response_cache_fields = function Full _ -> [] | Query q -> q.cache_fields
 
 let runs_on_pool = function Full _ -> false | Query q -> q.on_pool
+
+let read_first = function Full _ -> None | Query q -> q.read_first
 
 let schema_for_execution = function
   | Full schema -> schema

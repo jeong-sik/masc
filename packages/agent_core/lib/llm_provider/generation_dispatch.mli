@@ -9,7 +9,7 @@ val identity : authority -> string
 
 type attempt
 val prepare : authority option -> url:string -> headers:(string * string) list ->
-  body_sha256:string -> attempt option
+  body_sha256:Agent_core_sha256.t -> attempt option
 (** Fingerprints the exact target, ordered application headers, and request
     body hash using length-prefixed fields. The authority receives only the
     digest. Unconfigured calls do no extra hashing. *)

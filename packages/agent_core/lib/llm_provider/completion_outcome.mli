@@ -6,7 +6,7 @@
 type serialized_request = private
   { output_token_receipt : Types.output_token_receipt
   ; body_bytes : int
-  ; body_sha256 : string
+  ; body_sha256 : Agent_core_sha256.t
   }
 
 type request_provenance =

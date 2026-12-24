@@ -1345,13 +1345,15 @@ let test_complete_cache_store_and_hit () =
     let second = Complete.complete ~sw ~net:env#net ~config ~messages ~cache () in
     (match first.request_provenance, second.request_provenance with
      | Completion_outcome.Serialized sent, Completion_outcome.Cache_reused lookup ->
-       check string "cache lookup uses same body digest" sent.body_sha256 lookup.body_sha256;
+       check bool "cache lookup uses same body digest" true
+         (Agent_core_sha256.equal sent.body_sha256 lookup.body_sha256);
        check bool "cache lookup preserves exact output decision" true
          (sent.output_token_receipt = lookup.output_token_receipt);
        let body = match !received with Some body -> body
          | None -> fail "cache miss never reached peer" in
        check string "public miss describes actual peer body"
-         Agent_core_sha256.(digest_string body |> to_hex) sent.body_sha256
+         Agent_core_sha256.(digest_string body |> to_hex)
+         (Agent_core_sha256.to_hex sent.body_sha256)
      | (Completion_outcome.Not_serialized | Completion_outcome.Cache_reused _
        | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved), _
      | Completion_outcome.Serialized _, (Completion_outcome.Not_serialized
@@ -5189,7 +5191,8 @@ let test_native_completion_outcome ?(public = false) ~via_transport () =
           | Completion_outcome.Serialized actual ->
             check int "actual peer body length" (String.length body) actual.body_bytes;
             check string "actual peer body digest"
-              Agent_core_sha256.(digest_string body |> to_hex) actual.body_sha256;
+              Agent_core_sha256.(digest_string body |> to_hex)
+              (Agent_core_sha256.to_hex actual.body_sha256);
             check (option int) "caller intent retained" (Some 200)
               (Types.output_token_receipt_requested actual.output_token_receipt);
             check (option int) "actual wire decision retained"
@@ -5257,11 +5260,12 @@ let test_request_digest_is_computed_once_for_observation_and_provenance () =
         | Completion_outcome.Serialized sealed ->
           let label = Printf.sprintf "stream=%b admitted=%b" stream admitted in
           check string (label ^ ": the digest is of the bytes the peer received")
-            Agent_core_sha256.(digest_string sent |> to_hex) sealed.body_sha256;
+            Agent_core_sha256.(digest_string sent |> to_hex)
+            (Agent_core_sha256.to_hex sealed.body_sha256);
           check int (label ^ ": the observation counts the bytes the peer received")
             (String.length sent) observed.body_bytes;
-          check bool (label ^ ": observation and provenance hold one digest value") true
-            (observed.body_sha256 == sealed.body_sha256))
+          check string (label ^ ": observation and provenance name one digest")
+            (Agent_core_sha256.to_hex sealed.body_sha256) observed.body_sha256)
         [false; true])
       [false; true];
     Eio.Switch.fail sw Exit
@@ -5462,7 +5466,8 @@ let test_http_transport_sends_the_admitted_body () =
         let check_admitted_bytes_observed_under capture_id =
           check string "peer received the admitted bytes" admitted_request.body sent;
           check string "the observation carries the admitted digest"
-            admitted_request.body_sha256 observed.Request_wire_observer.body_sha256;
+            (Agent_core_sha256.to_hex admitted_request.body_sha256)
+            observed.Request_wire_observer.body_sha256;
           check int "the observation carries the admitted byte count"
             (String.length admitted_request.body) observed.body_bytes;
           check (option string) "the observation carries the sending request's capture_id"
@@ -5476,7 +5481,8 @@ let test_http_transport_sends_the_admitted_body () =
           check bool "the earlier bytes are not sent for a replaced request" false
             (String.equal admitted_request.body sent);
           check bool "a replaced request is observed as its own serialization" false
-            (String.equal admitted_request.body_sha256 observed.body_sha256))
+            (String.equal (Agent_core_sha256.to_hex admitted_request.body_sha256)
+               observed.body_sha256))
         [ Forwards_request; Rebinds_capture_id; Replaces_messages ])
       [false; true];
     Eio.Switch.fail sw Exit
@@ -5506,7 +5512,8 @@ let test_prepared_work_timeout_retains_serialization () =
        let body = match !captured with Some body -> body
          | None -> fail "deadline moved before peer received the request" in
        check string "interruption preserves known peer body"
-         Agent_core_sha256.(digest_string body |> to_hex) request.body_sha256
+         Agent_core_sha256.(digest_string body |> to_hex)
+         (Agent_core_sha256.to_hex request.body_sha256)
      | Completion_outcome.Not_serialized | Completion_outcome.Cache_reused _
      | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved ->
        fail "work timeout discarded known prepared serialization");
@@ -5941,9 +5948,10 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
               | Completion_outcome.Serialized sealed, [ observed ] ->
                 check string (label ^ ": fallback provenance matches implicit retry body")
                   Agent_core_sha256.(digest_string fallback_raw |> to_hex)
-                  sealed.body_sha256;
+                  (Agent_core_sha256.to_hex sealed.body_sha256);
                 check bool (label ^ ": fallback wire observation matches final provenance") true
-                  (String.equal observed.body_sha256 sealed.body_sha256)
+                  (String.equal observed.body_sha256
+                     (Agent_core_sha256.to_hex sealed.body_sha256))
               | _ -> fail (label ^ ": expected single serialized provenance and observation"));
              let fallback_body = Yojson.Safe.from_string fallback_raw in
              check bool (label ^ ": fallback omits cachedContent") true

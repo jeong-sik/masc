@@ -776,7 +776,7 @@ let generation_before_send attempt =
 type serialized_http_request =
   { http_codec : Provider_http_codec.t
   ; body : string
-  ; body_sha256 : string
+  ; body_sha256 : Agent_core_sha256.t
   ; output_token_receipt : Types.output_token_receipt
   ; message_rows : Request_wire_observer.message_rows option
   }
@@ -786,7 +786,7 @@ type serialized_http_request =
 let seal_serialized ~http_codec ~body ~output_token_receipt ~message_rows =
   { http_codec
   ; body
-  ; body_sha256 = Agent_core_sha256.(to_hex (digest_string body))
+  ; body_sha256 = Agent_core_sha256.digest_string body
   ; output_token_receipt
   ; message_rows
   }
@@ -1019,7 +1019,7 @@ let serialization_observation
   ; http_codec = Provider_http_codec.fingerprint_tag serialized.http_codec
   ; stream
   ; body_bytes = String.length serialized.body
-  ; body_sha256 = serialized.body_sha256
+  ; body_sha256 = Agent_core_sha256.to_hex serialized.body_sha256
   ; message_rows = serialized.message_rows
   }
 ;;
@@ -1049,9 +1049,9 @@ let%test "the final request carries the digest of the bytes it sends" =
            | _ -> false
          in
          Bool.equal streams stream
-         && String.equal
+         && Agent_core_sha256.equal
               serialized.body_sha256
-              Agent_core_sha256.(to_hex (digest_string serialized.body))
+              (Agent_core_sha256.digest_string serialized.body)
          && (serialization_observation ~capture_id:None ~config ~stream serialized)
             = Request_wire_observer.observation
                 ~capture_id:None

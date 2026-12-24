@@ -11,7 +11,8 @@ let prepare authority ~url ~headers ~body_sha256 =
   Option.map (fun authority ->
     let digest = Agent_core_sha256.digesti_string (fun feed ->
       let part s = feed (string_of_int (String.length s)); feed ":"; feed s in
-      part "masc-generation-post-v1"; part url; part body_sha256;
+      part "masc-generation-post-v1"; part url;
+      part (Agent_core_sha256.to_hex body_sha256);
       List.iter (fun (name, value) -> part (String.lowercase_ascii name); part value) headers) in
     { authority; request_sha256 = Agent_core_sha256.to_hex digest; state = Atomic.make Prepared })
     authority

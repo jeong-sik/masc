@@ -264,7 +264,7 @@ let workers f =
       ~token_file:(Filename.concat dir "test-token") ~state_dir:dir ~timeout_s:2.) in
     let gate = Worker.For_testing.bind ~post config ~account in
     Option.get (Gate.prepare (Some gate) ~url:"https://provider.invalid/api/chat"
-      ~headers:["content-type","application/json"] ~body_sha256:(S.Digest.to_hex (digest "{}")))
+      ~headers:["content-type","application/json"] ~body_sha256:(digest "{}"))
   in
   let outstanding () = List.length (ok (S.outstanding ~root:coordinator ~authority ~account)) in
   let left_rows () =

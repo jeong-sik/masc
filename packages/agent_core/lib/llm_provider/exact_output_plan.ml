@@ -86,7 +86,7 @@ type frozen_wire_request =
   ; url : string
   ; headers : (string * string) list
   ; body : string
-  ; body_sha256 : string
+  ; body_sha256 : Sha256.t
   ; connect_timeout_s : float option
   ; body_timeout_s : float option
   }
@@ -130,7 +130,6 @@ type finalization_error =
    Annotated so the release build, which drops inline tests, does not read it
    as an unused value. *)
 let[@warning "-32"] fingerprint_to_string (Fingerprint value) = value
-let sha256 value = Sha256.(to_hex (digest_string value))
 
 let canonical_response_format = function
   | Types.JsonSchema (Types.Raw_schema schema) ->
@@ -385,7 +384,7 @@ let plan_fingerprint
      ; Option.value config.provider_id ~default:""
      ; config.model_id
      ; wire.url
-     ; wire.body_sha256
+     ; Sha256.to_hex wire.body_sha256
      ; Yojson.Safe.to_string (Types.response_format_to_json config.response_format)
      ; (if capabilities.supports_response_format_json then "1" else "0")
      ; (if capabilities.supports_structured_output then "1" else "0")
@@ -401,7 +400,7 @@ let plan_fingerprint
        add_part material name;
        add_part material (if Secret_patterns.is_sensitive_header_name name then "<redacted>" else value))
     wire.headers;
-  Fingerprint (sha256 (Buffer.contents material))
+  Fingerprint Sha256.(to_hex (digest_string (Buffer.contents material)))
 ;;
 
 let freeze_config_response_format (config : Provider_config.t) response_format =
@@ -576,7 +575,7 @@ let preflight
                with
                | Error error -> Error error
                | Ok { response_codec; body; exact_completion_artifact } ->
-                 let body_sha256 = sha256 body in
+                 let body_sha256 = Sha256.digest_string body in
                  let headers =
                    Exact_output_declared_headers.request_headers
                      ~kind:config.kind
@@ -636,7 +635,9 @@ let serving_constraint (preflight : preflight) =
 
 let preflight_connect_timeout_s (preflight : preflight) = preflight.wire.connect_timeout_s
 let preflight_body_timeout_s (preflight : preflight) = preflight.wire.body_timeout_s
-let preflight_request_body_sha256 (preflight : preflight) = preflight.wire.body_sha256
+let preflight_request_body_sha256 (preflight : preflight) =
+  Sha256.to_hex preflight.wire.body_sha256
+;;
 
 let preflight_request_body_bytes (preflight : preflight) =
   String.length preflight.wire.body
@@ -681,7 +682,7 @@ let finalize_measured preflight admitted =
 
 let fingerprint (plan : t) = plan.fingerprint
 let response_format (plan : t) = plan.response_format
-let request_body_sha256 (plan : t) = plan.wire.body_sha256
+let request_body_sha256 (plan : t) = Sha256.to_hex plan.wire.body_sha256
 let generation_dispatch (plan : t) =
   Generation_dispatch.prepare plan.wire.generation_authority ~url:plan.wire.url
     ~headers:plan.wire.headers ~body_sha256:plan.wire.body_sha256
@@ -878,7 +879,7 @@ let%test "canonical fingerprint is sensitive to the frozen response codec" =
     ; url = "https://example.test/v1/messages"
     ; headers = [ "Content-Length", "2" ]
     ; body = "{}"
-    ; body_sha256 = sha256 "{}"
+    ; body_sha256 = Sha256.digest_string "{}"
     ; connect_timeout_s = None
     ; body_timeout_s = None
     }

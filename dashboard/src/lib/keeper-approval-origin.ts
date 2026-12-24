@@ -1,9 +1,9 @@
-import type { KeeperApprovalContinuationChannel, KeeperApprovalOrigin } from '../types'
+import type { KeeperApprovalOrigin } from '../types'
 import { isNonBlank, isRecord } from './type-guards'
 
-function exactKeys(raw: Record<string, unknown>, required: string[], optional: string[] = []): boolean {
+function exactKeys(raw: Record<string, unknown>, required: string[]): boolean {
   return required.every(key => Object.hasOwn(raw, key))
-    && Object.keys(raw).every(key => required.includes(key) || optional.includes(key))
+    && Object.keys(raw).every(key => required.includes(key))
 }
 
 export function normalizeKeeperApprovalOrigin(raw: unknown): KeeperApprovalOrigin | null {
@@ -39,42 +39,4 @@ export function normalizeKeeperApprovalOrigin(raw: unknown): KeeperApprovalOrigi
     sources.push({ snapshot_ref: item.snapshot_ref, admitted_revision: item.admitted_revision, board_post_id: item.board_post_id })
   }
   return { source: { kind: 'admitted_sources', sources }, turn_ref: raw.turn_ref }
-}
-
-export function normalizeKeeperApprovalContinuationChannel(raw: unknown): KeeperApprovalContinuationChannel | null {
-  if (!isRecord(raw)) return null
-  switch (raw.kind) {
-    case 'dashboard':
-      return exactKeys(raw, ['kind', 'thread_id']) && isNonBlank(raw.thread_id)
-        ? { kind: 'dashboard', thread_id: raw.thread_id } : null
-    case 'keeper':
-      return exactKeys(raw, ['kind', 'keeper_name']) && isNonBlank(raw.keeper_name)
-        ? { kind: 'keeper', keeper_name: raw.keeper_name } : null
-    case 'unrouted':
-      return exactKeys(raw, ['kind', 'reason']) && isNonBlank(raw.reason)
-        ? { kind: 'unrouted', reason: raw.reason } : null
-    case 'discord': {
-      const optional = ['guild_id', 'parent_channel_id', 'thread_id', 'reply_to_message_id'] as const
-      if (!exactKeys(raw, ['kind', 'channel_id', 'user_id'], [...optional])
-        || !isNonBlank(raw.channel_id) || !isNonBlank(raw.user_id)
-        || optional.some(key => Object.hasOwn(raw, key) && !isNonBlank(raw[key]))) return null
-      return { kind: 'discord', channel_id: raw.channel_id, user_id: raw.user_id,
-        ...Object.fromEntries(optional.filter(key => Object.hasOwn(raw, key)).map(key => [key, raw[key]])) }
-    }
-    case 'slack': {
-      const optional = ['team_id', 'thread_ts', 'direct_messages_team_id', 'sender_team_id'] as const
-      if (!exactKeys(raw, ['kind', 'channel_id', 'user_id'], [...optional])
-        || !isNonBlank(raw.channel_id) || !isNonBlank(raw.user_id)
-        || optional.some(key => Object.hasOwn(raw, key) && !isNonBlank(raw[key]))) return null
-      return { kind: 'slack', channel_id: raw.channel_id, user_id: raw.user_id,
-        ...Object.fromEntries(optional.filter(key => Object.hasOwn(raw, key)).map(key => [key, raw[key]])) }
-    }
-    case 'imessage':
-      if (!exactKeys(raw, ['kind', 'chat_identifier', 'user_id'], ['chat_guid'])
-        || !isNonBlank(raw.chat_identifier) || !isNonBlank(raw.user_id)
-        || (Object.hasOwn(raw, 'chat_guid') && !isNonBlank(raw.chat_guid))) return null
-      return { kind: 'imessage', chat_identifier: raw.chat_identifier, user_id: raw.user_id,
-        ...(typeof raw.chat_guid === 'string' ? { chat_guid: raw.chat_guid } : {}) }
-    default: return null
-  }
 }

@@ -113,20 +113,23 @@ describe('normalizeKeeperApprovalQueueItem', () => {
     }
   })
 
-  it('retains the actual origin and continuation instead of inferring them from the input', () => {
-    const origin = { source: { kind: 'direct_operation', operation_id: 'actual-operation' }, turn_ref: 'actual-trace#3' }
-    const continuation_channel = { kind: 'slack', channel_id: 'actual-channel', user_id: 'actor', thread_ts: '123.456' }
-    const parsed = normalizeKeeperApprovalQueueItem({ ...serverPendingRow, origin, continuation_channel, input: { post_id: 'invented' }, input_preview: 'Board invented#9', input_masked: false, original_input: null })
-    expect(parsed?.origin).toEqual(origin)
-    expect(parsed?.continuation_channel).toEqual(continuation_channel)
+  it.each([
+    { kind: 'telegram', bot_user_id: 100, chat_id: -200, user_id: 400, message_thread_id: 7 },
+    { kind: 'gate', channel: 'webhook', user_id: 'u-1', workspace_id: 'ws-1' },
+  ])('accepts a request asked for in a $kind turn', (continuation_channel) => {
+    expect(normalizeKeeperApprovalQueueItem({ ...serverPendingRow, continuation_channel })?.id).toBe('q-live')
   })
 
-  it('refuses missing or malformed provenance instead of accepting a partial request', () => {
-    for (const key of ['origin', 'continuation_channel']) {
-      const missing = Object.fromEntries(Object.entries(serverPendingRow).filter(([field]) => field !== key))
-      expect(normalizeKeeperApprovalQueueItem(missing)).toBeNull()
-      expect(normalizeKeeperApprovalQueueItem({ ...serverPendingRow, [key]: { kind: 'unknown' } })).toBeNull()
-    }
+  it('retains the actual origin instead of inferring it from the input', () => {
+    const origin = { source: { kind: 'direct_operation', operation_id: 'actual-operation' }, turn_ref: 'actual-trace#3' }
+    const parsed = normalizeKeeperApprovalQueueItem({ ...serverPendingRow, origin, input: { post_id: 'invented' }, input_preview: 'Board invented#9', input_masked: false, original_input: null })
+    expect(parsed?.origin).toEqual(origin)
+  })
+
+  it('refuses a missing or malformed origin instead of accepting a partial request', () => {
+    const { origin: _, ...missing } = serverPendingRow
+    expect(normalizeKeeperApprovalQueueItem(missing)).toBeNull()
+    expect(normalizeKeeperApprovalQueueItem({ ...serverPendingRow, origin: { kind: 'unknown' } })).toBeNull()
   })
 
   it('refuses an input that does not say whether it is masked', () => {

@@ -188,53 +188,6 @@ const dashboardGateQuery = graphql`
                 }
               }
             }
-            continuationChannel {
-              __typename
-              ... on DashboardGateChannelDashboard {
-                dashboardThreadId
-              }
-              ... on DashboardGateChannelDiscord {
-                guildId
-                channelId
-                parentChannelId
-                threadId
-                replyToMessageId
-                userId
-              }
-              ... on DashboardGateChannelGate {
-                channel
-                workspaceId
-                conversationId
-                userId
-              }
-              ... on DashboardGateChannelImessage {
-                chatIdentifier
-                chatGuid
-                userId
-              }
-              ... on DashboardGateChannelKeeper {
-                keeperName
-              }
-              ... on DashboardGateChannelSlack {
-                teamId
-                channelId
-                threadTs
-                userId
-                senderTeamId
-                directMessagesTeamId
-              }
-              ... on DashboardGateChannelTelegram {
-                botUserId
-                chatId
-                directMessagesTopicId
-                messageThreadId
-                telegramReplyToMessageId
-                userId
-              }
-              ... on DashboardGateChannelUnrouted {
-                reason
-              }
-            }
             cableHandover {
               __typename
               ... on DashboardGateCableHandoverPatchesUnread {

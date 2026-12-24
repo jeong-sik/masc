@@ -8,7 +8,7 @@
     intact here; {!append_refused_frame_to_path} redacts it before writing and
     records whether its bytes changed. *)
 type refused_frame =
-  { wire_format : Http_client.provider_wire_format
+  { wire_format : Http_error.provider_wire_format
   ; reason : string
   ; raw : string
   }

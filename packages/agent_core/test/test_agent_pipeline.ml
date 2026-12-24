@@ -393,13 +393,13 @@ let losing_open_connections (net : Eio_unix.Net.t) ~moved ~error : Eio_unix.Net.
    flight together leave behind. *)
 let cache_with_idle_connections ~sw ~net ~mono_clock ~base_url count =
   let open Llm_provider in
-  let cache = Http_client.create_cache ~sw ~mono_clock () in
+  let cache = Http_connection.create_cache ~sw ~mono_clock () in
   Eio.Fiber.all
     (List.init count (fun _ () ->
        match Http_client.get_sync ~cache ~sw ~net ~url:(base_url ^ "/idle") ~headers:[] () with
        | Ok _ -> ()
        | Error _ -> fail "the request that leaves an idle connection failed"));
-  check int "idle connections before the run" count (Http_client.cache_stats cache).total_idle;
+  check int "idle connections before the run" count (Http_connection.cache_stats cache).total_idle;
   cache
 ;;
 
@@ -566,7 +566,7 @@ data: [DONE]
     (match idle_connections, cache with
      | Some idle, Some cache ->
        (* Each resend opened its own; the requests that failed closed theirs. *)
-       let stats = Llm_provider.Http_client.cache_stats cache in
+       let stats = Llm_provider.Http_connection.cache_stats cache in
        let resends = if switched then 2 else 1 in
        check int "connections opened" (idle + resends) stats.create_count_total;
        check int "idle connections after the run" idle stats.total_idle

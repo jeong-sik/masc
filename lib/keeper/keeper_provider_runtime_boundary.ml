@@ -7,7 +7,7 @@ type timeout_source = Keeper_turn_terminal_code.timeout_source =
   | Agent_core_provider
 
 type provider_timeout =
-  { phase : Llm_provider.Http_client.timeout_phase option
+  { phase : Llm_provider.Http_error.timeout_phase option
   ; source : timeout_source
   }
 
@@ -87,7 +87,7 @@ let classify_provider_runtime_error_record ?agent_core_timeout ~code () =
         ; phase =
           (Option.bind
              (provider_runtime_error_timeout_phase_label ~code)
-             Llm_provider.Http_client.timeout_phase_of_label)
+             Llm_provider.Http_error.timeout_phase_of_label)
         }
     else No_timeout_observed
 ;;

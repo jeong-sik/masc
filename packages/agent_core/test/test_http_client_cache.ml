@@ -75,13 +75,13 @@ let test_complete_reuses_connection () =
     @@ fun sw ->
     let url = start_mock_server ~sw ~net:env#net (anthropic_response "cached") in
     let config = make_anthropic_config url in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
     (match
        (Complete.complete ~sw ~net:env#net ~config ~messages:[] ~connection_cache:cache ()).Llm_provider.Completion_outcome.result
      with
      | Ok _ -> ()
      | Error _ -> Alcotest.fail "expected Ok first call");
-    let stats_after_first = Http_client.cache_stats cache in
+    let stats_after_first = Http_connection.cache_stats cache in
     Alcotest.(check int) "one create after first" 1 stats_after_first.create_count_total;
     Alcotest.(check int) "no reuse yet" 0 stats_after_first.reuse_count_total;
     Alcotest.(check int) "one idle connection" 1 stats_after_first.total_idle;
@@ -90,7 +90,7 @@ let test_complete_reuses_connection () =
      with
      | Ok _ -> ()
      | Error _ -> Alcotest.fail "expected Ok second call");
-    let stats_after_second = Http_client.cache_stats cache in
+    let stats_after_second = Http_connection.cache_stats cache in
     Alcotest.(check int) "still one create" 1 stats_after_second.create_count_total;
     Alcotest.(check int) "one reuse" 1 stats_after_second.reuse_count_total;
     Alcotest.(check int) "still one idle" 1 stats_after_second.total_idle;
@@ -114,7 +114,7 @@ let test_omits_connection_close_header () =
         (anthropic_response "cached")
     in
     let config = make_anthropic_config url in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
     (match
        (Complete.complete ~sw ~net:env#net ~config ~messages:[] ~connection_cache:cache ()).Llm_provider.Completion_outcome.result
      with
@@ -257,7 +257,7 @@ let test_cache_switch_releases_idle_connection () =
     with_lifecycle_watchdog ~clock:env#clock ~label:"cache-owning switch" (fun () ->
       Eio.Switch.run
       @@ fun cache_sw ->
-      let cache = Http_client.create_cache ~sw:cache_sw ~mono_clock:env#mono_clock () in
+      let cache = Http_connection.create_cache ~sw:cache_sw ~mono_clock:env#mono_clock () in
       (match
          Http_client.get_sync ~cache ~sw:cache_sw ~net:env#net ~url ~headers:[] ()
        with
@@ -268,13 +268,13 @@ let test_cache_switch_releases_idle_connection () =
       Alcotest.(check int)
         "one idle connection before cache switch release"
         1
-        (Http_client.cache_stats cache).total_idle;
+        (Http_connection.cache_stats cache).total_idle;
       cache)
   in
   Alcotest.(check int)
     "cache switch release drains idle connections"
     0
-    (Http_client.cache_stats cache).total_idle;
+    (Http_connection.cache_stats cache).total_idle;
   await_client_disconnect
     ~clock:env#clock
     ~label:"cache switch release closes idle connection"
@@ -289,7 +289,7 @@ let test_stream_reuses_connection () =
     @@ fun sw ->
     let url = start_sse_server ~sw ~net:env#net (anthropic_sse_response "streamed") in
     let config = make_anthropic_config url in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
     let got = ref [] in
     (match
        (Complete.complete_stream
@@ -306,7 +306,7 @@ let test_stream_reuses_connection () =
      | Ok _ -> ()
      | Error _ -> Alcotest.fail "expected Ok stream");
     Alcotest.(check (list string)) "received text" [ "streamed" ] (List.rev !got);
-    let stats_after_first = Http_client.cache_stats cache in
+    let stats_after_first = Http_connection.cache_stats cache in
     Alcotest.(check int) "one create after stream" 1 stats_after_first.create_count_total;
     Alcotest.(check int) "one idle after stream" 1 stats_after_first.total_idle;
     got := [];
@@ -324,7 +324,7 @@ let test_stream_reuses_connection () =
      with
      | Ok _ -> ()
      | Error _ -> Alcotest.fail "expected Ok stream second");
-    let stats_after_second = Http_client.cache_stats cache in
+    let stats_after_second = Http_connection.cache_stats cache in
     Alcotest.(check int) "one reuse" 1 stats_after_second.reuse_count_total;
     Alcotest.(check int) "still one create" 1 stats_after_second.create_count_total;
     Eio.Switch.fail sw Exit
@@ -340,7 +340,7 @@ let test_per_host_cap_closes_excess () =
     @@ fun sw ->
     let url = start_mock_server ~sw ~net:env#net (anthropic_response "cached") in
     let config = make_anthropic_config url in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock ~max_idle_per_host:1 () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock ~max_idle_per_host:1 () in
     let once () =
       match
         (Complete.complete ~sw ~net:env#net ~config ~messages:[] ~connection_cache:cache ()).Llm_provider.Completion_outcome.result
@@ -349,7 +349,7 @@ let test_per_host_cap_closes_excess () =
       | Error _ -> Alcotest.fail "expected Ok concurrent"
     in
     Eio.Fiber.both once once;
-    let stats = Http_client.cache_stats cache in
+    let stats = Http_connection.cache_stats cache in
     Alcotest.(check int) "two creates for concurrent" 2 stats.create_count_total;
     Alcotest.(check int) "only one idle due to cap" 1 stats.total_idle;
     Eio.Switch.fail sw Exit
@@ -400,7 +400,7 @@ let test_one_shot_get_timeout_closes_connection () =
          ~headers:[]
          ()
      with
-     | Error (Http_client.TimeoutError { phase = Http_client.Http_operation; _ }) -> ()
+     | Error (Http_error.TimeoutError { phase = Http_error.Http_operation; _ }) -> ()
      | Error _ -> Alcotest.fail "expected Http_operation timeout"
      | Ok { status; body; _ } ->
        Alcotest.failf "expected timeout, got %d/%S" status body);
@@ -423,15 +423,15 @@ let test_create_cache_rejects_invalid_params () =
       with
       | Invalid_argument _ -> ()
     in
-    expect_invalid_arg (fun () -> Http_client.create_cache ~sw ~mono_clock:env#mono_clock ~max_idle_per_host:0 ());
-    expect_invalid_arg (fun () -> Http_client.create_cache ~sw ~mono_clock:env#mono_clock ~max_idle_per_host:(-1) ());
-    expect_invalid_arg (fun () -> Http_client.create_cache ~sw ~mono_clock:env#mono_clock ~idle_ttl_seconds:0.0 ());
+    expect_invalid_arg (fun () -> Http_connection.create_cache ~sw ~mono_clock:env#mono_clock ~max_idle_per_host:0 ());
+    expect_invalid_arg (fun () -> Http_connection.create_cache ~sw ~mono_clock:env#mono_clock ~max_idle_per_host:(-1) ());
+    expect_invalid_arg (fun () -> Http_connection.create_cache ~sw ~mono_clock:env#mono_clock ~idle_ttl_seconds:0.0 ());
     expect_invalid_arg (fun () ->
-      Http_client.create_cache ~sw ~mono_clock:env#mono_clock ~idle_ttl_seconds:(-1.0) ());
+      Http_connection.create_cache ~sw ~mono_clock:env#mono_clock ~idle_ttl_seconds:(-1.0) ());
     expect_invalid_arg (fun () ->
-      Http_client.create_cache ~sw ~mono_clock:env#mono_clock ~idle_ttl_seconds:Float.nan ());
+      Http_connection.create_cache ~sw ~mono_clock:env#mono_clock ~idle_ttl_seconds:Float.nan ());
     expect_invalid_arg (fun () ->
-      Http_client.create_cache ~sw ~mono_clock:env#mono_clock
+      Http_connection.create_cache ~sw ~mono_clock:env#mono_clock
         ~idle_ttl_seconds:Float.infinity ());
     Eio.Switch.fail sw Exit
   with
@@ -447,7 +447,7 @@ let test_stream_cancellation_closes_connection () =
     Eio.Switch.run
     @@ fun sw ->
     let url = start_sse_server ~sw ~net:env#net (anthropic_sse_response "never") in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
     let stream () =
       Http_client.with_post_stream
         ~cache
@@ -464,7 +464,7 @@ let test_stream_cancellation_closes_connection () =
     in
     (try ignore (Eio.Time.with_timeout_exn env#clock 0.2 stream) with
      | Eio.Time.Timeout -> ());
-    let stats = Http_client.cache_stats cache in
+    let stats = Http_connection.cache_stats cache in
     Alcotest.(check int) "cancelled stream does not park connection" 0 stats.total_idle;
     Alcotest.(check int) "one create" 1 stats.create_count_total;
     Eio.Switch.fail sw Exit
@@ -479,7 +479,7 @@ let test_stream_typed_error_closes_unconsumed_connection () =
     Eio.Switch.run
     @@ fun sw ->
     let url = start_sse_server ~sw ~net:env#net "unconsumed stream body" in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
     (match
        Http_client.with_post_stream
          ~cache
@@ -493,7 +493,7 @@ let test_stream_typed_error_closes_unconsumed_connection () =
      | Ok (Error `Stop) -> ()
      | Ok (Ok _) -> Alcotest.fail "expected typed stream error"
      | Error _ -> Alcotest.fail "expected body callback result");
-    let stats = Http_client.cache_stats cache in
+    let stats = Http_connection.cache_stats cache in
     Alcotest.(check int) "typed error does not park connection" 0 stats.total_idle;
     Alcotest.(check int) "one create" 1 stats.create_count_total;
     Eio.Switch.fail sw Exit
@@ -626,14 +626,14 @@ let test_get_sync_does_not_park_a_closing_response () =
       start_raw_server ~sw ~net:env#net
         "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
     in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
     get_ok ~sw ~net:env#net ~cache url;
-    let stats = Http_client.cache_stats cache in
+    let stats = Http_connection.cache_stats cache in
     Alcotest.(check int) "nothing parked" 0 stats.total_idle;
     Alcotest.(check int) "closed as not persistent" 1 stats.closed_total.not_persistent;
     get_ok ~sw ~net:env#net ~cache url;
     Alcotest.(check int) "the second request opened a connection" 2
-      (Http_client.cache_stats cache).create_count_total;
+      (Http_connection.cache_stats cache).create_count_total;
     Alcotest.(check int) "the server saw two connections" 2 !accepted;
     Eio.Switch.fail sw Exit
   with
@@ -649,10 +649,10 @@ let test_get_sync_reuses_a_persistent_response () =
     let url, accepted =
       start_raw_server ~sw ~net:env#net "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
     in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
     get_ok ~sw ~net:env#net ~cache url;
     get_ok ~sw ~net:env#net ~cache url;
-    let stats = Http_client.cache_stats cache in
+    let stats = Http_connection.cache_stats cache in
     Alcotest.(check int) "one connection opened" 1 stats.create_count_total;
     Alcotest.(check int) "reused once" 1 stats.reuse_count_total;
     Alcotest.(check int) "the server saw one connection" 1 !accepted;
@@ -685,12 +685,12 @@ let test_checkout_skips_a_connection_idle_past_the_ttl () =
     in
     let mono_clock = Eio_mock.Clock.Mono.make () in
     let cache =
-      Http_client.create_cache ~sw ~mono_clock ~idle_ttl_seconds:mock_idle_ttl_s ()
+      Http_connection.create_cache ~sw ~mono_clock ~idle_ttl_seconds:mock_idle_ttl_s ()
     in
     set_mock_time mono_clock 0.4;
     get_ok ~sw ~net:env#net ~cache url;
     Alcotest.(check int) "the first connection is parked" 1
-      (Http_client.cache_stats cache).total_idle;
+      (Http_connection.cache_stats cache).total_idle;
     (* Each move wakes the daemon; the yield lets it scan and sleep again. At
        0.5 and 1.0 TTL the connection is idle 0.1 and 0.6 TTL, and the daemon
        next wakes at 1.5 TTL. *)
@@ -699,10 +699,10 @@ let test_checkout_skips_a_connection_idle_past_the_ttl () =
     set_mock_time mono_clock 1.0;
     Eio.Fiber.yield ();
     Alcotest.(check int) "the daemon left the young connection parked" 1
-      (Http_client.cache_stats cache).total_idle;
+      (Http_connection.cache_stats cache).total_idle;
     set_mock_time mono_clock 1.45;
     get_ok ~sw ~net:env#net ~cache url;
-    let stats = Http_client.cache_stats cache in
+    let stats = Http_connection.cache_stats cache in
     Alcotest.(check int) "the expired connection was not reused" 0 stats.reuse_count_total;
     Alcotest.(check int) "a second connection was opened" 2 stats.create_count_total;
     Alcotest.(check int) "only the new connection is parked" 1 stats.total_idle;
@@ -728,19 +728,19 @@ let test_eviction_fiber_closes_idle () =
     @@ fun sw ->
     let mono_clock = Eio_mock.Clock.Mono.make () in
     let cache =
-      Http_client.create_cache ~sw ~mono_clock ~idle_ttl_seconds:mock_idle_ttl_s ()
+      Http_connection.create_cache ~sw ~mono_clock ~idle_ttl_seconds:mock_idle_ttl_s ()
     in
     (match Http_client.get_sync ~cache ~sw ~net:env#net ~url ~headers:[] () with
      | Ok { status = 200; body = "cached"; _ } -> ()
      | Ok { status; body; _ } -> Alcotest.failf "expected 200/cached, got %d/%S" status body
      | Error _ -> Alcotest.fail "expected cached response");
-    Alcotest.(check int) "one idle before eviction" 1 (Http_client.cache_stats cache).total_idle;
+    Alcotest.(check int) "one idle before eviction" 1 (Http_connection.cache_stats cache).total_idle;
     set_mock_time mono_clock 1.5;
     await_client_disconnect
       ~clock:env#clock
       ~label:"the eviction daemon closes the expired connection"
       disconnected;
-    Alcotest.(check int) "idle evicted by fiber" 0 (Http_client.cache_stats cache).total_idle;
+    Alcotest.(check int) "idle evicted by fiber" 0 (Http_connection.cache_stats cache).total_idle;
     Eio.Switch.fail sw Exit
   with
   | Exit -> ()
@@ -761,7 +761,7 @@ let test_stream_cancelled_after_transport_eof_raises_the_cancellation () =
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
          data: one\n\n"
     in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
     let drained, notify_drained = Eio.Promise.create () in
     let outcome = ref `Not_finished in
     Eio.Fiber.first
@@ -788,7 +788,7 @@ let test_stream_cancelled_after_transport_eof_raises_the_cancellation () =
      | `Returned (Ok _) -> Alcotest.fail "the cancelled stream returned its body"
      | `Not_finished -> Alcotest.fail "the stream fiber did not finish");
     Alcotest.(check int) "the connection is not parked" 0
-      (Http_client.cache_stats cache).total_idle;
+      (Http_connection.cache_stats cache).total_idle;
     Eio.Switch.fail sw Exit
   with
   | Exit -> ()
@@ -800,7 +800,7 @@ let with_cache_switch f =
   try
     Eio.Switch.run
     @@ fun sw ->
-    f ~sw ~env ~cache:(Http_client.create_cache ~sw ~mono_clock:env#mono_clock ());
+    f ~sw ~env ~cache:(Http_connection.create_cache ~sw ~mono_clock:env#mono_clock ());
     Eio.Switch.fail sw Exit
   with
   | Exit -> ()
@@ -820,9 +820,9 @@ let test_get_sync_closes_a_failed_request () =
      Http_client.get_sync ~cache ~clock:env#clock ~timeout_s:failed_request_timeout_s ~sw
        ~net:env#net ~url ~headers:[] ()
    with
-   | Error (Http_client.TimeoutError _) -> ()
+   | Error (Http_error.TimeoutError _) -> ()
    | Ok _ | Error _ -> Alcotest.fail "a body that never ends should time out");
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "nothing parked" 0 stats.total_idle;
   Alcotest.(check int) "closed as a failed request" 1 stats.closed_total.request_failed;
   Alcotest.(check int) "a new connection's failure is not counted as reused" 0
@@ -840,13 +840,13 @@ let test_get_sync_on_a_connection_the_peer_closed () =
   in
   get_ok ~sw ~net:env#net ~cache url;
   Alcotest.(check int) "the answered connection is parked" 1
-    (Http_client.cache_stats cache).total_idle;
+    (Http_connection.cache_stats cache).total_idle;
   (match Http_client.get_sync ~cache ~sw ~net:env#net ~url ~headers:[] () with
-   | Error (Http_client.NetworkError _) -> ()
+   | Error (Http_error.NetworkError _) -> ()
    | Ok _ -> Alcotest.fail "a closed connection answered"
    | Error _ -> Alcotest.fail "expected a network error"
    | exception exn -> Alcotest.failf "the peer's close escaped as %s" (Printexc.to_string exn));
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "the parked connection was reused" 1 stats.reuse_count_total;
   Alcotest.(check int) "nothing parked" 0 stats.total_idle;
   Alcotest.(check int) "closed as a failed request" 1 stats.closed_total.request_failed;
@@ -867,7 +867,7 @@ let test_a_reused_connection_the_close_ends_counts_as_reused () =
   in
   get_ok ~sw ~net:env#net ~cache url;
   get_ok ~sw ~net:env#net ~cache url;
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "the second request reused the connection" 1 stats.reuse_count_total;
   Alcotest.(check int) "closed as transport ended" 1 stats.closed_total.transport_ended;
   Alcotest.(check int) "and counted as a reused connection's close" 1
@@ -875,7 +875,7 @@ let test_a_reused_connection_the_close_ends_counts_as_reused () =
 ;;
 
 let expect_peer_close label = function
-  | Error (Http_client.NetworkError { kind = Http_client.End_of_file; _ }) -> ()
+  | Error (Http_error.NetworkError { kind = Http_error.End_of_file; _ }) -> ()
   | Ok (response : Http_client.raw_sync_response) ->
     Alcotest.failf "%s: answered %d/%S" label response.status response.body
   | Error _ -> Alcotest.failf "%s: expected the peer's close as a network error" label
@@ -894,7 +894,7 @@ let test_get_sync_fails_on_a_body_the_peer_cut_short () =
        expect_peer_close
          (label ^ ", cached")
          (Http_client.get_sync ~cache ~sw ~net:env#net ~url ~headers:[] ());
-       let stats = Http_client.cache_stats cache in
+       let stats = Http_connection.cache_stats cache in
        Alcotest.(check int) (label ^ ": nothing parked") 0 stats.total_idle;
        Alcotest.(check int)
          (label ^ ": closed as a failed request")
@@ -918,7 +918,7 @@ let test_get_sync_reads_a_body_the_close_ends () =
     start_raw_server ~close_after_first:true ~sw ~net:env#net "HTTP/1.1 200 OK\r\n\r\nok"
   in
   get_ok ~sw ~net:env#net ~cache url;
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "nothing parked" 0 stats.total_idle;
   Alcotest.(check int) "closed as transport ended" 1 stats.closed_total.transport_ended
 ;;
@@ -961,7 +961,7 @@ let test_get_sync_reads_past_interim_answers () =
   @@ fun ~sw ~env ~cache ->
   let url, accepted = start_raw_server ~sw ~net:env#net interim_then_final in
   get_ok ~sw ~net:env#net ~cache url;
-  Alcotest.(check int) "parked" 1 (Http_client.cache_stats cache).total_idle;
+  Alcotest.(check int) "parked" 1 (Http_connection.cache_stats cache).total_idle;
   get_ok ~sw ~net:env#net ~cache url;
   Alcotest.(check int) "the second request reused the connection" 1 !accepted;
   match Http_client.get_sync ~sw ~net:env#net ~url ~headers:[] () with
@@ -1003,7 +1003,7 @@ let test_stream_connection_close_does_not_park () =
     Eio.Fiber.fork ~sw (fun () ->
       Eio.Net.run_server socket handler ~on_error:(fun _ -> ()) ~max_connections:4);
     let url = Printf.sprintf "http://127.0.0.1:%d" port in
-    let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
     let seen = ref 0 in
     (match
        Http_client.with_post_stream
@@ -1013,16 +1013,16 @@ let test_stream_connection_close_does_not_park () =
          ~headers:[]
          ~body:""
          ~f:(fun ~pre_header_elapsed_s:_ reader ->
-           Http_client.read_sse ~reader ~on_data:(fun ~event_type:_ _ ->
+           Http_stream_reader.read_sse ~reader ~on_data:(fun ~event_type:_ _ ->
              incr seen;
-             Http_client.Continue Http_client.Output) ();
+             Http_stream_reader.Continue Http_stream_reader.Output) ();
            Ok ())
          ()
      with
      | Ok (Ok ()) -> ()
      | Ok (Error _) | Error _ -> Alcotest.fail "close-delimited stream should drain");
     Alcotest.(check int) "stream fully drained" 2 !seen;
-    let stats = Http_client.cache_stats cache in
+    let stats = Http_connection.cache_stats cache in
     Alcotest.(check int) "connection-close stream is not parked" 0 stats.total_idle;
     Eio.Switch.fail sw Exit
   with
@@ -1148,7 +1148,7 @@ let exercise_raw_one_dispatch_cache
     ?keep_connection
     ~response_body
   @@ fun ~sw ~net ~clock:_ ~mono_clock ~url ->
-  let cache = Http_client.create_cache ~sw ~mono_clock () in
+  let cache = Http_connection.create_cache ~sw ~mono_clock () in
   let post () =
     Http_client.post_sync_once
       ~cache
@@ -1160,7 +1160,7 @@ let exercise_raw_one_dispatch_cache
   in
   let first = post () in
   let second = post () in
-  first, second, Http_client.cache_stats cache
+  first, second, Http_connection.cache_stats cache
 ;;
 
 let exercise_raw_stream_cache
@@ -1180,7 +1180,7 @@ let exercise_raw_stream_cache
     ?keep_connection
     ~response_body
   @@ fun ~sw ~net ~clock:_ ~mono_clock ~url ->
-  let cache = Http_client.create_cache ~sw ~mono_clock () in
+  let cache = Http_connection.create_cache ~sw ~mono_clock () in
   let post () =
     Http_client.with_post_stream
       ~cache
@@ -1193,7 +1193,7 @@ let exercise_raw_stream_cache
   in
   let first = post () in
   let second = post () in
-  first, second, Http_client.cache_stats cache
+  first, second, Http_connection.cache_stats cache
 ;;
 
 let expect_stream_ok label = function
@@ -1325,13 +1325,13 @@ let test_one_dispatch_fails_on_a_body_cut_short () =
     | Error
         (Http_client.Response_received_error
           { status = 200
-          ; error = Http_client.NetworkError { kind = Http_client.End_of_file; _ }
+          ; error = Http_error.NetworkError { kind = Http_error.End_of_file; _ }
           }) -> ()
     | Ok _ | Error _ -> Alcotest.fail (label ^ " expected a response whose body was cut")
   in
   expect_cut "first" first;
   expect_cut "second" second;
-  Alcotest.(check int) "nothing parked" 0 stats.Http_client.total_idle;
+  Alcotest.(check int) "nothing parked" 0 stats.Http_connection.total_idle;
   Alcotest.(check int) "each request opened a connection" 2 stats.create_count_total;
   Alcotest.(check int) "both closed as failed requests" 2 stats.closed_total.request_failed
 ;;
@@ -1362,13 +1362,13 @@ let test_stream_refusal_read_to_its_end_is_parked () =
     exercise_raw_stream_cache ~status:"429 Too Many Requests" ~keep_connection:true ()
   in
   let expect_refusal label = function
-    | Error (Http_client.HttpError { code = 429; _ }) -> ()
+    | Error (Http_error.HttpError { code = 429; _ }) -> ()
     | Ok _ | Error _ -> Alcotest.fail (label ^ " expected the 429 refusal")
   in
   expect_refusal "first" first;
   expect_refusal "second" second;
   Alcotest.(check int) "refusal POSTs" 2 posts;
-  Alcotest.(check int) "one connection opened" 1 stats.Http_client.create_count_total;
+  Alcotest.(check int) "one connection opened" 1 stats.Http_connection.create_count_total;
   Alcotest.(check int) "reused once" 1 stats.reuse_count_total;
   Alcotest.(check int) "parked after the second refusal" 1 stats.total_idle
 ;;
@@ -1379,11 +1379,11 @@ let test_one_dispatch_stale_cache_has_no_hidden_retry () =
   (* A parked connection the peer closed fails as a network error, the way a
      fresh connection's close does (RFC-0492 §3.3). *)
   (match second with
-   | Error (Http_client.Dispatch_started_error (Http_client.NetworkError _)) -> ()
+   | Error (Http_client.Dispatch_started_error (Http_error.NetworkError _)) -> ()
    | Ok _ | Error _ ->
      Alcotest.fail "stale cached connection was retried or misclassified");
   Alcotest.(check int) "stale server sees one POST" 1 posts;
-  Alcotest.(check int) "stale cache creates once" 1 stats.Http_client.create_count_total;
+  Alcotest.(check int) "stale cache creates once" 1 stats.Http_connection.create_count_total;
   Alcotest.(check int) "stale cache attempts once" 1 stats.reuse_count_total;
   Alcotest.(check int) "failed stale connection is not parked" 0 stats.total_idle;
   (* RFC-0492 §6 test 1(가): a request this small leaves in one write, which the
@@ -1520,7 +1520,7 @@ let test_one_dispatch_refusal_whose_body_never_arrives_is_still_the_refusal () =
       ~keep_connection:true
       ~response_body:""
     @@ fun ~sw ~net ~clock ~mono_clock ~url ->
-    let cache = Http_client.create_cache ~sw ~mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock () in
     let started = Eio.Time.now clock in
     let outcome =
       Http_client.post_sync_once_with_evidence
@@ -1533,7 +1533,7 @@ let test_one_dispatch_refusal_whose_body_never_arrives_is_still_the_refusal () =
         ~body_timeout_s
         ()
     in
-    outcome, Http_client.cache_stats cache, Eio.Time.now clock -. started
+    outcome, Http_connection.cache_stats cache, Eio.Time.now clock -. started
   in
   (match outcome with
    | Ok (receipt : Http_client.sync_transport_receipt) ->
@@ -1541,8 +1541,8 @@ let test_one_dispatch_refusal_whose_body_never_arrives_is_still_the_refusal () =
      Alcotest.(check int) "the status the peer sent" 429 response.status;
      Alcotest.(check string) "no body arrived, none is reported" "" response.body;
      (match receipt.body_receipt with
-      | Http_client.Not_received_in_window -> ()
-      | Http_client.Received _ | Http_client.Received_not_json _ ->
+      | Http_error.Not_received_in_window -> ()
+      | Http_error.Received _ | Http_error.Received_not_json _ ->
         Alcotest.fail "a body outside the caller window was reported as received");
      Alcotest.(check (option (float 0.001)))
        "the Retry-After the peer sent is kept"
@@ -1563,7 +1563,7 @@ let test_one_dispatch_body_timeout_covers_response_headers () =
       ~before_response:(fun ~clock ~request_index:_ -> Eio.Time.sleep clock 0.25)
       ~response_body:"ok"
     @@ fun ~sw ~net ~clock ~mono_clock ~url ->
-    let cache = Http_client.create_cache ~sw ~mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock () in
     let outcome =
       Http_client.post_sync_once
         ~cache
@@ -1575,12 +1575,12 @@ let test_one_dispatch_body_timeout_covers_response_headers () =
         ~body_timeout_s:0.05
         ()
     in
-    outcome, Http_client.cache_stats cache
+    outcome, Http_connection.cache_stats cache
   in
   (match outcome with
    | Error
        (Http_client.Dispatch_started_error
-          (Http_client.TimeoutError { phase = Http_client.Wall_clock; _ })) -> ()
+          (Http_error.TimeoutError { phase = Http_error.Wall_clock; _ })) -> ()
    | Ok _ -> Alcotest.fail "header stall: expected total body-timeout failure"
    | Error _ -> Alcotest.fail "header stall: timeout was reclassified");
   Alcotest.(check int) "header stall POSTs" 1 posts;
@@ -1603,7 +1603,7 @@ let test_one_dispatch_caller_cancellation_identity_and_cache () =
         if request_index = 1 then Eio.Time.sleep clock 0.25)
       ~response_body:"ok"
     @@ fun ~sw ~net ~clock ~mono_clock ~url ->
-    let cache = Http_client.create_cache ~sw ~mono_clock () in
+    let cache = Http_connection.create_cache ~sw ~mono_clock () in
     let post () =
       Http_client.post_sync_once
         ~cache
@@ -1632,9 +1632,9 @@ let test_one_dispatch_caller_cancellation_identity_and_cache () =
     await_promise ~clock ~label:"first request dispatch" request_seen;
     Eio.Cancel.cancel context Caller_cancelled;
     let outcome = await_promise ~clock ~label:"cancelled client outcome" client_outcome in
-    let after_cancel = Http_client.cache_stats cache in
+    let after_cancel = Http_connection.cache_stats cache in
     let fresh = post () in
-    outcome, after_cancel, fresh, Http_client.cache_stats cache
+    outcome, after_cancel, fresh, Http_connection.cache_stats cache
   in
   (match outcome with
    | `Cancelled -> ()
@@ -1703,7 +1703,7 @@ let test_post_observation_matches_actual_native_calls () =
     (match Observe.with_observer refusal_observer (fun () ->
         Http_client.with_post_stream ~net:env#net ~url:refused ~headers:[] ~body:"refusal"
           ~f:(fun ~pre_header_elapsed_s:_ _ -> Alcotest.fail "refusal entered the stream body") ()) with
-     | Error (Http_client.HttpError {code=400;_}) -> ()
+     | Error (Http_error.HttpError {code=400;_}) -> ()
      | Ok _ | Error _ -> Alcotest.fail "observation changed the HTTP refusal");
     (match List.rev_map (fun (event : Observe.event) -> event.phase) !refusal_events with
      | [Client_entered _;Dispatch_entered;Response_headers_received {status=400};Client_finished Returned_error] -> ()

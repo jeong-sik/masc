@@ -61,7 +61,7 @@ let test_only_a_typed_context_overflow_is_a_provider_overflow () =
        (Agent_core.Error.Api
           (NetworkError
              { message = "Connection_reset"
-             ; kind = Llm_provider.Http_client.Connection_reset
+             ; kind = Llm_provider.Http_error.Connection_reset
              })));
   let rendered_only =
     Agent_core.Error.Internal

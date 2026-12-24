@@ -297,7 +297,7 @@ let receipts_keep_every_other_written_field () =
       (Agent_core.Error.Provider
          (Llm_provider.Error.NetworkError
             { provider = "private-provider"
-            ; kind = Llm_provider.Http_client.Connection_refused
+            ; kind = Llm_provider.Http_error.Connection_refused
             ; timeout_phase = None
             ; detail = "connection closed"
             }))

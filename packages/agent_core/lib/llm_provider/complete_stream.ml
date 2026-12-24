@@ -359,18 +359,18 @@ let%test "OpenAI-compatible provider error result finalizes Error" =
    it holds only the production the last named frame left it in. A stall
    before the first output is a [First_token] timeout whatever the label; a
    stall after it is [Stream_idle production]. The first output is also what
-   the reader is told through [Http_client.Continue], so the budget that
+   the reader is told through [Http_stream_reader.Continue], so the budget that
    fired and the knob in the message come from one fact. Every event
    [Streaming.sse_event_is_first_token_signal] accepts is one
    [classify_chunk_kind] names a production for, so the move to
    [After_first_output] always has a production to carry. *)
 type stream_position =
-  | Before_first_output of Http_client.stream_idle_state
-  | After_first_output of Http_client.stream_production
+  | Before_first_output of Http_error.stream_idle_state
+  | After_first_output of Http_error.stream_production
 
 let stream_position_label = function
-  | Before_first_output state -> Http_client.stream_idle_state_to_label state
-  | After_first_output production -> Http_client.stream_production_to_label production
+  | Before_first_output state -> Http_error.stream_idle_state_to_label state
+  | After_first_output production -> Http_error.stream_production_to_label production
 ;;
 
 let complete_stream_http
@@ -388,7 +388,7 @@ let complete_stream_http
       ?on_http_status
       ?(on_telemetry : (Telemetry_event.t -> unit) option)
       ?(metrics = Metrics.get_global ())
-      ?(connection_cache : Http_client.cache option)
+      ?(connection_cache : Http_connection.cache option)
       ~(config : Provider_config.t)
       ~(messages : Types.message list)
       ~tools
@@ -413,7 +413,7 @@ let complete_stream_http
              Ok (Prepared_completion_request.admitted_body_request admitted_body)
            else
              Error
-               (Http_client.AcceptRejected
+               (Http_error.AcceptRejected
                   { reason =
                       "sync admitted body cannot be dispatched through the streaming path"
                   }))
@@ -433,7 +433,7 @@ let complete_stream_http
       Completion_outcome.after_serialization
         ~request:serialized
         (Error
-           (Http_client.NetworkError
+           (Http_error.NetworkError
               { message =
                   Printf.sprintf
                     "%s provider requires a transport"
@@ -473,7 +473,7 @@ let complete_stream_http
       | Error reason ->
         Completion_outcome.after_serialization
           ~request:serialized
-          (Error (Http_client.AcceptRejected { reason }))
+          (Error (Http_error.AcceptRejected { reason }))
       | Ok initial_auth_headers ->
         let current_auth_headers = ref initial_auth_headers in
         let allow_initial_auth_retry = Provider_config.can_invalidate_credential config in
@@ -558,12 +558,12 @@ let complete_stream_http
           let model = config.model_id in
           let active_wire_format =
             match http_codec with
-            | Provider_http_codec.Ollama_chat -> Http_client.Ndjson
+            | Provider_http_codec.Ollama_chat -> Http_error.Ndjson
             | Anthropic_messages
             | Openai_chat
             | Openai_responses
             | Gemini_generate_content
-            | Glm_chat -> Http_client.Sse
+            | Glm_chat -> Http_error.Sse
           in
           let deferred_error_status = ref None in
           let observe_status =
@@ -653,7 +653,7 @@ let complete_stream_http
       let gaps = Gaps.create ~capacity:Telemetry_event.stream_gap_capacity () in
       let terminal_state = ref Telemetry_event.Terminal_done in
       let summary_published = ref false in
-      let position = ref (Before_first_output Http_client.Awaiting_first_event) in
+      let position = ref (Before_first_output Http_error.Awaiting_first_event) in
       (* Kept apart from [first_token_at_ref], which also needs a latency
          counter. *)
       (* Whether the event being dispatched right now carried production. The
@@ -673,7 +673,7 @@ let complete_stream_http
             | Before_first_output _ ->
               if first_token
               then After_first_output production
-              else Before_first_output (Http_client.Producing production))
+              else Before_first_output (Http_error.Producing production))
       in
       (* [block_kind_at] answers for a stop event, which carries only the
          block's index: closing a tool_use block is a tool call completing,
@@ -734,10 +734,10 @@ let complete_stream_http
            comes from the stream, not from the variant's legacy name. *)
         | Types.SSEParseFailed _ | Types.SSEUndeclaredReasoningMember _ -> `Wire_error active_wire_format
         (* Event types exist only in SSE; NDJSON has no event field. *)
-        | Types.SSEUnknownEventType _ -> `Wire_error Http_client.Sse
+        | Types.SSEUnknownEventType _ -> `Wire_error Http_error.Sse
         | Types.SSEUnsupportedPart _ -> `Capability_mismatch
         | Types.SSEUnsupportedResponse _ -> `Capability_mismatch
-        | Types.NDJSONParseFailed _ -> `Wire_error Http_client.Ndjson
+        | Types.NDJSONParseFailed _ -> `Wire_error Http_error.Ndjson
         | Types.Connected -> `Skip
         | Types.Timeout _ -> `Wire_error active_wire_format
         | Types.StreamIncomplete _ -> `Skip
@@ -786,7 +786,7 @@ let complete_stream_http
       let auth_headers = !current_auth_headers in
       match resolve_remaining_stream_budgets () with
       | Error (knob_name, message) ->
-        let err = Http_client.TimeoutError { message; phase = Http_client.First_token } in
+        let err = Http_error.TimeoutError { message; phase = Http_error.First_token } in
         observe_wire_once ();
         emit_stream_event on_event (Types.Timeout message);
         emit_telemetry
@@ -911,7 +911,7 @@ let complete_stream_http
                      not a wait for a first delta that has already come. *)
                   match !position with
                   | Before_first_output _ ->
-                    position := Before_first_output Http_client.Awaiting_first_delta
+                    position := Before_first_output Http_error.Awaiting_first_delta
                   | After_first_output _ -> ());
                 let project_event emitted_evt =
                   let first_token = Streaming.sse_event_is_first_token_signal emitted_evt in
@@ -937,42 +937,42 @@ let complete_stream_http
                   match kind with
                   | `Skip -> ()
                   | `Thinking ->
-                    produce Http_client.Streaming_thinking;
+                    produce Http_error.Streaming_thinking;
                     incr n_thinking
                   | `Answer ->
-                    produce Http_client.Streaming_answer;
+                    produce Http_error.Streaming_answer;
                     incr n_answer
                   | `Tool_call_start ->
-                    produce Http_client.Streaming_tool_call;
+                    produce Http_error.Streaming_tool_call;
                     incr n_tool_call_start
                   | `Tool_call_arg_delta ->
-                    produce Http_client.Streaming_tool_call;
+                    produce Http_error.Streaming_tool_call;
                     incr n_tool_call_arg_delta
                   | `Tool_call_complete ->
-                    produce Http_client.Streaming_tool_call;
+                    produce Http_error.Streaming_tool_call;
                     incr n_tool_call_complete
                   | `Substrate ->
-                    produce Http_client.Streaming_substrate;
+                    produce Http_error.Streaming_substrate;
                     incr n_substrate
                   | `Heartbeat ->
-                    produce Http_client.Streaming_heartbeat;
+                    produce Http_error.Streaming_heartbeat;
                     incr n_heartbeat
                   | `Done ->
-                    produce Http_client.Streaming_done;
+                    produce Http_error.Streaming_done;
                     incr n_done
                   | `Wire_error format ->
-                    produce Http_client.Streaming_unknown;
+                    produce Http_error.Streaming_unknown;
                     terminal_state
                     := Telemetry_event.Terminal_error
                          (Complete_stream_error.wire_error_terminal_label format)
                   | `Provider_reported_error ->
-                    produce Http_client.Streaming_unknown;
+                    produce Http_error.Streaming_unknown;
                     terminal_state
                     := Telemetry_event.Terminal_error
                          Complete_stream_error.provider_reported_terminal_label
-                  | `Provider_declared_condition -> produce Http_client.Streaming_unknown
+                  | `Provider_declared_condition -> produce Http_error.Streaming_unknown
                   | `Capability_mismatch ->
-                    produce Http_client.Streaming_unknown;
+                    produce Http_error.Streaming_unknown;
                     terminal_state
                     := Telemetry_event.Terminal_error
                          Complete_stream_error.capability_mismatch_terminal_label
@@ -1067,16 +1067,16 @@ let complete_stream_http
                 let produced = !produced_this_event in
                 produced_this_event := false;
                 if Complete_stream_acc.stream_failed acc
-                then Http_client.Stop
+                then Http_stream_reader.Stop
                 else if produced
-                then Http_client.Continue Http_client.Output
-                else Http_client.Continue Http_client.Prelude
+                then Http_stream_reader.Continue Http_stream_reader.Output
+                else Http_stream_reader.Continue Http_stream_reader.Prelude
               in
               let stream_read_result =
                 try
                   (match http_codec with
                    | Provider_http_codec.Ollama_chat ->
-                     Http_client.read_ndjson
+                     Http_stream_reader.read_ndjson
                        ?clock
                        ?idle_timeout:stream_idle_timeout_s
                        ?first_event_timeout:first_event_timeout_s
@@ -1123,7 +1123,7 @@ let complete_stream_http
                        then Api_common.max_image_response_body
                        else Api_common.max_response_body
                      in
-                     Http_client.read_sse
+                     Http_stream_reader.read_sse
                        ?clock
                        ?idle_timeout:stream_idle_timeout_s
                        ?first_event_timeout:first_event_timeout_s
@@ -1269,10 +1269,10 @@ let complete_stream_http
                    [SSEParseFailed]: an oversized payload is not malformed
                    syntax, and encoding the sizes into a [reason] string would
                    hand downstream a classification it has to re-parse. *)
-                | Http_client.Sse_event_too_large { actual_bytes; limit_bytes } ->
+                | Http_stream_reader.Sse_event_too_large { actual_bytes; limit_bytes } ->
                   terminal_state
                   := Telemetry_event.Terminal_error
-                       (Http_client.provider_wire_format_to_string active_wire_format
+                       (Http_error.provider_wire_format_to_string active_wire_format
                         ^ "_wire_error");
                   Error
                     (Complete_stream_error.http_error_of_oversized_payload
@@ -1287,7 +1287,7 @@ let complete_stream_http
                 | Eio.Buf_read.Buffer_limit_exceeded ->
                   terminal_state
                   := Telemetry_event.Terminal_error
-                       (Http_client.provider_wire_format_to_string active_wire_format
+                       (Http_error.provider_wire_format_to_string active_wire_format
                         ^ "_wire_error");
                   Error
                     (Complete_stream_error.http_error_of_oversized_payload
@@ -1303,12 +1303,12 @@ let complete_stream_http
                   let phase, budget_phase, timeout_type =
                     match !position with
                     | Before_first_output _ ->
-                      ( Http_client.First_token
-                      , Http_client.Before_first_output
+                      ( Http_error.First_token
+                      , Http_stream_reader.Before_first_output
                       , Telemetry_event.Ttft_exceeded )
                     | After_first_output production ->
-                      ( Http_client.Stream_idle production
-                      , Http_client.After_first_output
+                      ( Http_error.Stream_idle production
+                      , Http_stream_reader.After_first_output
                       , Telemetry_event.Stream_idle production )
                   in
                   (* Agent Core contract: name the knob that actually armed this
@@ -1318,8 +1318,8 @@ let complete_stream_http
                      naming the idle knob would send the operator to tune a
                      value that had no effect on the phase that failed. *)
                   let governing_knob =
-                    Http_client.timeout_knob_to_param
-                      (Http_client.governing_timeout_knob
+                    Http_stream_reader.timeout_knob_to_param
+                      (Http_stream_reader.governing_timeout_knob
                          ~phase:budget_phase
                          ~first_event_timeout:first_event_timeout_s
                          ~body_timeout:body_timeout_s
@@ -1336,7 +1336,7 @@ let complete_stream_http
                       (Telemetry_event.Terminal_error
                          (Printf.sprintf "%s_exceeded:%s" governing_knob label))
                     ();
-                  Error (Http_client.TimeoutError { message; phase })
+                  Error (Http_error.TimeoutError { message; phase })
               in
               match stream_read_result with
               | Error _ as err -> err
@@ -1397,9 +1397,9 @@ let complete_stream_http
           Printexc.raise_with_backtrace exn bt
       with
       | Error
-          (( Http_client.HttpError _ | Http_client.NetworkError _ | Http_client.Connect_failed _
-           | Http_client.TimeoutError _ | Http_client.AcceptRejected _
-           | Http_client.ProviderTerminal _ | Http_client.ProviderFailure _ ) as err) ->
+          (( Http_error.HttpError _ | Http_error.NetworkError _ | Http_error.Connect_failed _
+           | Http_error.TimeoutError _ | Http_error.AcceptRejected _
+           | Http_error.ProviderTerminal _ | Http_error.ProviderFailure _ ) as err) ->
         (* Agent Core contract: transport-level error before body_logic ran (or
            before its publish). Idempotent via summary_published. A non-200
            status arrives here, before any body logic, so the codec reads the
@@ -1409,7 +1409,7 @@ let complete_stream_http
            the premature summary so one summary fires for the final outcome. *)
         let refusal = Complete_common.provider_refusal ~http_codec err in
         (match refusal with
-         | Http_client.HttpError { code = 401; _ }
+         | Http_error.HttpError { code = 401; _ }
            when allow_auth_retry && Provider_config.invalidate_credential config ->
            (match Provider_config.resolve_auth_headers config with
             | Ok fresh_auth_headers ->
@@ -1429,14 +1429,14 @@ let complete_stream_http
               publish_summary
                 ~terminal:(Telemetry_event.Terminal_error "auth_refresh_failed")
                 ();
-              Error (Http_client.AcceptRejected { reason }))
-         | Http_client.HttpError _
-         | Http_client.NetworkError _
-         | Http_client.Connect_failed _
-         | Http_client.TimeoutError _
-         | Http_client.AcceptRejected _
-         | Http_client.ProviderTerminal _
-         | Http_client.ProviderFailure _ ->
+              Error (Http_error.AcceptRejected { reason }))
+         | Http_error.HttpError _
+         | Http_error.NetworkError _
+         | Http_error.Connect_failed _
+         | Http_error.TimeoutError _
+         | Http_error.AcceptRejected _
+         | Http_error.ProviderTerminal _
+         | Http_error.ProviderFailure _ ->
            if not
                 (allow_cached_fallback
                  && Gemini_context_cache.is_cached_content_error refusal)
@@ -1549,7 +1549,7 @@ let complete_stream_http
              ~prefill_ms
              ~reasoning_prefix
              latency_ms)
-      | Ok (Error (Http_client.TimeoutError _ as err)) ->
+      | Ok (Error (Http_error.TimeoutError _ as err)) ->
         observe_wire_once ();
         publish_summary ~terminal:(Telemetry_event.Terminal_error "timeout_error") ();
         Error err
@@ -1649,7 +1649,7 @@ let complete_stream_http
                 ~allow_auth_retry:false
                 serialized )
           | Error reason ->
-            serialized, Error (Http_client.AcceptRejected { reason }))
+            serialized, Error (Http_error.AcceptRejected { reason }))
         else
           ( serialized
           , dispatch_stream_once

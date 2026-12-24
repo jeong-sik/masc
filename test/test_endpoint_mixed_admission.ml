@@ -263,7 +263,7 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
    | Ok _ -> fail "ordinary 429 must fail"
    | Error error ->
      (match error with
-      | LP.Http_client.HttpError {code; _} -> check int "ordinary typed HTTP status" 429 code
+      | LP.Http_error.HttpError {code; _} -> check int "ordinary typed HTTP status" 429 code
       | NetworkError _ | Connect_failed _ | TimeoutError _ | AcceptRejected _
       | ProviderTerminal _ | ProviderFailure _ -> fail "ordinary 429 lost its HTTP status"));
   assert_released config;

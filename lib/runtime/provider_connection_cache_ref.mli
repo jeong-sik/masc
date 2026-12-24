@@ -19,10 +19,10 @@ val install :
     a domain that does not own [sw] raises [Invalid_argument]. The cache is
     uninstalled when [sw] is released. *)
 
-val for_this_domain : unit -> Llm_provider.Http_client.cache option
+val for_this_domain : unit -> Llm_provider.Http_connection.cache option
 (** The installed cache when the calling domain installed it. A transport
     keeps the cache it was built with, so it runs on the domain that built
     it; {!Runtime_agent} builds and runs a transport in one run. *)
 
-val stats : unit -> Llm_provider.Http_client.cache_stats option
+val stats : unit -> Llm_provider.Http_connection.cache_stats option
 (** The installed cache's statistics. Any domain may read them. *)

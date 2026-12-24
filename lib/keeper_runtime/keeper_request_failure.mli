@@ -117,12 +117,12 @@ type cause =
       (** Static runtime/environment configuration error. *)
   | Provider_network of
       { provider : string option
-      ; kind : Llm_provider.Http_client.network_error_kind
+      ; kind : Llm_provider.Http_error.network_error_kind
       ; detail : string
       }
   | Provider_connect_failed of
       { provider : string option
-      ; kind : Llm_provider.Http_client.network_error_kind
+      ; kind : Llm_provider.Http_error.network_error_kind
       ; detail : string
       }
       (** The connection to the provider did not open, so the request was not

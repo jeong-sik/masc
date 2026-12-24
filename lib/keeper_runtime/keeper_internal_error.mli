@@ -141,7 +141,7 @@ and masc_internal_error =
   | Internal_unhandled_exception of {
       site : string;
       exn_repr : string;
-      transport_error_kind : Llm_provider.Http_client.network_error_kind option;
+      transport_error_kind : Llm_provider.Http_error.network_error_kind option;
     }
   | Internal_bridge_exception of {
       caller : string;

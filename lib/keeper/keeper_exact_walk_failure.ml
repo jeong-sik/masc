@@ -1,5 +1,5 @@
 module Exact_output = Agent_core.Exact_output
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 
 module Input_refusal = Keeper_exact_input_refusal
 
@@ -109,12 +109,12 @@ type network =
   | Local_resource_exhaustion | Connection_reset | End_of_file | Unknown_network
 [@@deriving yojson]
 
-(* [Connection_not_opened] is [Http_client.Connect_failed]: the connection did
+(* [Connection_not_opened] is [Http_error.Connect_failed]: the connection did
    not open, so nothing was sent (RFC #52028 §2.3). Its own name keeps it apart
    from the provider refusal [Connect_failed] above. *)
 type completion =
   | Http_failure | Network_failure of network | Connection_not_opened of network
-  | Deadline of Http_client.timeout_phase
+  | Deadline of Http_error.timeout_phase
   | Accept_rejected | Provider_terminal | Capacity_exhausted | Hard_quota
   | Capability_mismatch | Cli_policy_invalid | Cli_startup_failed | Provider_parse_error
   | Provider_wire_error | Provider_reported_error | Provider_interrupted
@@ -136,13 +136,13 @@ let stop = function
   | ContextWindowExceeded -> Context_window_exceeded | UnmatchedToolCalls -> Unmatched_tool_calls
   | Unknown detail -> Unknown_stop detail
 
-let network (kind : Http_client.network_error_kind) = match kind with
+let network (kind : Http_error.network_error_kind) = match kind with
   | Connection_refused -> Connection_refused | Dns_failure -> Dns_failure
   | Unreachable -> Unreachable | Tls_error -> Tls_error
   | Timeout -> Network_timeout | Local_resource_exhaustion -> Local_resource_exhaustion
   | Connection_reset -> Connection_reset | End_of_file -> End_of_file | Unknown -> Unknown_network
 
-let completion (error : Http_client.http_error) = match error with
+let completion (error : Http_error.http_error) = match error with
   | HttpError _ -> Http_failure
   | NetworkError {kind;_} -> Network_failure (network kind)
   | Connect_failed {kind;_} -> Connection_not_opened (network kind)

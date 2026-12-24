@@ -55,7 +55,7 @@ let deadline_of ~clock ~timeout_s =
       ~timeout_s
   with
   | Ok deadline -> deadline
-  | Error (Http_client.AcceptRejected { reason }) -> failwith reason
+  | Error (Http_error.AcceptRejected { reason }) -> failwith reason
   | Error _ ->
     failwith "test_prepared_completion_request_window: the fixture deadline was refused for another reason"
 ;;
@@ -94,7 +94,7 @@ let measure_under_a_spent_window ~stream next_stage =
   | Error
       (Count_tokens_sync.Input_count_failed
          (Input_token_count.Transport
-            (Http_client.TimeoutError { phase = Http_client.Queue; _ }))) -> ()
+            (Http_error.TimeoutError { phase = Http_error.Queue; _ }))) -> ()
   | Error _ -> fail "a spent window ended the measurement somewhere other than the permit"
   | Ok _ -> fail "a spent window still measured the request"
 ;;

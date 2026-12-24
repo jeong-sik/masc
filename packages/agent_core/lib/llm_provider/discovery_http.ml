@@ -1,14 +1,14 @@
 (* See discovery_http.mli for module rationale. *)
 
 let http_error_detail = function
-  | Http_client.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
-  | Http_client.AcceptRejected { reason } -> reason
-  | Http_client.NetworkError { message; _ } -> message
-  | Http_client.Connect_failed { message; _ } -> message
-  | Http_client.TimeoutError { message; _ } -> message
-  | Http_client.ProviderTerminal { message; _ } -> message
-  | Http_client.ProviderFailure { kind; message } ->
-    Http_client.provider_failure_to_string ~kind ~message
+  | Http_error.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
+  | Http_error.AcceptRejected { reason } -> reason
+  | Http_error.NetworkError { message; _ } -> message
+  | Http_error.Connect_failed { message; _ } -> message
+  | Http_error.TimeoutError { message; _ } -> message
+  | Http_error.ProviderTerminal { message; _ } -> message
+  | Http_error.ProviderFailure { kind; message } ->
+    Http_error.provider_failure_to_string ~kind ~message
 ;;
 
 let get_json ?clock ?timeout_s ?(headers=[]) ~sw ~net url =

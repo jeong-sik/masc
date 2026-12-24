@@ -213,7 +213,7 @@ let test_url_sanitization_and_sensitive_response_headers () =
        ~headers:[]
        ~body:"{}"
    with
-   | Error (Llm_provider.Http_client.NetworkError { message; _ }) ->
+   | Error (Llm_provider.Http_error.NetworkError { message; _ }) ->
      check bool "invalid URL error strips userinfo secret" false
        (contains_ci ~haystack:message ~needle:"supersecret");
      check bool "invalid URL error strips query key secret" false

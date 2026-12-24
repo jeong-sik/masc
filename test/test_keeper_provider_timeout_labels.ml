@@ -10,7 +10,7 @@
 
 open Masc
 module KPB = Keeper_provider_runtime_boundary
-module Http = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 
 let timeout_prefix = "provider_error_timeout:"
 let network_prefix = "provider_error_network:timeout:"
@@ -22,26 +22,26 @@ let phase_of code =
       Alcotest.failf "%S was not read as a provider timeout at all" code
 
 let idle_labels =
-  [ "streaming_answer", Http.Streaming_answer
-  ; "streaming_thinking", Http.Streaming_thinking
-  ; "streaming_tool_call", Http.Streaming_tool_call
-  ; "streaming_heartbeat", Http.Streaming_heartbeat
-  ; "streaming_substrate", Http.Streaming_substrate
-  ; "streaming_done", Http.Streaming_done
-  ; "streaming_unknown", Http.Streaming_unknown
+  [ "streaming_answer", Http_error.Streaming_answer
+  ; "streaming_thinking", Http_error.Streaming_thinking
+  ; "streaming_tool_call", Http_error.Streaming_tool_call
+  ; "streaming_heartbeat", Http_error.Streaming_heartbeat
+  ; "streaming_substrate", Http_error.Streaming_substrate
+  ; "streaming_done", Http_error.Streaming_done
+  ; "streaming_unknown", Http_error.Streaming_unknown
   ]
 
 let canonical_phases =
-  [ "first_token", Http.First_token
-  ; "http_operation", Http.Http_operation
-  ; "non_streaming_body", Http.Non_streaming_body
-  ; "stream_body", Http.Stream_body
-  ; "stream_idle:streaming_unknown", Http.Stream_idle Http.Streaming_unknown
-  ; "provider_step", Http.Provider_step
-  ; "wall_clock", Http.Wall_clock
-  ; "capacity_backpressure", Http.Capacity_backpressure
-  ; "queue", Http.Queue
-  ; "unknown_timeout", Http.Unknown_timeout
+  [ "first_token", Http_error.First_token
+  ; "http_operation", Http_error.Http_operation
+  ; "non_streaming_body", Http_error.Non_streaming_body
+  ; "stream_body", Http_error.Stream_body
+  ; "stream_idle:streaming_unknown", Http_error.Stream_idle Http_error.Streaming_unknown
+  ; "provider_step", Http_error.Provider_step
+  ; "wall_clock", Http_error.Wall_clock
+  ; "capacity_backpressure", Http_error.Capacity_backpressure
+  ; "queue", Http_error.Queue
+  ; "unknown_timeout", Http_error.Unknown_timeout
   ]
 
 let test_every_idle_label_keeps_its_own_state () =
@@ -50,12 +50,12 @@ let test_every_idle_label_keeps_its_own_state () =
       Alcotest.(check string)
         (label ^ " is the canonical written idle label")
         ("stream_idle:" ^ label)
-        (Http.timeout_phase_to_label (Http.Stream_idle state));
+        (Http_error.timeout_phase_to_label (Http_error.Stream_idle state));
       Alcotest.(check bool)
         (label ^ " reads back as its own idle state")
         true
         (phase_of (timeout_prefix ^ "stream_idle:" ^ label)
-         = Some (Http.Stream_idle state)))
+         = Some (Http_error.Stream_idle state)))
     idle_labels
 
 let test_every_phase_label_keeps_its_own_phase () =
@@ -73,7 +73,7 @@ let test_every_phase_writes_its_canonical_label () =
       Alcotest.(check string)
         (label ^ " is the canonical written label")
         label
-        (Http.timeout_phase_to_label phase))
+        (Http_error.timeout_phase_to_label phase))
     canonical_phases
 
 (* Two wire prefixes carry the same vocabulary. A label recognized under one

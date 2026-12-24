@@ -10,7 +10,7 @@ type timeout_source = Keeper_turn_terminal_code.timeout_source =
   | Agent_core_provider
 
 type provider_timeout =
-  { phase : Llm_provider.Http_client.timeout_phase option
+  { phase : Llm_provider.Http_error.timeout_phase option
   ; source : timeout_source
   }
 

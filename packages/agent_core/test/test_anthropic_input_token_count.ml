@@ -100,7 +100,7 @@ let deadline_of ~clock ~timeout_s =
       ~timeout_s
   with
   | Ok deadline -> deadline
-  | Error (Http_client.AcceptRejected { reason }) -> failwith reason
+  | Error (Http_error.AcceptRejected { reason }) -> failwith reason
   | Error _ ->
     failwith "test_anthropic_input_token_count: the fixture deadline was refused for another reason"
 ;;
@@ -1043,13 +1043,13 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
              Complete.inspect_serialized_request ~stream:false ~config:cfg ~messages ()
            with
            | Ok evidence -> evidence
-           | Error (Http_client.AcceptRejected { reason }) -> fail reason
+           | Error (Http_error.AcceptRejected { reason }) -> fail reason
            | Error _ -> fail "initial frozen-body serialization failed"
          in
          let serialized =
            match Complete.admit_request_body ~stream:false prepared with
            | Ok serialized -> serialized
-           | Error (Http_client.AcceptRejected { reason }) -> fail reason
+           | Error (Http_error.AcceptRejected { reason }) -> fail reason
            | Error _ -> fail "initial frozen-body admission failed"
          in
          let measured = Complete.measure_request ~sw ~net ~next_stage:unbounded_completion serialized |> Result.get_ok in
@@ -1186,7 +1186,7 @@ let gemini_body_or_fail config =
     Count_tokens_sync.gemini_count_tokens_body ~config ~messages:gemini_messages ~tools:[ tool ]
   with
   | Ok body -> body
-  | Error (Http_client.AcceptRejected { reason }) -> fail ("Gemini count body refused: " ^ reason)
+  | Error (Http_error.AcceptRejected { reason }) -> fail ("Gemini count body refused: " ^ reason)
   | Error _ -> fail "Gemini count body refused before dispatch"
 ;;
 
@@ -1210,7 +1210,7 @@ let test_gemini_transport_success () =
         { (completion_request config) with messages = gemini_messages }
     with
     | Ok _ as ok -> ok
-    | Error (Count_tokens_sync.Input_count_failed (Count.Transport (Http_client.AcceptRejected { reason }))) ->
+    | Error (Count_tokens_sync.Input_count_failed (Count.Transport (Http_error.AcceptRejected { reason }))) ->
       fail ("Gemini count refused before dispatch: " ^ reason)
     | Error (Count_tokens_sync.Input_count_failed (Count.Unsupported _)) ->
       fail "Gemini count reported Unsupported"
@@ -1778,7 +1778,7 @@ let test_serialization_admission_validates_before_io () =
   in
   let prepared = Complete.prepare_request ~config:cfg ~messages ~tools:[ tool ] () in
   match Complete.admit_request_body ~stream:false prepared with
-  | Error (Http_client.AcceptRejected { reason = detail }) ->
+  | Error (Http_error.AcceptRejected { reason = detail }) ->
     check bool "validation identifies local config" true (String.length detail > 0);
     check
       bool
@@ -2201,9 +2201,9 @@ let test_a_provider_refusal_asks_no_narrower_request () =
               incr sent;
               { Llm_transport.response =
                   Error
-                    (Http_client.HttpError
+                    (Http_error.HttpError
                        { code = 500
-                       ; body = Http_client.Received "upstream internal error"
+                       ; body = Http_error.Received "upstream internal error"
                        ; retry_after_header = None
                        })
               ; latency_ms = Some 1
@@ -2264,8 +2264,8 @@ let test_exact_fit_http_overflow_triggers_narrower () =
             then
               { Llm_transport.response =
                   Error
-                    (Http_client.ProviderFailure
-                       { kind = Http_client.Context_overflow { limit = Some 512 }
+                    (Http_error.ProviderFailure
+                       { kind = Http_error.Context_overflow { limit = Some 512 }
                        ; message = "prompt exceeded limit despite count_tokens"
                        })
               ; latency_ms = Some 1
@@ -2395,8 +2395,8 @@ let test_stream_overflow_after_event_asks_no_narrower () =
             on_event start;
             on_event delta;
             Error
-              (Http_client.ProviderFailure
-                 { kind = Http_client.Context_overflow { limit = Some 512 }
+              (Http_error.ProviderFailure
+                 { kind = Http_error.Context_overflow { limit = Some 512 }
                  ; message = "overflow after stream began"
                  }))
       }
@@ -2469,8 +2469,8 @@ let test_stream_overflow_after_connected_invokes_narrower () =
                    ; raw = {|{"error":{"message":"prompt is too long"}}|}
                    });
               Error
-                (Http_client.ProviderFailure
-                   { kind = Http_client.Context_overflow { limit = Some 512 }
+                (Http_error.ProviderFailure
+                   { kind = Http_error.Context_overflow { limit = Some 512 }
                    ; message = "prompt is too long"
                    }))
             else (
@@ -2573,8 +2573,8 @@ let test_stream_buffered_refusal_events_flushed_when_narrowing_exhausted () =
                    ; raw = {|{"error":{"message":"prompt is too long"}}|}
                    });
               Error
-                (Http_client.ProviderFailure
-                   { kind = Http_client.Context_overflow { limit = Some 512 }
+                (Http_error.ProviderFailure
+                   { kind = Http_error.Context_overflow { limit = Some 512 }
                    ; message = "prompt is too long"
                    }))
         }
@@ -2648,8 +2648,8 @@ let test_identical_narrower_body_terminates_immediately () =
             incr sent;
             { Llm_transport.response =
                 Error
-                  (Http_client.ProviderFailure
-                     { kind = Http_client.Context_overflow { limit = Some 512 }
+                  (Http_error.ProviderFailure
+                     { kind = Http_error.Context_overflow { limit = Some 512 }
                      ; message = "still too large"
                      })
             ; latency_ms = Some 1
@@ -2776,7 +2776,7 @@ let test_buffered_listener_failure_cannot_reopen_retry ~fail_diagnostic () =
              | 2 ->
                on_event start;
                on_event delta;
-               Error (Http_client.NetworkError { kind = Connection_reset; message = "lost" })
+               Error (Http_error.NetworkError { kind = Connection_reset; message = "lost" })
              | _ -> Ok response)
       }
   in
@@ -2883,8 +2883,8 @@ let test_failed_narrowing_keeps_transport_evidence ~stream ~observed () =
     outcome
   in
   let refused =
-    Error (Http_client.HttpError
-             { code = 413; body = Http_client.Received "too large"; retry_after_header = None })
+    Error (Http_error.HttpError
+             { code = 413; body = Http_error.Received "too large"; retry_after_header = None })
   in
   let refused_frame = MessageStart { id = "refused"; model = pc.model_id; usage = None } in
   let transport =
@@ -2958,7 +2958,7 @@ let test_agent_count_preflight_uses_completion_timeout () =
   | ( Error
         (Agent_core.Error.Provider
            (Llm_provider.Error.Timeout
-              { timeout_phase = Some Llm_provider.Http_client.Wall_clock; _ }))
+              { timeout_phase = Some Llm_provider.Http_error.Wall_clock; _ }))
     , false ) -> ()
   | Error error, _ -> fail (Agent_core.Error.to_string error)
   | Ok _, _ -> fail "stalled count preflight must time out before completion dispatch"
@@ -3118,7 +3118,7 @@ let test_transport_error () =
   | Error
       (Count_tokens_sync.Input_count_failed
          (Count.Transport
-            (Http_client.HttpError { code = 429; body = Http_client.Received body; _ })))
+            (Http_error.HttpError { code = 429; body = Http_error.Received body; _ })))
     -> check string "provider body" "rate limited" body
   | Ok _ | Error _ -> fail "expected typed HTTP 429"
 ;;
@@ -3333,8 +3333,8 @@ let () =
             `Quick
             (test_body_only_http_size_refusal_triggers_narrower
                ~stream:false
-               (Http_client.ProviderFailure
-                  { kind = Http_client.Context_overflow { limit = None }
+               (Http_error.ProviderFailure
+                  { kind = Http_error.Context_overflow { limit = None }
                   ; message = "context window exceeded"
                   }))
         ; test_case
@@ -3342,8 +3342,8 @@ let () =
             `Quick
             (test_body_only_http_size_refusal_triggers_narrower
                ~stream:true
-               (Http_client.ProviderFailure
-                  { kind = Http_client.Context_overflow { limit = None }
+               (Http_error.ProviderFailure
+                  { kind = Http_error.Context_overflow { limit = None }
                   ; message = "context window exceeded"
                   }))
         ; test_case
@@ -3351,9 +3351,9 @@ let () =
             `Quick
             (test_body_only_http_size_refusal_triggers_narrower
                ~stream:false
-               (Http_client.HttpError
+               (Http_error.HttpError
                   { code = 413
-                  ; body = Http_client.Received "payload too large"
+                  ; body = Http_error.Received "payload too large"
                   ; retry_after_header = None
                   }))
         ; test_case
@@ -3361,9 +3361,9 @@ let () =
             `Quick
             (test_body_only_http_size_refusal_triggers_narrower
                ~stream:true
-               (Http_client.HttpError
+               (Http_error.HttpError
                   { code = 413
-                  ; body = Http_client.Received "payload too large"
+                  ; body = Http_error.Received "payload too large"
                   ; retry_after_header = None
                   }))
         ; test_case

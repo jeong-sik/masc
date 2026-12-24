@@ -121,7 +121,7 @@ val parse_response
     Supports single-shot 401 credential refresh when [config] carries an
     invalidatable credential source (e.g. Vertex ADC OAuth). *)
 val generate
-  :  ?cache:Http_client.cache
+  :  ?cache:Http_connection.cache
   -> ?timeout_s:float
   -> ?max_response_bytes:int
   -> sw:Eio.Switch.t
@@ -130,4 +130,4 @@ val generate
   -> config:Provider_config.t
   -> dialect:Capabilities.images_api_dialect
   -> request
-  -> (generation_result, Http_client.http_error) result
+  -> (generation_result, Http_error.http_error) result

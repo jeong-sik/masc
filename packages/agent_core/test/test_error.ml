@@ -95,8 +95,8 @@ let test_provider_timeout_phase () =
          { provider = "openai"
          ; timeout_phase =
              Some
-               (Llm_provider.Http_client.Stream_idle
-                  Llm_provider.Http_client.Streaming_thinking)
+               (Llm_provider.Http_error.Stream_idle
+                  Llm_provider.Http_error.Streaming_thinking)
          ; detail = "stream stalled"
          })
   in
@@ -303,8 +303,8 @@ let test_retryable_provider_timeout () =
          { provider = "openai"
          ; timeout_phase =
              Some
-               (Llm_provider.Http_client.Stream_idle
-                  Llm_provider.Http_client.Streaming_answer)
+               (Llm_provider.Http_error.Stream_idle
+                  Llm_provider.Http_error.Streaming_answer)
          ; detail = "stream stalled"
          })
   in

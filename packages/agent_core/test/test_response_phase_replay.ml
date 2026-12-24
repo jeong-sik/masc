@@ -274,7 +274,7 @@ let encrypted_reasoning_long_id_stays_within_the_error_budget () =
        Complete_stream_error.http_error_of_stream_error
          (Stream_parse_failed { reason; raw })
      with
-     | Llm_provider.Http_client.ProviderFailure { message; _ } ->
+     | Llm_provider.Http_error.ProviderFailure { message; _ } ->
        Alcotest.(check int) "the projected message keeps both digests" 2 (count message);
        Alcotest.(check bool) "the projected message is not truncated" true
          (not
@@ -284,12 +284,12 @@ let encrypted_reasoning_long_id_stays_within_the_error_budget () =
                if String.sub message index (String.length marker) = marker then found := true
              done;
              !found))
-     | Llm_provider.Http_client.HttpError _
-     | Llm_provider.Http_client.NetworkError _
-     | Llm_provider.Http_client.Connect_failed _
-     | Llm_provider.Http_client.TimeoutError _
-     | Llm_provider.Http_client.AcceptRejected _
-     | Llm_provider.Http_client.ProviderTerminal _ ->
+     | Llm_provider.Http_error.HttpError _
+     | Llm_provider.Http_error.NetworkError _
+     | Llm_provider.Http_error.Connect_failed _
+     | Llm_provider.Http_error.TimeoutError _
+     | Llm_provider.Http_error.AcceptRejected _
+     | Llm_provider.Http_error.ProviderTerminal _ ->
        Alcotest.fail "a parse failure is no longer a provider failure")
   | Error _ -> Alcotest.fail "a long id changed the failure reason"
   | Ok _ -> Alcotest.fail "changed ciphertext under a long id was accepted"

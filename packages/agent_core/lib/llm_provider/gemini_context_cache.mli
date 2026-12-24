@@ -94,7 +94,7 @@ val resolve_or_create
   :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:_ Eio.Time.clock
   -> ?timeout_s:float
-  -> ?connection_cache:Http_client.cache
+  -> ?connection_cache:Http_connection.cache
   -> ?min_prefix_bytes:int
   -> ?negative_ttl_s:float
   -> ?on_auth_invalidated:(unit -> unit)
@@ -108,7 +108,7 @@ val resolve_or_create
 (** Whether an HTTP failure from [generateContent] / [streamGenerateContent]
     indicates an expired or evicted [cachedContent] resource that should be
     invalidated and retried with implicit caching. *)
-val is_cached_content_error : Http_client.http_error -> bool
+val is_cached_content_error : Http_error.http_error -> bool
 
 (** Evict a cached resource handle by its prefix key (e.g. after a 404). *)
 val invalidate : key:string -> unit

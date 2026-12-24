@@ -227,10 +227,10 @@ let observe_http_error ~now ~candidate ~quota_scope error =
       (Keeper_runtime_failure_route.usable_retry_after retry_after) in
     note (Hard_quota {source; resets_at}) in
   match error with
-  | Llm_provider.Http_client.HttpError {code; body; retry_after_header} ->
+  | Llm_provider.Http_error.HttpError {code; body; retry_after_header} ->
     let structured_account_quota =
       match body with
-      | Llm_provider.Http_client.Received raw
+      | Llm_provider.Http_error.Received raw
         when code = 400 || code = 403 || code = 422 || code = 429 ->
         (match
            Llm_provider.Retry.classify_structured_refusal
@@ -239,9 +239,9 @@ let observe_http_error ~now ~candidate ~quota_scope error =
          | Some (Llm_provider.Retry.Structured_account_quota { retry_after; _ }) ->
            Some retry_after
          | Some (Llm_provider.Retry.Structured_context_overflow _) | None -> None)
-      | Llm_provider.Http_client.Received _
-      | Llm_provider.Http_client.Received_not_json _
-      | Llm_provider.Http_client.Not_received_in_window -> None
+      | Llm_provider.Http_error.Received _
+      | Llm_provider.Http_error.Received_not_json _
+      | Llm_provider.Http_error.Not_received_in_window -> None
     in
     (match structured_account_quota with
      | Some retry_after ->
@@ -256,21 +256,21 @@ let observe_http_error ~now ~candidate ~quota_scope error =
         | Llm_provider.Retry.InvalidRequest _ | Llm_provider.Retry.NotFound _
         | Llm_provider.Retry.ContextOverflow _ | Llm_provider.Retry.InputCapacity _
         | Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _ | Llm_provider.Retry.Timeout _ -> ()))
-  | Llm_provider.Http_client.ProviderFailure {kind; _} ->
+  | Llm_provider.Http_error.ProviderFailure {kind; _} ->
     (match kind with
-     | Llm_provider.Http_client.Hard_quota {retry_after} ->
+     | Llm_provider.Http_error.Hard_quota {retry_after} ->
        hard_quota Runtime_quota_window.Provider_quota_refused retry_after
-     | Llm_provider.Http_client.Capacity_exhausted _
-     | Llm_provider.Http_client.Capability_mismatch _
-     | Llm_provider.Http_client.Cli_policy_invalid _
-     | Llm_provider.Http_client.Cli_startup_failed _
-     | Llm_provider.Http_client.Provider_parse_error _
-     | Llm_provider.Http_client.Provider_wire_error _
-     | Llm_provider.Http_client.Provider_reported_error _
-     | Llm_provider.Http_client.Provider_interrupted
-     | Llm_provider.Http_client.Response_body_too_large _
-     | Llm_provider.Http_client.Empty_completion _
-     | Llm_provider.Http_client.Context_overflow _
-     | Llm_provider.Http_client.Unknown_provider_failure _ -> ())
-  | Llm_provider.Http_client.NetworkError _ | Llm_provider.Http_client.Connect_failed _ | Llm_provider.Http_client.TimeoutError _
-  | Llm_provider.Http_client.AcceptRejected _ | Llm_provider.Http_client.ProviderTerminal _ -> ()
+     | Llm_provider.Http_error.Capacity_exhausted _
+     | Llm_provider.Http_error.Capability_mismatch _
+     | Llm_provider.Http_error.Cli_policy_invalid _
+     | Llm_provider.Http_error.Cli_startup_failed _
+     | Llm_provider.Http_error.Provider_parse_error _
+     | Llm_provider.Http_error.Provider_wire_error _
+     | Llm_provider.Http_error.Provider_reported_error _
+     | Llm_provider.Http_error.Provider_interrupted
+     | Llm_provider.Http_error.Response_body_too_large _
+     | Llm_provider.Http_error.Empty_completion _
+     | Llm_provider.Http_error.Context_overflow _
+     | Llm_provider.Http_error.Unknown_provider_failure _ -> ())
+  | Llm_provider.Http_error.NetworkError _ | Llm_provider.Http_error.Connect_failed _ | Llm_provider.Http_error.TimeoutError _
+  | Llm_provider.Http_error.AcceptRejected _ | Llm_provider.Http_error.ProviderTerminal _ -> ()

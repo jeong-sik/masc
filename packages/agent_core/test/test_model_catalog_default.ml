@@ -220,7 +220,7 @@ let test_haiku_prefill_admission () =
       List.iter (fun stream ->
         check bool "prefill rejected before ordinary/streaming request is emitted" true
           (match P.Complete.inspect_serialized_request ~stream ~config ~messages:prefill () with
-           | Error (P.Http_client.AcceptRejected {reason}) -> String.equal reason expected_refusal
+           | Error (P.Http_error.AcceptRejected {reason}) -> String.equal reason expected_refusal
            | Ok _ | Error _ -> false);
         check bool "user-ending history with previous assistant remains accepted" true
           (Result.is_ok
@@ -269,7 +269,7 @@ let test_documented_claude_prefill_exclusions () =
       List.iter (fun stream ->
         check bool (model_id ^ " refuses final assistant before dispatch") true
           (match P.Complete.inspect_serialized_request ~stream ~config ~messages:prefill () with
-           | Error (P.Http_client.AcceptRejected {reason}) -> String.equal reason expected
+           | Error (P.Http_error.AcceptRejected {reason}) -> String.equal reason expected
            | Ok _ | Error _ -> false);
         check bool (model_id ^ " retains accepted user-ending history") true
           (Result.is_ok (P.Complete.inspect_serialized_request ~stream ~config
@@ -324,7 +324,7 @@ let test_claude_5_6_always_adaptive () =
       List.iter (fun stream ->
         check bool (model_id ^ " rejects disabling thinking") true
           (match P.Complete.inspect_serialized_request ~stream ~config:(config false) ~messages () with
-           | Error (P.Http_client.AcceptRejected {reason}) ->
+           | Error (P.Http_error.AcceptRejected {reason}) ->
              String.ends_with ~suffix:"cannot disable always-on adaptive thinking" reason
            | Ok _ | Error _ -> false)) [false; true])
       ["claude-opus-5-6"; "claude-sonnet-5-6"])

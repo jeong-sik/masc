@@ -313,18 +313,18 @@ let test_error_envelope_classification () =
           Complete_stream_error.project_stream_error serr
         in
         (match err with
-         | Http_client.HttpError { code = 429; body; retry_after_header } ->
+         | Http_error.HttpError { code = 429; body; retry_after_header } ->
            let refusal =
              Retry.classify_refusal ~retry_after_header ~status:429 ~body
            in
            check "bodiless 429 is retryable" (Retry.is_retryable refusal)
-         | Http_client.HttpError _ -> check "bodiless 429 keeps its status" false
-         | Http_client.NetworkError _
-         | Http_client.Connect_failed _
-         | Http_client.TimeoutError _
-         | Http_client.AcceptRejected _
-         | Http_client.ProviderTerminal _
-         | Http_client.ProviderFailure _ ->
+         | Http_error.HttpError _ -> check "bodiless 429 keeps its status" false
+         | Http_error.NetworkError _
+         | Http_error.Connect_failed _
+         | Http_error.TimeoutError _
+         | Http_error.AcceptRejected _
+         | Http_error.ProviderTerminal _
+         | Http_error.ProviderFailure _ ->
            check "bodiless 429 is not a wire failure" false)))
 ;;
 

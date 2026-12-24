@@ -1,4 +1,4 @@
-(** Idle connection cache behind {!Http_client.cache}.
+(** Idle connection cache behind {!Http_connection.cache}.
 
     Parks reusable transport connections per origin, closes the ones idle for
     longer than [idle_ttl_seconds] on its monotonic clock, and closes every

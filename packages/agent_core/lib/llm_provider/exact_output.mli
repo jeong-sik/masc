@@ -332,7 +332,7 @@ type window_output = Exact_output_plan.window_output =
     each attempt is started once by the step that allocated it. *)
 type execution_error_cause =
   | Completion_failed of
-      { error : Http_client.http_error
+      { error : Http_error.http_error
       ; dispatch : generation_dispatch_fact
       }
       (** A provider failure without a more specific Exact cause, carrying the
@@ -359,7 +359,7 @@ type execution_error_cause =
               Not part of flow evidence. *)
       }
   | Provider_context_overflow of
-      { error : Http_client.http_error
+      { error : Http_error.http_error
       ; http_status : int option
       ; dispatch : generation_dispatch_fact
       }

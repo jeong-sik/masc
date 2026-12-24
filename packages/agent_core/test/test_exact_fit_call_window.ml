@@ -162,8 +162,8 @@ let recording_transport ~clock ~dispatched ~stream_first_event_s : Llm_transport
         dispatched := true;
         stream_first_event_s := request.Llm_transport.first_event_timeout_s;
         Error
-          (Http_client.NetworkError
-             { message = "the stream declines"; kind = Http_client.Unknown }))
+          (Http_error.NetworkError
+             { message = "the stream declines"; kind = Http_error.Unknown }))
   })
 ;;
 
@@ -288,11 +288,11 @@ let check_timeout ~expected ~stage outcome elapsed =
          (Agent_core.Error.Provider (Error.Timeout { timeout_phase = Some phase; detail; _ })))
     when phase = expected ->
     if not (Agent_core_strings.contains_substring ~needle:stage ~haystack:detail)
-    then failf "the %s timeout does not say %S: %s" (Http_client.timeout_phase_to_label expected) stage detail
+    then failf "the %s timeout does not say %S: %s" (Http_error.timeout_phase_to_label expected) stage detail
   | other ->
     failf
       "expected a %s timeout, got %s after %.2fs"
-      (Http_client.timeout_phase_to_label expected)
+      (Http_error.timeout_phase_to_label expected)
       (describe other)
       elapsed
 ;;
@@ -314,7 +314,7 @@ let check_one_window ?(window_s = call_deadline_s) elapsed =
 let test_the_measurements_permit_wait_ends_at_the_call_deadline () =
   run_case ~behaviour:Answers_at_once ~holder:From_the_start
   @@ fun ~outcome ~elapsed ~dispatched ~count_posts ~stream_first_event_s:_ ->
-  check_timeout ~expected:Http_client.Queue ~stage:"count-tokens request" outcome elapsed;
+  check_timeout ~expected:Http_error.Queue ~stage:"count-tokens request" outcome elapsed;
   check_one_window elapsed;
   check int "nothing was measured" 0 count_posts;
   check bool "the completion was never dispatched" false dispatched
@@ -328,7 +328,7 @@ let test_the_completions_permit_wait_runs_under_what_the_measurement_left () =
     ~behaviour:(Answers_after count_tokens_delay_s)
     ~holder:Once_the_measurement_is_in_flight
   @@ fun ~outcome ~elapsed ~dispatched ~count_posts ~stream_first_event_s:_ ->
-  check_timeout ~expected:Http_client.Queue ~stage:"(Complete.complete)" outcome elapsed;
+  check_timeout ~expected:Http_error.Queue ~stage:"(Complete.complete)" outcome elapsed;
   check_one_window elapsed;
   if elapsed >= two_windows_total_s
   then failf "ended at %.2fs: the completion was given a second window" elapsed;
@@ -342,7 +342,7 @@ let test_the_count_tokens_round_trip_spends_from_the_window () =
   run_case ~behaviour:(Answers_after count_tokens_delay_s) ~holder:Nobody
   @@ fun ~outcome ~elapsed ~dispatched ~count_posts:_ ~stream_first_event_s:_ ->
   check_timeout
-    ~expected:Http_client.Non_streaming_body
+    ~expected:Http_error.Non_streaming_body
     ~stage:"during the provider round trip"
     outcome
     elapsed;
@@ -358,7 +358,7 @@ let test_a_measurement_that_never_answers_ends_at_the_call_deadline () =
   run_case ~behaviour:Never_answers ~holder:Nobody
   @@ fun ~outcome ~elapsed ~dispatched ~count_posts ~stream_first_event_s:_ ->
   check_timeout
-    ~expected:Http_client.Non_streaming_body
+    ~expected:Http_error.Non_streaming_body
     ~stage:"during the count-tokens round trip"
     outcome
     elapsed;
@@ -373,7 +373,7 @@ let test_a_measurement_that_never_answers_ends_at_the_call_deadline () =
 let test_ahead_of_a_stream_the_measurements_permit_wait_ends_at_the_admission_budget () =
   run_case ~bounds:Stream_budgets ~behaviour:Answers_at_once ~holder:From_the_start
   @@ fun ~outcome ~elapsed ~dispatched ~count_posts ~stream_first_event_s:_ ->
-  check_timeout ~expected:Http_client.Queue ~stage:"count-tokens request" outcome elapsed;
+  check_timeout ~expected:Http_error.Queue ~stage:"count-tokens request" outcome elapsed;
   check_one_window ~window_s:admission_budget_s elapsed;
   check int "nothing was measured" 0 count_posts;
   check bool "the stream was never dispatched" false dispatched
@@ -386,7 +386,7 @@ let test_the_count_tokens_round_trip_spends_from_the_first_event_budget () =
   run_case ~bounds:Stream_budgets ~behaviour:Never_answers ~holder:Nobody
   @@ fun ~outcome ~elapsed ~dispatched ~count_posts ~stream_first_event_s:_ ->
   check_timeout
-    ~expected:Http_client.First_token
+    ~expected:Http_error.First_token
     ~stage:"during the count-tokens round trip"
     outcome
     elapsed;
@@ -433,7 +433,7 @@ let test_a_late_permit_leaves_the_round_trip_what_the_admission_budget_has_left 
     ~holder:(Until late_grant_s)
   @@ fun ~outcome ~elapsed ~dispatched ~count_posts ~stream_first_event_s:_ ->
   check_timeout
-    ~expected:Http_client.Queue
+    ~expected:Http_error.Queue
     ~stage:"during the count-tokens round trip, which the admission budget spans"
     outcome
     elapsed;
@@ -455,7 +455,7 @@ let test_the_streams_permit_wait_runs_under_what_the_admission_budget_has_left (
     ~behaviour:(Answers_after count_tokens_delay_s)
     ~holder:Once_the_measurement_is_in_flight
   @@ fun ~outcome ~elapsed ~dispatched ~count_posts ~stream_first_event_s:_ ->
-  check_timeout ~expected:Http_client.Queue ~stage:"(Complete.complete_stream)" outcome elapsed;
+  check_timeout ~expected:Http_error.Queue ~stage:"(Complete.complete_stream)" outcome elapsed;
   check_one_window ~window_s:admission_budget_s elapsed;
   if elapsed >= count_tokens_delay_s +. admission_budget_s
   then failf "ended at %.2fs: the stream was given a second admission budget" elapsed;

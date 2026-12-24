@@ -4,23 +4,23 @@
 open Runtime_attempt_fsm
 
 let mk_http_err ?(code = 429) ?(body = "") () =
-  Llm_provider.Http_client.HttpError
-    { code; body = Llm_provider.Http_client.Received body; retry_after_header = None }
+  Llm_provider.Http_error.HttpError
+    { code; body = Llm_provider.Http_error.Received body; retry_after_header = None }
 
 let mk_network_err ?(message = "net err") () =
-  Llm_provider.Http_client.NetworkError
-    { message; kind = Llm_provider.Http_client.Unknown }
+  Llm_provider.Http_error.NetworkError
+    { message; kind = Llm_provider.Http_error.Unknown }
 
 let mk_timeout_err ?(message = "timeout") () =
-  Llm_provider.Http_client.TimeoutError
-    { message; phase = Llm_provider.Http_client.Wall_clock }
+  Llm_provider.Http_error.TimeoutError
+    { message; phase = Llm_provider.Http_error.Wall_clock }
 
 let mk_provider_terminal ?(message = "terminal") () =
-  Llm_provider.Http_client.ProviderTerminal
-    { kind = Llm_provider.Http_client.Other "test_terminal"; message }
+  Llm_provider.Http_error.ProviderTerminal
+    { kind = Llm_provider.Http_error.Other "test_terminal"; message }
 
 let mk_accept_rejected ?(reason = "quality") () =
-  Llm_provider.Http_client.AcceptRejected { reason }
+  Llm_provider.Http_error.AcceptRejected { reason }
 
 (* --- should_try_next (live: keeper_turn_driver_try_runtime) --- *)
 

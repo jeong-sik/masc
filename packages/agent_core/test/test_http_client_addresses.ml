@@ -60,7 +60,7 @@ let check_success = function
    endpoint remain available to an independent caller. *)
 let test_post_guard = with_runtime (fun env sw ->
   let healthy, requests = start_server ~sw ~net:env#net () in
-  let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+  let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
   let ready = ref true and attempts = ref 0 and claims = ref 0 in
   let net = routed_net ~net:env#net ~addresses:[healthy]
       ~connect:(fun ~sw address -> Eio.Net.connect ~sw env#net address) in
@@ -83,11 +83,11 @@ let test_post_guard = with_runtime (fun env sw ->
            | Error (Http_client.Before_dispatch_error (AcceptRejected {reason="retired"})) -> ()
            | _ -> Alcotest.fail "count or generation body escaped after waiting");
           (match Http_client.post_sync ~sw ~cache ~net ~url ~headers:[] ~body:"cache" () with
-           | Error (Http_client.AcceptRejected {reason="retired"}) -> ()
+           | Error (Http_error.AcceptRejected {reason="retired"}) -> ()
            | _ -> Alcotest.fail "cache request escaped");
           match Http_client.with_post_stream ~before_send:claim ~net ~cache ~url
                   ~headers:[] ~body:"model" ~f:(fun ~pre_header_elapsed_s:_ _ -> ()) () with
-          | Error (Http_client.AcceptRejected {reason="retired"}) -> ()
+          | Error (Http_error.AcceptRejected {reason="retired"}) -> ()
           | _ -> Alcotest.fail "stream escaped"))) in
   let blocked =
     Provider_admission.with_admission ~config (fun () ->
@@ -140,12 +140,12 @@ let test_blackhole_and_cache = with_runtime (fun env sw ->
         else (
           Eio.Promise.await started;
           Eio.Net.connect ~sw env#net address)) in
-  let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+  let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
   check_success (post ~cache net);
   Alcotest.(check bool) "pending descriptors closed while cache lives" true (all_closed fds);
   check_success (post ~cache net);
   Alcotest.(check int) "one request per call" 2 !requests;
-  let stats = Http_client.cache_stats cache in
+  let stats = Http_connection.cache_stats cache in
   Alcotest.(check int) "winner survives for reuse" 1 stats.reuse_count_total;
   Alcotest.(check int) "one cached winner" 1 stats.total_idle)
 
@@ -153,7 +153,7 @@ let test_failed_attempts_do_not_accumulate = with_runtime (fun env sw ->
   let first = `Tcp (Eio.Net.Ipaddr.V6.loopback, 1) in
   let last = `Tcp (Eio.Net.Ipaddr.V4.loopback, 2) in
   let fds = ref [] in
-  let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+  let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
   for _ = 1 to 16 do
     let last_failed, fail_last = Eio.Promise.create () in
     let net = routed_net ~net:env#net ~addresses:[first; last]
@@ -166,11 +166,11 @@ let test_failed_attempts_do_not_accumulate = with_runtime (fun env sw ->
             Eio.Promise.resolve fail_last ();
             raise (Unix.Unix_error (Unix.ENETUNREACH, "connect", "last")))) in
     (match post ~cache net with
-     | Error (Http_client.Before_dispatch_error (Http_client.Connect_failed {kind = Unreachable; _})) -> ()
+     | Error (Http_client.Before_dispatch_error (Http_error.Connect_failed {kind = Unreachable; _})) -> ()
      | _ -> Alcotest.fail "expected last DNS-order error even when it fails first");
     Alcotest.(check bool) "all real attempt descriptors closed before next request" true (all_closed fds)
   done;
-  Alcotest.(check int) "cache still empty and alive" 0 (Http_client.cache_stats cache).total_idle)
+  Alcotest.(check int) "cache still empty and alive" 0 (Http_connection.cache_stats cache).total_idle)
 
 exception Caller_cancelled
 
@@ -185,7 +185,7 @@ let test_caller_cancellation = with_runtime (fun env sw ->
         incr attempts;
         if !attempts = 2 then Eio.Promise.resolve start ();
         Eio.Fiber.await_cancel ()) in
-  let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+  let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
   (try
      Eio.Cancel.sub (fun cancel ->
        Eio.Fiber.both
@@ -194,7 +194,7 @@ let test_caller_cancellation = with_runtime (fun env sw ->
    with Eio.Cancel.Cancelled Caller_cancelled -> ());
   Alcotest.(check int) "both attempts were pending" 2 !attempts;
   Alcotest.(check bool) "cancelled attempts closed before caller resumes" true (all_closed fds);
-  Alcotest.(check int) "owner cache remains usable" 0 (Http_client.cache_stats cache).total_idle)
+  Alcotest.(check int) "owner cache remains usable" 0 (Http_connection.cache_stats cache).total_idle)
 
 let test_simultaneous_connections = with_runtime (fun env sw ->
   let healthy, requests = start_server ~sw ~net:env#net ~status:`Service_unavailable () in
@@ -207,7 +207,7 @@ let test_simultaneous_connections = with_runtime (fun env sw ->
         if List.length !sockets = 2 then Eio.Promise.resolve connected ();
         Eio.Promise.await both_connected;
         socket) in
-  let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+  let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
   (match post ~cache net with
    | Ok response -> Alcotest.(check int) "original HTTP failure response" 503 response.status
    | Error _ -> Alcotest.fail "expected HTTP response");
@@ -234,7 +234,7 @@ let test_tls_failure_is_not_replayed = with_runtime (fun env sw ->
         let socket = Eio.Net.connect ~sw env#net address in
         sockets := Eio_unix.Net.fd socket :: !sockets;
         socket) in
-  let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
+  let cache = Http_connection.create_cache ~sw ~mono_clock:env#mono_clock () in
   let counts = Http_request_observer.Dispatch_counts.create () in
   (match Http_request_observer.with_dispatch_counter counts (fun () ->
      Http_client.post_sync_once ~cache ~net ~url:"https://provider.test/request"
@@ -274,7 +274,7 @@ let test_cache_owner_cancellation phase =
                     Eio.Fiber.yield ()
                   | Pending | Parked -> ());
                  socket) in
-         let cache = Http_client.create_cache ~sw:owner_sw ~mono_clock:env#mono_clock () in
+         let cache = Http_connection.create_cache ~sw:owner_sw ~mono_clock:env#mono_clock () in
          Eio.Fiber.fork ~sw:owner_sw (fun () ->
            Eio.Promise.await reached;
            Eio.Switch.fail owner_sw Owner_stopped);
@@ -383,7 +383,7 @@ let test_last_eio_failure_kind =
           let failure = if address = last then Eio.Net.Timeout else Eio.Net.No_matching_addresses in
           raise (Eio.Net.err (Eio.Net.Connection_failure failure))) in
     (match post net with
-     | Error (Http_client.Before_dispatch_error (Http_client.Connect_failed {kind = Timeout; _})) -> ()
+     | Error (Http_client.Before_dispatch_error (Http_error.Connect_failed {kind = Timeout; _})) -> ()
      | _ -> Alcotest.fail "last typed Eio connection error must survive classification");
     Eio.Switch.check sw)
 

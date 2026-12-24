@@ -1,5 +1,5 @@
 (** Regression test for SSE keepalive comment handling in
-    [Llm_provider.Http_client.read_sse].
+    [Llm_provider.Http_stream_reader.read_sse].
 
     Per the W3C EventSource spec, lines starting with [':'] are
     comments / keepalives and carry no event payload.  They must
@@ -27,9 +27,9 @@ let collect_sse_events payload =
   let calls = ref [] in
   let on_data ~event_type data =
     calls := (event_type, data) :: !calls;
-    Http_client.Continue Http_client.Output
+    Http_stream_reader.Continue Http_stream_reader.Output
   in
-  Http_client.read_sse ~reader ~on_data ();
+  Http_stream_reader.read_sse ~reader ~on_data ();
   List.rev !calls
 ;;
 

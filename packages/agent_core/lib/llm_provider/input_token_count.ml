@@ -16,7 +16,7 @@ type error =
       { protocol : protocol
       ; model_id : string
       }
-  | Transport of Http_client.http_error
+  | Transport of Http_error.http_error
   | Invalid_response of
       { protocol : protocol
       ; model_id : string

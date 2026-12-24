@@ -14,13 +14,13 @@ include Complete_sampling
 let error_body_log_max_bytes = 200
 
 let non_streaming_body_timeout timeout_s =
-  Http_client.TimeoutError
+  Http_error.TimeoutError
     { message =
         Printf.sprintf
           "body_timeout_s deadline exceeded after %.1fs (Complete.complete non-streaming \
            path; total HTTP round-trip cap)"
           timeout_s
-    ; phase = Http_client.Non_streaming_body
+    ; phase = Http_error.Non_streaming_body
     }
 ;;
 
@@ -67,16 +67,16 @@ let%test "run_with_body_deadline does not relabel a nested timeout exception" =
      | (exception _) | Body_completed _ | Body_deadline_exceeded _ -> false)
   (* A refused budget is the resolver's failure, not a relabeling one: say so
      rather than report it under this test's name with no reason. *)
-  | Error (Http_client.AcceptRejected { reason }) -> failwith reason
-  | Error (Http_client.HttpError _) | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-  | Error (Http_client.TimeoutError _) | Error (Http_client.ProviderTerminal _)
-  | Error (Http_client.ProviderFailure _) -> failwith "run_with_body_deadline: the test deadline was refused"
+  | Error (Http_error.AcceptRejected { reason }) -> failwith reason
+  | Error (Http_error.HttpError _) | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+  | Error (Http_error.TimeoutError _) | Error (Http_error.ProviderTerminal _)
+  | Error (Http_error.ProviderFailure _) -> failwith "run_with_body_deadline: the test deadline was refused"
 ;;
 
 let provider_parse_failure ?parser message =
   Error
-    (Http_client.ProviderFailure
-       { kind = Http_client.Provider_parse_error { parser }; message })
+    (Http_error.ProviderFailure
+       { kind = Http_error.Provider_parse_error { parser }; message })
 ;;
 
 (** Parse one successful HTTP response using only the frozen wire codec and
@@ -115,8 +115,8 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
            Ok (project json response)
          | Error (Backend_ollama.Provider_error { detail; error_type }) ->
            Error
-             (Http_client.ProviderFailure
-                { kind = Http_client.Provider_reported_error { error_type }; message = detail })
+             (Http_error.ProviderFailure
+                { kind = Http_error.Provider_reported_error { error_type }; message = detail })
          | Error ((Unfinished_response | Malformed_response _) as error) ->
            provider_parse_failure ~parser:"ollama" (Backend_ollama.response_error_message error))
     | Provider_http_codec.Openai_responses ->
@@ -130,8 +130,8 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
        | Ok (json, { response; lifecycle }) -> Ok (project json response, Some lifecycle)
        | Error { detail = message; lifecycle } ->
          Error
-           ( Http_client.HttpError
-               { code = 400; body = Http_client.Received message; retry_after_header = None }
+           ( Http_error.HttpError
+               { code = 400; body = Http_error.Received message; retry_after_header = None }
            , Some lifecycle ))
     | Provider_http_codec.Openai_chat ->
       let parsed =
@@ -156,9 +156,9 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
              ; report = _
              }) ->
          Error
-           (Http_client.HttpError
+           (Http_error.HttpError
               { code = status
-              ; body = Http_client.Received error_body
+              ; body = Http_error.Received error_body
               ; retry_after_header = None
               })
        | Error
@@ -169,8 +169,8 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
              ; report = Types.Provider_stated
              }) ->
          Error
-           (Http_client.ProviderFailure
-              { kind = Http_client.Provider_reported_error { error_type }; message })
+           (Http_error.ProviderFailure
+              { kind = Http_error.Provider_reported_error { error_type }; message })
        (* The choice said the generation failed and the response carried no
           error object: there is no envelope to read a type or a status from,
           and the answer stopped part-way for a reason the provider kept to
@@ -183,13 +183,13 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
              ; report = Types.Unstated_errored_choice
              }) ->
          Error
-           (Http_client.ProviderFailure { kind = Http_client.Provider_interrupted; message })
+           (Http_error.ProviderFailure { kind = Http_error.Provider_interrupted; message })
        | Error (Backend_openai_parse.Unreadable_response message) ->
          provider_parse_failure
            ~parser:(Provider_config.string_of_provider_kind provider_kind)
            message
        | Error (Backend_openai_parse.Empty_completion empty) ->
-         Error (Http_client.empty_completion_error ~stop_reason:empty.stop_reason))
+         Error (Http_error.empty_completion_error ~stop_reason:empty.stop_reason))
     | Provider_http_codec.Gemini_generate_content ->
       let json = Json_util.from_string_bounded_exn body in
       without_observation (Ok (project json (Backend_gemini.parse_response json)))
@@ -197,7 +197,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
       without_observation (match Backend_glm.parse_response_with_json ~content_inline_reasoning body with
        | Ok (json, response) -> Ok (project json response)
        | Error (Backend_openai_parse.Empty_completion empty) ->
-         Error (Http_client.empty_completion_error ~stop_reason:empty.stop_reason)
+         Error (Http_error.empty_completion_error ~stop_reason:empty.stop_reason)
        (* glm reports its own errors through [check_glm_error_json] (raised as
           [Glm_api_error] below); an error the OpenAI-compatible reader finds
           after that stays a glm parse failure, as it always has. *)
@@ -216,9 +216,9 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
       message)
   | Backend_gemini.Gemini_api_error message ->
     without_observation (Error
-      (Http_client.HttpError
+      (Http_error.HttpError
          { code = 400
-         ; body = Http_client.Received ("Gemini API error: " ^ message)
+         ; body = Http_error.Received ("Gemini API error: " ^ message)
          ; retry_after_header = None
          }))
   | Backend_glm.Glm_api_error error ->
@@ -247,9 +247,9 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
                Backend_glm.http_code_of_glm_error_class error_class
              in
              Error
-               (Http_client.HttpError
+               (Http_error.HttpError
                   { code = semantic_code
-                  ; body = Http_client.Received body
+                  ; body = Http_error.Received body
                   ; retry_after_header = None
                   })
            | None ->
@@ -257,17 +257,17 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
                 do not fabricate a 400 InvalidRequest. Surface as a
                 provider-reported diagnostic error like Openai_chat. *)
              Error
-               (Http_client.ProviderFailure
-                  { kind = Http_client.Provider_reported_error { error_type = error.code }
+               (Http_error.ProviderFailure
+                  { kind = Http_error.Provider_reported_error { error_type = error.code }
                   ; message = body
                   }))))
   | exn ->
     Reserved_exn.reraise_if_reserved exn;
     let message = Printexc.to_string exn in
     without_observation (Error
-      (Http_client.HttpError
+      (Http_error.HttpError
          { code = 500
-         ; body = Http_client.Received ("Unexpected parsing exception: " ^ message)
+         ; body = Http_error.Received ("Unexpected parsing exception: " ^ message)
          ; retry_after_header = None
          }))
 ;;
@@ -282,8 +282,8 @@ let foreground_response ~http_codec ~http_status ~shared json response =
        Ok response
      | Ok { status = Completed | Incomplete | Queued | In_progress | Failed | Cancelled | Other _; _ }
      | Error _ ->
-       Error (Http_client.ProviderFailure
-         { kind = Http_client.Provider_interrupted
+       Error (Http_error.ProviderFailure
+         { kind = Http_error.Provider_interrupted
          ; message = "Responses API did not return a completed foreground response" }))
   | Anthropic_messages | Openai_chat | Ollama_chat | Gemini_generate_content | Glm_chat -> Ok response
 ;;
@@ -306,16 +306,16 @@ let parse_sync_response ?generation_dispatch ?http_status ?content_inline_reason
 let%test "sync: Ollama distinguishes an unfinished or malformed response from a provider error" =
   let parse = parse_sync_response ~http_codec:Provider_http_codec.ollama_chat
       ~provider_kind:Provider_config.Ollama in
-  let failure kind message = Error (Http_client.ProviderFailure { kind; message }) in
-  let malformed = failure (Http_client.Provider_parse_error { parser = Some "ollama" }) in
+  let failure kind message = Error (Http_error.ProviderFailure { kind; message }) in
+  let malformed = failure (Http_error.Provider_parse_error { parser = Some "ollama" }) in
   parse {|{"done":false,"done_reason":"stop","message":{"content":"partial"}}|}
   = malformed (Backend_ollama.response_error_message Backend_ollama.Unfinished_response)
   && parse {|{"done":"true","done_reason":"stop","message":{"content":"partial"}}|}
      = malformed "malformed_ollama_response:done_not_boolean"
   && parse {|{"error":"model unavailable"}|}
-     = failure (Http_client.Provider_reported_error { error_type = None }) "model unavailable"
+     = failure (Http_error.Provider_reported_error { error_type = None }) "model unavailable"
   && parse {|{"error":{"type":"busy","message":"try later"}}|}
-     = failure (Http_client.Provider_reported_error { error_type = Some "busy" })
+     = failure (Http_error.Provider_reported_error { error_type = Some "busy" })
          {|{"type":"busy","message":"try later"}|}
 ;;
 
@@ -333,29 +333,29 @@ let%test "sync: an error finish without a provider condition is provider-reporte
        {|{"id":"c","model":"m","choices":[{"index":0,"finish_reason":"error","message":{"content":"partial"},"error":{"message":"Provider disconnected","metadata":{"error_type":"provider_unavailable"}}}]}|}
    with
    | Error
-       (Http_client.ProviderFailure
+       (Http_error.ProviderFailure
          { kind =
-             Http_client.Provider_reported_error { error_type = Some "provider_unavailable" }
+             Http_error.Provider_reported_error { error_type = Some "provider_unavailable" }
          ; message = "Provider disconnected"
          }) -> true
-   | Ok _ | Error (Http_client.HttpError _) | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-   | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
-   | Error (Http_client.ProviderTerminal _) | Error
-        (Http_client.ProviderFailure
+   | Ok _ | Error (Http_error.HttpError _) | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+   | Error (Http_error.TimeoutError _) | Error (Http_error.AcceptRejected _)
+   | Error (Http_error.ProviderTerminal _) | Error
+        (Http_error.ProviderFailure
            { kind =
-               ( Http_client.Capacity_exhausted _
-               | Http_client.Hard_quota _
-               | Http_client.Capability_mismatch _
-               | Http_client.Cli_policy_invalid _
-               | Http_client.Cli_startup_failed _
-               | Http_client.Provider_parse_error _
-               | Http_client.Provider_wire_error _
-               | Http_client.Provider_reported_error _
-               | Http_client.Provider_interrupted
-               | Http_client.Response_body_too_large _
-               | Http_client.Empty_completion _
-               | Http_client.Context_overflow _
-               | Http_client.Unknown_provider_failure _ )
+               ( Http_error.Capacity_exhausted _
+               | Http_error.Hard_quota _
+               | Http_error.Capability_mismatch _
+               | Http_error.Cli_policy_invalid _
+               | Http_error.Cli_startup_failed _
+               | Http_error.Provider_parse_error _
+               | Http_error.Provider_wire_error _
+               | Http_error.Provider_reported_error _
+               | Http_error.Provider_interrupted
+               | Http_error.Response_body_too_large _
+               | Http_error.Empty_completion _
+               | Http_error.Context_overflow _
+               | Http_error.Unknown_provider_failure _ )
            ; _
            }) -> false)
   && (match
@@ -363,56 +363,56 @@ let%test "sync: an error finish without a provider condition is provider-reporte
           {|{"id":"c","model":"m","choices":[{"index":0,"finish_reason":"error","message":{"content":"partial"},"error":{"code":400,"message":"bad"}}]}|}
       with
       | Error
-          (Http_client.ProviderFailure
-            { kind = Http_client.Provider_reported_error { error_type = None }
+          (Http_error.ProviderFailure
+            { kind = Http_error.Provider_reported_error { error_type = None }
             ; message = "bad"
             }) -> true
-      | Ok _ | Error (Http_client.HttpError _) | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-      | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
-      | Error (Http_client.ProviderTerminal _) | Error
-        (Http_client.ProviderFailure
+      | Ok _ | Error (Http_error.HttpError _) | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+      | Error (Http_error.TimeoutError _) | Error (Http_error.AcceptRejected _)
+      | Error (Http_error.ProviderTerminal _) | Error
+        (Http_error.ProviderFailure
            { kind =
-               ( Http_client.Capacity_exhausted _
-               | Http_client.Hard_quota _
-               | Http_client.Capability_mismatch _
-               | Http_client.Cli_policy_invalid _
-               | Http_client.Cli_startup_failed _
-               | Http_client.Provider_parse_error _
-               | Http_client.Provider_wire_error _
-               | Http_client.Provider_reported_error _
-               | Http_client.Provider_interrupted
-               | Http_client.Response_body_too_large _
-               | Http_client.Empty_completion _
-               | Http_client.Context_overflow _
-               | Http_client.Unknown_provider_failure _ )
+               ( Http_error.Capacity_exhausted _
+               | Http_error.Hard_quota _
+               | Http_error.Capability_mismatch _
+               | Http_error.Cli_policy_invalid _
+               | Http_error.Cli_startup_failed _
+               | Http_error.Provider_parse_error _
+               | Http_error.Provider_wire_error _
+               | Http_error.Provider_reported_error _
+               | Http_error.Provider_interrupted
+               | Http_error.Response_body_too_large _
+               | Http_error.Empty_completion _
+               | Http_error.Context_overflow _
+               | Http_error.Unknown_provider_failure _ )
            ; _
            }) -> false)
   &&
   match parse {|{"error":{"message":"Invalid API key","type":"invalid_request_error"}}|} with
   | Error
-      (Http_client.ProviderFailure
+      (Http_error.ProviderFailure
         { kind =
-            Http_client.Provider_reported_error { error_type = Some "invalid_request_error" }
+            Http_error.Provider_reported_error { error_type = Some "invalid_request_error" }
         ; message = "Invalid API key"
         }) -> true
-  | Ok _ | Error (Http_client.HttpError _) | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-  | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
-  | Error (Http_client.ProviderTerminal _) | Error
-        (Http_client.ProviderFailure
+  | Ok _ | Error (Http_error.HttpError _) | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+  | Error (Http_error.TimeoutError _) | Error (Http_error.AcceptRejected _)
+  | Error (Http_error.ProviderTerminal _) | Error
+        (Http_error.ProviderFailure
            { kind =
-               ( Http_client.Capacity_exhausted _
-               | Http_client.Hard_quota _
-               | Http_client.Capability_mismatch _
-               | Http_client.Cli_policy_invalid _
-               | Http_client.Cli_startup_failed _
-               | Http_client.Provider_parse_error _
-               | Http_client.Provider_wire_error _
-               | Http_client.Provider_reported_error _
-               | Http_client.Provider_interrupted
-               | Http_client.Response_body_too_large _
-               | Http_client.Empty_completion _
-               | Http_client.Context_overflow _
-               | Http_client.Unknown_provider_failure _ )
+               ( Http_error.Capacity_exhausted _
+               | Http_error.Hard_quota _
+               | Http_error.Capability_mismatch _
+               | Http_error.Cli_policy_invalid _
+               | Http_error.Cli_startup_failed _
+               | Http_error.Provider_parse_error _
+               | Http_error.Provider_wire_error _
+               | Http_error.Provider_reported_error _
+               | Http_error.Provider_interrupted
+               | Http_error.Response_body_too_large _
+               | Http_error.Empty_completion _
+               | Http_error.Context_overflow _
+               | Http_error.Unknown_provider_failure _ )
            ; _
            }) -> false
 ;;
@@ -430,35 +430,35 @@ let%test "sync: glm unknown or absent error code surfaces provider-reported erro
   let expect_provider_reported expected_type body =
     match parse body with
     | Error
-        (Http_client.ProviderFailure
-          { kind = Http_client.Provider_reported_error { error_type }; _ }) ->
+        (Http_error.ProviderFailure
+          { kind = Http_error.Provider_reported_error { error_type }; _ }) ->
       error_type = expected_type
-    | Ok _ | Error (Http_client.HttpError _) | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-    | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
-    | Error (Http_client.ProviderTerminal _) | Error
-        (Http_client.ProviderFailure
+    | Ok _ | Error (Http_error.HttpError _) | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+    | Error (Http_error.TimeoutError _) | Error (Http_error.AcceptRejected _)
+    | Error (Http_error.ProviderTerminal _) | Error
+        (Http_error.ProviderFailure
            { kind =
-               ( Http_client.Capacity_exhausted _
-               | Http_client.Hard_quota _
-               | Http_client.Capability_mismatch _
-               | Http_client.Cli_policy_invalid _
-               | Http_client.Cli_startup_failed _
-               | Http_client.Provider_parse_error _
-               | Http_client.Provider_wire_error _
-               | Http_client.Provider_interrupted
-               | Http_client.Response_body_too_large _
-               | Http_client.Empty_completion _
-               | Http_client.Context_overflow _
-               | Http_client.Unknown_provider_failure _ )
+               ( Http_error.Capacity_exhausted _
+               | Http_error.Hard_quota _
+               | Http_error.Capability_mismatch _
+               | Http_error.Cli_policy_invalid _
+               | Http_error.Cli_startup_failed _
+               | Http_error.Provider_parse_error _
+               | Http_error.Provider_wire_error _
+               | Http_error.Provider_interrupted
+               | Http_error.Response_body_too_large _
+               | Http_error.Empty_completion _
+               | Http_error.Context_overflow _
+               | Http_error.Unknown_provider_failure _ )
            ; _
            }) -> false
   in
   let expect_http_code expected_code body =
     match parse body with
-    | Error (Http_client.HttpError { code; _ }) -> code = expected_code
-    | Ok _ | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-    | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
-    | Error (Http_client.ProviderTerminal _) | Error (Http_client.ProviderFailure _) -> false
+    | Error (Http_error.HttpError { code; _ }) -> code = expected_code
+    | Ok _ | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+    | Error (Http_error.TimeoutError _) | Error (Http_error.AcceptRejected _)
+    | Error (Http_error.ProviderTerminal _) | Error (Http_error.ProviderFailure _) -> false
   in
   expect_provider_reported (Some "9999") {|{"error":{"code":"9999","message":"new error"}}|}
   && expect_provider_reported None {|{"error":{"message":"opaque"}}|}
@@ -476,19 +476,19 @@ let%test "sync: a top-level 502 is that refusal with the error object as its bod
       {|{"id":"c","model":"m","error":{"code":502,"message":"Provider disconnected"},"choices":[{"index":0,"finish_reason":"error","message":{"content":"partial"}}]}|}
   with
   | Error
-      (Http_client.HttpError
-        { code = 502; body = Http_client.Received body; retry_after_header = None }) ->
+      (Http_error.HttpError
+        { code = 502; body = Http_error.Received body; retry_after_header = None }) ->
     String.equal body {|{"error":{"code":502,"message":"Provider disconnected"}}|}
   | Ok _ | Error
-    (Http_client.HttpError
+    (Http_error.HttpError
        { code = _
        ; body =
-           ( Http_client.Received _ | Http_client.Received_not_json _
-           | Http_client.Not_received_in_window )
+           ( Http_error.Received _ | Http_error.Received_not_json _
+           | Http_error.Not_received_in_window )
        ; retry_after_header = _
-       }) | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-  | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
-  | Error (Http_client.ProviderTerminal _) | Error (Http_client.ProviderFailure _) -> false
+       }) | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+  | Error (Http_error.TimeoutError _) | Error (Http_error.AcceptRejected _)
+  | Error (Http_error.ProviderTerminal _) | Error (Http_error.ProviderFailure _) -> false
 ;;
 
 let%test "sync: an unreadable response is a provider parse failure" =
@@ -501,31 +501,31 @@ let%test "sync: an unreadable response is a provider parse failure" =
       {|{"id":"c","model":"m","choices":[{"message":{"content":"ok"}}]}|}
   with
   | Error
-      (Http_client.ProviderFailure
-        { kind = Http_client.Provider_parse_error { parser = Some parser }
+      (Http_error.ProviderFailure
+        { kind = Http_error.Provider_parse_error { parser = Some parser }
         ; message = "malformed_openai_response:missing_finish_reason"
         }) ->
     String.equal
       parser
       (Provider_config.string_of_provider_kind Provider_config.OpenAI_compat)
-  | Ok _ | Error (Http_client.HttpError _) | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-  | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
-  | Error (Http_client.ProviderTerminal _) | Error
-        (Http_client.ProviderFailure
+  | Ok _ | Error (Http_error.HttpError _) | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+  | Error (Http_error.TimeoutError _) | Error (Http_error.AcceptRejected _)
+  | Error (Http_error.ProviderTerminal _) | Error
+        (Http_error.ProviderFailure
            { kind =
-               ( Http_client.Capacity_exhausted _
-               | Http_client.Hard_quota _
-               | Http_client.Capability_mismatch _
-               | Http_client.Cli_policy_invalid _
-               | Http_client.Cli_startup_failed _
-               | Http_client.Provider_parse_error _
-               | Http_client.Provider_wire_error _
-               | Http_client.Provider_reported_error _
-               | Http_client.Provider_interrupted
-               | Http_client.Response_body_too_large _
-               | Http_client.Empty_completion _
-               | Http_client.Context_overflow _
-               | Http_client.Unknown_provider_failure _ )
+               ( Http_error.Capacity_exhausted _
+               | Http_error.Hard_quota _
+               | Http_error.Capability_mismatch _
+               | Http_error.Cli_policy_invalid _
+               | Http_error.Cli_startup_failed _
+               | Http_error.Provider_parse_error _
+               | Http_error.Provider_wire_error _
+               | Http_error.Provider_reported_error _
+               | Http_error.Provider_interrupted
+               | Http_error.Response_body_too_large _
+               | Http_error.Empty_completion _
+               | Http_error.Context_overflow _
+               | Http_error.Unknown_provider_failure _ )
            ; _
            }) -> false
 ;;
@@ -547,26 +547,26 @@ let%test "glm quota exhaustion is a typed hard quota" =
           (Printf.sprintf {|{"error":{"code":"%s","message":"quota exhausted"}}|} code)
       with
       | Error
-          (Http_client.ProviderFailure
-             { kind = Http_client.Hard_quota { retry_after = None }; _ }) -> true
-      | Error (Http_client.HttpError _) | Ok _ | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-      | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
-      | Error (Http_client.ProviderTerminal _) | Error
-        (Http_client.ProviderFailure
+          (Http_error.ProviderFailure
+             { kind = Http_error.Hard_quota { retry_after = None }; _ }) -> true
+      | Error (Http_error.HttpError _) | Ok _ | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+      | Error (Http_error.TimeoutError _) | Error (Http_error.AcceptRejected _)
+      | Error (Http_error.ProviderTerminal _) | Error
+        (Http_error.ProviderFailure
            { kind =
-               ( Http_client.Capacity_exhausted _
-               | Http_client.Hard_quota _
-               | Http_client.Capability_mismatch _
-               | Http_client.Cli_policy_invalid _
-               | Http_client.Cli_startup_failed _
-               | Http_client.Provider_parse_error _
-               | Http_client.Provider_wire_error _
-               | Http_client.Provider_reported_error _
-               | Http_client.Provider_interrupted
-               | Http_client.Response_body_too_large _
-               | Http_client.Empty_completion _
-               | Http_client.Context_overflow _
-               | Http_client.Unknown_provider_failure _ )
+               ( Http_error.Capacity_exhausted _
+               | Http_error.Hard_quota _
+               | Http_error.Capability_mismatch _
+               | Http_error.Cli_policy_invalid _
+               | Http_error.Cli_startup_failed _
+               | Http_error.Provider_parse_error _
+               | Http_error.Provider_wire_error _
+               | Http_error.Provider_reported_error _
+               | Http_error.Provider_interrupted
+               | Http_error.Response_body_too_large _
+               | Http_error.Empty_completion _
+               | Http_error.Context_overflow _
+               | Http_error.Unknown_provider_failure _ )
            ; _
            }) -> false)
     [ "1113"; "1308"; "1309"; "1310"; "1311"; "1313" ]
@@ -580,18 +580,18 @@ let%test "glm rate limit stays an http 429" =
       ~provider_kind:Provider_config.Glm
       {|{"error":{"code":"1305","message":"too many requests"}}|}
   with
-  | Error (Http_client.HttpError { code = 429; _ }) -> true
-  | Error (Http_client.HttpError _) | Ok _ | Error (Http_client.NetworkError _ | Http_client.Connect_failed _)
-  | Error (Http_client.TimeoutError _) | Error (Http_client.AcceptRejected _)
-  | Error (Http_client.ProviderTerminal _) | Error (Http_client.ProviderFailure _) -> false
+  | Error (Http_error.HttpError { code = 429; _ }) -> true
+  | Error (Http_error.HttpError _) | Ok _ | Error (Http_error.NetworkError _ | Http_error.Connect_failed _)
+  | Error (Http_error.TimeoutError _) | Error (Http_error.AcceptRejected _)
+  | Error (Http_error.ProviderTerminal _) | Error (Http_error.ProviderFailure _) -> false
 ;;
 
 type resolved_sync_transport =
   | Sync_response of Http_client.raw_sync_response
-  | Sync_failure_before_response of Http_client.http_error
+  | Sync_failure_before_response of Http_error.http_error
   | Sync_failure_after_response of
       { status : int
-      ; error : Http_client.http_error
+      ; error : Http_error.http_error
       }
 
 let resolve_sync_transport = function
@@ -605,8 +605,8 @@ let resolve_sync_transport = function
 
 let%test "response-received transport failures retain their observed status" =
   let error =
-    Http_client.ProviderFailure
-      { kind = Http_client.Response_body_too_large { limit_bytes = 16 }
+    Http_error.ProviderFailure
+      { kind = Http_error.Response_body_too_large { limit_bytes = 16 }
       ; message = "too large"
       }
   in
@@ -615,18 +615,18 @@ let%test "response-received transport failures retain their observed status" =
       (Error (Http_client.Response_received_error { status = 200; error }))
   with
   | Sync_failure_after_response
-      { status = 200; error = Http_client.ProviderFailure _ } -> true
+      { status = 200; error = Http_error.ProviderFailure _ } -> true
   | Sync_response _
   | Sync_failure_before_response _
   | Sync_failure_after_response
       { status = _
       ; error =
-          ( Http_client.HttpError _
-          | Http_client.NetworkError _ | Http_client.Connect_failed _
-          | Http_client.TimeoutError _
-          | Http_client.AcceptRejected _
-          | Http_client.ProviderTerminal _
-          | Http_client.ProviderFailure _ )
+          ( Http_error.HttpError _
+          | Http_error.NetworkError _ | Http_error.Connect_failed _
+          | Http_error.TimeoutError _
+          | Http_error.AcceptRejected _
+          | Http_error.ProviderTerminal _
+          | Http_error.ProviderFailure _ )
       } -> false
 ;;
 
@@ -637,7 +637,7 @@ let complete_http
       ?(on_http_status :
          (provider:string -> model_id:string -> status:int -> unit) option)
       ?body_timeout_s
-      ?(connection_cache : Http_client.cache option)
+      ?(connection_cache : Http_connection.cache option)
       ?capture_id
       ?request_wire_observer
       ?admitted_body
@@ -676,7 +676,7 @@ let complete_http
               if Prepared_completion_request.admitted_body_stream admitted_body
               then
                 Error
-                  (Http_client.AcceptRejected
+                  (Http_error.AcceptRejected
                      { reason =
                          "streaming admitted body cannot be dispatched through the sync \
                           path"
@@ -700,7 +700,7 @@ let complete_http
       Completion_outcome.after_serialization
         ~request:serialized
         ( Error
-            (Http_client.NetworkError
+            (Http_error.NetworkError
                { message =
                    Printf.sprintf
                      "%s provider requires a transport"
@@ -713,7 +713,7 @@ let complete_http
       | Error reason ->
         Completion_outcome.after_serialization
           ~request:serialized
-          (Error (Http_client.AcceptRejected { reason }), None)
+          (Error (Http_error.AcceptRejected { reason }), None)
       | Ok initial_auth_headers ->
         let body_window = Deadline_window.open_ body_deadline in
         let current_auth_headers = ref initial_auth_headers in
@@ -760,10 +760,10 @@ let complete_http
            payloads through to produce cryptic server-side errors
            (e.g. Ollama yyjson "can't find closing '}' symbol"). *)
             ( Error
-                (Http_client.HttpError
+                (Http_error.HttpError
                    { code = 0
                    ; body =
-                       Http_client.Received
+                       Http_error.Received
                          (Printf.sprintf
                             "pre-flight: unbalanced JSON body (%d bytes, first=%C last=%C)"
                             body_len
@@ -932,17 +932,17 @@ let complete_http
                     | Error reason ->
                       observe_wire_once ();
                       if defer_status_for code then emit_status code;
-                      `Done (Error (Http_client.AcceptRejected { reason })))
+                      `Done (Error (Http_error.AcceptRejected { reason })))
                   else (
                     let refusal =
                       Complete_common.provider_refusal
                         ~http_codec
-                        (Http_client.HttpError
+                        (Http_error.HttpError
                            { code
                            ; body =
-                               Http_client.refusal_body_of_response
+                               Http_error.refusal_body_of_response
                                  ~content_type:response.content_type
-                                 (Http_client.Received body)
+                                 (Http_error.Received body)
                            ; retry_after_header = response.retry_after_header
                            })
                     in
@@ -1010,16 +1010,16 @@ let complete_http
                        [HttpError] carries the redacted diagnostic body. *)
                     let final_err =
                       match refusal with
-                      | Http_client.HttpError
+                      | Http_error.HttpError
                           { code
-                          ; body = Http_client.Received body
+                          ; body = Http_error.Received body
                           ; retry_after_header
                           } ->
                         Error
-                          (Http_client.HttpError
+                          (Http_error.HttpError
                              { code
                              ; body =
-                                 Http_client.Received
+                                 Http_error.Received
                                    (http_error_diagnostic_body
                                       ~provider_name
                                       ~config
@@ -1028,17 +1028,17 @@ let complete_http
                                       ~body)
                              ; retry_after_header
                              })
-                      | ( Http_client.HttpError
+                      | ( Http_error.HttpError
                             { body =
-                                ( Http_client.Received_not_json _
-                                | Http_client.Not_received_in_window )
+                                ( Http_error.Received_not_json _
+                                | Http_error.Not_received_in_window )
                             ; _
                             }
-                        | Http_client.NetworkError _ | Http_client.Connect_failed _
-                        | Http_client.TimeoutError _
-                        | Http_client.AcceptRejected _
-                        | Http_client.ProviderTerminal _
-                        | Http_client.ProviderFailure _ ) as typed -> Error typed
+                        | Http_error.NetworkError _ | Http_error.Connect_failed _
+                        | Http_error.TimeoutError _
+                        | Http_error.AcceptRejected _
+                        | Http_error.ProviderTerminal _
+                        | Http_error.ProviderFailure _ ) as typed -> Error typed
                     in
                     `Done final_err)
               in
@@ -1128,7 +1128,7 @@ let complete_http
                     ~allow_auth_retry:false
                     serialized )
               | Error reason ->
-                serialized, (Error (Http_client.AcceptRejected { reason }), None))
+                serialized, (Error (Http_error.AcceptRejected { reason }), None))
             else
               ( serialized
               , dispatch_serialized

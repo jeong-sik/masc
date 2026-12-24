@@ -4,7 +4,7 @@
     Extracted from {!Discovery} (lines 93-121 in the pre-split
     [discovery.ml]) so the HTTP error-translation surface can be
     reused outside the discover loop — and so {!Discovery} no longer
-    inlines [Http_client.http_error] pattern matching that has to be
+    inlines [Http_error.http_error] pattern matching that has to be
     kept exhaustive twice.
 
     {!Discovery} binds these result-returning helpers for its protocol-specific
@@ -13,7 +13,7 @@
 
 (** GET [url] and decode the body as JSON.  Returns [Error msg] for
     non-2xx responses, transport errors, parser errors, and the
-    closed-sum [Http_client.http_error] variants ([AcceptRejected],
+    closed-sum [Http_error.http_error] variants ([AcceptRejected],
     [NetworkError], [Connect_failed], [TimeoutError],
     [ProviderTerminal], [ProviderFailure]).  [ProviderTerminal] is
     surfaced defensively — discovery hits HTTP endpoints only, so

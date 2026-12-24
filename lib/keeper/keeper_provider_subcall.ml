@@ -6,7 +6,7 @@ type complete_fn =
   messages:Llm_provider.Types.message list ->
   ?tools:Yojson.Safe.t list ->
   unit ->
-  (Agent_core.Types.api_response, Llm_provider.Http_client.http_error) result
+  (Agent_core.Types.api_response, Llm_provider.Http_error.http_error) result
 
 (* A non-streaming call shows no progress until it completes, and a call made
    from inside a tool is outside the attempt watchdog's view
@@ -36,8 +36,8 @@ let complete ?override ~sw ~net ~clock ~config ~messages ?tools () =
 
 type 'refusal deferred_error =
   | Preparation_refused of 'refusal
-  | Before_transport of Llm_provider.Http_client.http_error
-  | Call_failed of Llm_provider.Http_client.http_error
+  | Before_transport of Llm_provider.Http_error.http_error
+  | Call_failed of Llm_provider.Http_error.http_error
 
 let complete_image_after_admission
       ?(override : complete_fn option) ~sw ~net ~clock ~config ~prepare () =
@@ -52,7 +52,7 @@ let complete_image_after_admission
     | Error refusal ->
       preparation := Some (Error refusal);
       Completion_outcome.before_serialization
-        { Llm_transport.response = Error (Http_client.AcceptRejected { reason = "image request preparation refused" })
+        { Llm_transport.response = Error (Http_error.AcceptRejected { reason = "image request preparation refused" })
         ; latency_ms = None }
     | Ok (options, messages, receipt) ->
       preparation := Some (Ok receipt);
@@ -77,5 +77,5 @@ let complete_image_after_admission
   | Some (Ok _), Error error -> Error (Call_failed error)
   | None, Error error -> Error (Before_transport error)
   | None, Ok _ ->
-    Error (Before_transport (Http_client.AcceptRejected { reason = "image request was not prepared" }))
+    Error (Before_transport (Http_error.AcceptRejected { reason = "image request was not prepared" }))
 ;;

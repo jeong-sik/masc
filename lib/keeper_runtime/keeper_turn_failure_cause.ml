@@ -83,16 +83,16 @@ let of_timeout_phase phase =
 (* A timed-out connection is a timeout, as the Keeper's timeout reading
    ([Keeper_agent_error]) takes it, and running out of local sockets or files
    is masc's own limit, not the network's. *)
-let of_network_kind : Llm_provider.Http_client.network_error_kind -> t = function
-  | Llm_provider.Http_client.Timeout -> Timed_out
-  | Llm_provider.Http_client.Local_resource_exhaustion -> Internal
-  | Llm_provider.Http_client.Connection_refused
-  | Llm_provider.Http_client.Dns_failure
-  | Llm_provider.Http_client.Unreachable
-  | Llm_provider.Http_client.Tls_error
-  | Llm_provider.Http_client.Connection_reset
-  | Llm_provider.Http_client.End_of_file
-  | Llm_provider.Http_client.Unknown -> Network
+let of_network_kind : Llm_provider.Http_error.network_error_kind -> t = function
+  | Llm_provider.Http_error.Timeout -> Timed_out
+  | Llm_provider.Http_error.Local_resource_exhaustion -> Internal
+  | Llm_provider.Http_error.Connection_refused
+  | Llm_provider.Http_error.Dns_failure
+  | Llm_provider.Http_error.Unreachable
+  | Llm_provider.Http_error.Tls_error
+  | Llm_provider.Http_error.Connection_reset
+  | Llm_provider.Http_error.End_of_file
+  | Llm_provider.Http_error.Unknown -> Network
 ;;
 
 let of_api_error : Agent_core.Error.api_error -> t = function

@@ -242,7 +242,7 @@ let wall_clock_timeout () =
   Agent_core.Error.Api
     (Llm_provider.Retry.Timeout
        { message = "provider call exceeded the configured wall-clock deadline"
-       ; phase = Some Llm_provider.Http_client.Wall_clock
+       ; phase = Some Llm_provider.Http_error.Wall_clock
        })
 ;;
 
@@ -251,7 +251,7 @@ let test_wall_clock_timeout_carries_the_wall_clock_phase () =
   | Agent_core.Error.Api (Llm_provider.Retry.Timeout { phase; _ }) ->
     check bool "phase is Wall_clock" true
       (match phase with
-       | Some Llm_provider.Http_client.Wall_clock -> true
+       | Some Llm_provider.Http_error.Wall_clock -> true
        | Some _ | None -> false)
   | _ -> fail "expected Api (Timeout _)"
 ;;

@@ -1,7 +1,7 @@
 (** The armed SSE deadline is anchored to the last PAYLOAD-bearing line, not
     to the last line read, and a line counts by when it arrived.
 
-    [Llm_provider.Http_client.read_sse] consumes keepalive comments inside one
+    [Llm_provider.Http_stream_reader.read_sse] consumes keepalive comments inside one
     budgeted read so a comment-only stream still trips its budget. Three other
     line shapes carry no payload and arm no fresh budget either: [id]/[retry]
     fields, unknown field names, and bare blank dispatch delimiters, any of
@@ -46,7 +46,7 @@ let inter_token_budget_over_one_gap_s = 0.5
 
 (* [classify] is what the consumer tells the reader about each dispatched
    event; every event is [Output] unless a test says otherwise. *)
-let read_sse_over ?(classify = fun (_ : string) -> Http_client.Output) ~budget_kind lines =
+let read_sse_over ?(classify = fun (_ : string) -> Http_stream_reader.Output) ~budget_kind lines =
   Eio_mock.Backend.run
   @@ fun () ->
   let clock = Eio_mock.Clock.make () in
@@ -63,42 +63,42 @@ let read_sse_over ?(classify = fun (_ : string) -> Http_client.Output) ~budget_k
   let read () =
     match budget_kind with
     | `First_event ->
-      Http_client.read_sse
+      Http_stream_reader.read_sse
         ~clock
         ~first_event_timeout:first_event_budget_s
         ~reader
         ~on_data:(fun ~event_type data ->
           events := (event_type, data) :: !events;
-          Http_client.Continue (classify data))
+          Http_stream_reader.Continue (classify data))
         ()
     | `Both ->
-      Http_client.read_sse
+      Http_stream_reader.read_sse
         ~clock
         ~first_event_timeout:first_event_budget_s
         ~idle_timeout:inter_token_budget_under_one_gap_s
         ~reader
         ~on_data:(fun ~event_type data ->
           events := (event_type, data) :: !events;
-          Http_client.Continue (classify data))
+          Http_stream_reader.Continue (classify data))
         ()
     | `Both_with_room_for_one_gap ->
-      Http_client.read_sse
+      Http_stream_reader.read_sse
         ~clock
         ~first_event_timeout:first_event_budget_s
         ~idle_timeout:inter_token_budget_over_one_gap_s
         ~reader
         ~on_data:(fun ~event_type data ->
           events := (event_type, data) :: !events;
-          Http_client.Continue (classify data))
+          Http_stream_reader.Continue (classify data))
         ()
     | `Idle ->
-      Http_client.read_sse
+      Http_stream_reader.read_sse
         ~clock
         ~idle_timeout:idle_budget_s
         ~reader
         ~on_data:(fun ~event_type data ->
           events := (event_type, data) :: !events;
-          Http_client.Continue (classify data))
+          Http_stream_reader.Continue (classify data))
         ()
   in
   match read () with
@@ -155,7 +155,7 @@ let test_prelude_event_keeps_the_first_event_budget () =
      reader that switched budgets on the first data line would have armed
      0.3 at "created" and tripped before "out". *)
   let classify data =
-    if String.equal data "created" then Http_client.Prelude else Http_client.Output
+    if String.equal data "created" then Http_stream_reader.Prelude else Http_stream_reader.Output
   in
   match
     read_sse_over
@@ -183,7 +183,7 @@ let test_prelude_events_do_not_extend_the_first_event_budget () =
      delivered and the token never read. A reader that re-anchored on every
      payload line would read "out" at 1.6 and run to EOF. *)
   let classify data =
-    if String.equal data "out" then Http_client.Output else Http_client.Prelude
+    if String.equal data "out" then Http_stream_reader.Output else Http_stream_reader.Prelude
   in
   match
     read_sse_over
@@ -211,7 +211,7 @@ let test_idle_standing_in_for_the_first_event_stays_a_gap () =
      window is the first-event knob's meaning and not a new bound on these
      callers. *)
   let classify data =
-    if String.equal data "out" then Http_client.Output else Http_client.Prelude
+    if String.equal data "out" then Http_stream_reader.Output else Http_stream_reader.Prelude
   in
   match
     read_sse_over
@@ -278,7 +278,7 @@ type arrival =
         had already been asked for the bytes *)
 
 let output_is_out data =
-  if String.equal data "out" then Http_client.Output else Http_client.Prelude
+  if String.equal data "out" then Http_stream_reader.Output else Http_stream_reader.Prelude
 ;;
 
 (* A first-event budget alone, anchored at the first read at 0.0, so it closes
@@ -320,13 +320,13 @@ let read_sse_arriving arrivals =
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let events = ref [] in
   match
-    Http_client.read_sse
+    Http_stream_reader.read_sse
       ~clock
       ~first_event_timeout:first_event_budget_s
       ~reader
       ~on_data:(fun ~event_type data ->
         events := (event_type, data) :: !events;
-        Http_client.Continue (output_is_out data))
+        Http_stream_reader.Continue (output_is_out data))
       ()
   with
   | () -> Ok (List.rev !events)
@@ -423,7 +423,7 @@ let test_a_keepalive_does_not_renew_the_inter_token_gap () =
   read_sse_over
     ~budget_kind:`Both_with_room_for_one_gap
     ~classify:(fun data ->
-      if String.equal data keepalive_payload then Http_client.Prelude else Http_client.Output)
+      if String.equal data keepalive_payload then Http_stream_reader.Prelude else Http_stream_reader.Output)
     [ "data: token\n"
     ; "\n"
     ; "data: " ^ keepalive_payload ^ "\n"
@@ -449,14 +449,14 @@ let read_ndjson_over ~classify lines =
   let reader = Eio.Buf_read.of_flow ~max_size:(1024 * 1024) flow in
   let seen = ref [] in
   match
-    Http_client.read_ndjson
+    Http_stream_reader.read_ndjson
       ~clock
       ~first_event_timeout:first_event_budget_s
       ~idle_timeout:inter_token_budget_over_one_gap_s
       ~reader
       ~on_line:(fun line ->
         seen := line :: !seen;
-        Http_client.Continue (classify line))
+        Http_stream_reader.Continue (classify line))
       ()
   with
   | () -> Ok (List.rev !seen)
@@ -466,7 +466,7 @@ let read_ndjson_over ~classify lines =
 let test_ndjson_prelude_does_not_renew_inter_token_gap () =
   read_ndjson_over
     ~classify:(fun line ->
-      if String.equal line "prelude" then Http_client.Prelude else Http_client.Output)
+      if String.equal line "prelude" then Http_stream_reader.Prelude else Http_stream_reader.Output)
     [ "token\n"; "prelude\n"; "prelude\n"; "prelude\n" ]
   |> check_timed_out "NDJSON Prelude lines renewed the inter-token idle timeout"
 ;;
@@ -474,7 +474,7 @@ let test_ndjson_prelude_does_not_renew_inter_token_gap () =
 let test_ndjson_output_renews_inter_token_gap () =
   match
     read_ndjson_over
-      ~classify:(fun _ -> Http_client.Output)
+      ~classify:(fun _ -> Http_stream_reader.Output)
       [ "t1\n"; "t2\n"; "t3\n"; "t4\n" ]
   with
   | Ok lines -> check (list string) "all Output NDJSON lines delivered" [ "t1"; "t2"; "t3"; "t4" ] lines

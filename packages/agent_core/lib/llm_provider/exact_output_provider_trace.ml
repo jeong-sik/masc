@@ -41,7 +41,7 @@ let of_evidence ?response receipt (evidence : Exec.raw_response_evidence) =
     | Some (response : Types.api_response) -> Some response.id, Some response.model
   in
   let response_header_evidence_fingerprint =
-    Http_client.response_header_evidence_fingerprint evidence.response_header_evidence
+    Http_response_headers.response_header_evidence_fingerprint evidence.response_header_evidence
   in
   let payload =
     `Assoc

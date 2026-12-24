@@ -2,7 +2,7 @@
     whether it is transient, a package's exact outputs read all of it. *)
 open Alcotest
 module Exact = Agent_core.Exact_output
-module Http = Agent_core.Llm_provider.Http_client
+module Http_error = Agent_core.Llm_provider.Http_error
 module F = Exact_lane_failure
 
 let failure =
@@ -33,7 +33,7 @@ let input_refusal =
 let refused refusal = Exact.Provider_response_refused { http_status = 400; refusal; retry_after_s = None }
 let completion kind =
   Exact.Completion_failed
-    { error = Http.ProviderFailure { kind; message = "m" }; dispatch = Exact.Generation_dispatch_started }
+    { error = Http_error.ProviderFailure { kind; message = "m" }; dispatch = Exact.Generation_dispatch_started }
 
 let test_provider_refusals () =
   List.iter (fun (refusal, expected) ->
@@ -65,20 +65,20 @@ let test_answers_that_cannot_be_used () =
     ; "text cut at the window", Exact.Window_reached { output = Exact.Partial_output }
     ; "missing", Exact.Missing_output; "ambiguous", Exact.Ambiguous_output 2
     ; "unexpected content", Exact.Unexpected_output_content; "invalid json", Exact.Invalid_json_output
-    ; "empty completion", completion (Http.Empty_completion { stop_reason = Agent_core.Types.EndTurn }) ];
+    ; "empty completion", completion (Http_error.Empty_completion { stop_reason = Agent_core.Types.EndTurn }) ];
   check failure "a body deadline may pass later" F.Transient (F.execution Exact.Response_body_deadline_exceeded);
   check failure "the actual output limit remains distinct" F.Output_limit (F.execution Exact.Output_limit_reached)
 
 let test_completion_failures () =
   check failure "an overflow named by the provider refuses the input" (F.Input_refused F.Context_overflow)
-    (F.execution (completion (Http.Context_overflow { limit = Some 8192 })));
+    (F.execution (completion (Http_error.Context_overflow { limit = Some 8192 })));
   check failure "an empty answer stopped at the window keeps the overflow class"
     (F.Input_refused F.Context_overflow)
     (F.execution (Exact.Window_reached { output = Exact.No_output }));
-  check failure "a provider interruption is transient" F.Transient (F.execution (completion Http.Provider_interrupted));
+  check failure "a provider interruption is transient" F.Transient (F.execution (completion Http_error.Provider_interrupted));
   List.iter (fun (retry_after, expected) ->
       check failure "a hard quota is transient only with a usable window" expected
-        (F.execution (completion (Http.Hard_quota { retry_after }))))
+        (F.execution (completion (Http_error.Hard_quota { retry_after }))))
     [ None, F.Configuration_refused; Some 0., F.Configuration_refused; Some nan, F.Configuration_refused
     ; Some infinity, F.Configuration_refused; Some 60., F.Transient ]
 

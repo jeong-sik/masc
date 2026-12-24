@@ -858,7 +858,7 @@ let check_ollama_correlation_rejected ~expected messages =
   let net = Eio.Stdenv.net env in
   let config = ollama_tool_correlation_config () in
   let check_result label = function
-    | Error (Llm_provider.Http_client.AcceptRejected { reason }) ->
+    | Error (Llm_provider.Http_error.AcceptRejected { reason }) ->
       Alcotest.(check string) label expected reason
     | Ok _ -> Alcotest.failf "%s: expected AcceptRejected" label
     | Error _ -> Alcotest.failf "%s: expected typed AcceptRejected" label
@@ -1261,7 +1261,7 @@ let test_complete_rejects_glm_named_forced_tool_choice_before_request () =
   in
   let assert_rejected label result =
     match result with
-    | Error (Llm_provider.Http_client.AcceptRejected { reason }) ->
+    | Error (Llm_provider.Http_error.AcceptRejected { reason }) ->
       Alcotest.(check bool)
         label
         true
@@ -1376,7 +1376,7 @@ let expect_complete_ok label = function
 ;;
 
 let accept_rejected_reason label = function
-  | Error (Llm_provider.Http_client.AcceptRejected { reason }) -> reason
+  | Error (Llm_provider.Http_error.AcceptRejected { reason }) -> reason
   | Ok _ -> Alcotest.failf "%s: expected AcceptRejected" label
   | Error _ -> Alcotest.failf "%s: expected typed AcceptRejected" label
 ;;
@@ -1774,7 +1774,7 @@ let test_complete_rejects_output_schema_for_glm () =
   match
     (Llm_provider.Complete.complete ~sw ~net ~config ~messages:[ user_msg "hi" ] ()).Llm_provider.Completion_outcome.result
   with
-  | Error (Llm_provider.Http_client.AcceptRejected { reason }) ->
+  | Error (Llm_provider.Http_error.AcceptRejected { reason }) ->
     Alcotest.(check bool)
       "mentions glm json mode"
       true
@@ -1809,7 +1809,7 @@ let test_complete_stream_rejects_output_schema_for_glm () =
       ~on_event:(fun _ -> ())
       ()).Llm_provider.Completion_outcome.result
   with
-  | Error (Llm_provider.Http_client.AcceptRejected { reason }) ->
+  | Error (Llm_provider.Http_error.AcceptRejected { reason }) ->
     Alcotest.(check bool)
       "mentions glm json mode"
       true

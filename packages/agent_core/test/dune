@@ -737,7 +737,14 @@
 (test
  (name test_history)
  (modules test_history)
- (libraries agent_core agent_core_base llm_provider alcotest yojson base64))
+ (libraries
+  agent_core
+  agent_core_base
+  llm_provider
+  masc.json_field
+  alcotest
+  yojson
+  base64))
 
 (test
  (name test_compact_json)

@@ -65,11 +65,8 @@ let request_provenance_to_yojson provenance =
 
 let request_provenance_of_yojson json =
   let open Result.Syntax in
-  let fields ~keys = function
-    | `Assoc fields when
-        List.sort String.compare (List.map fst fields) = List.sort String.compare keys ->
-      Ok fields
-    | _ -> Error "request provenance: missing, duplicate or unknown fields"
+  let fields ~keys json =
+    Json_decode_fields.object_fields ~context:"request provenance" ~required:keys json
   in
   let decode_request json =
     let* fs = fields ~keys:["output_token_receipt"; "body_bytes"; "body_sha256"] json in

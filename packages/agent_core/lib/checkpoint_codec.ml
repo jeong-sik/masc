@@ -49,28 +49,27 @@ let pricing_gap_to_json = function
 ;;
 
 let pricing_gap_of_json json =
-  let open Yojson.Safe.Util in
-  match json with
-  | `Null -> Ok None
-  | `Assoc [ ("kind", `String "usage_not_reported") ] ->
-    Ok (Some Usage_not_reported)
-  | `Assoc [ ("kind", `String "model_identity_unavailable") ] ->
-    Ok (Some Model_identity_unavailable)
-  | `Assoc fields ->
-    (match List.assoc_opt "kind" fields, List.assoc_opt "model_id" fields with
-     | Some (`String "pricing_unavailable"), Some (`String model_id)
-       when List.length fields = 2 && model_id <> "" ->
-       Ok (Some (Pricing_unavailable model_id))
-     | _ ->
-       Error
-         (Error.Serialization
-            (JsonParseError
-               { detail = "Checkpoint.usage_of_json: invalid pricing_gap object" })))
-  | _ ->
+  let refused detail =
     Error
       (Error.Serialization
-         (JsonParseError
-            { detail = "Checkpoint.usage_of_json: pricing_gap must be null or object" }))
+         (JsonParseError { detail = "Checkpoint.usage_of_json: " ^ detail }))
+  in
+  match json with
+  | `Null -> Ok None
+  | `Assoc fields ->
+    let closed required gap =
+      match Json_decode_fields.object_members ~context:"pricing_gap" ~required fields with
+      | Ok () -> Ok (Some gap)
+      | Error detail -> refused detail
+    in
+    (match List.assoc_opt "kind" fields, List.assoc_opt "model_id" fields with
+     | Some (`String "usage_not_reported"), _ -> closed [ "kind" ] Usage_not_reported
+     | Some (`String "model_identity_unavailable"), _ ->
+       closed [ "kind" ] Model_identity_unavailable
+     | Some (`String "pricing_unavailable"), Some (`String model_id) when model_id <> "" ->
+       closed [ "kind"; "model_id" ] (Pricing_unavailable model_id)
+     | _ -> refused "invalid pricing_gap object")
+  | _ -> refused "pricing_gap must be null or object"
 ;;
 
 let usage_to_json u =

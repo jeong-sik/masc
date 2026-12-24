@@ -8,8 +8,9 @@
    The whole Models screen reads the first document: the orders, the accounts,
    the jobs MASC runs itself, and where each Keeper is answered now. The second
    one is what the window that connects an account shows. An enum is read as
-   its string here and closed by [Wire_models_reader], which names the field an
-   unknown value came from. *)
+   its string here and closed by [Wire_models_reader], a standing by
+   [Wire_runtime_standing.read]. Both name the field an unknown value came
+   from. *)
 
 type standing_until = {
   at : float;

@@ -144,10 +144,12 @@ let item ~(config : Workspace.config) requested_name =
           | Some true -> true
           | _ -> false)
          "keeper_paused"
+    (* A Keeper that waits for an operator to start it is not registered. One
+       that is registered was started, whatever its mode, so it must run. *)
     |> add
-         (match runtime_meta, autoboot_enabled, paused, keepalive_running with
-          | Some _, (Some true | None), (Some false | None), Some false -> true
-          | _ -> false)
+         (match paused, keepalive_running with
+          | (Some false | None), Some false -> not dormant_autoboot_disabled
+          | Some true, _ | _, (Some true | None) -> false)
          "keepalive_not_running"
     |> List.rev
   in

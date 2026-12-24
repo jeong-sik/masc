@@ -195,23 +195,38 @@ let test_only_a_manual_keeper_that_is_down_awaits_an_operator_start () =
         "a paused keeper is resumed, not started"
         false
         (Keeper_runtime.awaits_operator_start config paused);
-      let audited =
+      let audited () =
         Keeper_tool_keeper_audit.handle ~config (`Assoc [ "name", `String manual ])
         |> Tool_result.data
         |> Yojson.Safe.Util.member "items"
         |> Yojson.Safe.Util.index 0
       in
+      let reported_stopped () =
+        Yojson.Safe.Util.(member "issues" (audited ()) |> to_list |> filter_string)
+        |> List.mem "keepalive_not_running"
+      in
       check
         bool
         "the audit reads the mode the keeper declares"
         false
-        Yojson.Safe.Util.(member "autoboot_enabled" audited |> to_bool);
+        Yojson.Safe.Util.(member "autoboot_enabled" (audited ()) |> to_bool);
+      check bool "a manual keeper nobody started is not reported" false (reported_stopped ());
       ignore (Keeper_registry.For_testing.register ~base_path manual manual_meta);
       check
         bool
         "a manual keeper an operator started is up"
         false
-        (Keeper_runtime.awaits_operator_start config manual))
+        (Keeper_runtime.awaits_operator_start config manual);
+      check bool "a running manual keeper is not reported" false (reported_stopped ());
+      (match
+         Keeper_registry.dispatch_event
+           ~base_path
+           manual
+           (Keeper_state_machine.Fiber_terminated { outcome = "test" })
+       with
+       | Ok _ -> ()
+       | Error _ -> fail "the registry refused the crash");
+      check bool "a manual keeper that crashed is reported" true (reported_stopped ()))
 ;;
 
 let () =

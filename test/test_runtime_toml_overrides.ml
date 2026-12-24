@@ -193,8 +193,8 @@ let test_current_schema_unknown_keeper_key_is_rejected () =
 
 (* A key whose row left the registry (turn.capacity_limit, removed with its
    consumer) is an unknown key under an owned namespace: rejected on the
-   current schema like any other typo. Only the keys an earlier shipped file
-   carried are named as retired. *)
+   current schema like any other typo. The retired settings are a list of
+   their own. *)
 let test_removed_keeper_key_is_unknown () =
   let report =
     Keeper_runtime_config.validate_doc
@@ -210,7 +210,7 @@ let test_removed_keeper_key_is_unknown () =
       (issue.severity = Keeper_runtime_config.Error)
   | issues -> failf "expected one issue, got %d" (List.length issues)
 
-(* The lines v0.89.0's shipped file carried and nothing reads any more. *)
+(* What a file for v0.89.0 can hold and nothing reads any more. *)
 let retired_lines =
   {|[bootstrap]
 listener_retry_interval_sec = 0.25
@@ -226,6 +226,8 @@ shell_light_timeout_sec = 8.0
 shell_prewarm_inner_timeout_sec = 30.0
 shell_prewarm_outer_timeout_sec = 35.0
 shell_timeout_sec = 16.0
+[memory_os]
+judge = "provider.model"
 |}
 
 let test_retired_keys_warn_and_the_file_loads () =
@@ -246,6 +248,10 @@ let test_retired_keys_warn_and_the_file_loads () =
     ; "dashboard.shell_prewarm_inner_timeout_sec: " ^ gone
     ; "dashboard.shell_prewarm_outer_timeout_sec: " ^ gone
     ; "dashboard.shell_timeout_sec: " ^ gone
+    ; "memory_os.judge: "
+      ^ gone
+      ^ ". The model that picks what a Keeper remembers is a step of \
+         [runtime.exact_output_lanes.librarian_memory]"
     ; "operator.cache_background_revalidate: " ^ gone
     ; "operator.cache_stale_grace_factor: " ^ gone
     ; "operator.cache_ttl_sec: " ^ gone
@@ -254,7 +260,7 @@ let test_retired_keys_warn_and_the_file_loads () =
     (List.sort String.compare (Keeper_runtime_config.validation_warnings report));
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
-  write_toml base_path (retired_lines ^ "[memory_os]\nfacts_max_bytes = 4096\n");
+  write_toml base_path (retired_lines ^ "facts_max_bytes = 4096\n");
   match Keeper_runtime_config.load_and_apply ~base_path with
   | Error failure ->
     failf "the file was refused: %s" (Keeper_runtime_config.load_failure_to_string failure)

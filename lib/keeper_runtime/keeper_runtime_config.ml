@@ -201,27 +201,31 @@ let keys_other_readers_own =
   ]
 ;;
 
-(* Settings the shipped runtime.toml used to carry and nothing reads any more.
-   A file that still holds one is accepted with a warning, so an installation
-   made from an earlier shipped file starts after an upgrade. A setting that
-   moved to another key does not belong here: ignoring it would silently put
-   the operator's value back to the default. *)
-let retired_keys =
-  [ "bootstrap.listener_retry_interval_sec"
-  ; "dashboard.execution_timeout_sec"
-  ; "dashboard.execution_trust_timeout_sec"
-  ; "dashboard.shell_light_timeout_sec"
-  ; "dashboard.shell_prewarm_inner_timeout_sec"
-  ; "dashboard.shell_prewarm_outer_timeout_sec"
-  ; "dashboard.shell_timeout_sec"
-  ; "operator.cache_background_revalidate"
-  ; "operator.cache_stale_grace_factor"
-  ; "operator.cache_ttl_sec"
-  ; "operator.refresh_interval_sec"
-  ]
+(* Settings of an earlier version that nothing reads any more. A file that
+   still holds one is accepted with a warning, so the server starts after an
+   upgrade. A setting that moved to another key does not belong here: ignoring
+   it would silently put the operator's value back to the default. *)
+let what_a_retired_key_says =
+  let gone = "no longer used; the line can be deleted" in
+  function
+  | "bootstrap.listener_retry_interval_sec"
+  | "dashboard.execution_timeout_sec"
+  | "dashboard.execution_trust_timeout_sec"
+  | "dashboard.shell_light_timeout_sec"
+  | "dashboard.shell_prewarm_inner_timeout_sec"
+  | "dashboard.shell_prewarm_outer_timeout_sec"
+  | "dashboard.shell_timeout_sec"
+  | "operator.cache_background_revalidate"
+  | "operator.cache_stale_grace_factor"
+  | "operator.cache_ttl_sec"
+  | "operator.refresh_interval_sec" -> Some gone
+  | "memory_os.judge" ->
+    Some
+      (gone
+       ^ ". The model that picks what a Keeper remembers is a step of \
+          [runtime.exact_output_lanes.librarian_memory]")
+  | _ -> None
 ;;
-
-let is_retired_key key = List.exists (String.equal key) retired_keys
 
 let is_owned_key key =
   (not (List.exists (String.equal key) keys_other_readers_own))
@@ -420,17 +424,11 @@ let validate_doc doc =
   let issues =
     List.fold_left
       (fun issues (key, value) ->
-         if is_retired_key key
-         then
-           validation_issue
-             ~key
-             ~kind:Retired_key
-             ~severity:Warning
-             "no longer used; the line can be deleted"
-           :: issues
-         else if String.equal key schema_version_key || not (is_owned_key key)
-         then issues
-         else
+         match what_a_retired_key_says key with
+         | Some says ->
+           validation_issue ~key ~kind:Retired_key ~severity:Warning says :: issues
+         | None when String.equal key schema_version_key || not (is_owned_key key) -> issues
+         | None ->
            match Keeper_runtime_setting_registry.find_by_toml_key key with
            | Some row ->
              (match validate_setting_value key row value with

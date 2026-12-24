@@ -1327,11 +1327,11 @@ let test_assign_tool_answers_and_leaves_one_audit_row_per_answer () =
   Alcotest.check shape "same again" (true, Some false, Some "main") unchanged;
   Alcotest.check shape "unknown id" (false, None, Some "main") unknown;
   let outcomes =
-    Audit_log.read_entries ~n:50 config
-    |> List.filter (fun (entry : Audit_log.audit_entry) ->
-      entry.action = Audit_log.RuntimeConfigWrite
+    Masc_test_deps.Audit_rows.read config
+    |> List.filter (fun (entry : Masc_test_deps.Audit_rows.row) ->
+      Masc_test_deps.Audit_rows.has_action Audit_log.RuntimeConfigWrite entry
       && String.equal entry.agent_id "operator-mcp")
-    |> List.map (fun (entry : Audit_log.audit_entry) ->
+    |> List.map (fun (entry : Masc_test_deps.Audit_rows.row) ->
       J.(entry.details |> member "outcome" |> to_string))
     |> List.sort String.compare
   in

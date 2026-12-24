@@ -158,7 +158,7 @@ let snapshot () : Channel_gate_connector.snapshot =
         ; config_state
         ; trigger_policy =
             Slack_gateway_state.trigger_policy_to_string
-              (Runtime_params.get Connector_trigger_params.slack)
+              (Connector_policy_in_force.slack ())
         ; sockets =
             Channel_gate_connector.Keeper_app_sockets
               { apps = List.map keeper_app_row apps.keepers

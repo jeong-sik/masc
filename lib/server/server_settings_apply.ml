@@ -231,26 +231,6 @@ let write_patch { config; agent; _ } { name; here; text } =
   settled (store ())
 ;;
 
-let write_parameter { config; agent; _ } { name; text; here } =
-  let base_path = config.base_path in
-  match
-    Runtime_params.set_by_key_if_current
-      ~base_path
-      ~actor:agent
-      ~expected:(Option.map (fun here -> Yojson.Safe.from_string here) here)
-      name
-      (Yojson.Safe.from_string text)
-  with
-  | Error reason -> Refused reason
-  | Ok None -> Conflict
-  | Ok (Some { new_value; old_value = _ }) ->
-    (match Runtime_params.saved ~base_path name with
-     | Ok (Some saved) when Yojson.Safe.equal saved new_value -> Written
-     | Ok (Some _ | None) ->
-       Unconfirmed "the value is in force and the parameter file does not hold it"
-     | Error reason -> Unconfirmed reason)
-;;
-
 (* Its own save, as the operator: it checks the declaration again and asks the
    running Add-ons to follow it. *)
 let write_lane_addon { config; _ } { name; here; text } =
@@ -533,7 +513,6 @@ let write_document place item document =
     write_file
       (Config_dir_resolver.candle_toml_path_for_base_path ~base_path:place.config.base_path)
       document
-  | Item.Live_parameters -> write_parameter place document
   | Item.Lane_addons -> write_lane_addon place document
   | Item.Repositories -> write_repository place document
   | Item.Approval_modes -> write_approval_mode place document

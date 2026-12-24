@@ -1,5 +1,5 @@
 (** The branches of [Update_http.apply_http_reply] for settings: preferences, the
-    config form, prompts, presets, parameters, the skill editor and async
+    config form, prompts, presets, the skill editor and async
     requests.
 
     Each function takes the payload of one [Msg.http_reply] constructor and is
@@ -77,11 +77,5 @@ val preset_restore :
   now:Clock.Mono.t ->
   name:string ->
   (Wire_presets.preset_restore_report, Msg.http_error) result ->
-  Model.t ->
-  Model.t * Cmd.t list
-
-val runtime_params :
-  now:Clock.Mono.t ->
-  (Wire_runtime_params.runtime_params_snapshot, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

@@ -62,7 +62,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperCheckpoints", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperPromptCaptures", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeConfigRaw", Holds Masc_domain.CanAdmin)
-  ; ("Query", "runtimeParams", Holds Masc_domain.CanReadState)
   ; ("Query", "laneRuns", Holds Masc_domain.CanAdmin)
   ; ("Query", "laneRunsPage", Holds Masc_domain.CanAdmin)
   ; ("Query", "laneRun", Holds Masc_domain.CanAdmin)

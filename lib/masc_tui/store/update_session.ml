@@ -151,7 +151,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           presets_auth_denied = false;
           preset_detail = Observed.unreported;
           preset_restore = None;
-          runtime_params = Observed.unreported;
           addon_declaration_doc = Observed.unreported;
           addon_slice = Observed.unreported;
           browser_scene = Observed.unreported;

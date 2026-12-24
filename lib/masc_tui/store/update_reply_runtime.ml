@@ -27,7 +27,7 @@ let matches form kind =
       | Nav.Ma_keeper_turn_form _ | Nav.Board_comment _ | Nav.Github_token_form _
       | Nav.Code_finder_form | Nav.Skill_create_form | Nav.Preset_create_form
       | Nav.Skill_edit_form _ | Nav.Skill_delete_confirm _
-      | Nav.Prompt_override_form _ | Nav.Runtime_param_set_form _
+      | Nav.Prompt_override_form _
       | Nav.Tool_execute_form _ | Nav.Keeper_control_confirm _
       | Nav.Keeper_clear_form _ | Nav.Keeper_operator_note_form _
       | Nav.Discord_reply_form _ | Nav.Code_search_form | Nav.Task_create_form

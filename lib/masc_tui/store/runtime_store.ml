@@ -20,15 +20,13 @@ let cycle_prompts_presets_section ?(delta = 1) t =
     if delta >= 0 then
       match t.Runtime_state.pp_section with
       | Runtime_state.Sec_prompts -> Runtime_state.Sec_presets
-      | Runtime_state.Sec_presets -> Runtime_state.Sec_params
-      | Runtime_state.Sec_params -> Runtime_state.Sec_async_requests
+      | Runtime_state.Sec_presets -> Runtime_state.Sec_async_requests
       | Runtime_state.Sec_async_requests -> Runtime_state.Sec_prompts
     else
       match t.Runtime_state.pp_section with
       | Runtime_state.Sec_prompts -> Runtime_state.Sec_async_requests
       | Runtime_state.Sec_presets -> Runtime_state.Sec_prompts
-      | Runtime_state.Sec_params -> Runtime_state.Sec_presets
-      | Runtime_state.Sec_async_requests -> Runtime_state.Sec_params
+      | Runtime_state.Sec_async_requests -> Runtime_state.Sec_presets
   in
   Runtime_state.set_prompts_presets_section next t
 
@@ -443,8 +441,6 @@ let mark_stale_all ~now t =
     presets_absent = false;
     presets_auth_denied = false;
     preset_detail = Observed.invalidate t.Runtime_state.preset_detail;
-    runtime_params = Observed.invalidate t.Runtime_state.runtime_params;
-    runtime_params_absent = false;
     connectors = Observed.invalidate t.Runtime_state.connectors;
     browser_lane = Observed.invalidate t.Runtime_state.browser_lane;
     browser_tabs = Runtime_state.String_map.map Observed.invalidate t.Runtime_state.browser_tabs;

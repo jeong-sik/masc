@@ -88,8 +88,6 @@ type skill_action =
 type prompt_action =
   | Prompt_set of { key : string; value : string option }
   | Prompt_clear of string
-  | Param_set of { key : string; value_raw : string option }
-  | Param_clear of string
 
 type preset_action =
   | Preset_list
@@ -341,8 +339,6 @@ let equal_skill_action a b =
 let prompt_action_rank = function
   | Prompt_set _ -> 0
   | Prompt_clear _ -> 1
-  | Param_set _ -> 2
-  | Param_clear _ -> 3
 
 let equal_prompt_action a b =
   if not (Int.equal (prompt_action_rank a) (prompt_action_rank b)) then false
@@ -350,12 +346,8 @@ let equal_prompt_action a b =
     match (a, b) with
     | Prompt_set x, Prompt_set y ->
         String.equal x.key y.key && Option.equal String.equal x.value y.value
-    | Prompt_clear x, Prompt_clear y | Param_clear x, Param_clear y ->
-        String.equal x y
-    | Param_set x, Param_set y ->
-        String.equal x.key y.key
-        && Option.equal String.equal x.value_raw y.value_raw
-    | (Prompt_set _ | Prompt_clear _ | Param_set _ | Param_clear _), _ -> false
+    | Prompt_clear x, Prompt_clear y -> String.equal x y
+    | (Prompt_set _ | Prompt_clear _), _ -> false
 
 let preset_action_rank = function
   | Preset_list -> 0
@@ -773,10 +765,9 @@ let all : spec list =
       ~en:"Refresh, create, read, edit, or delete Skill packages" ();
     mk Cmd_prompt "/prompt"
       ~arg_hint:
-        (Say.make ~ko:"<set|clear|param-set|param-clear> <key> [value]"
-           ~en:"<set|clear|param-set|param-clear> <key> [value]")
-      ~ko:"프롬프트 오버라이드 및 런타임 파라미터 설정/해제"
-      ~en:"Override/clear prompts and set/clear runtime parameters" ();
+        (Say.literal "<set|clear> <key> [value]")
+      ~ko:"프롬프트 오버라이드 설정/해제"
+      ~en:"Override or clear prompts" ();
     mk Cmd_preset "/preset"
       ~arg_hint:
         (Say.make ~ko:"<list|show|save|create|restore|delete> [name]"
@@ -1177,7 +1168,7 @@ let parse raw =
         in
         match arg with
         | None ->
-            invalid ~expected:(Say.literal "set|clear|param-set|param-clear") ""
+            invalid ~expected:(Say.literal "set|clear") ""
         | Some raw_arg -> (
             let sub_raw, rest = split_command_and_arg raw_arg in
             let sub = String.lowercase_ascii sub_raw in
@@ -1196,25 +1187,8 @@ let parse raw =
                       (Unexpected_argument
                          { command = "/prompt clear"; arg = tok }))
             | "clear", None -> invalid ~expected:(Say.literal "<key>") ""
-            | "param-set", Some a ->
-                let k, v = split_first_token a in
-                Ok (Prompt (Param_set { key = k; value_raw = v }))
-            | "param-set", None ->
-                invalid ~expected:(Say.literal "<param_key> [json_or_value]") ""
-            | "param-clear", Some a -> (
-                let k, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Prompt (Param_clear k))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/prompt param-clear"; arg = tok }))
-            | "param-clear", None ->
-                invalid ~expected:(Say.literal "<param_key>") ""
             | other, _ ->
-                invalid
-                  ~expected:(Say.literal "set|clear|param-set|param-clear")
-                  other))
+                invalid ~expected:(Say.literal "set|clear") other))
     | "/preset" -> (
         let invalid ~expected got =
           Error (Invalid_argument { command = cmd; expected; got })
@@ -1936,7 +1910,7 @@ let complete ~prefix =
           [ "refresh"; "new"; "read"; "edit"; "delete" ]
     | "/prompt" ->
         complete_args ~cmd ~arg_prefix
-          [ "set"; "clear"; "param-set"; "param-clear" ]
+          [ "set"; "clear" ]
     | "/preset" ->
         complete_args ~cmd ~arg_prefix
           [ "list"; "show"; "save"; "create"; "restore"; "delete" ]

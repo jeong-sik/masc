@@ -110,13 +110,21 @@ let test_committed_text_announces_and_publications_do_not () =
   let sweep_sec = Env_config_keeper.KeeperSupervisor.sweep_interval_sec () in
   (match
      Runtime_config_commit.save_config_text ~runtime_config_path:path
-       (runtime_toml () ^ "[heartbeat]\ninterval_sec = 47\n[supervisor]\nsweep_sec = 97.0\n")
+       (runtime_toml ()
+        ^ "[heartbeat]\ninterval_sec = 47\n[supervisor]\nsweep_sec = 97.0\n\
+           [slack]\ntrigger_policy = \"all\"\n[discord]\ntrigger_policy = \"mention_only\"\n")
    with
    | Ok _ -> ()
    | Error detail -> failf "save: %s" detail);
   expect_change "saved Keeper settings";
   check int "the saved interval is in force" 47
     (Env_config_keeper.KeeperKeepalive.interval_sec ());
+  check string "Slack judges by the saved policy" "all"
+    Yojson.Safe.Util.(
+      Channel_gate_slack_state.status_json () |> member "trigger_policy" |> to_string);
+  check string "Discord judges by the saved policy" "mention_only"
+    Yojson.Safe.Util.(
+      Channel_gate_discord_state.status_json () |> member "trigger_policy" |> to_string);
   check (float 0.) "the sweep keeps the time its loop started with" sweep_sec
     (Env_config_keeper.KeeperSupervisor.sweep_interval_sec ());
   Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();

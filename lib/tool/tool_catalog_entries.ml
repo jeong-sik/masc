@@ -164,12 +164,6 @@ let route_auth_rows : (string * metadata) list =
          path, route-authority only. Admin tier: only the operator takes \
          over a Lane instance's resources."
         admin_tool );
-    ( "masc_set_param",
-      with_required_permission
-        Masc_domain.CanAdmin
-        (hidden_active
-           ~required_permission:Masc_domain.CanAdmin
-           "Internal HTTP runtime-parameter mutation route; hidden from the public tool surface.") );
     (* POST /api/v1/prompts. An override replaces a prompt for every keeper the
        runtime serves, so it carries the same admin permission as the other
        fleet-wide mutations here. *)

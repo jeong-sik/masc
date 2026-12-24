@@ -6,7 +6,7 @@
     label), and returns the next model with the commands to run.
 
     Here: the commands for Keeper control, gates, tool execution, Skill
-    packages, prompt overrides and runtime parameters, and prompt presets.
+    packages, prompt overrides, and prompt presets.
 
     The grouping follows the command names and is no rule about what a function
     does. The arms moved:

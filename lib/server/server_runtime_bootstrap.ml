@@ -641,8 +641,6 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     | raw -> Some raw
   in
   let base_path = Env_config_core.normalize_masc_base_path_input base_path in
-  Runtime_params.initialize ~base_path;
-  Runtime_params.install_change_observer Connector_trigger_params.announce_param_change;
   Fs_compat.set_fs fs;
   Mcp_eio.set_net net;
   Mcp_eio.set_clock clock;
@@ -1291,8 +1289,6 @@ let initialize_owner_state_blocking
     | Error detail ->
       raise (Owner_initialization_failed (Runtime_config_read_failed detail))
   in
-  Runtime_params.restore ~base_path;
-  Log.Server.info "Runtime_params restored from %s" base_path;
   Keeper_crash_persistence.start_drain_fiber ~sw ~clock;
   (* Started here, after both boot paths have applied the workspace
      runtime.toml (the stdio one applies it in [create_server_state]) and the

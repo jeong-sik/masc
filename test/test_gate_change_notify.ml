@@ -67,15 +67,20 @@ let test_slack_workspace_id_announces_only_a_new_id () =
   check int "clearing it does" 3 !notified
 ;;
 
-let test_trigger_parameters_alone_are_connector_changes () =
+let test_a_new_trigger_policy_is_a_connector_change () =
   with_counter @@ fun notified ->
-  Connector_trigger_params.announce_param_change
-    ~key:(Runtime_params.key Connector_trigger_params.slack);
-  Connector_trigger_params.announce_param_change
-    ~key:(Runtime_params.key Connector_trigger_params.discord);
-  check int "each trigger policy announces" 2 !notified;
-  Connector_trigger_params.announce_param_change ~key:"keeper.turn_timeout_s";
-  check int "another parameter does not" 2 !notified
+  let slack = Connector_policy_in_force.slack () in
+  let discord = Connector_policy_in_force.discord () in
+  Fun.protect
+    ~finally:(fun () ->
+      Connector_policy_in_force.set_slack slack;
+      Connector_policy_in_force.set_discord discord)
+  @@ fun () ->
+  Connector_policy_in_force.set_slack Slack_gateway_state.All;
+  Connector_policy_in_force.set_discord Discord_gateway_state.All;
+  check int "each new policy announces" 2 !notified;
+  Connector_policy_in_force.set_slack Slack_gateway_state.All;
+  check int "the policy in force again does not" 2 !notified
 ;;
 
 let () =
@@ -87,8 +92,8 @@ let () =
             test_imessage_polls_announce_only_a_state_change
         ; test_case "Slack announces only a new workspace id" `Quick
             test_slack_workspace_id_announces_only_a_new_id
-        ; test_case "only trigger parameters are connector changes" `Quick
-            test_trigger_parameters_alone_are_connector_changes
+        ; test_case "a new trigger policy is a connector change" `Quick
+            test_a_new_trigger_policy_is_a_connector_change
         ] )
     ]
 ;;

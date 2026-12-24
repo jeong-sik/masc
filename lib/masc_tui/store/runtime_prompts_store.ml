@@ -102,53 +102,6 @@ let select_preset_by_name name t =
         preset_detail = Observed.absent;
       }
 
-let runtime_param_urgency_rank (p : Wire_runtime_params.runtime_param_item) =
-  if p.has_override then 0 else 1
-
-let focus_runtime_params ~pp_customized_only ~filter_query
-    (rp : Wire_runtime_params.runtime_params_snapshot) =
-  let sorted =
-    List.stable_sort
-      (fun a b ->
-        Int.compare
-          (runtime_param_urgency_rank a)
-          (runtime_param_urgency_rank b))
-      rp.parameters
-  in
-  let q = String.trim filter_query in
-  if not (String.equal q "") then
-    let matches =
-      List.filter
-        (fun (p : Wire_runtime_params.runtime_param_item) ->
-          Text_util.contains_ci ~needle:q p.key
-          || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
-               p.description)
-        sorted
-    in
-    (matches, 0)
-  else if not pp_customized_only then (sorted, 0)
-  else
-    let overridden =
-      List.filter
-        (fun (p : Wire_runtime_params.runtime_param_item) -> p.has_override)
-        sorted
-    in
-    match overridden with
-    | [] -> (sorted, 0)
-    | _ :: _ -> (overridden, List.length sorted - List.length overridden)
-
-let filtered_runtime_params t =
-  match Observed.to_option t.Runtime_state.runtime_params with
-  | None -> []
-  | Some rp ->
-      fst
-        (focus_runtime_params ~pp_customized_only:t.Runtime_state.pp_customized_only
-           ~filter_query:t.Runtime_state.filter_query rp)
-
-let selected_runtime_param t =
-  let xs = filtered_runtime_params t in
-  List.nth_opt xs (Text_util.clamp_index (List.length xs) t.Runtime_state.pp_selected_index)
-
 let filtered_async_requests t =
   match Observed.to_option t.Runtime_state.async_requests with
   | None -> []
@@ -171,7 +124,6 @@ let pp_section_len t =
   match t.Runtime_state.pp_section with
   | Runtime_state.Sec_prompts -> List.length (filtered_prompts t)
   | Runtime_state.Sec_presets -> List.length (filtered_presets t)
-  | Runtime_state.Sec_params -> List.length (filtered_runtime_params t)
   | Runtime_state.Sec_async_requests -> List.length (filtered_async_requests t)
 
 let clamp_pp_selection t =
@@ -191,13 +143,6 @@ let pp_hidden_default_count t =
           snd
             (focus_prompts ~pp_customized_only:t.Runtime_state.pp_customized_only
                ~filter_query:t.Runtime_state.filter_query cat))
-  | Runtime_state.Sec_params -> (
-      match Observed.to_option t.Runtime_state.runtime_params with
-      | None -> 0
-      | Some rp ->
-          snd
-            (focus_runtime_params ~pp_customized_only:t.Runtime_state.pp_customized_only
-               ~filter_query:t.Runtime_state.filter_query rp))
   | Runtime_state.Sec_presets | Runtime_state.Sec_async_requests -> 0
 
 let preserve_pp_selection_in ~keys ~selected_key next =
@@ -223,9 +168,6 @@ let toggle_pp_customized_only t =
     | Runtime_state.Sec_prompts ->
         Option.map (fun (p : Wire_prompts.prompt_item) -> p.key)
           (selected_prompt_item t)
-    | Runtime_state.Sec_params ->
-        Option.map (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
-          (selected_runtime_param t)
     | Runtime_state.Sec_presets | Runtime_state.Sec_async_requests -> None
   in
   let next = { t with Runtime_state.pp_customized_only = not t.Runtime_state.pp_customized_only } in
@@ -234,12 +176,6 @@ let toggle_pp_customized_only t =
       let keys =
         List.map (fun (p : Wire_prompts.prompt_item) -> p.key)
           (filtered_prompts next)
-      in
-      preserve_pp_selection_in ~keys ~selected_key next
-  | Runtime_state.Sec_params ->
-      let keys =
-        List.map (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
-          (filtered_runtime_params next)
       in
       preserve_pp_selection_in ~keys ~selected_key next
   | Runtime_state.Sec_presets | Runtime_state.Sec_async_requests -> clamp_pp_selection next
@@ -293,7 +229,7 @@ let apply_presets_listing ~observed_at listing t =
             ~keys:(List.map name (filtered_presets base))
             ~selected_key:(Option.map name (selected_preset_manifest t))
             base
-      | Runtime_state.Sec_prompts | Runtime_state.Sec_params | Runtime_state.Sec_async_requests -> clamp_pp_selection base)
+      | Runtime_state.Sec_prompts | Runtime_state.Sec_async_requests -> clamp_pp_selection base)
 
 let apply_preset_detail ~observed_at ~name detail t =
   {
@@ -316,11 +252,3 @@ let restore_out t =
         | Runtime_state.Restore_done _ ) )
   | None ->
       None
-
-let apply_runtime_params ~observed_at rp t =
-  {
-    t with
-    Runtime_state.runtime_params = Observed.settle (Observed.answer ~observed_at rp) t.Runtime_state.runtime_params;
-    runtime_params_absent = false;
-  }
-  |> clamp_pp_selection

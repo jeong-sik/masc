@@ -264,8 +264,9 @@ let workspace =
     ; no_reference Operator_pending_confirm.operator_dirname
     ; no_reference Config_dir_resolver.packages_dirname
     ; no_reference Browser_goal_space.filename
-    ; no_reference Runtime_params.params_filename
-    ; no_reference Runtime_params.audit_filename
+      (* An earlier version left these beside runtime.toml. *)
+    ; no_reference "runtime_params.json"
+    ; no_reference "param_audit.jsonl"
     ; no_reference Play_room.dirname
     ; no_reference Prompt_preset.presets_dirname
     ; no_reference Prompt_preset.staging_dirname

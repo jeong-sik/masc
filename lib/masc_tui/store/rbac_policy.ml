@@ -125,7 +125,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_skills
   | Cmd.Get_presets
   | Cmd.Get_preset_show _
-  | Cmd.Get_runtime_params
   | Cmd.Get_connectors
   | Cmd.Get_browser_lane
   | Cmd.Get_lane_addons
@@ -208,8 +207,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_ask_answer _
   | Cmd.Post_lane_addon_retain _
   | Cmd.Post_prompt_override _
-  | Cmd.Post_runtime_param_set _
-  | Cmd.Post_runtime_param_clear _
   | Cmd.Post_tui_preference _
   | Cmd.Post_gate_resolution _
   | Cmd.Post_goal_confirmation _
@@ -373,7 +370,6 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Addon_decl_form _
   | Nav.Wiki_edit_form
   | Nav.Prompt_override_form _
-  | Nav.Runtime_param_set_form _
   | Nav.Gate_reject _
   | Nav.Verification_reject _
   | Nav.Harness_overrule _

@@ -76,10 +76,10 @@ let dispatch (ctx : context) ~(name : string) ~broadcast_sender_origin : Tool_re
 (* MCP server-local workspace tools register through Tool_spec.
 
    Excluded (semantic widening would be required):
-   - [masc_set_param], [channel_gate] —
-     no Masc_domain.tool_schema record exists. They are dispatched via
+   - [channel_gate] —
+     no Masc_domain.tool_schema record exists. It is dispatched via
      HTTP routes / MCP runtime arms but never advertised to MCP. Promoting
-     them to Tool_spec.register requires authoring new input schemas
+     it to Tool_spec.register requires authoring a new input schema
      and deciding visibility semantics for MCP exposure. *)
 
 let () =

@@ -375,30 +375,6 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                 (fun (k, r) ->
                   push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))
                 (List.take 12 d.assignments)))
-  | Runtime_state.Sec_params -> (
-      match Runtime_prompts_store.selected_runtime_param rt with
-      | None ->
-          push
-            (Say.resolve lang
-               (Say.make ~ko:"선택된 파라미터가 없습니다"
-                  ~en:"No runtime parameter selected"))
-      | Some p ->
-          push_kv ~prefix:"Param: "
-            (Printf.sprintf "%s (%s)" p.key
-               (if p.has_override then "overridden" else "default"));
-          push_kv ~prefix:"Current: "
-            (Chat_secrets.scrub_secrets_in_text
-               (Yojson.Safe.to_string p.current));
-          push_kv ~prefix:"Default: "
-            (Chat_secrets.scrub_secrets_in_text
-               (Yojson.Safe.to_string p.default));
-          push_kv ~prefix:"Type: " (Option.value p.value_type ~default:"unknown");
-          push_kv ~prefix:"Choices: "
-            (if p.choices = [] then "free-form"
-             else String.concat ", " p.choices);
-          push_kv ~prefix:"Description: "
-            (Chat_secrets.scrub_secrets_in_text
-               (Option.value p.description ~default:"—")))
   | Runtime_state.Sec_async_requests -> (
       (match Observed.to_option rt.async_requests with
       | Some { state = Wire_async_requests.Async_ready c; _ } ->

@@ -316,12 +316,6 @@ let candle_policy ~name content =
   | Candle_config.Off | Candle_config.Enabled _ -> Ok (unchanged content)
 ;;
 
-let live_parameter ~name content =
-  match Yojson.Safe.from_string content with
-  | value -> Runtime_params.check_by_key name value |> Result.map (fun () -> unchanged content)
-  | exception Yojson.Json_error _ -> Error "the value is not JSON"
-;;
-
 (* An Add-on whose package is not installed here, or that asks for something
    this server does not have, is refused as its own save would. *)
 let lane_addon context ~name content =
@@ -441,7 +435,6 @@ let as_saved item ~name text =
   | Item.Keepers
   | Item.Lane_addons
   | Item.Candle_policy
-  | Item.Live_parameters
   | Item.Repositories
   | Item.Presets
   | Item.Approval_modes
@@ -695,7 +688,6 @@ let judge_section context ~bundled_skills (section : Bundle.section) =
   | Item.Patches -> documents (patch context)
   | Item.Lane_addons -> documents (alone (lane_addon context))
   | Item.Candle_policy -> documents (alone candle_policy)
-  | Item.Live_parameters -> documents (alone live_parameter)
   | Item.Repositories -> documents (alone (repository context))
   | Item.Presets -> List.map (judge_folder item (preset context)) (folders section)
   | Item.Approval_modes -> documents (alone (approval_mode context))

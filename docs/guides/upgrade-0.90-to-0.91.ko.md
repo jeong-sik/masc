@@ -257,9 +257,9 @@ awk '/^[[:space:]]*\[/ { search = /^[[:space:]]*\[web_search\]/ }
 ## 「다시 시작하지 않고 바꾸는 값」에 저장한 설정
 
 0.90.0은 몇몇 설정을 `.masc/runtime_params.json`에 따로 저장하고 `runtime.toml`보다 앞세웠습니다.
-0.91.0은 아래 설정을 `runtime.toml`에서만 읽습니다 (#62713, #62724). **`runtime_params.json`에 저장한
-값이 있으면 0.91.0을 처음 켜기 전에 옮겨 적습니다.** 옮기지 않은 값은 쓰이지 않고, 서버가 켜질 때
-로그에 이름과 값만 남습니다.
+0.91.0은 그 파일을 읽지 않고, 모든 설정을 `runtime.toml`에서 읽습니다 (#62713, #62724, #@@).
+**`runtime_params.json`에 저장한 값이 있으면 0.91.0을 처음 켜기 전에 옮겨 적습니다.** 옮기지 않은
+값은 말없이 쓰이지 않습니다.
 
 ```sh
 BASE=/path/to/workspace
@@ -267,9 +267,11 @@ cp "$BASE/.masc/runtime_params.json" ~/runtime_params-0.90.0.json
 jq . "$BASE/.masc/runtime_params.json"
 ```
 
-파일이 없거나 비어 있으면 이 절은 끝입니다. 복사본은 지우지 않습니다. 0.91.0이 이 파일을 다시 쓰면
-옛 이름이 빠지므로, 0.90.0으로 돌아갈 때 필요합니다.
+파일이 없거나 비어 있으면 이 절은 끝입니다. 다 옮기고 0.91.0에서 확인한 뒤에는 `runtime_params.json`과
+`param_audit.jsonl`을 지워도 됩니다. 복사본은 0.90.0으로 돌아갈 때 필요합니다.
 
+- **`slack.trigger_policy`나 `discord.trigger_policy`가 있으면 꼭 먼저 옮깁니다.** 답할 글을 좁혀 두고
+  옮기지 않으면 `runtime.toml`의 조건이 쓰여, 더 많은 사람의 글이 턴이 됩니다.
 - **`schedule.terminal_retention_days`를 7보다 길게 저장했으면 꼭 먼저 옮깁니다.** 옮기지 않고 켜면
   7일이 지난 끝난 스케줄과 깨움 기록이 바로 지워지고, 되돌릴 수 없습니다.
 - **정리를 끄거나 늦춰 두었으면 꼭 먼저 옮깁니다.** `keeper_remote_workspace_cleanup_enabled`나
@@ -317,8 +319,14 @@ jq . "$BASE/.masc/runtime_params.json"
 | `keeper_remote_workspace_cleanup_enabled` | `[workspace_cleanup]` `remote` |
 | `keeper_remote_workspace_cleanup_retention_sec` | `[workspace_cleanup]` `remote_retention_sec` |
 | `keeper_remote_workspace_cleanup_timeout_sec` | `[workspace_cleanup]` `remote_timeout_sec` |
+| `slack.trigger_policy` | `[slack]` `trigger_policy` |
+| `discord.trigger_policy` | `[discord]` `trigger_policy` |
 
 `dashboard.max_path_length`, `dashboard.max_message_length`, `dashboard.max_pending_tasks`,
 `dashboard.max_recent_messages`, `dashboard.min_border_length`는 없어졌습니다. 옮기지 않습니다.
 
-0.90.0에서 내보낸 설정 파일에 이 값들이 들어 있으면 그 줄은 거절됩니다. 들여온 뒤 위 표대로 적습니다.
+0.90.0에서 설정을 내보낼 때는 「실시간 파라미터」를 빼고 내보냅니다. 들어 있으면 0.91.0이 그 파일을
+들여오지 않습니다.
+
+이 값을 바꾸던 `POST /api/v1/runtime/params/set`과 `/clear`, GraphQL의 `runtimeParams`, TUI의
+`/prompt param-set`과 `/prompt param-clear`는 없어졌습니다. 설정 화면이나 `masc config set`으로 바꿉니다.

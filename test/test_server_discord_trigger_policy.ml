@@ -2279,27 +2279,7 @@ let test_a_trigger_retries_a_failed_passive_append () =
 
 module Gw = Discord_gateway_state
 
-(* -- the params plane above env and TOML -------------------------- *)
-
-(* The gateway publishes what it resolved from env and runtime.toml, and the
-   param answers with that until an operator overrides it from the params
-   surface. This is the layer that lets a policy change take effect without a
-   restart, so what it must hold is: an override wins, and clearing one returns
-   to the configured answer rather than to the hardcoded baseline. *)
-
-let installed_policy () = ps (Runtime_params.get Connector_trigger_params.discord)
-
-let set_override policy =
-  match Runtime_params.set Connector_trigger_params.discord policy with
-  | Ok () -> ()
-  | Error detail -> fail ("override rejected: " ^ detail)
-;;
-
-let with_clean_override f =
-  Fun.protect
-    ~finally:(fun () -> Runtime_params.clear Connector_trigger_params.discord)
-    f
-;;
+(* -- the policy in force ------------------------------------------ *)
 
 let with_started_policy configured check_routing =
   with_temp_dir @@ fun base_path ->
@@ -2307,38 +2287,28 @@ let with_started_policy configured check_routing =
     (Printf.sprintf "[discord]\ntrigger_policy = %S\n" (ps configured));
   Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
-  with_clean_override @@ fun () ->
   Fun.protect
     ~finally:(fun () ->
-      Connector_trigger_params.set_discord_configured Gw.Mention_or_thread)
+      Connector_policy_in_force.set_discord Gw.Mention_or_thread)
     (fun () ->
       let start () =
         Eio_main.run @@ fun env ->
         Eio.Switch.run @@ fun sw ->
         let state = Mcp_server.For_testing.create_state ~base_path in
-        List.iter (fun override ->
-          Connector_trigger_params.set_discord_configured Gw.Mention_or_thread;
-          Runtime_params.clear Connector_trigger_params.discord;
-          Option.iter set_override override;
-          check bool "no token in the startup fixture" false
-            (Option.is_some (Env_config_discord.bot_token_opt ()));
-          G.start ~sw ~env ~clock:(Eio.Stdenv.clock env) ~state;
-          let expected = Option.value ~default:configured override in
-          List.iter (fun json ->
-            check string "startup accepted the configuration" "enabled"
-              Yojson.Safe.Util.(json |> member "config_state" |> member "state" |> to_string);
-            check string "start without a token reports the effective policy"
-              (ps expected)
-              Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
-            [ State.status_json () ];
-          check bool "transport remains disconnected" false (State.connected ());
-          Runtime_params.clear Connector_trigger_params.discord;
-          check string "clearing exposes the configuration published by start"
-            (ps configured) (installed_policy ()))
-          [None; Some Gw.Mention_only]
+        Connector_policy_in_force.set_discord Gw.Mention_or_thread;
+        check bool "no token in the startup fixture" false
+          (Option.is_some (Env_config_discord.bot_token_opt ()));
+        G.start ~sw ~env ~clock:(Eio.Stdenv.clock env) ~state;
+        let status = State.status_json () in
+        check string "startup accepted the configuration" "enabled"
+          Yojson.Safe.Util.(status |> member "config_state" |> member "state" |> to_string);
+        check string "start without a token reports the file's policy"
+          (ps configured)
+          Yojson.Safe.Util.(status |> member "trigger_policy" |> to_string);
+        check bool "transport remains disconnected" false (State.connected ())
       in
       start ();
-      check_routing (Runtime_params.get Connector_trigger_params.discord))
+      check_routing (Connector_policy_in_force.discord ()))
 ;;
 
 let test_start_without_token_publishes_configured_policy () =
@@ -2364,131 +2334,6 @@ let test_start_preserves_stored_user_restrictions () =
       (route_plain_message ~rows:[ row channel ] ~guild:false ~channel_id ())
   in
   List.iter check_id [ "U123"; "0" ]
-;;
-
-let test_configured_answers_without_override () =
-  with_clean_override (fun () ->
-    Runtime_params.clear Connector_trigger_params.discord;
-    Connector_trigger_params.set_discord_configured Gw.All;
-    check string "the configured policy answers when nothing overrides it"
-      (ps Gw.All) (installed_policy ()))
-;;
-
-let test_override_wins_over_configured () =
-  with_clean_override (fun () ->
-    Connector_trigger_params.set_discord_configured Gw.All;
-    set_override Gw.Mention_only;
-    check string "an operator override outranks env and TOML"
-      (ps Gw.Mention_only) (installed_policy ()))
-;;
-
-let test_clear_returns_to_configured () =
-  with_clean_override (fun () ->
-    Connector_trigger_params.set_discord_configured Gw.Mention_or_thread;
-    set_override Gw.All;
-    Runtime_params.clear Connector_trigger_params.discord;
-    check string "clearing returns to what env and TOML said, not the baseline"
-      (ps Gw.Mention_or_thread) (installed_policy ()))
-;;
-
-(* The parameterized form is not offered by the picker but must still round
-   trip, or an operator who types it loses it on the next read. *)
-let test_user_only_round_trips_through_the_param () =
-  with_clean_override (fun () ->
-    set_override (Gw.User_only "123456789");
-    check string "user_only survives serialize and deserialize"
-      (ps (Gw.User_only "123456789")) (installed_policy ()))
-;;
-
-let test_stored_user_restriction_survives_restart () =
-  with_temp_dir @@ fun base_path ->
-  let param = Connector_trigger_params.discord in
-  let key = Runtime_params.key param in
-  let dir = Common.masc_dir_from_base_path ~base_path in
-  Fs_compat.mkdir_p dir;
-  write_file (Filename.concat dir Runtime_params.params_filename)
-    (Yojson.Safe.to_string (`Assoc [ key, `String "user_only:0" ]));
-  let reset () =
-    Runtime_params.clear ~base_path:(Filename.concat base_path "reset") param
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      reset ();
-      Connector_trigger_params.set_discord_configured Gw.Mention_or_thread)
-    (fun () ->
-      Connector_trigger_params.set_discord_configured Gw.All;
-      let restart () =
-        reset ();
-        check string "startup default before override restore" "all" (installed_policy ());
-        Runtime_params.restore ~base_path;
-        check string "restriction restored verbatim" "user_only:0" (installed_policy ());
-        List.iter
-          (fun author_id ->
-            check bool "a stored invalid user never triggers" false
-              (Gw.message_starts_turn (Runtime_params.get param) ~author_id
-                 ~author_is_bot:false ~explicit_mentions_bot:true
-                 ~replies_to_bot_with_ping:true ~is_thread:true))
-          [ "0"; "123" ]
-      in
-      restart ();
-      check bool "a new invalid JSON override is rejected" true
-        (Result.is_error (Runtime_params.set_by_key ~base_path key (`String "user_only:01")));
-      check bool "a new invalid typed override is rejected" true
-        (Result.is_error (Runtime_params.set ~base_path param (Gw.User_only "U123")));
-      Runtime_params.persist ~base_path;
-      restart ();
-      check bool "a valid replacement is accepted" true
-        (Result.is_ok (Runtime_params.set_by_key ~base_path key (`String "user_only:123")));
-      check string "restriction repaired" "user_only:123" (installed_policy ()))
-;;
-
-(* The runtime parameter commits before persistence/audit. Status must follow
-   the committed policy even when the subsequent audit append fails, and
-   clearing an override must expose the configured policy again. *)
-let test_status_follows_param_set_clear_and_failed_audit () =
-  with_temp_dir @@ fun base_path ->
-  Masc_test_deps.with_workspace base_path (fun () ->
-    with_clean_override (fun () ->
-      Connector_trigger_params.set_discord_configured Gw.Mention_or_thread;
-      let key = Runtime_params.key Connector_trigger_params.discord in
-      let mutate f =
-        match f () with
-        | Ok (_ : Runtime_params.json_change) -> ()
-        | Error detail -> fail ("param mutation rejected: " ^ detail)
-      in
-      let check_surfaces expected =
-        check string "dispatch reads the committed policy" (ps expected)
-          (installed_policy ());
-        List.iter
-          (fun json ->
-            check string "connector status reads the committed policy" (ps expected)
-              Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
-          [ State.status_json () ]
-      in
-      mutate (fun () -> Runtime_params.set_by_key_with_change ~base_path key (`String "all"));
-      check_surfaces Gw.All;
-      let retained_status = State.status_json () in
-      mutate (fun () -> Runtime_params.clear_by_key_with_change ~base_path key);
-      check_surfaces Gw.Mention_or_thread;
-      check string "retained status is an immutable observation" "all"
-        Yojson.Safe.Util.(retained_status |> member "trigger_policy" |> to_string);
-      (* A fresh audit destination avoids any previously opened append handle.
-         The parameter file remains writable; only the audit append fails. *)
-      let failing_base = Filename.concat base_path "audit-failure" in
-      let audit_path = Filename.concat
-          (Common.masc_dir_from_base_path ~base_path:failing_base) "param_audit.jsonl" in
-      Fs_compat.mkdir_p audit_path;
-      let audit_failed =
-        try
-          mutate (fun () ->
-            Runtime_params.set_by_key_with_change ~base_path:failing_base key
-              (`String "mention_only"));
-          false
-        with
-        | Sys_error _ | Unix.Unix_error _ | Eio.Io _ | Fs_compat.Append_io_error _ -> true
-      in
-      check bool "the post-commit audit append failed" true audit_failed;
-      check_surfaces Gw.Mention_only))
 ;;
 
 let test_gateway_admits_image_ids_with_the_origin () =
@@ -3001,22 +2846,10 @@ let () =
         ; test_case "full channel and member pages" `Quick
             test_full_directory_pages_keep_channels_and_global_people
         ] )
-    ; ( "params_plane"
-      , [ test_case "start without token publishes configuration and keeps overrides" `Quick
+    ; ( "policy_in_force"
+      , [ test_case "start without token puts the file's policy in force" `Quick
             test_start_without_token_publishes_configured_policy
-        ; test_case "a stored invalid ID leaves channel rules, DMs and overrides active" `Quick
+        ; test_case "an invalid stored ID leaves channel rules and DMs active" `Quick
             test_start_preserves_stored_user_restrictions
-        ; test_case "configured answers without an override" `Quick
-            test_configured_answers_without_override
-        ; test_case "override wins over configured" `Quick
-            test_override_wins_over_configured
-        ; test_case "clear returns to configured" `Quick
-            test_clear_returns_to_configured
-        ; test_case "user_only round trips" `Quick
-            test_user_only_round_trips_through_the_param
-        ; test_case "stored invalid user restriction survives restart without matching" `Quick
-            test_stored_user_restriction_survives_restart
-        ; test_case "status follows set, clear and post-commit audit failure" `Quick
-            test_status_follows_param_set_clear_and_failed_audit
         ] )
     ]

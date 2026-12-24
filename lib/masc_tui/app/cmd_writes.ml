@@ -897,16 +897,6 @@ let execute_post t ~epoch req =
                        ~en:("Preset deleted: " ^ name);
                    result;
                  })
-        | Cmd.Post_runtime_param_set { param_key; modal_submission_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some
-              (Msg.Reply_runtime_param_mutation
-                 { modal_submission_id; param_key; cleared = false; result })
-        | Cmd.Post_runtime_param_clear { param_key } ->
-            let result = post_ack t ~path ~body in
-            Some
-              (Msg.Reply_runtime_param_mutation
-                 { modal_submission_id = None; param_key; cleared = true; result })
         | Cmd.Post_lane_addon_declaration_save { file_name; _ } ->
             let result =
               post_and_decode t ~path ~body

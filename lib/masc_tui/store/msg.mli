@@ -784,14 +784,6 @@ type http_reply =
       label : Say.t;
       result : (unit, http_error) result;
     }
-  | Reply_runtime_params of
-      (Wire_runtime_params.runtime_params_snapshot, http_error) result
-  | Reply_runtime_param_mutation of {
-      modal_submission_id : int option;
-      param_key : string;
-      cleared : bool;
-      result : (unit, http_error) result;
-    }
   (* Wave 4 Layer 4 *)
   | Reply_exact_lane_run_detail of {
       run_id : string;

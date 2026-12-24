@@ -111,7 +111,6 @@ let takes_keys (modal : Model.inline_modal_state) (m : Model.t) =
       | Nav.Skill_delete_confirm _
       | Nav.Prompt_override_form _
       | Nav.Preset_create_form
-      | Nav.Runtime_param_set_form _
       | Nav.Addon_decl_form _
       | Nav.Addon_act_form _
       | Nav.Browser_interact_form _
@@ -176,7 +175,6 @@ let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
         | Nav.Skill_delete_confirm _
         | Nav.Prompt_override_form _
         | Nav.Preset_create_form
-        | Nav.Runtime_param_set_form _
         | Nav.Addon_decl_form _
         | Nav.Addon_act_form _
         | Nav.Browser_interact_form _

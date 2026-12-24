@@ -221,7 +221,6 @@ type get_request =
   | Get_prompts
   | Get_presets
   | Get_preset_show of { name : string }
-  | Get_runtime_params
   (* Wave 4 Layer 4: Exact Run Detail & Lane Add-ons *)
   | Get_exact_lane_run_detail of { run_id : string }
   | Get_goal_confirmation of { goal_id : string }
@@ -568,12 +567,6 @@ type post_request =
   | Post_preset_create of { name : string; description : string }
   | Post_preset_restore of { name : string }
   | Post_preset_delete of { name : string }
-  | Post_runtime_param_set of {
-      param_key : string;
-      value : Yojson.Safe.t;
-      modal_submission_id : int option;
-    }
-  | Post_runtime_param_clear of { param_key : string }
   (* Lane Add-ons & Browser Operator *)
   | Post_lane_addon_declaration_save of {
       mode : [ `Create | `Save ];

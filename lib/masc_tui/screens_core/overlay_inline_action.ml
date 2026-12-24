@@ -213,10 +213,6 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
            ~en:("Prompt Override · " ^ key))
   | Nav.Preset_create_form ->
       Say.resolve lang (Say.make ~ko:"새 프리셋 생성" ~en:"Create Prompt Preset")
-  | Nav.Runtime_param_set_form { param_key } ->
-      Say.resolve lang
-        (Say.make ~ko:("런타임 파라미터 설정 · " ^ param_key)
-           ~en:("Set Runtime Param · " ^ param_key))
   | Nav.Addon_decl_form { file_name; mode; _ } ->
       let m_ko, m_en =
         match mode with `Create -> ("생성", "Create") | `Save -> ("편집", "Edit")
@@ -439,7 +435,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Skill_delete_confirm _
     | Nav.Prompt_override_form _
     | Nav.Preset_create_form
-    | Nav.Runtime_param_set_form _
     | Nav.Addon_decl_form _
     | Nav.Addon_act_form _
     | Nav.Browser_interact_form _
@@ -548,7 +543,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Skill_delete_confirm _
       | Nav.Prompt_override_form _
       | Nav.Preset_create_form
-      | Nav.Runtime_param_set_form _
       | Nav.Addon_decl_form _
       | Nav.Addon_act_form _
       | Nav.Browser_interact_form _
@@ -743,7 +737,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Skill_delete_confirm _
       | Nav.Prompt_override_form _
       | Nav.Preset_create_form
-      | Nav.Runtime_param_set_form _
       | Nav.Addon_decl_form _
       | Nav.Addon_act_form _
       | Nav.Browser_interact_form _
@@ -808,7 +801,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Skill_delete_confirm _
                 | Nav.Prompt_override_form _
                 | Nav.Preset_create_form
-                | Nav.Runtime_param_set_form _
                 | Nav.Addon_decl_form _
                 | Nav.Addon_act_form _
                 | Nav.Browser_interact_form _
@@ -1076,7 +1068,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Skill_delete_confirm _
                 | Nav.Prompt_override_form _
                 | Nav.Preset_create_form
-                | Nav.Runtime_param_set_form _
                 | Nav.Addon_decl_form _
                 | Nav.Addon_act_form _
                 | Nav.Browser_interact_form _

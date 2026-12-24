@@ -747,8 +747,8 @@ let test_slack_enabled_route_requires_admin_session () =
 let test_slack_enabled_route_persists_bool_and_hot_toggles () =
   init_runtime_default_for_tests ();
   let previous_connector = Env_config_slack.connector_state () in
-  let previous_slack_policy = Runtime_params.get Connector_trigger_params.slack in
-  let previous_discord_policy = Runtime_params.get Connector_trigger_params.discord in
+  let previous_slack_policy = Connector_policy_in_force.slack () in
+  let previous_discord_policy = Connector_policy_in_force.discord () in
   with_temp_base_path (fun env dir state fx ->
     Masc_test_deps.with_workspace dir (fun () ->
       with_connector_workspace Common.Connector_slack dir (fun () ->
@@ -764,10 +764,8 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
             Fun.protect
               ~finally:(fun () ->
                 Env_config_slack.configure_connector previous_connector;
-                Connector_trigger_params.set_slack_configured previous_slack_policy;
-                Connector_trigger_params.set_discord_configured previous_discord_policy;
-                Runtime_params.clear ~base_path:dir Connector_trigger_params.slack;
-                Runtime_params.clear ~base_path:dir Connector_trigger_params.discord;
+                Connector_policy_in_force.set_slack previous_slack_policy;
+                Connector_policy_in_force.set_discord previous_discord_policy;
                 Channel_gate_slack_state.clear_startup_error ();
                 Slack_apps.set_keeper_apps ~folder_problems:[] [];
                 Config_dir_resolver.reset ();
@@ -835,7 +833,7 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                     (Result.is_error (Server_slack_in_process_gateway.reload_keeper_app ~state checked));
                   check bool "disabled reload_keeper_app leaves no phantom Slack_apps entry" true
                     (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"));
-                  (* config/patch hot-syncs slack.trigger_policy and discord.trigger_policy *)
+                  (* config/patch hot-enables Slack with the policy it saves *)
                   let config = Mcp_server.workspace_config state in
                   let current_sha =
                     match
@@ -851,8 +849,7 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                     Printf.sprintf
                       {|{"target":"runtime","dry_run":false,"expected_sha256":%S,"changes":[
                         {"op":"set_bool","table":"slack","key":"enabled","value":true},
-                        {"op":"set_scalar","table":"slack","key":"trigger_policy","value":"all"},
-                        {"op":"set_scalar","table":"discord","key":"trigger_policy","value":"mention_only"}
+                        {"op":"set_scalar","table":"slack","key":"trigger_policy","value":"all"}
                       ]}|}
                       current_sha
                   in
@@ -868,46 +865,9 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                        (resp |> U.member "data" |> U.member "reload_scope" |> U.to_string);
                      check bool "patch hot-enabled Slack" true
                        (Env_config_slack.connector_state () = Env_config_slack.Enabled);
-                     check string "patch synced slack.trigger_policy" "all"
+                     check string "the gateway took the saved slack.trigger_policy" "all"
                        (Slack_gateway_state.trigger_policy_to_string
-                          (Runtime_params.get Connector_trigger_params.slack));
-                     check string "patch synced discord.trigger_policy" "mention_only"
-                       (Discord_gateway_state.trigger_policy_to_string
-                          (Runtime_params.get Connector_trigger_params.discord)));
-                  (* A pending policy edit must clear the older override even
-                     when a later enable has already read that policy. *)
-                  let save text =
-                    match Runtime_config_commit.save_config_text ~runtime_config_path:runtime_path text with
-                    | Ok receipt -> receipt.Runtime_config_projection.order
-                    | Error detail -> failf "could not save policy fixture: %s" detail
-                  in
-                  let policy_text = runtime_toml ^ "\n[slack]\ntrigger_policy = \"mention_only\"\n" in
-                  let edit = save policy_text in
-                  let enable = save (policy_text ^ "enabled = true\n") in
-                  let override () =
-                    check (result unit string) "override policy" (Ok ())
-                      (Runtime_params.set ~base_path:dir Connector_trigger_params.slack
-                         Slack_gateway_state.All)
-                  in
-                  let apply commit_order policy =
-                    Server_slack_in_process_gateway.apply_trigger_policy ~commit_order
-                      ~clear_override_for_base_path:dir policy
-                  in
-                  let expect label expected =
-                    check string label expected (Slack_gateway_state.trigger_policy_to_string
-                      (Runtime_params.get Connector_trigger_params.slack))
-                  in
-                  override ();
-                  check (result unit string) "later enable" (Ok ())
-                    (Server_slack_in_process_gateway.set_enabled ~commit_order:enable ~enabled:true ());
-                  expect "enable preserves override" "all";
-                  apply edit Slack_gateway_state.Mention_only;
-                  expect "pending edit clears override" "mention_only";
-                  let newer = save runtime_toml in
-                  apply newer Slack_gateway_state.Mention_or_thread;
-                  override ();
-                  apply edit Slack_gateway_state.Mention_only;
-                  expect "superseded edit cannot clear newer override" "all")))))
+                          (Connector_policy_in_force.slack ()))))))))
 
 let test_check_session_expiry () =
   let module Check = Server_mcp_catalog_check in

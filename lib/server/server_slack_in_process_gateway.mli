@@ -82,15 +82,10 @@ val resolved_trigger_policy :
     or blank value yields {!default_trigger_policy}. There is no env plane —
     which inbound messages start a turn is written in the config file. *)
 
-val apply_trigger_policy :
-  ?commit_order:Runtime_config_projection.config_commit_order ->
-  ?clear_override_for_base_path:string ->
-  ?actor:string ->
-  Slack_gateway_state.trigger_policy ->
-  unit
-(** Publish a live Slack trigger policy behind the shared policy-sync mutex
-    and [commit_order] fence so concurrent [config/patch] and hot-enable
-    transitions never revert a newer committed policy. *)
+val take_saved_trigger_policy :
+  base_path:string -> (Slack_gateway_state.trigger_policy, trigger_policy_load_error) result
+(** Read the policy from the runtime.toml of [base_path] and judge by it from
+    the next message on. After an error the one in force stays. *)
 
 (** The app a gateway serves: a Keeper's own app (RFC
     a-keeper-has-its-own-slack-app §3.3, §3.4). Every event it receives is

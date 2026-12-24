@@ -146,7 +146,6 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Skill_delete_confirm _
             | Nav.Prompt_override_form _
             | Nav.Preset_create_form
-            | Nav.Runtime_param_set_form _
             | Nav.Addon_decl_form _
             | Nav.Addon_act_form _
             | Nav.Browser_interact_form _
@@ -463,12 +462,6 @@ let copy_selected ~now (m : Model.t) =
                               (fun (p : Wire_presets.preset_manifest) ->
                                 p.name)
                               (Runtime_prompts_store.selected_preset_manifest
-                                 m.runtime)
-                        | Runtime_state.Sec_params ->
-                            Option.map
-                              (fun (p : Wire_runtime_params.runtime_param_item) ->
-                                p.key)
-                              (Runtime_prompts_store.selected_runtime_param
                                  m.runtime)
                         | Runtime_state.Sec_async_requests ->
                             Option.map

@@ -671,7 +671,6 @@ and execute_action ~now (m : Model.t) action =
                | Nav.Skill_delete_confirm _
                | Nav.Prompt_override_form _
                | Nav.Preset_create_form
-               | Nav.Runtime_param_set_form _
                | Nav.Addon_decl_form _
                | Nav.Addon_act_form _
                | Nav.Browser_interact_form _
@@ -1045,7 +1044,6 @@ and execute_action ~now (m : Model.t) action =
                               Nav_forms.open_inline_modal m
                                 Nav.Preset_create_form
                           | Runtime_state.Sec_prompts
-                          | Runtime_state.Sec_params
                           | Runtime_state.Sec_async_requests ->
                               (m, []))
                       | Runtime_state.Tools_usage_calls
@@ -1296,27 +1294,6 @@ and execute_action ~now (m : Model.t) action =
                                       };
                                   ] )
                             | None -> (m, [])))
-                    | Runtime_state.Sec_params -> (
-                        match Rbac.decide m.auth_session Rbac.Admin_only with
-                        | Rbac.Denied reason -> rbac_denied_toast ~now reason m
-                        | Rbac.Allowed -> (
-                            match Runtime_prompts_store.selected_runtime_param m.runtime with
-                            | Some p ->
-                                ( Model.with_toast ~now ~level:Model.Toast_info
-                                    (Say.make
-                                       ~ko:("파라미터 기본값 복원 중: " ^ p.key)
-                                       ~en:("Clearing runtime param: " ^ p.key))
-                                    m
-                                , [
-                                    Cmd.Http_post
-                                      {
-                                        epoch = m.epoch;
-                                        req =
-                                          Cmd.Post_runtime_param_clear
-                                            { param_key = p.key };
-                                      };
-                                  ] )
-                            | None -> (m, [])))
                     | Runtime_state.Sec_async_requests -> (m, []))
                 | Runtime_state.Tools_usage_calls
                 | Runtime_state.Tools_catalog_tree
@@ -1501,14 +1478,6 @@ and execute_action ~now (m : Model.t) action =
                                    (Slash.Prompt_set { key = p.key; value = None }))
                           | None -> (m, []))
                       | Runtime_state.Sec_presets -> (m, [])
-                      | Runtime_state.Sec_params -> (
-                          match Runtime_prompts_store.selected_runtime_param m.runtime with
-                          | Some p ->
-                              execute_slash ~now m
-                                (Slash.Prompt
-                                   (Slash.Param_set
-                                      { key = p.key; value_raw = None }))
-                          | None -> (m, []))
                       | Runtime_state.Sec_async_requests -> (m, []))
                   | Runtime_state.Tools_usage_calls
                   | Runtime_state.Tools_catalog_tree

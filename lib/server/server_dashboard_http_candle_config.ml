@@ -758,11 +758,11 @@ let validate_connector_runtime_ops ~ops toml =
     |> Result.map ignore
 ;;
 
-let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order committed_text =
+(* The trigger policies are not here: {!Server_runtime_config_broadcast} takes
+   them from every committed text. *)
+let sync_runtime_connector_hot_reload ~base_path ~ops ~commit_order committed_text =
   let touched_slack_enabled = ops_touch_runtime_key ~ops [ "slack"; "enabled" ] in
-  let touched_slack_policy = ops_touch_runtime_key ~ops [ "slack"; "trigger_policy" ] in
   let touched_discord_enabled = ops_touch_runtime_key ~ops [ "discord"; "enabled" ] in
-  let touched_discord_policy = ops_touch_runtime_key ~ops [ "discord"; "trigger_policy" ] in
   let touched_telegram_enabled = ops_touch_runtime_key ~ops [ "telegram"; "enabled" ] in
   let touched_imessage_enabled = ops_touch_runtime_key ~ops [ "imessage"; "enabled" ] in
   let touched_imessage_config =
@@ -775,9 +775,7 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
   if
     not
       (touched_slack_enabled
-       || touched_slack_policy
        || touched_discord_enabled
-       || touched_discord_policy
        || touched_telegram_enabled
        || touched_imessage_enabled
        || touched_imessage_config)
@@ -787,12 +785,6 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
     | Error detail ->
       Error ("committed runtime.toml could not be reparsed for live sync: " ^ detail)
     | Ok toml ->
-      let actor =
-        let trimmed = String.trim actor in
-        if String.equal trimmed "" then "operator" else trimmed
-      in
-      let slack_table = Runtime_toml_namespace.(key Slack) in
-      let discord_table = Runtime_toml_namespace.(key Discord) in
       let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
       (* The same reading as boot: a key the file leaves out takes this build's
          config/runtime.toml value. A value that is not a boolean keeps the
@@ -805,48 +797,6 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
         | Ok enabled -> enabled
         | Error _ -> false
       in
-      if touched_slack_policy
-      then (
-        let policy =
-          match Field_resolution.resolve_string toml [ slack_table; "trigger_policy" ] with
-          | Field_resolution.Present raw ->
-            let trimmed = String.trim raw in
-            if String.equal trimmed ""
-            then Some (Server_slack_in_process_gateway.default_trigger_policy ())
-            else (
-              match Slack_gateway_state.parse_trigger_policy trimmed with
-              | Ok parsed -> Some parsed
-              | Error _ -> None)
-          | Field_resolution.Missing ->
-            Some (Server_slack_in_process_gateway.default_trigger_policy ())
-          | Field_resolution.Type_mismatch _ -> None
-        in
-        Option.iter
-          (fun parsed ->
-             Server_slack_in_process_gateway.apply_trigger_policy
-               ~commit_order ~clear_override_for_base_path:base_path ~actor parsed)
-          policy);
-      if touched_discord_policy
-      then (
-        let policy =
-          match Field_resolution.resolve_string toml [ discord_table; "trigger_policy" ] with
-          | Field_resolution.Present raw ->
-            let trimmed = String.trim raw in
-            if String.equal trimmed ""
-            then Some (Server_discord_in_process_gateway.default_trigger_policy ())
-            else (
-              match Discord_gateway_state.parse_trigger_policy trimmed with
-              | Ok parsed -> Some parsed
-              | Error _ -> None)
-          | Field_resolution.Missing ->
-            Some (Server_discord_in_process_gateway.default_trigger_policy ())
-          | Field_resolution.Type_mismatch _ -> None
-        in
-        Option.iter
-          (fun parsed ->
-             Server_discord_in_process_gateway.apply_trigger_policy
-               ~commit_order ~clear_override_for_base_path:base_path ~actor parsed)
-          policy);
       let errors = ref [] in
       let record = function
         | Ok () -> ()
@@ -1696,7 +1646,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                   | Some (committed_text, commit_order) ->
                     (match
                        sync_runtime_connector_hot_reload
-                         ~base_path ~actor ~ops ~commit_order committed_text
+                         ~base_path ~ops ~commit_order committed_text
                      with
                      | Ok () -> Ok response_json
                      | Error detail ->

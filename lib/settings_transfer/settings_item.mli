@@ -15,7 +15,6 @@ type t =
   | Patches
   | Lane_addons
   | Candle_policy
-  | Live_parameters
   | Repositories
   | Presets
   | Approval_modes

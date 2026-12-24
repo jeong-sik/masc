@@ -57,29 +57,6 @@ let prompt ~now ~modal_submission_id ~key ~cleared result (m : Model.t) =
         |> Model.with_toast ~now ~level:Model.Toast_success toast
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts } ] )
 
-let parameter ~now ~modal_submission_id ~param_key ~cleared result (m : Model.t) =
-  let kind = Nav.Runtime_param_set_form { param_key } in
-  let owned = owns_form ~modal_submission_id kind m in
-  match result with
-  | Error err ->
-      let context = Say.make ~ko:("런타임 파라미터: " ^ param_key) ~en:("Runtime param: " ^ param_key) in
-      fail ~now ~owned ~context err m
-  | Ok () ->
-      let runtime =
-        { m.runtime with runtime_params = Observed.invalidate m.runtime.runtime_params }
-      in
-      let toast =
-        if cleared then
-          Say.make ~ko:("파라미터 기본값 복원: " ^ param_key)
-            ~en:("Runtime param cleared: " ^ param_key)
-        else
-          Say.make ~ko:("파라미터 설정 완료: " ^ param_key)
-            ~en:("Runtime param updated: " ^ param_key)
-      in
-      ( close_form ~owned { m with runtime }
-        |> Model.with_toast ~now ~level:Model.Toast_success toast
-      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_params } ] )
-
 let skill_feedback ~action ~reference (outcome : Wire_skills.skill_editor_outcome) =
   let is_warning =
     match Wire_skills.classify_skill_write_status outcome.status with

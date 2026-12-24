@@ -40,7 +40,7 @@ Real-time voice channels are out of scope.
 | A binding row is `{ channel_id; keeper_name }`, one store shared by Discord, Slack, Telegram and iMessage. | `lib/gate/channel_gate_binding_store.mli:4` |
 | Resolution: the exact channel binding, else the thread's parent channel binding. No server step. | `lib/gate/channel_gate_discord_state.ml:426` (`resolve_keeper_for_channel_result`) |
 | An unbound channel's message is dropped (`Dropped_unbound`), including every message in a server whose channels are not bound. | `lib/server/server_discord_in_process_gateway.ml` (`accept_message_create`, `handle_ambient`) |
-| The trigger policy is one value for every channel: runtime param `discord.trigger_policy` > `[discord].trigger_policy` > `mention_or_thread`. | `lib/server/server_discord_in_process_gateway.mli` (`resolved_trigger_policy`), `docs/CONNECTOR-CONFIG-SCHEMA.md` |
+| The trigger policy is one value for every channel: `[discord].trigger_policy` in `runtime.toml` > `mention_or_thread`. | `lib/server/server_discord_in_process_gateway.mli` (`resolved_trigger_policy`), `docs/CONNECTOR-CONFIG-SCHEMA.md` |
 | A bound-channel message that fails the policy is recorded (chat line + external-attention row) and enqueued as a `Connector_attention` stimulus, which wakes the Keeper to judge it. | `server_discord_in_process_gateway.ml` (`handle_ambient`), `lib/server/server_connector_attention_delivery.mli` |
 | The bot already learns its servers: READY carries `guild_ids`. | `Channel_gate_discord_state.current_guild_ids` |
 | Production (`--base-path ~/me`, 2026-11-28): gateway READY, `.masc/connectors/discord/bindings.json` absent, so zero bindings exist. | measured with `test -e` and the server log |

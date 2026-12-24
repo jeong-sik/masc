@@ -13,14 +13,6 @@ val prompt :
   (unit, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
-val parameter :
-  now:Clock.Mono.t ->
-  modal_submission_id:int option ->
-  param_key:string ->
-  cleared:bool ->
-  (unit, Msg.http_error) result ->
-  Model.t -> Model.t * Cmd.t list
-
 val skill :
   now:Clock.Mono.t ->
   modal_submission_id:int ->

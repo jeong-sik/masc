@@ -27,8 +27,6 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
         Say.resolve lang (Say.make ~ko:"프롬프트 레지스트리" ~en:"Prompts Registry")
     | Runtime_state.Sec_presets ->
         Say.resolve lang (Say.make ~ko:"프롬프트 프리셋" ~en:"Prompt Presets")
-    | Runtime_state.Sec_params ->
-        Say.resolve lang (Say.make ~ko:"런타임 파라미터" ~en:"Runtime Params")
     | Runtime_state.Sec_async_requests ->
         Say.resolve lang (Say.make ~ko:"비동기 요청 브로커" ~en:"Async Requests")
   in
@@ -42,9 +40,6 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
         Say.resolve lang
           (Say.make ~ko:"[n] 생성 · [a] 복원 · [x] 삭제"
              ~en:"[n] New · [a] Restore · [x] Del")
-    | Runtime_state.Sec_params ->
-        Say.resolve lang
-          (Say.make ~ko:"[e] 설정 · [x] 기본값" ~en:"[e] Set · [x] Clear")
     | Runtime_state.Sec_async_requests ->
         Say.resolve lang (Say.make ~ko:"[j/k] 선택" ~en:"[j/k] Select")
   in
@@ -74,14 +69,6 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
       match rt.pp_section with
       | Runtime_state.Sec_prompts -> (
           match rt.prompts_catalog with
-          | Observed.Value _ -> focus_status_label ()
-          | Observed.Loading _
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ ->
-              None)
-      | Runtime_state.Sec_params -> (
-          match rt.runtime_params with
           | Observed.Value _ -> focus_status_label ()
           | Observed.Loading _
           | Observed.Absent
@@ -120,14 +107,6 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
             Runtime_state.equal_prompts_presets_section rt.pp_section
               Runtime_state.Sec_presets;
           tone = Some Theme.Status_ai;
-          glyph = None;
-        };
-        {
-          H.label = Say.resolve lang (Say.make ~ko:"파라미터" ~en:"Params");
-          active =
-            Runtime_state.equal_prompts_presets_section rt.pp_section
-              Runtime_state.Sec_params;
-          tone = Some Theme.Status_ok;
           glyph = None;
         };
         {
@@ -253,28 +232,6 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                 listing.unreadable
             in
             draw_list_rows (preset_rows @ unreadable_rows)
-        | ( Observed.Loading _
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ ) as obs ->
-            H.draw_observed_placeholder ~grid ~rect:list_r ~theme ~lang obs)
-    | Runtime_state.Sec_params -> (
-        match rt.runtime_params with
-        | Observed.Value _ ->
-            let items = Runtime_prompts_store.filtered_runtime_params rt in
-            draw_list_rows
-              (List.map
-                 (fun (p : Wire_runtime_params.runtime_param_item) ->
-                   let b = if p.has_override then "[SET]" else "[DEF]" in
-                   let tone =
-                     if p.has_override then Some Theme.Status_attention
-                     else Some Theme.Status_ok
-                   in
-                   let val_s =
-                     H.redact_secrets_in_text (Yojson.Safe.to_string p.current)
-                   in
-                   (b, Printf.sprintf "%s = %s" p.key val_s, tone))
-                 items)
         | ( Observed.Loading _
           | Observed.Absent
           | Observed.Unreported

@@ -12,7 +12,6 @@ export const SETTINGS_ITEM_LABEL: Readonly<Record<SettingsItem, string>> = {
   patches: '패치',
   lane_addons: 'Lane Add-on 선언',
   candle_policy: 'Candle 정책',
-  live_parameters: '다시 시작하지 않고 바꾸는 값',
   repositories: '저장소 목록',
   presets: '프리셋',
   approval_modes: '승인 모드',

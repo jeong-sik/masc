@@ -26,35 +26,30 @@ Changing a shell variable cannot update an already running process.
 
 The trigger policy is not an env var. Which inbound messages start a turn is a
 stance the operator writes down, so it is read from `[discord].trigger_policy`
-in the resolved `runtime.toml` and nowhere else. Resolution is the
-`discord.trigger_policy` runtime param > `[discord].trigger_policy` > default
-(`mention_or_thread`). Closed sum: `mention_only`, `mention_or_thread`,
-`user_only:<discord_user_id>`, or `all`. Use the complete positive unsigned
-64-bit decimal user ID with no leading zero. The settings editor, runtime
-override API and binding API require valid IDs. An existing `user_only` rule
-in `runtime.toml` or a saved override may contain a malformed nonempty ID.
-It matches nobody and stays visible when effective. The gateway warns on
-startup about such a file rule. Channel and server rules, bound DMs and
-valid overrides still work. Replace the ID in the file or the settings
-editor. Clearing an override exposes the stored rule again. An unknown
-policy, an empty `user_only:` ID or malformed TOML prevents startup.
+in the resolved `runtime.toml` and nowhere else. Closed sum: `mention_only`,
+`mention_or_thread`, `user_only:<discord_user_id>`, or `all`. Use the complete
+positive unsigned 64-bit decimal user ID with no leading zero. The settings
+editor and binding API require valid IDs. An existing `user_only` rule
+in `runtime.toml` may contain a malformed nonempty ID. It matches nobody and
+stays visible. The gateway warns on startup about it. Channel and server rules
+and bound DMs still work. Replace the ID in the file or the settings editor.
+An unknown policy, an empty `user_only:` ID or malformed TOML prevents startup.
 
 A missing `runtime.toml`, a missing `[discord].trigger_policy`, or a blank
-value are three ways of saying unset and yield the default.
+value are three ways of saying unset and yield the default
+(`mention_or_thread`).
 
-The runtime param sits above both file planes and is where an operator changes
-the policy without a restart: the gateway client reads it before every step, so
-a change decides the next inbound message. `POST /api/v1/runtime/params/set`
-writes it. Clearing the override restores the configured rule.
-Changes persist in `.masc/runtime_params.json` and are recorded in
-`.masc/param_audit.jsonl`.
+A save through the server takes effect without a restart, whichever screen or
+command wrote the file: `Server_runtime_config_broadcast` reads the policy from
+every committed text, and the gateway client asks for the policy in force
+before every step, so it decides the next inbound message. A saved policy that
+does not parse is logged and leaves the one in force.
 
-The connector status JSON reads the runtime param again on every read
+The connector status JSON reads the policy in force
 (`Channel_gate_discord_state.status_json`), including while the gateway is
-disconnected, so the screen follows a param change without a second copy of the
-policy.
+disconnected.
 
-Slack uses the same precedence and file reader (`Connector_trigger_policy`)
+Slack uses the same rules and file reader (`Connector_trigger_policy`)
 with its own policy parser.
 
 Channel→keeper bindings: `Channel_gate_discord_state.bind` / `unbind` write to
@@ -502,7 +497,7 @@ thread can see the reply.
 |---|---|---|
 | App tokens | `<base>/.masc/connectors/slack/apps/<keeper>.toml` | One file per Keeper. See below. |
 | `enabled` | `[slack]` in the resolved `runtime.toml` | Boolean. A missing key means enabled. `false` opens no app. A value that is not a boolean, an unreadable file or invalid TOML is a configuration error: no app opens and the status says `config_state = invalid`. `POST /api/v1/gate/connector/slack/enabled` with `{"enabled": bool}` (Admin) writes the key and opens or closes the apps without a restart. |
-| `trigger_policy` | `[slack]` in the resolved `runtime.toml`; the `slack.trigger_policy` runtime param overrides it | One policy for every app. See below. |
+| `trigger_policy` | `[slack]` in the resolved `runtime.toml` | One policy for every app. A save through the server decides the next message. See below. |
 | `ping_interval_sec` | `[slack]` in the resolved `runtime.toml` | Seconds between WebSocket Pings on each app's connection, more than 0 (shipped `30.0`). When this long passes after a Ping with no frame from Slack, the app drops the connection and opens a new one. |
 | `reconnect_first_wait_sec` | `[slack_socket]` in the resolved `runtime.toml` | Seconds before a connection is opened again the first time, more than 0 (shipped `1.0`). Each wait after that doubles, up to `reconnect_max_wait_sec`; a connection that says hello starts again from this. The calls tried again while an app opens (`auth.test`, `bots.info`) use the same waits. A reconnect waits a random 75% to 125% of its wait. |
 | `reconnect_max_wait_sec` | `[slack_socket]` in the resolved `runtime.toml` | Seconds the longest of those waits may be, more than 0 (shipped `30.0`). A first wait longer than this makes every wait this long. A reconnect's random 75% to 125% can stretch one wait to 125% of this. |

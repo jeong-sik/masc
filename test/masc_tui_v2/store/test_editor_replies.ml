@@ -41,8 +41,7 @@ let submit m kind =
   match pending.inline_modal, Cmd.flatten cmds with
   | Some modal, [Cmd.Http_post { req; _ }] when modal.submitting ->
       (match req with
-       | Cmd.Post_prompt_override { modal_submission_id = Some id; _ }
-       | Cmd.Post_runtime_param_set { modal_submission_id = Some id; _ } ->
+       | Cmd.Post_prompt_override { modal_submission_id = Some id; _ } ->
            check int "command carries this submission" modal.submission_id id;
            pending, id
        | _ -> fail "missing editor submission")
@@ -450,10 +449,6 @@ let () =
       (check_reopened (fun key -> Nav.Prompt_override_form { key })
         (fun modal_submission_id key result ->
           Msg.Reply_prompt_override { modal_submission_id; key; cleared = false; result }));
-    test_case "runtime parameter" `Quick
-      (check_reopened (fun param_key -> Nav.Runtime_param_set_form { param_key })
-        (fun modal_submission_id param_key result ->
-          Msg.Reply_runtime_param_mutation { modal_submission_id; param_key; cleared = false; result }));
     test_case "unrelated skill write" `Quick test_unrelated_skill_write;
     test_case "saved after closing the editor" `Quick test_saved_after_escape;
     test_case "failed read of a different skill" `Quick test_failed_other_source;

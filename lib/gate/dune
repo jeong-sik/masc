@@ -18,7 +18,7 @@
   connector_markdown
   connector_ingress_lane
   connector_self_mention
-  connector_trigger_params
+  connector_policy_in_force
   discord_api_version
   discord_attachment
   discord_components

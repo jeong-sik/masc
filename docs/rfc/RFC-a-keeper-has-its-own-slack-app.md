@@ -186,7 +186,7 @@ and bot_identity = {
 ### 3.3 게이트웨이는 앱마다 하나다
 
 - `Started` 인 앱마다 게이트웨이를 하나씩 연다. 앱마다 fiber 하나와 Socket Mode 연결 하나를 갖는다.
-- 트리거 정책(`Connector_trigger_params.set_slack_configured`)은 앱마다 정하지 않고 서버가 한 번 정한다. 정책은 앱마다 다르지 않다(§4).
+- 트리거 정책(`Connector_policy_in_force.set_slack`)은 앱마다 정하지 않고 서버가 한 번 정한다. 정책은 앱마다 다르지 않다(§4).
 - 시작 오류는 커넥터 자리에 둔다. workspace id, 연결 상태, 받은 권한은 Keeper 이름을 키로 하는 앱 표에 둔다.
 - 게이트웨이는 받은 이벤트를 늘 그 앱의 Keeper 에게 넘긴다.
 - 앱마다 따로 갖는 값: §3.2 의 앱 상태, 사용자 이름 캐시(`Slack_user_directory`)
@@ -280,7 +280,7 @@ Keeper 앱을 여는 순서
   - 사람이 그 Keeper 를 한 번 멘션하면 그때부터 들어간다.
   - 그 전의 답도 주변 메시지로 그 Keeper 를 깨우니, Keeper 는 계속 보고 답할 수 있다.
 - 한 스레드에 두 Keeper 가 들어가 있으면 멘션 없는 답은 둘 다 받는다. 사람 둘이 있는 스레드와 같다. 두 Keeper 는 서로의 Slack 답을 받지 않는다(§4).
-- 정책 설명은 Slack 과 Discord 를 나눈다. Slack 설명은 `slack_gateway_state.mli`, `connector_trigger_params.ml`, `docs/CONNECTOR-CONFIG-SCHEMA.md` 에 있다.
+- 정책 설명은 Slack 과 Discord 를 나눈다. Slack 설명은 `slack_gateway_state.mli`, `connector_policy_in_force.mli`, `docs/CONNECTOR-CONFIG-SCHEMA.md` 에 있다.
 - `All` 정책은 이름 그대로 모든 사람 글을 모든 앱의 Keeper 에게 턴으로 보낸다. Keeper 가 여럿인 채널에는 쓰지 않는다.
 - 비용: 처음 보는 스레드마다 그 Keeper 의 주의 기록을 한 번 읽는다. 받아들인 메시지마다 기록을 읽는 곳(`recorded_items_by_event_ids`)도 있다. 층 5 에서 잰다.
 

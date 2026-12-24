@@ -52,9 +52,10 @@ val classify_runtime_key_reload_scope : string -> reload_scope
     [media_readers], [browser], [machines], [typesafeai], [keeper_readers] or
     [lsp.servers]), to [fusion], which
     [Fusion_config_loader.load] reads from the file at each deliberation, or
-    is a connector key synced live after
-    [Target_runtime] patch commit ([slack.enabled], [slack.trigger_policy],
-    [discord.trigger_policy]), and {!Restart_required} otherwise (including
+    is a connector key: [slack.enabled] is synced after a [Target_runtime]
+    patch commit, and {!Server_runtime_config_broadcast} takes
+    [slack.trigger_policy] and [discord.trigger_policy] from every committed
+    text; and {!Restart_required} otherwise (including
     process-lifetime bind/port/storage/pool/TLS settings and non-reloaded
     sections such as [sandbox.*], [exec.ssh.*], [voice.*],
     [turn.*], [memory.*], and [board.*]). *)

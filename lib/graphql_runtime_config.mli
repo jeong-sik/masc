@@ -19,11 +19,5 @@ type runtime_resolved_snapshot =
 val runtime_resolved_typ :
   (Graphql_request_context.ctx, runtime_resolved_snapshot option) Gql_field_error.Schema.typ
 
-type runtime_param_row =
-  string * Yojson.Safe.t * Yojson.Safe.t * bool * Runtime_params.param_meta option
-
-val runtime_param_typ :
-  (Graphql_request_context.ctx, runtime_param_row option) Gql_field_error.Schema.typ
-
 val tui_preferences_typ :
   (Graphql_request_context.ctx, Tui_preference.settings option) Gql_field_error.Schema.typ

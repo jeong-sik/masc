@@ -19,7 +19,6 @@ type tools_subview =
 type prompts_presets_section =
   | Sec_prompts
   | Sec_presets
-  | Sec_params
   | Sec_async_requests
 
 (** What the detail of a preset says of restoring it, beside what it holds. *)
@@ -127,8 +126,6 @@ type t = {
   preset_restore : (string * preset_restore) option;
     (** The preset the last restore was of. After a step nothing is asked unless
         {!Pane_focus.asks_to_restore_preset} holds. *)
-  runtime_params : Wire_runtime_params.runtime_params_snapshot Observed.t;
-  runtime_params_absent : bool;
   pp_customized_only : bool;
   pp_section : prompts_presets_section;
   pp_selected_index : int;

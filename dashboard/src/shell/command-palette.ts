@@ -214,7 +214,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     id: 'setting:toml',
     label: 'runtime.toml 편집',
     category: menuName('settings'),
-    keywords: ['setting:', 'config', '설정 원문', '고급', '실시간 파라미터', 'parameters'],
+    keywords: ['setting:', 'config', '설정 원문', '고급', 'parameters'],
     group: 'Setting',
     destination: RUNTIME_TOML_PATH,
     locked: adminLocked,

@@ -4404,12 +4404,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
               ; "agent_name", `String "member-owned-keeper"
               ] )
         ];
-      check_sse
-        "runtime_param_changed reaches Admin sessions alone"
-        ~about:Masc.Sse.About.Operators
-        ~admin_sees:true
-        ~worker_sees:false
-        (`Assoc [ "type", `String "runtime_param_changed"; "param_key", `String "turn.timeout" ]);
       (* D4 / #55931: lane_addons keeper visibility for a Person Keeper is Owner-only (Admin denied). *)
       check_sse
         "lane_addons Person keeper visibility is Owner-only"
@@ -5050,19 +5044,6 @@ let account_observer_events_reach_only_their_readers () =
          with
          | Ok () -> ()
          | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
-        (* A runtime parameter of this test alone: changing it runs no effect. *)
-        let param_key = "test.account_observer_topic" in
-        let (_ : string Runtime_params.param) =
-          Runtime_params.register
-            ~key:param_key
-            ~default:(fun () -> "unset")
-            ~validate:(fun (_ : string) -> Ok ())
-            ~serialize:(fun value -> `String value)
-            ~deserialize:(function
-              | `String value -> Ok value
-              | _ -> Error "expected a string")
-            ()
-        in
         let open_observer ~label ?(headers = []) browser =
           let output, drain =
             open_exchange
@@ -5115,22 +5096,6 @@ let account_observer_events_reach_only_their_readers () =
         let cursor_id = Masc.Sse.current_id () in
         Masc.Keeper_chat_broadcast.chat_appended ~keeper_name:owned_name ();
         Masc.Keeper_chat_broadcast.chat_appended ~keeper_name:fleet_name ();
-        let admin_posts path body =
-          let reply =
-            send
-              admin
-              router
-              ~meth:"POST"
-              ~path
-              ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
-              ~body:(Yojson.Safe.to_string body)
-          in
-          Alcotest.(check int) (path ^ ": " ^ reply.body) 200 reply.status
-        in
-        admin_posts
-          "/api/v1/runtime/params/set"
-          (`Assoc [ "param_key", `String param_key; "value", `String "changed" ]);
-        admin_posts "/api/v1/runtime/params/clear" (`Assoc [ "param_key", `String param_key ]);
         (* A run registry announces a change through the observers boot
            installs; registering a run raises it. Only the run list's reader,
            an Admin, receives it (Quotas RFC D13). *)
@@ -5163,22 +5128,6 @@ let account_observer_events_reach_only_their_readers () =
              ; "dataset", `String "goals"
              ; "marker", `String after_events
              ]);
-        (* Setting and clearing a runtime parameter each send an Operators event. *)
-        Alcotest.(check (list string))
-          "both runtime parameter changes are Operators events"
-          [ "operators"; "operators" ]
-          (Masc.Sse.get_events_after_for_test cursor_id
-           |> List.filter_map (fun (delivery : Masc.Sse.delivery) ->
-             match delivery.payload, delivery.audience with
-             | `Assoc fields, Masc.Sse.Broadcast_audience { about; target = _ }
-               when List.assoc_opt "type" fields = Some (`String "runtime_param_changed")
-                    && List.assoc_opt "param_key" fields = Some (`String param_key) ->
-               Some
-                 (match about with
-                  | Masc.Sse.About.Operators -> "operators"
-                  | Masc.Sse.About.Workspace -> "workspace"
-                  | Masc.Sse.About.Keeper _ -> "keeper")
-             | _ -> None));
         let check_reads who ((label, _, _, _) as stream) =
           await stream after_events;
           let reads event parts ~expected =
@@ -5194,13 +5143,6 @@ let account_observer_events_reach_only_their_readers () =
           reads
             "the Operator Keeper's chat row"
             [ "keeper_chat_appended"; fleet_name ]
-            ~expected:
-              (match who with
-               | `Admin -> true
-               | `Owner | `Other -> false);
-          reads
-            "the runtime parameter changes"
-            [ "runtime_param_changed"; param_key ]
             ~expected:
               (match who with
                | `Admin -> true

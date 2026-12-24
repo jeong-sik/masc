@@ -242,10 +242,9 @@ let classify_request_origin ~request_authority request =
   | _ -> Multiple_origins
 ;;
 
-(* Mirrors [Masc_error.code] (the typed SSOT in lib/types/masc_error.ml).
-   The match is exhaustive, so [Task/Agent (NotFound _)] answer 404 and the
-   400-class validation errors answer 400 instead of falling into a
-   catch-all 500; adding a new [Masc_error.t] outer variant will trip
+(* The HTTP status of every typed error. The match is exhaustive, so
+   [Task/Agent (NotFound _)] answer 404 and the 400-class validation errors
+   answer 400 instead of falling into a catch-all 500; adding a new [Masc_error.t] outer variant will trip
    Warning 8 here and force an explicit HTTP-status decision. *)
 (* Type annotation kept row-polymorphic (no [Httpun.Status.t] ascription)
    so callers in both [server_h2_gateway] (H2.Status.t) and the Httpun
@@ -273,7 +272,7 @@ let http_status_of_auth_error = function
      client to retry. A credential the server could not read, or a store
      too contended to answer ([LockContention] is retryable congestion),
      answers this way, not 401 (the token is fine) and not 400 (the
-     request is fine). Mirrors [Masc_error.code]. *)
+     request is fine). *)
   | Masc_domain.System
       (Masc_domain.System_error.IoError _
       | Masc_domain.System_error.LockContention _

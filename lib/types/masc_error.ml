@@ -176,34 +176,6 @@ let show = to_string
 let to_yojson err =
   `String (to_string err)
 
-let code = function
-  | Auth (Auth_error.Forbidden _ | Auth_error.SameOriginBlocked) -> 403
-  | Auth (Auth_error.Unauthorized _
-         | Auth_error.TokenExpired _
-         | Auth_error.InvalidToken _) -> 401
-  | Task (Task_error.NotFound _) -> 404
-  | Agent (Agent_error.NotFound _) -> 404
-  | Task (Task_error.AlreadyClaimed _
-         | Task_error.InvalidState _
-         | Task_error.BacklogVersionConflict _
-         | Task_error.TransitionRejected _
-         | Task_error.InvalidId _) -> 400
-  | Task (Task_error.VerificationSuperseded _) -> 409
-  | Agent (Agent_error.InvalidName _) -> 400
-  | System
-      ( System_error.NotInitialized
-      | System_error.ValidationError _
-      | System_error.StructuredValidation _ ) -> 400
-  (* A store that failed to answer is the server's failure, not the
-     request's: like [LockContention], [IoError] and [StorageUnavailable]
-     are transient and retryable ([is_retryable]), so they answer 503.
-     This keeps [code] the SSOT [Server_auth.http_status_of_auth_error]
-     mirrors. *)
-  | System
-      ( System_error.IoError _
-      | System_error.LockContention _
-      | System_error.StorageUnavailable _ ) -> 503
-
 (* Total dispatch: a new Task_error constructor is a compile error here,
    so the claim path's NotFound classification cannot silently flip. *)
 let is_task_not_found = function

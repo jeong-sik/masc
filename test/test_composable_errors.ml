@@ -186,9 +186,6 @@ let test_masc_error_structured_system_variants () =
       (Masc_error.System_error.StorageUnavailable
          { store = "backlog"; detail = "ENOSPC" })
   in
-  check int "StructuredValidation code" 400 (Masc_error.code sv_named);
-  check int "StructuredValidation unnamed code" 400 (Masc_error.code sv_unnamed);
-  check int "StorageUnavailable code" 503 (Masc_error.code su);
   check bool "StructuredValidation not retryable" false (Masc_error.is_retryable sv_named);
   check bool "StorageUnavailable retryable" true (Masc_error.is_retryable su);
   check bool "StructuredValidation not task_not_found" false

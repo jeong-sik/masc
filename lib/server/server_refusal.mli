@@ -383,7 +383,7 @@ val message_only :
 
 val of_masc_error : Masc_domain.masc_error -> t
 (** Project a typed {!Masc_domain.masc_error} onto an HTTP refusal whose status
-    matches {!Masc_domain.code} and whose [fields] surface structured
+    is {!Server_auth.http_status_of_auth_error} and whose [fields] surface structured
     diagnostics (such as [field], [store], or [key]/[attempts]) when present. *)
 
 val of_decode_error : ?code:Code.t -> Json_decode_fields.decode_error -> t

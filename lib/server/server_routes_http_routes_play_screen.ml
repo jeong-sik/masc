@@ -20,7 +20,7 @@ let screen_response ~config =
   let refuse code message =
     Error (Server_refusal.to_status_and_json (Server_refusal.make code message)) in
   match Machine_addon_host.call_shared ~config ~principal:Lane_addon_call_context.Anonymous
-      ~name:"masc_dos_screen" ~arguments:(`Assoc []) with
+      ~name:Machine_lane.(screen_tool_name Dos) ~arguments:(`Assoc []) with
   | Error (Lane_addon_runtime.Unavailable message
           | Lane_addon_runtime.Outcome_unknown message
           | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Rejected message | Unavailable message | Activity_disabled message | Activity_unobserved message)) ->

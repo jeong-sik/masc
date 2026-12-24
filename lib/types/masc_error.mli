@@ -91,7 +91,6 @@ type t =
 val to_string : t -> string
 val show : t -> string
 val to_yojson : t -> Yojson.Safe.t
-val code : t -> int
 
 (** Total [Task (NotFound _)] classification for callers that dispatch on it
     with a catch-all; matching the constructor inline under a wildcard is

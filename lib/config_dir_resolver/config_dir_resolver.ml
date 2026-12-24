@@ -1,7 +1,7 @@
 (** SSOT for config filenames documented in [docs/TOML-RELOAD-MATRIX.md].
     Consumed by the resolver here and by config loaders elsewhere in the
     codebase. Issue #8414. *)
-let runtime_toml_filename = "runtime.toml"
+let runtime_toml_filename = Shipped_runtime_toml.file
 let candle_toml_filename = "candle.toml"
 let places_toml_filename = "places.toml"
 

@@ -213,6 +213,7 @@ export function toExpectedWorkspaceBody(snap: WorkspacePreconditionSnapshot): Ex
   return { base_path: snap.base_path, masc_root: snap.masc_root }
 }
 
+const MCP_PROTOCOL_VERSION = '2026-07-28'
 let mcpSeq = 1
 
 export async function callMcpToolViaCore(
@@ -238,7 +239,7 @@ export async function callMcpToolViaCore(
       name: toolName,
       arguments: args,
       _meta: {
-        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION,
         'io.modelcontextprotocol/clientCapabilities': {},
       },
     },
@@ -246,7 +247,7 @@ export async function callMcpToolViaCore(
   const res = await apiMutateText('POST', '/mcp', body, {
     headers: {
       Accept: 'application/json, text/event-stream',
-      'Mcp-Protocol-Version': '2026-07-28',
+      'Mcp-Protocol-Version': MCP_PROTOCOL_VERSION,
       'Mcp-Method': 'tools/call',
       'Mcp-Name': toolName,
     },

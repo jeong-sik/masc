@@ -816,7 +816,7 @@ module Lane_addon_control = struct
   (* A workspace runtime.toml without the key runs with the value in the
      runtime.toml this binary carries, so no value is written in code. It is
      read once, when this module is initialized. *)
-  let shipped_runtime_toml = "runtime.toml"
+  let shipped_runtime_toml = Shipped_runtime_toml.file
 
   let shipped_command_timeout_sec =
     match Embedded_config.read shipped_runtime_toml with

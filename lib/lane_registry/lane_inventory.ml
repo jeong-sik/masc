@@ -113,7 +113,7 @@ let machine_state ~config ~configuration machine =
           | Machine_lane.Msx -> configuration.Machine_configuration.msx_enabled
           | Machine_lane.Dos -> configuration.Machine_configuration.dos_enabled in
         if enabled then Machine_configuration.Enabled else Disabled in
-  let name = match machine with Machine_lane.Msx -> "masc_msx_screen" | Dos -> "masc_dos_screen" in
+  let name = Machine_lane.screen_tool_name machine in
   let publication = Addon.observation_for_export ~config ~access:Lane_addon_sources.Unauthenticated ~name
     |> machine_publication in
   Machine_state (activity,publication)

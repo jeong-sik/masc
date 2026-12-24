@@ -60,7 +60,7 @@ export function normalizeRuntimeSubroute(raw: string): RuntimeSubroute {
   return 'quotas'
 }
 
-// ── Wire Types (authoritative OCaml schemas per #36 & wire_runtime.mli) ──
+// ── Wire types. The words are written by lib/runtime/runtime_standing.ml and runtime_credential_state.ml ──
 
 export type ProviderUsageWindowKind =
   | { readonly kind: 'five_hour' }

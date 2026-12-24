@@ -1296,6 +1296,18 @@ let project_goal_activity config goal_links_lookup =
       in
       Ok lookup
 
+(* One request asks for its metrics twice: before its pool job and in it. *)
+let read_each_window_once read =
+  let answers = ref [] in
+  fun ~window_minutes ~bucket_minutes ->
+    let asked = (window_minutes, bucket_minutes) in
+    match List.assoc_opt asked !answers with
+    | Some answer -> answer
+    | None ->
+        let answer = read ~window_minutes ~bucket_minutes in
+        answers := (asked, answer) :: !answers;
+        answer
+
 let make_live_ctx ~(config : Workspace_utils.config) ~caller
     ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
     ?(keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name)
@@ -1324,7 +1336,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller
       keeper_costs;
       runtime_probe;
       tool_series;
-      models_metrics;
+      models_metrics = Option.map read_each_window_once models_metrics;
       reads_keeper;
       keeper_turn_census;
       board_reader;
@@ -15570,6 +15582,34 @@ let refetch_node ctx = function
   | Graphql_node_ref.Keeper name -> answer_node ctx entity_graph.eg_keeper name
   | Graphql_node_ref.Keeper_turn turn -> answer_node ctx keeper_turn_node turn
 
+(* The aggregate comes from a read that every reader of the window shares and
+   that a first read holds for as long as the ledger takes. The request's own
+   fiber waits for it ([Graphql_execution.create]'s [read_first_fields]); the
+   fields below take their values from the aggregate, on a pool domain. *)
+let models_metrics_query_field =
+  Schema.io_field "modelsMetrics"
+    ~typ:(Schema.non_null models_metrics_typ)
+    ~args:
+      Arg.
+        [ Arg.arg "windowMinutes" ~typ:(Arg.non_null Arg.int)
+        ; Arg.arg "bucketMinutes" ~typ:Arg.int
+        ]
+    ~resolve:(fun info () window_minutes bucket_minutes ->
+      match
+        authorize_entry info.ctx ~parent:"Query" ~field:"modelsMetrics"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          (match live.models_metrics with
+           | None ->
+               Error
+                 (Gql_field_error.Failed
+                    "Models metrics reader is not configured")
+           | Some read ->
+               read ~window_minutes
+                 ~bucket_minutes:(Option.value bucket_minutes ~default:0)
+               |> Result.map_error Gql_field_error.failed))
+
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -15579,6 +15619,7 @@ let execution =
     ~pool_fields:
       (keepers_query_fields @ patchbay_query_fields @ lane_addons_bundle.pool_fields
       @ gate_bundle.pool_fields)
+    ~read_first_fields:[ models_metrics_query_field ]
     ([ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]
@@ -17095,28 +17136,7 @@ let execution =
                              ~default:Tool_metrics_series.default_since_hours))
                      ~width ?utc_offset_min ?tool_name ()
                    |> Result.map_error Gql_field_error.failed))
-    ; Schema.io_field "modelsMetrics"
-        ~typ:(Schema.non_null models_metrics_typ)
-        ~args:
-          Arg.
-            [ Arg.arg "windowMinutes" ~typ:(Arg.non_null Arg.int)
-            ; Arg.arg "bucketMinutes" ~typ:Arg.int
-            ]
-        ~resolve:(fun info () window_minutes bucket_minutes ->
-          match
-            authorize_entry info.ctx ~parent:"Query" ~field:"modelsMetrics"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (match live.models_metrics with
-               | None ->
-                   Error
-                     (Gql_field_error.Failed
-                        "Models metrics reader is not configured")
-               | Some read ->
-                   read ~window_minutes
-                     ~bucket_minutes:(Option.value bucket_minutes ~default:0)
-                   |> Result.map_error Gql_field_error.failed))
+    ; models_metrics_query_field
     ; Schema.io_field "tasks"
         ~typ:(Schema.non_null tasks_result_typ)
         ~args:Arg.[]
@@ -17994,19 +18014,24 @@ let handle_query_http ~config ~caller ?keeper_costs ?runtime_probe
                          ?models_metrics ?reads_keeper ?keeper_turn_census ?board_reader
                          ?reads_attachment ?authz_state ?observer_instance_id ()
                      in
-                     let execute () =
+                     let execute document =
                        let schema = Graphql_execution.schema_for_execution plan in
                        match variables with
-                       | [] -> Schema.execute schema ctx ?operation_name doc
+                       | [] -> Schema.execute schema ctx ?operation_name document
                        | vars ->
                            Schema.execute schema ctx ~variables:vars
-                             ?operation_name doc
+                             ?operation_name document
                      in
                      let result =
-                       if Graphql_execution.runs_on_pool plan then
+                       if Graphql_execution.runs_on_pool plan then (
+                         Option.iter
+                           (fun reads ->
+                             match execute reads with
+                             | Ok (`Response _ | `Stream _) | Error _ -> ())
+                           (Graphql_execution.read_first plan);
                          Domain_pool_ref.submit_io_or_inline
-                           ~name:"Graphql_api.execute" execute
-                       else execute ()
+                           ~name:"Graphql_api.execute" (fun () -> execute doc))
+                       else execute doc
                      in
                      (match result with
                       | Ok (`Response json) ->

@@ -1,0 +1,170 @@
+.kp-block-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+  list-style: none;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.kp-block-summary::-webkit-details-marker,
+.kp-activity-group-summary::-webkit-details-marker,
+.kp-sub-summary::-webkit-details-marker {
+  display: none;
+}
+
+.kp-block-summary::before,
+.kp-activity-group-summary::before,
+.kp-sub-summary::before {
+  content: '▸';
+  display: inline-block;
+  flex: 0 0 auto;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  transition: transform var(--t-fast) var(--ease);
+}
+
+details[open] > .kp-block-summary::before,
+details[open] > .kp-activity-group-summary::before,
+details[open] > .kp-sub-summary::before {
+  transform: rotate(90deg);
+  color: var(--fg-2);
+}
+
+/* Zero flex-basis lets sibling status pills keep their natural width before
+   the monospace preview claims the remaining space and truncates. */
+.kp-block-preview {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.kp-block-content {
+  margin-top: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-block-sublabel {
+  font-size: var(--fs-10);
+  font-weight: 600;
+  color: var(--fg-3);
+  text-transform: uppercase;
+}
+
+.kp-block-status {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  font-style: italic;
+}
+
+.kp-tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-block-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-block-subactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 0 0 auto;
+}
+
+.kp-block-pre {
+  margin: 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-inset-radius);
+  background: var(--card-inset-bg);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  max-width: 100%;
+  min-width: 0;
+  max-height: 440px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.kp-block-pre--expanded {
+  max-height: none;
+  overflow-y: visible;
+}
+
+.kp-tool-result-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  min-width: 0;
+}
+
+.kp-tool-result-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--err-border);
+  background: var(--err-soft);
+  color: var(--err-fg);
+  font-size: var(--fs-11);
+  min-width: 0;
+}
+
+.kp-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.kp-inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.kp-block-list {
+  margin: var(--sp-2) 0 0;
+  padding-left: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  color: var(--fg-2);
+}

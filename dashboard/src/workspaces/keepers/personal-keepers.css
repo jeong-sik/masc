@@ -1,0 +1,145 @@
+/* ── Multi-Account Personal Keepers ── */
+
+.kp-ma-roster-sigil {
+  width: 32px;
+  height: 32px;
+  font-size: var(--fs-12);
+}
+
+.kp-ma-runtime-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-ma-runtime-select {
+  width: auto;
+  min-width: 220px;
+  max-width: 360px;
+  flex: 1 1 220px;
+}
+
+.kp-ma-observer-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--ws-pad, var(--sp-4));
+  border-bottom: 1px solid var(--line-1);
+  background: var(--brass-soft);
+  min-width: 0;
+}
+
+.kp-ma-conv-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  padding: var(--sp-2) var(--ws-pad, var(--sp-4));
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.kp-ma-conv-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  min-width: 0;
+}
+
+.kp-ma-conv-item[data-active="true"] {
+  border-color: var(--brass-border);
+  background: var(--bg-3);
+}
+
+.kp-ma-conv-item[data-failed="true"] {
+  border-color: var(--err-border);
+  background: var(--err-soft);
+}
+
+.kp-ma-conv-select {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-0);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.kp-ma-conv-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.kp-ma-turn-pair {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-ma-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--ws-pad, var(--sp-4));
+  border-top: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.kp-ma-composer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-postcard-claim {
+  margin: 0;
+  padding-inline-start: var(--sp-3);
+  border-inline-start: 2px solid var(--brass-1);
+}
+
+.kp-postcard-figure {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-2);
+  margin: 0;
+}
+
+.kp-postcard-image {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: min(60vh, 32rem);
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+}
+
+.kp-postcard-draw {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.kp-postcard-draw p {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}

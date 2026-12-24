@@ -1,0 +1,243 @@
+/* Hermes-style Composer */
+.kp-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--ws-pad, var(--sp-4));
+  border-top: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.kp-composer-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-composer-meta,
+.kp-composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+@media (max-width: 1279px) {
+  .kp-chat-main {
+    overflow-y: auto;
+  }
+
+  .kp-chat-stage {
+    min-height: clamp(14rem, 38dvh, 22rem);
+  }
+
+  .kp-composer {
+    position: sticky;
+    bottom: 0;
+    z-index: var(--z-sticky);
+  }
+
+  /* On a short chat pane the sticky composer can cover every queue action. */
+  .kp-chat-main:has(.kp-queue-rows .kp-queue-row) > .kp-composer {
+    position: static;
+  }
+}
+
+/* A phone conversation: the message list is the one thing that scrolls, and
+   the composer is a single row under it: attach, the growing field, send.
+   Rows the composer adds (turn progress, attachments) sit above that row. */
+/* The history's first row, the toolbar, brings its own space, so the history starts at its top
+   edge and a section bar that sticks there hides everything scrolled under it. */
+.ap-shell[data-mobile="true"] .kp-chat-list {
+  padding-top: 0;
+}
+
+/* On a phone the closed waiting strip is its summary row, and that row is already a full touch
+   target. Opened, its list keeps a gap above the strip's bottom edge. */
+.ap-shell[data-mobile="true"] .kp-waiting-strip {
+  padding-block: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-waiting-strip[open] {
+  padding-bottom: var(--sp-2);
+}
+
+/* The first row of the history on a phone: quiet, and each control a full touch target. */
+.ap-shell[data-mobile="true"] .kp-chat-list > .kp-chat-toolbar {
+  justify-content: center;
+  padding-block: var(--sp-2);
+  border-bottom: none;
+  background: transparent;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list > .kp-chat-toolbar .btn-ghost {
+  height: auto;
+  min-height: var(--mobile-touch-target-min);
+}
+
+/* A phone reads a tool call by tapping it open: every row and control it taps is a full touch
+   target, and an opened section reads in the history's one scroll, not in a box of its own. */
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group-summary, .kp-block-summary, .kp-sub-summary),
+.ap-shell[data-mobile="true"] .kp-waiting-strip > .kp-activity-group-summary,
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-toggle-btn,
+.ap-shell[data-mobile="true"] .kp-chat-list .spv-collapsed-preview,
+.ap-shell[data-mobile="true"] .kp-scroll-bottom-btn {
+  min-height: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-toggle-btn {
+  height: auto;
+  min-width: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-pre {
+  max-height: none;
+}
+
+/* While a long section is read, its bar (copy, fold) stays at the top of the history. The card
+   clips instead of hiding its overflow, so it does not become the scroller the bar sticks to. */
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-card {
+  overflow-x: clip;
+}
+
+/* The bar covers the rows scrolling under it, so it paints the box (or transparent on a hairline row) over its underlay and card over the page. */
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background:
+    linear-gradient(var(--subbar-box, var(--card-inset-bg)), var(--subbar-box, var(--card-inset-bg))),
+    linear-gradient(var(--subbar-underlay, transparent), var(--subbar-underlay, transparent)),
+    linear-gradient(var(--card-fill, var(--card-bg)), var(--card-fill, var(--card-bg))),
+    var(--bg-0);
+}
+
+/* An opened group, of a run of turns or of one reply, lists its calls the way a settings list
+   does: rows parted by a hairline, not a box in a box. Each row is still its own touch target. */
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail {
+  gap: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail > .kp-block-card--tool {
+  padding: 0;
+  border-width: 0 0 1px;
+  border-color: var(--line-1);
+  border-radius: 0;
+  background: transparent;
+  --subbar-box: transparent;
+}
+
+/* Keep a subgroup's underlay on its direct hairline rows without letting it leak into nested .kp-block-card elements. */
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-tool-subgroup .kp-hierarchy-rail > .kp-block-card--tool {
+  --subbar-underlay: var(--card-inset-bg);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail > .kp-block-card--tool[open] {
+  padding-bottom: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail > .kp-block-card--tool:last-child {
+  border-bottom-width: 0;
+}
+
+/* The fold's own title says these are tool calls, so a row names the tool alone and leaves
+   the room to the preview of its input. */
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail .kp-tool-kind {
+  display: none;
+}
+
+/* A late or failed read is one row a phone can read past: the words, then the retry. */
+.ap-shell[data-mobile="true"] .kp-stage > .kp-read-notices {
+  margin: 0;
+  gap: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-stage > .kp-read-notices .kp-read-notice {
+  flex-wrap: nowrap;
+  padding: 0 0 0 var(--sp-3);
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer {
+  position: static;
+  flex-flow: row wrap;
+  align-items: flex-end;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .kp-composer > * {
+  flex: 1 1 100%;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-footer {
+  display: contents;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-meta,
+.ap-shell[data-mobile="true"] .kp-composer-actions {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: var(--sp-1);
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-meta {
+  order: 1;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer .kp-textarea {
+  order: 2;
+  flex: 1 1 0;
+  min-height: var(--mobile-touch-target-min);
+  max-height: 40dvh;
+  padding: var(--sp-2) var(--sp-3);
+  resize: none;
+  field-sizing: content;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-actions {
+  order: 3;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-send {
+  order: 1;
+}
+
+.kp-ctx-ring {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums slashed-zero;
+  color: var(--fg-2);
+}
+
+.kp-ring-svg {
+  width: 22px;
+  height: 22px;
+  transform: rotate(-90deg);
+}
+
+.kp-ring-track {
+  fill: none;
+  stroke: var(--line-1);
+  stroke-width: 3;
+}
+
+.kp-ring-fill {
+  fill: none;
+  stroke: var(--ok);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.kp-ring-fill[data-tone="warn"] { stroke: var(--warn); }
+.kp-ring-fill[data-tone="bad"] { stroke: var(--err); }
+.kp-ring-fill[data-tone="absent"] { stroke: var(--line-2); }

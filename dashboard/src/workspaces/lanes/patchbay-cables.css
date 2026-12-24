@@ -1,0 +1,385 @@
+/* ── Honest 4-State Temporal Silicone SVG Signal Curves ─────────────── */
+
+.pb-cables-svg {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.pb-cable {
+  --cord-color: var(--pb-orange);
+  transition: opacity 150ms ease;
+}
+
+.pb-cable--orange { --cord-color: var(--pb-orange); }
+.pb-cable--blue { --cord-color: var(--pb-blue); }
+.pb-cable--ochre { --cord-color: var(--pb-ochre); }
+.pb-cable--green { --cord-color: var(--pb-green); }
+
+.pb-cable-shadow {
+  fill: none;
+  stroke: var(--pb-shadow-cord);
+  stroke-width: 5;
+  stroke-linecap: round;
+  transform: translateY(1.6px);
+  pointer-events: none;
+}
+
+/* Recent activity keeps its halo. Only an observed change moves a packet. */
+.pb-cable-glow {
+  fill: none;
+  stroke: var(--cord-color);
+  stroke-width: 8;
+  stroke-linecap: round;
+  opacity: var(--pb-glow-alpha);
+  pointer-events: none;
+  transition: opacity 140ms ease, stroke-width 140ms ease;
+}
+
+.pb-cable-core {
+  fill: none;
+  stroke: var(--cord-color);
+  stroke-width: 3.3;
+  stroke-linecap: round;
+  pointer-events: none;
+  transition: stroke-width 120ms ease, opacity 120ms ease;
+}
+
+.pb-cable-sheen {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 0.95;
+  stroke-linecap: round;
+  opacity: 0.34;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+/* Keep the rack still while its status briefly names a pulse. */
+.pb-status-detail {
+  display: grid;
+  min-width: 0;
+  align-items: center;
+}
+
+.pb-status-detail > span { grid-area: 1 / 1; }
+
+.pb-status-detail:has([data-activity]) .pb-status-rest {
+  visibility: hidden;
+}
+
+.pb-activity-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.pb-activity-label:empty { display: none; }
+
+.pb-activity-label strong {
+  color: var(--pb-ink);
+  border-bottom: 2px solid var(--pb-green);
+  white-space: nowrap;
+}
+
+.pb-activity-label [data-activity="preview"] {
+  border-color: var(--pb-orange);
+  border-bottom-style: dashed;
+}
+
+/* At work: a running turn took a row this cable added. The band and the ring at the receiving end stay still
+   until that turn ends. They wear the colour of a busy Keeper's dot. */
+.pb-wire-work {
+  fill: none;
+  stroke: var(--pb-orange);
+  stroke-width: 15;
+  stroke-linecap: round;
+  opacity: 0.24;
+  pointer-events: none;
+}
+
+.pb-wire-work-end {
+  fill: none;
+  stroke: var(--pb-orange);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.pb-pulse-packet {
+  pointer-events: none;
+  offset-anchor: 0 0;
+  offset-rotate: auto;
+  visibility: hidden;
+  animation-name: pb-packet-travel;
+  animation-timing-function: linear;
+}
+
+.pb-pulse-packet[data-activity="observed"] { --cord-color: var(--pb-green); }
+.pb-pulse-packet[data-activity="preview"] { --cord-color: var(--pb-orange); }
+
+@keyframes pb-packet-travel {
+  from { offset-distance: 0%; visibility: visible; }
+  to { offset-distance: 100%; visibility: visible; }
+}
+
+/* State 2: `warm` (통과 이력) — crisp luminous static curve with subtle specular sheen */
+.pb-cable--warm .pb-cable-glow {
+  stroke-width: 7.5;
+  opacity: 0.2;
+}
+
+.pb-cable--warm .pb-cable-core {
+  stroke-width: 2.85;
+  opacity: 0.94;
+}
+
+.pb-cable--warm .pb-cable-sheen {
+  opacity: 0.28;
+}
+
+.pb-cable--warm .pb-cable-shadow {
+  stroke-width: 4.5;
+  opacity: 0.72;
+}
+
+/* State 3: `standby` (첫 신호 대기) — unmistakably visible calm silicone curve. `unknown` (통과 기록 모름) is
+   drawn the same: the record says nothing of the cord, and its word says why. */
+.pb-cable--standby .pb-cable-glow,
+.pb-cable--unknown .pb-cable-glow {
+  stroke-width: 6.5;
+  opacity: 0.14;
+}
+
+.pb-cable--standby .pb-cable-core,
+.pb-cable--unknown .pb-cable-core {
+  stroke-width: 2.35;
+  opacity: 0.74;
+}
+
+.pb-cable--standby .pb-cable-sheen,
+.pb-cable--unknown .pb-cable-sheen {
+  opacity: 0.2;
+}
+
+.pb-cable--standby .pb-cable-shadow,
+.pb-cable--unknown .pb-cable-shadow {
+  stroke-width: 4;
+  opacity: 0.45;
+}
+
+.pb-cable--standby .pb-plug-dot,
+.pb-cable--unknown .pb-plug-dot {
+  opacity: 0.88;
+}
+
+.pb-cable--standby .pb-plug-ring,
+.pb-cable--unknown .pb-plug-ring {
+  opacity: 0.48;
+}
+
+/* `silent` (울리지 않음): the server says nothing rings the sending jack, so the cord is drawn broken. */
+.pb-cable--silent .pb-cable-core {
+  stroke-width: 1.6;
+  stroke-dasharray: 2 6;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+
+.pb-cable--silent .pb-cable-shadow {
+  opacity: 0.18;
+}
+
+.pb-cable--silent .pb-plug-dot {
+  opacity: 0.45;
+}
+
+/* `undelivered` (전하지 않음): the cord did not make a delivery and has made none since, so it is drawn cut. */
+.pb-cable--undelivered .pb-cable-core {
+  stroke-width: 2.2;
+  stroke-dasharray: 12 7;
+  opacity: 0.88;
+}
+
+/* State 4: `blocked` (차단됨) — muted dashed line + circular (×) */
+.pb-cable--closed .pb-cable-core {
+  stroke: var(--pb-closed);
+  stroke-width: 1.65;
+  stroke-dasharray: 4 4;
+}
+
+.pb-cable--closed .pb-cable-shadow {
+  opacity: 0;
+}
+
+/* Unsaved draft long-dash */
+.pb-cable--unsaved .pb-cable-core {
+  stroke-dasharray: 8 4;
+}
+
+/* A new cord from a jack nothing rings keeps the broken dash that says so. */
+.pb-cable--unsaved.pb-cable--silent .pb-cable-core {
+  stroke-dasharray: 2 6;
+}
+
+.pb-cable--hovered .pb-cable-core,
+.pb-cable--selected .pb-cable-core,
+.pb-cable--focused .pb-cable-core,
+.pb-cable--pulsing .pb-cable-core {
+  stroke-width: 4.1;
+  opacity: 1;
+}
+
+.pb-cable--hovered .pb-cable-glow,
+.pb-cable--selected .pb-cable-glow,
+.pb-cable--focused .pb-cable-glow,
+.pb-cable--pulsing .pb-cable-glow {
+  stroke-width: 10.5;
+  opacity: var(--pb-glow-hot);
+}
+
+.pb-cable[data-activity="preview"] .pb-cable-sheen {
+  stroke-dasharray: 6 4;
+}
+
+.pb-cable--dimmed:not(:focus-within) { opacity: 0.12; }
+
+.pb-plug-ring {
+  fill: none;
+  stroke: var(--cord-color);
+  stroke-width: 1.35;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.pb-plug-dot {
+  fill: var(--cord-color);
+  stroke: var(--pb-chassis-bg);
+  stroke-width: 1.1;
+  pointer-events: none;
+}
+
+.pb-cable--closed .pb-plug-dot { fill: var(--pb-closed); }
+.pb-cable--closed .pb-plug-ring { stroke: var(--pb-closed); opacity: 0.35; }
+
+.pb-comet-tail {
+  fill: var(--pb-bead-fill);
+  opacity: 0.88;
+}
+
+.pb-bead-halo {
+  fill: var(--cord-color);
+  opacity: 0.56;
+}
+
+.pb-bead {
+  fill: var(--pb-bead-fill);
+  stroke: var(--cord-color);
+  stroke-width: 1.9;
+}
+
+.pb-dir-arrow polygon {
+  pointer-events: none;
+  stroke: var(--pb-chassis-bg);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  fill: var(--cord-color);
+}
+
+.pb-dir-arrow--warm polygon { opacity: 0.95; }
+.pb-dir-arrow--standby polygon,
+.pb-dir-arrow--unknown polygon { opacity: 0.82; }
+.pb-dir-arrow--silent polygon { opacity: 0.48; }
+.pb-dir-arrow--undelivered polygon { opacity: 0.95; }
+
+.pb-stop-mark circle {
+  fill: var(--pb-chassis-bg);
+  stroke: var(--pb-closed);
+  stroke-width: 1.5;
+}
+
+.pb-stop-mark line {
+  stroke: var(--pb-closed);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.pb-cable-label { pointer-events: none; }
+
+.pb-cable-label rect {
+  fill: var(--pb-tag-bg);
+  stroke: var(--cord-color);
+  stroke-width: 1.25;
+}
+
+.pb-cable-label text {
+  fill: var(--pb-ink);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pb-cable-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  stroke-linecap: round;
+  cursor: pointer;
+  pointer-events: stroke;
+}
+
+.pb-cable-hit:focus { outline: none; }
+
+.pb-cable-hit:focus-visible {
+  outline: none;
+  stroke: color-mix(in srgb, var(--pb-blue) 28%, transparent);
+  stroke-width: 9;
+}
+
+.pb-chassis[data-patching="true"] .pb-cable-hit { pointer-events: none; }
+
+.pb-ghost-path {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-dasharray: 6 4;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.pb-ghost--ok .pb-ghost-path { stroke: var(--pb-green); }
+.pb-ghost--ok .pb-ghost-dot { fill: var(--pb-green); }
+.pb-ghost--bad .pb-ghost-path { stroke: var(--pb-orange); }
+.pb-ghost--bad .pb-ghost-dot { fill: var(--pb-orange); }
+
+.pb-popover--walkthrough {
+  --pm-preferred-width: 380px;
+  --pm-preferred-height: 520px;
+}
+
+.pb-practice {
+  color: var(--pb-ink-soft);
+  font-size: var(--fs-12);
+}
+
+.pb-practice .pb-btn { text-decoration: none; }
+.pb-practice .pb-btn--quiet { margin-inline-start: auto; }
+.pb-practice p { margin: 0; line-height: 1.5; }
+
+.ap-shell[data-mobile="true"] .pb-practice-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+
+.ap-shell[data-mobile="true"] .pb-practice-row .tnum {
+  grid-area: 1 / 2;
+  text-align: end;
+}
+
+.ap-shell[data-mobile="true"] .pb-practice-row .pb-header-line {
+  grid-area: 2 / 1;
+  gap: var(--sp-1);
+}
+
+.ap-shell[data-mobile="true"] .pb-practice-row .pb-btn--quiet { grid-area: 2 / 2; }

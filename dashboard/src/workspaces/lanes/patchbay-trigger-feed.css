@@ -1,0 +1,101 @@
+/* ── Live Trigger & Webhook Activity Feed ── */
+.pb-logs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.pb-logs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.pb-logs-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.pb-logs-select {
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--fg-1);
+  font-size: var(--fs-11);
+}
+.pb-logs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.pb-log-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+.pb-log-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.pb-log-row-left,
+.pb-log-row-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+.pb-log-binding {
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.pb-log-time {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.pb-log-receipt-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding-top: var(--sp-1);
+  border-top: 1px solid var(--line-1);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+  min-width: 0;
+}
+.pb-receipt-pre {
+  margin: 0;
+  padding: var(--sp-2);
+  max-height: 20rem;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--fs-11);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pb-logs-more {
+  display: flex;
+  justify-content: center;
+}

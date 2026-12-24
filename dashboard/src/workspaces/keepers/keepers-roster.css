@@ -1,0 +1,511 @@
+/* ── Left 260px Virtualized Roster ── */
+.kp-roster {
+  container: keeper-roster / inline-size;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.kp-roster:focus-within {
+  border-right-color: color-mix(in oklch, var(--focus) 55%, var(--line-2));
+  box-shadow: inset 0 2px 0 0 color-mix(in oklch, var(--focus) 45%, transparent);
+}
+
+.kp-roster-head {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-bottom: 1px solid var(--line-1);
+  min-width: 0;
+}
+
+.kp-roster-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 32px;
+}
+
+.kp-roster-title {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--fg-1);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.kp-roster-title-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-roster-late {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* A phone's roster head: search, sort and create in one row. */
+.kp-roster-find {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-roster-find > .kp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kp-roster-find > .kp-roster-sort {
+  flex: none;
+  width: auto;
+}
+
+.kp-roster-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-roster-top .btn-primary {
+  flex: none;
+  height: var(--btn-h, 32px);
+  min-height: var(--btn-h, 32px);
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-12);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.kp-input {
+  width: 100%;
+  min-height: var(--btn-h);
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--field-radius);
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--input-fg);
+  font-size: var(--fs-12);
+}
+
+.kp-input:focus {
+  outline: none;
+  border-color: var(--input-border-focus);
+  background: var(--input-bg-focus);
+  box-shadow: var(--focus-ring);
+}
+
+.kp-textarea {
+  width: 100%;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--field-border);
+  border-radius: var(--field-radius);
+  background: var(--field-bg);
+  color: var(--input-fg);
+  font-size: var(--fs-13);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+
+.kp-textarea:focus {
+  outline: none;
+  border-color: var(--input-border-focus);
+  background: var(--input-bg-focus);
+  box-shadow: var(--focus-ring);
+}
+
+.kp-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  overflow: hidden;
+  transition: border-color var(--t-fast) var(--ease);
+}
+
+.kp-modes.kp-scope-modes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.kp-roster-head .kp-modes:not(.kp-scope-modes) {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.kp-roster-head .kp-mode-btn {
+  flex: 1 0 auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.kp-modes:focus-within {
+  border-color: var(--focus);
+}
+
+.kp-mode-btn {
+  padding: var(--sp-1) var(--sp-2);
+  border: none;
+  background: transparent;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.25;
+}
+
+.kp-mode-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -4px;
+}
+
+.kp-mode-btn[aria-pressed="true"] {
+  background: var(--selection-bg);
+  box-shadow: inset 0 -2px var(--focus);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kp-roster-list {
+  flex: none;
+  min-width: 0;
+}
+
+.vlist.kp-roster-list {
+  flex: 1 1 auto;
+  min-height: clamp(120px, 40dvh, 180px);
+}
+
+/* In landscape the header, group bar and deletion history can exceed the
+   visible height. Let the page move past them while the virtual list keeps
+   its own viewport for measuring rows. */
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .kp-workspace-shell[data-keeper-pane="list"] {
+    overflow-y: auto;
+  }
+
+  .kp-workspace-shell[data-keeper-pane="list"] > .kp-root {
+    container-type: inline-size;
+    flex: 1 0 auto;
+    height: auto;
+  }
+}
+
+@container keeper-roster (min-width: 33rem) {
+  .kp-roster-head {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+  }
+
+  /* Without the scope row beside it, the phone's one row takes the whole width. */
+  .kp-roster-head:not(:has(> .kp-scope-modes)) > .kp-roster-find {
+    grid-column: 1 / -1;
+  }
+}
+
+.ap-shell[data-mobile="true"] .kp-roster-top .btn-primary {
+  min-height: var(--mobile-touch-target-min);
+}
+
+.kp-roster-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  height: 60px;
+  padding: var(--sp-2) var(--sp-3);
+  border: none;
+  border-bottom: 1px solid var(--line-1);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.kp-roster-row:hover {
+  background: var(--bg-2);
+}
+
+.kp-roster-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.kp-roster-row[data-selected="true"] {
+  background: var(--selection-bg);
+  box-shadow: inset var(--sp-1) 0 0 var(--focus);
+}
+
+.kp-roster-row[data-selected="true"]:focus-visible {
+  box-shadow: inset var(--sp-1) 0 0 var(--focus), inset 0 0 0 2px var(--focus);
+}
+
+.kp-roster:not(:focus-within) .kp-roster-row[data-selected="true"],
+.ap-shell[data-window-focused="false"] .kp-roster-row[data-selected="true"] {
+  background: var(--selection-bg-inactive);
+}
+
+/* A phone lists the Keepers with no chat beside them, the way a message list
+   does: the Keeper the wide layout picks to fill its stage is no choice there. */
+.ap-shell[data-mobile="true"] [data-keeper-pane="list"] .kp-roster-row[data-selected="true"]:not(:focus-visible) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.kp-roster-avatar {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.kp-status-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-circle);
+  border: 1.5px solid var(--bg-1);
+  background: var(--idle);
+}
+
+.kp-status-dot[data-tone="ok"] { background: var(--ok); }
+.kp-status-dot[data-tone="warn"] { background: var(--warn); }
+.kp-status-dot[data-tone="bad"] { background: var(--err); }
+.kp-status-dot[data-tone="brass"] { background: var(--brass-1); }
+
+/* Two lines, each cut where it runs out: the name beside the context pill,
+   and what the Keeper is doing beside the small label of the chosen mode. */
+.kp-roster-text,
+.kp-roster-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kp-roster-right {
+  flex: none;
+}
+
+.kp-roster-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-roster-line > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kp-roster-name {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-roster-sub {
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-roster-line > .kp-pill {
+  flex-shrink: 0;
+}
+
+/* What a Keeper is connected to: the channels it is bound through, then its attached services. One box,
+   so the narrow row below places the two strips together. */
+.kp-roster-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+@container keeper-roster (max-width: 260px) {
+  .kp-roster-row {
+    height: auto;
+    min-height: 60px;
+  }
+
+  /* The third row holds the context pill and the side label, and the marks of what the Keeper is
+     connected to take a fourth. Beside the label they cut it: measured on a roster 252px wide, four
+     channel marks and a count left a group label 10px of the 78px it needs, and on one 200px wide four
+     marks ran 13px past the text column. */
+  .kp-roster-text {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .kp-roster-line {
+    display: contents;
+  }
+
+  .kp-roster-name,
+  .kp-roster-state {
+    grid-column: 1 / -1;
+  }
+
+  .kp-roster-name {
+    grid-row: 1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .kp-roster-state {
+    grid-row: 2;
+  }
+
+  .kp-roster-line > .kp-pill {
+    grid-area: 3 / 1;
+    justify-self: start;
+  }
+
+  .kp-roster-line > .kp-roster-marks {
+    grid-area: 4 / 1 / auto / -1;
+    justify-self: start;
+    margin-block-start: var(--sp-1);
+  }
+
+  /* Named through its line so the cap below outranks the wide row's fixed cap further down: the label
+     then shrinks to the room the context pill leaves and is cut there, and never runs over it. */
+  .kp-roster-line > .kp-roster-side {
+    grid-area: 3 / 2;
+    justify-self: end;
+    max-width: 100%;
+  }
+}
+
+/* The state of a row: how long its turn has run, kept whole, then what the
+   Keeper is doing in the room that is left. */
+.kp-roster-state {
+  display: flex;
+  align-items: baseline;
+}
+
+.kp-roster-state > [data-roster-state] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kp-roster-elapsed {
+  flex: none;
+  white-space: pre;
+}
+
+.kp-roster-state[data-in-turn] > .kp-roster-elapsed {
+  color: var(--fg-2);
+}
+
+/* The line of a Keeper in a turn: what the turn is doing, how many more calls
+   are open, how much waits. A part is drawn whole or not at all: one that
+   does not fit drops to a second line, and the line shows one. The last part
+   is the first to go. */
+.kp-roster-turn {
+  display: flex;
+  flex-wrap: wrap;
+  line-height: var(--lh-body);
+  block-size: calc(1em * var(--lh-body));
+  color: var(--fg-2);
+}
+
+.kp-roster-turn span {
+  flex: none;
+  white-space: pre;
+}
+
+/* Words are kept whole before the parts after them, and cut at their end
+   only when they are alone on the line and still longer than it. */
+.kp-roster-turn > .kp-roster-words {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A tool's name makes room for the parts after it before any of them is left
+   out: its front gives way, down to the room set on the element, and its end
+   stays. */
+.kp-roster-turn > .kp-roster-tool {
+  display: flex;
+  flex-grow: 1;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: max-content;
+  overflow: hidden;
+}
+
+.kp-roster-tool > .kp-roster-tool-front {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A failed waiting read cannot drop off the line as if zero items waited:
+   put its short marker first (flex: none) and let the words after it shrink
+   within the remaining room on the same line. */
+.kp-roster-turn > .kp-roster-waiting-unread {
+  flex: none;
+  color: var(--warn-fg);
+}
+
+.kp-roster-turn[data-waiting-unread="true"] > .kp-roster-words {
+  flex: 1 1 0;
+  max-width: max-content;
+}
+
+.kp-roster-waiting {
+  color: var(--fg-3);
+}
+
+.kp-roster-side {
+  flex-shrink: 0;
+  max-width: 104px;
+}

@@ -1,0 +1,592 @@
+/* ── Right Active Keeper Detail Stage ── */
+.kp-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  transition: box-shadow var(--t-fast) var(--ease);
+}
+
+.kp-stage:focus-within {
+  box-shadow: inset 0 2px 0 0 color-mix(in oklch, var(--focus) 45%, transparent);
+}
+
+.kp-hero {
+  container: keeper-heading / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--ws-pad, var(--sp-4)) 0;
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .kp-hero {
+  padding-bottom: var(--sp-3);
+}
+
+.kp-hero-top {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+/* The Keeper header has two columns: who the Keeper is, and what can be done to it. The pills wrap
+   inside the first column, so marks that arrive late grow the header downward and never push the
+   controls off the name's row. The Personal Keeper header keeps the wrapping row: its runtime picker
+   is wider than the lifecycle controls and would squeeze the name to nothing beside it. */
+.kp-hero-top.kp-hero-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.kp-hero-id {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+/* 48px portrait.png with subtle Candle Brass 14% aura */
+.kp-hero-portrait-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+  border-radius: var(--radius-circle);
+  background: var(--brass-soft);
+  border: 1.5px solid var(--brass-border);
+  box-shadow: 0 0 0 4px var(--brass-soft);
+  flex-shrink: 0;
+}
+
+.kp-hero-portrait-img {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-circle);
+  object-fit: cover;
+  display: block;
+  background: var(--bg-2);
+}
+
+.kp-hero-portrait-sigil {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-circle);
+  background: var(--bg-3);
+  color: var(--brass-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-16);
+  font-weight: 700;
+}
+
+.kp-hero-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-hero-name {
+  margin: 0;
+  font-size: var(--fs-20);
+  font-weight: 600;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-pill[data-ctx="true"] {
+  min-width: 80px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  overflow: hidden;
+}
+
+
+/* One container for the channels, the attached services and the Add-ons, drawn like the pills
+   beside it. The groups inside are parted by the hairlines their own sheets draw. */
+.kp-hero-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-height: var(--chip-h);
+  max-width: 100%;
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+}
+
+.kp-hero-links:empty {
+  display: none;
+}
+
+.kp-notice {
+  display: block;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh-body);
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+/* The roster's notice that the service marks or the channel marks did not read: the reason, then the
+   button that reads again. */
+.kp-identity-unread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.kp-identity-unread > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kp-read-notice {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.kp-read-notice > span {
+  min-width: 0;
+}
+
+.kp-read-notices {
+  display: grid;
+  gap: var(--sp-1);
+  flex: none;
+  min-width: 0;
+}
+
+.kp-stage > .kp-read-notices,
+.kp-stage > .kp-empty {
+  margin: var(--sp-2) var(--ws-pad, var(--sp-4));
+  max-height: 30dvh;
+  overflow-y: auto;
+}
+
+.kp-notice[data-tone="info"] { background: var(--info-soft); border-color: var(--info-border); color: var(--info-fg); }
+.kp-notice[data-tone="ok"] { background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok-fg); }
+.kp-notice[data-tone="warn"] { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn-fg); }
+.kp-notice[data-tone="bad"] { background: var(--err-soft); border-color: var(--err-border); color: var(--err-fg); }
+
+.kp-lifecycle-bar {
+  --btn-h: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.kp-lifecycle-bar > .btn-primary,
+.kp-lifecycle-bar > .btn-ghost,
+.kp-lifecycle-bar > .kp-btn-danger,
+.kp-lifecycle-bar > .pm-wrap > .pm-trigger {
+  min-height: var(--btn-h, 32px);
+  height: var(--btn-h, 32px);
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-12);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.25;
+}
+
+/* The state menu's trigger is a control around a chip: the label is the chip, and the button
+   around it keeps the hit area a phone needs (44px) without drawing it. */
+.kp-meta-trigger {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--chip-fg);
+  cursor: pointer;
+}
+
+.kp-status-label {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  font-variant-numeric: tabular-nums slashed-zero;
+  white-space: nowrap;
+}
+
+.kp-status-label > span {
+  margin-inline-start: var(--sp-1);
+}
+
+.kp-status-waiting {
+  border-top: 1px solid var(--line-1);
+  padding-top: var(--sp-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.kp-status-waiting .kp-diag-lane-meta {
+  font: inherit;
+  color: var(--fg-2);
+}
+
+.kp-meta-trigger:hover {
+  color: var(--fg-1);
+}
+
+/* Hover tints the chip's own fill, so a toned label keeps its tone. */
+.kp-meta-trigger:hover .kp-status-label {
+  background-image: linear-gradient(var(--white-8), var(--white-8));
+}
+
+.kp-meta-trigger--bad {
+  color: var(--err-fg);
+}
+
+.kp-meta-trigger--bad .kp-status-label {
+  background: var(--err-soft);
+}
+
+.kp-meta-trigger--warn {
+  color: var(--warn-fg);
+}
+
+.kp-meta-trigger--warn .kp-status-label {
+  background: var(--warn-soft);
+}
+
+/* The stage clips its children. Keep the actions on the name's row at the right, and size both menus
+   against the whole header. */
+.kp-hero-top > .kp-lifecycle-bar {
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+/* Too narrow for both columns: the actions take their own row under the Keeper. They stay at the
+   right, where the more menu opens. */
+@container keeper-heading (max-width: 44rem) {
+  .kp-hero-top.kp-hero-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.kp-hero-top .pm-wrap {
+  position: static;
+}
+
+.kp-hero-top .kp-lifecycle-bar .pm-popover {
+  width: max-content;
+  min-width: 0;
+  max-width: min(20rem, 100%);
+}
+
+.kp-hero-top .pm-item {
+  flex-shrink: 0;
+}
+
+.kp-hero-top :is(.pm-item-label, .pm-item-desc) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.kp-hero-top .kp-meta-popover {
+  width: min(26rem, 100%);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  gap: var(--sp-2);
+}
+
+/* Keep the scrollable area below the header in the room the stage has
+   left. The header is the menu's containing block; the panes own its height. */
+.kp-hero-top .pm-popover {
+  max-height: min(360px, calc(100cqh - 100% - var(--sp-5)));
+}
+
+/* The rail and expanded groups can leave little room below the trigger
+   even on a desktop. Measure the panes after both have taken their space. */
+@container keeper-panes (max-width: 767px) or (max-height: 360px) {
+  .kp-stage {
+    overflow-y: auto;
+  }
+
+  .kp-stage > .kp-hero {
+    flex: none;
+  }
+
+  .kp-stage > .kp-body {
+    min-height: min(100%, clamp(14rem, 38dvh, 22rem));
+  }
+
+  .kp-hero-top .pm-popover[data-align] {
+    position: fixed;
+    inset: auto var(--sp-3) max(var(--sp-3), env(safe-area-inset-bottom));
+    width: auto;
+    max-width: 26rem;
+    max-height: min(60dvh, 360px);
+    margin-inline: auto;
+  }
+}
+
+.kp-meta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+
+.kp-meta-key {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  flex: none;
+}
+
+.kp-meta-val {
+  color: var(--fg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+/* The popover's answer to "is this Keeper fine": one sentence, then the one
+   step a person takes when there is one. */
+.kp-status-says {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.kp-status-says[data-tone="warn"] { color: var(--warn-fg); }
+.kp-status-says[data-tone="bad"] { color: var(--err-fg); }
+
+.kp-status-next {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.kp-diag-fold .kp-diag-body {
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.kp-diag-readings {
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.kp-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--button-danger-border);
+  background: var(--button-danger-bg);
+  color: var(--button-danger-fg);
+  font-size: var(--fs-12);
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.kp-btn-danger:hover:not(:disabled) {
+  background: var(--button-danger-bg-hover);
+}
+
+.kp-btn-danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kp-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  overflow-x: auto;
+  padding-block: var(--sp-1);
+  margin-block: calc(var(--sp-1) * -1);
+  min-width: 0;
+}
+
+.kp-detail-nav > .kp-tabs {
+  flex-wrap: wrap;
+}
+
+.kp-detail-nav .kp-tab {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: var(--sp-2);
+}
+
+/* On a named route the shell has the first row of this navigation, and on a phone the second row too. */
+[data-keeper-pane="detail"] .kp-detail-nav > :is(.kp-tabs, select),
+[data-keeper-pane="detail"] .kp-detail-nav:not(:has(> .kp-l2-bar)),
+.ap-shell[data-mobile="true"] [data-keeper-pane="detail"] .kp-detail-nav,
+.kp-detail-nav > select {
+  display: none;
+}
+
+/* The header has its own padding. */
+.kp-detail-nav > .kp-l2-bar {
+  padding: 0;
+}
+
+@container keeper-heading (max-width: 33rem) {
+  .kp-detail-nav > .kp-tabs { display: none; }
+  .kp-detail-nav > select { display: block; }
+}
+
+@container keeper-heading (max-width: 14rem) {
+  .kp-hero-portrait-ring { display: none; }
+}
+
+.ap-shell[data-mobile="true"] .kp-lifecycle-bar {
+  --btn-h: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .kp-hero :is(.pm-trigger, select) {
+  min-width: var(--mobile-touch-target-min);
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+/* Above a phone conversation the header is one row: health, the running turn, the status menu and
+   a way to stop the turn. The name is in the bar above; Ctx is beside the composer. */
+.kp-hero[data-compact="true"] {
+  gap: 0;
+  padding-block: 0;
+}
+
+.kp-hero[data-compact="true"] :is(.kp-hero-portrait-ring, .kp-hero-links, .kp-pill[data-ctx]),
+.kp-hero[data-compact="true"] .kp-lifecycle-bar > :not([data-interrupt]) {
+  display: none;
+}
+
+.kp-hero[data-compact="true"] .kp-hero-top.kp-hero-columns {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.kp-hero[data-compact="true"] .kp-pill-row {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* Each item keeps its own width, so a long row scrolls instead of folding the state menu into
+   lines. Only the running-turn sentence gives way and ends in an ellipsis, so the state menu
+   stays in view. */
+.kp-hero[data-compact="true"] .kp-pill-row > * {
+  flex: none;
+}
+
+.kp-hero[data-compact="true"] .kp-pill-row > [data-turn-pill] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.kp-hero[data-compact="true"] .kp-hero-top {
+  padding-block: var(--sp-0);
+}
+
+/* While the composer shows the running turn, the header does not say it again. On a phone on
+   its side the header sits in the shell's bar, outside the stage. */
+.ap-shell:has(.kp-stage .kp-turn-progress) .kp-hero[data-compact="true"] [data-turn-pill] {
+  display: none;
+}
+
+.kp-tab {
+  padding: var(--sp-2) var(--sp-3);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.kp-tab:hover {
+  color: var(--fg-1);
+}
+
+.kp-tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+  border-radius: var(--radius-xs);
+}
+
+.kp-tab[aria-selected="true"] {
+  color: var(--fg-1);
+  border-bottom-color: var(--focus);
+  font-weight: 600;
+}
+
+.kp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.kp-scroll-pane {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--ws-pad, var(--sp-4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  min-height: 0;
+}

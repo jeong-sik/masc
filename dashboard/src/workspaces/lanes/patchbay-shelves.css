@@ -1,0 +1,159 @@
+/* ── Matte Chassis, Facing Horizontal Shelves & Open Patch Corridor ─── */
+
+.pb-chassis {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  background: var(--pb-chassis-bg);
+  border: 1px solid var(--pb-hairline);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.pb-chassis[data-patching="true"] {
+  cursor: crosshair;
+}
+
+.pb-shelf {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: visible;
+  min-width: 0;
+  scrollbar-width: thin;
+  /* The "N more" cue scrolls the shelf through scrollBy; this makes that glide unless motion is reduced. */
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-shelf {
+    scroll-behavior: auto;
+  }
+}
+
+/* Zero-width sticky item at each end of a shelf: it holds the "N more" button without taking room.
+   The negative margin cancels the shelf's flex gap so the cards do not move. */
+.pb-shelf-cue {
+  position: sticky;
+  flex: none;
+  width: 0;
+  align-self: stretch;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.pb-shelf-cue[data-edge="start"] {
+  left: 0;
+  margin-right: -8px;
+}
+
+.pb-shelf-cue[data-edge="end"] {
+  right: 0;
+  margin-left: -8px;
+}
+
+.pb-shelf-more {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 11px;
+  background: var(--pb-surface);
+  color: var(--pb-ink);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--pb-popover-shadow);
+}
+
+.pb-shelf-more:hover {
+  background: var(--pb-surface-hover);
+}
+
+.pb-shelf-cue[data-edge="start"] .pb-shelf-more { left: 6px; }
+.pb-shelf-cue[data-edge="end"] .pb-shelf-more { right: 6px; }
+
+/* Railway-style bounded functional zones (headers strictly outside corridor) */
+.pb-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  /* Its cards shrink to fit the shelf before the shelf scrolls; past their narrowest the zone stops too,
+     so its border still holds them and the shelf scrolls. */
+  flex: 1 1 auto;
+  min-width: min-content;
+  border: 1px dashed var(--pb-hairline-strong);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--pb-surface) 32%, transparent);
+}
+
+.pb-zone--top {
+  padding: 4px 6px 5px;
+}
+
+.pb-zone--bot {
+  padding: 5px 6px 4px;
+}
+
+.pb-zone--fault {
+  flex: 0.45 0 auto;
+  border-color: color-mix(in srgb, var(--pb-orange) 44%, transparent);
+}
+
+.pb-zone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--pb-muted);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.pb-zone-head--bot {
+  padding-top: 1px;
+}
+
+.pb-zone-cards {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* A bottom card's jacks sit on its top edge, so a short card need not stretch to the tallest one:
+   with one busy Keeper card, every group card below the corridor was 367px tall and mostly empty. */
+.pb-zone--bot .pb-zone-cards {
+  align-items: flex-start;
+}
+
+.pb-corridor {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 82px;
+  min-height: 82px;
+  flex: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+.pb-corridor-hint {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--pb-muted);
+  opacity: 0.72;
+}

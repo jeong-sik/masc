@@ -163,6 +163,8 @@ You write each model once, however many accounts can answer it.
   when nobody knows the model's context, or when the model does not take the
   effort. The refusal appears on the step.
 - **Undo.** A save applies at once. `Undo` puts the previous settings back.
+  Disconnecting an account cannot be undone, and the screen says so before you
+  do it.
 - **Same words everywhere.** The dashboard, the terminal UI (`Ctrl+L`) and
   `masc models` read and write the same file, `runtime.toml`.
 
@@ -186,7 +188,8 @@ in a larger settings file.
 | Replace a model everywhere | 68 lines by hand | 5 presses | 5 presses, 1 field |
 
 MASC does not choose a model by price, difficulty or benchmark. It follows your
-order. Contexts are capped at 400,000 tokens unless you raise `max-context`.
+order. A new workspace caps contexts at 400,000 tokens, which you can change on
+the screen.
 
 ## Start here
 
@@ -211,8 +214,9 @@ run the download step separately and read the file before running it.
 
 ### Meet your first Keeper
 
-1. Run `masc setup` if the wizard didn't open. It ticks the CLI logins, API keys
-   and model servers it finds on this machine. Press Enter to connect them, or
+1. Run `masc setup` if the wizard didn't open. It ticks the CLI logins and API
+   keys it finds on this machine, and lists the model servers. Tick a server with
+   Space if you want it, then press Enter to connect what is ticked. You can also
    pick a service to sign in to or paste a key for. Setup then asks each account
    a question.
 2. Choose a sandbox. Setup prepares it, starts the workspace server and opens
@@ -436,7 +440,7 @@ live under `<base-path>/.masc/`.
 One Keeper's instructions and operational settings live in
 `.masc/config/keepers/<name>.toml`. Accounts and the order of [models](#models)
 are in `runtime.toml`. A new workspace has no Keeper; you create the first one
-on the Patchbay. A Keeper needs an account that answers and a sandbox before it
+on the Patchbay. A Keeper needs an order of models and a sandbox before it
 starts. Each Keeper can have its own role, Board interests, schedules and order
 of models.
 

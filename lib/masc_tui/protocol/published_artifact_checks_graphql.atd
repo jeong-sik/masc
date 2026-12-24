@@ -21,8 +21,14 @@ type artifact_check = {
   changed_at <json name="changedAt"> : string;
 }
 
+type artifact_check_diagnostic = {
+  file : string;
+  error : string;
+}
+
 type artifact_checks_listing = {
   checks : artifact_check list;
+  diagnostics : artifact_check_diagnostic list;
 }
 
 type artifact_checks_unavailable = {

@@ -82,7 +82,7 @@ let write_snapshot ~save state request reqd =
           let base_path = base_path_of state in
           let saved =
             match Prompt_preset.capture ~base_path ~name ~description with
-            | Error message -> Error (`Internal_server_error, message)
+            | Error message -> Error (`Bad_request, message)
             | Ok snapshot ->
               save ~base_path snapshot |> Result.map (fun () -> snapshot)
           in

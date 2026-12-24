@@ -13,8 +13,11 @@
       frontmatter. There is no in-code default
       registration API — prompts are added as files.
 
-    Persistence: {!persist_overrides} writes a versioned,
-    contract-bound envelope to [.masc/prompt_overrides.json];
+    Persistence: {!set_override_persisted} and the other
+    persisted mutations write a versioned,
+    contract-bound envelope to [.masc/prompt_overrides.json]
+    over what it holds ({!persisted_entries}), and refuse
+    when it does not read;
     {!restore_overrides} reapplies it through the same
     validation as {!set_override} — including the
     [{{ident}}] placeholder check, which applies even to
@@ -206,20 +209,16 @@ val clear_prompt_override : string -> unit
 (** Removes the override for [key] (no-op when absent).
     Falls back to file → default on next resolution. *)
 
-val persist_overrides : string -> (unit, string) result
-(** Writes the current override table to
-    [<base_path>/.masc/prompt_overrides.json] through an atomic replacement.
-    Returns an explicit error when the persistence boundary fails. *)
-
 val set_override_persisted :
   base_path:string ->
   string ->
   string ->
   (unit, persisted_mutation_error) result
 (** Validate an override the operator is writing now, bind it to the default
-    it replaces at this moment, atomically persist the complete candidate
-    table, then commit it to memory.  A persistence failure leaves the live
-    table unchanged. *)
+    it replaces at this moment, atomically persist it with the other
+    {!persisted_entries}, then commit it to memory.  When those do not read,
+    nothing is written.  A persistence failure leaves the live table
+    unchanged. *)
 
 val set_override_persisted_if_current :
   base_path:string ->
@@ -241,20 +240,22 @@ val restore_persisted_entry :
 
 val clear_prompt_override_persisted :
   base_path:string -> string -> (unit, string) result
-(** Atomically persist the candidate table without [key], then commit it to
-    memory.  A persistence failure leaves the live table unchanged. *)
+(** Atomically persist the {!persisted_entries} without [key], then commit it
+    to memory.  When those do not read, nothing is written.  A persistence
+    failure leaves the live table unchanged. *)
 
 val override_entries : unit -> Prompt_override_persistence.entry list
 (** The overrides in force. *)
 
-val persisted_entries : unit -> Prompt_override_persistence.entry list
-(** Everything the operator saved, applied or not.
+val persisted_entries :
+  base_path:string -> (Prompt_override_persistence.entry list, string) result
+(** Everything the operator saved, applied or not:
+    [<base_path>/.masc/prompt_overrides.json] as it is, or without that file
+    what this process holds of it. [Error] names a file that is there and does
+    not read.
 
     An override the restore holds back is still theirs, so this is what the
-    file is written from and what a snapshot has to capture: writing only the
-    entries in force turned "not applied" into "deleted" on the next write of
-    any key, and a preset autosave taken in that state captured nothing to
-    restore. *)
+    file is rewritten from and what a snapshot has to capture. *)
 
 val with_override_snapshot : (unit -> 'a) -> 'a
 (** Read a durable override snapshot while cooperating in-process override

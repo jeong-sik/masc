@@ -109,13 +109,8 @@ let meta_tbl = store.meta_tbl
    the prompt's current contract: an unknown key, an empty body, or a template
    variable the prompt no longer declares ([admit]). A changed default body is
    not a reason; that override stays in force. A refused override is still
-   the operator's text, so it is kept here rather than dropped. If the save
-   path read only the live table, the next write of any key -- a preset
-   restore, an unrelated override -- would rewrite the file without it.
-
-   So the two questions are kept apart. [override_tbl] answers what is in
-   force; this answers what the operator saved. The file is written from
-   both. *)
+   the operator's text: it stays in the file ([persisted_entries]), and it is
+   held here with the reason, for the catalog to show. *)
 let quarantine_tbl
     : (string, Prompt_override_persistence.entry * string) Hashtbl.t =
   Hashtbl.create 8
@@ -1034,19 +1029,31 @@ let override_entries () =
   with_mutex (fun () ->
       Hashtbl.fold (fun _ entry acc -> entry :: acc) override_tbl [])
 
-(* What the operator has saved, applied or not. This is what the file holds
-   and what a preset captures: an entry this process refuses is still the
-   operator's, and a snapshot taken while it is refused has to carry it or it
-   is not a snapshot of their configuration. *)
-let persisted_entries () =
-  with_mutex (fun () ->
-      let live = Hashtbl.fold (fun _ entry acc -> entry :: acc) override_tbl [] in
-      Hashtbl.fold
-        (fun key (entry, _reason) acc ->
-          if Hashtbl.mem override_tbl key then acc else entry :: acc)
-        quarantine_tbl
-        live)
+(* What the file holds, or [None] without one. *)
+let read_override_file ~base_path =
+  let path = overrides_path base_path in
+  (match Fs_compat.load_file_opt path with
+   | None -> Ok None
+   | Some content ->
+       Result.map Option.some (Prompt_override_persistence.of_string content)
+   | exception Sys_error message ->
+       Error (Prompt_override_persistence.Read_failed message))
+  |> Result.map_error (fun error ->
+         Printf.sprintf "%s does not read: %s" path
+           (Prompt_override_persistence.error_to_string error))
 
+(* What the operator has saved, applied or not: an entry this process refuses
+   is still the operator's. Every save writes the whole file from this list
+   and a preset captures it, so a file that does not read is an error here,
+   never an empty list. An operator can move such a file aside while the
+   server runs. What it held is then left only in this process, and the next
+   save writes it again. *)
+let persisted_entries ~base_path =
+  Result.map
+    (function
+      | Some entries -> entries
+      | None -> override_entries () @ quarantined_entries ())
+    (read_override_file ~base_path)
 
 let replace_override_entries entries =
   with_mutex (fun () ->
@@ -1064,14 +1071,12 @@ let upsert_override_entry
          not (String.equal current.key entry.key))
        entries
 
-let persist_overrides base_path =
-  with_override_mutation_lock (fun () ->
-      save_override_entries base_path (persisted_entries ()))
-
-(* Caller holds the override mutation lock. *)
-let commit_persisted_entry ~base_path (entry : Prompt_override_persistence.entry) =
-  let candidate = upsert_override_entry entry (persisted_entries ()) in
-  match save_override_entries base_path candidate with
+(* Caller holds the override mutation lock and read [persisted] under it. *)
+let commit_persisted_entry ~base_path ~persisted
+    (entry : Prompt_override_persistence.entry) =
+  match
+    save_override_entries base_path (upsert_override_entry entry persisted)
+  with
   | Error message -> Error (Persistence_error message)
   | Ok () ->
       (* Writing a key answers the question its quarantined version was
@@ -1084,53 +1089,51 @@ let commit_persisted_entry ~base_path (entry : Prompt_override_persistence.entry
 
 let set_override_persisted ~base_path key value =
   with_override_mutation_lock (fun () ->
-      match validated_override key value with
-      | Error message -> Error (Validation_error message)
-      | Ok entry -> commit_persisted_entry ~base_path entry)
+      match validated_override key value, persisted_entries ~base_path with
+      | Error message, _ -> Error (Validation_error message)
+      | Ok _, Error message -> Error (Persistence_error message)
+      | Ok entry, Ok persisted -> commit_persisted_entry ~base_path ~persisted entry)
 
 let set_override_persisted_if_current ~base_path ~expected key value =
   with_override_mutation_lock (fun () ->
-      let path = overrides_path base_path in
-      let current =
-        try
-          ignore (Unix.stat path);
-          Prompt_override_persistence.load ~path
-          |> Result.map (fun entries ->
-              List.find_map
-                (fun (entry : Prompt_override_persistence.entry) ->
-                  if String.equal entry.key key then Some entry.value else None)
-                entries)
-          |> Result.map_error Prompt_override_persistence.error_to_string
-        with
-        | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
-        | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
-      in
-      match current with
+      match persisted_entries ~base_path with
       | Error message -> Error (Persistence_error message)
-      | Ok current when current <> expected -> Ok false
-      | Ok _ ->
-          (match validated_override key value with
-          | Error message -> Error (Validation_error message)
-          | Ok entry -> Result.map (fun () -> true) (commit_persisted_entry ~base_path entry)))
+      | Ok persisted ->
+          let current =
+            List.find_map
+              (fun (entry : Prompt_override_persistence.entry) ->
+                if String.equal entry.key key then Some entry.value else None)
+              persisted
+          in
+          if current <> expected then Ok false
+          else
+            (match validated_override key value with
+            | Error message -> Error (Validation_error message)
+            | Ok entry ->
+                Result.map (fun () -> true)
+                  (commit_persisted_entry ~base_path ~persisted entry)))
 
 let restore_persisted_entry ~base_path entry =
   with_override_mutation_lock (fun () ->
-      match admitted_persisted_entry entry with
-      | Error message -> Error (Validation_error message)
-      | Ok entry -> commit_persisted_entry ~base_path entry)
+      match admitted_persisted_entry entry, persisted_entries ~base_path with
+      | Error message, _ -> Error (Validation_error message)
+      | Ok _, Error message -> Error (Persistence_error message)
+      | Ok entry, Ok persisted -> commit_persisted_entry ~base_path ~persisted entry)
 
 (* An explicit clear is an explicit intent, so it reaches the quarantined
    copy too. Nothing else removes one: a write of some other key must not
    decide the fate of a prompt the operator never mentioned. *)
 let clear_prompt_override_persisted ~base_path key =
   with_override_mutation_lock (fun () ->
-      let candidate =
-        persisted_entries ()
-        |> List.filter
-             (fun (entry : Prompt_override_persistence.entry) ->
-               not (String.equal entry.key key))
+      let saved =
+        Result.bind (persisted_entries ~base_path) (fun persisted ->
+            persisted
+            |> List.filter
+                 (fun (entry : Prompt_override_persistence.entry) ->
+                   not (String.equal entry.key key))
+            |> save_override_entries base_path)
       in
-      match save_override_entries base_path candidate with
+      match saved with
       | Error _ as error -> error
       | Ok () ->
           with_mutex (fun () ->
@@ -1149,34 +1152,26 @@ let record_override_restore_failure () =
   (Atomic.get restore_failure_observer) ()
 
 let restore_overrides base_path =
-  let path = overrides_path base_path in
   let failures, moved_keys =
     with_override_mutation_lock (fun () ->
       let candidate, failures, rejected_entries =
-        if not (Sys.file_exists path) then ([], [], [])
-        else
-          match Prompt_override_persistence.load ~path with
-          | Error error ->
-              (* The file itself did not parse, so there are no entries to
-                 hold. Nothing is written back from here, so what is on disk
-                 stays for an operator to look at. *)
-              ( [],
-                [
-                  ( None,
-                    Prompt_override_persistence.error_to_string error );
-                ],
-                [] )
-          | Ok entries ->
-              List.fold_left
-                (fun (accepted, rejected, held)
-                     (entry : Prompt_override_persistence.entry) ->
-                  match admitted_persisted_entry entry with
-                  | Ok admitted -> (admitted :: accepted, rejected, held)
-                  | Error reason ->
-                      ( accepted,
-                        (Some entry.key, reason) :: rejected,
-                        (entry, reason) :: held ))
-                ([], [], []) entries
+        match read_override_file ~base_path with
+        | Error message ->
+            (* The file itself did not read, so there are no entries to hold.
+               What is on disk stays for an operator to look at: a save refuses
+               the same file. *)
+            ([], [ (None, message) ], [])
+        | Ok entries ->
+            List.fold_left
+              (fun (accepted, rejected, held)
+                   (entry : Prompt_override_persistence.entry) ->
+                match admitted_persisted_entry entry with
+                | Ok admitted -> (admitted :: accepted, rejected, held)
+                | Error reason ->
+                    ( accepted,
+                      (Some entry.key, reason) :: rejected,
+                      (entry, reason) :: held ))
+              ([], [], []) (Option.value entries ~default:[])
       in
       (* Commit the fully validated candidate before invoking observers.  A
          faulty observer must not leave a pre-existing stale override live. *)
@@ -1262,18 +1257,9 @@ let promote_file_edit ~base_path ~file ~embedded ~edited =
           | [] when String.equal value "" ->
               not_promotable "the edited body is empty"
           | [] ->
-              let path = overrides_path base_path in
               with_override_mutation_lock (fun () ->
-                  let saved =
-                    if Sys.file_exists path then
-                      Prompt_override_persistence.load ~path
-                    else Ok []
-                  in
-                  match saved with
-                  | Error error ->
-                      not_promotable
-                        ("prompt_overrides.json does not read: "
-                        ^ Prompt_override_persistence.error_to_string error)
+                  match persisted_entries ~base_path with
+                  | Error message -> not_promotable message
                   | Ok entries -> (
                       match
                         List.find_opt

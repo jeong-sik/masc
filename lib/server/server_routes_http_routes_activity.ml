@@ -700,13 +700,10 @@ let add_routes router =
                   (`Assoc [ ("ok", `Bool false); ("error", `String message) ])
               | Error (Server_prompt_override_mutation.Persistence message) ->
                 Log.Pages.error "prompt override persist failed: %s" message;
-                respond_json_value_with_cors ~status:`Internal_server_error
+                (* Nothing was written: a 5xx would say that it may have been. *)
+                respond_json_value_with_cors ~status:`Bad_request
                   request
                   reqd
-                  (`Assoc
-                     [
-                       ("ok", `Bool false);
-                       ("error", `String "prompt override persistence failed");
-                     ]))
+                  (`Assoc [ ("ok", `Bool false); ("error", `String message) ]))
          )
        )

@@ -494,16 +494,17 @@ let held = function
 
 let snapshot_over runtime ~base_path ~name ~description =
   let assignments, lanes = held runtime in
+  (* Everything the operator saved, not only what is in force. A
+     snapshot taken while an override is refused has to carry it, or
+     the autosave a restore takes for safety is empty in exactly the
+     case it was meant for. *)
+  let* prompt_overrides = Prompt_registry.persisted_entries ~base_path in
   let+ instructions = capture_instructions ~base_path in
   { name
   ; description
   ; created_at = Types_core.now_iso ()
   ; default_revisions = Some (Prompt_registry.default_revisions ())
-    (* Everything the operator saved, not only what is in force. A
-       snapshot taken while an override is refused has to carry it, or
-       the autosave a restore takes for safety is empty in exactly the
-       case it was meant for. *)
-  ; prompt_overrides = Prompt_registry.persisted_entries ()
+  ; prompt_overrides
   ; instructions
   ; assignments
   ; lanes

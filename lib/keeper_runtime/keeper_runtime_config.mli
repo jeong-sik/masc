@@ -152,6 +152,11 @@ type validation_report =
   ; issues : validation_issue list
   }
 
+val retired_account_tables : string list
+(** Tables under [\[providers.<account>\]] that an earlier version wrote and
+    nothing reads any more. {!validate_doc} warns of one a file still holds, and
+    the reader of the accounts passes over it. *)
+
 val validate_doc : Keeper_toml_loader.toml_doc -> validation_report
 (** Every owned key against its registry row: the type, the range, and what
     the row says the value has to mean

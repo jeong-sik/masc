@@ -6,10 +6,8 @@ import { pushShellToast } from '../../shell/shell-state'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch, type UnsavedPatch } from './patchbay-drafts'
 import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 import type { PatchOnRack, RackDraft } from './patchbay-rack-draft'
-import { clonePatch } from './patchbay-rack-helpers'
+import { clonePatch, NO_PATCHES } from './patchbay-rack-helpers'
 import { BASIC_HANDOFF_TRACK, createHandoffExample, createWalkthroughSandboxPatch } from './patchbay-walkthrough'
-
-const NO_PATCHES: readonly PatchbayPatch[] = []
 
 /** The patch that was being edited when the rack was last left, read once per mount. */
 export function useRestoredPatch(practice: PatchbayPractice | null): UnsavedPatch | undefined {

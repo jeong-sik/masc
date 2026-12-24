@@ -29,6 +29,12 @@ import {
   type PatchbayToolPort,
 } from './patchbay-model'
 
+// One empty list each, so a rack with nothing read yet keeps handing its memos the same value.
+export const NO_PATCHES: readonly PatchbayPatch[] = []
+export const NO_CABLES: readonly PatchbayCable[] = []
+export const NO_UTILITIES: PatchbayPatch['utilities'] = []
+export const NO_OUT_JACKS: readonly PatchbayOutJack[] = []
+
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'] as const
 export const VISIBLE_FLOW_CHIPS_DEFAULT = 4
 
@@ -232,12 +238,12 @@ export function formatSlugTitle(slug: string): string {
     .join(' ')
 }
 
-/** The button that opens or folds the jacks a card keeps behind it. */
 /** Each group's name by its id. A group with no name is called by its id, spaced out. */
 export function groupNames(groups: readonly PatchbayGroup[]): ReadonlyMap<string, string> {
   return new Map(groups.map((g) => [g.id, g.name || formatSlugTitle(g.id)]))
 }
 
+/** The button that opens or folds the jacks a card keeps behind it. */
 export function foldLabel(expanded: boolean, hidden: number): string {
   return expanded ? '접기' : `+${hidden} 잭`
 }

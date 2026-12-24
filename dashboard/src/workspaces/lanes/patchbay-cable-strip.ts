@@ -3,6 +3,7 @@
 import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { CablePassageLog, type ReadCablePassages } from './patchbay-cable-passages'
+import type { ChannelNames } from './patchbay-channel-filter'
 import { ConnectorFilter } from './patchbay-connector-filter'
 import {
   bringsOwnerMentions,
@@ -29,6 +30,7 @@ import {
   renderPatchbayGateBuilder,
   type GateBuilderContext,
 } from './patchbay-rack-helpers'
+import type { SlackAppChannels } from './patchbay-slack-channels'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 
 type CableFields = Partial<PatchbayCable>
@@ -51,6 +53,9 @@ export interface CableStripProps {
   readonly tools: readonly PatchbayToolPort[]
   /** Who the approval rules know as writers, for a connector filter. */
   readonly writers: readonly string[]
+  /** The channels of the Slack app whose owner this cable's posts call; undefined while they are not read. */
+  readonly slackChannels: SlackAppChannels | undefined
+  readonly channelNames: ChannelNames
   readonly gateChoices: GateBuilderContext
   readonly groupNameById: ReadonlyMap<string, string>
   readonly utilById: ReadonlyMap<string, PatchbayUtility>
@@ -197,6 +202,7 @@ export function CableStrip(props: CableStripProps) {
         <${OwnerMentionChannels}
           value=${cable.whenFilter}
           disabled=${locked}
+          channels=${props.slackChannels}
           onChange=${(whenFilter: string) => onChange({ whenFilter })}
         />
       `}
@@ -240,6 +246,7 @@ export function CableStrip(props: CableStripProps) {
           recordOldestAt=${passages.oldestAt}
           unreadableLines=${passages.unreadableLines}
           read=${passages.read}
+          channelNames=${props.channelNames}
           nowSec=${props.nowSec}
         />
       `}

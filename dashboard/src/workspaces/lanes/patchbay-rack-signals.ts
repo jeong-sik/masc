@@ -7,10 +7,10 @@ import {
   formatCableWorkKo,
   type GateEvalContext,
   type PatchbayCable,
-  type PatchbayOutJack,
   type PatchbayPatch,
 } from './patchbay-model'
 import type { RackCables } from './patchbay-rack-cables'
+import { NO_OUT_JACKS, NO_UTILITIES } from './patchbay-rack-helpers'
 import type { RackSandbox } from './patchbay-rack-sandbox'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import { jackRingsFor } from './patchbay-rack-status'
@@ -21,9 +21,6 @@ import {
   type SignalPreview,
 } from './patchbay-signal-preview'
 import { HANDOFF_SOURCE, type WalkthroughProgress } from './patchbay-walkthrough'
-
-const NO_JACKS: readonly PatchbayOutJack[] = []
-const NO_UTILITIES: PatchbayPatch['utilities'] = []
 
 export interface RackSignals {
   /** Whether something rings each out jack, as the server answers it. A jack it does not offer stays unknown. */
@@ -55,7 +52,7 @@ export function useRackSignals(input: {
   const { epoch, practice, store, draft, sandbox, visibleCables, gateContext, drawn } = input
   const { savedPatchId, savedPatch, savedCables, cables } = input.wiring
   const { lastRead, nowSec } = store
-  const outJacks = store.snapshot?.outJacks ?? NO_JACKS
+  const outJacks = store.snapshot?.outJacks ?? NO_OUT_JACKS
   const patchId = draft?.id ?? null
   // The saved patch on the rack answers for its own cables' jacks; a jack it does not name falls back on the snapshot.
   const producedByJack = useMemo(() => jackRingsFor(outJacks, savedCables), [outJacks, savedCables])

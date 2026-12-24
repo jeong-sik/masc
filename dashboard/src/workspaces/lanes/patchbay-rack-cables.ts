@@ -5,9 +5,8 @@ import { cablesWithActivity } from './patchbay-cable-activity'
 import { cableSignature, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import type { RackDraft } from './patchbay-rack-draft'
+import { NO_CABLES } from './patchbay-rack-helpers'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
-
-const NO_CABLES: readonly PatchbayCable[] = []
 
 export interface RackCables {
   /** The saved patch the rack shows; null for a new draft, a preset and a walkthrough. */

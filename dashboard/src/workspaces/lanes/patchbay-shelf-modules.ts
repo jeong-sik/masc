@@ -30,6 +30,7 @@ import {
   keepersWiredBy,
   mergeWiredAddons,
   mergeWiredTools,
+  NO_OUT_JACKS,
   scheduleKey,
   toolKey,
   utilityKey,
@@ -39,8 +40,6 @@ import {
 import { onShelf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
 import { onlyReviews } from './patchbay-walk-card'
 import { mergeWalkthroughTools, type WalkthroughTrack } from './patchbay-walkthrough'
-
-const NO_OUT_JACKS: readonly PatchbayOutJack[] = []
 
 /** A source of the workspace's own events, by its module address. */
 export interface DomainSource {

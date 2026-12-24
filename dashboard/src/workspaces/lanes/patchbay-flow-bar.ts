@@ -4,7 +4,9 @@ import type { Ref } from 'react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { CableFocus } from './patchbay-cable-focus'
+import { channelFilterLabel, type ChannelNames } from './patchbay-channel-filter'
 import {
+  bringsOwnerMentions,
   cableFlowStateLabel,
   formatCableRecordKo,
   type CableFlowState,
@@ -56,6 +58,7 @@ export interface FlowBarProps {
   readonly chips: readonly FlowSummaryChip[]
   readonly cables: readonly PatchbayCable[]
   readonly states: ReadonlyMap<string, CableFlowState>
+  readonly channelNames: ChannelNames
   /** What the patch's status is read from; null with no patch on the rack. */
   readonly status: PatchStatusInput | null
   readonly nowSec: number
@@ -95,8 +98,12 @@ export function FlowBar(props: FlowBarProps) {
               const primaryCable = cables.find((c) => c.id === chip.primaryCableId)
               const actTip = primaryCable ? formatCableRecordKo(primaryCable, props.nowSec) : null
               const chipState = chipFlowState(chip.cableIds, states)
+              const channels = primaryCable !== undefined && bringsOwnerMentions(primaryCable)
+                ? channelFilterLabel(primaryCable.whenFilter, props.channelNames)
+                : null
               const chipTip = [
                 chip.detail,
+                ...(channels === null ? [] : [channels]),
                 ...(status === null ? [] : chipBlockedReasons(chip.cableIds, status)),
                 ...(actTip ? [actTip] : []),
               ].join(PATCH_STATUS_SEPARATOR)
@@ -124,6 +131,7 @@ export function FlowBar(props: FlowBarProps) {
                     <span className="pb-flow-arrow">${' → '}</span>
                     <span className="pb-flow-end">${chip.to}</span>
                   </span>
+                  ${channels !== null && html`<span className="pb-flow-channels">${channels}</span>`}
                   <span className="pb-flow-state" data-testid=${`pb-flow-chip-state-${chip.index}`}>${cableFlowStateLabel(chipState)}</span>
                 </button>
               `

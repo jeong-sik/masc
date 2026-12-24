@@ -73,7 +73,6 @@ import {
   renderPatchToml,
   shortJackLabel,
   type PatchbayAddonPort,
-  type PatchbayCable,
   type PatchbayGroup,
   type PatchbayPatch,
   type PatchbaySnapshot,
@@ -89,7 +88,15 @@ import { useRackEscape } from './patchbay-rack-escape'
 import { useRackForms } from './patchbay-rack-forms'
 import { useRackGroups } from './patchbay-rack-groups'
 import { EditTools, PatchState, SettingsTools, ViewTools } from './patchbay-rack-header'
-import { addonKey, clonePatch, groupNames, type PendingMove } from './patchbay-rack-helpers'
+import {
+  addonKey,
+  clonePatch,
+  groupNames,
+  NO_CABLES,
+  NO_PATCHES,
+  NO_UTILITIES,
+  type PendingMove,
+} from './patchbay-rack-helpers'
 import { useSnapshotLanding } from './patchbay-rack-landing'
 import { useOpenMenu } from './patchbay-rack-menus'
 import { useRackMode } from './patchbay-rack-mode'
@@ -110,6 +117,7 @@ import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-rel
 import { shelfLayoutSignature } from './patchbay-shelf-layout'
 import { useShelfModules, workspaceKeepers } from './patchbay-shelf-modules'
 import { useShelfView } from './patchbay-shelf-view'
+import { ownerMentionKeeper, slackChannelNames, useSlackAppChannels } from './patchbay-slack-channels'
 import { PatchbayStageView } from './patchbay-stage-view'
 import type { WizardPatchActionTarget } from './patchbay-trigger-wizard'
 import { UnsavedAsk } from './patchbay-unsaved-ask'
@@ -158,9 +166,6 @@ const LazyCreateKeeperModal = lazy(async () => ({
 }))
 
 const NO_GROUPS: readonly PatchbayGroup[] = []
-const NO_PATCHES: readonly PatchbayPatch[] = []
-const NO_CABLES: readonly PatchbayCable[] = []
-const NO_UTILITIES: PatchbayPatch['utilities'] = []
 const NO_NAMES: readonly string[] = []
 const NO_GOALS: readonly GoalItem[] = []
 
@@ -385,6 +390,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     previewOnlyGroupIds,
   })
   const gateChoices = { groups, goalFilterIds, goalTitleById }
+  const slackChannels = useSlackAppChannels(cables)
+  const channelNames = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
+
   const goalScope = useMemo(
     () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId),
     [draft, cables, groups, view.focusedGoalId],
@@ -957,6 +965,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           walks=${draft?.walks ?? []}
           tools=${shelf.allTools}
           writers=${snapshot?.outsideTextPolicy?.writers ?? NO_NAMES}
+          slackChannels=${slackChannels.get(ownerMentionKeeper(selectedCable) ?? '')}
+          channelNames=${channelNames}
           gateChoices=${gateChoices}
           groupNameById=${groupNameById}
           utilById=${utilById}
@@ -983,6 +993,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         chips=${flowChips}
         cables=${cables}
         states=${cableStates}
+        channelNames=${channelNames}
         status=${statusInput}
         nowSec=${nowSec}
         focus=${focus}

@@ -1376,6 +1376,36 @@ let test_board_posts_filters_chains_and_direct_privacy () =
     "conflicting subBoard + hearth returns error" true
     (List.length (conflict_resp |> member "errors" |> to_list) >= 1)
 
+let test_signal_feed_judges_a_post_by_its_kind () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let by_a_person =
+    create_post ~title:"Verify: login fix on staging" "please try it"
+  in
+  let by_a_keeper =
+    create_post ~author:"keeper-a" ~post_kind:Board.Automation_post
+      ~meta_json:(`Assoc [ ("kind", `String "verification") ])
+      ~title:"[verify] login fix" "it works"
+  in
+  let (_ : string) =
+    create_post ~author:"system" ~post_kind:Board.System_post
+      ~title:"Login fix" "verification requested"
+  in
+  let feed =
+    exec_ok ~config
+      ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ())
+      ~board_reader:Board_access.Operator
+      {|{ boardPosts(signalOnly: true, sortBy: RECENT) { filteredOutCount posts { postId } } }|}
+    |> member "data" |> member "boardPosts"
+  in
+  Alcotest.(check (list string)) "people's and Keepers' posts are in the feed"
+    (List.sort String.compare [ by_a_person; by_a_keeper ])
+    (feed |> member "posts" |> to_list
+     |> List.map (fun post -> post |> member "postId" |> to_string)
+     |> List.sort String.compare);
+  Alcotest.(check int) "MASC's own post is not" 1
+    (feed |> member "filteredOutCount" |> to_int)
+
 (* A chain through a Direct post the reader cannot see: the reader's chains
    stop at the hidden post, and boardPost and boardPosts give each visible
    post the same position (RFC every-entity-is-a-node §3.2 row 1). *)
@@ -1558,6 +1588,8 @@ let () =
             test_board_post_comment_context_and_revision
         ; Alcotest.test_case "Query.boardPosts filters, subBoard, chains, and Direct privacy"
             `Quick test_board_posts_filters_chains_and_direct_privacy
+        ; Alcotest.test_case "the signal feed judges a post by its kind" `Quick
+            test_signal_feed_judges_a_post_by_its_kind
         ; Alcotest.test_case "two closed posts with one successor are one chain"
             `Quick test_two_closed_posts_with_one_successor_are_one_chain
         ; Alcotest.test_case "boardPost and boardPosts agree on a chain the reader sees in part"

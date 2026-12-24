@@ -250,13 +250,12 @@ let unread_by_session (unread : Keeper_unread_turn_bundles.root list) =
     unread
 ;;
 
-let plan_sessions ~skip_active_sessions ~session_root ~external_roots =
+let plan_sessions ~session_root ~external_roots =
   let* sessions = subdirectories session_root in
   List.fold_left
     (fun acc session_id ->
        let* roots_seen, plans = acc in
-       if skip_active_sessions
-          && Keeper_checkpoint_save_in_flight.session_has_save ~session_id
+       if Keeper_checkpoint_save_in_flight.session_has_save ~session_id
        then Ok (roots_seen, plans)
        else (
          let session_dir = Filename.concat session_root session_id in
@@ -313,12 +312,7 @@ let remove_object ~cutoff_mtime ~live ~prefix_dir report name =
     (match kind path with
      | Error detail -> failed report (path ^ ": " ^ detail)
      | Ok (Some (Unix.S_REG, size, mtime)) ->
-       let too_fresh =
-         match cutoff_mtime with
-         | None -> false
-         | Some cutoff -> mtime > cutoff
-       in
-       if too_fresh
+       if mtime > cutoff_mtime
        then { report with kept = report.kept + 1 }
        else (
          match Sys.remove path with
@@ -345,14 +339,7 @@ let sweep_objects_dir ~cutoff_mtime ~live ~objects_dir report =
       prefixes
 ;;
 
-let remove_unreached
-      ~unread
-      ~skip_active_sessions
-      ~cutoff_mtime
-      ~post_plan_external_roots
-      report
-      plan
-  =
+let remove_unreached ~unread ~cutoff_mtime ~post_plan_external_roots report plan =
   let sweep () =
     let live =
       Option.fold ~none:plan.live ~some:(String_set.union plan.live)
@@ -360,48 +347,45 @@ let remove_unreached
     in
     sweep_objects_dir ~cutoff_mtime ~live ~objects_dir:plan.objects_dir report
   in
-  if not skip_active_sessions
-  then sweep ()
+  (* Acquire the per-session lock and re-verify that no in-flight save
+     started, neither the canonical head nor [accepted-checkpoints/] mutated,
+     and no new Gate preparation head appeared for this session since
+     [plan_sessions]. If anything moved, defer this session safely to the
+     next sweep without unlinking. *)
+  let external_now =
+    Option.value ~default:[] (String_map.find_opt plan.session_id post_plan_external_roots)
+  in
+  let busy () =
+    Keeper_checkpoint_save_in_flight.session_has_save ~session_id:plan.session_id
+  in
+  if not (Laws.take_lock (busy ()) (external_now = plan.external_roots))
+  then report
   else (
-    (* Periodic runtime-safe sweep: acquire the per-session lock and re-verify
-       that no in-flight save started, neither the canonical head nor
-       [accepted-checkpoints/] mutated, and no new Gate preparation head
-       appeared for this session since [plan_sessions]. If anything moved,
-       defer this session safely to the next sweep without unlinking. *)
-    let external_now =
-      Option.value ~default:[] (String_map.find_opt plan.session_id post_plan_external_roots)
-    in
-    let busy () =
-      Keeper_checkpoint_save_in_flight.session_has_save ~session_id:plan.session_id
-    in
-    if not (Laws.take_lock (busy ()) (external_now = plan.external_roots))
-    then report
-    else (
-      match
-        Checkpoint.with_session_lock ~session_dir:plan.session_dir (fun _locked_dir ->
-          let canonical_path =
-            Checkpoint.agent_core_checkpoint_path
-              ~session_dir:plan.session_dir
-              ~session_id:plan.session_id
-          in
-          let retained_dir = Filename.concat plan.session_dir Checkpoint.retained_dirname in
-          let canonical_ok =
-            match path_stamp canonical_path with
-            | Ok stamp -> stamp = plan.canonical_stamp
-            | Error _ -> false
-          in
-          let retained_ok =
-            match path_stamp retained_dir with
-            | Ok stamp -> stamp = plan.retained_stamp
-            | Error _ -> false
-          in
-          if Laws.allow_sweep (busy ()) canonical_ok retained_ok then sweep () else report)
-      with
-      | Ok updated -> updated
-      | Error detail -> failed report (plan.session_dir ^ ": " ^ detail)))
+    match
+      Checkpoint.with_session_lock ~session_dir:plan.session_dir (fun _locked_dir ->
+        let canonical_path =
+          Checkpoint.agent_core_checkpoint_path
+            ~session_dir:plan.session_dir
+            ~session_id:plan.session_id
+        in
+        let retained_dir = Filename.concat plan.session_dir Checkpoint.retained_dirname in
+        let canonical_ok =
+          match path_stamp canonical_path with
+          | Ok stamp -> stamp = plan.canonical_stamp
+          | Error _ -> false
+        in
+        let retained_ok =
+          match path_stamp retained_dir with
+          | Ok stamp -> stamp = plan.retained_stamp
+          | Error _ -> false
+        in
+        if Laws.allow_sweep (busy ()) canonical_ok retained_ok then sweep () else report)
+    with
+    | Ok updated -> updated
+    | Error detail -> failed report (plan.session_dir ^ ": " ^ detail))
 ;;
 
-let run_with_options ~before_sessions ~skip_active_sessions ~cutoff_mtime ~runtime_root ~memory_dir =
+let sweep_sessions ~before_sessions ~cutoff_mtime ~runtime_root ~memory_dir =
   let* records =
     Keeper_retained_checkpoint_sweep.owner_records ~runtime_root
     |> Result.map_error (fun error -> Owner_stores_unreadable error)
@@ -412,8 +396,7 @@ let run_with_options ~before_sessions ~skip_active_sessions ~cutoff_mtime ~runti
   let* roots, plans =
     match session_root with
     | None -> Ok (0, [])
-    | Some session_root ->
-      plan_sessions ~skip_active_sessions ~session_root ~external_roots
+    | Some session_root -> plan_sessions ~session_root ~external_roots
   in
   (* A reset publishes the old bundles before it replaces the head.
      Sample in the opposite order. Reading the log first could miss
@@ -427,44 +410,29 @@ let run_with_options ~before_sessions ~skip_active_sessions ~cutoff_mtime ~runti
     |> Result.map_error (fun error -> Unread_lines_unreadable error)
   in
   let* post_plan_external_roots =
-    if not skip_active_sessions
-    then Ok external_roots
-    else
-      let+ latest_records =
-        Keeper_retained_checkpoint_sweep.owner_records ~runtime_root
-        |> Result.map_error (fun error -> Owner_stores_unreadable error)
-      in
-      gate_roots latest_records
+    let+ latest_records =
+      Keeper_retained_checkpoint_sweep.owner_records ~runtime_root
+      |> Result.map_error (fun error -> Owner_stores_unreadable error)
+    in
+    gate_roots latest_records
   in
   let empty =
     { sessions = List.length plans; roots; kept = 0; removed = 0; removed_bytes = 0; failures = [] }
   in
   let report =
     List.fold_left
-      (remove_unreached ~unread ~skip_active_sessions ~cutoff_mtime ~post_plan_external_roots)
+      (remove_unreached ~unread ~cutoff_mtime ~post_plan_external_roots)
       empty
       (List.rev plans)
   in
   Ok { report with failures = List.rev report.failures }
 ;;
 
-let run ~runtime_root ~memory_dir =
-  run_with_options
-    ~before_sessions:Fun.id ~skip_active_sessions:false
-    ~cutoff_mtime:None
-    ~runtime_root
-    ~memory_dir
-;;
-
 let periodic ~before_sessions ~min_age_seconds ~runtime_root ~memory_dir =
   let sweep_started_at = Time_compat.now () in
-  let cutoff_mtime = Some (sweep_started_at -. Float.max 0.0 min_age_seconds) in
+  let cutoff_mtime = sweep_started_at -. Float.max 0.0 min_age_seconds in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    run_with_options
-      ~before_sessions ~skip_active_sessions:true
-      ~cutoff_mtime
-      ~runtime_root
-      ~memory_dir)
+    sweep_sessions ~before_sessions ~cutoff_mtime ~runtime_root ~memory_dir)
 ;;
 
 let run_periodic = periodic ~before_sessions:Fun.id

@@ -782,7 +782,9 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
        never run it, since the pass is gated on uninterrupted uptime. *)
     let last_daily_retention = ref 0.0 in
     let last_chat_journal_audit = ref (Unix.gettimeofday ()) in
-    let last_checkpoint_object_sweep = ref (Unix.gettimeofday ()) in
+    (* The object sweep starts due for the same reason: no other pass removes
+       checkpoint objects, and a server need not stay up for an hour. *)
+    let last_checkpoint_object_sweep = ref 0.0 in
     (* Operations the audit has reported: each settled operation is audited
        once per process life. *)
     let chat_journal_audited = ref Keeper_chat_journal_audit.Audited.empty in
@@ -1206,7 +1208,8 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
                 "chat journal audit sweep failed: %s"
                 (Printexc.to_string exn))
          end;
-         (* Periodic orphaned checkpoint object GC: runs hourly off-domain,
+         (* Periodic orphaned checkpoint object GC: runs on the first pass and
+            hourly after it, off-domain,
             skipping sessions with a checkpoint save in flight and objects
             newer than one sweep interval so concurrent saves cannot race
             with object unlinking. *)

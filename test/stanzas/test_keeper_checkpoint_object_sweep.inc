@@ -1,4 +1,4 @@
-; The startup sweep keeps the checkpoint objects a root head
+; The object sweep keeps the checkpoint objects a root head
 ; reaches and removes the rest.
 
 (test

@@ -142,7 +142,7 @@ Keeper 요청 builder 와 health 가 읽는다: 읽은 자리, 그 끝자리, �
 ```
 
 checkpoint purge 는 이 값을 읽지 않는다. 턴 기록의 마지막 단위와 열린 턴의 기준을 본다(§5.6).
-object sweep 도 이 값을 읽지 않는다. 쓰는 쪽이 생기기 전에 돌아서 반영 기록의 꼬리 줄을 직접 읽는다(§5.6).
+object sweep 도 이 값을 읽지 않는다. 반영 기록의 꼬리 줄을 직접 읽는다(§5.6).
 
 - **쓰는 쪽(writer)이 Keeper 마다 하나다.** Librarian 의 답, Keeper 의 쓰기, 운영자의 수정이 모두 여기를 지난다. 쓰는 쪽은 모델을 기다리는 동안 Keeper 경로가 쓰는 것을 쥐지 않는다.
 - **질문은 Keeper 마다 한 번에 하나다.** 질문에는 Memory 전체, 하던 일, 안 읽은 단위(unit)가 들어간다. 단위는 끝난 턴 하나가 남긴 내용이다.
@@ -510,7 +510,7 @@ type purge_error = … | Purge_turn_log_unreadable of string
 ```
 
 - 끊긴 곳 뒤를 버리는 purge 는 head 를 줄이는 쪽이다(§5.2). 열린 메시지를 닫고 줄을 쓴 뒤에 버린다. 버린 메시지는 닫혀 있던 것이든 열려 있던 것이든 안 읽은 줄이 가리키는 bundle 로 계속 읽힌다. 깨진 head 를 가진 Keeper 가 Librarian 을 기다리는 일이 없다.
-- object sweep 은 프로세스가 시작할 때 한 번, 쓰는 쪽이 생기기 전에 돈다(`bin/main_eio.ml:350`). 그래서 sweep 은 `turn_log_offset` 을 반영 기록의 꼬리 줄에서 직접 읽는다.
+- object sweep 은 서버가 뜬 뒤 첫 정비 때 한 번, 그 뒤로는 한 시간마다 돈다(`Keeper_checkpoint_object_sweep.run_periodic`). 저장 중인 session 은 건너뛴다. sweep 은 `turn_log_offset` 을 반영 기록의 꼬리 줄에서 직접 읽는다.
 - 그 offset 은 꼬리 줄의 `turn_log` 가 턴 기록 파일의 id 와 같고, offset 이 그 파일의 줄 시작일 때만 쓴다. 아니거나 꼬리 줄을 읽지 못하면 턴 기록의 모든 줄이 가리키는 bundle 을 뿌리로 잡는다.
 - 턴 기록을 읽지 못하면 sweep 은 아무것도 지우지 않고 끝난다. 뿌리로 읽을 줄 하나가 해석되지 않아도 같다. 지금 읽지 못하는 head 를 만났을 때와 같다(`keeper_checkpoint_object_sweep.mli:17-23`).
 - 줄의 bundle 은 그 줄의 trace 가 가리키는 session 에 뿌리로 잡는다. `Closed` 는 `after.trace`, `Reset` 은 `before.trace` 다.
@@ -526,7 +526,7 @@ type purge_error = … | Purge_turn_log_unreadable of string
   - 증명: `TurnDeliveryLaws.no_cleared_work_is_handed_on`. 답, 건너뛰기, 다시 읽기가 어떤 순서로 와도, 다시 읽는 파일이 다른 기록이어도, 읽은 자리보다 앞에서 끝난 대화의 글은 어느 반영 줄의 하던 일에도 없다.
 - 지우기는 원본의 모든 위치에서 System 메시지를 순서대로 남긴다. 기존의 닫힌 묶음과 일치하는 앞부분은 닫힌 채 남을 수 있다. 나머지는 열린 채 들어가며 다음 닫는 저장이 닫는다. 두 부분 모두 처음부터 다시 읽힌다.
 
-이 규칙의 값은 디스크다. 안 읽은 줄이 가리키는 bundle 은 읽힌 뒤 첫 프로세스 시작까지 남는다. Librarian 이 많이 밀린 Keeper 는 purge 를 해도 그만큼의 옛 bundle 을 그대로 갖고 있다. purge 가 바꿔 놓은 object 는 지금처럼 다음 시작 때 지워진다.
+이 규칙의 값은 디스크다. 안 읽은 줄이 가리키는 bundle 은 읽힌 뒤 첫 object sweep 까지 남는다. Librarian 이 많이 밀린 Keeper 는 purge 를 해도 그만큼의 옛 bundle 을 그대로 갖고 있다. purge 가 바꿔 놓은 object 도 만든 지 한 시간이 지난 뒤 첫 object sweep 이 지운다.
 
 ### 5.7 컷 직후의 첫 단위
 
@@ -1496,7 +1496,7 @@ Librarian 이 디스크에 두는 것은 Keeper 마다 파일 셋과 잠금 하�
 |---|---|---|---|---|
 | `<keepers_dir>/<k>/turns.jsonl` (새로 생김) | 턴 기록 모듈뿐(부르는 곳은 §5.2) | 묻는 fiber(저장한 offset 부터), Keeper 요청 builder(턴 경계), purge(마지막 단위 줄의 끝자리), sweep(offset 뒤의 줄), 화면 | 턴마다 두 줄, reset 마다 한 줄 | 덧붙이기만 한다. 찢긴 꼬리는 덧붙이는 helper 가 자른다. 닫지 못한 `Opened` 는 프로세스 시작 때 닫는다 |
 | `<config keepers>/<k>.memory-current.json` (그대로 둠, 바이트 모양 같음) | 쓰는 쪽뿐. 반영 5단계와 boot 의 다시 쓰기 | Keeper 의 Memory 도구, dashboard, boot | 제품의 크기다. fact 가 바뀌는 반영마다 한 번 다시 쓴다 | 마지막 줄의 `after` 와 같거나, 그 줄에서 다시 쓰거나, `Log_diverged` 다 |
-| `<config keepers>/<k>.memory-log.jsonl` (새로 생김) | 쓰는 쪽뿐 | boot(꼬리 한 줄), object sweep(프로세스 시작 때 꼬리 한 줄), `memory_search source=dropped\|absorbed`, 화면, 나중의 판정자 | 답, 직접 쓰기, 건너뜀마다 한 줄. 자르지 않는다 | 줄바꿈으로 끝나는 마지막 줄이 사실이다. 찢긴 꼬리는 반영이 아니다 |
+| `<config keepers>/<k>.memory-log.jsonl` (새로 생김) | 쓰는 쪽뿐 | boot(꼬리 한 줄), object sweep(한 시간마다 꼬리 한 줄), `memory_search source=dropped\|absorbed`, 화면, 나중의 판정자 | 답, 직접 쓰기, 건너뜀마다 한 줄. 자르지 않는다 | 줄바꿈으로 끝나는 마지막 줄이 사실이다. 찢긴 꼬리는 반영이 아니다 |
 | `<config keepers>/<k>.memory.lock` | 쓰는 쪽이 사는 동안 | 다른 프로세스는 거절된다 | – | 프로세스가 죽으면 풀린다 |
 | 파일에 묶인 fact 저장소, working-context 파일 | 지금과 같다 | 지금과 같다 | 지금과 같다 | 지금과 같다 |
 
@@ -2669,7 +2669,7 @@ head 하나와 턴 기록 하나, 그 기록을 읽는 쪽이다. 메시지는 �
 | §19.2 j 의 「다른 문서」가 어느 것인지. `docs/guides` 의 파일 수만 셌다 | 빠진 문서는 지운 경로를 계속 말한다 | L10e |
 | 쓰는 쪽이 큰 질문을 조립하는 일이 어느 domain 에서 도는지. 사본의 첫 질문은 2,751,726 token 이었다(§18.3) | scheduler domain 에서 돌면 그 질문을 조립하는 동안 다른 Keeper 의 fiber 가 선다 | L11 의 fixture 설치 |
 
-본문이 줄 번호로 인용한 코드는 읽은 것이다. 그 가운데 그 코드가 바뀌면 설계가 깨지는 전제는 셋이다. 턴은 등록된 Keeper 에게만 돈다(`keeper_turn.ml:227-236`, §8.6). object sweep 은 프로세스가 시작할 때 쓰는 쪽이 생기기 전에 한 번 돈다(`bin/main_eio.ml:350`, §5.6). 주기 작업으로 바뀌면 깨진다. 지금은 autoboot 가 띄우지 않은 Keeper 의 것도 따라잡는다(`server_bootstrap_loops.ml:2197-2206`, §9.3).
+본문이 줄 번호로 인용한 코드는 읽은 것이다. 그 가운데 그 코드가 바뀌면 설계가 깨지는 전제는 둘이다. 턴은 등록된 Keeper 에게만 돈다(`keeper_turn.ml:227-236`, §8.6). 지금은 autoboot 가 띄우지 않은 Keeper 의 것도 따라잡는다(`server_bootstrap_loops.ml:2197-2206`, §9.3).
 
 ### 23.3 모델이 다루지 않은 것
 

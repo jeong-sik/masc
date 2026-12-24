@@ -21,24 +21,31 @@ pub struct Player {
     out: Vec<f32>,
 }
 
-/// Room for so many samples that the page fills, for `sound_new` to take.
+/// A player that has no samples yet.
+#[no_mangle]
+pub extern "C" fn sound_new(rate: f32) -> *mut Player {
+    Box::into_raw(Box::new(Player {
+        sound: Sound::new(rate),
+        words: vec![],
+        out: vec![0.; 2 * MOST_FRAMES],
+    }))
+}
+
+/// Room for so many samples that the page fills, for `sound_add` to take.
 #[no_mangle]
 pub extern "C" fn samples_new(count: usize) -> *mut i16 {
     Box::into_raw(vec![0i16; count].into_boxed_slice()) as *mut i16
 }
 
-/// A player for these samples. They belong to it from now on.
+/// Gives the player the samples of a font. They belong to it from now on. The
+/// answer is the number that its recordings are taught with.
 ///
 /// # Safety
 /// `samples` comes from `samples_new(count)` and is not used again.
 #[no_mangle]
-pub unsafe extern "C" fn sound_new(samples: *mut i16, count: usize, rate: f32) -> *mut Player {
+pub unsafe extern "C" fn sound_add(player: &mut Player, samples: *mut i16, count: usize) -> usize {
     let samples = Box::from_raw(std::ptr::slice_from_raw_parts_mut(samples, count));
-    Box::into_raw(Box::new(Player {
-        sound: Sound::new(samples.into_vec(), rate),
-        words: vec![],
-        out: vec![0.; 2 * MOST_FRAMES],
-    }))
+    player.sound.add(samples.into_vec())
 }
 
 /// Room for so many numbers, for the next `sound_follow`.

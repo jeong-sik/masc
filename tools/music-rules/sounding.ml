@@ -38,34 +38,10 @@ let moment player =
       ("takeUp", method1 take_up);
     |]
 
-let player font rate =
-  match whole ~most:(Sounder.Stages.most_rate - 1) "rate" rate with
-  | exception Not_a_number name -> not_a_number name
-  | 0 -> not_a_number "rate"
-  | rate ->
-      let t = Sounder.make font rate in
-      let prepare bank program =
-        numbers
-          (Sounder.prepare t
-             (whole ~most:most_bank "bank" bank)
-             (whole ~most:most_data "program" program))
-      in
-      let hear port status first second =
-        numbers (message (Sounder.hear t) port status first second)
-      in
-      let pass frames =
-        numbers (Sounder.pass t (whole ~most:most_frames "frames" frames))
-      in
-      Js.obj
-        [|
-          ("prepare", method2 prepare);
-          ("hear", method4 hear);
-          ("pass", method1 pass);
-          ("stop", method0 (fun () -> numbers (Sounder.stop t)));
-          ("moment", method0 (fun () -> moment t));
-        |]
+(* A page has a sound for each font that it read. *)
+let most_sounds = 1 lsl 16
 
-let read bytes =
+let read t bytes =
   let bytes = Jsoo_runtime.Typed_array.Bigstring.of_uint8Array bytes in
   let size = Bigarray.Array1.dim bytes in
   let byte i =
@@ -74,9 +50,58 @@ let read bytes =
   match Sounder.read byte size with
   | Error why -> refuse why
   | Ok font ->
+      let prepare sound bank program =
+        numbers
+          (Sounder.prepare t font
+             (whole ~most:most_sounds "sound" sound)
+             (whole ~most:most_bank "bank" bank)
+             (whole ~most:most_data "program" program))
+      in
       Js.obj
         [|
           ("soundAt", number font.sound_at);
           ("soundSize", number font.sound_size);
-          ("player", method1 (player font));
+          ("prepare", method3 prepare);
         |]
+
+let not_prepared bank program =
+  let words = Printf.sprintf "bank %d, program %d is not prepared" bank program in
+  throw (Js.new_obj (Js.pure_js_expr "Error") [| Js.string words |])
+
+let player rate =
+  match whole ~most:(Sounder.Stages.most_rate - 1) "rate" rate with
+  | exception Not_a_number name -> not_a_number name
+  | 0 -> not_a_number "rate"
+  | rate ->
+      let t = Sounder.make rate in
+      let hear port status first second =
+        match message (Sounder.hear t) port status first second with
+        | orders -> numbers orders
+        | exception Sounder.Not_prepared (bank, program) ->
+            not_prepared bank program
+      in
+      let pass frames =
+        numbers (Sounder.pass t (whole ~most:most_frames "frames" frames))
+      in
+      Js.obj
+        [|
+          ("read", method1 (read t));
+          ("hear", method4 hear);
+          ("pass", method1 pass);
+          ("stop", method0 (fun () -> numbers (Sounder.stop t)));
+          ("moment", method0 (fun () -> moment t));
+        |]
+
+(* Which instruments the messages of a song ask for, each as bank and program. *)
+let uses () =
+  let seen = Hashtbl.create 16 and state = ref Sounder.Notes.silence in
+  let hear port status first second =
+    state := message (Sounder.uses seen !state) port status first second
+  in
+  let list () =
+    Hashtbl.fold (fun asked () all -> asked :: all) seen []
+    |> List.sort compare
+    |> List.map (fun (bank, program) -> numbers [ bank; program ])
+    |> Array.of_list |> Js.array
+  in
+  Js.obj [| ("hear", method4 hear); ("list", method0 list) |]

@@ -75,7 +75,8 @@ type Places = [f32; 4];
 
 /// What is the same for every note.
 pub struct World<'a> {
-    pub pcm: &'a [i16],
+    /// The samples of each font.
+    pub sounds: &'a [Vec<i16>],
     pub rate: f32,
     pub cutoffs: &'a Cutoffs,
 }
@@ -224,7 +225,7 @@ impl Voice {
         frames: usize,
         buses: &mut Buses,
     ) {
-        let &World { pcm, rate, .. } = world;
+        let rate = world.rate;
         if frames == 0 || self.silent {
             return;
         }
@@ -245,7 +246,7 @@ impl Voice {
         let cents = cents.floor();
         let around = self.around(recording);
         let reader = Reader {
-            pcm,
+            pcm: &world.sounds[recording.sound],
             start: recording.first,
             end: around.map_or(recording.last, |a| a.1),
             around,

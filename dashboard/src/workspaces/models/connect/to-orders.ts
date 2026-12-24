@@ -27,7 +27,7 @@ export function orderToSee(settings: ModelSettings, account: string, put: Put): 
  */
 export function goToOrder(name: string): void {
   const card = [...document.querySelectorAll<HTMLElement>('.mdl-orders [data-testid="models-order"]')].find((one) => one.dataset.order === name)
-  const at = card?.querySelector('button') ?? document.querySelector<HTMLElement>('.mdl-orders .mdl-fold')
+  const at = card?.querySelector('button') ?? document.querySelector<HTMLElement>('.mdl-orders > .mdl-fold')
   at?.focus({ preventScroll: true })
   ;(card ?? at)?.scrollIntoView({ block: 'center' })
 }

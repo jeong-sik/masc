@@ -109,23 +109,19 @@ let usage_of ~now (state : Usage.scope_state) =
     | Not_reported_since_start | Reported_no_windows _ -> []
     | Reported (first, rest) -> first :: rest
   in
-  let shown =
+  let bearing =
     List.filter_map
       (fun ({ window; observed_at; source = _ } : Usage.recorded) ->
-         let ended =
-           Option.fold window.resets_at ~none:false ~some:(fun at -> Float.of_int at <= now)
-         in
          Option.bind (amount_of window) (fun amount ->
-           if ended || not (bears_on_calls window.role amount)
-           then None
-           else Some (window, observed_at, amount)))
+           if bears_on_calls window.role amount then Some (window, observed_at, amount) else None))
       reported
   in
-  (* A limit is named only to tell it from another one that is shown. *)
+  (* A limit is named to tell it from another one that bears on calls. One whose
+     window has ended still counts: the other is no limit on every call. *)
   let limits =
     List.sort_uniq
       (Option.compare String.compare)
-      (List.map (fun ((window : Usage.window), _, _) -> window.limit_id) shown)
+      (List.map (fun ((window : Usage.window), _, _) -> window.limit_id) bearing)
   in
   let label (window : Usage.window) =
     match window.kind, limits with
@@ -133,15 +129,22 @@ let usage_of ~now (state : Usage.scope_state) =
     | (Five_hour | Seven_day | Duration_minutes _), ([] | [ _ ]) -> None
     | (Five_hour | Seven_day | Duration_minutes _), _ :: _ :: _ -> window.limit_id
   in
-  List.map
+  List.filter_map
     (fun ((window : Usage.window), observed_at, amount) ->
-       { window = window.kind
-       ; label = label window
-       ; amount
-       ; resets_at = window.resets_at
-       ; observed_at
-       })
-    shown
+       let ended =
+         Option.fold window.resets_at ~none:false ~some:(fun at -> Float.of_int at <= now)
+       in
+       if ended
+       then None
+       else
+         Some
+           { window = window.kind
+           ; label = label window
+           ; amount
+           ; resets_at = window.resets_at
+           ; observed_at
+           })
+    bearing
 ;;
 
 let in_order : Runtime_schema.service_accounts -> string list = function

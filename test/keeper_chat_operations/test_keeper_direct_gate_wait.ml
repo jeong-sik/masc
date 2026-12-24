@@ -105,11 +105,11 @@ let test_an_ended_request_answers_for_its_approval () =
     check facts "no store has the request" None (shown path);
     with_store path (fun store ->
       let operation = admit store in
-      check facts "it runs and has not stopped" (Some ("running", false)) (shown path);
+      check facts "it runs and has not stopped" (Some ("Running", false)) (shown path);
       suspend store operation |> ignore;
-      check facts "it waits" (Some ("queued", true)) (shown path);
+      check facts "it waits" (Some ("Queued", true)) (shown path);
       Store.cancel_queued store ~now:4. ~operation_id:original |> ok |> ignore;
-      check facts "it was cancelled" (Some ("cancelled", true)) (shown path)));
+      check facts "it was cancelled" (Some ("Cancelled", true)) (shown path)));
   with_path (fun path -> with_store path (fun store ->
     let operation = admit store in
     suspend store operation |> ignore;
@@ -117,10 +117,10 @@ let test_an_ended_request_answers_for_its_approval () =
     Store.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
     claim store |> ignore;
     Store.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
-    check facts "it goes on" (Some ("running", true)) (shown path);
+    check facts "it goes on" (Some ("Running", true)) (shown path);
     Store.discharge_direct_gate store ~now:6. ~operation_id:original ~obligation |> ok;
     Store.succeed_running store ~now:7. ~operation_id:original ~outcome_ref:"answered" |> ok |> ignore;
-    check facts "it finished" (Some ("succeeded", false)) (shown path)))
+    check facts "it finished" (Some ("Succeeded", false)) (shown path)))
 
 let test_wait_restart_resolution decision () = with_path (fun path ->
   with_store path (fun store ->

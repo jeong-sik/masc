@@ -265,9 +265,6 @@ module Code : sig
     | Turn_record_not_found
     | Invalid_turn_ref
     | Keeper_event_queue_audit_unavailable
-    | Invalid_metrics_limit
-    | Metrics_store_unavailable
-    | Metrics_projection_invalid
     | Invalid_activity_window
     | Activity_summary_rows_invalid
     | Tool_call_row_unreadable

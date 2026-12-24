@@ -28,7 +28,6 @@ let keeper_suffix_prompt_capture = "/prompt-capture"
 let keeper_suffix_prompt_diff = "/prompt-diff"
 let keeper_suffix_cache_outcome = "/cache-outcome"
 let keeper_suffix_working_context = "/working-context"
-let keeper_suffix_file_changes = "/file-changes"
 let keeper_suffix_operator_note = "/operator-note"
 
 let cache_key_string_segment value =

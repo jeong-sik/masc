@@ -267,9 +267,6 @@ module Code = struct
     | Turn_record_not_found
     | Invalid_turn_ref
     | Keeper_event_queue_audit_unavailable
-    | Invalid_metrics_limit
-    | Metrics_store_unavailable
-    | Metrics_projection_invalid
     | Invalid_activity_window
     | Activity_summary_rows_invalid
     | Tool_call_row_unreadable
@@ -602,9 +599,6 @@ module Code = struct
     | Turn_record_not_found -> "turn_record_not_found"
     | Invalid_turn_ref -> "invalid_turn_ref"
     | Keeper_event_queue_audit_unavailable -> "keeper_event_queue_audit_unavailable"
-    | Invalid_metrics_limit -> "invalid_metrics_limit"
-    | Metrics_store_unavailable -> "metrics_store_unavailable"
-    | Metrics_projection_invalid -> "metrics_projection_invalid"
     | Invalid_activity_window -> "invalid_activity_window"
     | Activity_summary_rows_invalid -> "activity_summary_rows_invalid"
     | Tool_call_row_unreadable -> "tool_call_row_unreadable"
@@ -904,7 +898,6 @@ module Code = struct
     | Invalid_execution_query
     | Invalid_execution_ids
     | Invalid_turn_ref
-    | Invalid_metrics_limit
     | Invalid_activity_window -> `Bad_request
     | Tool_call_not_found | Turn_record_not_found -> `Not_found
     | Tool_call_ambiguous -> `Conflict
@@ -912,8 +905,6 @@ module Code = struct
     | Tool_call_store_unavailable
     | Turn_record_unavailable
     | Keeper_event_queue_audit_unavailable
-    | Metrics_store_unavailable
-    | Metrics_projection_invalid
     | Turn_log_unavailable -> `Service_unavailable
     | Activity_summary_rows_invalid | Tool_call_row_unreadable | Turn_log_line_undecodable ->
       `Internal_server_error

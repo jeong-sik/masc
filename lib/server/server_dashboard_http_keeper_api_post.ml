@@ -6,11 +6,6 @@ module Trace = Server_dashboard_http_keeper_api_trace
 
 include Server_dashboard_http_keeper_api_types
 
-let json_list_length = function
-  | `List l -> List.length l
-  | _ -> 0
-;;
-
 let input_response_error_status =
   let owner_status = function
     | Keeper_owner.Operation_rejected

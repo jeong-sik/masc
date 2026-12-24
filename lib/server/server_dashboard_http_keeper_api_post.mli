@@ -4,8 +4,6 @@ module Http = Http_server_eio
 
 include module type of Server_dashboard_http_keeper_api_types
 
-val json_list_length : Yojson.Safe.t -> int
-
 val handle_keeper_operator_note_post :
   Mcp_server.server_state ->
   string ->

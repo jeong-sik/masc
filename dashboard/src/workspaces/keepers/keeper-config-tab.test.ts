@@ -285,14 +285,14 @@ describe('Keeper connections', () => {
 
   const github = { provider: 'github', provider_label: 'GitHub', attached: true }
   const slack = { provider: 'slack', provider_label: 'Slack', attached: false, several_accounts: true }
-  function setup(request: (url: string) => Response | Promise<Response>) {
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+  function setup(request: (url: string, init?: RequestInit) => Response | Promise<Response>) {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
-      return request(url)
+      return request(url, init)
     })
     return renderAlpha().view
   }
@@ -373,13 +373,45 @@ describe('Keeper connections', () => {
     expect(name.readOnly && value.readOnly).toBe(true)
     expect(view.getByLabelText('시크릿 범위').matches(':disabled')).toBe(true)
     fireEvent.click(save)
-    fireEvent.click(view.getByRole('button', { name: '시크릿 삭제' }))
     await waitFor(() => expect(writes).toHaveLength(1))
     answer(json({ error: { message: 'blocked' } }, 400))
     await waitFor(() => expect(value.readOnly).toBe(false))
     expect(writes).toHaveLength(1)
     expect(value.value).toBe('draft')
     expect(document.activeElement).toBe(save)
+  })
+
+  it('deletes a saved secret from its own row, and still can while the server refuses to give the Keeper its secrets', async () => {
+    const row = (scope: string, name: string, source = 'file') => ({ scope, name, source })
+    const reference = row('shared', 'TOKEN', 'reference')
+    const own = row('keeper', 'TOKEN')
+    const answer = (error: string | null, saved_env: readonly unknown[]) => ({ secret_projection: { error, saved_env } })
+    const writes: unknown[] = []
+    const view = setup((url, init) => {
+      if (url.endsWith('/composite')) return json(answer('TOKEN is both a file and a reference', [row('shared', 'TOKEN'), reference, own]))
+      if (!url.endsWith('/secrets')) return json({ providers: [] })
+      writes.push(JSON.parse(String(init?.body)))
+      // The delete worked. Another value the server cannot read does not turn it into a failure.
+      return json({ ok: true, ...answer('another value is not read', [reference, own]) })
+    })
+    const rows = within(await view.findByRole('list', { name: '저장된 시크릿' }))
+    expect(view.getByText(/TOKEN is both a file and a reference/).getAttribute('role')).toBe('alert')
+    // The reference has no delete: only refs.toml takes it away.
+    expect(rows.getAllByRole('listitem')).toHaveLength(3)
+    expect(rows.getAllByRole('button')).toHaveLength(2)
+
+    fireEvent.click(rows.getByRole('button', { name: 'TOKEN 삭제 (모든 Keeper)' }))
+    await waitFor(() => expect(rows.getAllByRole('listitem')).toHaveLength(2))
+    expect(writes).toEqual([{ action: 'delete_env', scope: 'shared', name: 'TOKEN' }])
+    expect(rows.getByRole('button', { name: 'TOKEN 삭제 (이 Keeper만)' })).toBeTruthy()
+  })
+
+  it('offers no secret form for a Keeper the server has no record of', async () => {
+    const view = setup(url => url.endsWith('/composite')
+      ? json({ error: 'keeper "sangsu" not found' }, 404)
+      : json({ providers: [github] }))
+    expect(await view.findByTestId('keeper-secrets-never-ran')).toBeTruthy()
+    expect(view.queryByRole('button', { name: '시크릿 저장' })).toBeNull()
   })
 
   it('maintains a rejected operation when refreshing provider data and keeps problems outside the picker', async () => {
@@ -391,6 +423,7 @@ describe('Keeper connections', () => {
       }
       // The Slack guests card reads its own list; only the switch is refused.
       if (url.includes('/slack-guests')) return json({ grants: [], invitations: [], owner: { state: 'unregistered' } })
+      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
       return json({ error: { message: 'switch refused' } }, 400)
     })
     fireEvent.click(await view.findByRole('button', { name: 'GitHub 끄기' }))
@@ -431,6 +464,7 @@ describe('Keeper connections', () => {
           keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: ['alpha', 'beta'] },
         } })
       }
+      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
       if (url.includes('/attached-tools')) return json({ providers: reply() })
       if (url.includes('/share-choices')) return json({ keepers: [{ keeper: 'alpha', login: 'none' }, { keeper: 'beta', login: 'its_own' }] })
       const path = new URL(url, 'http://localhost').pathname

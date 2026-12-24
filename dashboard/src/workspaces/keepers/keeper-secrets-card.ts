@@ -1,0 +1,142 @@
+/** The environment variables a Keeper's commands get: the names that are saved, each with its own delete, and one form that saves another. */
+
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { html } from '../../lib/html'
+import { readFailureMessage } from '../../lib/read-failure'
+import { fetchKeeperSecretsApi, mutateKeeperSecretApi, type SavedSecret, type SavedSecrets, type SecretScope } from './keepers-api'
+
+const SCOPE_NAME: Readonly<Record<SecretScope, string>> = { keeper: '이 Keeper만', shared: '모든 Keeper' }
+
+const rowKey = ({ scope, name, source }: SavedSecret): string => `${source}:${scope}:${name}`
+
+export function KeeperSecretsCard({ keeperName, mayChange }: {
+  readonly keeperName: string
+  /** Asks the session again at the press: it can change while the card is open. */
+  readonly mayChange: () => boolean
+}) {
+  const [saved, setSaved] = useState<SavedSecrets | null>(null)
+  const [readError, setReadError] = useState<string | null>(null)
+  /** The server keeps no secret for a Keeper that never ran: it answers 404 to the read and to a save. It answers the
+   *  same for a Keeper whose saved record has an older format, which its next start writes anew. */
+  const [neverRan, setNeverRan] = useState(false)
+  const [name, setName] = useState('')
+  const [value, setValue] = useState('')
+  const [scope, setScope] = useState<SecretScope>('keeper')
+  /** The row being deleted, or `save` for the form. */
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const nameRef = useRef<HTMLInputElement | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    const ctrl = new AbortController()
+    void fetchKeeperSecretsApi(keeperName, ctrl.signal).then((res) => {
+      if (ctrl.signal.aborted) return
+      if (res.ok) setSaved(res.value)
+      else if (res.error.status === 404) setNeverRan(true)
+      else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') setReadError(readFailureMessage(res.error))
+    })
+    return () => {
+      mountedRef.current = false
+      ctrl.abort()
+    }
+  }, [keeperName])
+
+  const send = async (key: string, payload: Parameters<typeof mutateKeeperSecretApi>[1]): Promise<boolean> => {
+    const startEpoch = currentSessionEpoch()
+    setBusy(key)
+    setError(null)
+    try {
+      const res = await mutateKeeperSecretApi(keeperName, payload)
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !mayChange()) return false
+      if (!res.ok) {
+        setError(`${payload.name}: ${res.error.message}`)
+        return false
+      }
+      setSaved(res.value)
+      setReadError(null)
+      return true
+    } finally {
+      if (mountedRef.current) setBusy(null)
+    }
+  }
+
+  const save = async () => {
+    if (busy !== null || !mayChange()) return
+    const trimmed = name.trim()
+    if (trimmed === '' || value === '') {
+      setError('환경변수 이름과 값을 입력하세요.')
+      return
+    }
+    if (!await send('save', { action: 'set_env', scope, name: trimmed, value })) return
+    setName('')
+    setValue('')
+  }
+
+  const remove = async (secret: SavedSecret) => {
+    if (busy !== null || !mayChange()) return
+    if (await send(rowKey(secret), { action: 'delete_env', scope: secret.scope, name: secret.name })) nameRef.current?.focus()
+  }
+
+  if (neverRan) {
+    return html`
+      <div className="kp-card-head"><h3>시크릿</h3></div>
+      <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-secrets-never-ran">이 Keeper를 한 번 켜면 환경변수로 넣을 값을 저장할 수 있습니다.</p>
+    `
+  }
+
+  return html`
+    <div className="kp-card-head"><h3>시크릿</h3></div>
+    <p className="kp-roster-sub kp-wrap-text">환경변수로 넣어 줍니다. 저장한 값은 다시 표시되지 않습니다.</p>
+    ${readError !== null && html`<div className="ap-error" role="alert">저장된 이름을 읽지 못했습니다. ${readError}</div>`}
+    ${saved !== null && saved.refusal !== null && html`<div className="ap-error" role="alert">시크릿을 읽지 못해 이 Keeper의 명령이 실행되지 않습니다. ${saved.refusal}</div>`}
+    ${saved !== null && saved.secrets.length > 0 && html`
+      <ul className="kp-secret-list" aria-label="저장된 시크릿">
+        ${saved.secrets.map((secret) => html`
+          <li key=${rowKey(secret)}>
+            <code>${secret.name}</code>
+            <span className="kp-roster-sub">${SCOPE_NAME[secret.scope]}</span>
+            ${secret.source === 'reference'
+              ? html`<span className="kp-roster-sub">1Password · refs.toml에서 관리</span>`
+              : html`
+                <button type="button" className="btn-ghost btn-sm" aria-disabled=${busy !== null} aria-label=${`${secret.name} 삭제 (${SCOPE_NAME[secret.scope]})`}
+                  onClick=${() => void remove(secret)}>
+                  ${busy === rowKey(secret) ? '삭제 중…' : '삭제'}
+                </button>
+              `}
+          </li>
+        `)}
+      </ul>
+    `}
+    <div className="kp-secret-fields">
+      <label className="ap-field">
+        <span>이름</span>
+        <input ref=${nameRef} type="text" className="kp-input mono" placeholder="ENV_VAR_NAME" readOnly=${busy !== null}
+          aria-label="시크릿 이름" value=${name}
+          onInput=${(e: SyntheticEvent) => setName((e.currentTarget as HTMLInputElement).value)} />
+      </label>
+      <label className="ap-field">
+        <span>값</span>
+        <input type="password" className="kp-input" autoComplete="new-password" readOnly=${busy !== null}
+          aria-label="시크릿 값" value=${value}
+          onInput=${(e: SyntheticEvent) => setValue((e.currentTarget as HTMLInputElement).value)} />
+      </label>
+      <label className="ap-field">
+        <span>쓸 Keeper</span>
+        <select className="kp-input" disabled=${busy !== null} aria-label="시크릿 범위" value=${scope}
+          onChange=${(e: SyntheticEvent) => setScope((e.currentTarget as HTMLSelectElement).value as SecretScope)}>
+          <option value="keeper">${SCOPE_NAME.keeper}</option>
+          <option value="shared">${SCOPE_NAME.shared}</option>
+        </select>
+      </label>
+    </div>
+    <div className="kp-lifecycle-bar">
+      <button type="button" className="btn-primary" aria-disabled=${busy !== null} onClick=${() => void save()}>
+        ${busy === 'save' ? '저장 중…' : '시크릿 저장'}
+      </button>
+    </div>
+    ${error !== null && html`<div className="ap-error" role="alert">${error}</div>`}
+  `
+}

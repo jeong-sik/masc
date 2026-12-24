@@ -7,11 +7,14 @@ type source_kind =
   | Env_source
   | File_source
 
-type secret_root_info = { root : string }
-
 type secret_scope =
   | Shared_secret
   | Keeper_secret
+
+type secret_root_info =
+  { root : string
+  ; scope : secret_scope
+  }
 
 type keeper_secret_purge_target =
   | Workspace_keeper_root of string
@@ -35,7 +38,10 @@ let workspace_secret_root ~base_path ~keeper_dir =
 ;;
 
 let secret_root_info_of_dir ~base_path ~keeper_dir =
-  { root = workspace_secret_root ~base_path ~keeper_dir }
+  { root = workspace_secret_root ~base_path ~keeper_dir
+  ; scope =
+      (if String.equal keeper_dir shared_scope_dirname then Shared_secret else Keeper_secret)
+  }
 ;;
 
 let keeper_secret_dir keeper_name = Workspace_utils.safe_filename keeper_name
@@ -70,6 +76,11 @@ let secret_roots ~base_path ~keeper_name =
 let secret_root_info_for_scope ~base_path ~keeper_name = function
   | Shared_secret -> base_secret_root_info ~base_path
   | Keeper_secret -> secret_root_info ~base_path ~keeper_name
+;;
+
+let secret_scope_to_string = function
+  | Shared_secret -> "shared"
+  | Keeper_secret -> "keeper"
 ;;
 
 let secret_scope_of_string value =
@@ -518,6 +529,33 @@ let secret_root_json loaded =
     ]
 ;;
 
+(* The names a scope holds, read without any value. A value that cannot be
+   read must not hide its name: deleting that name is the way out of the
+   failure. What is not listed here is what [load_secret_root] refuses, and
+   that refusal is the [error] beside this list. *)
+let saved_env_json { root; scope } =
+  let ( let* ) = Result.bind in
+  let files =
+    let env_root = Filename.concat root "env" in
+    let* (_ : Unix.stats) = reject_symlink ~kind:File_source root in
+    let* (_ : Unix.stats) = reject_symlink ~kind:Env_source env_root in
+    list_dir_sorted env_root
+  in
+  let references = if path_exists root then load_scope_refs root else Ok [] in
+  let rows source names =
+    List.map
+      (fun name ->
+         `Assoc
+           [ "scope", `String (secret_scope_to_string scope)
+           ; "name", `String name
+           ; "source", `String source
+           ])
+      names
+  in
+  rows "file" (List.filter valid_env_name (Result.value files ~default:[]))
+  @ rows "reference" (List.map fst (Result.value references ~default:[]))
+;;
+
 type dashboard_secret_status =
   | Absent
   | Empty
@@ -532,6 +570,7 @@ let dashboard_secret_status_to_string = function
 
 let status_json
       ~root
+      ~saved_env
       ~effective_roots
       ~status
       ~configured
@@ -544,6 +583,7 @@ let status_json
     [ "status", `String (dashboard_secret_status_to_string status)
     ; "configured", `Bool configured
     ; "root", `String root
+    ; "saved_env", `List saved_env
     ; "effective_roots", `List (List.map secret_root_json effective_roots)
     ; "env_count", `Int (List.length env_names)
     ; "file_count", `Int (List.length file_entries)
@@ -556,11 +596,13 @@ let status_json
 ;;
 
 let dashboard_status_json ~base_path ~keeper_name =
-  let { root } = secret_root_info ~base_path ~keeper_name in
+  let { root; scope = _ } = secret_root_info ~base_path ~keeper_name in
+  let saved_env = List.concat_map saved_env_json (secret_roots ~base_path ~keeper_name) in
   match load_secret_roots ~base_path ~keeper_name with
   | Error err ->
     status_json
       ~root
+      ~saved_env
       ~effective_roots:[]
       ~status:Read_error
       ~configured:true
@@ -592,6 +634,7 @@ let dashboard_status_json ~base_path ~keeper_name =
     in
     status_json
       ~root
+      ~saved_env
       ~effective_roots:roots
       ~status
       ~configured:(any_configured roots)

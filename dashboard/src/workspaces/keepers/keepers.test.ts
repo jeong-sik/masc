@@ -4046,6 +4046,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/oauth-login')) return json({ authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=123' })
       // The Config tab's schedules, webhooks, and messenger cards: this Keeper has none.
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
+      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
       if (url.endsWith('/webhooks')) return json({ keeper: 'code-reviewer-sister', complete: true, connections: [] })
       if (isKeeperMemoryInternalsGqlUrl(url)) {
         return json(keeperMemoryInternalsFromLegacy({}, keeperMemoryKeeper(url)))

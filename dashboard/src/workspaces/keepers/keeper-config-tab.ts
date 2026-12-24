@@ -56,6 +56,7 @@ import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperOrderCard } from './keeper-order-card'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
+import { KeeperSecretsCard } from './keeper-secrets-card'
 import { KeeperSlackCards } from './keeper-slack-cards'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { GoogleDriveQuotaLines } from './google-drive-quota'
@@ -63,7 +64,6 @@ import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesO
 import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy } from './keeper-shared-logins'
 import {
   fetchKeeperOAuthAttachedToolsApi,
-  mutateKeeperSecretApi,
 } from './keepers-api'
 import type {
   KeeperAttachedProvider,
@@ -176,12 +176,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const editLocked = reading || activity === 'apply'
 
   // Secrets & OAuth Identity state
-  const [secretScope, setSecretScope] = useState<'keeper' | 'shared'>('keeper')
-  const [secretName, setSecretName] = useState('')
-  const [secretValue, setSecretValue] = useState('')
-  const [secretAction, setSecretAction] = useState<'set_env' | 'delete_env' | null>(null)
-  const secretBusy = secretAction !== null
-  const [secretError, setSecretError] = useState<string | null>(null)
   const [providers, setProviders] = useState<readonly KeeperAttachedProvider[] | null>(null)
   const [oauthCallbackUrl, setOauthCallbackUrl] = useState<string | null>(null)
   const [providerReadError, setProviderReadError] = useState<string | null>(null)
@@ -452,9 +446,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setPatchOutcome(null)
     setFailure(null)
     setCasConflict(false)
-    setSecretName('')
-    setSecretValue('')
-    setSecretError(null)
     setProviders(null)
     setClientBusy(false)
     setAddingAccountFor(null)
@@ -552,39 +543,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       if (mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) {
         props.onMutated()
       }
-    }
-  }
-
-  const changeSecret = async (action: 'set_env' | 'delete_env') => {
-    if (secretBusy || !canAdminOperatorKeeper(ownership, authSession.peek())) return
-    const name = secretName.trim()
-    const saving = action === 'set_env'
-    if (!name || (saving && !secretValue)) {
-      setSecretError(saving ? '환경변수 이름과 값을 입력하세요.' : '삭제할 환경변수 이름을 입력하세요.')
-      return
-    }
-    const targetKeeper = keeperName
-    const startEpoch = currentSessionEpoch()
-    setSecretAction(action)
-    setSecretError(null)
-    try {
-      const res = await mutateKeeperSecretApi(targetKeeper, saving
-        ? { action, scope: secretScope, name, value: secretValue }
-        : { action, scope: secretScope, name })
-      if (
-        !mountedRef.current
-        || activeKeeperRef.current !== targetKeeper
-        || !isEpochCurrent(startEpoch)
-        || !canAdminOperatorKeeper(ownership, authSession.peek())
-      ) return
-      if (!res.ok) {
-        setSecretError(`${saving ? '저장' : '삭제'} 실패: ${res.error.message}`)
-        return
-      }
-      if (saving) setSecretValue('')
-      pushShellToast(`${secretScope}:${name} ${saving ? '저장' : '삭제'} 완료`, 'success')
-    } finally {
-      if (mountedRef.current) setSecretAction(null)
     }
   }
 
@@ -1036,58 +994,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     Keeper 시크릿 환경변수 관리는 관리자 전용입니다.
                   </div>
                 `
-              : html`
-                  <div className="kp-card-head"><h3>시크릿</h3></div>
-                  <p className="kp-roster-sub kp-wrap-text">환경변수로 넣어 줍니다. 저장한 값은 다시 표시되지 않습니다.</p>
-                  <div className="kp-secret-fields">
-                    <label className="ap-field">
-                      <span>이름</span>
-                      <input
-                        type="text"
-                        className="kp-input mono"
-                        placeholder="ENV_VAR_NAME"
-                        readOnly=${secretBusy}
-                        aria-label="시크릿 이름"
-                        value=${secretName}
-                        onInput=${(e: SyntheticEvent) => setSecretName((e.currentTarget as HTMLInputElement).value)}
-                      />
-                    </label>
-                    <label className="ap-field">
-                      <span>값</span>
-                      <input
-                        type="password"
-                        className="kp-input"
-                        autoComplete="new-password"
-                        readOnly=${secretBusy}
-                        aria-label="시크릿 값"
-                        value=${secretValue}
-                        onInput=${(e: SyntheticEvent) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
-                      />
-                    </label>
-                    <label className="ap-field">
-                      <span>쓸 Keeper</span>
-                      <select
-                        className="kp-input"
-                        disabled=${secretBusy}
-                        aria-label="시크릿 범위"
-                        value=${secretScope}
-                        onChange=${(e: SyntheticEvent) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
-                      >
-                        <option value="keeper">이 Keeper만</option>
-                        <option value="shared">모든 Keeper</option>
-                      </select>
-                    </label>
-                  </div>
-                  <div className="kp-lifecycle-bar">
-                    <button type="button" className="btn-primary" aria-disabled=${secretBusy} onClick=${() => void changeSecret('set_env')}>
-                      ${secretAction === 'set_env' ? '저장 중…' : '시크릿 저장'}
-                    </button>
-                    <button type="button" className="kp-btn-danger" aria-disabled=${secretBusy} onClick=${() => void changeSecret('delete_env')}>
-                      ${secretAction === 'delete_env' ? '삭제 중…' : '시크릿 삭제'}
-                    </button>
-                  </div>
-                  ${secretError && html`<div className="ap-error" role="alert">${secretError}</div>`}
-                `}
+              : html`<${KeeperSecretsCard} key=${keeperName} keeperName=${keeperName} mayChange=${() => canAdminOperatorKeeper(ownership, authSession.peek())} />`}
           </section>
         </section>
       </div>

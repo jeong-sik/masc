@@ -198,6 +198,27 @@
   white-space: normal;
 }
 
+.kp-secret-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kp-secret-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) 0;
+  border-bottom: 1px solid var(--line-1);
+}
+
+.kp-secret-list code {
+  overflow-wrap: anywhere;
+}
+
 .kp-secret-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));

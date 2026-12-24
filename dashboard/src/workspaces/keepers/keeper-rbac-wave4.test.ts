@@ -755,6 +755,8 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
         providersFetchCount += 1
         return jsonResponse({ providers: [], callback_url: null })
       }
+      // A 404 here says the Keeper never ran, and then there is no secret form.
+      if (url.endsWith('/composite')) return jsonResponse({ secret_projection: { error: null, saved_env: [] } })
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 

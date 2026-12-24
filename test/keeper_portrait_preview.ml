@@ -2,12 +2,11 @@
 
    dune exec test/keeper_portrait_preview.exe -- --out portraits.png NAME...
    dune exec test/keeper_portrait_preview.exe -- --keepers-dir <base>/.masc/config/keepers
-   dune exec test/keeper_portrait_preview.exe -- --at-ms 1900 NAME...     (an animation frame)
 
    Portraits are drawn on the dark page most terminals use; five to a row. *)
 
 let usage =
-  "keeper_portrait_preview [--out FILE] [--size PX] [--style classic|gothic|gore] [--at-ms MS] [--keepers-dir DIR] [NAME...]\n\
+  "keeper_portrait_preview [--out FILE] [--size PX] [--style classic|gothic|gore] [--keepers-dir DIR] [NAME...]\n\
    Draws each keeper's portrait into one PNG sheet (default: keeper-portraits.png)."
 
 (* The dark page the sheet is laid on. *)
@@ -22,7 +21,7 @@ let keeper_names_in dir =
 
 let () =
   let out = ref "keeper-portraits.png" and edge = ref default_edge and dir = ref None and names = ref [] in
-  let at = ref None and compact = ref false and style = ref None in
+  let style = ref None in
   Arg.parse
     [
       ("--style", Arg.String (fun raw ->
@@ -30,11 +29,9 @@ let () =
          | Some value -> style := Some value
          | None -> raise (Arg.Bad ("unknown portrait style: " ^ raw))),
        "STYLE  draw every Keeper in the selected style (default: from name)");
-      ("--compact", Arg.Set compact, "draw the small terminal mosaic design");
       ("--out", Arg.Set_string out, "FILE  where to write the PNG");
       ("--size", Arg.Set_int edge, "PX  portrait edge in pixels");
       ("--keepers-dir", Arg.String (fun d -> dir := Some d), "DIR  draw every KEEPER.toml found here");
-      ("--at-ms", Arg.Int (fun ms -> at := Some ms), "MS  draw the animation pose this many milliseconds in");
     ]
     (fun n -> names := n :: !names)
     usage;
@@ -60,19 +57,10 @@ let () =
       done;
       List.iteri
         (fun n name ->
-          let pose =
-            match !at with
-            | Some milliseconds -> Keeper_portrait_draw.pose_at ~milliseconds
-            | None -> Keeper_portrait_draw.still
-          in
-          let draw =
-            if !compact then Keeper_portrait_draw.render_compact_posed
-            else Keeper_portrait_draw.render_posed
-          in
           let style = match !style with Some selected -> selected | None -> Keeper_portrait_style.of_name name in
           let img =
-            draw ~style (Keeper_portrait_look.body_of_name name)
-              (Keeper_portrait_look.equipment_of_name name) pose size
+            Keeper_portrait_draw.render ~style (Keeper_portrait_look.body_of_name name)
+              (Keeper_portrait_look.equipment_of_name name) size
           in
           let ox = n mod columns * e and oy = n / columns * e in
           for y = 0 to e - 1 do

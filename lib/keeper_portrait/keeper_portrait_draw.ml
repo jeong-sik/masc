@@ -12,57 +12,12 @@ module Style = Keeper_portrait_style
 type rgb = Art.rgb = { red : int; green : int; blue : int }
 type size = int
 type image = { edge : int; rgba : string }
-type pose = { flicker : float; blink : bool; bob : float }
 
-let still = { flicker = 0.0; blink = false; bob = 0.0 }
-
-(* Flicker and bob are fractions of their full swing. *)
-let swing_range = (-1.0, 1.0)
-
-let pose ~flicker ~blink ~bob =
-  let lo, hi = swing_range in
-  let within v = lo <= v && v <= hi in
-  if within flicker && within bob then Some { flicker; blink; bob } else None
-
-(* Motion, for the animated uses (the /about candle). Periods are prime-ish to
-   each other so the loop does not visibly repeat every few seconds. *)
-
-(* The flame breathes on two waves: a slow sway and a quick shiver. *)
-let flicker_slow_seconds = 0.9
-let flicker_quick_seconds = 0.37
-let flicker_slow_share = 0.6
-
-(* A blink: this long, once per period. *)
-let blink_period_seconds = 3.7
-let blink_seconds = 0.14
-
-(* The candle rises and settles once per this many seconds. *)
-let bob_seconds = 1.6
-
-let milliseconds_per_second = 1000.0
-let wave seconds period = Float.sin (2.0 *. Float.pi *. seconds /. period)
-
-(* Milliseconds are an integer, so the moment is always finite and so is
-   every pose made from it. *)
-let pose_at ~milliseconds =
-  let seconds = float_of_int milliseconds /. milliseconds_per_second in
-  let flicker =
-    (flicker_slow_share *. wave seconds flicker_slow_seconds)
-    +. ((1.0 -. flicker_slow_share) *. wave seconds flicker_quick_seconds)
-  in
-  let into_blink = Float.rem seconds blink_period_seconds in
-  let into_blink = if into_blink < 0.0 then into_blink +. blink_period_seconds else into_blink in
-  (* the blink closes each period, so a loop that starts at 0 opens on open eyes *)
-  { flicker; blink = into_blink >= blink_period_seconds -. blink_seconds; bob = wave seconds bob_seconds }
-
-(* At full flicker the flame is this much taller and its tip this far aside. *)
-let flicker_growth = 0.07
-let flicker_sway = 0.035
-
-(* At full bob the candle (not its backdrop) moves this far, shape units: a
-   little over a pixel at 64 px, about three at 240. In shape units rather
-   than pixels so the framing below holds at every size. *)
-let bob_reach = 0.025
+(* The frame keeps room for a flame this much taller, and this far (shape
+   units) past both ends of the candle. Portraits are scaled to fit the frame,
+   so a change here resizes them. *)
+let flame_headroom = 0.07
+let end_clearance = 0.025
 
 let min_size = 16
 let max_size = 512
@@ -184,19 +139,18 @@ let scarf_tail_end_radius = 0.035
 let medal_drop = 0.185
 let medal_radius = 0.145
 
-(* ---- geometry, derived from the body, the items and the pose ------------- *)
+(* ---- geometry, derived from the body and the items ----------------------- *)
 
 type geometry = {
   w : float;
   h : float;
   top : float;
   centre_y : float;
-  fs : float;  (** flame size, after flicker *)
-  lean : float;  (** flame tip offset, after flicker *)
+  fs : float;  (** flame size *)
+  lean : float;  (** flame tip offset *)
   s : float;  (** face scale *)
   fy : float;  (** face centre y *)
   scarf_top : float;  (** a scarf's band starts here, under the mouth *)
-  blink : bool;
   cull : bool;  (** skip regions no part reaches; off only to check that skipping changes nothing *)
   (* Everything the candle can reach lies inside this box (shape units); a
      sample outside it is backdrop without evaluating a single part. *)
@@ -246,7 +200,7 @@ let bottom_reach g (e : equipment) =
   let dish = match e.base with Dish _ -> dish_bottom | No_dish -> wax_bottom in
   Float.max wax_bottom (Float.max dish (neck_bottom g e))
 
-let geometry_posed ~cull (b : body) (e : equipment) (p : pose) =
+let geometry_wearing ~cull (b : body) (e : equipment) =
   let top = wax_bottom -. (2.0 *. b.half_height) in
   let s = b.half_width /. reference_half_width *. face_fill in
   let fy = top +. (face_below_top *. s) +. face_gap in
@@ -258,12 +212,11 @@ let geometry_posed ~cull (b : body) (e : equipment) (p : pose) =
       h = b.half_height;
       top;
       centre_y = wax_bottom -. b.half_height;
-      fs = b.flame_size *. (1.0 +. (flicker_growth *. p.flicker));
-      lean = b.flame_lean +. (flicker_sway *. p.flicker);
+      fs = b.flame_size;
+      lean = b.flame_lean;
       s;
       fy;
       scarf_top = fy +. (mouth_clearance *. s);
-      blink = p.blink;
       cull;
       reach_left = -.(b.half_width +. reach_side);
       reach_right = b.half_width +. reach_side;
@@ -275,15 +228,15 @@ let geometry_posed ~cull (b : body) (e : equipment) (p : pose) =
   in
   { g with reach_bottom = bottom_reach g e +. neighbour_margin }
 
-let geometry b = geometry_posed ~cull:true b bare still
+let geometry b = geometry_wearing ~cull:true b bare
 
 type frame = { half : float; middle_y : float }
 
-(* The highest point over every pose. A smooth union can extend the two
-   flame fields by at most [flame_blend / 4]. Horn tips (the ram's knee) are
+(* The highest point the frame makes room for. A smooth union can extend the
+   two flame fields by at most [flame_blend / 4]. Horn tips (the ram's knee) are
    their highest caps. These tops also cover the drips and head items. *)
 let top_reach (b : body) g =
-  let fs = b.flame_size *. (1.0 +. flicker_growth) in
+  let fs = b.flame_size *. (1.0 +. flame_headroom) in
   let flame =
     Float.min
       (g.top -. ((flame_base_rise +. flame_body_radius) *. fs))
@@ -297,17 +250,16 @@ let top_reach (b : body) g =
     | One -> g.top +. horn_base_drop -. (one_horn_rise *. b.horn_length) -. tall_horn_tip_radius
     | Ram -> g.top -. (ram_rise *. b.horn_length) -. ram_knee_radius
   in
-  Float.min flame horn -. bob_reach
+  Float.min flame horn -. end_clearance
 
-(* Fit the whole scene, including the backdrop and full motion, inside the
-   interior [n - 2] rows and columns. The same scale on both axes preserves
-   proportions. Keep the default centre wherever its margins already fit;
-   otherwise move it into the interval that leaves a pixel at both ends.
-   Current flicker/bob do not affect these bounds, so the frame stays still. *)
+(* Fit the whole scene, including the backdrop, inside the interior [n - 2]
+   rows and columns. The same scale on both axes preserves proportions. Keep
+   the default centre wherever its margins already fit; otherwise move it into
+   the interval that leaves a pixel at both ends. *)
 let frame_for b g e n =
   let backdrop_r = backdrop_share *. view_half in
   let top = Float.min (view_centre_y -. backdrop_r) (top_reach b g) in
-  let bottom = Float.max (view_centre_y +. backdrop_r) (bottom_reach g e +. bob_reach) in
+  let bottom = Float.max (view_centre_y +. backdrop_r) (bottom_reach g e +. end_clearance) in
   let half_width = Float.max backdrop_r (Float.max (-.g.reach_left) g.reach_right) in
   let extent = Float.max (2.0 *. half_width) (bottom -. top) in
   let span = Float.max (2.0 *. view_half) (extent *. float_of_int n /. float_of_int (n - 2)) in
@@ -816,8 +768,6 @@ let one_eye (b : body) g x y ~right =
       else Some Eye
     else None
   in
-  if g.blink then closed ()
-  else
   match b.eyes with
   | Happy -> closed ()
   | Wink -> if right then closed () else oval 1.0
@@ -1197,7 +1147,7 @@ let paint_colour (b : body) = function
   | Amber_glass -> rgb 237 153 68
 
 (* Base pigments of the named parts. The material sampler adds wax relief
-   and metal reflections using coordinates on the posed body. *)
+   and metal reflections using coordinates on the body. *)
 let illustrated_colour style b part =
   let base = paint_colour b part in
   match style with
@@ -1254,21 +1204,6 @@ let palette (b : body) =
     backdrop_rgb = paint_colour b Outside;
   }
 
-let image_init size pixel_at =
-  let rgba = Bytes.create (size * size * 4) in
-  for y = 0 to size - 1 do
-    for x = 0 to size - 1 do
-      let { red; green; blue }, alpha = pixel_at ~x ~y in
-      let at = ((y * size) + x) * 4 in
-      let byte v = Char.chr (max 0 (min 255 v)) in
-      Bytes.set rgba at (byte red);
-      Bytes.set rgba (at + 1) (byte green);
-      Bytes.set rgba (at + 2) (byte blue);
-      Bytes.set rgba (at + 3) (byte alpha)
-    done
-  done;
-  { edge = size; rgba = Bytes.unsafe_to_string rgba }
-
 (* ---- raster -------------------------------------------------------------- *)
 
 let shade c =
@@ -1276,8 +1211,8 @@ let shade c =
   let f v k = int_of_float (Float.round (float_of_int v *. k)) in
   rgb (f c.red kr) (f c.green kg) (f c.blue kb)
 
-let render_with ?(style = Style.Classic) ?(backdrop = true) ?frame ~cull ~frame_of (b : body) (e : equipment) (p : pose) (n : size) =
-  let g = geometry_posed ~cull b e p in
+let render_with ?(style = Style.Classic) ?(backdrop = true) ?frame ~cull ~frame_of (b : body) (e : equipment) (n : size) =
+  let g = geometry_wearing ~cull b e in
   let frame = match frame with Some frame -> frame | None -> frame_for b g frame_of n in
   let supersample = supersample_for n in
   let line_reach = line_reach_for supersample in
@@ -1285,15 +1220,13 @@ let render_with ?(style = Style.Classic) ?(backdrop = true) ?frame ~cull ~frame_
   let cell = 2.0 *. frame.half /. float_of_int grid in
   let x_of i = -.frame.half +. ((float_of_int i +. 0.5) *. cell) in
   let y_of j = frame.middle_y -. frame.half +. ((float_of_int j +. 0.5) *. cell) in
-  (* the candle moves with the bob; the backdrop stays *)
-  let lift = p.bob *. bob_reach in
   let dish = dish_paint e in
   let distance = Array.make (grid * grid) 0.0 in
   let paints = Array.make (grid * grid) Outside in
   for j = 0 to grid - 1 do
     let y = y_of j in
     for i = 0 to grid - 1 do
-      let d, part = sample b e ~dish g (x_of i) (y +. lift) in
+      let d, part = sample b e ~dish g (x_of i) y in
       distance.((j * grid) + i) <- d;
       paints.((j * grid) + i) <- part
     done
@@ -1334,7 +1267,7 @@ let render_with ?(style = Style.Classic) ?(backdrop = true) ?frame ~cull ~frame_
         if d > -.outline || boundary i j part then Some ink
         else
           let base = colour part in
-          let x = x_of i and y = y_of j +. lift in
+          let x = x_of i and y = y_of j in
           let base = match part with
             | Wax | Wax_drip ->
               wax_pigment ~base ~u:(x /. g.w) ~v:((y -. g.top) /. (2.0 *. g.h))
@@ -1413,102 +1346,14 @@ let render_with ?(style = Style.Classic) ?(backdrop = true) ?frame ~cull ~frame_
   done;
   { edge = n; rgba = Bytes.unsafe_to_string out }
 
-let render_posed ?style b e p n = render_with ?style ~cull:true ~frame_of:e b e p n
-let render ?style b e n = render_posed ?style b e still n
+let render ?style b e n = render_with ?style ~cull:true ~frame_of:e b e n
 
 let render_character ~style b (e : equipment) n =
-  let frame = frame_for b (geometry_posed ~cull:true b e still) e n in
+  let frame = frame_for b (geometry_wearing ~cull:true b e) e n in
   let ground = match e.base with No_dish -> wax_bottom | Dish _ -> dish_bottom in
   let row = float_of_int n *. (0.5 +. (ground -. frame.middle_y) /. (2.0 *. frame.half)) in
-  let sprite = render_with ~style ~backdrop:false ~frame ~cull:true ~frame_of:e b e still n in
+  let sprite = render_with ~style ~backdrop:false ~frame ~cull:true ~frame_of:e b e n in
   sprite, int_of_float (Float.round row)
-
-let render_icon ?style b e n =
-  let g = geometry b in
-  (* Fit the wax width and facial features, with the renderer's existing
-     clearance. Peripheral outfit pieces belong to the full preview. *)
-  let frame = { half = g.w +. neighbour_margin; middle_y = g.fy } in
-  render_with ?style ~frame ~cull:true ~frame_of:e b e still n
-
-(* The mosaic has only 24 samples across a Keeper's band. Sampling the full
-   portrait at that size spends most of them on its round backdrop. Draw the
-   candle on a 24-unit grid instead: the eyes and mouth each own whole cells,
-   and the flame and horns keep their silhouette. *)
-let render_compact_posed ?(style = Style.Classic) (b : body) (e : equipment) (p : pose) (n : size) =
-  let colour = illustrated_colour style b in
-  let wax_pigment = Art.wax style ~pixel:(24.0 /. (float_of_int n *. 7.0)) in
-  let painted colour = (colour, 255) in
-  let clear = (rgb 0 0 0, 0) in
-  let near x y cx cy rx ry =
-    let dx = (x -. cx) /. rx and dy = (y -. cy) /. ry in
-    (dx *. dx) +. (dy *. dy) <= 1.0
-  in
-  let horn_height =
-    match b.horns with Nub -> 2.4 | Long | One -> 4.0 | Ram -> 3.2
-  in
-  let horn_centres = match b.horns with One -> [ 6.8 ] | Nub | Long | Ram -> [ 6.8; 17.2 ] in
-  let dish =
-    match e.base with
-    | No_dish -> None
-    | Dish material -> Some (colour (Dish_metal material))
-  in
-  image_init n (fun ~x ~y ->
-      let edge = float_of_int n in
-      let x = (float_of_int x +. 0.5) *. 24.0 /. edge in
-      let y = (float_of_int y +. 0.5) *. 24.0 /. edge -. (p.bob *. 0.35) in
-      let body =
-        x >= 5.0 && x < 19.0 && y >= 9.0 && y < 20.5
-        && (y >= 10.0 && y < 19.5 || x >= 6.0 && x < 18.0)
-      in
-      let eye cx = near x y cx 13.9 1.5 (if p.blink then 0.35 else 1.6) in
-      let glint cx = near x y (cx -. 0.4) 13.4 0.45 0.45 in
-      let mouth =
-        match b.mouth with
-        | O -> near x y 12.0 17.5 1.0 1.25
-        | Flat -> Float.abs (x -. 12.0) < 1.8 && Float.abs (y -. 17.5) < 0.45
-        | W | Smile | Fang ->
-            Float.abs (x -. 12.0) < 2.2
-            && Float.abs (y -. (18.0 -. (0.42 *. Float.abs (x -. 12.0)))) < 0.5
-      in
-      let horn =
-        List.exists
-          (fun cx ->
-            y >= 9.5 -. horn_height && y < 10.0
-            && Float.abs (x -. cx) < 0.25 +. ((y -. (9.5 -. horn_height)) *. 0.36))
-          horn_centres
-      in
-      let flame_x = x -. (p.flicker *. 0.4) in
-      let flame =
-        near flame_x y 12.0 5.5 2.5 (3.0 +. (p.flicker *. 0.25))
-        || (y >= 0.0 && y < 5.0
-            && Float.abs (flame_x -. 12.0) < 0.8 +. (y *. 0.35))
-      in
-      if body then
-        if eye 9.0 || eye 15.0 then
-          painted
-            (if not p.blink && (glint 9.0 || glint 15.0)
-             then (colour Glint) else (colour Eye))
-        else if mouth then painted (colour Mouth)
-        else if b.blush && (near x y 7.3 16.3 1.0 0.75 || near x y 16.7 16.3 1.0 0.75)
-        then painted (colour Blush)
-        else if x < 5.8 || x >= 18.2 || y < 9.7 || y >= 19.8
-        then painted (style_ink style b)
-        else if (x < 7.2 && y < 12.0) || (x > 16.8 && y < 11.0)
-        then painted (colour Wax_drip)
-        else painted (wax_pigment ~base:(colour Wax) ~u:((x -. 12.0) /. 7.0)
-          ~v:((y -. 9.0) /. 11.5))
-      else if horn then painted (colour Horn)
-      else if flame then
-        painted
-          (if near flame_x y 12.0 5.9 1.05 1.7
-           then (colour Flame_core) else (colour Flame))
-      else if x >= 11.5 && x < 12.5 && y >= 8.0 && y < 9.6
-      then painted (style_ink style b)
-      else
-        match dish with
-        | Some metal when x >= 4.2 && x < 19.8 && y >= 20.3 && y < 22.0 ->
-            painted metal
-        | Some _ | None -> clear)
 
 let pixel img ~x ~y =
   let x = max 0 (min (img.edge - 1) x) and y = max 0 (min (img.edge - 1) y) in
@@ -1517,9 +1362,9 @@ let pixel img ~x ~y =
   (rgb (byte 0) (byte 1) (byte 2), byte 3)
 
 module For_testing = struct
-  let render_unculled b e p n = render_with ~cull:false ~frame_of:e b e p n
+  let render_unculled b e n = render_with ~cull:false ~frame_of:e b e n
 
-  let render_in_frame_of b e ~frame_of p n = render_with ~cull:true ~frame_of b e p n
+  let render_in_frame_of b e ~frame_of n = render_with ~cull:true ~frame_of b e n
 
   let pixel_of_point n (x, y) =
     let to_px v = int_of_float (Float.floor ((v +. view_half) /. (2.0 *. view_half) *. float_of_int n)) in
@@ -1538,21 +1383,6 @@ module For_testing = struct
     let base_y = g.top -. (flame_base_rise *. g.fs) in
     (* inside the flame body, toward its lower right, clear of the core *)
     (ox +. (0.075 *. g.fs), base_y +. (0.05 *. g.fs))
-
-  (* Outline and anti-aliasing reach past a part's own field by about this
-     much at the sizes the tests draw. *)
-  let ink_margin = 0.04
-
-  let flame_box b =
-    let g = geometry_posed ~cull:true b bare { still with flicker = 1.0 } in
-    let spread = (flame_body_radius *. g.fs) +. flicker_sway +. Float.abs b.flame_lean +. ink_margin in
-    let left, right = if b.twin_flame then twin_offsets else (0.0, 0.0) in
-    (left -. spread, g.top -. ((flame_base_rise +. flame_tip_rise) *. g.fs) -. ink_margin, right +. spread, g.top +. ink_margin)
-
-  let eye_boxes b =
-    let g = geometry b in
-    let half = (0.125 *. g.s) +. ink_margin in
-    List.map (fun (ex, ey) -> (ex -. half, ey -. half, ex +. half, ey +. half)) (eye_centre_list g)
 
   let line_reach_pixels n =
     let ss = supersample_for n in

@@ -79,7 +79,7 @@ let pigment style colour = match style with
   | Style.Gore -> mix colour (rgb 198 112 90) 0.20
 
 (* An uneven lip of molten wax. The three falls have different widths and
-   lengths. Its boundaries and highlights move with the candle during a bob. *)
+   lengths. *)
 let melted_lip u =
   let fall x width depth =
     let dx = (u -. x) /. width in

@@ -9,10 +9,9 @@
     Ink follows the silhouette and the boundaries between parts. The
     candle stands on a round backdrop and can extend outside it: the tallest flame's tip, the dish's rim and a scarf's tail on a
     short candle can reach past the backdrop's edge. Nothing reaches the
-    image border, at any pose. The square frame fits the backdrop and the
-    whole outfit with a pixel of clearance. Full flicker and bob swings are
-    included so the frame stays fixed during motion. Everything else outside
-    the backdrop is transparent. *)
+    image border. The square frame fits the backdrop and the whole outfit
+    with a pixel of clearance. Everything else outside the backdrop is
+    transparent. *)
 
 type rgb = { red : int; green : int; blue : int }
 
@@ -37,49 +36,14 @@ type image = private {
 }
 
 val render : ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
-(** The portrait: {!render_posed} with {!still}. Deterministic: the same
-    arguments always give the same bytes. The default illustration style is Classic. *)
+(** The portrait. Deterministic: the same arguments always give the same
+    bytes. The default illustration style is Classic. *)
 
 val render_character :
   style:Keeper_portrait_style.t -> Keeper_portrait_look.body ->
   Keeper_portrait_look.equipment -> size -> image * int
 (** The transparent, fully equipped figure and the row of its contact with
     the ground. A saucer rests on its rim; a bare candle rests on its wax. *)
-
-val render_icon : ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
-(** Face-centred identity thumbnail. Full outfit inspection uses [render]. *)
-
-(** {2 Motion}
-
-    For animated uses such as the /about candle. There is no clock in here: the
-    caller says where in time it is, and the same pose always gives the same
-    bytes. *)
-
-type pose = private {
-  flicker : float;  (** in [-1, 1]: the flame grows and its tip sways *)
-  blink : bool;  (** every eye closes *)
-  bob : float;  (** in [-1, 1]: the candle rises or settles; the backdrop stays *)
-}
-
-val pose : flicker:float -> blink:bool -> bob:float -> pose option
-(** [None] when [flicker] or [bob] is outside [-1, 1] (NaN included). *)
-
-val still : pose
-(** No flicker, eyes as the body has them, no bob. *)
-
-val pose_at : milliseconds:int -> pose
-(** The pose at a moment of a loop that never visibly repeats: two flame
-    waves, a short blink every few seconds, a slow bob. Pure; any integer is
-    a moment, negative ones included. *)
-
-val render_posed :
-  ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
-
-val render_compact_posed :
-  ?style:Keeper_portrait_style.t -> Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
-(** A simpler candle silhouette for terminal mosaics at 24–40 pixels. It
-    keeps the face and flame large enough to read and leaves the backdrop
-    transparent. Placed pixel portraits continue to use [render_posed]. *)
 
 val pixel : image -> x:int -> y:int -> rgb * int
 (** Colour and alpha of one pixel. [x] and [y] are clamped to the image. *)
@@ -101,20 +65,16 @@ type palette = {
 
 val palette : Keeper_portrait_look.body -> palette
 
-val image_init : size -> (x:int -> y:int -> rgb * int) -> image
-(** An {!image} another renderer draws: the colour and alpha at each pixel,
-    [x] and [y] from 0 to the edge less one, channels clamped to 0-255. *)
-
 (** Geometry and colours the tests check the pixels against. *)
 module For_testing : sig
   val render_unculled :
-    Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> pose -> size -> image
-  (** {!render_posed} evaluating every part at every sample, with no region
+    Keeper_portrait_look.body -> Keeper_portrait_look.equipment -> size -> image
+  (** {!render} evaluating every part at every sample, with no region
       skipped. It must give the same bytes. *)
 
   val render_in_frame_of :
     Keeper_portrait_look.body -> Keeper_portrait_look.equipment ->
-    frame_of:Keeper_portrait_look.equipment -> pose -> size -> image
+    frame_of:Keeper_portrait_look.equipment -> size -> image
   (** Draw one outfit through another outfit's frame. Comparing their pixels
       then measures occlusion without mixing in a change of projection. *)
 
@@ -127,12 +87,6 @@ module For_testing : sig
 
   val eye_centres : Keeper_portrait_look.body -> (float * float) list
   val freckle_centres : Keeper_portrait_look.body -> (float * float) list
-
-  val flame_box : Keeper_portrait_look.body -> float * float * float * float
-  (** Left, top, right, bottom of everything a flicker can change, shape units. *)
-
-  val eye_boxes : Keeper_portrait_look.body -> (float * float * float * float) list
-  (** Around each eye: everything a blink can change, shape units. *)
 
   val flame_probe : Keeper_portrait_look.body -> float * float
   (** A point inside the (first) flame, on its lower right where a lit solid

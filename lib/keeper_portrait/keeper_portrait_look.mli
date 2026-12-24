@@ -140,12 +140,6 @@ val equipment_of_name : string -> equipment
 (** The keeper's starting items, from a hash separate from the body's, so
     changing which items are handed out never changes a keeper's body. *)
 
-val mascot : body * equipment
-(** MASC's own candle: the one the TUI shows on [/about]. Chosen by hand
-    rather than drawn from a name -- an ivory candle with an ember flame,
-    long crimson horns, bean eyes, a small "w" mouth and a blush, standing
-    on a gilt dish, wearing nothing. *)
-
 val flame_weight : flame -> int
 (** How often a name gets this flame, relative to the others. Every flame
     has one, so a new flame is generated as soon as it has a weight. *)

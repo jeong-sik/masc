@@ -104,6 +104,24 @@ val project_interrupted_at_start : operation_runner:operation_runner option -> k
 
 val accepted_execution : Chat_operation.t -> operation_execution option
 
+val settleable_batch :
+  Keeper_chat_operation_store.t -> (Chat_operation.t list, Keeper_chat_operation_store.error) result
+(** The Running batch, the operation that ran first. Empty when nothing runs,
+    and when its native call is still open or of unknown effect: an operation
+    cannot succeed over either. *)
+
+val settle_answered :
+  Keeper_chat_operation_store.t ->
+  keeper_name:string ->
+  stored_answer:(Chat_operation.t list -> string option) ->
+  now:float ->
+  (unit, Keeper_chat_operation_store.error) result
+(** Settles the {!settleable_batch} as succeeded when [stored_answer] knows its
+    answer ({!Keeper_owner.start_supervised}). For a store in which no child
+    runs, before what is still Running there is failed. A batch without an
+    answer stays as it is, and so does one whose success the store refuses,
+    which is logged. A store that cannot be read or written is an error. *)
+
 val settled_execution : reported:operation_execution -> Chat_operation.t -> operation_execution option
 (** {!accepted_execution} of a row that this settlement has just written.
     [reported] is what the child returned. It is [Operation_handed_over] when

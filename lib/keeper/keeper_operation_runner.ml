@@ -138,6 +138,61 @@ let settled_execution ~reported operation =
     accepted
 ;;
 
+let settleable_batch store =
+  let open Result.Syntax in
+  let* running = Keeper_chat_operation_store.running_operation_id store in
+  match running with
+  | None -> Ok []
+  | Some operation_id ->
+    let* native_call = Keeper_chat_native_call.direct_native_call store ~operation_id in
+    (match native_call with
+     | Keeper_native_call.No_native_call
+     | Keeper_native_call.Terminal_unacknowledged
+         (_, { Agent_core.Agent.recovery = Agent_core.Agent.Retire; _ }) ->
+       Keeper_chat_operation_store.batch_operations store ~operation_id
+     | Keeper_native_call.Active _
+     | Keeper_native_call.Terminal_unacknowledged
+         ( _
+         , { Agent_core.Agent.recovery =
+               Agent_core.Agent.Operator_repair_required Agent_core.Agent.Effect_outcome_unknown
+           ; _
+           } ) -> Ok [])
+;;
+
+let settle_answered store ~keeper_name ~stored_answer ~now =
+  let open Result.Syntax in
+  let run = Keeper_operation_inventory.run_operation_store in
+  let* batch = run ~label:"read running Keeper chat batch" (fun () -> settleable_batch store) in
+  match batch with
+  | [] -> Ok ()
+  | (ran : Chat_operation.t) :: _ ->
+    (match stored_answer batch with
+     | None -> Ok ()
+     | Some outcome_ref ->
+       (match
+          run ~label:"succeed answered Keeper chat operation" (fun () ->
+            Keeper_chat_operation_settlement.succeed_running store
+              ~now ~operation_id:ran.operation_id ~outcome_ref)
+        with
+        | Ok (_ : Chat_operation.t) ->
+          Log.Keeper.info ~keeper_name "chat operation %s had stored its answer; settled as succeeded"
+            (Operation_id.to_string ran.operation_id);
+          Ok ()
+        | Error (Keeper_chat_operation_store.Store_unavailable _ as fault) -> Error fault
+        (* [Integrity_error] is also how the store refuses a success that the
+           execution's phase does not admit. The settlement that runs next reads
+           the same rows and reports the ones that are damaged. *)
+        | Error
+            (( Keeper_chat_operation_store.Invalid_input _ | Unknown_operation _ | Not_queued _
+             | Not_running _ | Idempotency_conflict _ | Integrity_error _
+             | Native_call_unsettled ) as refusal) ->
+          Log.Keeper.error ~keeper_name
+            "answered chat operation %s cannot be settled as succeeded: %s"
+            (Operation_id.to_string ran.operation_id)
+            (Keeper_chat_operation_store.error_to_string refusal);
+          Ok ()))
+;;
+
 let read_pending_projection store operation_id =
   let open Result.Syntax in
   let* operations = Keeper_chat_operation_store.batch_operations store ~operation_id in

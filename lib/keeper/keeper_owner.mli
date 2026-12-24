@@ -57,6 +57,7 @@ val start
 
 val start_supervised
   :  on_bulkhead_fault:(t -> exn -> unit)
+  -> stored_answer:(Chat_operation.t list -> string option)
   -> sw:Eio.Switch.t
   -> base_path:string
   -> store:Keeper_meta_commit.store
@@ -72,6 +73,13 @@ val start_supervised
     ({!Keeper_fs.session_store_path}). After each store commit the Owner
     removes, under it, the retained checkpoints that commit released
     ({!Keeper_chat_operation_store.take_released_checkpoints}).
+
+    [stored_answer] is asked about a batch that a stop, a restart or an outage
+    of the operation store cut off, when no fiber of its turn is left and
+    before the batch is failed. It returns the outcome reference of the answer
+    the batch already has ({!Keeper_chat_stored_answer.hand_over}); the batch
+    then succeeds with it. It must not call this Owner. {!start} knows of no
+    answers.
 
     Active calls inherited from another process remain Running until
     {!complete_restart_settlement} reads their journals with the application
@@ -107,10 +115,11 @@ val wake_operation_drain : t -> (unit, Keeper_owner_error.error) result
     An idle Owner whose operation store became unavailable first closes and
     reopens the existing database and continues from its durable queued and
     terminal rows. Metadata and integrity faults stay fenced. The same wake
-    settles each Running row that no chat child holds, as boot does: a row with
+    settles each Running row that no chat child holds, as boot does: a row whose
+    answer the [stored_answer] of {!start_supervised} knows succeeds, a row with
     a durable continuation is queued again, and the rest fail as
-    [Store_unavailable] and reach the runner's [on_execution_settled]. This
-    call never replays a failed mutation. *)
+    [Store_unavailable]. What ended reaches the runner's
+    [on_execution_settled]. This call never replays a failed mutation. *)
 
 val turn_in_flight : t -> Keeper_turn_slot.turn_in_flight option
 (** Lock-free immutable projection of the single Owner-owned child turn. *)

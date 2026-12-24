@@ -13,9 +13,10 @@ type opened =
   ; inherited_calls : Keeper_native_call.t list
   }
 
-let settle_opened store ~keeper_name ~base_path ~meta ~now =
+let settle_opened store ~keeper_name ~base_path ~meta ~stored_answer ~now =
   let open Result.Syntax in
   let run = Keeper_operation_inventory.run_operation_store in
+  let* () = Keeper_operation_runner.settle_answered store ~keeper_name ~stored_answer ~now in
   let* interrupted =
     run ~label:"settle Keeper chat operations after restart" (fun () ->
       Settlement.settle_running_without_executor_with_journal_terminal
@@ -42,14 +43,14 @@ let settle_opened store ~keeper_name ~base_path ~meta ~now =
   { store; inventory; failed; pending_calls; inherited_calls }, interrupted
 ;;
 
-let open_store ~path ~keeper_name ~base_path ~meta ~operation_runner ~now =
+let open_store ~path ~keeper_name ~base_path ~meta ~operation_runner ~stored_answer ~now =
   let open Result.Syntax in
   Result.map_error Keeper_owner_error.owner_error_of_operation_error
     (let* store =
        Keeper_operation_inventory.run_operation_store ~label:"open Keeper chat operation store" (fun () ->
          Keeper_chat_operation_store.open_or_create ~path)
      in
-     match settle_opened store ~keeper_name ~base_path ~meta ~now:(now ()) with
+     match settle_opened store ~keeper_name ~base_path ~meta ~stored_answer ~now:(now ()) with
      | Error _ as error ->
        (* Preserve the original error; close is best-effort. *)
        ignore (Keeper_chat_operation_store.close store : (unit, _) result);

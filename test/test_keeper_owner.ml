@@ -4811,11 +4811,11 @@ let test_idle_wake_recovers_store_and_answers_queued_chat () =
   check int "healthy wake does not rerun a terminal operation" 1 (List.length !executed)
 ;;
 
-let with_recovery_store ~sw ~keeper_name ~runner f =
+let with_recovery_store ?(start = Keeper_owner.start) ~sw ~keeper_name ~runner f =
   let path = Filename.temp_file "keeper-owner-recovery-" ".sqlite3" in
   Unix.unlink path;
   Eio.Switch.on_release sw (fun () -> if Sys.file_exists path then Unix.unlink path);
-  let owner = owner_ok (Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
+  let owner = owner_ok (start ~sw ~base_path:(Filename.dirname path)
     ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
     ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces") ~now:(fun () -> 42.)
     ~operation_runner:runner ~keeper_name
@@ -4938,9 +4938,10 @@ let rec await_child_slot_empty owner remaining =
    commit, so recovery neither runs it again nor records a success it cannot
    prove. With no child in flight the Owner knows what boot knows: nothing will
    ever commit that row. The wake that reopens the store fails it as
-   [Store_unavailable], projects the failure through the runner, and the next
-   request is accepted. *)
-let test_recovery_settles_an_orphaned_child_row_without_replay () =
+   [Store_unavailable], or records its success when the turn had [stored] an
+   answer, projects that end through the runner, and the next request is
+   accepted. *)
+let test_recovery_settles_an_orphaned_child_row_without_replay ~stored () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
   let started, resolve_started = Eio.Promise.create () in
@@ -4955,7 +4956,10 @@ let test_recovery_settles_an_orphaned_child_row_without_replay () =
     Keeper_operation_runner.Operation_succeeded {outcome_ref="external-effect-already-completed"} in
   let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution =
     settled := (claimed_operation_id, execution) :: !settled in
-  with_recovery_store ~sw ~keeper_name:"recovery-active"
+  let start = Option.map (fun outcome_ref ->
+    Keeper_owner.start_supervised ~on_bulkhead_fault:(fun _ exn -> raise exn)
+      ~stored_answer:(fun _ -> Some outcome_ref)) stored in
+  with_recovery_store ?start ~sw ~keeper_name:"recovery-active"
     ~runner:(Some Keeper_operation_runner.{ready=(fun ~keeper_name:_ -> true); execute; on_execution_settled
       ; on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled})
     (fun owner _path ->
@@ -4973,14 +4977,17 @@ let test_recovery_settles_an_orphaned_child_row_without_replay () =
       check bool "the store is available again in the same wake" false
         (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable;
       let durable = Option.get (owner_ok (Keeper_owner.exact_operation owner original)) in
-      (match durable.state with
-       | Chat_operation.Failed
+      (match stored, durable.state with
+       | None, Chat_operation.Failed
            { failure = { Chat_operation.kind = Chat_operation.Store_unavailable; _ }; _ } -> ()
-       | _ -> fail "the orphaned row did not fail as Store_unavailable");
+       | Some answered, Chat_operation.Succeeded { outcome_ref; _ } ->
+         check string "the row names the turn that answered" answered outcome_ref
+       | _, state -> fail ("the orphaned row ended as " ^ Chat_operation.state_to_string state));
       (match !settled with
-       | [ (Some id, Keeper_operation_runner.Operation_failed { kind = Chat_operation.Store_unavailable; _ }) ]
-         when Chat_operation.Operation_id.equal id original -> ()
-       | _ -> fail "the recovered failure was not projected once through the runner");
+       | [ (Some id, execution) ]
+         when Chat_operation.Operation_id.equal id original
+           && Some execution = Keeper_operation_runner.accepted_execution durable -> ()
+       | _ -> fail "the recovered end was not projected once through the runner");
       let next = operation_id "kmsg-after-orphan" in
       ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:next
         ~source:operation_source ~input:(operation_input "new work")));
@@ -8496,6 +8503,7 @@ let test_per_keeper_bulkhead_isolates_uncaught_fault () =
         (Keeper_owner.start_supervised
            ~on_bulkhead_fault:(fun owner exn ->
              Eio.Promise.resolve mark_faulted (owner, exn))
+           ~stored_answer:(fun _ -> None)
            ~sw:pool_sw
            ~base_path:temp_dir
            ~store:
@@ -8514,6 +8522,7 @@ let test_per_keeper_bulkhead_isolates_uncaught_fault () =
         (Keeper_owner.start_supervised
            ~on_bulkhead_fault:(fun _owner exn ->
              failf "sibling bulkhead unexpectedly faulted: %s" (Printexc.to_string exn))
+           ~stored_answer:(fun _ -> None)
            ~sw:pool_sw
            ~base_path:temp_dir
            ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
@@ -9185,7 +9194,9 @@ let () =
         ; test_case "the Owner lifts an availability fence without a command" `Quick
             test_owner_lifts_an_availability_fence_without_a_command
         ; test_case "recovery settles an orphaned child row without replay" `Quick
-            test_recovery_settles_an_orphaned_child_row_without_replay
+            (test_recovery_settles_an_orphaned_child_row_without_replay ~stored:None)
+        ; test_case "recovery keeps the answer an orphaned child row stored" `Quick
+            (test_recovery_settles_an_orphaned_child_row_without_replay ~stored:(Some "recovery-trace#1"))
         ; test_case "recovery closes an active native call instead of running it" `Quick
             test_recovery_closes_an_active_native_call_instead_of_running_it
         ; test_case "availability recovers under an autonomous child" `Quick

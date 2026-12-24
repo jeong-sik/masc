@@ -15,9 +15,9 @@ let keys_left ~before ~after =
   let files (config : Runtime_schema.config) =
     List.filter_map
       (fun (account : Runtime_schema.provider) ->
-         match account.transport, account.credentials with
-         | Http _, Some (File path) -> Some (path, account.display_name)
-         | Http _, (Some (Env _ | Inline _) | None) | Cli _, (Some _ | None) -> None)
+         match account.credentials with
+         | Some (File path) -> Some (path, account.display_name)
+         | Some (Env _ | Inline _) | None -> None)
       config.providers
   in
   let kept = files after in

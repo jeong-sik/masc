@@ -432,6 +432,36 @@ let test_a_key_makes_an_account () =
     check (list string) "and in no sentence of its own" [] (texts "warnings" gone))
 ;;
 
+let test_a_key_file_of_an_official_client_is_told_too () =
+  with_route (fun { fx; post; on_disk; write; _ } ->
+    let saved changes =
+      let status, answer =
+        post
+          ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+          (request ~on:(on_disk ()) changes)
+      in
+      check int (Yojson.Safe.to_string answer) 200 status;
+      answer
+    in
+    write
+      (file
+       ^ {|
+[providers.spare]
+display-name = "Spare"
+protocol = "claude-code"
+command = "claude"
+credentials = { type = "file", path = "/nowhere/key" }
+
+[runtime.services.claude-code]
+accounts = ["first", "spare"]
+|});
+    let (_ : Yojson.Safe.t) = saved (`List []) in
+    let gone =
+      saved (changes {|[{"change":"disconnect_account","account":"spare","with_steps":[]}]|})
+    in
+    check (list string) "it says whose key it is" [ "Spare" ] (texts "keys_left" gone))
+;;
+
 let test_an_address_makes_an_account () =
   with_route (fun ({ on_disk; serve; _ } as route) ->
     let _, connected, refused = connecting route in
@@ -907,6 +937,10 @@ let () =
         ] )
     ; ( "the accounts route"
       , [ test_case "a key makes an account" `Quick test_a_key_makes_an_account
+        ; test_case
+            "a key file of an official client is told too"
+            `Quick
+            test_a_key_file_of_an_official_client_is_told_too
         ; test_case "an address makes an account" `Quick test_an_address_makes_an_account
         ; test_case
             "a refused server is not named in the audit"

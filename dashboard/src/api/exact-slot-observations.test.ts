@@ -72,6 +72,18 @@ describe('passive exact-slot observations', () => {
     expect(state).toMatchObject({ state: 'available',
       observations: [{ outcome: { kind: 'admission_rejected', cause: 'Seats_full' } }] })
   })
+  it('keeps the call that answered when an official-client slot rested until a stated time', () => {
+    const rested = (until: number) => slotObservation({
+      slot_id: 'cli', binding: ['Official_client'], call_id: null, flow_id: null, visit_ordinal: null,
+      phase: ['Prepared'], generation_dispatched: false, started_at: null, finished_at: null,
+      outcome: ['Cli_failed', { runtime_id: 'cli', cause: ['Held', { until }] }] })
+    const read = (until: number) => parseSlotObservations({ state: 'available',
+      observations: [rested(until), slotObservation({ slot_id: 'B', outcome: ['Accepted'] })] })
+    expect(read(1_800_000_000.5)).toMatchObject({ state: 'available', observations: [
+      { slotId: 'cli', generationDispatched: false, outcome: { kind: 'cli_failed', cause: 'Held' } },
+      { slotId: 'B', outcome: { kind: 'accepted' } }] })
+    expect(read(0).state).toBe('unavailable')
+  })
   it('decodes a connection that did not open apart from a network failure after sending', () => {
     const failure = (cause: unknown[]) => parseSlotObservations({ state: 'available', observations: [
       slotObservation({ outcome: ['Execution_failed', ['Completion_failed', { sent: false, cause }]] })] })

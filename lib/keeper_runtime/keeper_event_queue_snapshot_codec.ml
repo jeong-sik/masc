@@ -47,3 +47,34 @@ let encode_state state =
   | None, (Eio_guard.Eio_fiber | Eio_guard.Non_eio)
   | Some _, Eio_guard.Non_eio -> run ()
 ;;
+
+let decode of_bytes bytes =
+  let run () =
+    match of_bytes bytes with
+    | value -> Ok value
+    | exception exn -> Error (exn, Printexc.get_raw_backtrace ())
+  in
+  let decoded =
+    match Atomic.get pool, Eio_guard.execution_context () with
+    | Some { executor; stopped }, Eio_guard.Eio_fiber ->
+        (* The same race as in [encode_state]. A read has nothing to give up
+           when the worker stops, so it finishes here instead of being
+           cancelled. *)
+        Eio.Fiber.first
+          (fun () ->
+            match Eio.Executor_pool.submit executor ~weight:1.0 run with
+            | Ok decoded -> decoded
+            (* [run] does not raise: the worker stopped under the job. *)
+            | Error (_ : exn) -> run ()
+            (* What a submission to a released pool raises. *)
+            | exception Invalid_argument (_ : string) -> run ())
+          (fun () ->
+            let (_ : exn) = Eio.Promise.await stopped in
+            run ())
+    | None, (Eio_guard.Eio_fiber | Eio_guard.Non_eio)
+    | Some _, Eio_guard.Non_eio -> run ()
+  in
+  match decoded with
+  | Ok value -> value
+  | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
+;;

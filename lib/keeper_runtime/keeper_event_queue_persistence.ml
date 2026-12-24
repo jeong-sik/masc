@@ -511,7 +511,11 @@ let read_failure_to_string (failure : read_failure) =
   failure_detail_to_string ~detail:failure.detail ~cleanup_failure:failure.cleanup_failure
 ;;
 
-let read_json_if_present ~after_read path =
+(* The parse and [of_json] run on the codec worker. A queue commit replaces
+   the whole snapshot, so the next load of that owner decodes it again. The
+   file's identity is checked before that wait: a commit that lands during the
+   decode does not make the bytes already read incoherent. *)
+let read_decoded_if_present ~of_json ~after_read path =
   try
     match Unix.lstat path with
     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
@@ -523,20 +527,26 @@ let read_json_if_present ~after_read path =
        | Error message ->
          Error (read_failure Io_failure (Printf.sprintf "failed to read %s: %s" path message))
        | Ok bytes ->
-         (try
-            let json = Yojson.Safe.from_string bytes in
-            after_read ();
-            let after = Unix.lstat path in
-            if after.Unix.st_kind = Unix.S_REG && same_snapshot_file before after
-            then Ok (Some (json, before))
-            else Error (read_failure Coherence_failure
-              (Printf.sprintf "event queue snapshot changed while reading %s" path))
-          with
-          | Yojson.Json_error detail ->
-            Error
-              (read_failure Invalid_json
-                 (Printf.sprintf "event queue snapshot at %s contains invalid JSON: %s"
-                    path detail))))
+         after_read ();
+         let after = Unix.lstat path in
+         if not (after.Unix.st_kind = Unix.S_REG && same_snapshot_file before after)
+         then Error (read_failure Coherence_failure
+           (Printf.sprintf "event queue snapshot changed while reading %s" path))
+         else
+           (match
+              Keeper_event_queue_snapshot_codec.decode
+                (fun bytes ->
+                   match Yojson.Safe.from_string bytes with
+                   | json -> Ok (of_json json)
+                   | exception Yojson.Json_error detail -> Error detail)
+                bytes
+            with
+            | Ok decoded -> Ok (Some (decoded, before))
+            | Error detail ->
+              Error
+                (read_failure Invalid_json
+                   (Printf.sprintf "event queue snapshot at %s contains invalid JSON: %s"
+                      path detail))))
   with
   | (Unix.Unix_error _ | Sys_error _ | Eio.Io _) as exn ->
     Error (read_failure Inspection_failure
@@ -610,29 +620,27 @@ let read_primary_current_unlocked ?(after_read = fun () -> ()) owner =
     Atomic.incr snapshot_cache_hit_counter;
     Ok (Primary_current state)
   | None ->
-  match read_json_if_present ~after_read path with
+  let of_json json =
+    Result.bind (schema_field json) (fun () -> owned_state_of_yojson owner json)
+  in
+  match read_decoded_if_present ~of_json ~after_read path with
   | Error _ as error -> error
   | Ok None ->
     forget_snapshot path;
     Ok Primary_absent
-  | Ok (Some (json, stat)) ->
+  | Ok (Some (decoded, stat)) ->
     (* A present snapshot remains authoritative even when this binary cannot
        decode it. Only physical absence permits WAL-only reconstruction.
        Returning an error prevents any later transform from overwriting its
        pending sources and disposition evidence with an empty state. *)
-    let decode_error detail =
-      Error (read_failure Invalid_content
-        (Printf.sprintf "event queue snapshot at %s cannot be decoded; \
-                        snapshot and transition WAL retained: %s" path detail))
-    in
-    (match schema_field json with
-     | Error message -> decode_error message
-     | Ok () ->
-       (match owned_state_of_yojson owner json with
-        | Ok state ->
-          remember_snapshot ~stat path state;
-          Ok (Primary_current state)
-        | Error message -> decode_error message))
+    (match decoded with
+     | Error detail ->
+       Error (read_failure Invalid_content
+         (Printf.sprintf "event queue snapshot at %s cannot be decoded; \
+                         snapshot and transition WAL retained: %s" path detail))
+     | Ok state ->
+       remember_snapshot ~stat path state;
+       Ok (Primary_current state))
 ;;
 
 let read_primary_unlocked ?after_read owner =
@@ -812,7 +820,11 @@ let read_and_replay_wal_unlocked ~wal_only ~path ~surface owner state =
       match slice.Fs_compat.Private_jsonl_slice.bytes with
       | "" -> Ok (state, false)
       | bytes ->
-         (match replay_transition_wal_bytes ~wal_only owner state bytes with
+         (* Each row carries the whole queue it was written against. *)
+         (match
+            Keeper_event_queue_snapshot_codec.decode
+              (replay_transition_wal_bytes ~wal_only owner state) bytes
+          with
           | Error failure ->
             Error
               { failure with detail = undecodable_message ~path ~surface failure.detail }

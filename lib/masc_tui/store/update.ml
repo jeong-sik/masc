@@ -873,6 +873,24 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         mcp_call_form = None;
         mcp_call_result;
         pending_addon_decl_path = None;
+        (* The answer comes in the old epoch and is dropped. *)
+        preset_restore =
+          (match r0.preset_restore with
+          | Some (name, Runtime_store.Restore_sent) ->
+              Some
+                ( name
+                , Runtime_store.Restore_unknown
+                    "the session was renewed before the answer came" )
+          | Some (_, Runtime_store.Restore_unknown _) as unknown -> unknown
+          | Some
+              ( _
+              , ( Runtime_store.Restore_asked
+                | Runtime_store.Restore_failed _
+                | Runtime_store.Restore_unread _
+                | Runtime_store.Restore_done _ ) )
+          | None ->
+              (* The next server may hold another preset of that name. *)
+              None);
       }
     in
     let knowledge =
@@ -1329,6 +1347,22 @@ let step_unguarded ~now (m : Model.t) msg =
                    (Some armed_name)) ->
         Model.disarm_keeper_stop next0
     | Some _ | None -> next0
+  in
+  let next0 =
+    match next0.runtime.preset_restore with
+    | Some (_, Runtime_store.Restore_asked)
+      when not (Model.asks_to_restore_preset next0) ->
+        { next0 with runtime = { next0.runtime with preset_restore = None } }
+    | Some
+        ( _
+        , ( Runtime_store.Restore_asked
+          | Runtime_store.Restore_sent
+          | Runtime_store.Restore_failed _
+          | Runtime_store.Restore_unknown _
+          | Runtime_store.Restore_unread _
+          | Runtime_store.Restore_done _ ) )
+    | None ->
+        next0
   in
   let next0 =
     if next0.account.clear_token_armed then

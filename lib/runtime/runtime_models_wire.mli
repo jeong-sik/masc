@@ -8,6 +8,13 @@ val changes_of_yojson : Yojson.Safe.t -> (Runtime_models_edit.change list, strin
 val change_to_yojson : Runtime_models_edit.change -> Yojson.Safe.t
 (** {!changes_of_yojson} reads it back. *)
 
+val job_to_yojson : Runtime_models_edit.job -> Yojson.Safe.t
+(** What the file says of a job, with the keys and values of the change that
+    states it. *)
+
+val job_of_yojson : Yojson.Safe.t -> (Runtime_models_edit.job, string) result
+(** Reads {!job_to_yojson} back. Every key has to be there. *)
+
 val steps_field : Yojson.Safe.t -> string -> (Runtime_schema.order_step list, string) result
 (** The steps an object lists under a key, each as a change writes it. *)
 

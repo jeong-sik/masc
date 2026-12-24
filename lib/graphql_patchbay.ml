@@ -664,6 +664,19 @@ let make_fields (type ctx)
             ~resolve:(fun _ (w : Graphql_cable_passages.cable_waiting_view) -> w.Graphql_cable_passages.waiting_turns)
         ]
   in
+  let cable_delivery_slot_typ =
+    Schema.obj "PatchbayCableDeliverySlot"
+      ~fields:
+        [ Schema.field "startsAt"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : Patchbay_passage.delivery_slot) -> s.slot_starts_at)
+        ; Schema.field "deliveredCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : Patchbay_passage.delivery_slot) -> s.slot_delivered)
+        ]
+  in
   let cable_passage_typ =
     Schema.obj "PatchbayCablePassage"
       ~fields:
@@ -683,6 +696,12 @@ let make_fields (type ctx)
             ~typ:cable_waiting_typ
             ~args:Arg.[]
             ~resolve:(fun _ (p : Graphql_cable_passages.cable_passage_view) -> p.Graphql_cable_passages.cable_waiting)
+        ; Schema.field "recentDeliveries"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null cable_delivery_slot_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : Graphql_cable_passages.cable_passage_view) -> p.Graphql_cable_passages.recent_deliveries)
         ]
   in
   let cable_typ =

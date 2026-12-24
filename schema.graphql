@@ -5720,6 +5720,11 @@ type PatchbayCable {
   passage: PatchbayCablePassage
 }
 
+type PatchbayCableDeliverySlot {
+  startsAt: Int!
+  deliveredCount: Int!
+}
+
 enum PatchbayCableGeometry {
   FORWARD
   INTRA_BAY
@@ -5731,6 +5736,7 @@ type PatchbayCablePassage {
   alreadyHeldCount: Int!
   undelivered: [PatchbayUndelivered!]!
   waiting: PatchbayCableWaiting
+  recentDeliveries: [PatchbayCableDeliverySlot!]!
 }
 
 type PatchbayCablePassageLine {

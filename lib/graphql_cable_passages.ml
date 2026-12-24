@@ -176,6 +176,9 @@ type cable_passage_view = {
   cable_waiting : cable_waiting_view option;
       (* [None]: the queue of a Keeper the cable added a row for, or the day
          file that names the row, was not read. *)
+  recent_deliveries : Patchbay_passage.delivery_slot list;
+      (* The half hours of the last day in which it delivered, oldest
+         first. *)
 }
 
 (* A line of a cable's log with what the Keeper's queue says of the row the
@@ -215,6 +218,7 @@ let no_passages =
       Ok
         {
           Patchbay_passage_store.tallies = Patchbay_passage.no_tallies;
+          slots = Patchbay_passage.no_slot_counts;
           oldest_at = None;
           unreadable_lines = 0;
         };
@@ -362,6 +366,8 @@ let project_cable_passage (passages : passages) ~patch_id
               Option.fold tally ~none:[]
                 ~some:(fun (t : Patchbay_passage.tally) -> t.undelivered);
             cable_waiting;
+            recent_deliveries =
+              Patchbay_passage.delivery_slots reading.slots ~patch_id cable;
           } )
 
 (* Whether the row [line] added is in the Keeper's queue. [None] when the

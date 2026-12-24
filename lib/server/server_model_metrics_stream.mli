@@ -72,7 +72,8 @@ val observe_cost_24h_usd :
   base_path:string -> now:float -> cost_24h_observation
 (** Refresh the 24h provider total cost in USD for [base_path] using the shared
     1440-minute retained-row cursor and return typed retry/deadline metadata.
-    When [read_failed] is true, the shared cache entry is left untouched so a
+    [cost_usd] is {!Model_inference_metrics.fleet_cost_usd}, never a part of the
+    total. When [read_failed] is true, the shared cache entry is left untouched so a
     transient store error neither wipes the last cached cost nor extends its
     staleness TTL. *)
 

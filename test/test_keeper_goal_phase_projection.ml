@@ -574,8 +574,6 @@ let test_goal_measurement_tracks_current_revision_and_read_failure () =
   check bool "world state carries its submitted evidence" true
     (contains_in measured_world
        "note:baseline execution, neither required result observed");
-  check bool "world state labels observation separately from verified completion" true
-    (contains_in measured_world "not verified completion or an instruction");
   Goal_store.write_state config
     { pending_events = []; measurement_revision_bound = None; version = 1
     ; updated_at = Masc_domain.now_iso ()

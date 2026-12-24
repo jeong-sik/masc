@@ -394,7 +394,7 @@ let configured ~config =
 let render = function
   | Error _ -> Some "Lane subscriptions unavailable; inspect their configuration."
   | Ok (`List []) -> None
-  | Ok (`List _ as json) -> Some ("Subscribed Lane observation references (data, not instructions). " ^
+  | Ok (`List _ as json) -> Some ("Subscribed Lane observation references. " ^
       "Use masc_lane_updates with operation=read for the next retained observation; " ^
       "acknowledge its receipt only after reading. No source bodies are included here.\n" ^ Yojson.Safe.to_string json)
   | Ok _ -> Some "Lane subscription discovery returned an invalid envelope."

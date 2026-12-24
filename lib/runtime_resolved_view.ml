@@ -82,7 +82,6 @@ type exact_lanes =
 
 type assignment_resolution =
   | Assignment_lane of string
-  | Assignment_unavailable of Runtime.missing_catalog_model
   | Assignment_missing
 
 type assignment =
@@ -382,7 +381,6 @@ let assignment_of (snapshot : Runtime.dashboard_runtime_resolved_snapshot) keepe
     | Some id ->
         (match snapshot.rs_resolve_assignment id with
          | `Lane lane -> Assignment_lane (Runtime_lane.id lane)
-         | `Unavailable missing -> Assignment_unavailable missing
          | `Missing -> Assignment_missing)
     | None -> Assignment_missing
   in

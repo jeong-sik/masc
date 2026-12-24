@@ -47,8 +47,7 @@ let run ~base_path ~port ~config_path ~scenario_path ~runtime_ids ~request_id =
           let* () = Runtime_account_access.publish_host_tool ~base_path
             ~config_dir:(Env_config_core.masc_config_dir_opt ())
             |> Result.map_error (fun (message, rest) -> String.concat "; " (message :: rest)) in
-          let* _ = Runtime.init_default_degraded_observation observation
-            |> Result.map_error Runtime.strict_init_error_to_string in
+          let* () = Runtime.init_default_degraded_observation observation in
           Ok (Client.Executed (Sample.run ~sw ~net ~emit (Sample.standalone request)))))) in
   match result with
   | Ok (Client.Executed true) -> 0

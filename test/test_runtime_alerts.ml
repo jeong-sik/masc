@@ -125,15 +125,6 @@ let observed_refusal scope =
   | None -> fail "no refusal to probe"
 ;;
 
-(* The server comes up past an account it cannot use. A strict load refuses it. *)
-let boot ~config_path =
-  match Runtime.init_default_degraded_report ~config_path with
-  | Ok Runtime.Initialized -> Ok ()
-  | Ok (Initialized_degraded degradation) ->
-    Error (Runtime.startup_degradation_to_string degradation)
-  | Error error -> Error (Runtime.strict_init_error_to_string error)
-;;
-
 let load_runtime ?(toml = runtime_toml) ?(init = Runtime.init_default) path =
   Out_channel.with_open_bin path (fun oc -> output_string oc toml);
   match init ~config_path:path with
@@ -447,7 +438,8 @@ max-context = 1000000
       (at "claude") (at "claude") (at "claude") (at "no-such-key") (at "codex")
       (at "codex-home")
   in
-  with_runtime ~toml ~init:boot @@ fun ~config ->
+  (* The server comes up past an account it cannot use. A strict load refuses it. *)
+  with_runtime ~toml ~init:Runtime.init_default_degraded_report @@ fun ~config ->
   let refused = scope_of "refused.claude-opus-5-6-high" in
   Runtime_credential_refusal.note_refused ~scope:refused ~at:1. Credential_rejected;
   (* The refused account alone checks finished work. *)

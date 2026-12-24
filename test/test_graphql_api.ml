@@ -2930,13 +2930,6 @@ let test_runtime_resolved_query () =
                   __typename
                   ... on RuntimeAssignmentLane { laneId }
                   ... on RuntimeAssignmentMissing { missing }
-                  ... on RuntimeAssignmentUnavailable {
-                    runtimeId
-                    message
-                    providerId
-                    providerLabel
-                    modelId
-                  }
                 }
               }
             }

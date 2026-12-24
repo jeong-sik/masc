@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<7236d5d0da8c8698011066ddcf588a5c>>
- * @relayHash 75fcfcbcd8e2e4993a991ad172e29f24
+ * @generated SignedSource<<2f6f7e25466b8818d28b12f1d9ca8993>>
+ * @relayHash b32584e77d8499345a8e868497027c7b
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID d63cadb32d683faec58ec7898e4343b084b83e470d49159f5665d78fa2e4da01
+// @relayRequestID 60e56db1bc3fa7778759037f53aab1a842132bf31cf7f0767a129d5c03f61bf9
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -26,13 +26,6 @@ export type RuntimeResolvedQuery$data = {
       } | {
         readonly __typename: "RuntimeAssignmentMissing";
         readonly missing: boolean;
-      } | {
-        readonly __typename: "RuntimeAssignmentUnavailable";
-        readonly message: string;
-        readonly modelId: string;
-        readonly providerId: string;
-        readonly providerLabel: string;
-        readonly runtimeId: string;
       } | {
         // This will never be '%other', but we need some
         // value in case none of the concrete values match.
@@ -120,32 +113,24 @@ v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "runtimeId",
+  "name": "modelIdentity",
   "storageKey": null
 },
 v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "providerId",
-  "storageKey": null
-},
-v6 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "modelIdentity",
-  "storageKey": null
-},
-v7 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
   "name": "cause",
   "storageKey": null
 },
-v8 = [
-  (v4/*:: as any*/),
+v6 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "runtimeId",
+    "storageKey": null
+  },
   {
     "alias": null,
     "args": null,
@@ -153,7 +138,13 @@ v8 = [
     "name": "provider",
     "storageKey": null
   },
-  (v5/*:: as any*/),
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "providerId",
+    "storageKey": null
+  },
   {
     "alias": null,
     "args": null,
@@ -232,7 +223,7 @@ v8 = [
     "name": "reviewModel",
     "plural": false,
     "selections": [
-      (v6/*:: as any*/),
+      (v4/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -293,7 +284,7 @@ v8 = [
     "name": "quotaRest",
     "plural": false,
     "selections": [
-      (v7/*:: as any*/),
+      (v5/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -358,7 +349,7 @@ v8 = [
         "name": "state",
         "storageKey": null
       },
-      (v7/*:: as any*/),
+      (v5/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -466,30 +457,30 @@ v8 = [
     "storageKey": null
   }
 ],
-v9 = [
+v7 = [
   {
     "kind": "InlineDataFragmentSpread",
     "name": "RuntimeResolvedRuntime_runtime",
-    "selections": (v8/*:: as any*/),
+    "selections": (v6/*:: as any*/),
     "args": null,
     "argumentDefinitions": ([]/*:: as any*/)
   }
 ],
-v10 = {
+v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "laneId",
   "storageKey": null
 },
-v11 = {
+v9 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "runtimeIds",
   "storageKey": null
 },
-v12 = {
+v10 = {
   "alias": null,
   "args": null,
   "concreteType": "RuntimeResolvedLane",
@@ -497,7 +488,7 @@ v12 = {
   "name": "lanes",
   "plural": true,
   "selections": [
-    (v10/*:: as any*/),
+    (v8/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -505,7 +496,7 @@ v12 = {
       "name": "declared",
       "storageKey": null
     },
-    (v11/*:: as any*/),
+    (v9/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -516,14 +507,14 @@ v12 = {
   ],
   "storageKey": null
 },
-v13 = {
+v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "__typename",
   "storageKey": null
 },
-v14 = {
+v12 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -531,7 +522,7 @@ v14 = {
   "name": "exactLanes",
   "plural": false,
   "selections": [
-    (v13/*:: as any*/),
+    (v11/*:: as any*/),
     {
       "kind": "InlineFragment",
       "selections": [
@@ -543,8 +534,8 @@ v14 = {
           "name": "lanes",
           "plural": true,
           "selections": [
-            (v10/*:: as any*/),
-            (v11/*:: as any*/)
+            (v8/*:: as any*/),
+            (v9/*:: as any*/)
           ],
           "storageKey": null
         }
@@ -569,7 +560,7 @@ v14 = {
   ],
   "storageKey": null
 },
-v15 = {
+v13 = {
   "alias": null,
   "args": null,
   "concreteType": "RuntimeKeeperAssignment",
@@ -599,11 +590,11 @@ v15 = {
       "name": "resolved",
       "plural": false,
       "selections": [
-        (v13/*:: as any*/),
+        (v11/*:: as any*/),
         {
           "kind": "InlineFragment",
           "selections": [
-            (v10/*:: as any*/)
+            (v8/*:: as any*/)
           ],
           "type": "RuntimeAssignmentLane",
           "abstractKey": null
@@ -621,36 +612,6 @@ v15 = {
           ],
           "type": "RuntimeAssignmentMissing",
           "abstractKey": null
-        },
-        {
-          "kind": "InlineFragment",
-          "selections": [
-            (v4/*:: as any*/),
-            {
-              "alias": null,
-              "args": null,
-              "kind": "ScalarField",
-              "name": "message",
-              "storageKey": null
-            },
-            (v5/*:: as any*/),
-            {
-              "alias": null,
-              "args": null,
-              "kind": "ScalarField",
-              "name": "providerLabel",
-              "storageKey": null
-            },
-            {
-              "alias": null,
-              "args": null,
-              "kind": "ScalarField",
-              "name": "modelId",
-              "storageKey": null
-            }
-          ],
-          "type": "RuntimeAssignmentUnavailable",
-          "abstractKey": null
         }
       ],
       "storageKey": null
@@ -658,7 +619,7 @@ v15 = {
   ],
   "storageKey": null
 },
-v16 = {
+v14 = {
   "alias": null,
   "args": null,
   "concreteType": "RuntimeMediaOverrides",
@@ -683,7 +644,7 @@ v16 = {
   ],
   "storageKey": null
 },
-v17 = {
+v15 = {
   "alias": null,
   "args": null,
   "concreteType": "RuntimeReviewModelCatalog",
@@ -699,7 +660,7 @@ v17 = {
       "name": "families",
       "plural": true,
       "selections": [
-        (v6/*:: as any*/),
+        (v4/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -746,7 +707,7 @@ return {
             "kind": "LinkedField",
             "name": "defaultRuntime",
             "plural": false,
-            "selections": (v9/*:: as any*/),
+            "selections": (v7/*:: as any*/),
             "storageKey": null
           },
           {
@@ -756,14 +717,14 @@ return {
             "kind": "LinkedField",
             "name": "runtimes",
             "plural": true,
-            "selections": (v9/*:: as any*/),
+            "selections": (v7/*:: as any*/),
             "storageKey": null
           },
+          (v10/*:: as any*/),
           (v12/*:: as any*/),
+          (v13/*:: as any*/),
           (v14/*:: as any*/),
-          (v15/*:: as any*/),
-          (v16/*:: as any*/),
-          (v17/*:: as any*/)
+          (v15/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -796,7 +757,7 @@ return {
             "kind": "LinkedField",
             "name": "defaultRuntime",
             "plural": false,
-            "selections": (v8/*:: as any*/),
+            "selections": (v6/*:: as any*/),
             "storageKey": null
           },
           {
@@ -806,30 +767,30 @@ return {
             "kind": "LinkedField",
             "name": "runtimes",
             "plural": true,
-            "selections": (v8/*:: as any*/),
+            "selections": (v6/*:: as any*/),
             "storageKey": null
           },
+          (v10/*:: as any*/),
           (v12/*:: as any*/),
+          (v13/*:: as any*/),
           (v14/*:: as any*/),
-          (v15/*:: as any*/),
-          (v16/*:: as any*/),
-          (v17/*:: as any*/)
+          (v15/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "75fcfcbcd8e2e4993a991ad172e29f24",
-    "id": "d63cadb32d683faec58ec7898e4343b084b83e470d49159f5665d78fa2e4da01",
+    "cacheID": "b32584e77d8499345a8e868497027c7b",
+    "id": "60e56db1bc3fa7778759037f53aab1a842132bf31cf7f0767a129d5c03f61bf9",
     "metadata": {},
     "name": "RuntimeResolvedQuery",
     "operationKind": "query",
-    "text": "query RuntimeResolvedQuery {\n  runtimeResolved {\n    generatedAt\n    configPath\n    defaultRoute\n    spareLane\n    defaultRuntime {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    runtimes {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    lanes {\n      laneId\n      declared\n      runtimeIds\n      order\n    }\n    exactLanes {\n      __typename\n      ... on RuntimeExactLanesRead {\n        lanes {\n          laneId\n          runtimeIds\n        }\n      }\n      ... on RuntimeExactLanesUnavailable {\n        reason\n      }\n    }\n    assignments {\n      keeper\n      assignmentSource\n      resolved {\n        __typename\n        ... on RuntimeAssignmentLane {\n          laneId\n        }\n        ... on RuntimeAssignmentMissing {\n          missing\n        }\n        ... on RuntimeAssignmentUnavailable {\n          runtimeId\n          message\n          providerId\n          providerLabel\n          modelId\n        }\n      }\n    }\n    media {\n      visionReader\n      imageGenerator\n    }\n    reviewModelCatalog {\n      families {\n        modelIdentity\n        variantModelIds\n      }\n      unspecifiedModels\n    }\n  }\n}\n\nfragment RuntimeResolvedRuntime_runtime on RuntimeResolvedRuntime {\n  runtimeId\n  provider\n  providerId\n  model\n  declaredReasoningEffort\n  exactSlotKind\n  exactBodyDeadlineMissing\n  effectiveMaxContext\n  maxContextSource\n  maxOutputTokens\n  isLocal\n  credentialState\n  credentialReady\n  reviewModel {\n    modelIdentity\n    displayLabel\n    effectiveEffort\n    isAntigravity\n    status\n  }\n  supportsImageInput\n  supportsImageOutput\n  lastAnsweredAt\n  quotaRest {\n    cause\n    resetStated\n    until\n  }\n  failedAttempt {\n    notedAt\n    failure\n    recordedBy\n  }\n  standing {\n    state\n    cause\n    until {\n      at\n      by\n    }\n  }\n  accountFactNotedAt\n  admission {\n    scope\n    declaredMax\n    enforcedForRuntime\n    slots {\n      maxSlots\n      active\n      available\n      queueLength\n    }\n  }\n}\n"
+    "text": "query RuntimeResolvedQuery {\n  runtimeResolved {\n    generatedAt\n    configPath\n    defaultRoute\n    spareLane\n    defaultRuntime {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    runtimes {\n      ...RuntimeResolvedRuntime_runtime\n    }\n    lanes {\n      laneId\n      declared\n      runtimeIds\n      order\n    }\n    exactLanes {\n      __typename\n      ... on RuntimeExactLanesRead {\n        lanes {\n          laneId\n          runtimeIds\n        }\n      }\n      ... on RuntimeExactLanesUnavailable {\n        reason\n      }\n    }\n    assignments {\n      keeper\n      assignmentSource\n      resolved {\n        __typename\n        ... on RuntimeAssignmentLane {\n          laneId\n        }\n        ... on RuntimeAssignmentMissing {\n          missing\n        }\n      }\n    }\n    media {\n      visionReader\n      imageGenerator\n    }\n    reviewModelCatalog {\n      families {\n        modelIdentity\n        variantModelIds\n      }\n      unspecifiedModels\n    }\n  }\n}\n\nfragment RuntimeResolvedRuntime_runtime on RuntimeResolvedRuntime {\n  runtimeId\n  provider\n  providerId\n  model\n  declaredReasoningEffort\n  exactSlotKind\n  exactBodyDeadlineMissing\n  effectiveMaxContext\n  maxContextSource\n  maxOutputTokens\n  isLocal\n  credentialState\n  credentialReady\n  reviewModel {\n    modelIdentity\n    displayLabel\n    effectiveEffort\n    isAntigravity\n    status\n  }\n  supportsImageInput\n  supportsImageOutput\n  lastAnsweredAt\n  quotaRest {\n    cause\n    resetStated\n    until\n  }\n  failedAttempt {\n    notedAt\n    failure\n    recordedBy\n  }\n  standing {\n    state\n    cause\n    until {\n      at\n      by\n    }\n  }\n  accountFactNotedAt\n  admission {\n    scope\n    declaredMax\n    enforcedForRuntime\n    slots {\n      maxSlots\n      active\n      available\n      queueLength\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "3898e76ce3a35a74db3dfa3cb1dc74ad";
+(node as any).hash = "27215e30102e16d17f95b9c1860186ac";
 
 export default node;

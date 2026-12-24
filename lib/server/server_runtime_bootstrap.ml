@@ -1209,19 +1209,12 @@ let initialize_owner_state_blocking
     | Error reason -> Error reason
     | Ok observation ->
       Runtime.init_default_degraded_observation observation
-      |> Result.map (fun started ->
-        warn_fusion_seats_on_no_order observation.Runtime.source_text;
-        started)
-      |> Result.map_error (fun error ->
-        Runtime_startup_state.Config_invalid
-          { detail = Runtime.strict_init_error_to_string error })
+      |> Result.map (fun () -> warn_fusion_seats_on_no_order observation.Runtime.source_text)
+      |> Result.map_error (fun detail -> Runtime_startup_state.Config_invalid { detail })
   in
   (match runtime_initialization with
-   | Ok Runtime.Initialized ->
+   | Ok () ->
      Log.Server.info "Runtime default initialized: %s" (Runtime.get_default_runtime_id ())
-   | Ok (Runtime.Initialized_degraded degradation) ->
-     Log.Server.warn "Runtime initialized in degraded catalog mode: %s"
-       (Runtime.startup_degradation_to_string degradation)
    | Error reason ->
      Runtime.enter_setup_required ~reason ();
      Log.Server.warn "%s Owner-authenticated settings remain available."

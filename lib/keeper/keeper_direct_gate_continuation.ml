@@ -295,7 +295,6 @@ let resume_runtime_lane ~keeper_name (retry : Semantic.runtime_retry) =
     |> Option.to_result ~none:"current Gate retry assignment is unavailable" in
   let* lane = match Runtime.resolve_assignment_for_keeper ~keeper_name assignment_id with
     | `Missing -> Error "current Gate retry assignment is unavailable"
-    | `Unavailable missing -> Error (Runtime.missing_catalog_model_to_string missing)
     | `Lane lane -> Ok lane in
   let spill = Runtime.spill_of_keeper ~keeper_name in
   let current = Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name ~spill lane) in

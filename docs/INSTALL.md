@@ -305,8 +305,8 @@ and a second way to the same login or key do not. Enter connects what is
 marked. **Connect something else…** lists every service: an official client is
 installed if it is missing and signed in there, a key is typed where it is not
 shown, and a server of your own takes its address and then its key, if it needs
-one. **Later** leaves the settings as they are; a Keeper does not start until a
-model is connected.
+one. **Later** leaves the settings as they are; Keepers start all the same, and
+cannot answer until one of the accounts in their order does.
 
 A new workspace has Claude Code and Codex in its order already. One of them that
 is not installed or signed in here, or whose mark you take away, is left out of

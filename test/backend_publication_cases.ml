@@ -350,8 +350,27 @@ let test_set_if_not_exists () =
   | Error (Backend.AlreadyExists _) -> ()
   | _ -> Alcotest.fail "second set_if_not_exists should fail"
 
+(* The backend closes the descriptor of a large payload itself, after Eio has
+   let go of it. None may stay open. *)
+let test_large_publications_leave_no_descriptor_open () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  let open_descriptors () = Array.length (Sys.readdir "/dev/fd") in
+  let large = String.make (1024 * 1024) 'x' in
+  (* The first write also opens what later ones share. *)
+  Store.set db "large" large |> require;
+  let before = open_descriptors () in
+  for i = 1 to 8 do
+    Store.set db "large" (large ^ string_of_int i) |> require
+  done;
+  Alcotest.(check int) "every descriptor is closed" before (open_descriptors ());
+  Alcotest.(check bool) "the last payload is published" true
+    (String.equal (large ^ "8") (Store.get db "large" |> require))
+
 let cases =
   [
+    Alcotest.test_case "large payloads close their descriptors" `Quick
+      test_large_publications_leave_no_descriptor_open;
     Alcotest.test_case "failure preserves absence" `Quick test_failed_transform_keeps_absence;
     Alcotest.test_case "empty is not absent" `Quick test_empty_transform_input;
     Alcotest.test_case "open readers keep the previous value" `Quick test_update_preserves_open_reader;

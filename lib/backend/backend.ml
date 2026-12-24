@@ -202,6 +202,23 @@ module FileSystem = struct
     | Error (Open_file_operation_failed { exception_; backtrace; _ }) ->
         Printexc.raise_with_backtrace exception_ backtrace
 
+  (* Below this a close costs less than handing it to a thread does. *)
+  let close_offload_min_bytes = 256 * 1024
+
+  (* Closing a file just written makes the system settle the pages it holds:
+     1.4 ms of CPU for 6.5 MB on an M3 Max. Eio closes on the calling domain,
+     so a large payload is closed here instead, on a system thread. The
+     descriptor has left Eio by then, so a cancellation must not come between
+     the two steps. *)
+  let close_written flow content =
+    if String.length content >= close_offload_min_bytes then
+      Option.iter (fun descriptor ->
+        Eio.Cancel.protect (fun () ->
+          Eio_unix.Fd.remove descriptor
+          |> Option.iter (fun fd ->
+            Systhread_host.run ~label:"backend-close-payload" (fun () -> Unix.close fd))))
+        (Eio_unix.Resource.fd_opt flow)
+
   let not_a_file = IOError "expected a regular file"
 
   let read_native_payload fd (stat : Unix.stats) =
@@ -371,7 +388,10 @@ module FileSystem = struct
         opened := true;
         if not (claim_stage flow stage) then `Busy
         else if (Eio.File.stat flow).nlink = 0L then `Retry
-        else `Done (write_claimed flow)
+        else (
+          let result = write_claimed flow in
+          close_written flow value;
+          `Done result)
       in
       match Eio.Path.with_open_out ~create:(`Exclusive 0o600) tmp write with
       | `Done result -> result

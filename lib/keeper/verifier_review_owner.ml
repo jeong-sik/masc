@@ -233,26 +233,25 @@ let result_to_json (result:AR.review_result) =
 let result_of_json json =
   let open Yojson.Safe.Util in
   let decode () =
-    let fields = to_assoc json in
-    let* () = if List.sort String.compare (List.map fst fields) =
-      ["evaluator_execution";"evaluator_runtime";"fallback_reason";"gate";"generator_runtime";
-       "model_absent_runtimes";"retryable_runtimes";"schema";"verdict"]
-      && member "schema" json = `String "verifier_review_result/v2"
-      then Ok () else Error "invalid retained verifier result fields" in
+    let* fields = Json_decode_fields.object_fields ~context:"retained verifier result"
+        ~required:["schema";"verdict";"evaluator_runtime";"generator_runtime";"evaluator_execution";
+          "gate";"fallback_reason";"retryable_runtimes";"model_absent_runtimes"] json in
+    let* () = if List.assoc "schema" fields = `String "verifier_review_result/v2"
+      then Ok () else Error "unknown retained verifier result schema" in
     let optional = function `Null -> None | value -> Some (to_string value) in
     let verdict = match member "verdict" json with
       | `Null -> Ok None
-      | `Assoc fields ->
-        (match List.sort (fun (left,_) (right,_) -> String.compare left right) fields with
-         | ["decision",`String "approve";"reason",`String reason] -> Ok (Some (AR.Approve reason))
-         | ["decision",`String "reject";"reason",`String reason] when String.trim reason <> "" ->
+      | json ->
+        let* fields = Json_decode_fields.object_fields ~context:"retained verifier verdict"
+            ~required:["decision";"reason"] ~optional:["flaws"] json in
+        (match List.assoc "decision" fields,List.assoc "reason" fields,List.assoc_opt "flaws" fields with
+         | `String "approve",`String reason,None -> Ok (Some (AR.Approve reason))
+         | `String "reject",`String reason,None when String.trim reason <> "" ->
            Ok (Some (AR.Reject {reason; flaws=None}))
-         | ["decision",`String "reject";"flaws",flaws;"reason",`String reason]
-           when String.trim reason <> "" ->
+         | `String "reject",`String reason,Some flaws when String.trim reason <> "" ->
            Rejection_flaws.of_yojson flaws
            |> Result.map (fun flaws -> Some (AR.Reject {reason; flaws=Some flaws}))
-         | _ -> Error "invalid retained verifier decision")
-      | _ -> Error "invalid retained verifier verdict" in
+         | _ -> Error "invalid retained verifier decision") in
     let* verdict = verdict in
     let* gate = match member "gate" json with
       | `String "structured_tool" -> Ok AR.Structured_tool
@@ -281,70 +280,69 @@ let judgment_to_json ~original ~notes result =
 
 let judgment_of_json ~original json =
   let* digest=V.digest original in
-  match json with
-  | `Assoc fields when List.sort String.compare (List.map fst fields)=
-      ["notes";"original_digest";"result";"schema"]
-      && List.assoc "schema" fields=`String "verifier_host_judgment/v1"
-      && List.assoc "original_digest" fields=`String digest ->
-    let* result=result_of_json (List.assoc "result" fields) in
-    (match result.AR.verdict,List.assoc "notes" fields with
-     | Some _,`String notes when String.trim notes<>"" -> Ok (result,notes)
-     | None,_ | Some _,_ -> Error "retained host judgment lacks a verdict or its complete domain notes")
-  | _ -> Error "retained host judgment differs from its complete original"
+  let* fields=Json_decode_fields.object_fields ~context:"retained host judgment"
+      ~required:["schema";"original_digest";"result";"notes"] json in
+  let* ()=if List.assoc "schema" fields=`String "verifier_host_judgment/v1"
+      && List.assoc "original_digest" fields=`String digest
+    then Ok () else Error "retained host judgment differs from its complete original" in
+  let* result=result_of_json (List.assoc "result" fields) in
+  match result.AR.verdict,List.assoc "notes" fields with
+  | Some _,`String notes when String.trim notes<>"" -> Ok (result,notes)
+  | None,_ | Some _,_ -> Error "retained host judgment lacks a verdict or its complete domain notes"
 
 let known_observations = function
   | `List (_::_ as observations) ->
     List.fold_left (fun state observation ->
       let* reached,failed=state in
-      match Verifier_review_ending.of_observation observation,observation with
+      match Verifier_review_ending.of_observation observation with
       (* An execution that ended without a settled report: its record says how. *)
-      | Some (id,(Verifier_review_ending.Succeeded | Failed | Cancelled | Owner_lost | Unrecorded)),_ ->
+      | Some (id,(Verifier_review_ending.Succeeded | Failed | Cancelled | Owner_lost | Unrecorded)) ->
         Ok (reached,id::failed)
-      | None,`Assoc fields when List.sort String.compare (List.map fst fields)=["fact"]
-          && List.assoc "fact" fields=`String "admission_refused" -> Ok (reached,failed)
-      | None,`Assoc fields when List.sort String.compare (List.map fst fields)=["fact";"runtime_id"] ->
-        (match List.assoc "fact" fields,List.assoc "runtime_id" fields with
-         | `String "reply_received",`String id when String.trim id<>"" -> Ok (true,failed)
-         | _ -> Error "invalid retained reviewer reply or cancellation observation")
-      | None,`Assoc fields when List.sort String.compare (List.map fst fields)=["error_category";"fact";"runtime_id"] ->
-        (match List.assoc "fact" fields,List.assoc "runtime_id" fields,List.assoc "error_category" fields with
-         | `String "before_dispatch",`String id,`String category when String.trim id<>"" && String.trim category<>"" ->
+      | None ->
+        let* fields=Json_decode_fields.object_fields ~context:"retained reviewer execution observation"
+            ~required:["fact"] ~optional:["runtime_id";"error_category"] observation in
+        (match List.assoc "fact" fields,List.assoc_opt "runtime_id" fields,
+               List.assoc_opt "error_category" fields with
+         | `String "admission_refused",None,None -> Ok (reached,failed)
+         | `String "reply_received",Some (`String id),None when String.trim id<>"" -> Ok (true,failed)
+         | `String "before_dispatch",Some (`String id),Some (`String category)
+           when String.trim id<>"" && String.trim category<>"" ->
            Ok (reached,id::failed)
          (* RFC-0489 §2.1: a lost reply is a typed refusal fact now — the run
             was dispatched, no verdict came back, and the candidate failure
             classification owns retryability. *)
-         | `String ("definite_refusal" | "outcome_unknown"),`String id,`String category
+         | `String ("definite_refusal" | "outcome_unknown"),Some (`String id),Some (`String category)
            when String.trim id<>"" && String.trim category<>"" ->
            Ok (true,id::failed)
-         | _ -> Error "retained reviewer failure is not definitely resolved")
-      | None,_ -> Error "invalid retained reviewer execution observations") (Ok (false,[])) observations
+         | _,_,Some _ -> Error "retained reviewer failure is not definitely resolved"
+         | _,_,None -> Error "invalid retained reviewer reply or cancellation observation"))
+      (Ok (false,[])) observations
   | _ -> Error "retained reviewer disposition has no concrete admission observations"
 
 let validate_admission evidence =
-  match evidence with
-  | `Assoc fields when List.sort String.compare (List.map fst fields)=["observations";"result";"schema"]
-      && List.assoc "schema" fields=`String "verifier_admission_refusal/v1" ->
-    let* reached,_failed=known_observations (List.assoc "observations" fields) in
-    let* result=result_of_json (List.assoc "result" fields) in
-    (match reached,result.AR.verdict,result.gate with
-     | false,None,AR.Evaluator_unavailable -> Ok ()
-     | true,_,_ | false,Some _,_ | false,None,(Structured_tool | Invalid_verdict) ->
-       Error "retained admission refusal includes execution or a model reply")
-  | _ -> Error "invalid retained reviewer admission refusal"
+  let* fields=Json_decode_fields.object_fields ~context:"retained reviewer admission refusal"
+      ~required:["schema";"observations";"result"] evidence in
+  let* ()=if List.assoc "schema" fields=`String "verifier_admission_refusal/v1"
+    then Ok () else Error "invalid retained reviewer admission refusal" in
+  let* reached,_failed=known_observations (List.assoc "observations" fields) in
+  let* result=result_of_json (List.assoc "result" fields) in
+  match reached,result.AR.verdict,result.gate with
+  | false,None,AR.Evaluator_unavailable -> Ok ()
+  | true,_,_ | false,Some _,_ | false,None,(Structured_tool | Invalid_verdict) ->
+    Error "retained admission refusal includes execution or a model reply"
 
 let terminal_review_result evidence =
-  match evidence with
-  | `Assoc fields when List.sort String.compare (List.map fst fields)=
-      ["certainty";"observations";"result";"schema"]
-      && List.assoc "schema" fields = `String "verifier_review_refusal/v1"
-      && List.assoc "certainty" fields = `String "definite" ->
-    let* reached,failed=known_observations (List.assoc "observations" fields) in
-    let* result = result_of_json (List.assoc "result" fields) in
-    (match result.AR.verdict with
-     | None when (reached || (failed<>[] && result.gate=AR.Evaluator_unavailable))
-         && List.for_all (fun id -> List.mem id failed) result.retryable_runtimes -> Ok result
-     | None | Some _ -> Error "terminal reviewer retry lacks its definite execution observations")
-  | _ -> Error "original refusal does not establish a definite terminal retry"
+  let* fields=Json_decode_fields.object_fields ~context:"retained reviewer refusal"
+      ~required:["schema";"certainty";"observations";"result"] evidence in
+  let* ()=if List.assoc "schema" fields = `String "verifier_review_refusal/v1"
+      && List.assoc "certainty" fields = `String "definite"
+    then Ok () else Error "original refusal does not establish a definite terminal retry" in
+  let* reached,failed=known_observations (List.assoc "observations" fields) in
+  let* result = result_of_json (List.assoc "result" fields) in
+  match result.AR.verdict with
+  | None when (reached || (failed<>[] && result.gate=AR.Evaluator_unavailable))
+      && List.for_all (fun id -> List.mem id failed) result.retryable_runtimes -> Ok result
+  | None | Some _ -> Error "terminal reviewer retry lacks its definite execution observations"
 
 let terminal_result evidence = Result.map (fun _ -> ()) (terminal_review_result evidence)
 let retry_result evidence =
@@ -363,40 +361,45 @@ type operator_reconciliation =
 let operator_reconciliation_schema = "verifier_operator_reconciliation/v1"
 
 let operator_reconciliation_of_json json =
-  match json with
-  | `Assoc fields
-    when List.sort String.compare (List.map fst fields)
-         = [ "operator_actor"; "reason"; "reconciled_at"; "repair_detail"; "result"; "schema" ]
-         && List.assoc "schema" fields = `String operator_reconciliation_schema ->
-    let nonblank key =
-      match List.assoc key fields with
-      | `String value when String.trim value <> "" -> Ok value
-      | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-        Error ("invalid operator reconciliation field " ^ key)
-    in
-    let* operator_actor = nonblank "operator_actor" in
-    let* reason = nonblank "reason" in
-    let* repair_detail = nonblank "repair_detail" in
-    let* reconciled_at =
-      match List.assoc "reconciled_at" fields with
-      | `Float value when Float.is_finite value -> Ok value
-      | `Int value -> Ok (float_of_int value)
-      | `Intlit text ->
-        (match Float.of_string_opt text with
-         | Some value when Float.is_finite value -> Ok value
-         | Some _ | None -> Error "invalid operator reconciliation reconciled_at")
-      | `Float _ | `Null | `Bool _ | `String _ | `List _ | `Assoc _ ->
-        Error "invalid operator reconciliation reconciled_at"
-    in
-    let* result = result_of_json (List.assoc "result" fields) in
-    (match result.AR.verdict, result.gate with
-     | None, AR.Evaluator_unavailable ->
-       Ok ({ operator_actor; reason; repair_detail; reconciled_at }, result)
-     | Some _, (AR.Structured_tool | AR.Invalid_verdict | AR.Evaluator_unavailable)
-     | None, (AR.Structured_tool | AR.Invalid_verdict) ->
-       Error "operator reconciliation cannot hold a verdict or non-unavailable gate")
-  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error "invalid operator reconciliation refusal"
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"operator reconciliation refusal"
+      ~required:
+        [ "schema"; "operator_actor"; "reason"; "repair_detail"; "reconciled_at"; "result" ]
+      json
+  in
+  let* () =
+    if List.assoc "schema" fields = `String operator_reconciliation_schema
+    then Ok ()
+    else Error "invalid operator reconciliation refusal"
+  in
+  let nonblank key =
+    match List.assoc key fields with
+    | `String value when String.trim value <> "" -> Ok value
+    | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
+      Error ("invalid operator reconciliation field " ^ key)
+  in
+  let* operator_actor = nonblank "operator_actor" in
+  let* reason = nonblank "reason" in
+  let* repair_detail = nonblank "repair_detail" in
+  let* reconciled_at =
+    match List.assoc "reconciled_at" fields with
+    | `Float value when Float.is_finite value -> Ok value
+    | `Int value -> Ok (float_of_int value)
+    | `Intlit text ->
+      (match Float.of_string_opt text with
+       | Some value when Float.is_finite value -> Ok value
+       | Some _ | None -> Error "invalid operator reconciliation reconciled_at")
+    | `Float _ | `Null | `Bool _ | `String _ | `List _ | `Assoc _ ->
+      Error "invalid operator reconciliation reconciled_at"
+  in
+  let* result = result_of_json (List.assoc "result" fields) in
+  match result.AR.verdict, result.gate with
+  | None, AR.Evaluator_unavailable ->
+    Ok ({ operator_actor; reason; repair_detail; reconciled_at }, result)
+  | Some _, (AR.Structured_tool | AR.Invalid_verdict | AR.Evaluator_unavailable)
+  | None, (AR.Structured_tool | AR.Invalid_verdict) ->
+    Error "operator reconciliation cannot hold a verdict or non-unavailable gate"
 
 let operator_reconciliation_to_json reconciliation ~result =
   let json =

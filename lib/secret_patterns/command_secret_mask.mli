@@ -20,19 +20,35 @@
       or that stands right behind a quote sign, unless that sign is the first of
       the text and starts a word: [eval A="--password run"] runs [run].
 
+    Of [name: value] and [{"name":"value"}] the value goes when the name is one of
+    a secret. These are shown:
+    - a value that is what runs or code, as in [sudo -p password: run],
+      [> password: run], [A=password: run] and [if token: run], also in a quoted
+      text that a shell can read again;
+    - a value behind any flag, as in [echo -n password: x], for the flag may take
+      the name;
+    - a name with no quote sign and no space behind it, as in
+      [docker run token:v1];
+    - an object, a list, and a value that starts with [%], or with [-] or [.]
+      when it has no quote sign;
+    - a name behind [<<] or behind a [$(] in double quotes, when only its quote
+      sign says that a text starts there.
+
     What this does not find is still a secret in view: a value like the ones
     above, a value given to a flag of another name ([-p x]), and a value that
     starts with [-]. And one plain word can be what runs, which this does not
     see: [TOKEN=run; $TOKEN], [TOKEN=run.sh; sh $TOKEN], a word after a flag that
     takes no value ([dropdb --password production]) or that is a value itself
     ([exec -a --password run], [eval '>' --password run]), and the second name of
-    an [alias a=b token=run]. *)
+    an [alias a=b token=run]. Nor does it know a program that takes one argument
+    and runs the next ([flock password: run]). *)
 
 val redact_command : string -> string
 (** Replace, with [[REDACTED]], the value after a secret flag
     ([--password x], [--password=x]) and after the name of a secret
-    ([AWS_SECRET_ACCESS_KEY=x], [--env=API_TOKEN=x], [?token=x]). Quote signs around the value stay. A
-    name is one of {!Secret_patterns.sensitive_cli_flags},
+    ([AWS_SECRET_ACCESS_KEY=x], [--env=API_TOKEN=x], [?token=x], [password: x],
+    [{"password":"x"}]). Quote signs around the value stay. A name is
+    one of {!Secret_patterns.sensitive_cli_flags},
     {!Secret_patterns.sensitive_cli_assignment_markers}, or ends in a word
     {!Secret_patterns.is_sensitive_key} knows. [--no-password], [--ask-password]
     and [--show-password] take no value. *)

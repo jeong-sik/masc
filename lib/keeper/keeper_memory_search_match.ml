@@ -20,8 +20,11 @@ let last_ranking_failure = Atomic.make None
 
 let select ?file_path_of ~rank ~claim_of ~query items =
   let complete whole = { whole; fragments = []; coverage = Complete } in
-  if String.equal query "" then complete items
+  if String.equal query "" || List.is_empty items then complete items
   else
+    (* Every claim is read for the query, and most are read again for its
+       words. *)
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
     let names_file item matches = match file_path_of with
       | None -> false
       | Some path_of ->

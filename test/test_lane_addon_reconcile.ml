@@ -737,6 +737,54 @@ mode = "persistent"
       (relevant = [Recovery_completed (old_id, Some container_id); Started replacement]);
     detach clock config replacement)
 
+(* The first pass after a server start only cleans up the instance the previous
+   server left. Its declaration's tools are still coming until a later pass has
+   attached the next worker and that worker has started. A package that exports
+   no tool has none to wait for at any of these moments. *)
+let test_tools_are_coming_while_a_declaration_changes_workers () =
+  List.iter (fun exports -> with_fixture (fun env _sw config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let coming () =
+      Runtime.still_starting ~config ~access:(Lane_addon_sources.Keeper "reader") in
+    let manifest = package packages "ready" in
+    if exports then
+      write manifest (In_channel.with_open_bin manifest In_channel.input_all
+        ^ "\n[world.tools]\nexport = [\"fixture_screen\"]\n");
+    let path = Filename.concat directory "observer.toml" in
+    let bytes = declaration ~id:"observer" ~manifest () in
+    write path bytes;
+    ignore (reconcile config directory);
+    let old_id = declared_instance config "observer" |> text "instance_id" in
+    await_ready clock config old_id;
+    check bool "a started worker's tools have come" false (coming ());
+    let captured = instance config old_id in
+    detach clock config old_id;
+    Runtime.For_testing.reset ();
+    let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
+    unwrap (Store.save_binding store ~instance_id:old_id captured);
+    write path bytes;
+    let recovered, release_recovery = Eio.Promise.create () in
+    state.recovery_barrier := Some recovered;
+    ignore (reconcile config directory);
+    check int "the first pass attached no worker" 1 (List.length (starts state));
+    check bool "the previous worker is being cleaned up" exports (coming ());
+    Eio.Promise.resolve release_recovery ();
+    await_detached clock config old_id;
+    check bool "it is gone and no pass has run since" exports (coming ());
+    state.image_available := false;
+    ignore (reconcile config directory);
+    check bool "the pass could not attach the next worker" false (coming ());
+    state.image_available := true;
+    let started, release_start = Eio.Promise.create () in
+    state.startup_barrier := Some started;
+    ignore (reconcile config directory);
+    check bool "the next worker is starting" exports (coming ());
+    Eio.Promise.resolve release_start ();
+    let replacement = declared_instance config "observer" |> text "instance_id" in
+    await_ready clock config replacement;
+    check bool "the next worker's tools have come" false (coming ());
+    detach clock config replacement)) [true; false]
+
 let test_held_observer_does_not_block_other_declarations () =
   with_fixture (fun env sw config directory packages state ->
     let clock = Eio.Stdenv.clock env in
@@ -2584,6 +2632,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     (test_restart_recovers_exact_owner_before_replacement ~runtime:Types.Docker);
   test_case "microVM restart recovers using the retained engine and state owner" `Quick
     (test_restart_recovers_exact_owner_before_replacement ~runtime:Types.Apple_container);
+  test_case "tools are coming while a declaration changes workers" `Quick
+    test_tools_are_coming_while_a_declaration_changes_workers;
   test_case "held observation preserves primary and other declaration progress" `Quick
     test_held_observer_does_not_block_other_declarations;
   test_case "a detached unreadable record does not hold its declaration" `Quick

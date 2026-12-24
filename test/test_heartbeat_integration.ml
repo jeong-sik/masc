@@ -1343,8 +1343,64 @@ let fresh_lane_warmup_check_sec = 2.0
 let first_cycle_deadline_sec = 30.0
 let first_cycle_poll_interval_sec = 0.05
 
-let run_fresh_lane_wake ~keeper_name ~proactive_warmup_sec ~during_warmup
-    (stimulus : Keeper_event_queue.stimulus) =
+(* Attaches an Add-on every Keeper reads and leaves its worker starting. The
+   returned function ends the start as a failed one: a worker that failed
+   brings no tools either, so the Keeper has nothing left to wait for. *)
+let attach_starting_addon (config : Masc.Workspace.config) =
+  let module Addon = Masc.Lane_addon_runtime in
+  let module Lifecycle = Masc.Lane_addon_lifecycle in
+  let ended, end_start = Eio.Promise.create () in
+  let backend : Addon.For_testing.backend =
+    { start =
+        (fun ~sw:_ ~state_owner:_ ~instance_id:_ ~installation_id:_ ~package:_ ~binding:_
+          ~on_authority:_ ~is_live_instance:_ ~on_created:_ ->
+           Eio.Promise.await ended;
+           Error (Lifecycle.Worker_failed "the fixture worker never starts"))
+    ; acquire =
+        (fun ~access:_ ~store:_ ~package:_ ~resolve_machine_output:_ ~resolve_lane_output:_
+          ~read_browser_document:_ ~binding:_ -> Ok (`List []))
+    ; recover_stop =
+        (fun ~state_owner:_ ~instance_id:_ ~authority:_ ~resource:_ ->
+           Error (Lifecycle.Cleanup_unconfirmed "the fixture worker has nothing to stop"))
+    ; package_ready = (fun ~package:_ -> Ok ())
+    ; condition_met = (fun ~runtime:_ _ -> false)
+    ; sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok [])
+    }
+  in
+  let manifest_path = Filename.concat config.base_path "starting-addon.toml" in
+  write_file manifest_path {|id = "starting"
+revision = "fixture-1"
+title = "An Add-on that is still starting"
+image = "fixture/image"
+command = ["observer"]
+contributions = ["observe"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+[world.tools]
+export = ["starting_addon_tool"]
+|};
+  (match
+     Addon.For_testing.with_backend backend (fun () ->
+       Addon.dispatch
+         ~access:Masc.Lane_addon_sources.Operator_configuration
+         ~config
+         ~operation:Addon.Attach
+         (`Assoc
+             [ "manifest_path", `String manifest_path
+             ; "run_id", `String "world"
+             ; "binding", `Assoc [ "sources", `List [] ]
+             ]))
+   with
+   | Ok (_ : Yojson.Safe.t) -> ()
+   | Error error -> fail ("the fixture Add-on was not attached: " ^ Addon.error_to_string error));
+  fun () -> Eio.Promise.resolve end_start ()
+;;
+
+let run_fresh_lane_wake ?(addon_starting = false) ~keeper_name ~proactive_warmup_sec
+    ~during_warmup (stimulus : Keeper_event_queue.stimulus) =
   Eio_main.run @@ fun env ->
   install_test_env env;
   R.For_testing.clear ();
@@ -1437,6 +1493,9 @@ let run_fresh_lane_wake ~keeper_name ~proactive_warmup_sec ~during_warmup
       let turn_started = if during_warmup then patchbay_turn_started else scheduled_turn_started in
       check bool "no turn has started before the lane launches" false
         (turn_started ());
+      let end_addon_start =
+        if addon_starting then Some (attach_starting_addon config) else None
+      in
       let warmup = Float.of_int proactive_warmup_sec in
       (* Taken before the launch: the lane's own warmup starts no earlier, so
          its warmup ends no earlier than [launched_at +. warmup]. *)
@@ -1462,6 +1521,17 @@ let run_fresh_lane_wake ~keeper_name ~proactive_warmup_sec ~during_warmup
           failf "mid-warmup observation at %.2fs missed the %ds warmup"
             (observed_at -. launched_at) proactive_warmup_sec;
         check bool "the schedule keeps the stagger" false started_mid_warmup);
+      (* Nothing wakes the lane after this, so the turn also shows that the
+         lane noticed the end of the start by itself. *)
+      Option.iter
+        (fun end_start ->
+           Eio.Time.sleep ctx.clock
+             (Float.max 0.0
+                (launched_at +. fresh_lane_warmup_check_sec -. Eio.Time.now ctx.clock));
+           check bool "no turn opens while an Add-on this Keeper reads is starting" false
+             (turn_started ());
+           end_start ())
+        end_addon_start;
       let rec await_first_turn () =
         if turn_started ()
         then ()
@@ -1509,7 +1579,7 @@ let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
           }
     }
 
-let test_fresh_lane_serves_immediate_patchbay_before_warmup () =
+let serve_immediate_patchbay_before_warmup ?addon_starting ~keeper_name () =
   let event : Keeper_event_queue.patchbay_event =
     { pe_event_id = "webhook:" ^ String.make 64 'b'
     ; pe_sentence = "The add-on live committed output desk."
@@ -1519,7 +1589,7 @@ let test_fresh_lane_serves_immediate_patchbay_before_warmup () =
     ; pe_cue = None
     }
   in
-  run_fresh_lane_wake ~keeper_name:"fresh-lane-patchbay-now"
+  run_fresh_lane_wake ?addon_starting ~keeper_name
     ~proactive_warmup_sec:(Masc.Keeper_heartbeat_snapshot.keepalive_interval_sec ())
     ~during_warmup:true
     { post_id = Keeper_event_queue.patchbay_event_post_id event
@@ -1527,6 +1597,24 @@ let test_fresh_lane_serves_immediate_patchbay_before_warmup () =
     ; arrived_at = 1234.5
     ; payload = Keeper_event_queue.Patchbay_event event
     }
+
+let test_fresh_lane_serves_immediate_patchbay_before_warmup () =
+  serve_immediate_patchbay_before_warmup ~keeper_name:"fresh-lane-patchbay-now" ()
+
+(* A turn keeps the tools it opened with. A delivery that arrives before the
+   Add-ons this Keeper reads have started waits for them, and is still served
+   before proactive work is due. The turn tick is off, so only the wake check
+   can end the lane's sleep in time. *)
+let test_fresh_lane_waits_for_starting_addons () =
+  let tick = Masc.Runtime_settings.keeper_turn_tick_sec in
+  Fun.protect
+    ~finally:(fun () -> Runtime_params.clear tick)
+    (fun () ->
+      (match Runtime_params.set tick Env_config_keeper.KeeperKeepalive.Off with
+       | Ok () -> ()
+       | Error detail -> failf "the turn tick was refused: %s" detail);
+      serve_immediate_patchbay_before_warmup ~addon_starting:true
+        ~keeper_name:"fresh-lane-patchbay-addons" ())
 
 (* #34673: a fiber that starts with a failure streak left by earlier turns must
    not report a failed turn before it has run one. After a server restart the
@@ -6215,6 +6303,8 @@ let () =
         test_fresh_lane_serves_queued_schedule_wake_after_warmup;
       test_case "fresh lane serves an immediate cable during proactive warmup" `Quick
         test_fresh_lane_serves_immediate_patchbay_before_warmup;
+      test_case "an immediate cable waits for Add-ons that are starting" `Quick
+        test_fresh_lane_waits_for_starting_addons;
       test_case "inherited failure streak does not fail the first cycle" `Quick
         test_inherited_failure_streak_does_not_fail_the_first_cycle;
       test_case "lane join waits for children and cleanup" `Quick

@@ -732,6 +732,16 @@ val save_declaration_receipt : ?access:Lane_addon_sources.access -> config:Works
     maintenance cadence. Runs once at startup and after owned cleanup completes. *)
 val start_configuration_service : config:Workspace.config -> sw:Eio.Switch.t ->
   clock:_ Eio.Time.clock -> unit
+val still_starting : config:Workspace.config -> access:Lane_addon_sources.access -> bool
+(** Whether tools that [access] reads are still coming after a server start:
+    configuration maintenance has not ended its first pass, an enabled
+    declaration waits for the cleanup of its previous worker, or a worker has
+    not finished starting. Only MCP tool packages that export a tool count. A
+    worker that failed, stops or detaches does not, nor does a declaration the
+    last pass left an issue for. A cleanup or a start that never ends keeps this
+    true, and so do records of earlier instances that cannot be read, so the
+    caller bounds its wait. A pass that met a declaration file while it was being
+    saved attaches nothing and answers false until the next pass. *)
 val nudge_configuration : config:Workspace.config -> unit
 (** Request an immediate configuration reconciliation pass on the workspace's
     existing maintenance owner, e.g. after a Keeper owner provisions a webhook

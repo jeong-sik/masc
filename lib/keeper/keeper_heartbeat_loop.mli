@@ -203,11 +203,19 @@ type turn_rollover =
           serving stays as it was for the turn that takes the work up. *)
   | No_rollover
 
+(** What held work back in a cycle. *)
+type awaited =
+  | Slack_verification
+      (** A conversation, until the app it came through is verified. *)
+  | Addon_start
+      (** A Patchbay delivery during the startup delay, until the Add-ons this
+          Keeper reads have started ({!Keeper_lane_addon_runtime.still_starting}). *)
+
 type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
-  waiting_for_slack : bool;
-      (** Recheck a held conversation when verification settles. *)
+  awaiting : awaited option;
+      (** The sleep after the cycle ends when this settles. *)
   stimuli_acked : bool;
       (** The nonempty batch settled. This historical field also counts
           entries withdrawn while the turn ran. It controls the next queue

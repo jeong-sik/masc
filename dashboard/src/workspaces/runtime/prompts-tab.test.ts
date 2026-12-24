@@ -168,6 +168,13 @@ describe('Runtime → Prompts', () => {
     act(() => setUiLang(null))
   })
 
+  it.each([['operatorSurface', 'PLUGIN'], ['source', 'REMOTE']])('refuses a catalog whose %s it does not know', async (field, word) => {
+    serve([prompt('keeper.worldview', { [field]: word })], () => jsonResponse({}))
+    mount()
+    await vi.waitFor(() => expect(container.textContent).toContain(`알 수 없는 ${field}: ${word}`))
+    expect(listKeys()).toEqual([])
+  })
+
   it('saves the edited text as the override and reads the catalog again', async () => {
     const server = serve([prompt('keeper.worldview')], () => applied('keeper.worldview', 'override'))
     mount()

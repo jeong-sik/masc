@@ -12,7 +12,6 @@ import {
   gqlScheduledAutomationPageData,
   gqlScheduledAutomationUnavailableData,
 } from '../../test-support/gate-graphql'
-import { laneSchedulePagePath } from '../work/schedule-observation'
 import {
   AddonSchedulesCard,
   buildLaneScheduleCancelBody,
@@ -84,13 +83,6 @@ function openDetails(container: HTMLElement) {
 }
 
 describe('lane schedule path & payload helpers', () => {
-  it('builds encoded payload_target=lane:<installationId> URLs', () => {
-    expect(laneSchedulePagePath('quiz')).toBe('/api/v1/dashboard/scheduled-automation?active_only=false&payload_target=lane%3Aquiz')
-    expect(laneSchedulePagePath('my/lane', true, 'cur-1')).toBe(
-      '/api/v1/dashboard/scheduled-automation?active_only=true&payload_target=lane%3Amy%2Flane&cursor=cur-1',
-    )
-  })
-
   it('parses only JSON objects as Lane actions', () => {
     expect(parseLaneActionJson('{"kind":"ping"}')).toEqual({ ok: true, value: { kind: 'ping' } })
     expect(parseLaneActionJson('[1,2]').ok).toBe(false)

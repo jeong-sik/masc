@@ -1,16 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-
-const getMock = vi.hoisted(() => vi.fn())
-
-vi.mock('./core', () => ({ get: getMock }))
-
+import { describe, expect, it } from 'vitest'
 import {
   decodeKeeperReplyEvidence,
   decodeProviderInputPart,
   decodeReplyProviderInputPart,
   decodeProviderInputSnapshot,
-  fetchKeeperProviderInput,
-  fetchKeeperProviderInputPart,
   type ProviderInputPart,
 } from './dashboard-provider-input'
 
@@ -68,10 +61,6 @@ function partPayload(overrides: Record<string, unknown> = {}) {
     ...overrides,
   }
 }
-
-afterEach(() => {
-  getMock.mockReset()
-})
 
 describe('keeper provider input', () => {
   it('decodes the exact turn, wire digest, and the listed parts', () => {
@@ -229,19 +218,6 @@ describe('keeper provider input', () => {
     }))).toBeNull()
   })
 
-  it('requests the selected turn_ref without weakening the join key', async () => {
-    getMock.mockResolvedValue(payload())
-
-    await expect(fetchKeeperProviderInput('albini', 'trace-one#7')).resolves.toMatchObject({
-      keeper: 'albini',
-      turnRef: 'trace-one#7',
-    })
-    expect(getMock).toHaveBeenCalledWith(
-      '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237&reply_evidence=1',
-      { signal: undefined },
-    )
-  })
-
   it('rejects a turn_ref that disagrees with trace_id and absolute_turn', () => {
     expect(decodeProviderInputSnapshot(payload({ turn_ref: 'trace-one#8' }))).toBeNull()
   })
@@ -278,15 +254,5 @@ describe('keeper provider input', () => {
     expect(decodeReplyProviderInputPart({ ...body, turn_ref: 'trace-one#8' }, expected)).toBeNull()
     expect(decodeReplyProviderInputPart({ ...body, memory_search_tool_use_id: ' ' }, expected)).toBeNull()
     expect(decodeReplyProviderInputPart({ ...body, part: promptPart }, { ...expected, part: promptPart })).toBeNull()
-  })
-
-  it('requests one part by the turn_ref and its listed index', async () => {
-    getMock.mockResolvedValue(partPayload())
-
-    await expect(fetchKeeperProviderInputPart('albini', 'trace-one#7', promptPart)).resolves.toBe(systemPrompt)
-    expect(getMock).toHaveBeenCalledWith(
-      '/api/v1/keepers/albini/provider-input/part?turn_ref=trace-one%237&index=0',
-      { signal: undefined },
-    )
   })
 })

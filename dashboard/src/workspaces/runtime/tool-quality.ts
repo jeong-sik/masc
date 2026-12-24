@@ -24,17 +24,7 @@ import {
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { DataTable, RefreshButton, type DataTableColumn } from '../../components/primitives'
-import {
-  expectOptionalNumberField,
-  expectOptionalRecordArrayField,
-  expectOptionalStringField,
-  expectRequiredNumberField,
-  expectRequiredStringField,
-  expectWireRecord,
-} from '../../lib/wire-decode'
 import { formatCompactNumber, formatMs, formatPercent } from './types'
-
-const CONTEXT = 'GET /api/v1/dashboard/tool-quality'
 
 /** The server holds a window to at most 168 hours (max_window_hours). */
 export const TOOL_QUALITY_MAX_WINDOW_HOURS = 168
@@ -72,57 +62,6 @@ export interface ToolQualityPayload {
   readonly by_keeper: readonly ToolQualityRate[]
   readonly by_runtime: readonly ToolQualityRate[]
   readonly failure_categories: readonly ToolQualityFailureCategory[]
-}
-
-function decodeRate(rec: Record<string, unknown>, ctx: string): ToolQualityRate {
-  return {
-    name: expectRequiredStringField(rec, 'name', ctx),
-    calls: expectRequiredNumberField(rec, 'calls', ctx),
-    success_pct: expectRequiredNumberField(rec, 'success_pct', ctx),
-  }
-}
-
-function decodeRates(rec: Record<string, unknown>, field: string): readonly ToolQualityRate[] {
-  return expectOptionalRecordArrayField<Record<string, unknown>>(rec, field, CONTEXT)
-    .map((row, i) => decodeRate(row, `${CONTEXT} ${field}[${i}]`))
-}
-
-export function decodeToolQualityPayload(raw: unknown): ToolQualityPayload {
-  const rec = expectWireRecord(raw, CONTEXT)
-  const by_tool = expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'by_tool', CONTEXT)
-    .map((row, i) => {
-      const ctx = `${CONTEXT} by_tool[${i}]`
-      return {
-        ...decodeRate(row, ctx),
-        avg_ms: expectRequiredNumberField(row, 'avg_ms', ctx),
-        output_truncated_count: expectRequiredNumberField(row, 'output_truncated_count', ctx),
-        avg_output_chars: expectRequiredNumberField(row, 'avg_output_chars', ctx),
-      }
-    })
-  const failure_categories = expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'failure_categories', CONTEXT)
-    .map((row, i) => {
-      const ctx = `${CONTEXT} failure_categories[${i}]`
-      return { category: expectRequiredStringField(row, 'category', ctx), count: expectRequiredNumberField(row, 'count', ctx) }
-    })
-  // The server sends window_hours / sample_limit as null for the mode it did
-  // not use, so null reads the same as an omitted field here.
-  const nullable = (field: string) => (rec[field] === null ? null : expectOptionalNumberField(rec, field, CONTEXT))
-  return {
-    generated_at: rec.generated_at === null ? null : expectOptionalStringField(rec, 'generated_at', CONTEXT),
-    window_hours: nullable('window_hours'),
-    sample_limit: nullable('sample_limit'),
-    total: expectRequiredNumberField(rec, 'total', CONTEXT),
-    success: expectRequiredNumberField(rec, 'success', CONTEXT),
-    failure: expectRequiredNumberField(rec, 'failure', CONTEXT),
-    deferred: expectOptionalNumberField(rec, 'deferred', CONTEXT) ?? 0,
-    unsettled: expectOptionalNumberField(rec, 'unsettled', CONTEXT) ?? 0,
-    malformed: expectOptionalNumberField(rec, 'malformed', CONTEXT) ?? 0,
-    success_rate: expectRequiredNumberField(rec, 'success_rate', CONTEXT),
-    by_tool,
-    by_keeper: decodeRates(rec, 'by_keeper'),
-    by_runtime: decodeRates(rec, 'by_runtime'),
-    failure_categories,
-  }
 }
 
 /** The hours to ask for. 30d asks for the server's longest window. */

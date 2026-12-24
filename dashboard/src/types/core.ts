@@ -86,7 +86,6 @@ export type BoardAttachmentDecode =
 // --- Keeper runtime ---
 
 export type StopCauseSource =
-  | 'runtime_blocker_class'
   | 'terminal_reason_code'
   | 'stop_reason'
   | 'error_kind'

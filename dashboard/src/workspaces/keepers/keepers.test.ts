@@ -1,4 +1,5 @@
 import { graphqlOperation } from '../../test-support/graphql-request'
+import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 // @vitest-environment jsdom
 
@@ -56,7 +57,6 @@ import {
   decodeChatSurface,
   decodeHistoryRow,
   decodeKeeperLinkedTasks,
-  decodeKeeperRoster,
   decodeToolApprovalModes,
   enqueueKeeperChat,
   fetchKeeperChatHistoryPageApi,
@@ -5043,108 +5043,101 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   })
 
   it('reads a Keeper declared but never started apart from a runtime row and refuses a requirement it does not know', () => {
-    const items = decodeKeeperRoster({ keepers: [
+    const items = keeperRosterRows([
       { name: 'alpha', status: 'running', phase: 'running', health: 'healthy' },
       {
         name: 'imp', runtime_class: 'keeper', status: 'unbooted', phase: 'offline', registered: false,
         keepalive_running: false, declaration_only: true, group: 'ops',
         preparation_requirements: ['runtime_check_required', 'sandbox_check_required'],
       },
-    ] })
+    ])
     expect(items.map((item) => [item.name, item.declaration])).toEqual([
       ['alpha', null],
       ['imp', { requirements: ['runtime_check_required', 'sandbox_check_required'] }],
     ])
     expect(items[1]?.group).toBe('ops')
-    const declared = (more: Record<string, unknown>) => ({ keepers: [{ name: 'imp', declaration_only: true, ...more }] })
-    expect(() => decodeKeeperRoster(declared({ preparation_requirements: ['pray'] }))).toThrow('pray')
-    expect(() => decodeKeeperRoster(declared({}))).toThrow('preparation_requirements')
-    expect(() => decodeKeeperRoster({ keepers: [{ name: 'imp', declaration_only: 'yes' }] })).toThrow('declaration_only')
+    expect(() => keeperRosterRows([{ name: 'imp', declaration_only: true, preparation_requirements: ['pray'] }])).toThrow('PRAY')
   })
 
   it('reads configured Keeper groups and unassigned rows without inventing a group name', () => {
-    const items = decodeKeeperRoster({ keepers: [
+    const items = keeperRosterRows([
       { name: 'named-general', group: 'General' },
       { name: 'named-ungrouped', group: 'ungrouped' },
       { name: 'unassigned', group: null },
-    ] })
+    ])
     expect(items.map((item) => item.group)).toEqual(['General', 'ungrouped', null])
   })
 
   it('decodes live numeric release_at, terminal candidate failures, waiting_heads, and KeeperHeader diagnostic banner', () => {
-    const items = decodeKeeperRoster(
+    const items = keeperRosterRows([
       {
-        keepers: [
-          {
-            name: 'e-masc-the-leader',
-            ownership: { kind: 'operator' },
-            status: 'active',
-            phase: 'running',
-            health: 'failing',
-            paused: false,
-            keepalive_running: true,
-            activation_mode: 'autonomous',
-            runtime_id: 'ollama-deepseek-then-glm',
-            context_ratio: null,
-            context_provenance: 'estimated',
-            estimated_context_ratio: 0.61,
-            context_metrics_unavailable_reason: 'usage_scope_unavailable',
-            attention: { state: 'retrying' },
-            runtime_blocker_summary: 'Connection reset on glm-5.3-flash',
-            runtime_blocker_signature: 'net:eof',
-            runtime_path_rest: {
-              status: 'resting',
-              runtime_id: 'glm-coding.glm-5.3-flash',
-              release_at: 1_764_036_000,
-              release_basis: 'rate_limit',
-            },
-            operator_disposition: 'retry_later',
-            operator_disposition_reason: 'transient_runtime_retry',
-            failing_since: 1_700_000_000,
-            next_action: 'probe',
-            last_failure: { cause: 'provider', at_unix: 1_700_000_050 },
-            runtime_lane_observation: {
-              evidence: {
-                failures: [
-                  {
-                    runtime_id: 'ollama_cloud.deepseek',
-                    summary: 'session limit reached',
-                    api_candidate_fault: { kind: 'binding', fact: 'rate_limit' },
-                  },
-                ],
-                terminal: {
-                  kind: 'candidate',
-                  runtime_id: 'glm-coding.glm-5.3-flash',
-                  attempt: 2,
-                  summary: 'connection reset by peer',
-                },
+        name: 'e-masc-the-leader',
+        ownership: { kind: 'operator' },
+        status: 'active',
+        phase: 'running',
+        health: 'failing',
+        paused: false,
+        keepalive_running: true,
+        activation_mode: 'autonomous',
+        runtime_id: 'ollama-deepseek-then-glm',
+        context_ratio: null,
+        context_provenance: 'estimated',
+        estimated_context_ratio: 0.61,
+        context_metrics_unavailable_reason: 'usage_scope_unavailable',
+        attention: { state: 'retrying' },
+        runtime_blocker_summary: 'Connection reset on glm-5.3-flash',
+        runtime_blocker_signature: 'net:eof',
+        runtime_path_rest: {
+          status: 'resting',
+          runtime_id: 'glm-coding.glm-5.3-flash',
+          release_at: 1_764_036_000,
+          release_basis: 'rate_limit',
+        },
+        operator_disposition: 'retry_later',
+        operator_disposition_reason: 'transient_runtime_retry',
+        failing_since: 1_700_000_000,
+        next_action: 'probe',
+        last_failure: { cause: 'provider', at_unix: 1_700_000_050 },
+        runtime_lane_observation: {
+          evidence: {
+            failures: [
+              {
+                runtime_id: 'ollama_cloud.deepseek',
+                summary: 'session limit reached',
+                api_candidate_fault: { kind: 'binding', fact: 'rate_limit' },
               },
-            },
-            recent_turns: {
-              known_since: 1_700_000_000,
-              slots: [{ starts_at: 1_700_001_000, ok: 2, rested: 1, failed: 4, scheduled: 3, reacted: 2, chat: 1, own: 1, unknown: 0 }],
-            },
-          },
-          {
-            name: 'paused-resting-keeper',
-            status: 'paused',
-            phase: 'paused',
-            health: 'healthy',
-            attention: { state: 'clear' },
-            paused: true,
-            keepalive_running: false,
-            activation_mode: 'autonomous',
-            runtime_id: 'glm-coding.glm-5.3-flash',
-            runtime_path_rest: {
-              status: 'resting',
+            ],
+            terminal: {
+              kind: 'candidate',
               runtime_id: 'glm-coding.glm-5.3-flash',
-              release_at: 1_764_036_000,
-              release_basis: 'rate_limit',
+              attempt: 2,
+              summary: 'connection reset by peer',
             },
           },
-        ],
+        },
+        recent_turns: {
+          known_since: 1_700_000_000,
+          slots: [{ starts_at: 1_700_001_000, ok: 2, rested: 1, failed: 4, scheduled: 3, reacted: 2, chat: 1, own: 1, unknown: 0 }],
+        },
       },
-    )
+      {
+        name: 'paused-resting-keeper',
+        status: 'paused',
+        phase: 'paused',
+        health: 'healthy',
+        attention: { state: 'clear' },
+        paused: true,
+        keepalive_running: false,
+        activation_mode: 'autonomous',
+        runtime_id: 'glm-coding.glm-5.3-flash',
+        runtime_path_rest: {
+          status: 'resting',
+          runtime_id: 'glm-coding.glm-5.3-flash',
+          release_at: 1_764_036_000,
+          release_basis: 'rate_limit',
+        },
+      },
+    ])
 
     expect(items).toHaveLength(2)
     const k = items[0]!

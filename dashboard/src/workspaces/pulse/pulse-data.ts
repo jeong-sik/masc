@@ -206,60 +206,6 @@ async function fetchPulseShell(signal: AbortSignal): Promise<Result<PulseShellSn
   return mapRelayPulseShell(res.value.dashboardShell)
 }
 
-export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
-  const rec = isRecord(raw) ? raw : {}
-  const list = Array.isArray(rec.keepers) ? rec.keepers : []
-  const rows: PulseKeeperRow[] = []
-
-  for (const item of list) {
-    if (!isRecord(item)) continue
-    const name = asStr(item.name)
-    if (!name) continue
-    const meta = isRecord(item.meta) ? item.meta : null
-    const issue = isRecord(item.effective_meta_error) ? asStr(item.effective_meta_error.message) : null
-    const lastFailureRaw = isRecord(item.last_failure) ? item.last_failure : null
-    const lastFailure = lastFailureRaw && asStr(lastFailureRaw.cause)
-      ? { cause: asStr(lastFailureRaw.cause)!, at_unix: asNum(lastFailureRaw.at_unix) }
-      : null
-    const ctxProvRaw = asStr(item.context_provenance)
-    const contextProvenance = ctxProvRaw === 'measured' || ctxProvRaw === 'estimated' || ctxProvRaw === 'unavailable'
-      ? ctxProvRaw
-      : null
-
-    rows.push({
-      name,
-      status: asStr(item.status) ?? 'unknown',
-      phase: asStr(item.phase) ?? (issue ? 'error' : 'idle'),
-      health: asStr(item.health) ?? (issue ? 'failing' : 'unknown'),
-      paused: item.paused === true,
-      keepalive_running: item.keepalive_running === true,
-      runtime_id: asStr(item.runtime_id),
-      sandbox_profile: meta ? asStr(meta.sandbox_profile) : null,
-      context_ratio: asNum(item.context_ratio),
-      context_tokens: asNum(item.context_tokens),
-      context_max: asNum(item.context_max),
-      context_provenance: contextProvenance,
-      estimated_context_ratio: asNum(item.estimated_context_ratio),
-      context_unavailable_reason: asStr(item.context_metrics_unavailable_reason),
-      next_action: asStr(item.next_action),
-      attention: issue !== null ? { state: 'blocked', summary: issue } : decodeKeeperAttention(item.attention),
-      runtime_blocker_summary: asStr(item.runtime_blocker_summary),
-      runtime_blocker_signature: asStr(item.runtime_blocker_signature),
-      runtime_blocker_class: asStr(item.runtime_blocker_class),
-      runtime_path_rest: decodeKeeperPathRest(item.runtime_path_rest),
-      operator_disposition: asStr(item.operator_disposition),
-      operator_disposition_reason: asStr(item.operator_disposition_reason),
-      failing_since: asNum(item.failing_since),
-      turn_failure_streak: decodeTurnFailureStreak(item.turn_failure_streak),
-      runtime_lane_failures: decodeKeeperLaneFailures(item.runtime_lane_observation),
-      last_failure: lastFailure,
-      recent_turns: decodeValidatedTurnSlots(item.recent_turns),
-      directory_issue: issue,
-    })
-  }
-  return rows
-}
-
 const pulseDataKeepersQuery = graphql`
   query PulseDataKeepersQuery($fresh: Boolean) {
     keepers(fresh: $fresh) {
@@ -496,7 +442,6 @@ export function mapRelayPulseKeepers(
           attention: attRes.value,
           runtime_blocker_summary: asStr(item.runtimeBlockerSummary),
           runtime_blocker_signature: asStr(item.runtimeBlockerSignature),
-          runtime_blocker_class: null,
           runtime_path_rest: decodeKeeperPathRest({
             status: restStatusRes.value,
             runtime_id: item.runtimePathRest.runtimeId,
@@ -541,7 +486,6 @@ export function mapRelayPulseKeepers(
           attention: attRes.value,
           runtime_blocker_summary: null,
           runtime_blocker_signature: null,
-          runtime_blocker_class: null,
           runtime_path_rest: null,
           operator_disposition: null,
           operator_disposition_reason: null,
@@ -575,7 +519,6 @@ export function mapRelayPulseKeepers(
           attention: issue !== null ? { state: 'blocked', summary: issue } : { state: 'clear' },
           runtime_blocker_summary: null,
           runtime_blocker_signature: null,
-          runtime_blocker_class: null,
           runtime_path_rest: null,
           operator_disposition: null,
           operator_disposition_reason: null,

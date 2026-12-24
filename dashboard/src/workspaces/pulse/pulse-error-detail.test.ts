@@ -13,10 +13,10 @@ import { resetAuthStateForTests, authSession } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetTimeWindowForTests } from '../../core/time-window'
-import { decodePulseKeepers } from './pulse-data'
 import { buildAttentionQueue } from './pulse-model'
 import { PulseWorkspace } from './index'
-import { decodeKeeperRoster, needsRosterAttention } from '../keepers/keepers-api'
+import { needsRosterAttention } from '../keepers/keepers-api'
+import { keeperRosterRows, pulseKeeperRows } from '../../test-support/keeper-rows'
 import { KeeperHeader } from '../keepers/keeper-header'
 import type { PulseKeeperRow } from './types'
 
@@ -36,106 +36,99 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
   })
 
   it('keeps a healthy Keeper with a recovered lane failure out of Attention Queue', () => {
-    const gate = {
-      keepers: [{
-        name: 'recovered-keeper',
-        status: 'running',
-        phase: 'idle',
-        health: 'healthy',
-        attention: { state: 'clear' },
-        paused: false,
-        keepalive_running: true,
-        runtime_id: 'working-provider',
-        runtime_lane_observation: {
-          evidence: {
-            failures: [{
-              runtime_id: 'prior-provider',
-              attempt: 0,
-              dispatch: 'dispatched',
-              failure: { cause: { kind: 'provider_rate_limited' } },
-              summary: 'The prior provider limited the request',
-            }],
-          },
+    const fixtures = [{
+      name: 'recovered-keeper',
+      status: 'running',
+      phase: 'idle',
+      health: 'healthy',
+      attention: { state: 'clear' },
+      paused: false,
+      keepalive_running: true,
+      runtime_id: 'working-provider',
+      runtime_lane_observation: {
+        evidence: {
+          failures: [{
+            runtime_id: 'prior-provider',
+            attempt: 0,
+            dispatch: 'dispatched',
+            failure: { cause: { kind: 'provider_rate_limited' } },
+            summary: 'The prior provider limited the request',
+          }],
         },
-      }],
-    }
-    const keepers = decodePulseKeepers(gate)
+      },
+    }]
+    const keepers = pulseKeeperRows(fixtures)
     expect(keepers[0]?.runtime_lane_failures).toHaveLength(1)
     expect(buildAttentionQueue({ approvals: [], asks: [], keepers })).toEqual([])
-    const roster = decodeKeeperRoster(gate)
+    const roster = keeperRosterRows(fixtures)
     expect(roster[0]?.runtime_lane_failures).toHaveLength(1)
     expect(needsRosterAttention(roster[0]!)).toBe(false)
   })
 
-  it('decodes runtime_blocker_class and lane attempt/dispatch/provider without prose matching', () => {
-    const rows = decodePulseKeepers({
-      keepers: [
-        {
-          name: 'e-masc-the-leader',
-          status: 'running',
-          phase: 'running',
-          health: 'failing',
-          paused: false,
-          keepalive_running: true,
-          runtime_id: 'vibe_acp',
-          attention: { state: 'blocked', summary: 'Provider runtime error from vibe_acp (rate_limited): quota exhausted' },
-          runtime_blocker_summary: 'Provider runtime error from vibe_acp (rate_limited): quota exhausted',
-          runtime_blocker_signature: 'rate_limited: quota exhausted',
-          runtime_blocker_class: 'provider_runtime_error',
-          runtime_lane_observation: {
-            state: 'observed',
-            evidence: {
-              failures: [
-                {
-                  runtime_id: 'vibe_acp',
-                  attempt: 1,
-                  dispatch: 'dispatched',
-                  failure: { cause: { kind: 'provider_rate_limited', provider: 'vibe_acp', detail: 'quota exhausted' } },
-                  api_candidate_fault: { kind: 'binding', fact: 'rate_limit' },
-                  summary: 'Runtime provider vibe_acp rate-limited the request: quota exhausted',
-                },
-              ],
-              terminal: { kind: 'not_observed' },
-            },
-            turn: { trace_id: 't-1', turn_count: 42, ended_at: '2026-11-25T00:00:00Z' },
-            error: null,
+  it('reads lane attempt/dispatch/provider without prose matching', () => {
+    const rows = pulseKeeperRows([
+      {
+        name: 'e-masc-the-leader',
+        status: 'running',
+        phase: 'running',
+        health: 'failing',
+        paused: false,
+        keepalive_running: true,
+        runtime_id: 'vibe_acp',
+        attention: { state: 'blocked', summary: 'Provider runtime error from vibe_acp (rate_limited): quota exhausted' },
+        runtime_blocker_summary: 'Provider runtime error from vibe_acp (rate_limited): quota exhausted',
+        runtime_blocker_signature: 'rate_limited: quota exhausted',
+        runtime_lane_observation: {
+          state: 'observed',
+          evidence: {
+            failures: [
+              {
+                runtime_id: 'vibe_acp',
+                attempt: 1,
+                dispatch: 'dispatched',
+                failure: { cause: { kind: 'provider_rate_limited', provider: 'vibe_acp', detail: 'quota exhausted' } },
+                api_candidate_fault: { kind: 'binding', fact: 'rate_limit' },
+                summary: 'Runtime provider vibe_acp rate-limited the request: quota exhausted',
+              },
+            ],
+            terminal: { kind: 'not_observed' },
           },
-          last_failure: { cause: 'provider', at_unix: 1_700_000_050 },
+          turn: { trace_id: 't-1', turn_count: 42, ended_at: '2026-11-25T00:00:00Z' },
+          error: null,
         },
-        {
-          name: 'code-reviewer-father',
-          status: 'running',
-          phase: 'idle',
-          health: 'healthy',
-          paused: false,
-          keepalive_running: true,
-          runtime_id: 'claude-code',
-          attention: { state: 'retrying' },
-          runtime_blocker_summary: 'Current turn was cancelled by explicit operator request.',
-          runtime_blocker_signature: null,
-          runtime_blocker_class: 'operator_interrupt',
-          runtime_lane_observation: {
-            evidence: {
-              failures: [
-                {
-                  runtime_id: 'claude-code',
-                  attempt: 0,
-                  dispatch: 'dispatched',
-                  failure: { cause: { kind: 'operator_cancelled' } },
-                  summary: 'operator interrupted the turn',
-                },
-              ],
-              terminal: { kind: 'not_observed' },
-            },
+        last_failure: { cause: 'provider', at_unix: 1_700_000_050 },
+      },
+      {
+        name: 'code-reviewer-father',
+        status: 'running',
+        phase: 'idle',
+        health: 'healthy',
+        paused: false,
+        keepalive_running: true,
+        runtime_id: 'claude-code',
+        attention: { state: 'retrying' },
+        runtime_blocker_summary: 'Current turn was cancelled by explicit operator request.',
+        runtime_blocker_signature: null,
+        runtime_lane_observation: {
+          evidence: {
+            failures: [
+              {
+                runtime_id: 'claude-code',
+                attempt: 0,
+                dispatch: 'dispatched',
+                failure: { cause: { kind: 'operator_cancelled' } },
+                summary: 'operator interrupted the turn',
+              },
+            ],
+            terminal: { kind: 'not_observed' },
           },
-          last_failure: { cause: 'turn', at_unix: 1_700_000_000 },
         },
-      ],
-    })
+        last_failure: { cause: 'turn', at_unix: 1_700_000_000 },
+      },
+    ])
 
     expect(rows).toHaveLength(2)
     const failing = rows[0]!
-    expect(failing.runtime_blocker_class).toBe('provider_runtime_error')
     expect(failing.runtime_blocker_summary).toBe('Provider runtime error from vibe_acp (rate_limited): quota exhausted')
     expect(failing.runtime_lane_failures).toHaveLength(1)
     const lane = failing.runtime_lane_failures![0]!
@@ -147,7 +140,6 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     expect(lane.fault_kind).toBe('rate_limit')
 
     const cancelled = rows[1]!
-    expect(cancelled.runtime_blocker_class).toBe('operator_interrupt')
     expect(cancelled.runtime_blocker_summary).toBe('Current turn was cancelled by explicit operator request.')
 
     // buildAttentionQueue surfaces the blocked Keeper from the server's verdict (no prose heuristic)
@@ -157,46 +149,41 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     const failingItem = queue.find((q) => q.keeper === 'e-masc-the-leader')!
     expect(failingItem.kind).toBe('keeper_failure')
     expect((failingItem.raw as PulseKeeperRow).runtime_blocker_summary).toBe('Provider runtime error from vibe_acp (rate_limited): quota exhausted')
-    expect((failingItem.raw as PulseKeeperRow).runtime_blocker_class).toBe('provider_runtime_error')
   })
 
   it('decodes keeper roster lane typed fields and keepers header shows byte-verified detail', () => {
-    const items = decodeKeeperRoster({
-      keepers: [
-        {
-          name: 'roster-fixture-keeper',
-          ownership: { kind: 'operator' },
-          status: 'running',
-          phase: 'running',
-          health: 'failing',
-          paused: false,
-          keepalive_running: true,
-          activation_mode: 'autonomous',
-          runtime_id: 'gemini.gemini-api',
-          attention: { state: 'blocked', summary: 'Provider runtime error from gemini.gemini-api (auth): invalid key' },
-          runtime_blocker_summary: 'Provider runtime error from gemini.gemini-api (auth): invalid key',
-          runtime_blocker_signature: null,
-          runtime_blocker_class: 'provider_runtime_error',
-          runtime_lane_observation: {
-            evidence: {
-              failures: [
-                {
-                  runtime_id: 'gemini.gemini-api',
-                  attempt: 0,
-                  dispatch: 'rejected_before_dispatch',
-                  failure: { cause: { kind: 'provider_auth_required', provider: 'gemini.gemini-api', detail: 'invalid key' } },
-                  summary: 'Runtime provider gemini.gemini-api authentication required: invalid key',
-                },
-              ],
-              terminal: { kind: 'not_observed' },
-            },
+    const items = keeperRosterRows([
+      {
+        name: 'roster-fixture-keeper',
+        ownership: { kind: 'operator' },
+        status: 'running',
+        phase: 'running',
+        health: 'failing',
+        paused: false,
+        keepalive_running: true,
+        activation_mode: 'autonomous',
+        runtime_id: 'gemini.gemini-api',
+        attention: { state: 'blocked', summary: 'Provider runtime error from gemini.gemini-api (auth): invalid key' },
+        runtime_blocker_summary: 'Provider runtime error from gemini.gemini-api (auth): invalid key',
+        runtime_blocker_signature: null,
+        runtime_lane_observation: {
+          evidence: {
+            failures: [
+              {
+                runtime_id: 'gemini.gemini-api',
+                attempt: 0,
+                dispatch: 'rejected_before_dispatch',
+                failure: { cause: { kind: 'provider_auth_required', provider: 'gemini.gemini-api', detail: 'invalid key' } },
+                summary: 'Runtime provider gemini.gemini-api authentication required: invalid key',
+              },
+            ],
+            terminal: { kind: 'not_observed' },
           },
-          last_failure: { cause: 'provider', at_unix: 1_700_000_200 },
-          next_action: 'inspect_provider_runtime_cause',
         },
-      ],
-    })
-    expect(items[0]!.runtime_blocker_class).toBe('provider_runtime_error')
+        last_failure: { cause: 'provider', at_unix: 1_700_000_200 },
+        next_action: 'inspect_provider_runtime_cause',
+      },
+    ])
     expect(items[0]!.runtime_lane_failures![0]!.provider).toBe('gemini.gemini-api')
     expect(items[0]!.runtime_lane_failures![0]!.attempt).toBe(0)
 
@@ -225,7 +212,6 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     const diagnostics = region.textContent
     // Retain the driver's raw candidate ordinal alongside the one-based label.
     expect(diagnostics).toContain('Provider runtime error from gemini.gemini-api (auth): invalid key')
-    expect(diagnostics).toContain('provider_runtime_error')
     expect(diagnostics).toContain('gemini.gemini-api')
     const first = region.querySelector('[data-candidate-index="0"]')
     expect(first?.textContent).toContain('1번째')
@@ -258,7 +244,6 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
                 runtime_id: 'vibe_acp',
                 runtime_blocker_summary: summary,
                 runtime_blocker_signature: review ? null : 'rate_limited: quota exhausted',
-                runtime_blocker_class: review ? cause : 'provider_runtime_error',
                 runtime_lane_observation: {
                   evidence: {
                     failures: [

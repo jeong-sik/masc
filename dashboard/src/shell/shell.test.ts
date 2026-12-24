@@ -1212,6 +1212,31 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain('Awaiting Verifications (일부만 확인)')
     expect(container.textContent).toContain('읽기 불가 2건')
 
+    // The longest wait comes first; a row without a readable time comes last.
+    const waiting = (requestId: string, createdAt: string, state: string) => ({
+      requestId, taskId: `t-${requestId}`, taskTitle: requestId, createdAt, submittedBy: 'sangsu', review: { state, detail: 'why', actor: '' },
+    })
+    verifPayload = {
+      truncated: false,
+      requests: [
+        waiting('untimed', 'yesterday', 'UNOBSERVED'),
+        waiting('later', '2026-11-25T01:00:00Z', 'NOT_REVIEWED'),
+        waiting('sooner', '2026-11-25T00:00:00Z', 'RUNNING'),
+      ],
+      backlogError: null,
+      backlogRecovery: null,
+      unreadableTotal: 0,
+      awaitingUnresolvedTotal: 0,
+    }
+    await act(async () => {
+      await refreshPendingHitl(verifFetch as unknown as typeof fetch)
+    })
+    expect(pendingVerifications.value.map(({ requestId, waitingSinceMs, review }) => [requestId, waitingSinceMs, review])).toEqual([
+      ['sooner', Date.parse('2026-11-25T00:00:00Z'), { kind: 'running', detail: 'why' }],
+      ['later', Date.parse('2026-11-25T01:00:00Z'), { kind: 'stopped', cause: 'not_reviewed', detail: 'why' }],
+      ['untimed', null, { kind: 'unobserved', detail: 'why' }],
+    ])
+
     // 2. Readable awaiting item + awaiting_unresolved_total > 0 -> keep readable item while flagging partial failure
     verifPayload = {
       truncated: false,

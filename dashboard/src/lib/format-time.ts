@@ -30,19 +30,6 @@ export function formatRelativeSec(deltaSec: number): string {
   return rtf.format(-Math.round(safeDeltaSec / SECONDS_PER_DAY), 'day')
 }
 
-/** Compact age label for dense roster rows — bare magnitude, no relative
- *  marker: "방금", "41분", "2시간", "1일". Matches the v2 mock roster time
- *  column, which drops the "최근 활동 …" label and the "전" suffix that
- *  {@link formatRelativeSec} carries so a long name column is not squeezed. */
-export function formatCompactAge(deltaSec: number): string {
-  if (!Number.isFinite(deltaSec)) return NO_TIME_INFO
-  const s = Math.max(0, Math.round(deltaSec))
-  if (s < SECONDS_PER_MINUTE) return '방금'
-  if (s < SECONDS_PER_HOUR) return `${Math.round(s / SECONDS_PER_MINUTE)}분`
-  if (s < SECONDS_PER_DAY) return `${Math.round(s / SECONDS_PER_HOUR)}시간`
-  return `${Math.round(s / SECONDS_PER_DAY)}일`
-}
-
 /** Mirror of {@link formatRelativeSec} for a FUTURE instant: a non-negative
  *  "seconds until" delta formatted with a positive sign — "1시간 후", "3분 후". */
 export function formatRelativeUntilSec(deltaSec: number): string {
@@ -191,20 +178,6 @@ export function formatRelativeTime(tsInput: number | string | null | undefined, 
   return formatRelative(tsInput, nowMs, 'event')
 }
 
-/** {@link formatRelativeTime} for a time that can lie ahead, such as a
- *  schedule's next run: "3분 후", "내일", and "2분 전" once it has passed. */
-export function formatScheduledTime(tsInput: number | string | null | undefined, nowMs = Date.now()): string {
-  return formatRelative(tsInput, nowMs, 'schedule')
-}
-
-/** Format elapsed seconds — "3초", "5분", "2시간". Returns NO_TIME_INFO for invalid. */
-export function formatElapsed(value?: number | null): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return NO_TIME_INFO
-  if (value < SECONDS_PER_MINUTE) return `${Math.round(value)}초`
-  if (value < SECONDS_PER_HOUR) return `${Math.round(value / SECONDS_PER_MINUTE)}분`
-  return `${Math.round(value / SECONDS_PER_HOUR)}시간`
-}
-
 /** Format duration in seconds as Korean text — includes days. Returns UNKNOWN_STATUS_LABEL for invalid.
  *  The unit is chosen from the rounded count, so a count that rounds up to a
  *  whole next unit reads as that unit: 59.6 s is "1분", not "60초". */
@@ -232,32 +205,6 @@ export function formatDurationCompound(seconds: number): string {
   }
   if (totalMinutes >= 1) return `${totalMinutes}분`
   return `${Math.round(seconds)}초`
-}
-
-/** Format duration in milliseconds as Korean text — "5분", "2시간 30분", "1일 3시간". */
-export function formatDurationMs(ms: number): string {
-  if (ms < 0) ms = 0
-  const totalMinutes = Math.floor(ms / 60_000)
-  const totalHours = Math.floor(totalMinutes / 60)
-  const totalDays = Math.floor(totalHours / 24)
-
-  if (totalDays >= 1) {
-    const remainHours = totalHours % 24
-    return remainHours > 0 ? `${totalDays}일 ${remainHours}시간` : `${totalDays}일`
-  }
-  if (totalHours >= 1) {
-    const remainMinutes = totalMinutes % 60
-    return remainMinutes > 0 ? `${totalHours}시간 ${remainMinutes}분` : `${totalHours}시간`
-  }
-  return `${totalMinutes}분`
-}
-
-/** Format elapsed seconds in compact English — "3s", "5m", "2h 30m". */
-export function formatElapsedCompact(seconds?: number | null): string {
-  if (seconds == null) return ''
-  if (seconds < SECONDS_PER_MINUTE) return `${Math.round(seconds)}s`
-  if (seconds < SECONDS_PER_HOUR) return `${Math.floor(seconds / SECONDS_PER_MINUTE)}m ${Math.round(seconds % SECONDS_PER_MINUTE)}s`
-  return `${Math.floor(seconds / SECONDS_PER_HOUR)}h ${Math.floor((seconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE)}m`
 }
 
 /** Format timestamp (string or number) as relative time. Handles unix seconds and ms. */
@@ -317,10 +264,4 @@ export function formatTimeHmMs(tsMs: number, fallback = '--:--'): string {
   return d.toLocaleTimeString('ko-KR', {
     hour: '2-digit', minute: '2-digit',
   })
-}
-
-/** Format a numeric delta with sign prefix. */
-export function formatDelta(delta: number, decimals = 4): string {
-  const sign = delta >= 0 ? '+' : ''
-  return `${sign}${delta.toFixed(decimals)}`
 }

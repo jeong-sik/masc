@@ -439,33 +439,6 @@ export async function readTasksFeed(reason: FetchReason): Promise<readonly TaskF
   ))
 }
 
-/** Seconds on the wire (`answered_at`, `withdrawn_at`), or null when absent. */
-function secondsToMs(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value * 1000) : null
-}
-
-/**
- * Reads how one ask was resolved out of a keeper's rows. The operator feed
- * records that an answer exists and when, not what was answered.
- */
-export function decodeAskResolution(raw: unknown, askId: string): AskResolutionFeed | null {
-  if (!isRecord(raw) || !Array.isArray(raw.asks)) return null
-  for (const row of raw.asks) {
-    if (!isRecord(row) || row.ask_id !== askId || !isRecord(row.resolution)) continue
-    const state = typeof row.resolution.state === 'string' ? row.resolution.state : ''
-    if (state === 'answered') return { state: 'answered', at: secondsToMs(row.resolution.answered_at) }
-    if (state === 'withdrawn') {
-      return {
-        state: 'withdrawn',
-        at: secondsToMs(row.resolution.withdrawn_at),
-        reason: typeof row.resolution.reason === 'string' ? row.resolution.reason : null,
-      }
-    }
-    return null
-  }
-  return null
-}
-
 /** One read of a single keeper's rows, resolved ones included. Not cached: it runs once per settled ask. */
 export async function readAskResolution(keeper: string, askId: string): Promise<AskResolutionFeed | null> {
   return readKeeperAskResolutionRelay(keeper, askId)

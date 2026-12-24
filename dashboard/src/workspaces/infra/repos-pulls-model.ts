@@ -3,7 +3,7 @@
  * (Query.repositoryPulls) and the words its states are shown with.
  */
 
-import { count, isRecord, type Fact } from './repos-model'
+import { type Fact } from './repos-model'
 
 export type PullChecks = 'passing' | 'failing' | 'running' | 'none'
 export type PullReview = 'approved' | 'changes_requested' | 'waiting' | 'none'
@@ -48,16 +48,6 @@ export type TokenFileError =
   | 'control_character'
   | 'json_document'
 
-const TOKEN_FILE_ERRORS: readonly TokenFileError[] = [
-  'relative_path',
-  'not_an_owned_regular_file',
-  'missing',
-  'not_private',
-  'empty',
-  'control_character',
-  'json_document',
-]
-
 export type PullReader =
   | { readonly kind: 'not_declared' }
   | { readonly kind: 'declaration_invalid'; readonly reason: string }
@@ -81,148 +71,6 @@ export interface PullsSnapshot {
   readonly keepers: PullKeepers
   readonly repositoriesError: string | null
   readonly byRepo: ReadonlyMap<string, RepoPullsEntry>
-}
-
-const CHECKS: readonly PullChecks[] = ['passing', 'failing', 'running', 'none']
-const REVIEWS: readonly PullReview[] = ['approved', 'changes_requested', 'waiting', 'none']
-const MERGEABLE: readonly PullMergeable[] = ['mergeable', 'conflicting', 'unknown']
-const HEAD_REVIEWS: readonly PullHeadReview[] = ['reviewed_on_head', 'not_reviewed_on_head', 'review_history_incomplete', 'unknown']
-
-function oneOf<T extends string>(words: readonly T[], raw: unknown): T | null {
-  return typeof raw === 'string' && (words as readonly string[]).includes(raw) ? (raw as T) : null
-}
-
-function stringOrNull(raw: unknown): string | null {
-  return typeof raw === 'string' && raw !== '' ? raw : null
-}
-
-/** `null` when a field is missing or carries a word this build does not know. */
-function parsePull(raw: unknown): RepoPull | null {
-  if (!isRecord(raw)) return null
-  const number = count(raw.number)
-  const checks = oneOf(CHECKS, raw.checks)
-  const review = oneOf(REVIEWS, raw.review)
-  const mergeable = oneOf(MERGEABLE, raw.mergeable)
-  const headReview = oneOf(HEAD_REVIEWS, raw.head_review)
-  if (number === null || typeof raw.draft !== 'boolean' || !checks || !review || !mergeable || !headReview) return null
-  return {
-    number,
-    draft: raw.draft,
-    checks,
-    review,
-    mergeable,
-    headReview,
-    author: stringOrNull(raw.author),
-    keeper: stringOrNull(raw.keeper),
-    title: stringOrNull(raw.title),
-  }
-}
-
-function parseFailure(raw: unknown): PullFailure {
-  if (!isRecord(raw)) throw new Error('pulls: failure is not an object')
-  const status = (): number => {
-    const value = count(raw.status)
-    if (value === null) throw new Error('pulls: failure.status is not a number')
-    return value
-  }
-  const message = (): string => {
-    if (typeof raw.message !== 'string') throw new Error('pulls: failure.message is not a string')
-    return raw.message
-  }
-  switch (raw.kind) {
-    case 'repository_not_visible': return { kind: 'repository_not_visible' }
-    case 'token_rejected': return { kind: 'token_rejected' }
-    case 'rate_limited':
-      // GitHub does not always say when the limit lifts: the server sends null then.
-      if (raw.reset_at !== null && typeof raw.reset_at !== 'number') {
-        throw new Error('pulls: failure.reset_at is neither a number nor null')
-      }
-      return { kind: 'rate_limited', resetAt: raw.reset_at }
-    case 'forbidden': return { kind: 'forbidden', status: status() }
-    case 'http_status': return { kind: 'http_status', status: status() }
-    case 'graphql_errors':
-      if (!Array.isArray(raw.messages) || !raw.messages.every((m): m is string => typeof m === 'string')) {
-        throw new Error('pulls: failure.messages is not a list of strings')
-      }
-      return { kind: 'graphql_errors', messages: raw.messages }
-    case 'transport_failed': return { kind: 'transport_failed', message: message() }
-    case 'response_unreadable': return { kind: 'response_unreadable', message: message() }
-    default: throw new Error('pulls: unknown failure kind')
-  }
-}
-
-function parseRepoPulls(raw: unknown): RepoPullsState {
-  if (!isRecord(raw)) throw new Error('pulls: repository entry has no pulls state')
-  const observedAt = (): number => {
-    if (typeof raw.observed_at !== 'number') throw new Error('pulls: observed_at is not a number')
-    return raw.observed_at
-  }
-  switch (raw.state) {
-    case 'not_read': return { kind: 'not_read' }
-    case 'not_github': return { kind: 'not_github' }
-    case 'read': {
-      if (!Array.isArray(raw.pulls)) throw new Error('pulls: read state has no pulls list')
-      const parsed = raw.pulls.map(parsePull)
-      const pulls = parsed.filter((pull): pull is RepoPull => pull !== null)
-      const serverUnreadable = count(raw.undecodable)
-      if (serverUnreadable === null) throw new Error('pulls: undecodable is not a count')
-      return {
-        kind: 'read',
-        observedAt: observedAt(),
-        pulls,
-        unreadable: serverUnreadable + (parsed.length - pulls.length),
-      }
-    }
-    case 'failed': return { kind: 'failed', observedAt: observedAt(), failure: parseFailure(raw.failure) }
-    default: throw new Error('pulls: unknown pulls state')
-  }
-}
-
-function parseReader(raw: unknown): PullReader {
-  if (!isRecord(raw)) throw new Error('pulls: reader is not an object')
-  const text = (key: string): string => {
-    const value = raw[key]
-    if (typeof value !== 'string') throw new Error(`pulls: reader.${key} is not a string`)
-    return value
-  }
-  switch (raw.state) {
-    case 'not_declared': return { kind: 'not_declared' }
-    case 'declaration_invalid': return { kind: 'declaration_invalid', reason: text('reason') }
-    case 'token_unreadable': {
-      const error = TOKEN_FILE_ERRORS.find((known) => known === raw.error)
-      if (error === undefined) throw new Error('pulls: unknown reader.error')
-      return { kind: 'token_unreadable', error }
-    }
-    case 'ready': return { kind: 'ready' }
-    default: throw new Error('pulls: unknown reader state')
-  }
-}
-
-function parseKeepers(raw: unknown): PullKeepers {
-  if (!isRecord(raw)) throw new Error('pulls: keepers is not an object')
-  switch (raw.state) {
-    case 'not_listed': return { kind: 'not_listed' }
-    case 'listed': return { kind: 'listed' }
-    case 'list_failed':
-      if (typeof raw.reason !== 'string') throw new Error('pulls: keepers.reason is not a string')
-      return { kind: 'list_failed', reason: raw.reason }
-    default: throw new Error('pulls: unknown keepers state')
-  }
-}
-
-export function decodePullsSnapshot(raw: unknown): PullsSnapshot {
-  if (!isRecord(raw) || !Array.isArray(raw.repositories)) throw new Error('pulls: missing repositories')
-  const byRepo = new Map<string, RepoPullsEntry>()
-  for (const entry of raw.repositories) {
-    if (!isRecord(entry) || typeof entry.repository_id !== 'string') throw new Error('pulls: entry has no repository_id')
-    byRepo.set(entry.repository_id, { slug: stringOrNull(entry.slug), pulls: parseRepoPulls(entry.pulls) })
-  }
-  return {
-    reader: parseReader(raw.reader),
-    keepers: parseKeepers(raw.keepers),
-    repositoriesError: stringOrNull(raw.repositories_error),
-    byRepo,
-  }
 }
 
 export function pullReaderSentence(reader: PullReader): string | null {

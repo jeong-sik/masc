@@ -107,8 +107,7 @@ export interface KeeperHeaderProps {
 // Include the time and the model of that request, even after the Keeper went to another order.
 function LastProviderRequest({ keeper }: { readonly keeper: KeeperRosterItem }) {
   const last = keeper.last_terminal_failure
-  const recorded = keeper.receipt_disposition
-  const kind = recorded === undefined ? keeper.operator_disposition : recorded?.kind
+  const kind = keeper.receipt_disposition?.kind
   if (!last || (kind !== 'retry_later' && kind !== 'fail_open_next_runtime')) return null
   const reason = providerFailureLabel(last.kind)
   if (reason === null) return null
@@ -678,7 +677,6 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       <div className="kp-diag-row">
                         <strong>차단 사유</strong>: ${keeper.runtime_blocker_summary}
                         ${keeper.runtime_blocker_signature && html` <span className="kp-roster-sub">(${keeper.runtime_blocker_signature})</span>`}
-                        ${keeper.runtime_blocker_class && html` <span className="kp-roster-sub">[${keeper.runtime_blocker_class}]</span>`}
                       </div>
                     `}
                     ${resting && keeper.runtime_path_rest && html`

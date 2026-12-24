@@ -70,7 +70,6 @@ export interface PulseKeeperRow {
   readonly attention: KeeperAttention
   readonly runtime_blocker_summary: string | null
   readonly runtime_blocker_signature?: string | null
-  readonly runtime_blocker_class?: string | null
   readonly runtime_path_rest?: PulseKeeperPathRest | null
   readonly operator_disposition?: string | null
   readonly operator_disposition_reason?: string | null

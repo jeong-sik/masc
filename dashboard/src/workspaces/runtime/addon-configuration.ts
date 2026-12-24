@@ -10,103 +10,10 @@
  * rack can say why an installation is missing (#56653).
  */
 
-import {
-  describeWireType,
-  expectNullableStringField,
-  expectOptionalStringArrayField,
-  expectOptionalStringField,
-  expectRequiredArrayField,
-  expectRequiredStringField,
-  expectStringElements,
-  expectWireRecord,
-} from '../../lib/wire-decode'
 import type {
   LaneAddonApplication,
   LaneAddonConfiguration,
-  LaneAddonConfigurationIssue,
-  LaneAddonDeclaration,
-  LaneAddonInstanceRow,
 } from './types'
-
-function expectBooleanField(record: Record<string, unknown>, field: string, context: string): boolean {
-  const value = record[field]
-  if (typeof value !== 'boolean') {
-    throw new Error(`${context}: "${field}" 필드는 필수 boolean 입니다 (${describeWireType(value)} 수신).`)
-  }
-  return value
-}
-
-function decodeApplication(raw: unknown, context: string): LaneAddonApplication {
-  const record = expectWireRecord(raw, context)
-  const kind = expectRequiredStringField(record, 'kind', context)
-  const messages = () =>
-    expectStringElements(expectRequiredArrayField<unknown>(record, 'messages', context), 'messages', context)
-  switch (kind) {
-    case 'starting':
-      return { kind }
-    case 'cleaning':
-      return { kind }
-    case 'inactive':
-      return { kind }
-    case 'applied':
-      return { kind, instance_id: expectRequiredStringField(record, 'instance_id', context) }
-    case 'failed':
-      return { kind, messages: messages() }
-    case 'unknown':
-      return { kind, messages: messages() }
-    default:
-      throw new Error(`${context}: 모르는 application kind "${kind}" 입니다.`)
-  }
-}
-
-function decodeIssue(raw: unknown, context: string): LaneAddonConfigurationIssue {
-  const record = expectWireRecord(raw, context)
-  return {
-    source_path: expectRequiredStringField(record, 'source_path', context),
-    id: expectNullableStringField(record, 'id', context),
-    message: expectRequiredStringField(record, 'message', context),
-  }
-}
-
-function decodeDeclaration(raw: unknown, context: string): LaneAddonDeclaration {
-  const record = expectWireRecord(raw, context)
-  const runId = expectOptionalStringField(record, 'run_id', context)
-  const pkg = record.package === undefined
-    ? undefined
-    : (expectWireRecord(record.package, `${context}.package`) as NonNullable<LaneAddonInstanceRow['package']>)
-  return {
-    id: expectRequiredStringField(record, 'id', context),
-    source_path: expectRequiredStringField(record, 'source_path', context),
-    enabled: expectBooleanField(record, 'enabled', context),
-    instance_id: expectNullableStringField(record, 'instance_id', context),
-    source_revision: expectOptionalStringField(record, 'source_revision', context),
-    desired_revision: expectOptionalStringField(record, 'desired_revision', context),
-    application: decodeApplication(record.application, `${context}.application`),
-    title: expectOptionalStringField(record, 'title', context),
-    ui_category: expectOptionalStringField(record, 'ui_category', context),
-    ...(runId === null ? {} : { run_id: runId }),
-    ...(pkg === undefined ? {} : { package: pkg }),
-    ...(record.visibility === undefined ? {} : { visibility: record.visibility }),
-    ...(record.binding === undefined ? {} : { binding: record.binding }),
-    ...(record.webhook_outputs === undefined ? {} : { webhook_outputs: expectOptionalStringArrayField(record, 'webhook_outputs', context) }),
-    ...(record.webhook_actions === undefined ? {} : { webhook_actions: expectOptionalStringArrayField(record, 'webhook_actions', context) }),
-  }
-}
-
-/** `null` when the server has not read the folder yet, and when an older fixture omits the field. */
-export function decodeLaneAddonConfiguration(raw: unknown, context: string): LaneAddonConfiguration | null {
-  if (raw === undefined || raw === null) return null
-  const ctx = `${context} configuration`
-  const record = expectWireRecord(raw, ctx)
-  return {
-    directory: expectRequiredStringField(record, 'directory', ctx),
-    complete: expectBooleanField(record, 'complete', ctx),
-    issues: expectRequiredArrayField<unknown>(record, 'issues', ctx)
-      .map((issue, idx) => decodeIssue(issue, `${ctx} issues[${idx}]`)),
-    declarations: expectRequiredArrayField<unknown>(record, 'declarations', ctx)
-      .map((declaration, idx) => decodeDeclaration(declaration, `${ctx} declarations[${idx}]`)),
-  }
-}
 
 export interface DeclarationLine {
   readonly id: string

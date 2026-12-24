@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import {
-  getRelayEnvironment,
   RelayTransportError,
+  getRelayEnvironment,
   resetRelayEnvironmentForTest,
 } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -22,7 +22,7 @@ import {
 import { TopBar } from '../../shell/top-bar'
 import {
   HostStorageCard,
-  mapRelayRuntimeObservablesStores,
+  mapRelayRuntimeObservablesStore,
   preloadHostStorageObservables,
 } from './host-storage-card'
 
@@ -299,7 +299,6 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(cardView.queryByTestId('host-storage-enospc-alert')).toBeNull()
     expect(cardView.getByTestId('host-storage-enospc-history').textContent).toContain('3')
   })
-
 
   it('follows the server on whether an ENOSPC is recent, not the browser clock', () => {
     const lastExhaustionTs = Math.floor(Date.now() / 1000) - 885
@@ -634,21 +633,26 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       }
     }
 
-    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+    expectDecodeError(() => mapRelayRuntimeObservablesStore(
       { store: 'logs', observedAt: 1, read: { __typename: 'RuntimeStoreComplete', bytes: '-1', files: 0 } },
-    ]))
-    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+      'stores[0]',
+    ))
+    expectDecodeError(() => mapRelayRuntimeObservablesStore(
       { store: 'logs', observedAt: 1, read: { __typename: 'RuntimeStoreComplete', bytes: '9007199254740992', files: 0 } },
-    ]))
-    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+      'stores[0]',
+    ))
+    expectDecodeError(() => mapRelayRuntimeObservablesStore(
       { store: 'logs', observedAt: 1, read: { __typename: 'RuntimeStorePartial', observedBytes: '12', observedFiles: 1, reasons: ['%future added value'] } },
-    ]))
-    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+      'stores[0]',
+    ))
+    expectDecodeError(() => mapRelayRuntimeObservablesStore(
       { store: 'logs', observedAt: 1, read: { __typename: 'RuntimeStoreUnavailable', reason: '%future added value' } },
-    ]))
-    expectDecodeError(() => mapRelayRuntimeObservablesStores([
+      'stores[0]',
+    ))
+    expectDecodeError(() => mapRelayRuntimeObservablesStore(
       { store: 'logs', observedAt: 1, read: { __typename: '%other' } },
-    ]))
+      'stores[0]',
+    ))
   })
 
   it('preloadHostStorageObservables fires GET /graphql before mount and HostStorageCard consumes it with 1 total fetch', async () => {

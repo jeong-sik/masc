@@ -120,6 +120,9 @@ let handle_dynamic_tool_call io ~tools ~terminal_tools_closed ~thread_id ~turn_i
           ; content_blocks = None; abort_turn = None; on_response_sent = None
           }
       in
+      (* Closed as soon as the call returns: preparing its answer waits for the
+         pool, and a call that arrives meanwhile must find the turn over. *)
+      if Option.is_some result.Runtime_codex_turn.abort_turn then terminal_tools_closed := true;
       incr tool_call_count;
       Runtime_codex_turn.emit_stream_event on_stream_event (Runtime_codex_turn.Dynamic_tool_finished { call_id });
       send_dynamic_tool_response io ~id result;
@@ -215,11 +218,6 @@ let with_turn_dispatch io ~terminal_tools_closed
                 handle_dynamic_tool_call tool_io ~tools ~terminal_tools_closed
                   ~thread_id ~turn_id ~tool_call_count ~tool_effect_attempted
                   ~on_stream_event ~id params in
-            (match outcome with
-             | Error error ->
-               Option.iter (fun _ -> terminal_tools_closed := true)
-                 (host_stop_of_error error)
-             | Ok () -> ());
             {call_id; tool_name; arguments; response = !response; outcome});
           Ok ()
         end

@@ -640,7 +640,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                              ; content_blocks = res.content_blocks
                              }
                          ; stop = res.abort_turn
-                         ; after_response_sent = ignore
+                         ; delivery_observer = (fun () -> ignore)
                          })
                      else None)
                    ()

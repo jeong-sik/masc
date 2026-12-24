@@ -259,7 +259,7 @@ let inactive_turn_closed_response () : Runtime_official_client_mcp_http.tool_res
       ; content_blocks = None
       }
   ; stop = None
-  ; after_response_sent = ignore
+  ; delivery_observer = (fun () -> ignore)
   }
 ;;
 
@@ -317,7 +317,7 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
                 ; content_blocks = None
                 }
             ; stop = None
-            ; after_response_sent = ignore
+            ; delivery_observer = (fun () -> ignore)
             }
           else
             Fun.protect
@@ -326,14 +326,16 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
               (fun () ->
                 Acp.with_external_activity b.client (fun () ->
                   let result = tool.call ~call_id arguments in
-                  let on_response_sent =
-                    Runtime_official_client_tool.response_observer Mcp result
-                  in
                   { Runtime_official_client_mcp_http.outcome = tool_result result
                   ; stop = result.abort_turn
-                  ; after_response_sent =
+                  ; delivery_observer =
+                      (* Not prepared here: it waits for the pool, and [stop]
+                         must reach the bridge without a wait. *)
                       (fun () ->
-                        Runtime_official_client_tool.notify_response_sent on_response_sent)
+                        let observer =
+                          Runtime_official_client_tool.response_observer Mcp result
+                        in
+                        fun () -> Runtime_official_client_tool.notify_response_sent observer)
                   }))))
     ()
 ;;

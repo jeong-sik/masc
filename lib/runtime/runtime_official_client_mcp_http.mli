@@ -16,12 +16,14 @@ type t
 
 type tool_response =
   { outcome : Runtime_official_client_mcp.tool_result
-  ; after_response_sent : unit -> unit
+  ; delivery_observer : unit -> unit -> unit
   ; stop : Runtime_official_client_tool.host_stop option
   }
 (** A completed tool outcome. [stop] closes new admission immediately after
-    the handler returns; previously reserved handlers still drain. The delivery
-    observer runs only after the full HTTP response write succeeds. *)
+    the handler returns; previously reserved handlers still drain.
+    [delivery_observer ()] is asked for the observer once, after [stop] has
+    closed admission and before the response is written, so asking may wait.
+    The observer runs only after the full HTTP response write succeeds. *)
 
 val server_name : t -> string
 (** The server name the bridge was started with. *)

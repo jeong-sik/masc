@@ -77,7 +77,7 @@ type t =
 
 type tool_response =
   { outcome : Runtime_official_client_mcp.tool_result
-  ; after_response_sent : unit -> unit
+  ; delivery_observer : unit -> unit -> unit
   ; stop : Runtime_official_client_tool.host_stop option
   }
 
@@ -457,7 +457,11 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
                | None -> None
                | Some execution_mode ->
                  (match t.admission with
-                  | Admission_closed _ | Admission_draining -> Some turn_closed_result
+                  | Admission_closed _ | Admission_draining ->
+                    (* The refusal is a result too, and printing one waits for
+                       the pool. *)
+                    release_protocol ();
+                    Some turn_closed_result
                   | Admission_open ->
                     let turn_stop = t.turn_stop in
                     let reservation = reserve_tool t execution_mode in
@@ -467,7 +471,7 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
                         (fun () -> call_tool ~name ~call_id ~arguments) with
                     | None -> None
                     | Some response ->
-                      after_response_sent := Some response.after_response_sent;
+                      after_response_sent := Some (response.delivery_observer ());
                       Some response.outcome)
              with
              | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn

@@ -1204,6 +1204,46 @@ let test_turn_returns_before_a_background_child_releases_the_pipes () =
            (elapsed < turn_return_window_s))
 ;;
 
+(* Preparing the answer of a terminal call waits. The wait is held open here, at
+   the event between the call's return and its answer, until the second call has
+   been admitted and has had its turn to run. *)
+let test_a_call_after_a_terminal_one_is_refused_while_its_answer_is_prepared () =
+  let stop : Runtime_codex_turn.host_stop =
+    Terminal_tool_boundary { tool_name = "masc_probe"; outcome = Terminal_completed }
+  in
+  let second_admitted, admit_second = Eio.Promise.create () in
+  let ran = ref [] in
+  let tool =
+    dispatch_tool
+      ~execution_mode:(fun arguments ->
+        if Yojson.Safe.equal arguments (`Assoc [ "step", `Int 2 ])
+           && Option.is_none (Eio.Promise.peek second_admitted)
+        then Eio.Promise.resolve admit_second ();
+        Agent_core.Tool_contract.Concurrent)
+      ~call_effect:Agent_core.Tool.(Always Effect_possible)
+      (fun ~call_id _ ->
+        ran := call_id :: !ran;
+        { (tool_response call_id) with abort_turn = Some stop })
+  in
+  let on_stream_event = function
+    | Runtime_codex_turn.Dynamic_tool_finished { call_id = "call-1" } ->
+      Eio.Promise.await second_admitted;
+      for _ = 1 to 10 do Eio.Fiber.yield () done
+    | _ -> ()
+  in
+  with_fixture ~await_dynamic_tools:false
+    [ init_result; account_chatgpt; thread_result; turn_result
+    ; dispatch_request 1 1; dispatch_request 2 2; item_completed; turn_completed ]
+    (fun path ->
+      before_fixture_terminal path 2;
+      match run_fixture ~dynamic_tools:[ tool ] ~on_stream_event path with
+      | Error (Runtime_codex_error.Stopped_by_host actual) ->
+        check bool "the stop the tool returned" true (actual = stop);
+        check (list string) "the later call never ran" [ "call-1" ] !ran
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
+      | Ok _ -> fail "a terminal tool did not stop the turn")
+;;
+
 let test_dynamic_tool_abort_stops_the_provider_loop () =
   let response_writes = ref 0 in
   let tool : Runtime_codex_turn.dynamic_tool =
@@ -10052,6 +10092,9 @@ let () =
             (fun () -> test_dynamic_tool_callback ~observer_raises:true ())
         ; test_case "buffered response observer preserves operator interrupt" `Quick
             test_buffered_response_observer_interrupt_keeps_typed_cause
+        ; test_case "a call after a terminal one is refused while its answer is prepared"
+            `Quick
+            test_a_call_after_a_terminal_one_is_refused_while_its_answer_is_prepared
         ; test_case "host stop follows response write" `Quick
             test_dynamic_tool_abort_stops_the_provider_loop
         ; test_case "vendor completion preserves unwritten original" `Quick

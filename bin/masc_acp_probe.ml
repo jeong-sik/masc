@@ -237,7 +237,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
             ; content = reply
             ; content_blocks = None
             }
-        ; after_response_sent = ignore
+        ; delivery_observer = (fun () -> ignore)
         ; stop = None
         }
     | "keeper_skill" ->
@@ -291,7 +291,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
       in
       Some
         { Runtime_official_client_mcp_http.outcome
-        ; after_response_sent = ignore
+        ; delivery_observer = (fun () -> ignore)
         ; stop = None
         }
     | _ -> None

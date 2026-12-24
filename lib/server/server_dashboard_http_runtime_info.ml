@@ -790,7 +790,10 @@ let dashboard_runtime_list_member_len key json =
   | _ -> None
 ;;
 
+(* A provider's whole model list is parsed for this one number, and a list of
+   several hundred models takes 10-15 ms. *)
 let dashboard_runtime_model_count_of_body ~(api_format : Runtime_schema.api_format) body =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
   try
     let json = Yojson.Safe.from_string body in
     match api_format with

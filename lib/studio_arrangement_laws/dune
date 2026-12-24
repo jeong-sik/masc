@@ -1,0 +1,10 @@
+;; Pure Rocq-extracted rules of the Music Studio worker: who opens a song, what
+;; becomes of a request for a phrase, how a call is said to have ended, and how
+;; many rows one reply shows
+;; (proofs/studio_arrangements/StudioArrangementLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_studio_arrangement_laws)
+ (public_name masc.studio_arrangement_laws)
+ (wrapped false))

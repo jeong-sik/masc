@@ -723,61 +723,6 @@ let fold_window_day_entry rows = function
         | Some projected -> projected :: rows
         | None -> rows))
 
-let month_dirs_for ~base_dir (days : Dated_jsonl_kept_days.day list) =
-  let rec collect seen acc = function
-    | [] -> List.rev acc
-    | (day : Dated_jsonl_kept_days.day) :: rest ->
-      if String.length day.date >= 7 then
-        let month = String.sub day.date 0 7 in
-        if List.exists (String.equal month) seen then collect seen acc rest
-        else collect (month :: seen) (Filename.concat base_dir month :: acc) rest
-      else collect seen acc rest
-  in
-  collect [] [] days
-
-let days_range_dates = function
-  | [] -> None
-  | (first : Dated_jsonl_kept_days.day) :: rest ->
-    let last = List.fold_left (fun _ d -> d) first rest in
-    Some (first.date, last.date)
-
-let capture_dir_observations ~now paths =
-  let rec loop acc = function
-    | [] -> Some (List.rev acc)
-    | path :: rest ->
-      (match observe_dir path with
-       | Dir_missing -> loop ((path, Dir_missing) :: acc) rest
-       | Dir_present st when is_settled ~now ~mtime:st.ds_mtime ~ctime:st.ds_ctime ->
-         loop ((path, Dir_present st) :: acc) rest
-       | Dir_present _ | Dir_unusable -> None)
-  in
-  loop [] paths
-
-let capture_file_stamps ~now_before ~now_after paths =
-  let rec loop acc = function
-    | [] -> Some (List.rev acc)
-    | path :: rest ->
-      (match lstat_regular_file path with
-       | Some st
-         when is_settled ~now:now_before ~mtime:st.fs_mtime ~ctime:st.fs_ctime
-              && is_settled ~now:now_after ~mtime:st.fs_mtime ~ctime:st.fs_ctime ->
-         loop ((path, st) :: acc) rest
-       | Some _ | None -> None)
-  in
-  loop [] paths
-
-type window_stamps =
-  { ws_gen : int
-  ; ws_root_obs : dir_observation
-  ; ws_month_obs : (string * dir_observation) list
-  ; ws_file_stamps : (string * file_stamp) list
-  }
-
-type cached_window_store =
-  { cws_kept : projected_row list Dated_jsonl_kept_days.t
-  ; cws_stamps : window_stamps option
-  }
-
 type cached_window_summary =
   { cws_summary_kept : projected_row list Dated_jsonl_kept_days.t
   ; cws_excluded_max_ts : float
@@ -788,26 +733,11 @@ type cached_window_summary =
 let window_store_cache_max = 16
 let window_summary_cache_max = 16
 let window_cache_mu = Stdlib.Mutex.create ()
-let window_store_cache : (string * string list, cached_window_store) Hashtbl.t =
+let window_store_cache
+  : (string * string list, projected_row list Dated_jsonl_kept_days.t) Hashtbl.t =
   Hashtbl.create 8
 let window_summary_cache : (string * float, cached_window_summary) Hashtbl.t =
   Hashtbl.create 8
-
-let window_stamps_match ~now ~gen ~base_dir (stamps : window_stamps) =
-  stamps.ws_gen = gen
-  && dir_obs_settled_equal ~now stamps.ws_root_obs (observe_dir base_dir)
-  && List.for_all
-       (fun (dir_path, expected) ->
-         dir_obs_settled_equal ~now expected (observe_dir dir_path))
-       stamps.ws_month_obs
-  && List.for_all
-       (fun (file_path, expected) ->
-         match lstat_regular_file file_path with
-         | Some observed ->
-           file_stamp_equal expected observed
-           && is_settled ~now ~mtime:observed.fs_mtime ~ctime:observed.fs_ctime
-         | None -> false)
-       stamps.ws_file_stamps
 
 let clear_window_cache base_dir =
   Stdlib.Mutex.protect window_cache_mu (fun () ->
@@ -887,105 +817,32 @@ let aggregate_window_hours hours : (Summary.t, Keeper_tool_call_log.index_error)
           List.map (fun (day : Dated_jsonl_kept_days.day) -> day.date) days
         in
         let store_key = (base_dir, days_dates) in
-        let prior =
+        let previous =
           Stdlib.Mutex.protect window_cache_mu (fun () ->
-            Hashtbl.find_opt window_store_cache store_key)
-        in
-        let now_before = Unix.gettimeofday () in
-        let gen_before = Atomic.get log_write_generation in
-        let warm_kept =
-          match prior with
-          | Some cached ->
-            (match cached.cws_stamps with
-             | Some stamps
-               when window_stamps_match ~now:now_before ~gen:gen_before ~base_dir stamps ->
-               Some cached.cws_kept
-             | Some _ | None -> None)
-          | None -> None
+            Option.value ~default:Dated_jsonl_kept_days.empty
+              (Hashtbl.find_opt window_store_cache store_key))
         in
         let kept_result =
-          match warm_kept with
-          | Some kept -> Ok kept
-          | None ->
-            let month_dirs = month_dirs_for ~base_dir days in
-            let root_before = observe_dir base_dir in
-            let months_before = capture_dir_observations ~now:now_before month_dirs in
-            let previous_kept =
-              match prior with
-              | Some cached -> cached.cws_kept
-              | None -> Dated_jsonl_kept_days.empty
-            in
-            (match
-               Dated_jsonl_kept_days.refresh
-                 store
-                 ~days
-                 ~init:[]
-                 ~f:fold_window_day_entry
-                 previous_kept
-             with
-             | Ok kept ->
-               let now_after = Unix.gettimeofday () in
-               let gen_after = Atomic.get log_write_generation in
-               let stamps =
-                 if gen_before <> gen_after then None
-                 else
-                   match root_before, months_before, days_range_dates days with
-                   | Dir_unusable, (None | Some _), (None | Some _)
-                   | (Dir_missing | Dir_present _), None, (None | Some _)
-                   | (Dir_missing | Dir_present _), Some _, None -> None
-                   | (Dir_missing | Dir_present _) as root_before
-                   , Some months_before
-                   , Some (since, until) ->
-                     let root_after = observe_dir base_dir in
-                     if not
-                          (dir_obs_settled_equal ~now:now_before root_before root_after
-                           && dir_obs_settled_equal ~now:now_after root_before root_after)
-                     then None
-                     else
-                       (match
-                          Dated_jsonl.range_day_file_paths_result store ~since ~until
-                        with
-                        | Error _ -> None
-                        | Ok paths ->
-                          let months_ok =
-                            List.for_all
-                              (fun (dir_path, expected) ->
-                                let after = observe_dir dir_path in
-                                dir_obs_settled_equal ~now:now_before expected after
-                                && dir_obs_settled_equal ~now:now_after expected after)
-                              months_before
-                          in
-                          if not months_ok then None
-                          else
-                            (match capture_file_stamps ~now_before ~now_after paths with
-                             | None -> None
-                             | Some ws_file_stamps ->
-                               Some
-                                 { ws_gen = gen_after
-                                 ; ws_root_obs = root_after
-                                 ; ws_month_obs = months_before
-                                 ; ws_file_stamps
-                                 }))
-               in
-               Stdlib.Mutex.protect window_cache_mu (fun () ->
-                 if not (Hashtbl.mem window_store_cache store_key)
-                    && Hashtbl.length window_store_cache >= window_store_cache_max
-                 then (
-                   Hashtbl.clear window_store_cache;
-                   Hashtbl.clear window_summary_cache);
-                 Hashtbl.replace
-                   window_store_cache
-                   store_key
-                   { cws_kept = kept; cws_stamps = stamps });
-               Ok kept
-             | Error detail ->
-               clear_window_cache base_dir;
-               if Dated_jsonl.needs_fresh_window detail then Error `Fallback
-               else
-                 Error
-                   (`Index
-                      (Keeper_tool_call_log.Index_unavailable
-                         (Dated_jsonl.read_error_to_string detail))))
+          match
+            Dated_jsonl_kept_days.refresh store ~days ~init:[] ~f:fold_window_day_entry previous
+          with
+          | Ok kept ->
+            Stdlib.Mutex.protect window_cache_mu (fun () ->
+              if not (Hashtbl.mem window_store_cache store_key)
+                 && Hashtbl.length window_store_cache >= window_store_cache_max
+              then (
+                Hashtbl.clear window_store_cache;
+                Hashtbl.clear window_summary_cache);
+              Hashtbl.replace window_store_cache store_key kept);
+            Ok kept
+          | Error detail ->
+            clear_window_cache base_dir;
+            if Dated_jsonl.needs_fresh_window detail then Error `Fallback
+            else
+              Error
+                (`Index
+                   (Keeper_tool_call_log.Index_unavailable
+                      (Dated_jsonl.read_error_to_string detail)))
         in
         (match kept_result with
          | Error `Fallback -> fallback ()

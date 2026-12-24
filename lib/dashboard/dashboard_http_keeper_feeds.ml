@@ -248,16 +248,6 @@ let dir_stamp_equal (a : dir_stamp) (b : dir_stamp) =
   && a.ds_uid = b.ds_uid
   && a.ds_gid = b.ds_gid
 
-let dir_obs_settled_equal ~now a b =
-  match a, b with
-  | Dir_missing, Dir_missing -> true
-  | Dir_present sa, Dir_present sb ->
-      dir_stamp_equal sa sb && is_settled ~now ~mtime:sb.ds_mtime ~ctime:sb.ds_ctime
-  | Dir_unusable, (Dir_missing | Dir_present _ | Dir_unusable)
-  | (Dir_missing | Dir_present _), Dir_unusable
-  | Dir_missing, Dir_present _
-  | Dir_present _, Dir_missing -> false
-
 let lstat_regular_file path =
   match Unix.lstat path with
   | { Unix.st_kind = Unix.S_REG
@@ -297,30 +287,6 @@ let file_stamp_equal (a : file_stamp) (b : file_stamp) =
   && a.fs_uid = b.fs_uid
   && a.fs_gid = b.fs_gid
 
-let month_dirs_for ~base_dir (days : Kept.day list) =
-  let rec collect seen acc = function
-    | [] -> List.rev acc
-    | (day : Kept.day) :: rest ->
-        if String.length day.date >= 7 then
-          let month = String.sub day.date 0 7 in
-          if List.exists (String.equal month) seen then collect seen acc rest
-          else collect (month :: seen) (Filename.concat base_dir month :: acc) rest
-        else collect seen acc rest
-  in
-  collect [] [] days
-
-let capture_dir_observations ~now paths =
-  let rec loop acc = function
-    | [] -> Some (List.rev acc)
-    | path :: rest ->
-        (match observe_dir path with
-         | Dir_missing -> loop ((path, Dir_missing) :: acc) rest
-         | Dir_present st when is_settled ~now ~mtime:st.ds_mtime ~ctime:st.ds_ctime ->
-             loop ((path, Dir_present st) :: acc) rest
-         | Dir_present _ | Dir_unusable -> None)
-  in
-  loop [] paths
-
 let capture_file_stamps ~now_before ~now_after paths =
   let rec loop acc = function
     | [] -> Some (List.rev acc)
@@ -334,33 +300,8 @@ let capture_file_stamps ~now_before ~now_after paths =
   in
   loop [] paths
 
-type keeper_metrics_stamp =
-  { kms_base_dir : string
-  ; kms_days_dates : string list
-  ; kms_root_obs : dir_observation
-  ; kms_month_obs : (string * dir_observation) list
-  ; kms_file_stamps : (string * file_stamp) list
-  }
-
-let keeper_metrics_stamp_matches ~now ~days_dates (stamp : keeper_metrics_stamp) =
-  List.equal String.equal stamp.kms_days_dates days_dates
-  && dir_obs_settled_equal ~now stamp.kms_root_obs (observe_dir stamp.kms_base_dir)
-  && List.for_all
-       (fun (dir_path, expected) ->
-         dir_obs_settled_equal ~now expected (observe_dir dir_path))
-       stamp.kms_month_obs
-  && List.for_all
-       (fun (file_path, expected) ->
-         match lstat_regular_file file_path with
-         | Some observed ->
-             file_stamp_equal expected observed
-             && is_settled ~now ~mtime:observed.fs_mtime ~ctime:observed.fs_ctime
-         | None -> false)
-       stamp.kms_file_stamps
-
 let max_cached_workspaces = 32
 let kept : (string, file_rows Kept.t Keeper_map.t) Hashtbl.t = Hashtbl.create 1
-let kept_stamps : (string, keeper_metrics_stamp Keeper_map.t) Hashtbl.t = Hashtbl.create 1
 let kept_mu = Stdlib.Mutex.create ()
 
 let kept_changed : (base_path:string -> unit) Atomic.t = Atomic.make (fun ~base_path:_ -> ())
@@ -371,123 +312,39 @@ let kept_for ~base_path =
   Stdlib.Mutex.protect kept_mu (fun () ->
     Option.value ~default:Keeper_map.empty (Hashtbl.find_opt kept base_path))
 
-let kept_entry_for ~base_path ~keeper_name =
+let store_kept_entry ~base_path ~keeper_name files =
   Stdlib.Mutex.protect kept_mu (fun () ->
-    let files =
-      Option.bind (Hashtbl.find_opt kept base_path) (Keeper_map.find_opt keeper_name)
-    in
-    let stamp =
-      Option.bind (Hashtbl.find_opt kept_stamps base_path) (Keeper_map.find_opt keeper_name)
-    in
-    files, stamp)
-
-let store_kept_entry ~base_path ~keeper_name ~files ~stamp =
-  Stdlib.Mutex.protect kept_mu (fun () ->
-    if not (Hashtbl.mem kept base_path) && Hashtbl.length kept >= max_cached_workspaces then begin
-      Hashtbl.clear kept;
-      Hashtbl.clear kept_stamps
-    end;
+    if not (Hashtbl.mem kept base_path) && Hashtbl.length kept >= max_cached_workspaces
+    then Hashtbl.clear kept;
     let keepers =
       Option.value ~default:Keeper_map.empty (Hashtbl.find_opt kept base_path)
     in
-    Hashtbl.replace kept base_path (Keeper_map.add keeper_name files keepers);
-    let stamps =
-      Option.value ~default:Keeper_map.empty (Hashtbl.find_opt kept_stamps base_path)
-    in
-    let stamps =
-      match stamp with
-      | Some s -> Keeper_map.add keeper_name s stamps
-      | None -> Keeper_map.remove keeper_name stamps
-    in
-    Hashtbl.replace kept_stamps base_path stamps)
+    Hashtbl.replace kept base_path (Keeper_map.add keeper_name files keepers))
 
-let clear_kept_stamp ~base_path ~keeper_name =
-  Stdlib.Mutex.protect kept_mu (fun () ->
-    match Hashtbl.find_opt kept_stamps base_path with
-    | None -> ()
-    | Some stamps ->
-        Hashtbl.replace kept_stamps base_path (Keeper_map.remove keeper_name stamps))
-
-let days_range_dates = function
-  | [] -> None
-  | (first : Kept.day) :: rest ->
-      let last = List.fold_left (fun _ d -> d) first rest in
-      Some (first.date, last.date)
+let kept_window_days ~now =
+  Kept.days_between
+    ~since:(now -. window_seconds keeper_costs_max_window_minutes)
+    ~until:now
 
 let refresh_keeper_tracked ~(config : Workspace.config) ~keeper_name ~now =
-  let days =
-    Kept.days_between
-      ~since:(now -. window_seconds keeper_costs_max_window_minutes)
-      ~until:now
+  let previous =
+    Option.value ~default:Kept.empty
+      (Keeper_map.find_opt keeper_name (kept_for ~base_path:config.base_path))
   in
-  let days_dates = List.map (fun (day : Kept.day) -> day.date) days in
-  let prev_files_opt, prev_stamp_opt =
-    kept_entry_for ~base_path:config.base_path ~keeper_name
-  in
-  let now_before = Unix.gettimeofday () in
-  let warm =
-    match prev_files_opt, prev_stamp_opt with
-    | Some prev_files, Some stamp
-      when keeper_metrics_stamp_matches ~now:now_before ~days_dates stamp ->
-        Some prev_files
-    | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
-  in
-  match warm with
-  | Some files -> Ok (files, false)
-  | None ->
-      let store = Keeper_types_support.keeper_metrics_store config keeper_name in
-      let metrics_dir = Dated_jsonl.base_dir store in
-      let month_dirs = month_dirs_for ~base_dir:metrics_dir days in
-      let root_before = observe_dir metrics_dir in
-      let months_before = capture_dir_observations ~now:now_before month_dirs in
-      let previous = Option.value ~default:Kept.empty prev_files_opt in
-      (match Kept.refresh store ~days ~init:no_rows ~f:add_file_row previous with
-       | Error error ->
-           clear_kept_stamp ~base_path:config.base_path ~keeper_name;
-           let reason = Dated_jsonl.read_error_to_string error in
-           Log.Dashboard.warn "keeper costs: the metrics of %s could not be read: %s"
-             keeper_name reason;
-           Error reason
-       | Ok files ->
-           let now_after = Unix.gettimeofday () in
-           let stamp =
-             match root_before, months_before, days_range_dates days with
-             | Dir_unusable, (None | Some _), (None | Some _)
-             | (Dir_missing | Dir_present _), None, (None | Some _)
-             | (Dir_missing | Dir_present _), Some _, None -> None
-             | (Dir_missing | Dir_present _) as root_before, Some months_before, Some (since, until) ->
-                 let root_after = observe_dir metrics_dir in
-                 if not
-                      (dir_obs_settled_equal ~now:now_before root_before root_after
-                       && dir_obs_settled_equal ~now:now_after root_before root_after)
-                 then None
-                 else
-                   (match Dated_jsonl.range_day_file_paths_result store ~since ~until with
-                    | Error _ -> None
-                    | Ok paths ->
-                        let months_ok =
-                          List.for_all
-                            (fun (dir_path, expected) ->
-                              let after = observe_dir dir_path in
-                              dir_obs_settled_equal ~now:now_before expected after
-                              && dir_obs_settled_equal ~now:now_after expected after)
-                            months_before
-                        in
-                        if not months_ok then None
-                        else
-                          (match capture_file_stamps ~now_before ~now_after paths with
-                           | None -> None
-                           | Some kms_file_stamps ->
-                               Some
-                                 { kms_base_dir = metrics_dir
-                                 ; kms_days_dates = days_dates
-                                 ; kms_root_obs = root_after
-                                 ; kms_month_obs = months_before
-                                 ; kms_file_stamps
-                                 }))
-           in
-           store_kept_entry ~base_path:config.base_path ~keeper_name ~files ~stamp;
-           Ok (files, true))
+  let store = Keeper_types_support.keeper_metrics_store config keeper_name in
+  match
+    Kept.refresh store ~days:(kept_window_days ~now) ~init:no_rows ~f:add_file_row previous
+  with
+  | Error error ->
+      let reason = Dated_jsonl.read_error_to_string error in
+      Log.Dashboard.warn "keeper costs: the metrics of %s could not be read: %s"
+        keeper_name reason;
+      Error reason
+  (* The value given back as it was: no day file had changed. *)
+  | Ok files when files == previous -> Ok (files, false)
+  | Ok files ->
+      store_kept_entry ~base_path:config.base_path ~keeper_name files;
+      Ok (files, true)
 
 (* A Keeper the request did not list (removed, or its meta unread) is
    dropped; listed again, its files are read whole. Returns whether any
@@ -509,14 +366,7 @@ let keep_only ~base_path ~names =
               end)
             keepers
         in
-        if !removed then begin
-          Hashtbl.replace kept base_path filtered;
-          (match Hashtbl.find_opt kept_stamps base_path with
-           | None -> ()
-           | Some stamps ->
-               Hashtbl.replace kept_stamps base_path
-                 (Keeper_map.filter (fun name _ -> Set_util.StringSet.mem name name_set) stamps))
-        end;
+        if !removed then Hashtbl.replace kept base_path filtered;
         !removed)
 
 let earliest_of earliest at =
@@ -833,20 +683,15 @@ let try_warm_workspace_costs ~(config : Workspace.config) : workspace_cost_readi
   match try_warm_inventory ~now:now_ts ~config with
   | None -> None
   | Some names ->
-      let days =
-        Kept.days_between
-          ~since:(now_ts -. window_seconds keeper_costs_max_window_minutes)
-          ~until:now_ts
-      in
-      let days_dates = List.map (fun (day : Kept.day) -> day.date) days in
+      let days = kept_window_days ~now:now_ts in
+      let keepers = kept_for ~base_path:config.base_path in
       let rec collect acc = function
         | [] -> Some { observed_at = now_ts; readings = List.rev acc }
         | keeper_name :: rest ->
-            (match kept_entry_for ~base_path:config.base_path ~keeper_name with
-             | Some files, Some stamp
-               when keeper_metrics_stamp_matches ~now:now_ts ~days_dates stamp ->
+            (match Keeper_map.find_opt keeper_name keepers with
+             | Some files when Kept.unchanged ~days files ->
                  collect ((keeper_name, Ok files) :: acc) rest
-             | Some _, Some _ | Some _, None | None, Some _ | None, None -> None)
+             | Some _ | None -> None)
       in
       collect [] names
 

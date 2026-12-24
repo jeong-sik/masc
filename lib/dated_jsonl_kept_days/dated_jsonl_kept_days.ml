@@ -86,11 +86,25 @@ let names_unchanged selection =
   Dated_jsonl.directory_listing_unchanged selection.directories
 ;;
 
+let same_days days selection =
+  List.equal
+    (fun a b -> String.equal a.date b.date && Float.equal a.starts_at b.starts_at)
+    selection.days days
+;;
+
 let same_request store days selection =
-  String.equal selection.base_dir (Dated_jsonl.base_dir store)
-  && List.equal
-       (fun a b -> String.equal a.date b.date && Float.equal a.starts_at b.starts_at)
-       selection.days days
+  String.equal selection.base_dir (Dated_jsonl.base_dir store) && same_days days selection
+;;
+
+let unchanged ~days kept =
+  match kept.selection with
+  | None -> false
+  | Some selection ->
+    same_days days selection
+    && names_unchanged selection
+    && Array.for_all
+         (fun (file : _ file) -> Dated_jsonl.append_cursor_unchanged file.cursor)
+         kept.files
 ;;
 
 let selected_files store ~refresh days =

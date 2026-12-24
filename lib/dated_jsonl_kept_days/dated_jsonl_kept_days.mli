@@ -56,5 +56,11 @@ val same_values : 'a t -> 'a t -> bool
     It holds across a {!refresh} whose [f] returned its accumulator unchanged
     for every new row. *)
 
+val unchanged : days:day list -> 'a t -> bool
+(** Whether {!refresh} for these [days], on the store the value was read
+    from, would find nothing to read and return the value itself. It looks at
+    directory names and at each day file's metadata and opens no day file.
+    Never true of {!empty}. *)
+
 val fold : 'a t -> init:'b -> f:('b -> day -> 'a -> 'b) -> 'b
 (** Every kept file's fold with its day, oldest day first. *)

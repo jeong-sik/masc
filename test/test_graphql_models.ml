@@ -273,6 +273,26 @@ let test_a_keeper_says_whom_it_calls_one_after_another () =
        order |> member "name" |> to_string, order |> member "goesOnToSpare" |> to_bool))
 ;;
 
+let test_a_keeper_not_turned_on_yet_is_listed () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let keepers =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
+  in
+  Fs_compat.mkdir_p keepers;
+  write
+    (Filename.concat keepers "newcomer.toml")
+    {|[keeper]
+name = "newcomer"
+instructions = "Read the open issues."
+activation_mode = "manual"
+|};
+  let newcomer = keeper_of (settings config) "newcomer" in
+  check (option string) "it takes the default order" (Some "main")
+    (newcomer |> member "order" |> to_string_option);
+  check bool "it follows the default" true (newcomer |> member "followsDefault" |> to_bool)
+;;
+
 let test_the_account_that_cannot_answer_is_passed_over () =
   with_settings
   @@ fun ~config ~config_path:_ ->
@@ -1393,6 +1413,10 @@ let () =
             "a Keeper says whom it calls one after another"
             `Quick
             test_a_keeper_says_whom_it_calls_one_after_another
+        ; test_case
+            "a Keeper not turned on yet is listed"
+            `Quick
+            test_a_keeper_not_turned_on_yet_is_listed
         ; test_case
             "the account that cannot answer is passed over"
             `Quick

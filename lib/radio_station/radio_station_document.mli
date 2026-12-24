@@ -1,9 +1,10 @@
 (** The settings as the JSON the station's identity is taken from.
 
-    The store keeps that identity beside what it wrote under a schedule, and a
-    draft from another identity is dropped. So a setting that came later is
-    left out while it has its default, and the identity of a station that
-    does not use it stays the same. *)
+    The running station drops a song or a notice it had prepared when the
+    identity changes, and shows the identity in its status. Nothing stores
+    it. The JSON leaves out the settings that [addons/radio/models.py] leaves
+    out while they have their default, so one digest compares all that the two
+    read from a file. *)
 
 val to_json : Radio_station_config.t -> Yojson.Safe.t
 

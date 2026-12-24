@@ -138,8 +138,8 @@ type t = {
   channels : channel list;
 }
 
-(** What a setting is when the file leaves it out, where the station's
-    identity leaves such a setting out too ({!Radio_station_document}). *)
+(** What a setting is when the file leaves it out. Here are the ones that
+    {!Radio_station_document} leaves out, too. *)
 module Default : sig
   val same_recording_seconds : int
   val timed_window_seconds : int

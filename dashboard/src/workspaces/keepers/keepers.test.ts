@@ -44,7 +44,7 @@ import {
   gqlScheduledAutomationPageData,
   isScheduledAutomationPageRead,
 } from '../../test-support/gate-graphql'
-import { RoutedScreen } from '../../test-support/routed-screen'
+import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
@@ -4082,7 +4082,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent(select, new Event('change', { bubbles: true }))
     expect(cfg.container.textContent).toContain('변경 1건')
 
-    fireEvent.click(cfg.getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('code-reviewer-sister', 'connections')
     fireEvent.click(await cfg.findByRole('button', { name: 'GitHub 끄기' }))
     await waitFor(() =>
       expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('GitHub 비활성화'))).toBe(true),
@@ -4111,7 +4111,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(link.rel).toBe('noopener noreferrer')
     })
     // Draft change must still be preserved when switching back to runtime config!
-    fireEvent.click(cfg.getByTestId('keeper-config-mode-runtime'))
+    openKeeperSettings('code-reviewer-sister')
     expect(cfg.container.textContent).toContain('변경 1건')
     expect((cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement).value).toBe('autonomous')
   })
@@ -6695,7 +6695,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // 1. KeeperConfigTab skips /api/v1/config/schema and renders admin-locked state for config & secrets, while reading attached-tools read-only
     const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     expect(cfg.getByTestId('keeper-config-admin-locked')).toBeTruthy()
-    fireEvent.click(cfg.getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('code-reviewer-sister', 'connections')
     expect(cfg.getByTestId('keeper-secrets-admin-locked')).toBeTruthy()
     expect(cfg.getByTestId('keeper-oauth-admin-locked')).toBeTruthy()
     expect(cfg.queryByRole('button', { name: '시크릿 저장' })).toBeNull()
@@ -6705,7 +6705,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
     })
-    fireEvent.click(cfg.getByTestId('keeper-config-mode-runtime'))
+    openKeeperSettings('code-reviewer-sister')
     cfg.unmount()
 
     // 2. KeeperRoster hides the + Keeper 만들기 button for non-admin worker
@@ -6831,14 +6831,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const cfgView = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     expect(cfgView.getByTestId('keeper-config-admin-locked')).toBeTruthy()
     expect(seenUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
-    fireEvent.click(cfgView.getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('code-reviewer-sister', 'connections')
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
     })
     expect(cfgView.getByTestId('keeper-secrets-admin-locked')).toBeTruthy()
     expect(cfgView.queryByRole('button', { name: '연결 해제' })).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
-    fireEvent.click(cfgView.getByTestId('keeper-config-mode-runtime'))
+    openKeeperSettings('code-reviewer-sister')
     cfgView.unmount()
 
     // KeeperMemoryTab & KeeperHeader & KeeperWorkSandboxTab enforce CanAdmin for Worker

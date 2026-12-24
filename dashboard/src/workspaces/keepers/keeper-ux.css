@@ -75,21 +75,7 @@
   gap: var(--sp-2);
 }
 
-/* ── Keeper Config Mode Switcher & Progressive Disclosure ── */
-/* Avoid duplicate radiogroup when the Keeper header or the phone shell renders the unified Keeper L2 bar. */
-.ap-shell:has([data-keeper-detail-l2="config"]) .kp-config-mode-bar {
-  display: none;
-}
-
-.kp-config-mode-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-2);
-}
-
+/* ── Keeper Config Progressive Disclosure ── */
 .kp-config-defaults-section {
   display: flex;
   flex-direction: column;

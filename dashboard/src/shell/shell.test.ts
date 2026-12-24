@@ -2042,23 +2042,20 @@ describe('Proposal A+ Shell components', () => {
       expect(currentRoute.value.path).toBe('/keepers/alpha/files')
       expect(container.querySelector('[data-testid="keeper-l2-files"]')?.getAttribute('aria-checked')).toBe('true')
 
-      await act(async () => {
-        navigate('/keepers/alpha/config')
-      })
-      const configBar = container.querySelector('[data-testid="keeper-l2-bar"][data-keeper-detail-l2="config"]')
-      expect(configBar).not.toBeNull()
       const promptBtn = container.querySelector('[data-testid="keeper-l2-prompt"]') as HTMLButtonElement
-      const connectionsBtn = container.querySelector('[data-testid="keeper-l2-connections"]') as HTMLButtonElement
-      expect(promptBtn).not.toBeNull()
-      expect(connectionsBtn).not.toBeNull()
-      expect(promptBtn.textContent).toContain('프롬프트')
-      expect(connectionsBtn.textContent).toContain('외부 연결 · 시크릿')
-
+      expect(promptBtn.textContent).toContain('받은 프롬프트')
       await act(async () => {
         fireEvent.click(promptBtn)
       })
       expect(currentRoute.value.path).toBe('/keepers/alpha/prompt')
       expect(container.querySelector('[data-testid="keeper-l2-prompt"]')?.getAttribute('aria-checked')).toBe('true')
+
+      await act(async () => {
+        navigate('/keepers/alpha/config')
+      })
+      const configBar = container.querySelector('[data-testid="keeper-l2-bar"][data-keeper-detail-l2="settings"]')
+      expect(configBar).not.toBeNull()
+      expect(container.querySelector('[data-testid="keeper-l2-connections"]')?.textContent).toContain('외부 연결 · 시크릿')
 
       await act(async () => {
         fireEvent.click(container.querySelector('[data-testid="keeper-l2-connections"]')!)

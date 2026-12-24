@@ -25,7 +25,7 @@ import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { saveRuntimeSetupCredential } from '../api/dashboard-runtime'
 import { runtimeTomlSourceGeneration } from '../lib/runtime-toml-source-generation'
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
-import { RoutedScreen } from '../test-support/routed-screen'
+import { openKeeperSettings, RoutedScreen } from '../test-support/routed-screen'
 import {
   parseChatMessageBlocks,
   shouldRenderChatEntry,
@@ -798,7 +798,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     // Guided Custom OAuth App drawer shows callback URL and POSTs /api/v1/keepers/oauth/client
     const ui = within(container)
-    fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('sangsu', 'connections')
     fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
     const clientForm = await ui.findByRole('form', { name: 'Slack 앱 설정' })
@@ -908,7 +908,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       }
     }
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('sangsu', 'connections')
     await checkCallbackPrecedence()
   })
 
@@ -971,7 +971,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       ]))
     }
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('sangsu', 'connections')
     await connect()
   })
 
@@ -1052,7 +1052,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       }
     }
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('sangsu', 'connections')
     await checkGuides()
   })
 
@@ -1081,7 +1081,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     }) as typeof fetch
     const ui = within(container)
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('sangsu', 'connections')
     fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
     // Re-entering the same ID with an untouched scope field must leave any
     // limits on the saved app intact, even without a JSON file.
@@ -1167,7 +1167,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName=${keeperName} ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`
     const { rerender } = render(screen('alpha'), { container })
     const ui = within(container)
-    fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('alpha', 'connections')
     fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
     fireEvent.click(await ui.findByRole('button', { name: 'provider-alpha 연결' }))
     await vi.waitFor(() => expect(ui.queryByTestId('keeper-config-oauth-flow')).not.toBeNull())

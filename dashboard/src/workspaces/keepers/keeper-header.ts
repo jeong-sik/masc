@@ -59,7 +59,7 @@ import {
 } from './keepers-api'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import { keeperToolsPath } from '../../routes/paths'
-import type { KeeperEntityTab } from '../../routes/router'
+import type { KeeperEntityTab, ResolvedRoute } from '../../routes/router'
 import { isMobileViewport, isPhoneOnItsSide, keeperBarSlot, pushShellToast } from '../../shell/shell-state'
 import { formatTurnLaneLabel } from './chat-blocks'
 import { turnDoing } from './turn-doing'
@@ -92,6 +92,7 @@ export interface KeeperHeaderProps {
   readonly turnStatus?: Observed<unknown>['kind']
   readonly panelId?: string
   readonly activeTab: KeeperEntityTab
+  readonly query?: ResolvedRoute['query']
   readonly onSelectTab: (tab: KeeperEntityTab) => void
   readonly onLifecycleMutated: () => void
   readonly onDeleted: () => void
@@ -629,7 +630,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                           ? html`
                               <span>${head.due_at ? `가장 빠른 한도 초기화 예정 ${formatDueAt(head.due_at)}` : '초기화 시각 미확인'}</span>
                               ${canAdminLifecycle && head.next_action === 'assign_a_route_with_open_quota' && html`
-                                <span>${say('한도가 남은 다른 순서가 있으면 「Keeper 설정」에서 바꾸세요.', 'If another order has quota left, change to it in “Keeper settings”.')}</span>
+                                <span>${say('한도가 남은 다른 순서가 있으면 「설정」의 「모델 순서」에서 바꾸세요.', 'If another order has quota left, change to it under “Model order” in “Settings”.')}</span>
                               `}
                             `
                           : head.due_at && html`<span>예정 ${formatDueAt(head.due_at)}</span>`}
@@ -863,7 +864,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
 
       ${!barSlot && statusRow}
 
-      ${!barSlot && html`<${KeeperDetailTabs} activeTab=${props.activeTab} panelId=${props.panelId} onSelectTab=${props.onSelectTab} />`}
+      ${!barSlot && html`<${KeeperDetailTabs} activeTab=${props.activeTab} query=${props.query ?? {}} panelId=${props.panelId} onSelectTab=${props.onSelectTab} />`}
 
       ${!barSlot && deleteDialog}
     </header>

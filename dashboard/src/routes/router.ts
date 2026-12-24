@@ -20,6 +20,7 @@ import type { ViewProvenance } from '../core/observer'
 import type { WorkspaceId } from '../workspaces/types'
 import {
   KEEPER_GROUP_COPY,
+  KEEPER_SEGMENT_COPY,
   NAV_L2_SEGMENT_COPY,
   NAV_SUBTAB_COPY,
   NAV_TRUNK_COPY,
@@ -122,16 +123,6 @@ export function isKeeperDetail(route: ResolvedRoute): boolean {
   return route.workspace === 'keepers' && !!route.entityId
 }
 
-export const KEEPER_ENTITY_TAB_LABELS: Readonly<Record<KeeperEntityTab, string>> = Object.freeze({
-  chat: 'Chat',
-  memory: 'Memory',
-  'portrait-candle': 'Portrait & Candle',
-  'work-sandbox': 'Work & Sandbox',
-  files: 'Files',
-  config: 'Config',
-  prompt: 'Prompt',
-})
-
 export type KeeperNavGroupId = 'chat' | 'memory' | 'workspace' | 'portrait-candle' | 'settings'
 
 export interface KeeperNavGroupDef {
@@ -149,13 +140,63 @@ export interface KeeperNavGroupDef {
 export const KEEPER_NAV_GROUPS: readonly KeeperNavGroupDef[] = Object.freeze([
   { id: 'chat', label: '대화', labelCopy: KEEPER_GROUP_COPY.chat, defaultTab: 'chat', tabs: ['chat'] },
   { id: 'memory', label: '기억', labelCopy: KEEPER_GROUP_COPY.memory, defaultTab: 'memory', tabs: ['memory'] },
-  { id: 'workspace', label: '작업공간', labelCopy: KEEPER_GROUP_COPY.workspace, defaultTab: 'work-sandbox', tabs: ['work-sandbox', 'files'] },
+  { id: 'workspace', label: '작업공간', labelCopy: KEEPER_GROUP_COPY.workspace, defaultTab: 'work-sandbox', tabs: ['work-sandbox', 'files', 'prompt'] },
   { id: 'portrait-candle', label: '초상화 · 캔들', labelCopy: KEEPER_GROUP_COPY['portrait-candle'], defaultTab: 'portrait-candle', tabs: ['portrait-candle'] },
-  { id: 'settings', label: '설정', labelCopy: KEEPER_GROUP_COPY.settings, defaultTab: 'config', tabs: ['config', 'prompt'] },
+  { id: 'settings', label: '설정', labelCopy: KEEPER_GROUP_COPY.settings, defaultTab: 'config', tabs: ['config'] },
 ])
 
 export function keeperNavGroupOf(tab: KeeperEntityTab): KeeperNavGroupDef {
   return KEEPER_NAV_GROUPS.find((group) => group.tabs.includes(tab)) ?? KEEPER_NAV_GROUPS[0]!
+}
+
+/** The second row under a group. `connections` is a section of the `config` tab. */
+export type KeeperSegment = 'work-sandbox' | 'files' | 'prompt' | 'config' | 'connections'
+
+const KEEPER_GROUP_SEGMENTS: Readonly<Record<KeeperNavGroupId, readonly KeeperSegment[]>> = Object.freeze({
+  chat: [],
+  memory: [],
+  workspace: ['work-sandbox', 'files', 'prompt'],
+  'portrait-candle': [],
+  settings: ['config', 'connections'],
+})
+
+/** Whether the address reads the roster of the person's own Keepers. */
+function isPersonalScope(query: ResolvedRoute['query']): boolean {
+  return query.scope === 'personal'
+}
+
+/** The second row under a group. A personal Keeper's settings are one screen, its model and its readers. */
+export function keeperSegmentsOf(group: KeeperNavGroupId, query: ResolvedRoute['query']): readonly KeeperSegment[] {
+  return group === 'settings' && isPersonalScope(query) ? [] : KEEPER_GROUP_SEGMENTS[group]
+}
+
+const CONNECTIONS_SECTIONS: ReadonlySet<string> = new Set(['connections', 'oauth', 'slack-bot'])
+
+export function isConnectionsSection(section: string | undefined): boolean {
+  return section !== undefined && CONNECTIONS_SECTIONS.has(section.trim().toLowerCase())
+}
+
+/** The second-row screen an address opens; a tab whose group has no second row has none. */
+export function keeperSegmentOf(tab: KeeperEntityTab, query: ResolvedRoute['query']): KeeperSegment | null {
+  switch (tab) {
+    case 'config':
+      if (isPersonalScope(query)) return null
+      return isConnectionsSection(query.section) ? 'connections' : 'config'
+    case 'work-sandbox':
+    case 'files':
+    case 'prompt':
+      return tab
+    case 'chat':
+    case 'memory':
+    case 'portrait-candle':
+      return null
+  }
+}
+
+/** What the menu calls the screen an address opens inside one Keeper. */
+export function keeperScreenCopy(tab: KeeperEntityTab, query: ResolvedRoute['query']): BilingualCopy {
+  const segment = keeperSegmentOf(tab, query)
+  return segment ? KEEPER_SEGMENT_COPY[segment] : keeperNavGroupOf(tab).labelCopy
 }
 
 export interface SubrouteMeta {
@@ -777,6 +818,20 @@ export function routeAddress(route: Pick<ResolvedRoute, 'path' | 'query'>): stri
   return queryEntries.length > 0
     ? `${route.path}?${new URLSearchParams(queryEntries).toString()}`
     : route.path
+}
+
+/** One Keeper's screen. The name alone can also identify an Operator Keeper, so the address keeps
+ *  the roster the person came from (`scope`), without carrying a tab's filters along. */
+export function keeperTabAddress(
+  keeper: string,
+  query: ResolvedRoute['query'],
+  tab: KeeperEntityTab,
+  section?: 'connections',
+): string {
+  const next: Record<string, string> = {}
+  if (isPersonalScope(query)) next.scope = 'personal'
+  if (section) next.section = section
+  return routeAddress({ path: keeperPath(keeper, tab), query: next })
 }
 
 export function navigate(rawPath: string, opts: { readonly replace?: boolean } = {}): ResolvedRoute {

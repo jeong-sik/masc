@@ -393,7 +393,7 @@ setup 여정을 나가도 준비된 서버는 계속 실행됩니다. 다른 작
 - **샌드박스 이미지**: `docker`와 `microvm`일 때 묻습니다. setup이 고른 백엔드에 만든 이미지는 `base`입니다.
 - **모델 순서**: 답할 모델입니다. 그대로 두면 기본 순서를 따릅니다. setup이 연결한 모델이 거기에 들어 있습니다.
 
-나머지 설정은 만든 뒤 Keeper의 **Config** 탭에서 바꿉니다.
+나머지는 만든 뒤 그 Keeper의 **설정**에서 바꿉니다.
 
 새 Keeper의 대화는 대시보드의 **Keepers**에서 엽니다.
 TUI(`masc-tui --base-path "$HOME/masc-workspace"`)에서는 `4`로 **키퍼(Keepers)**를 열고 `↑`/`↓`(`j`/`k`)로 Keeper를 선택한 뒤

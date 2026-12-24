@@ -18,6 +18,7 @@
  */
 
 import './keeper-prompt-tab.css'
+import { KEEPER_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import {
   useEffect,
@@ -1416,10 +1417,10 @@ export function KeeperPromptView({
   }
 
   return html`
-    <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+    <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}>
       <div className="kp-card kpt-card">
         <div className="kp-card-head">
-          <h3>프롬프트 & 컨텍스트 타임머신 · ${keeperName}</h3>
+          <h3>${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}</h3>
           <${RefreshButton} onRefresh=${handleRefresh} />
         </div>
 
@@ -1582,9 +1583,9 @@ export function KeeperPromptTab({
   const session = authSession.value
   if (session.kind === 'probing') {
     return html`
-      <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+      <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}>
         <div className="kp-card" data-testid="keeper-prompt-session-probing" role="status">
-          <h3>Prompt · ${keeperName}</h3>
+          <h3>${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}</h3>
           <p>세션 권한을 확인하는 중입니다…</p>
         </div>
       </section>
@@ -1593,9 +1594,9 @@ export function KeeperPromptTab({
   if (!canAccessKeeperPrivateContent(ownership, session)) {
     if (isPersonKeeper(ownership)) {
       return html`
-        <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+        <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}>
           <div className="kp-card" data-testid="keeper-prompt-owner-only" role="status">
-            <h3>Prompt · ${keeperName}</h3>
+            <h3>${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}</h3>
             <p>개인 Keeper 가 받은 프롬프트와 Provider 요청은 소유자 전용입니다.</p>
           </div>
         </section>
@@ -1603,18 +1604,18 @@ export function KeeperPromptTab({
     }
     if (!isOperatorKeeper(ownership)) {
       return html`
-        <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+        <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}>
           <div className="kp-card" data-testid="keeper-prompt-ownership-unknown" role="status">
-            <h3>Prompt · ${keeperName}</h3>
+            <h3>${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}</h3>
             <p>Keeper 소유권을 확인할 수 없어 프롬프트와 Provider 요청 조회가 차단되었습니다.</p>
           </div>
         </section>
       `
     }
     return html`
-      <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+      <section className="kp-scroll-pane" data-keeper-tab="prompt" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}>
         <div className="kp-card" data-testid="keeper-prompt-admin-locked" role="status">
-          <h3>Prompt · ${keeperName}</h3>
+          <h3>${resolveCopy(KEEPER_SEGMENT_COPY.prompt)}</h3>
           <p>Keeper 가 받은 프롬프트와 Provider 요청은 관리자 세션에서 볼 수 있습니다.</p>
         </div>
       </section>

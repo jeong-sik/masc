@@ -9,7 +9,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { RoutedScreen } from '../../test-support/routed-screen'
+import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import { SLACK_AGENT_BOT_SCOPES } from '../runtime/slack-agent-manifest'
@@ -316,7 +316,7 @@ describe('KeeperSlackBotSection', () => {
     answerConnector(slackRow([keeperApp('mina')]))
     const ownership = { kind: 'person', ownerAccountId: 'acct-owner-9' } as const
     const admin = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="mina" ownership=${ownership} onMutated=${() => {}} />`)
-    fireEvent.click(admin.getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('mina', 'connections')
 
     await admin.findByTestId('keeper-slack-bot-app')
     expect(admin.getByTestId('keeper-config-person-slack-bot')).toBeTruthy()
@@ -325,7 +325,7 @@ describe('KeeperSlackBotSection', () => {
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-worker-2', csrfToken: 'csrf-worker' })
     const worker = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="mina" ownership=${ownership} onMutated=${() => {}} />`)
     expect(worker.queryByTestId('keeper-config-person-slack-bot')).toBeNull()
-    fireEvent.click(worker.getByTestId('keeper-config-mode-runtime'))
+    openKeeperSettings('mina')
     expect(worker.getByTestId('keeper-config-person-notice')).toBeTruthy()
   })
 })

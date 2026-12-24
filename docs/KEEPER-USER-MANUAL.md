@@ -75,7 +75,8 @@ file:line, how to reproduce it, and what you think causes it.
 
 ### Edit one Keeper in the dashboard
 
-As an admin, open **Keepers → Operator**, choose a Keeper and open **Config**.
+As an admin, open **Keepers → Operator**, choose a Keeper and open **설정 → 지시문 · 동작**
+(Settings → Instructions & Behavior).
 The number beside each TOML tab counts the fields it shows. Preview the combined
 diff from all edited tabs before applying the changes.
 
@@ -89,7 +90,7 @@ diff from all edited tabs before applying the changes.
 | Tab | What it controls |
 |---|---|
 | Context | Set the context size. Clear it to follow the window of the model that is called. |
-| Behavior | Set the group, activation mode, instructions, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. See **Settings → Board, Memory & Candle** for shared board and memory settings. |
+| Basics | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. See **Settings → Board, Memory & Candle** for shared board and memory settings. |
 | Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. |
 | Voice approval | Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
 | Inference stats | Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |

@@ -1,6 +1,7 @@
+import { act } from '@testing-library/react'
 import type { ComponentType, ReactElement } from 'react'
 import { h } from '../lib/html'
-import { currentRoute, type ResolvedRoute } from '../routes/router'
+import { currentRoute, keeperTabAddress, navigate, type ResolvedRoute } from '../routes/router'
 
 type ScreenRoute = { readonly route: ResolvedRoute }
 
@@ -29,4 +30,9 @@ function Routed({ draw }: { readonly draw: (route: ResolvedRoute) => ReactElemen
 /** `h(screen, props)` with `route` filled in from the router, as `RoutedScreen` does; the other props are checked. */
 export function routed<P extends object>(screen: ComponentType<NoInfer<P> & ScreenRoute>, props: P): ReactElement {
   return h(Routed, { draw: (route: ResolvedRoute) => h(screen, { ...props, route }) })
+}
+
+/** Opens a Keeper's settings, or its connections, as the bar above them does. */
+export function openKeeperSettings(keeper: string, section?: 'connections'): void {
+  act(() => { navigate(keeperTabAddress(keeper, {}, 'config', section)) })
 }

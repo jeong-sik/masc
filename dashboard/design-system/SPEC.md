@@ -272,9 +272,9 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `Account` | `접근 관리` / `Access Control` | `구성원` / `Members`, `권한 묶음` / `Permission Sets`, `초대` / `Invites`, `허용 목록` / `Allowlist`, `접근 변경` / `Access Changes` | `admin` |
 | `Keeper Detail` | `대화` / `Chat` | — | `member` |
 | `Keeper Detail` | `기억` / `Memory` | — | `member` |
-| `Keeper Detail` | `작업공간` / `Workspace` | `작업 · 샌드박스` / `Work & Sandbox`, `파일` / `Files` | `member` |
+| `Keeper Detail` | `작업공간` / `Workspace` | `작업 · 샌드박스` / `Work & Sandbox`, `파일` / `Files`, `받은 프롬프트` / `Received Prompts` | `member` |
 | `Keeper Detail` | `초상화 · 캔들` / `Portrait & Candle` | — | `member` |
-| `Keeper Detail` | `설정` / `Settings` | `Keeper 설정` / `Keeper settings`, `프롬프트` / `Prompt`, `외부 연결 · 시크릿` / `Connections & Secrets` | `member` |
+| `Keeper Detail` | `설정` / `Settings` | `지시문 · 동작` / `Instructions & Behavior`, `외부 연결 · 시크릿` / `Connections & Secrets` (개인 Keeper에는 없음) | `member` |
 
 ### 7.2 Common Actions, States & Diff Vocabulary
 

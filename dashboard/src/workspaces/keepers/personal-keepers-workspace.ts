@@ -48,7 +48,7 @@ import {
 } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import {
-  KEEPER_ENTITY_TAB_LABELS, KEEPER_TIMELINE,
+  KEEPER_TIMELINE, keeperScreenCopy,
   parseKeeperEntityTab,
   type KeeperEntityTab,
 } from '../../routes/router'
@@ -83,6 +83,8 @@ import {
   type PersonalRuntimeOption,
 } from './personal-keepers-wire'
 import { ROUTE, keeperPath } from '../../routes/paths'
+
+const PERSONAL_QUERY = { scope: 'personal' }
 
 export interface PersonalKeepersWorkspaceProps extends WorkspaceViewProps {
   readonly session: SignedInAccountSession
@@ -768,12 +770,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                   </div>
                 `}
 
-                <${KeeperDetailTabs} activeTab=${activeTab} panelId=${panelId} onSelectTab=${handleSelectTab} />
+                <${KeeperDetailTabs} activeTab=${activeTab} query=${PERSONAL_QUERY} panelId=${panelId} onSelectTab=${handleSelectTab} />
               </header>
 
               <div className="kp-body" id=${panelId} role=${props.entityId ? undefined : 'tabpanel'}
                 aria-labelledby=${props.entityId ? undefined : `${panelId}-tab-${activeTab}`}>
-                <h2 className="sr-only">${KEEPER_ENTITY_TAB_LABELS[activeTab]}</h2>
+                <h2 className="sr-only">${resolveCopy(keeperScreenCopy(activeTab, PERSONAL_QUERY))}</h2>
                 ${activeTab === 'chat' && html`
                   <${PersonalKeeperChatPanel}
                     key=${`ma-chat:${activeKeeper.keeper_id}`}
@@ -907,45 +909,39 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 }
 
 interface OperatorFleetTabDetails {
-  readonly title: string
   readonly description: string
   /** A screen this session can open for the nearest workspace-wide view, when one exists. */
   readonly secondary: { readonly label: string; readonly path: string } | null
 }
 
-function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandbox' | 'files' | 'prompt', keeperId: string): OperatorFleetTabDetails {
+function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandbox' | 'files' | 'prompt'): OperatorFleetTabDetails {
   switch (tab) {
     case 'memory':
       return {
-        title: `Memory OS · ${keeperId}`,
         description:
           '개인 Keeper의 Memory OS는 소유자 전용 개인 컨텍스트로 관리되며, Operator Fleet 메모리 관리(/api/v1/keepers/:k/memory-*)는 Operator Fleet에서 확인할 수 있습니다.',
         secondary: { label: `${resolveCopy(NAV_SUBTAB_COPY.memory)} →`, path: ROUTE.knowledgeMemory },
       }
     case 'portrait-candle':
       return {
-        title: `Portrait & Candle · ${keeperId}`,
         description:
           '초상화 장신구 상점(/api/v1/keepers/:k/items)은 Operator Fleet Keeper 대상입니다. 워크스페이스 전체 Candle 원장은 Work → Candle에서 볼 수 있습니다.',
         secondary: { label: 'Work → Candle →', path: ROUTE.workCandle },
       }
     case 'work-sandbox':
       return {
-        title: `Work & Sandbox · ${keeperId}`,
         description:
           'Operator Fleet 운영자 노트·도구 통계·샌드박스 세부 제어는 Operator Fleet에서 제공합니다. 워크스페이스 작업은 Work → Tasks에서 확인할 수 있습니다.',
         secondary: { label: 'Work → Tasks →', path: ROUTE.workTasks },
       }
     case 'files':
       return {
-        title: `Files · ${keeperId}`,
         description:
           'Keeper 작업 폴더 탐색(/api/v1/workspace/children·file)과 언어 서버 질문(/api/v1/lsp/question)은 Operator Fleet Keeper 대상이며 Operator Fleet에서 볼 수 있습니다.',
         secondary: null,
       }
     case 'prompt':
       return {
-        title: `Prompt · ${keeperId}`,
         description:
           'Operator Fleet 턴별 프롬프트 캡처(/prompt-captures, /prompt-capture, /prompt-diff)와 Provider 요청(/provider-input)은 Operator Fleet에서 조회할 수 있습니다.',
         secondary: null,
@@ -960,7 +956,7 @@ function OperatorFleetTabNotice(props: {
   readonly onNavigate: (path: string) => void
   readonly onSwitchToOperatorFleet?: () => void
 }) {
-  const details = operatorFleetTabDetails(props.tab, props.keeperId)
+  const details = operatorFleetTabDetails(props.tab)
   const secondary = details.secondary
 
   return html`
@@ -972,7 +968,7 @@ function OperatorFleetTabNotice(props: {
         role="status"
       >
         <div className="kp-card-head">
-          <h3>${details.title}</h3>
+          <h3>${resolveCopy(keeperScreenCopy(props.tab, PERSONAL_QUERY))} · ${props.keeperId}</h3>
           <span className="kp-pill" data-tone="info">Operator Fleet</span>
         </div>
         <p className="kp-roster-sub kp-wrap-text">${details.description}</p>

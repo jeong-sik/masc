@@ -50,7 +50,7 @@ const CHOOSE_ONE = '골라 주세요'
 const MICROVM_BACKEND_UNSET = '미지정 (macOS만 기본값 제공)'
 const NOT_OFFERED = '여기서는 고를 수 없습니다.'
 const PROFILE_REQUIRED = '실행 환경을 골라 주세요.'
-const LATER_IN_CONFIG = '나머지 설정은 만든 뒤 「Keeper 설정」에서 바꿀 수 있습니다.'
+const LATER_IN_CONFIG = '나머지는 만든 뒤 그 Keeper의 「설정」에서 바꿀 수 있습니다.'
 const DIALOG_TITLE = '새 Keeper 만들기'
 
 // Which further fields each profile shows. Whether a shown field may stay

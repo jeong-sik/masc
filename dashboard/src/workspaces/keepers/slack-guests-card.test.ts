@@ -8,7 +8,7 @@ import * as observer from '../../core/observer'
 import { patchbayPath } from '../../routes/paths'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { RoutedScreen } from '../../test-support/routed-screen'
+import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { SlackGuestsCard } from './slack-guests-card'
 import { decodeSlackGuestCode, decodeSlackGuests, listSlackGuests, SLACK_GUEST_CODES_PATH, SLACK_GUESTS_PATH } from './slack-guests-wire'
@@ -813,7 +813,7 @@ describe('who sees the card of who a Keeper answers in Slack', () => {
     guestServer()
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} onMutated=${vi.fn()} />`)
-    fireEvent.click(view.getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('sangsu', 'connections')
     await waitFor(() => expect(view.getByTestId('keeper-slack-guests-card')).toBeTruthy())
   })
 
@@ -823,7 +823,7 @@ describe('who sees the card of who a Keeper answers in Slack', () => {
     guestServer()
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} onMutated=${vi.fn()} />`)
-    fireEvent.click(view.getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('sangsu', 'connections')
     expect(view.queryByTestId('keeper-slack-guests-card')).toBeNull()
   })
 })

@@ -756,55 +756,6 @@ type ConnectorTurnsUnread {
   detail: String!
 }
 
-type DashboardCacheComputingEntry {
-  key: String!
-  computingForMs: Int!
-  hasStaleFallback: Boolean!
-}
-
-union DashboardCacheEntry = DashboardCacheComputingEntry | DashboardCacheReadyEntry
-
-type DashboardCacheEntryConnection {
-  edges: [DashboardCacheEntryEdge!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
-}
-
-type DashboardCacheEntryEdge {
-  cursor: String!
-  node: DashboardCacheEntry!
-}
-
-type DashboardCacheReadyEntry {
-  key: String!
-  state: DashboardCacheReadyState!
-  ttlRemainingMs: Int!
-  staleRemainingMs: Int!
-}
-
-enum DashboardCacheReadyState {
-  FRESH
-  STALE
-  EXPIRED
-}
-
-type DashboardCacheStats {
-  entries: Int!
-  fresh: Int!
-  stale: Int!
-  expired: Int!
-  computing: Int!
-  maxEntries: Int!
-  hitsTotal: Int!
-  missesTotal: Int!
-  hitRatio: Float!
-  timeoutCircuitOpen: Int!
-  timeoutCircuitTracked: Int!
-  entriesTruncatedTo: Int!
-  entryDetails: [DashboardCacheEntry!]!
-  entriesConnection(after: String, before: String, first: Int, last: Int): DashboardCacheEntryConnection!
-}
-
 union DashboardEffectiveKeeperSurface = DashboardEffectiveKeeperSurfaceAvailable | DashboardEffectiveKeeperSurfaceUnavailable
 
 type DashboardEffectiveKeeperSurfaceAvailable {
@@ -7116,7 +7067,6 @@ type Query {
   keeperToolApprovalModes: KeeperToolApprovalModes!
   boardHearths: [BoardHearth!]!
   asyncRequests: AsyncRequestsObservation!
-  cacheStats: DashboardCacheStats!
   runtimeResolved: RuntimeResolved!
   modelSettings: ModelSettings!
   modelConnections: ModelConnections!

@@ -1198,7 +1198,6 @@ let handle_get_graphql state request reqd =
              Graphql_api.handle_query_http
                ~config
                ~caller
-               ~read_cache_stats:Dashboard_cache.stats_snapshot
                ~keeper_costs:(read_keeper_costs ~config)
                ~runtime_probe:read_runtime_probe
                ~tool_series:(read_tool_series ~config)
@@ -1241,7 +1240,6 @@ let handle_post_graphql state request reqd =
   Http.Request.read_body_async reqd (fun body_str ->
     let response =
       Graphql_api.handle_request_http ~config ~caller
-        ~read_cache_stats:Dashboard_cache.stats_snapshot
         ~keeper_costs:(read_keeper_costs ~config)
         ~runtime_probe:read_runtime_probe
         ~tool_series:(read_tool_series ~config)

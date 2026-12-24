@@ -161,7 +161,7 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   lane_addon_exports_changed: ['lane_addon'],
   ide_presence: ['clients', 'ide_presence'],
   tool_metrics: ['tool_metrics', 'tools'],
-  model_metrics: ['model_metrics', 'cache_stats', 'keeper_costs', 'keeper_efficiency'],
+  model_metrics: ['model_metrics', 'keeper_costs', 'keeper_efficiency'],
   telemetry: ['model_metrics', 'tool_metrics', 'keeper_costs', 'keeper_efficiency'],
   skill_usage: ['skills', 'tools'],
   skill_activations: ['skills', 'tools'],

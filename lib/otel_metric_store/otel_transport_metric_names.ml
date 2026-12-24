@@ -94,10 +94,6 @@ let metric_slack_feedback =
   Otel_metric_store_core.declare_counter "masc_slack_feedback_total"
 ;;
 
-let metric_cache_hits_total = Otel_metric_store_core.declare_counter "masc_cache_hits_total"
-let metric_cache_misses_total = Otel_metric_store_core.declare_counter "masc_cache_misses_total"
-let metric_cache_stuck_evictions_total = Otel_metric_store_core.declare_counter "masc_cache_stuck_evictions_total"
-let metric_cache_stuck_elapsed_seconds = "masc_cache_stuck_elapsed_seconds"
 let metric_http_accepts = Otel_metric_store_core.declare_counter "masc_http_accepts_total"
 let metric_http_accept_errors = Otel_metric_store_core.declare_counter "masc_http_accept_errors_total"
 let metric_http_rate_limit_responses = "masc_http_rate_limit_responses_total"

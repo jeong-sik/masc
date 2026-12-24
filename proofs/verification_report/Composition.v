@@ -26,17 +26,17 @@ Definition coverage (action : @F.action G E) :=
 (** A failed CAS means the slot no longer belongs to the retiring
     worker: only one fiber publishes for a worker. *)
 Definition publish (current : bool) (next : health) :=
-  R.settle_slot current (@R.Published health unit next).
+  R.publish_while_current current next.
 
 Definition event current generation incoming :=
   publish current (coverage (F.decide generation incoming)).
 
 Theorem superseded next :
-  publish false next = R.Preserve.
+  publish false next = None.
 Proof. reflexivity. Qed.
 
 Theorem live_iff current generation incoming :
-  event current generation incoming = R.Install Available <->
+  event current generation incoming = Some Available <->
   current = true /\
   ((exists fresh, incoming = F.Armed fresh true) \/
    (exists live notice, generation = Some live /\ incoming = F.Batch notice false)).
@@ -53,7 +53,7 @@ Qed.
     change in operator health can additionally cause an invalidation. *)
 Definition signals current generation incoming :=
   match event current generation incoming, F.decide generation incoming with
-  | R.Install Available, F.Listen _ F.Invalidate => true
+  | Some Available, F.Listen _ F.Invalidate => true
   | _, _ => false
   end.
 
@@ -72,9 +72,9 @@ Proof.
 Qed.
 
 Theorem late_exit_control :
-  publish true Stopped = R.Install Stopped /\
-  publish false Stopped = R.Preserve /\
-  forall (fresh : G), event true None (F.Armed fresh true) = R.Install Available.
+  publish true Stopped = Some Stopped /\
+  publish false Stopped = None /\
+  forall (fresh : G), event true None (F.Armed fresh true) = Some Available.
 Proof. repeat split; reflexivity. Qed.
 End Worker.
 

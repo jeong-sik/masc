@@ -131,12 +131,9 @@ let api_config sealed =
     code reads from.
 
     MASC stores clock state in two places: [Time_compat] (sleep/now) and
-    [Eio_context] (Dashboard_cache and other lib/ code that needs the raw
-    [float Eio.Time.clock_ty]). Historically harnesses called only
-    [Time_compat.set_clock], so anything hitting [Eio_context.get_clock_opt]
-    failed with [failwith "Eio clock unavailable"] on the first cache-compute
-    path. Main CI skipped Build and Test for 100+ dashboard-only commits, so
-    the regression was invisible.
+    [Eio_context] (lib/ code that needs the raw [float Eio.Time.clock_ty],
+    such as the file locks and the provider reads). A harness that sets only
+    the first leaves [Eio_context.get_clock_opt] at [None].
 
     Call this once per harness after [Eio_main.run @@ fun env ->]
     (and [Eio.Switch.run @@ fun sw ->] if the test publishes a switch). *)

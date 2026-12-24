@@ -32,9 +32,9 @@ Definition phase ready tasks failed :=
 Definition active same name tasks := same && I.outstanding eqb name tasks.
 Definition deliver (same ready : bool) name failed_now (tasks : list A) failed :=
   let observed := core ready tasks failed in
-  match R.settle_slot (active same name tasks) (@R.Published bool unit failed_now) with
-  | R.Preserve | R.Evict => (observed,tasks)
-  | R.Install error =>
+  match R.publish_while_current (active same name tasks) failed_now with
+  | None => (observed,tasks)
+  | Some error =>
       let remaining := I.remove eqb name tasks in
       match S.step_lazy_core observed (has remaining) with
       | S.Csr_err _ => (observed,tasks)

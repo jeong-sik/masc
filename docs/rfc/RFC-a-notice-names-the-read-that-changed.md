@@ -211,7 +211,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 
 1. 서버도 별칭 표도 만들지 않는 이름이다(서버 `lib`·`bin` 리터럴 0, TUI·시험 제외, `rg`). 별칭 출력(`observer.ts:103-169`)에도 없다.
    - `tool_approvals`, `keeper_asks`, `gate_approval`(`shell-state.ts:1784`, `:1788`, `:1790`)
-   - `dataset_invalidation`: `workflows-tab.ts:102`, `dashboard/src/workspaces/account/provider-accounts-read.ts:34`, `dashboard/src/workspaces/settings/host-providers-panel.ts:48`, `dashboard/src/workspaces/runtime/lanes-tab.ts:715`, `:716`, `dashboard/src/workspaces/runtime/quotas-tab.ts:586`, `dashboard/src/workspaces/runtime/cache-stats-reads.ts:28`, `dashboard/src/workspaces/runtime/mcp-clients-reads.ts:28`, `dashboard/src/workspaces/runtime/efficiency-tab.ts:1003`, `dashboard/src/workspaces/runtime/tools-tab.ts:1158`
+   - `dataset_invalidation`: `workflows-tab.ts:102`, `dashboard/src/workspaces/account/provider-accounts-read.ts:34`, `dashboard/src/workspaces/settings/host-providers-panel.ts:48`, `dashboard/src/workspaces/runtime/lanes-tab.ts:715`, `:716`, `dashboard/src/workspaces/runtime/quotas-tab.ts:586`, `dashboard/src/workspaces/runtime/mcp-clients-reads.ts:28`, `dashboard/src/workspaces/runtime/efficiency-tab.ts:1003`, `dashboard/src/workspaces/runtime/tools-tab.ts:1158`
    - `provider_accounts`: `provider-accounts-read.ts:34`, `:166`, `dashboard/src/workspaces/provider-credentials/integrations-read.ts:157`, `quotas-tab.ts:584`. 서버의 같은 글자는 REST 본문 키다(`lib/auth_preview.ml:704`). L5 가 이 이름을 typed 알림으로 만든다(§3.7).
    - `setup_inventory`: `dashboard/src/workspaces/runtime/setup-inventory-read.ts:233`, `host-providers-panel.ts:48`, `quotas-tab.ts:585`
 2. 다리가 버리는 Workspace 사건 이름이다. 모두 Workspace 사건으로 나가고, 다리의 통과 목록(`server_account_dashboard_bridge.ml:144-163`)에 없다.

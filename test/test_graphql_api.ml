@@ -77,11 +77,11 @@ let read_schema_file () =
 (* A case that tests who calls names its caller; the rest run as the
    operator. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?read_cache_stats ?keeper_costs ?runtime_probe ?tool_series ?models_metrics
+    ?keeper_costs ?runtime_probe ?tool_series ?models_metrics
     ?allow_mutations ?reads_keeper ?board_reader ?reads_attachment ?variables_json
     ?operation_name query =
   let response =
-    Graphql_api.handle_query ~config ~caller ?read_cache_stats ?keeper_costs
+    Graphql_api.handle_query ~config ~caller ?keeper_costs
       ?runtime_probe ?tool_series ?models_metrics ?allow_mutations
       ?reads_keeper ?board_reader ?reads_attachment ?variables_json
       ?operation_name ~query ()
@@ -185,8 +185,6 @@ let test_enum_exhaustiveness () =
       , [ "ACTIVE"; "BUSY"; "LISTENING"; "INACTIVE" ] )
     ; ( "CompletionAuthorityKind"
       , [ "SYSTEM_LLM_AGENT"; "HUMAN_OPERATOR" ] )
-    ; ( "DashboardCacheReadyState"
-      , [ "FRESH"; "STALE"; "EXPIRED" ] )
     ; ( "DashboardGateAdvisoryJudgment"
       , [ "APPROVE"; "DENY"; "REQUIRE_HUMAN" ] )
     ; ( "DashboardGateApprovalQueuePhase"
@@ -905,14 +903,6 @@ let test_permission_set_narrowing_denies_reads () =
   Alcotest.(check bool)
     "narrowed worker gets mcpClients error" true
     (List.length (denied_clients |> member "errors" |> to_list) >= 1);
-  let denied_cache =
-    exec_ok ~config ~caller:narrowed_caller
-      ~read_cache_stats:Dashboard_cache.stats_snapshot
-      "{ cacheStats { entries } }"
-  in
-  Alcotest.(check bool)
-    "narrowed worker gets cacheStats error" true
-    (List.length (denied_cache |> member "errors" |> to_list) >= 1);
   List.iter
     (fun field_name ->
       Alcotest.(check bool)
@@ -943,7 +933,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; "boardSubBoards"
     ; "boardPost"
     ; "boardPosts"
-    ; "cacheStats"
     ; "runtimeResolved"
     ; "presets"
     ; "preset"
@@ -2363,111 +2352,6 @@ let test_mcp_clients_and_node_roundtrip () =
     (unavailable |> member "errors" |> to_list |> List.map (fun err -> member "message" err |> to_string));
   Alcotest.(check bool) "failed node is null" true
     (unavailable |> member "data" |> member "node" = `Null)
-
-(* 9. cacheStats fails closed when reader is omitted, projects both union entry
-      variants cleanly, and matches live Dashboard_cache.stats_snapshot. *)
-let test_cache_stats_union_and_fail_closed () =
-  with_workspace @@ fun ~base_path:_ ~config ->
-  let open Yojson.Safe.Util in
-  let unconfigured = exec_ok ~config "{ cacheStats { entries } }" in
-  Alcotest.(check bool)
-    "unconfigured cacheStats fails closed with error" true
-    (List.length (unconfigured |> member "errors" |> to_list) >= 1);
-  let synthetic () : Graphql_api.cache_stats_snapshot =
-    {
-      entries = 2;
-      fresh = 1;
-      stale = 0;
-      expired = 0;
-      computing = 1;
-      max_entries = 128;
-      hits_total = 9;
-      misses_total = 3;
-      hit_ratio = 0.75;
-      timeout_circuit_open = 1;
-      timeout_circuit_tracked = 4;
-      entries_truncated_to = 50;
-      entry_details =
-        [ Graphql_api.Cache_ready_entry
-            {
-              key = "shell:main";
-              state = Graphql_api.Cache_fresh;
-              ttl_remaining_ms = 12000;
-              stale_remaining_ms = 60000;
-            }
-        ; Graphql_api.Cache_computing_entry
-            {
-              key = "tools:global";
-              computing_for_ms = 450;
-              has_stale_fallback = true;
-            }
-        ];
-    }
-  in
-  let query =
-    {|{
-        cacheStats {
-          entries
-          fresh
-          stale
-          expired
-          computing
-          maxEntries
-          hitsTotal
-          missesTotal
-          hitRatio
-          timeoutCircuitOpen
-          timeoutCircuitTracked
-          entriesTruncatedTo
-          entryDetails {
-            __typename
-            ... on DashboardCacheReadyEntry {
-              key
-              state
-              ttlRemainingMs
-              staleRemainingMs
-            }
-            ... on DashboardCacheComputingEntry {
-              key
-              computingForMs
-              hasStaleFallback
-            }
-          }
-        }
-      }|}
-  in
-  let json = exec_ok ~config ~read_cache_stats:synthetic query in
-  let stats = json |> member "data" |> member "cacheStats" in
-  Alcotest.(check int) "entries" 2 (stats |> member "entries" |> to_int);
-  Alcotest.(check int) "fresh" 1 (stats |> member "fresh" |> to_int);
-  Alcotest.(check int) "computing" 1 (stats |> member "computing" |> to_int);
-  Alcotest.(check int) "maxEntries" 128 (stats |> member "maxEntries" |> to_int);
-  Alcotest.(check (float 0.0001)) "hitRatio" 0.75 (stats |> member "hitRatio" |> to_float);
-  Alcotest.(check int) "entriesTruncatedTo" 50 (stats |> member "entriesTruncatedTo" |> to_int);
-  let details = stats |> member "entryDetails" |> to_list in
-  Alcotest.(check int) "2 entry details" 2 (List.length details);
-  let d0 = List.nth details 0 in
-  Alcotest.(check string) "ready typename" "DashboardCacheReadyEntry" (d0 |> member "__typename" |> to_string);
-  Alcotest.(check string) "ready state" "FRESH" (d0 |> member "state" |> to_string);
-  Alcotest.(check int) "ready ttl" 12000 (d0 |> member "ttlRemainingMs" |> to_int);
-  let d1 = List.nth details 1 in
-  Alcotest.(check string) "computing typename" "DashboardCacheComputingEntry" (d1 |> member "__typename" |> to_string);
-  Alcotest.(check int) "computing ms" 450 (d1 |> member "computingForMs" |> to_int);
-  Alcotest.(check bool) "hasStaleFallback" true (d1 |> member "hasStaleFallback" |> to_bool);
-  let live_json =
-    exec_ok ~config ~read_cache_stats:Dashboard_cache.stats_snapshot
-      "{ cacheStats { maxEntries entriesTruncatedTo } }"
-  in
-  let live_stats = live_json |> member "data" |> member "cacheStats" in
-  let legacy_stats = Dashboard_cache.stats () in
-  Alcotest.(check int)
-    "live maxEntries matches Dashboard_cache.stats"
-    (legacy_stats |> member "max_entries" |> to_int)
-    (live_stats |> member "maxEntries" |> to_int);
-  Alcotest.(check int)
-    "live entriesTruncatedTo matches Dashboard_cache.stats"
-    (legacy_stats |> member "entries_truncated_to" |> to_int)
-    (live_stats |> member "entriesTruncatedTo" |> to_int)
 
 (* Query.personIntegrations answers with what [Person_integrations_view] reads
    from runtime.toml, behind its gate: a human Admin or
@@ -6093,16 +5977,7 @@ let test_harness_health_cache_bounded_eviction () =
   Alcotest.(check int) "evicted unbounded key recomputes with new verdict" 3
     refreshed_unbounded
 
-let test_keeper_groups_ssot_and_cache_ready_states () =
-  let state_label = function
-    | Graphql_api.Cache_fresh -> "fresh"
-    | Graphql_api.Cache_stale -> "stale"
-    | Graphql_api.Cache_expired -> "expired"
-  in
-  Alcotest.(check (list string))
-    "Cache_stats_types enumerates all three ready states transparently"
-    [ "fresh"; "stale"; "expired" ]
-    (List.map state_label Masc.Cache_stats_types.all_of_cache_ready_state);
+let test_keeper_groups_ssot () =
   let pairs_of groups =
     List.map
       (fun (g : Masc.Keeper_types_profile.keeper_group) ->
@@ -13027,8 +12902,6 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
      extensions. Only a typed Keeper roster read failure has a separate code. *)
   check_failed_no_extensions "input validation invalid Keeper roster offset"
     ~caller:operator "{ keepers(offset: -1) { total } }";
-  check_failed_no_extensions "unconfigured cacheStats reader" ~caller:operator
-    "{ cacheStats { entries } }";
   check_failed_no_extensions "unconfigured reads_keeper judge" ~caller:operator
     "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }";
   check_failed_no_extensions "keeper_not_found store error"
@@ -14102,8 +13975,8 @@ let () =
     ; ( "keeperGroups"
       , [ test_case "grouping, trimming, null-last ordering, unreadable retention, delete visibility"
             `Quick test_keeper_groups_snapshot_semantics
-        ; test_case "Keeper_types_profile.group_keepers SSOT and Cache_stats_types states"
-            `Quick test_keeper_groups_ssot_and_cache_ready_states
+        ; test_case "Keeper_types_profile.group_keepers SSOT"
+            `Quick test_keeper_groups_ssot
         ] )
     ; ( "verificationRuns"
       , [ test_case "running/completed runs and tool/stage enum serialization"
@@ -14118,8 +13991,6 @@ let () =
     ; ( "runtime"
       , [ test_case "mcpClients sorting, timestamp provenance, node round-trip"
             `Quick test_mcp_clients_and_node_roundtrip
-        ; test_case "cacheStats union branches, fail-closed reader, live parity"
-            `Quick test_cache_stats_union_and_fail_closed
         ] )
     ; ( "player"
       , [ test_case "is refused the reads of the workspace"

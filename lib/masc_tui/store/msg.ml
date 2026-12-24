@@ -522,7 +522,7 @@ type http_reply =
       result : (Wire_artifacts.published_artifact_detail, http_error) result;
     }
   | Reply_artifact_checks of
-      (Wire_artifacts.artifact_check list, http_error) result
+      (Wire_artifacts.artifact_check_listing, http_error) result
   | Reply_artifact_check of {
       id : string;
       result : (Wire_artifacts.artifact_check, http_error) result;

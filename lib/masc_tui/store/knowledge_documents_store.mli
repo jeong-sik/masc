@@ -49,11 +49,20 @@ val clear_artifact_doc_tabs : Knowledge_state.t -> Knowledge_state.t
 
 val toggle_artifact_view_mode : Knowledge_state.t -> Knowledge_state.t
 val apply_artifact_checks :
-  observed_at:Clock.Mono.t -> Wire_artifacts.artifact_check list -> Knowledge_state.t -> Knowledge_state.t
+  observed_at:Clock.Mono.t -> Wire_artifacts.artifact_check_listing -> Knowledge_state.t -> Knowledge_state.t
 val apply_artifact_check_update :
   observed_at:Clock.Mono.t -> Wire_artifacts.artifact_check -> Knowledge_state.t -> Knowledge_state.t
+
+type artifact_check_reading =
+  | Check_known of Wire_artifacts.artifact_check option
+      (** [None]: nobody has marked this revision. *)
+  | Check_unreadable of { file : string; error : string }
+      (** The listing has no record of this revision, and the server could not
+          read [file], which may be that record. *)
+  | Check_not_read  (** No listing has been read. *)
+
 val artifact_check_for :
-  id:string -> ?revision:int -> Knowledge_state.t -> Wire_artifacts.artifact_check option
+  id:string -> revision:int -> Knowledge_state.t -> artifact_check_reading
 val set_pending_artifact_revision :
   (string * int option) option -> Knowledge_state.t -> Knowledge_state.t
 val clear_pending_artifact_revision : Knowledge_state.t -> Knowledge_state.t

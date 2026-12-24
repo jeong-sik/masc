@@ -98,7 +98,7 @@ val artifact_detail :
 
 val artifact_checks :
   now:Clock.Mono.t ->
-  (Wire_artifacts.artifact_check list, Msg.http_error) result ->
+  (Wire_artifacts.artifact_check_listing, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

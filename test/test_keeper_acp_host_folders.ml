@@ -342,12 +342,12 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
              ~sw
              (fun () ->
                 turn ();
-                Keeper_acp_runtime.evict_keeper ~keeper_name))
+                Keeper_acp_host.evict_keeper ~keeper_name))
        | Turn_switch ->
          check bool "no root switch, so the turn makes its own host" true
            (Option.is_none (Eio_context.get_root_switch_opt ()));
          turn ();
-         Keeper_acp_runtime.evict_keeper ~keeper_name)
+         Keeper_acp_host.evict_keeper ~keeper_name)
 ;;
 
 let outcome_label = function
@@ -1162,7 +1162,7 @@ max-context = 200000
                ()
            in
            check string "the eviction" "closed"
-             (outcome_label (Keeper_acp_runtime.evict_keeper ~keeper_name));
+             (outcome_label (Keeper_acp_host.evict_keeper ~keeper_name));
            check_turn turn)))
 ;;
 

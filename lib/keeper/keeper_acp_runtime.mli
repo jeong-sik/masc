@@ -3,34 +3,8 @@
     ([vibe-acp]), and Muse Code ([muse acp]).
 
     Each Keeper owns an isolated persistent child process and loopback HTTP MCP
-    bridge under its own [Eio.Switch.t], amortizing CLI cold start while
-    preventing cross-Keeper crash or stall blast radius. *)
-
-val evict_keeper : keeper_name:string -> Runtime_acp_client.close_outcome
-(** Stop and remove the persistent ACP child owned by [keeper_name], then say
-    how every ACP host started under [keeper_name] since the last call ended,
-    whoever closed it: a turn error, a rollover, a pool slot taken by another
-    host, a turn switch that ended, or this eviction.
-
-    - [Child_not_reaped]: one of them has not ended, here a child that
-      outlived the eviction's reap wait. It may still write in its folders.
-      A folder another of them left is said by a later call. Nothing is
-      logged here; the caller says what is left.
-    - [Host_folders_left]: they all ended, and these folders made for them
-      ({!Runtime_acp_client.start}) stayed; the first host that left any
-      names them.
-    - [Closed]: they all ended with their folders removed, or none was
-      started. *)
-
-val evict_keeper_for_workspace : base_path:string -> keeper_name:string -> unit
-(** Stop and remove any persistent ACP child processes owned by [keeper_name]
-    and clear any armed ACP rollover marker under [base_path] so no marker
-    lingers after keeper teardown/purge. A host of the Keeper that has not
-    ended is logged. *)
-
-val evict_all : unit -> unit
-(** Stop and remove every persistent ACP child process in the pool (used during
-    server shutdown and root-switch teardown). Safe to call multiple times. *)
+    bridge ({!Keeper_acp_host}), amortizing CLI cold start while preventing
+    cross-Keeper crash or stall blast radius. *)
 
 type history_update
 (** Replay material from one completed candidate. The adapter settles its
@@ -274,7 +248,7 @@ module For_testing : sig
   type next_start
 
   (** Why no epoch committed. *)
-  type compaction_refusal =
+  type compaction_refusal = Keeper_acp_compaction.compaction_refusal =
     | Store_failed of Keeper_compaction.store_error
     | Earlier_history_unread of Keeper_checkpoint_store.before_base_error
 
@@ -298,10 +272,10 @@ module For_testing : sig
     -> keeper_id:string
     -> history_front:Keeper_turn_history.front
     -> initial_messages:Agent_core.Types.message list
-    -> (next_start, compaction_refusal) result
+    -> (Keeper_acp_compaction.next_start, Keeper_acp_compaction.compaction_refusal) result
 
   (** What compacting the list the next fresh session starts from did. *)
-  type start_compaction =
+  type start_compaction = Keeper_acp_compaction.start_compaction =
     | Start_compacted  (** That list is compacted as far as a compaction takes it. *)
     | Nothing_new  (** No epoch committed. *)
     | Rows_kept_whole
@@ -315,7 +289,7 @@ module For_testing : sig
   (** Whether an overflow retry counts its run compacted and compacts nothing
       more in it: when the start's list is compacted as far as it goes, and
       after a clear, since the run's history is from before the clear. *)
-  val run_compacted : start_compaction -> bool
+  val run_compacted : Keeper_acp_compaction.start_compaction -> bool
 
   (** The step after the summary of the history before the rows committed:
       compact the handoff list read after that commit ([handoff]), or keep
@@ -329,7 +303,7 @@ module For_testing : sig
     -> ( Keeper_canonical_turn_store.handoff_context
          , Keeper_canonical_turn_store.store_error )
          result
-    -> start_compaction
+    -> Keeper_acp_compaction.start_compaction
 
   val compact_for_rollover
     :  keepers_dir:string

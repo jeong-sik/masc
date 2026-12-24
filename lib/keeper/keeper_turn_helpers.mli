@@ -5,8 +5,6 @@
 
 open Keeper_meta_contract
 
-val turn_event_bus_drain_interval_sec : unit -> float
-
 val report_keeper_cycle_side_effect_issue :
   config:Workspace.config ->
   keeper_name:string ->

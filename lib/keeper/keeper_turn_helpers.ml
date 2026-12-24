@@ -5,17 +5,6 @@
 
 open Keeper_meta_contract
 
-(* Interval (seconds) for the per-turn background fiber that drains the
-   `keeper_turn` subscription on the AGENT_CORE event bus.  See
-   [start_background_turn_event_bus_drain] for context.
-
-   Step 14(b) of the bloodflow restoration plan inlined the env knob
-   [MASC_KEEPER_TURN_DRAIN_INTERVAL_SEC]: hyperparameters belong in
-   code, not in [Sys.getenv_opt].  Calibrated values move via PR with
-   measurement evidence, not as silent operator overrides. *)
-let default_turn_event_bus_drain_interval_sec = 0.05
-let turn_event_bus_drain_interval_sec () = default_turn_event_bus_drain_interval_sec
-
 let side_effect_metric_label side_effect =
   let trimmed = String.trim side_effect in
   let normalized =

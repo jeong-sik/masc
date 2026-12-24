@@ -342,6 +342,16 @@ val await_batch : subscription -> awaited_batch
     empty check and suspension cannot be missed. Returns [Unsubscribed] when
     the subscription is cancelled, and propagates fiber cancellation. *)
 
+type availability =
+  | Available
+  | Closed
+
+val await_available : subscription -> availability
+(** Wait like {!await_batch}, but leave the events in the queue. For a reader
+    that must take them under its own lock: another reader of the same
+    subscription may have emptied the queue before it does. [Closed] when the
+    subscription is cancelled. *)
+
 module For_testing : sig
   val with_delivery_lock : subscription -> (unit -> 'a) -> 'a
   (** Hold the delivery lock to exercise cancellation under contention. *)

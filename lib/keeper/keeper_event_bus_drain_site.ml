@@ -1,5 +1,5 @@
-type t = Background_poll
+type t = Background
 
 let to_label = function
-  | Background_poll -> "background_poll"
+  | Background -> "background"
 ;;

@@ -81,7 +81,7 @@ let read_drain ~site ~outcome =
     ~labels:[("site", site); ("outcome", outcome)] ()
 
 let test_drain_site_label_isolation () =
-  let site_x = "background_poll" in
+  let site_x = "background" in
   let site_y = "unsubscribe_final" in
   let outcome = "empty" in
   let x_before = read_drain ~site:site_x ~outcome in

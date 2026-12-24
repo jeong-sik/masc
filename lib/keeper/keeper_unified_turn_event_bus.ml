@@ -3,9 +3,9 @@
     Concurrency model: each keeper turn creates one [t]. The event-bus subscriber
     ([Runtime_event_bus]) pushes events from the in-process agent-core domain,
     which runs on its own Eio domain/fiber. The turn executes on a different
-    domain/fiber. Therefore reads and writes of shared state ([state],
-    [drain_cancel]) can interleave across domains, justifying [Atomic.t] + CAS
-    rather than a simple [ref]. *)
+    domain/fiber. Therefore reads and writes of shared state ([state]) can
+    interleave across domains, justifying [Atomic.t] rather than a simple
+    [ref]. *)
 
 type event_bus_state =
   { summary : Keeper_turn_runtime_budget.turn_event_bus_summary
@@ -13,20 +13,6 @@ type event_bus_state =
   ; pending_tool_count : int
   ; dropped : int
   }
-
-(** Lifecycle state of the background drain fiber's cancellation handle.
-    - [Inactive]: no background fiber has claimed the handle yet.
-    - [Active cc]: a background fiber is running and can be cancelled via [cc].
-    - [Closed]: [unsubscribe] has been called; no new background fiber may
-      start and any active one must stop.
-
-    The variant is stored under an [Atomic.t] and updated with CAS so that
-    [unsubscribe] cannot miss a handle that is about to be installed by a
-    freshly-forked fiber (the set-after-exchange race). *)
-type drain_cancel_state =
-  | Inactive
-  | Active of Eio.Cancel.t
-  | Closed
 
 type event_bus_subscription =
   | No_event_bus
@@ -39,9 +25,8 @@ type t =
   { keeper_name : string
   ; turn_id : int
   ; event_bus_subscription : event_bus_subscription Atomic.t
-  ; drain_cancel : drain_cancel_state Atomic.t
   ; drain_mutex : Cross_context_mutex.t
-  ; background_done : unit Eio.Promise.t option Atomic.t
+  ; reader : (unit, exn) result Eio.Promise.t option Atomic.t
   ; state : event_bus_state Atomic.t
   ; on_pending_count_change : int -> unit
   }
@@ -71,9 +56,8 @@ let create ?event_bus ?(on_pending_count_change = fun _ -> ()) ~keeper_name ~sco
   { keeper_name
   ; turn_id = Keeper_turn_scope.turn_id scope
   ; event_bus_subscription = Atomic.make event_bus_subscription
-  ; drain_cancel = Atomic.make Inactive
   ; drain_mutex = Cross_context_mutex.create ()
-  ; background_done = Atomic.make None
+  ; reader = Atomic.make None
   ; state =
       Atomic.make
         { summary = Keeper_turn_runtime_budget.empty_turn_event_bus_summary
@@ -222,16 +206,6 @@ let coverage t =
                (Keeper_unified_turn_types.turn_tool_event_integrity_error state.tracker) }
 ;;
 
-(* Keep the recursion outside the cycle's exception handler. Calling [loop]
-   from inside [try ... with] retains one handler frame per poll and is not a
-   tail call, so a long-lived turn grows without bound until GC dominates the
-   server. The compiler-enforced [@tailcall] annotation prevents this call
-   from moving back under a handler frame. *)
-let rec run_background_drain_loop run_cycle =
-  if run_cycle () then
-    (run_background_drain_loop [@tailcall]) run_cycle
-;;
-
 let integrity_error t =
   (Atomic.get t.state).tracker
   |> Keeper_unified_turn_types.turn_tool_event_integrity_error
@@ -244,116 +218,61 @@ let tool_completed_count t =
 
 let pending_tool_count t = (Atomic.get t.state).pending_tool_count
 
-let start_background_drain ~clock t =
-  match Atomic.get t.event_bus_subscription, Eio_context.get_fork_switch_opt () with
-  | Subscribed _, Some sw ->
-    (match Atomic.get t.drain_cancel with
-     | Closed | Active _ -> ()
-     | Inactive ->
-       let done_p, done_r = Eio.Promise.create () in
-       (* Cleanup must compare the same option object installed by this start. *)
-       let completion = Some done_p in
-       if Atomic.compare_and_set t.background_done None completion
-       then (
-         let started = Atomic.make false in
-         try
-           Eio.Fiber.fork ~sw (fun () ->
-             Atomic.set started true;
-             Fun.protect
-               ~finally:(fun () -> ignore (Eio.Promise.try_resolve done_r ()))
-               (fun () ->
-                 Eio.Cancel.sub (fun cc ->
-                   match Atomic.compare_and_set t.drain_cancel Inactive (Active cc) with
-                   | true ->
-                     let run_cycle () =
-                       try
-                         let _summary = drain ~site:"background_poll" t in
-                         Eio.Time.sleep
-                           clock
-                           (Keeper_turn_helpers.turn_event_bus_drain_interval_sec ());
-                         true
-                       with
-                       | Eio.Cancel.Cancelled _ ->
-                         (* [unsubscribe] cancels this background worker as normal teardown. *)
-                         false
-                       | exn ->
-                         Log.Keeper.warn
-                           "%s: keeper_turn event-bus drain failed: %s"
-                           t.keeper_name
-                           (Printexc.to_string exn);
-                         Otel_metric_store.inc_counter
-                           Keeper_metrics.(to_string EventBusDrain)
-                           ~labels:
-                             [ ( "site"
-                               , Keeper_event_bus_drain_site.(to_label Background_poll) )
-                             ; "outcome", "exception"
-                             ]
-                           ();
-                         (try
-                            Eio.Time.sleep
-                              clock
-                              (Keeper_turn_helpers.turn_event_bus_drain_interval_sec ());
-                            true
-                          with
-                          | Eio.Cancel.Cancelled _ -> false)
-                     in
-                     run_background_drain_loop run_cycle
-                   | false ->
-                     (* [unsubscribe] has already closed the bus, or another fiber has
-                        already claimed the active drainer role. Either way this fiber
-                        must not install [cc] or start polling. *)
-                     ())));
-           (* In Eio, [Fiber.fork ~sw] silently drops the closure when [sw]
-              turned off concurrently. Resolve [done_r] so [unsubscribe]'s
-              [Cancel.protect (Promise.await done_p)] never deadlocks. *)
-           if (not (Atomic.get started)) && Option.is_some (Eio.Switch.get_error sw)
-           then (
-             ignore (Atomic.compare_and_set t.background_done completion None);
-             ignore (Eio.Promise.try_resolve done_r ()))
-         with
-         | exn ->
-           ignore (Atomic.compare_and_set t.background_done completion None);
-           ignore (Eio.Promise.try_resolve done_r ());
-           raise exn))
-  | Subscribed _, None | No_event_bus, _ -> ()
+(* The wait takes nothing from the queue. A batch taken before [drain_mutex]
+   could be folded after a later one that another [drain] took meanwhile. *)
+let rec read_until_closed t event_bus_sub =
+  match Runtime_event_bus.await_available event_bus_sub with
+  | Agent_core.Event_bus.Closed -> ()
+  | Agent_core.Event_bus.Available ->
+    (match drain ~site:Keeper_event_bus_drain_site.(to_label Background) t with
+     | (_ : Keeper_turn_runtime_budget.turn_event_bus_summary) -> ()
+     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+     | exception exn ->
+       Log.Keeper.warn
+         "%s: keeper_turn event-bus drain failed: %s"
+         t.keeper_name
+         (Printexc.to_string exn);
+       Otel_metric_store.inc_counter
+         Keeper_metrics.(to_string EventBusDrain)
+         ~labels:
+           [ "site", Keeper_event_bus_drain_site.(to_label Background)
+           ; "outcome", "exception"
+           ]
+         ());
+    read_until_closed t event_bus_sub
 ;;
 
-(* Atomically claim the [Closed] state and hand back any background drain
-   handle the caller must cancel. [Atomic.exchange] takes no [seen] argument,
-   so unlike a [compare_and_set] retry loop it cannot spin: the previous value
-   is taken in a single step. The earlier loop compared against a freshly
-   reconstructed [Active cc], which is never PHYSICALLY equal to the stored box
-   (OCaml [Atomic.compare_and_set] uses [==]), so on [Active] the CAS failed
-   forever and the loop busy-spun at 100% CPU, starving the Eio scheduler
-   (server-wide hang — regression from #21447). Cancellation is left to the
-   caller, keeping this a pure state transition (testable without a live
-   cancel context). *)
-let take_drain_cancel t : Eio.Cancel.t option =
-  match Atomic.exchange t.drain_cancel Closed with
-  | Closed | Inactive -> None
-  | Active cc -> Some cc
+let start_background_drain t =
+  match
+    ( Atomic.get t.event_bus_subscription
+    , Eio_context.get_fork_switch_opt ()
+    , Atomic.get t.reader )
+  with
+  | Subscribed { event_bus_sub; _ }, Some sw, None ->
+    (* [fork_promise] resolves even when [sw] turns off before the fiber
+       runs, so [unsubscribe] can always wait for it. *)
+    Atomic.set
+      t.reader
+      (Some (Eio.Fiber.fork_promise ~sw (fun () -> read_until_closed t event_bus_sub)))
+  | Subscribed _, Some _, Some _ | Subscribed _, None, _ | No_event_bus, _, _ -> ()
 ;;
 
 let unsubscribe ?stop t =
-  (match take_drain_cancel t with
-   | None -> ()
-   | Some cc -> (
-     try Eio.Cancel.cancel cc (Failure "event_bus_unsubscribed") with
-     | Eio.Cancel.Cancelled _ -> ()
-     | Invalid_argument msg ->
-       Log.Keeper.debug
-         "%s: event bus drain cancel ignored after context finish: %s"
-         t.keeper_name
-         msg));
-  (match Atomic.exchange t.background_done None with
-   | None -> ()
-   | Some done_p ->
-     Eio.Cancel.protect (fun () -> Eio.Promise.await done_p));
-  (* The subscription closes under the producer's delivery lock. A
-     producer finishing concurrently cannot publish into a discarded
-     tail between a last poll and the close. *)
+  (* The subscription closes under the producer's delivery lock. A producer
+     finishing concurrently cannot publish into a discarded tail between a
+     last read and the close. Closing also wakes the reader and ends it. *)
   ignore (drain_batch ~site:"unsubscribe_final" ~closing:true t);
-  (* No worker can now advance the tool state. In particular a completion
+  (match Atomic.exchange t.reader None with
+   | None -> ()
+   | Some reader ->
+     (match Eio.Cancel.protect (fun () -> Eio.Promise.await reader) with
+      | Ok () | Error (Eio.Cancel.Cancelled _) -> ()
+      | Error exn ->
+        Log.Keeper.warn
+          "%s: keeper_turn event-bus reader stopped early: %s"
+          t.keeper_name
+          (Printexc.to_string exn)));
+  (* No reader can now advance the tool state. In particular a completion
      still queued at cancellation precedes the terminal audit row. *)
   Option.iter
     (Keeper_turn_fsm.emit_stop ~keeper_name:t.keeper_name ~turn_id:t.turn_id
@@ -371,11 +290,6 @@ module For_testing = struct
     ; dropped : int
     }
 
-  type nonrec drain_cancel_state = drain_cancel_state =
-    | Inactive
-    | Active of Eio.Cancel.t
-    | Closed
-
   let record_fsm_tool_transitions ~keeper_name events =
     let initial = Keeper_unified_turn_types.create_turn_tool_event_tracker () in
     let _, count, transitions = track ~keeper_name initial 0 events in
@@ -384,20 +298,4 @@ module For_testing = struct
 
   (** Test-only read accessor. *)
   let get_state t = Atomic.get t.state
-
-  (** Test-only read accessor. *)
-  let get_drain_cancel t = Atomic.get t.drain_cancel
-
-  (** Test-only write accessor. No production caller; exposed only so unit
-      tests can inject or reset the cancel lifecycle state. *)
-  let set_drain_cancel t v = Atomic.set t.drain_cancel v
-
-  (** Test-only write accessor. No production caller; exposed only so unit
-      tests can exercise the take-and-close race path used by [unsubscribe]. *)
-  let exchange_drain_cancel t v = Atomic.exchange t.drain_cancel v
-
-  (** The exact take-and-close step [unsubscribe] runs: claims [Closed] and
-      returns the displaced background drain handle (if any). Exposed so a
-      unit test can assert it terminates and is idempotent on [Active]. *)
-  let take_drain_cancel = take_drain_cancel
 end

@@ -762,17 +762,11 @@ let run_keeper_cycle
                in
                let event_bus = Keeper_unified_turn_event_bus.publishing_bus turn_event_bus_state in
                (* PR-J: [?site] labels the call-site so metric queries can attribute
-         drain pressure to background polling vs unsubscribe vs the
+         drain pressure to the background reader vs unsubscribe vs the
          retry path. [outcome=drained] when at least one event was
-         pulled, [outcome=empty] otherwise (the latter is the no-op
-         tick that establishes the lock-acquire baseline). *)
+         pulled, [outcome=empty] otherwise. *)
                let drain_turn_event_bus ?(site = "unspecified") () =
                  Keeper_unified_turn_event_bus.drain ~site turn_event_bus_state
-               in
-               let start_background_turn_event_bus_drain ~clock =
-                 Keeper_unified_turn_event_bus.start_background_drain
-                   ~clock
-                   turn_event_bus_state
                in
                (* Mark turn boundary for the composite observer (issue #7122).
          [mark_turn_started] installs [current_turn_observation = Some _]
@@ -856,50 +850,47 @@ let run_keeper_cycle
                  in
                  match
                    Inference_utils.timed (fun () ->
-                     match Eio_context.get_clock () with
-                     | Error msg -> Error (Agent_core.Error.Internal msg), turn_state
-                     | Ok clock ->
-                       start_background_turn_event_bus_drain ~clock;
-                       let run_result, turn_state =
-                         Keeper_unified_turn_execution.run
-                           ~trace_link
-                           ~event_scope
-                           ~observation_token
-                           { base_dir
-                           ; build_turn_prompt
-                           ; wake
-                           ; continuation_channel
-                           ; approval_admission = Keeper_approval_origin.Admitted
-                               (Keeper_heartbeat_source_batch.selections
-                                  (Keeper_heartbeat_source_batch.sources turn_input))
-                           ; woken_by =
-                               Keeper_heartbeat_source_batch.stimuli
-                                 (Keeper_heartbeat_source_batch.sources turn_input)
-                           ; hitl_resolutions
-                           ; config
-                           ; drain_turn_event_bus
-                           ; event_bus
-                           ; keeper_turn_id
-                           ; meta
-                           ; preview
-                           ; turn_ctx_cell
-                           ; observation
-                           ; profile_defaults
-                           ; publication_recovery
-                           ; skill_snapshot
-                           ; tool_authority
-                           ; shared_context
-                           ; trajectory_acc
-                           ; deferred_runtime_lane
-                           ; on_deferred_runtime_consumed
-                           }
-                           ~initial_execution
-                           ~turn_state
-                           ~before_dispatch_authority
-                           ~user_message
-                           ~on_streaming:(fun () -> streaming := true)
-                       in
-                       run_result, turn_state
+                     Keeper_unified_turn_event_bus.start_background_drain turn_event_bus_state;
+                     let run_result, turn_state =
+                       Keeper_unified_turn_execution.run
+                         ~trace_link
+                         ~event_scope
+                         ~observation_token
+                         { base_dir
+                         ; build_turn_prompt
+                         ; wake
+                         ; continuation_channel
+                         ; approval_admission = Keeper_approval_origin.Admitted
+                             (Keeper_heartbeat_source_batch.selections
+                                (Keeper_heartbeat_source_batch.sources turn_input))
+                         ; woken_by =
+                             Keeper_heartbeat_source_batch.stimuli
+                               (Keeper_heartbeat_source_batch.sources turn_input)
+                         ; hitl_resolutions
+                         ; config
+                         ; drain_turn_event_bus
+                         ; event_bus
+                         ; keeper_turn_id
+                         ; meta
+                         ; preview
+                         ; turn_ctx_cell
+                         ; observation
+                         ; profile_defaults
+                         ; publication_recovery
+                         ; skill_snapshot
+                         ; tool_authority
+                         ; shared_context
+                         ; trajectory_acc
+                         ; deferred_runtime_lane
+                         ; on_deferred_runtime_consumed
+                         }
+                         ~initial_execution
+                         ~turn_state
+                         ~before_dispatch_authority
+                         ~user_message
+                         ~on_streaming:(fun () -> streaming := true)
+                     in
+                     run_result, turn_state
                     )
                  with
                  | ((run_result, _), _) as result ->

@@ -428,21 +428,34 @@ type awaited_batch =
   | Events of event list
   | Unsubscribed
 
+type availability =
+  | Available
+  | Closed
+
+(* The caller holds [deliver_mu]. *)
+let rec await_available_locked sub =
+  (* A broadcast can win the condition race just before this fiber is
+     cancelled. Do not report a batch whose result cannot be delivered. *)
+  Eio.Fiber.check ();
+  if Atomic.get sub.cancelled then Closed
+  else if Eio.Stream.length sub.stream > 0 then Available
+  else (
+    Eio.Condition.await sub.available sub.deliver_mu;
+    await_available_locked sub)
+;;
+
+(* Cancellation while awaiting is normal and leaves the queue consistent.
+   [use_rw] would poison the publisher's mutex when the wait is cancelled. *)
+let await_available sub =
+  Eio.Mutex.use_ro sub.deliver_mu (fun () -> await_available_locked sub)
+;;
+
 let await_batch sub =
-  (* Cancellation while awaiting is normal and leaves the queue consistent.
-     [use_rw] would poison the publisher's mutex when the wait is cancelled. *)
   Eio.Mutex.use_ro sub.deliver_mu (fun () ->
-    let rec wait () =
-      (* A broadcast can win the condition race just before this fiber is
-         cancelled. Do not remove a batch whose result cannot be delivered. *)
-      Eio.Fiber.check ();
-      if Atomic.get sub.cancelled then Unsubscribed
-      else if Eio.Stream.length sub.stream > 0 then Events (drain_locked sub)
-      else (
-        Eio.Condition.await sub.available sub.deliver_mu;
-        wait ())
-    in
-    wait ())
+    match await_available_locked sub with
+    | Closed -> Unsubscribed
+    | Available -> Events (drain_locked sub))
+;;
 
 module For_testing = struct
   let with_delivery_lock sub f = Eio.Mutex.use_ro sub.deliver_mu f

@@ -898,7 +898,10 @@ request again to go on.
   login is not stored, and you have to log in again.
 - masc does not know which account you logged in to. Logging in again with
   another account moves every Keeper of the login to it. The page at the end of
-  a login names them and does not close by itself.
+  a login names them and does not close by itself. For a login started in the
+  dashboard, the dashboard closes that page and says under **OAuth 연결** who
+  uses the login and who could not be added. `oauth/attempt-status` answers the
+  same under `shared`.
 - A shared login of the same name for the same service is a refusal: writing
   over it would move its Keepers to another account. Add to that login, or log
   in under another name.

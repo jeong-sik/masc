@@ -5,6 +5,7 @@
 
 import { apiGet, apiMutate, type ApiError } from './transport'
 import { accountFields, markingIdentityChange, readLoginRevocation, type LoginRevocation } from './keeper-oauth-flow'
+import { decodeSharedLoginChange, strings, type SharedLoginChange } from './shared-login-change'
 import type { Result } from '../lib/result'
 import { isRecord } from '../lib/type-guards'
 
@@ -14,40 +15,19 @@ export type HeldLogin = 'none' | 'its_own' | 'shared' | 'unknown'
 export interface ShareChoice {
   readonly keeper: string
   readonly holds: HeldLogin
+  /** Why `unknown`, in the server's words. */
+  readonly problem?: string
 }
-
-export interface SharedLoginChange {
-  /** Every Keeper that uses the login now. */
-  readonly keepers: readonly string[]
-  /** The chosen ones that do not. */
-  readonly notAdded: readonly string[]
-  /** What did not go through, in the server's words. */
-  readonly problems: readonly string[]
-}
-
-const strings = (raw: unknown): readonly string[] =>
-  Array.isArray(raw) ? raw.filter((value): value is string => typeof value === 'string') : []
 
 function decodeShareChoices(raw: unknown): readonly ShareChoice[] {
-  const rows = isRecord(raw) && Array.isArray(raw.keepers) ? raw.keepers : []
-  return rows.filter(isRecord).flatMap((row): ShareChoice[] => {
-    if (typeof row.keeper !== 'string' || !row.keeper) return []
-    const holds = row.login === 'none' || row.login === 'its_own' || row.login === 'shared' ? row.login : 'unknown'
-    return [{ keeper: row.keeper, holds }]
+  // An answer of another shape is no answer: read as an empty list, it would say that nobody can be added.
+  if (!isRecord(raw) || !Array.isArray(raw.keepers)) throw new Error('서버 답에 Keeper 목록이 없음')
+  return raw.keepers.map((row: unknown): ShareChoice => {
+    if (!isRecord(row) || typeof row.keeper !== 'string' || !row.keeper) throw new Error('서버 답에 이름 없는 Keeper가 있음')
+    return row.login === 'none' || row.login === 'its_own' || row.login === 'shared'
+      ? { keeper: row.keeper, holds: row.login }
+      : { keeper: row.keeper, holds: 'unknown', problem: typeof row.problem === 'string' ? row.problem : undefined }
   })
-}
-
-function decodeSharedLoginChange(raw: unknown): SharedLoginChange {
-  const answer = isRecord(raw) ? raw : {}
-  const withoutTools = Array.isArray(answer.without_tools) ? answer.without_tools.filter(isRecord) : []
-  return {
-    keepers: strings(answer.keepers),
-    notAdded: strings(answer.not_added),
-    problems: [
-      ...strings([answer.stopped, answer.tools_problem]),
-      ...withoutTools.map(row => `${String(row.keeper)}: ${String(row.reason)}`),
-    ],
-  }
 }
 
 /** The Keepers a login of this name can be given to. Those the operator may not change are not in the answer. */

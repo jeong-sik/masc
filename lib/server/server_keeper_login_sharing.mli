@@ -8,7 +8,8 @@ val choices :
   (Yojson.Safe.t, string) result
 (** The Keepers that may be given a login of this name, each with what it holds
     under the name now: ["none"], ["its_own"], ["shared"], or a [problem]. A
-    Keeper that the operator may not change is left out. *)
+    Keeper that the operator may not change is left out, and so is one whose
+    declaration cannot be read: it does not say whose Keeper it is. *)
 
 val share :
   ?transports:Keeper_identity_tools.transports ->

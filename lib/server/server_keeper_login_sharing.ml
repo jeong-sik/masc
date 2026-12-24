@@ -91,12 +91,7 @@ let share ?transports ~clock ~(config : Workspace.config) ~source ~provider_id ~
     | Error problem -> [ "tools_problem", `String problem ]
     | Ok (count, without_tools) ->
       [ "tool_count", `Int count
-      ; ( "without_tools"
-        , `List
-            (List.map
-               (fun (keeper, reason) ->
-                 `Assoc [ "keeper", `String keeper; "reason", `String reason ])
-               without_tools) )
+      ; "without_tools", Oauth.without_tools_json without_tools
       ]
   in
   `Assoc

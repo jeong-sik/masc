@@ -225,6 +225,41 @@ describe('Keeper OAuth popup flow', () => {
     expect(frameListeners.size).toBe(0)
   })
 
+  it('says who else uses the login, and who was to and does not: the window that said so is closed', async () => {
+    await start()
+    transport.status.push(answer({
+      kind: 'completed',
+      tool_discovery: { kind: 'discovered', count: 2 },
+      shared: { keepers: ['sangsu', 'beta'], not_added: ['gamma'], without_tools: [], stopped: 'disk full' },
+    }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(true)
+    expect(states.at(-1)?.message).toBe(
+      'Slack 연결 완료 (도구 2개 발견). 이 로그인을 같이 쓰는 Keeper: beta. 붙지 못한 Keeper: gamma (disk full).'
+      + ' 새로 로그인하지 않고 이 화면에서 더할 수 있습니다.',
+    )
+  })
+
+  it('says that a login is stored when only the Keeper that asked for it was left out', async () => {
+    resourceCache.clearAll()
+    await resourceCache.fetch(ATTACHMENT_READ, async () => ok(1), { topics: [KEEPER_IDENTITY_TOPIC] })
+    await start()
+    transport.status.push(answer({
+      kind: 'failed',
+      shared: { keepers: ['beta'], not_added: ['sangsu'], without_tools: [], stopped: 'disk full' },
+    }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(false)
+    expect(states.at(-1)?.message).toBe(
+      'Slack 로그인은 저장했지만 sangsu에는 붙지 못했습니다. 이 로그인을 같이 쓰는 Keeper: beta. 붙지 못한 Keeper: sangsu (disk full).'
+      + ' 새로 로그인하지 않고 이 화면에서 더할 수 있습니다.',
+    )
+    // beta's login did change.
+    expect(attachmentReadIsStale()).toBe(true)
+  })
+
   it('reads once when the consent window the server gave has passed', async () => {
     transport.start = { ...transport.start, expires_in: 90 }
     await start()

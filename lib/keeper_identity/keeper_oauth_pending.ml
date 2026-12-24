@@ -11,6 +11,12 @@ type in_flight = {
 }
 
 type completion = Tools_discovered of int | Credentials_published_discovery_failed
+type shared_with = {
+  users : string list;
+  not_added : string list;
+  stopped : string option;
+  without_tools : (string * string) list;
+}
 type credential_write = Refresh_token | Client | Access_token | Expiry
 type credential_publication = {
   completed_writes : credential_write list;
@@ -20,8 +26,8 @@ type credential_publication = {
 type status =
   | Awaiting_consent of float
   | Callback_admitted
-  | Completed of completion
-  | Failed
+  | Completed of { completion : completion; shared : shared_with option }
+  | Failed of { shared : shared_with option }
   | Credential_publication_incomplete of credential_publication
   | Expired
   | Superseded
@@ -450,7 +456,7 @@ let supersede_open_entries t ~concerns =
     if concerns entry then
       match entry.status with
       | Awaiting_consent _ | Callback_admitted -> {entry with in_flight=None;status=Superseded}
-      | Completed _ | Failed | Credential_publication_incomplete _ | Expired | Superseded -> entry
+      | Completed _ | Failed _ | Credential_publication_incomplete _ | Expired | Superseded -> entry
     else entry) t.entries
 
 (* What was read, asked or opened through this Keeper's connection is not
@@ -552,7 +558,7 @@ let retire_keeper t ~keeper ~local_delete =
           &&
           match entry.status with
           | Awaiting_consent _ | Callback_admitted -> true
-          | Completed _ | Failed | Credential_publication_incomplete _ | Expired | Superseded ->
+          | Completed _ | Failed _ | Credential_publication_incomplete _ | Expired | Superseded ->
             false)
         t.entries
     in
@@ -565,11 +571,11 @@ let retire_keeper t ~keeper ~local_delete =
 let expire ~now entry = match entry.status with
   | Awaiting_consent deadline when deadline <= now ->
       {entry with in_flight=None; status=Expired}
-  | Awaiting_consent _ | Callback_admitted | Completed _ | Failed
+  | Awaiting_consent _ | Callback_admitted | Completed _ | Failed _
   | Credential_publication_incomplete _ | Expired
   | Superseded -> entry
 
-let terminal = function Completed _ | Failed | Credential_publication_incomplete _
+let terminal = function Completed _ | Failed _ | Credential_publication_incomplete _
   | Expired | Superseded -> true
   | Awaiting_consent _ | Callback_admitted -> false
 
@@ -613,7 +619,7 @@ let remember t admission ~now ~ttl_sec in_flight =
              instead of a second writer. *)
           | Callback_admitted when same_scope entry ->
               {entry with in_flight=None; status=Superseded}
-          | Awaiting_consent _ | Callback_admitted | Completed _ | Failed
+          | Awaiting_consent _ | Callback_admitted | Completed _ | Failed _
           | Credential_publication_incomplete _
           | Expired | Superseded -> entry) in
       t.entries <- {attempt_id; keeper=flow.Keeper_oauth_flow.keeper;
@@ -634,7 +640,7 @@ let take t ~now ~state =
           found := Some held;
           (* Admission and verifier removal publish in one locked update. *)
           {entry with in_flight=None; status=Callback_admitted}
-      | (Awaiting_consent _ | Callback_admitted | Completed _ | Failed
+      | (Awaiting_consent _ | Callback_admitted | Completed _ | Failed _
         | Credential_publication_incomplete _
         | Expired | Superseded), (Some _ | None) -> entry) t.entries;
     Option.iter (fun (held : in_flight) ->
@@ -657,19 +663,21 @@ let awaiting t ~now ~attempt_id ~keeper ~provider_id ~account =
          && entry.provider_id=provider_id && Keeper_oauth_account.equal entry.account account
       then (match entry.status, entry.in_flight with
         | Awaiting_consent _, Some held -> Some held
-        | (Awaiting_consent _ | Callback_admitted | Completed _ | Failed
+        | (Awaiting_consent _ | Callback_admitted | Completed _ | Failed _
           | Credential_publication_incomplete _ | Expired | Superseded), (Some _ | None) -> None)
       else None) t.entries)
 
 type settlement = Recorded | Not_admitted
 
-let finish t ~state outcome =
+let finish ?shared t ~state outcome =
   with_durable_lock t (fun () ->
     let recorded = ref None in
     t.entries <- List.map (fun entry ->
       if entry.state=state && entry.status=Callback_admitted
       then (recorded := Some entry.keeper;
-        {entry with status=(match outcome with Ok completion -> Completed completion | Error () -> Failed)})
+        {entry with status=(match outcome with
+          | Ok completion -> Completed {completion; shared}
+          | Error () -> Failed {shared})})
       else entry) t.entries;
     match !recorded with
     | Some keeper -> notify_changed t ~keeper; Recorded
@@ -679,7 +687,7 @@ let waiting t ~now = with_lock t (fun () ->
   t.entries <- List.map (expire ~now) t.entries;
   List.fold_left (fun count entry -> match entry.status with
     | Awaiting_consent _ -> count+1
-    | Callback_admitted | Completed _ | Failed | Credential_publication_incomplete _
+    | Callback_admitted | Completed _ | Failed _ | Credential_publication_incomplete _
     | Expired | Superseded -> count)
     0 t.entries)
 

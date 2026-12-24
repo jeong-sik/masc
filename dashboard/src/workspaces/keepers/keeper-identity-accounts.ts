@@ -13,7 +13,7 @@ import { OAuthRegistrationChoice, useRegistrationChoice } from '../../components
 import { formatTimestampKo } from '../../lib/format-time'
 import { DEFAULT_ACCOUNT, accountNameProblem } from '../../lib/oauth-account'
 import { mayHaveLoginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
-import { KeeperSharePicker } from './keeper-share-picker'
+import { KeeperSharePicker, chosenForLogin, useShareChoices } from './keeper-share-picker'
 import type { KeeperAttachedAccount } from './types'
 import './keeper-identity-accounts.css'
 
@@ -230,6 +230,8 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
   // The form opens where its button asked for it; the name is the first thing to type.
   useEffect(() => { input.current?.focus() }, [])
   const [problem, setProblem] = useState<string | null>(null)
+  // The login was asked for while the choice of Keepers did not stand: why not is said until it does.
+  const [askedToShare, setAskedToShare] = useState(false)
   const inputId = useId()
   const hintId = useId()
   const problemId = useId()
@@ -247,6 +249,13 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
   const registration = useRegistrationChoice(registrationNames, mayHaveLoginApp(apps, typed, appsProblem))
   const appNote = named && !registration.selected ? appNoteFor(apps, typed, appsProblem) : null
   const noted = heldNote !== null || appNote !== null
+  const read = useShareChoices(sharing?.provider ?? '', sharing !== undefined && shares && named ? typed : null)
+  const sharers = chosenForLogin(read.state, chosen, sharing?.keeper)
+  const sharesProblem = !shares || !named ? null
+    : read.state.kind === 'reading' ? 'Keeper들이 이 이름으로 쓰는 로그인을 읽는 중입니다. 다 읽은 뒤에 로그인하세요.'
+    : read.state.kind === 'failed' ? 'Keeper들이 이 이름으로 쓰는 로그인을 읽지 못해 로그인을 시작하지 않았습니다.'
+    : sharers?.length === 0 ? '같이 쓸 Keeper를 고르세요. 혼자 쓰려면 「다른 Keeper와 같이 쓰기」를 끄세요.'
+    : null
   const describedBy = [hintId, ...(noted ? [notesId] : []), ...(problem !== null ? [problemId] : [])]
   return html`
     <form
@@ -258,7 +267,13 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
         const typed = name.trim()
         const found = accountNameProblem(typed)
         setProblem(found)
-        if (found === null) onLogin(typed, registration.selected, shares ? [...chosen] : [])
+        if (found !== null) return
+        if (!shares) {
+          onLogin(typed, registration.selected)
+          return
+        }
+        setAskedToShare(sharesProblem !== null)
+        if (sharesProblem === null && sharers !== null) onLogin(typed, registration.selected, sharers)
       }}
     >
       <label htmlFor=${inputId}>계정 이름</label>
@@ -306,8 +321,9 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
           다른 Keeper와 같이 쓰기
         </label>
         ${shares && named && html`
-          <${KeeperSharePicker} provider=${sharing.provider} account=${typed} except=${sharing.keeper} chosen=${chosen} onChange=${setChosen} />
+          <${KeeperSharePicker} read=${read} except=${sharing.keeper} chosen=${chosen} onChange=${setChosen} />
         `}
+        ${askedToShare && sharesProblem !== null && html`<span className="kp-identity-account-problem" role="alert">${sharesProblem}</span>`}
       `}
       <div className="ap-service-actions">
         <button type="submit" className="btn-primary">로그인</button>

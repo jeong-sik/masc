@@ -124,8 +124,10 @@ val decode_oauth_attached_tools :
 type oauth_disconnected =
   | Login_left_at_service
       (** masc forgot its tokens; the service was not asked to. *)
-  | Shared_login_stays  (** The other Keepers of the login still use it. *)
+  | Shared_login_stays
+      (** The Keeper only stopped using it. Others may use it, or nobody. *)
   | No_login_of_masc  (** masc kept no login for this service. *)
+  | Not_said  (** It is detached; the server did not say what is left. *)
 
 val decode_oauth_disconnected :
   Yojson.Safe.t -> (oauth_disconnected, string) result

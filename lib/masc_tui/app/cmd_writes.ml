@@ -483,9 +483,11 @@ let execute_post t ~epoch req =
                   ( ". 서비스에는 로그인이 남습니다",
                     ". The service still has the login" )
               | Ok Wire_keeper_oauth.Shared_login_stays ->
-                  ( ". 같이 쓰는 로그인은 다른 Keeper에 그대로 있습니다",
-                    ". The other Keepers still use the shared login" )
-              | Ok Wire_keeper_oauth.No_login_of_masc | Error _ -> ("", "")
+                  ( ". 같이 쓰는 로그인은 지우지 않았습니다",
+                    ". The shared login was not deleted" )
+              | Ok (Wire_keeper_oauth.No_login_of_masc | Wire_keeper_oauth.Not_said)
+              | Error _ ->
+                  ("", "")
             in
             Some
               (Msg.Reply_oauth_mutation

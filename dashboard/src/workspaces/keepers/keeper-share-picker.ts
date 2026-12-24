@@ -22,36 +22,70 @@ const HOLDS_NOTE: Readonly<Record<HeldLogin, string | null>> = {
 /** The ones whose login would be replaced come first: they are the likely choice, and the one to check. */
 const ORDER: Readonly<Record<HeldLogin, number>> = { its_own: 0, unknown: 1, none: 2, shared: 3 }
 
-export interface KeeperSharePickerProps {
-  readonly provider: string
-  readonly account: string
-  /** The Keeper whose settings these are, when it gets the login in any case. */
-  readonly except?: string
-  readonly chosen: ReadonlySet<string>
-  readonly onChange: (chosen: ReadonlySet<string>) => void
+/** What the Keepers hold under one name of a service. An answer about another name is never taken for this one's. */
+export type ShareChoices =
+  | { readonly kind: 'reading' }
+  | { readonly kind: 'read', readonly choices: readonly ShareChoice[] }
+  | { readonly kind: 'failed', readonly problem: string }
+
+const READING: ShareChoices = { kind: 'reading' }
+
+export interface ShareChoicesRead {
+  readonly state: ShareChoices
+  readonly again: () => void
 }
 
-export function KeeperSharePicker({ provider, account, except, chosen, onChange }: KeeperSharePickerProps): ReactElement {
-  const [choices, setChoices] = useState<readonly ShareChoice[] | null>(null)
-  const [problem, setProblem] = useState<string | null>(null)
-  const [groups, setGroups] = useState<readonly DashboardShellGroup[]>([])
+/** Reads the choices for [account], and again when it changes; `null` reads nothing. */
+export function useShareChoices(provider: string, account: string | null): ShareChoicesRead {
+  const [answer, setAnswer] = useState<{ provider: string, account: string, state: ShareChoices } | null>(null)
+  const [turn, setTurn] = useState(0)
   const asked = useRef(false)
-
   useEffect(() => {
+    if (account === null) return
     const ctrl = new AbortController()
     const timer = setTimeout(() => {
       asked.current = true
       void fetchShareChoices(provider, account, ctrl.signal).then(res => {
         if (ctrl.signal.aborted) return
-        setProblem(res.ok ? null : res.error.message)
-        if (res.ok) setChoices(res.value)
+        const state: ShareChoices = res.ok
+          ? { kind: 'read', choices: res.value }
+          : { kind: 'failed', problem: res.error.message }
+        setAnswer({ provider, account, state })
       })
     }, asked.current ? TYPING_RESTS_MS : 0)
     return () => {
       clearTimeout(timer)
       ctrl.abort()
     }
-  }, [provider, account])
+  }, [provider, account, turn])
+  return {
+    state: answer?.provider === provider && answer.account === account ? answer.state : READING,
+    again: () => {
+      setAnswer(null)
+      setTurn(current => current + 1)
+    },
+  }
+}
+
+/** The chosen Keepers that the login would go to; `null` while what they hold under its name is not known. */
+export function chosenForLogin(state: ShareChoices, chosen: ReadonlySet<string>, except?: string): readonly string[] | null {
+  if (state.kind !== 'read') return null
+  return state.choices
+    .filter(({ keeper, holds }) => keeper !== except && holds !== 'shared' && chosen.has(keeper))
+    .map(({ keeper }) => keeper)
+}
+
+export interface KeeperSharePickerProps {
+  readonly read: ShareChoicesRead
+  /** The Keeper whose settings these are, when it gets the login in any case. */
+  readonly except?: string
+  readonly chosen: ReadonlySet<string>
+  readonly onChange: (chosen: ReadonlySet<string>) => void
+}
+
+export function KeeperSharePicker({ read, except, chosen, onChange }: KeeperSharePickerProps): ReactElement {
+  const { state, again } = read
+  const [groups, setGroups] = useState<readonly DashboardShellGroup[]>([])
 
   // Without the groups the Keepers are still chosen one by one, so a failure only leaves the group buttons out.
   useEffect(() => {
@@ -62,7 +96,7 @@ export function KeeperSharePicker({ provider, account, except, chosen, onChange 
     return () => ctrl.abort()
   }, [])
 
-  const listed = (choices ?? [])
+  const listed = (state.kind === 'read' ? state.choices : [])
     .filter(choice => choice.keeper !== except)
     .sort((a, b) => ORDER[a.holds] - ORDER[b.holds] || a.keeper.localeCompare(b.keeper, 'ko'))
   const open = new Set(listed.filter(choice => choice.holds !== 'shared').map(choice => choice.keeper))
@@ -86,9 +120,12 @@ export function KeeperSharePicker({ provider, account, except, chosen, onChange 
   return html`
     <fieldset className="kp-share-picker">
       <legend>같이 쓸 Keeper</legend>
-      ${problem !== null && html`<span className="kp-identity-account-problem" role="alert">Keeper 목록을 읽지 못했습니다 · ${problem}</span>`}
-      ${choices === null && problem === null && html`<span className="kp-identity-account-hint" role="status">Keeper 목록을 읽는 중…</span>`}
-      ${choices !== null && open.size === 0 && html`<span className="kp-identity-account-hint">더할 수 있는 Keeper가 없습니다.</span>`}
+      ${state.kind === 'failed' && html`
+        <span className="kp-identity-account-problem" role="alert">Keeper 목록을 읽지 못했습니다 · ${state.problem}</span>
+        <button type="button" className="btn-ghost" onClick=${again}>목록 다시 읽기</button>
+      `}
+      ${state.kind === 'reading' && html`<span className="kp-identity-account-hint" role="status">Keeper 목록을 읽는 중…</span>`}
+      ${state.kind === 'read' && open.size === 0 && html`<span className="kp-identity-account-hint">더할 수 있는 Keeper가 없습니다.</span>`}
       ${groupChoices.length > 0 && html`
         <div className="kp-share-groups">
           ${groupChoices.map(({ group, members, whole }) => html`
@@ -105,7 +142,7 @@ export function KeeperSharePicker({ provider, account, except, chosen, onChange 
         </div>
       `}
       <ul className="kp-share-keepers">
-        ${listed.map(({ keeper, holds }) => html`
+        ${listed.map(({ keeper, holds, problem }) => html`
           <li key=${keeper}>
             <label>
               <input
@@ -115,7 +152,7 @@ export function KeeperSharePicker({ provider, account, except, chosen, onChange 
                 onChange=${() => set([keeper], !chosen.has(keeper))}
               />
               <span>${keeper}</span>
-              ${HOLDS_NOTE[holds] !== null && html`<span className="kp-identity-account-note" data-note=${holds}>${HOLDS_NOTE[holds]}</span>`}
+              ${HOLDS_NOTE[holds] !== null && html`<span className="kp-identity-account-note" data-note=${holds}>${HOLDS_NOTE[holds]}${problem !== undefined && ` · ${problem}`}</span>`}
             </label>
           </li>
         `)}

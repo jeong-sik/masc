@@ -377,14 +377,15 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const startEpoch = currentSessionEpoch()
     if (account !== undefined) setAccountBusy(account)
     // A revocation would end a shared login for the others, so the choice is not about it; the card says so.
-    const revoke = revokeToo.has(prov.provider)
-      && sharedLoginUsedBy(prov, targetKeeper, account ?? DEFAULT_ACCOUNT) === null
+    const chosen = revokeToo.has(prov.provider)
+    const revoke = chosen && sharedLoginUsedBy(prov, targetKeeper, account ?? DEFAULT_ACCOUNT) === null
     const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account, revoke)
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
     if (account !== undefined) setAccountBusy(null)
     if (!isEpochCurrent(startEpoch)) return
     if (res.ok) {
-      const stillGood = revoke ? whyNotRevoked(res.value) : null
+      // The screen may be behind: a login it took for a shared one can be this Keeper's own by now.
+      const stillGood = revoke || (chosen && res.value.ownLogin === true) ? whyNotRevoked(res.value.revocation) : null
       if (stillGood === null) {
         setOauthError(null)
         pushShellToast(`${accountLabel(prov, account)} ${revoke ? '연결 해제하고 폐기함' : '연결 해제됨'}`, 'success')
@@ -435,9 +436,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       onUpdate: (st) => {
         setActiveOAuthFlow(st)
       },
-      onSettled: (ok) => {
-        if (ok) void loadProviders()
-      },
+      // A login that failed for this Keeper may still be there for others, and then this Keeper can be added to it.
+      onSettled: () => { void loadProviders() },
     })
   }
 

@@ -1501,10 +1501,12 @@ let test_admitted_exchange_status_outlives_deadline () =
   ignore (Keeper_oauth_pending.finish table ~state
     (Ok Keeper_oauth_pending.Credentials_published_discovery_failed));
   check Alcotest.bool "publication remains observable after consent deadline" true
-    (status 603. = Some (Keeper_oauth_pending.Completed Keeper_oauth_pending.Credentials_published_discovery_failed));
+    (status 603. = Some (Keeper_oauth_pending.Completed
+      { completion = Credentials_published_discovery_failed; shared = None }));
   ignore (Keeper_oauth_pending.finish table ~state (Error ()));
   check Alcotest.bool "replay cannot replace terminal completion" true
-    (status 604. = Some (Keeper_oauth_pending.Completed Keeper_oauth_pending.Credentials_published_discovery_failed));
+    (status 604. = Some (Keeper_oauth_pending.Completed
+      { completion = Credentials_published_discovery_failed; shared = None }));
   check Alcotest.bool "other Keeper cannot read handle" true
     (Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:604. ~attempt_id ~keeper:"other" ~provider_id:provider.id = None)
 
@@ -1631,7 +1633,7 @@ let test_a_shared_login_does_not_cancel_itself () =
      = Keeper_oauth_pending.Recorded);
   check Alcotest.bool "and read back" true
     (status "oauth-fixture" attempt
-     = Some (Keeper_oauth_pending.Completed (Keeper_oauth_pending.Tools_discovered 2)));
+     = Some (Keeper_oauth_pending.Completed { completion = Tools_discovered 2; shared = None }));
   check Alcotest.bool "the other Keeper's open consent is cancelled" true
     (status "another" other_attempt = Some Keeper_oauth_pending.Superseded)
 
@@ -1692,7 +1694,7 @@ let test_incomplete_publication_preserves_progress () =
       (match before with
        | Some (Keeper_oauth_pending.Credential_publication_incomplete progress) ->
            progress.completed_writes=completed && progress.interrupted_write=interrupted
-       | None | Some (Awaiting_consent _ | Callback_admitted | Completed _ | Failed
+       | None | Some (Awaiting_consent _ | Callback_admitted | Completed _ | Failed _
          | Expired | Superseded) -> false);
     ignore (Keeper_oauth_pending.finish table ~state (Error ()));
     check Alcotest.bool "outer failure cannot erase publication progress" true (status ()=before);
@@ -1725,7 +1727,7 @@ let test_publication_exception_preserves_progress_and_unlocks () =
      | Some (Credential_publication_incomplete progress) ->
          progress.completed_writes=[Refresh_token; Client]
          && progress.interrupted_write=Access_token
-     | None | Some (Awaiting_consent _ | Callback_admitted | Completed _ | Failed
+     | None | Some (Awaiting_consent _ | Callback_admitted | Completed _ | Failed _
        | Expired | Superseded) -> false)
 
 let test_disconnect_retires_callback_and_slow_start_authority () =

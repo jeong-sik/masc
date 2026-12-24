@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { sharingProblem } from '../../core/shared-login-change'
 import { html } from '../../lib/html'
 import { dismissShellToast, shellToasts } from '../../shell/shell-state'
 import { AddIdentityAccount } from './keeper-identity-accounts'
-import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy, sharingProblem, type SharedLoginsProps } from './keeper-shared-logins'
+import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy, type SharedLoginsProps } from './keeper-shared-logins'
 import type { KeeperAttachedProvider, SharedLogin } from './types'
 
 const known = (account: string, keepers: readonly string[], loginEndedAt?: number): SharedLogin =>
@@ -35,14 +36,18 @@ const choices = [
 ]
 
 /** Answers the reads; [answer] answers every write, which is kept with its body. */
-function serve(answer: unknown = {}, status = 200) {
+function serve(
+  answer: unknown = {},
+  status = 200,
+  choicesOf: (account: string) => Response | Promise<Response> = () => json({ keepers: choices }),
+) {
   const writes: Array<{ path: string, body: unknown }> = []
   const asked: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname.endsWith('/oauth/share-choices')) {
       asked.push(url.search)
-      return json({ keepers: choices })
+      return choicesOf(url.searchParams.get('account') ?? 'default')
     }
     if (url.pathname.includes('/graphql')) {
       return json({ data: { keeperGroups: {
@@ -250,7 +255,54 @@ describe('logging in for several Keepers', () => {
     fireEvent.click(await view.findByRole('checkbox', { name: /beta/ }))
     fireEvent.click(view.getByRole('checkbox', { name: '다른 Keeper와 같이 쓰기' }))
     fireEvent.click(view.getByRole('button', { name: '로그인' }))
-    expect(onLogin).toHaveBeenCalledWith('default', undefined, [])
+    expect(onLogin).toHaveBeenCalledWith('default', undefined)
+  })
+
+  it('asks for a Keeper rather than making a login that nobody shares', async () => {
+    serve()
+    const { view, onLogin } = form({ sharing: { provider: 'gmail', keeper: 'alpha', startWith: 'default' } })
+    await view.findByRole('checkbox', { name: /beta/ })
+    fireEvent.click(view.getByRole('button', { name: '로그인' }))
+    expect(view.getByRole('alert').textContent).toContain('같이 쓸 Keeper를 고르세요')
+    expect(onLogin).not.toHaveBeenCalled()
+  })
+
+  it('never sends a choice before it knows what the login would replace under the name now typed', async () => {
+    let release: () => void = () => {}
+    const held = new Promise<void>(resolve => { release = resolve })
+    serve({}, 200, async account => {
+      if (account !== 'work') return json({ keepers: choices })
+      await held
+      return json({ keepers: [{ keeper: 'alpha', login: 'none' }, { keeper: 'beta', login: 'its_own' }] })
+    })
+    const { view, onLogin } = form({ sharing: { provider: 'gmail', keeper: 'alpha', startWith: 'default' } })
+    fireEvent.click(await view.findByRole('checkbox', { name: /beta/ }))
+    fireEvent.input(view.getByLabelText('계정 이름'), { target: { value: 'work' } })
+    // The list of the other name is gone at once.
+    expect(view.queryByRole('checkbox', { name: /beta/ })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '로그인' }))
+    expect(view.getByRole('alert').textContent).toContain('읽는 중입니다')
+    expect(onLogin).not.toHaveBeenCalled()
+    release()
+    expect((await view.findByRole('checkbox', { name: /beta.*따로 한 로그인이 있음/ }) as HTMLInputElement).checked).toBe(true)
+    expect(view.queryByRole('alert')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '로그인' }))
+    expect(onLogin).toHaveBeenCalledWith('work', undefined, ['beta'])
+  })
+
+  it('does not log in for others while the list cannot be read, and reads it again when asked', async () => {
+    let broken = true
+    serve({}, 200, () => broken ? json({ keepers: 'none' }) : json({ keepers: choices }))
+    const { view, onLogin } = form({ sharing: { provider: 'gmail', keeper: 'alpha', startWith: 'default' } })
+    // An answer of another shape is not an empty list.
+    expect(await view.findByText(/Keeper 목록을 읽지 못했습니다/)).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '로그인' }))
+    expect(onLogin).not.toHaveBeenCalled()
+    broken = false
+    fireEvent.click(view.getByRole('button', { name: '목록 다시 읽기' }))
+    fireEvent.click(await view.findByRole('checkbox', { name: /beta/ }))
+    fireEvent.click(view.getByRole('button', { name: '로그인' }))
+    expect(onLogin).toHaveBeenCalledWith('default', undefined, ['beta'])
   })
 
   it('says first that a new login changes it for everybody who shares it', () => {

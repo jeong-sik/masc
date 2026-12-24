@@ -8,14 +8,15 @@
 
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { deleteSharedLogin, shareKeeperLogin, type SharedLoginChange } from '../../core/keeper-login-sharing'
+import { deleteSharedLogin, shareKeeperLogin } from '../../core/keeper-login-sharing'
 import { whyNotRevoked } from '../../core/keeper-oauth-flow'
+import { sharingProblem } from '../../core/shared-login-change'
 import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { pushShellToast } from '../../shell/shell-state'
 import { RevokeChoice } from './keeper-identity-accounts'
-import { KeeperSharePicker } from './keeper-share-picker'
+import { KeeperSharePicker, chosenForLogin, useShareChoices } from './keeper-share-picker'
 import type { KeeperAttachedProvider, SharedLogin } from './types'
 
 /** The shared login of this name, when the Keeper uses it. */
@@ -45,13 +46,6 @@ function loginName(prov: KeeperAttachedProvider, account: string): string {
   return account === DEFAULT_ACCOUNT ? prov.provider_label : `${prov.provider_label} ${account} 계정`
 }
 
-/** What a change left undone, or `null` when all of it went through. */
-export function sharingProblem(change: SharedLoginChange): string | null {
-  const reasons = change.problems.join(' · ')
-  if (change.notAdded.length > 0) return `붙지 못한 Keeper: ${change.notAdded.join(', ')}${reasons && ` (${reasons})`}`
-  return reasons || null
-}
-
 interface ShareFormProps {
   readonly provider: string
   readonly name: string
@@ -72,7 +66,9 @@ function ShareForm({ provider, name, account, owner, busy, onSubmit, onCancel }:
     form.current?.focus()
     return () => { if (opener instanceof HTMLElement && opener.isConnected) opener.focus() }
   }, [])
-  const waits = busy || chosen.size === 0
+  const read = useShareChoices(provider, account)
+  const keepers = chosenForLogin(read.state, chosen, owner) ?? []
+  const waits = busy || keepers.length === 0
   return html`
     <form
       ref=${form}
@@ -81,7 +77,7 @@ function ShareForm({ provider, name, account, owner, busy, onSubmit, onCancel }:
       aria-label=${`${name} 로그인 같이 쓰기`}
       onSubmit=${(event: SyntheticEvent) => {
         event.preventDefault()
-        if (!waits) onSubmit([...chosen])
+        if (!waits) onSubmit(keepers)
       }}
     >
       <span className="kp-identity-account-hint">
@@ -89,7 +85,7 @@ function ShareForm({ provider, name, account, owner, busy, onSubmit, onCancel }:
           ? '고른 Keeper가 이 로그인을 씁니다. 새로 로그인하지 않습니다.'
           : `고른 Keeper가 ${owner}의 로그인을 같이 씁니다. 새로 로그인하지 않습니다. 끊기면 한 번만 다시 로그인하면 됩니다.`}
       </span>
-      <${KeeperSharePicker} provider=${provider} account=${account} except=${owner} chosen=${chosen} onChange=${setChosen} />
+      <${KeeperSharePicker} read=${read} except=${owner} chosen=${chosen} onChange=${setChosen} />
       <div className="ap-service-actions">
         <button type="submit" className="btn-primary" aria-disabled=${waits}>${busy ? '붙이는 중…' : '같이 쓰기'}</button>
         <button type="button" className="btn-ghost" onClick=${onCancel}>취소</button>

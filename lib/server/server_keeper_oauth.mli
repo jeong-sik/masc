@@ -144,14 +144,14 @@ val write_finished_credential :
     publication never leaves a new token beside an old client. The client
     stage records the client that redeemed this login's code. *)
 
-type shared_with = {
-  users : string list;  (** The other Keepers that use the login now. *)
-  not_added : string list;  (** Chosen, and not using it after all. *)
-  stopped : string option;  (** Why the change stopped before they were added. *)
+type shared_with = Keeper_oauth_pending.shared_with = {
+  users : string list;
+  not_added : string list;
+  stopped : string option;
   without_tools : (string * string) list;
-      (** They use the login, but its tool list was not written down for them,
-          and why. *)
 }
+
+val without_tools_json : (string * string) list -> Yojson.Safe.t
 
 type attached = {
   keeper : string;
@@ -267,7 +267,10 @@ val attempt_status_json :
 (** Authenticated exact-scope read of non-secret login completion facts. An
     attempt still awaiting consent carries [expires_in], the seconds left at
     [now]. Its expiry is not announced: a reader that waits
-    for it reads again once [expires_in] has passed. *)
+    for it reads again once [expires_in] has passed. One that ended carries
+    [shared] when other Keepers use its login: [keepers] is everybody on it,
+    and the rest is what the callback page says. A failed one with [shared]
+    did store the login; only [keeper] was not added to it. *)
 
 val reject_callback :
   ?provider_error:string ->

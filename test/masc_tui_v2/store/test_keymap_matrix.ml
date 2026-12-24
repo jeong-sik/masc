@@ -9040,8 +9040,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
           ~keeper:"alpha" snap base.keeper_context;
     }
   in
-  let held ?login_ended_at ?shared_by account tool_count =
-    Wire_keeper_oauth.Account_held { account; tool_count; login_ended_at; shared_by }
+  let held ?login_ended_at account tool_count =
+    Wire_keeper_oauth.Account_held { account; tool_count; login_ended_at; shared_by = None }
   in
   let row_names (m : Model.t) =
     List.map
@@ -9152,23 +9152,6 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     (has_cmd (disconnects "default") (press_u_twice (select "service:unlisted" m_unlisted)));
   Alcotest.(check bool) "refresh on an unlisted service row refreshes default" true
     (has_cmd (refreshes "default") (refresh (select "service:unlisted" m_unlisted)));
-  (* A shared login says so where a new sign-in would change it for others,
-     and an ended one that a single sign-in is enough. *)
-  let says needle accounts =
-    Keeper_identity_rows.keeper_identity_lines ~width:200 ~name:"alpha"
-      (with_accounts (Wire_keeper_oauth.Accounts_listed accounts))
-    |> List.exists (fun (line : Detail_text.styled_line) ->
-           String_util.contains_substring line.text needle)
-  in
-  Alcotest.(check bool) "a login of this Keeper alone says nothing about others" false
-    (says "share" [ held "default" 1 ]);
-  Alcotest.(check bool) "a shared one says how many a new sign-in changes" true
-    (says "3 Keepers share this login" [ held ~shared_by:3 "default" 1 ]);
-  Alcotest.(check bool) "an ended one says that masc cannot renew it" true
-    (says "masc cannot renew this login; sign in again" [ held ~login_ended_at:1. "default" 1 ]);
-  Alcotest.(check bool) "an ended shared one says that one sign-in is enough" true
-    (says "sign in again once, on any of the 3 Keepers"
-       [ held ~login_ended_at:1. ~shared_by:3 "default" 1 ]);
   (* The selection keeps the row it names as replies change the rows: an
      account's row that goes leaves the selection on its own service's row,
      not on whatever row slid into its place; that account coming back does

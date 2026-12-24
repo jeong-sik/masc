@@ -7831,6 +7831,12 @@ let test_wave3_live_wire_codecs () =
     (disconnected ~kept_here:true ~shared:false = Wire_keeper_oauth.Login_left_at_service
     && disconnected ~kept_here:true ~shared:true = Wire_keeper_oauth.Shared_login_stays
     && disconnected ~kept_here:false ~shared:false = Wire_keeper_oauth.No_login_of_masc);
+  Alcotest.(check bool) "a server that does not say it has still detached" true
+    (List.for_all
+       (fun answer ->
+         Wire_keeper_oauth.decode_oauth_disconnected (parse_json answer)
+         = Ok Wire_keeper_oauth.Not_said)
+       [ {|{ "deleted": { "access_token": true } }|}; {|{ "keeper": "alpha" }|} ]);
   let oa_unlisted =
     expect_ok "decode_oauth_attached_tools (accounts_problem)"
       (Wire_keeper_oauth.decode_oauth_attached_tools

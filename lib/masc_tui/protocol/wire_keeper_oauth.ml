@@ -305,17 +305,23 @@ type oauth_disconnected =
   | Login_left_at_service
   | Shared_login_stays
   | No_login_of_masc
+  | Not_said
 
 let decode_oauth_disconnected json =
   let* _, body = unwrap_v2_or_raw json in
-  let* deleted = required_object_field body "deleted" in
-  let* shared = required_bool_field deleted "use_of_shared_login" in
-  let* kept_here = required_bool_field body "login_kept_here" in
+  let* deleted = optional_object_field body "deleted" in
+  let* shared =
+    match deleted with
+    | None -> Ok None
+    | Some deleted -> optional_bool_field deleted "use_of_shared_login"
+  in
+  let* kept_here = optional_bool_field body "login_kept_here" in
   Ok
     (match shared, kept_here with
-    | true, (true | false) -> Shared_login_stays
-    | false, true -> Login_left_at_service
-    | false, false -> No_login_of_masc)
+    | Some true, (Some _ | None) -> Shared_login_stays
+    | Some false, Some true -> Login_left_at_service
+    | Some false, Some false -> No_login_of_masc
+    | Some false, None | None, (Some _ | None) -> Not_said)
 
 let decode_oauth_attempt_status json =
   let* _, body = unwrap_v2_or_raw json in

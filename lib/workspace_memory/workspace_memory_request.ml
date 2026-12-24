@@ -99,9 +99,6 @@ let texts pairs =
   List.fold_left (fun map (id, text) -> String_map.add id text map) String_map.empty pairs
 
 let build ~ledger rows =
-  let dispositions =
-    List.fold_left (fun map (fact, disposition) -> Fact_map.add fact disposition map)
-      Fact_map.empty (Ledger.dispositions ledger) in
   let numbering =
     List.fold_left number { order = []; index = Fact_map.empty; count = 0 }
       (List.map (fun row -> row.fact) rows) in
@@ -111,7 +108,7 @@ let build ~ledger rows =
   let shown, claims, conflicts =
     List.fold_left (fun (shown, claims, conflicts) (id, (pending : Ledger.pending_fact)) ->
       let member_of, claims, conflicts =
-        match Fact_map.find_opt pending.fact dispositions with
+        match Ledger.disposition ledger pending.fact with
         | Some (Ledger.Claim_member claim_id) ->
           let local, claims = entry "c" claims claim_id in `String local, claims, conflicts
         | Some (Ledger.Conflict_member conflict_id) ->
@@ -127,13 +124,13 @@ let build ~ledger rows =
     List.fold_left (fun claims row ->
       List.fold_left (fun claims claim_id -> snd (entry "c" claims claim_id)) claims row.previous_claims)
       claims rows in
-  let table field known entries =
-    Masc_result_list.map (fun (local, id) -> match String_map.find_opt id known with
+  let table field text_of entries =
+    Masc_result_list.map (fun (local, id) -> match text_of ledger id with
       | Some text -> Ok (`Assoc ["id", `String local; field, `String text])
       | None -> Error "the captured ledger names an absent claim or conflict")
       (List.rev entries.listed) in
-  let* claim_rows = table "claim" (texts (Ledger.claims ledger)) claims in
-  let* conflict_rows = table "description" (texts (Ledger.conflicts ledger)) conflicts in
+  let* claim_rows = table "claim" Ledger.claim_text claims in
+  let* conflict_rows = table "description" Ledger.conflict_description conflicts in
   let* new_facts = Masc_result_list.map (fun row ->
       let* id = local numbering row.fact in
       let* neighbors = Masc_result_list.map (local numbering) row.neighbors in
@@ -263,9 +260,7 @@ let batch_of_json ~ledger ~render json =
     let* () = match size with
       | Up_to count when List.length rows > count -> Error "snapshot selects more facts than its up_to"
       | Up_to _ | Fill_frame -> Ok () in
-    let disposed =
-      List.fold_left (fun map (fact, _) -> Fact_map.add fact () map) Fact_map.empty (Ledger.dispositions ledger) in
-    let* () = if List.exists (fun (row : row) -> Fact_map.mem row.fact.fact disposed) rows
+    let* () = if List.exists (fun (row : row) -> Option.is_some (Ledger.disposition ledger row.fact.fact)) rows
       then Error "snapshot selected fact already has a captured ledger disposition" else Ok () in
     (* The captured ledger decides every membership and entry text the model
        saw. Rebuilding from the rows and that ledger and requiring equality

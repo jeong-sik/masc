@@ -3,7 +3,7 @@ rfc: "curator-ranks-each-short-term-once"
 title: "The Curator Scans Each Short Term Once per Index"
 status: Draft
 created: 2026-12-05
-updated: 2026-12-06
+updated: 2026-12-25
 author: vincent
 related: ["curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "#57294", "#57196"]
 ---
@@ -110,6 +110,24 @@ Keeper 검색의 영구 색인(`search_persistent`, `rank_persistent_for_facts`)
 - 창이 더 작은 slot 은 크기로 거절하고, 좁히기가 묶음을 반으로 줄인다. 다른 크기 거절과 같다.
 - 창을 선언한 slot 이 없는 레인은 지금처럼 한도가 없다.
 
+### 3.8 새 낱말은 함께 찾는다 (2026-12-25 추가)
+
+표를 채우는 비용이 남아 있었다. 새 짧은 낱말 하나마다 기억 전체를 한 번 훑는다.
+운영 설치(기억 8,216개, 5.0MB)에서 가장 오래 밀린 기억 128개를 준비하면 서로 다른 짧은 낱말이 1,222개다. 기억 전체를 1,222번 읽는다.
+
+- `rank` 한 번에 들어온 질의들의 새 짧은 낱말을 모아, 기억 전체를 한 번만 걸으며 함께 찾는다.
+- 짧은 낱말은 한두 글자다. 기억을 걸으며 한 글자와 붙은 두 글자를 숫자 하나로 만들고, 찾는 낱말이면 그 기억만 `contains_query_term_ci` 로 판정한다.
+- 판정은 그대로다. 낱말이 걸리는 기억에는 그 낱말의 글자가 반드시 있으므로, 먼저 거르는 일이 결과를 바꾸지 않는다.
+- 깨진 UTF-8 이라 글자로 읽을 수 없는 낱말은 전처럼 하나씩 비교한다.
+
+| 준비하는 기억 | 새 짧은 낱말 | 판정 횟수, 전 | 판정 횟수, 후 |
+|---:|---:|---:|---:|
+| 64 | 914 | 7,514,908 | 359,186 |
+| 128 | 1,222 | 10,047,284 | 420,972 |
+| 512 | 2,271 | 18,672,162 | 612,657 |
+
+횟수는 운영 자료를 읽기만 해서 셌다. 여기에 `rank` 한 번마다 글자 260만 개를 걷는 일이 더해진다.
+
 ## 4. 확인 방법
 
 - 시험. 짧은 낱말과 trigram 낱말이 섞인 질의, 짧은 낱말만 있는 질의, 같은 낱말이 두 번 든 질의, 「RC」·「SRC」 같은 경계 낱말을 fixture 로 둔다.
@@ -120,6 +138,6 @@ Keeper 검색의 영구 색인(`search_persistent`, `rank_persistent_for_facts`)
 ## 5. 이 RFC 밖
 
 - 좁히기 뒤 `prepare` 가 다시 열리면 색인과 표를 다시 만든다. 한 통과 안에서 순위를 이어 쓰는 일은 측정 뒤에 본다.
-- 표를 채우는 비용. `contains_query_term_ci` 는 부를 때마다 낱말을 다시 자르고, 짧은 ASCII 낱말이면 claim 을 소문자로 복사한다. 리뷰의 합성 벤치에서 표 채우기가 가장 컸고, 표를 나눠 쓴 뒤 질의 비용의 약 74%는 trigram `MATCH` 와 bm25 였다. 다음 병목은 `MATCH` 다.
+- 표를 채운 뒤의 비용. 리뷰의 합성 벤치에서 질의 비용의 약 74%는 trigram `MATCH` 와 bm25 였다. 다음 병목은 `MATCH` 다.
 - 표는 색인의 job 들이 겹치지 않는다는 약속에 기댄다. 같은 `Sqlite3.db` 도 이 약속에 기대 왔다. 지금 운영 호출처는 job 안에서 `rank` 를 차례로 부른다.
 - `rank_many` 와 `rank_many_excluding_owners` 는 시험만 부른다. 운영 경로는 `with_excluding_owners` 하나다. 지우는 일은 따로 한다.

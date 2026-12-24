@@ -331,20 +331,14 @@ let log_entries_of_reconciliation (detailed : Ledger.detailed_reconciliation) =
 
 let log_entries_of_assignments ~ledger (assignments : Ledger.assignment list) =
   let find_claim_id fact =
-    match
-      Ledger.dispositions ledger
-      |> List.find_opt (fun (f, _) -> Ledger.compare_fact_ref f fact = 0)
-    with
-    | Some (_, Ledger.Claim_member id) -> Some id
-    | Some (_, (Ledger.Conflict_member _ | Ledger.Excluded _)) | None -> None
+    match Ledger.disposition ledger fact with
+    | Some (Ledger.Claim_member id) -> Some id
+    | Some (Ledger.Conflict_member _ | Ledger.Excluded _) | None -> None
   in
   let find_conflict_id fact =
-    match
-      Ledger.dispositions ledger
-      |> List.find_opt (fun (f, _) -> Ledger.compare_fact_ref f fact = 0)
-    with
-    | Some (_, Ledger.Conflict_member id) -> Some id
-    | Some (_, (Ledger.Claim_member _ | Ledger.Excluded _)) | None -> None
+    match Ledger.disposition ledger fact with
+    | Some (Ledger.Conflict_member id) -> Some id
+    | Some (Ledger.Claim_member _ | Ledger.Excluded _) | None -> None
   in
   let claim_entry ~kind_label ~summary_fn ~extra_fields (a : Ledger.assignment) =
     let fact_json = Ledger.fact_ref_to_json a.fact in

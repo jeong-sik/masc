@@ -26,10 +26,12 @@ let cost remedies : Models_panel.cost option =
   | [], (_ :: _ as steps) -> Some (Steps { steps; cursor = 0 })
   | [], [] -> None
 
-let after refusals (panel : Models_panel.t) =
+let after ~is_of_now refusals (panel : Models_panel.t) =
   let remedies = List.filter_map Models_refusal.remedy refusals in
   match panel, cost remedies with
-  | Disconnect { account; cost = _ }, Some cost -> Asking (Disconnect { account; cost })
+  | Disconnect { account; cost = _ }, Some cost ->
+      let cost = if is_of_now then cost else Not_asked in
+      Asking (Disconnect { account; cost })
   | Disconnect _, None
   | ( ( Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _
       | Check _ | Remove_login _ )

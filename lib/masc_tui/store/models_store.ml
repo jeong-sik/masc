@@ -140,11 +140,13 @@ let fills : Models_panel.t -> Models_request.t list = function
    too. A change made with one key stops on the list. *)
 let said_where_chosen (settings : Wire_models.t) (action, what) t =
   let origin = Models_asked.origin_of action t.asked in
-  let refusals, spot =
+  let refusals, is_of_now, spot =
     match Models_setback.refused what with
     | Some { refusals; on } ->
-        (refusals, List.find_map (line_refused settings action ~on) refusals)
-    | None -> ([], None)
+        ( refusals
+        , String.equal settings.revision on
+        , List.find_map (line_refused settings action ~on) refusals )
+    | None -> ([], true, None)
   in
   let at_its_line t =
     match origin, spot with
@@ -162,7 +164,7 @@ let said_where_chosen (settings : Wire_models.t) (action, what) t =
       (t, [])
   | (Some _ | None), None -> (at_its_line t, [])
   | (Some _ | None), Some panel -> (
-      match Models_reopen.after refusals panel with
+      match Models_reopen.after ~is_of_now refusals panel with
       | As_it_was panel -> opened panel (said ~is_earlier:false) (at_its_line t)
       | Asking panel -> opened panel None t)
 

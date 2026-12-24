@@ -169,6 +169,22 @@ let test_what_an_account_took_is_said_too () =
   Alcotest.(check bool) "an order that reads less is said with the account" true
     (said_with 100_000 <> said_with 400_000)
 
+(* Going back and making the change again are the same request. *)
+let test_what_going_back_took_is_said_too () =
+  let store, _ = Models_store.ask (first_later Fixture.settings) (opened Fixture.settings) in
+  let store, _ = Models_store.answered (saved "r2") store in
+  let store, _ = read ~from:store (main_reads 400_000 ~revision:"r2" Fixture.settings) in
+  let said_with ~revision window =
+    let store, _ = Models_store.ask Take_back store in
+    let store, _ = Models_store.answered (saved "r3") store in
+    said (fst (read ~from:store (main_reads window ~revision Fixture.settings)))
+  in
+  let went_back = said_with ~revision:"r3" 400_000 in
+  Alcotest.(check bool) "an order that reads less is said with what went back" true
+    (said_with ~revision:"r3" 100_000 <> went_back);
+  Alcotest.(check bool) "but not once somebody saved after it" true
+    (said_with ~revision:"r9" 100_000 = went_back)
+
 let test_what_somebody_else_took_is_not_said () =
   let settings = Fixture.settings in
   let edit = Models_edit.Move_step { at = at settings "main" 0; by = Later } in
@@ -852,6 +868,8 @@ let () =
             test_what_a_change_took_is_said_once_it_is_saved;
           Alcotest.test_case "what an account took" `Quick
             test_what_an_account_took_is_said_too;
+          Alcotest.test_case "what going back took" `Quick
+            test_what_going_back_took_is_said_too;
           Alcotest.test_case "what somebody else took" `Quick
             test_what_somebody_else_took_is_not_said;
           Alcotest.test_case "undo after somebody else's change" `Quick

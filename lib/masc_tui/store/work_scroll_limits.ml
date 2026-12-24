@@ -320,13 +320,7 @@ let work_detail_max_scroll (m : Model.t) =
                 let jt_max =
                   if after_q > 2 then
                     let jt_h = max 0 (after_q - 2) in
-                    let json =
-                      Detail_text.parse_json_or_wrap_store ~key:"args" ta.args_preview
-                    in
-                    let lines =
-                      Masc_tui_ui.Json_tree.flatten ~max_depth:3
-                        ~redact_secrets:true json
-                    in
+                    let lines = Detail_text.approval_lines ~key:"args" ta.args_preview in
                     if jt_h <= 0 then 0 else max 0 (List.length lines - jt_h)
                   else 0
                 in
@@ -340,11 +334,7 @@ let work_detail_max_scroll (m : Model.t) =
                 if jt_h <= 0 then 0
                 else
                   let raw_in = Option.value g.input_preview ~default:"{}" in
-                  let lines =
-                    Masc_tui_ui.Json_tree.flatten ~max_depth:3
-                      ~redact_secrets:true
-                      (Detail_text.parse_json_or_wrap_store ~key:"input" raw_in)
-                  in
+                  let lines = Detail_text.approval_lines ~key:"input" raw_in in
                   max 0 (List.length lines - jt_h)
             | Attention.Payload_ask ask ->
                 let ctx_md =

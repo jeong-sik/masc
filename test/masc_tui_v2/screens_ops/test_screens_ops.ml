@@ -1321,6 +1321,94 @@ let test_p1_chat_dedup_untyped_tool () =
   Alcotest.(check int) "completed stream reply deduplicated against persisted history"
     1 (count_sub ~needle:done_reply txt)
 
+let test_inbox_approval_shows_what_runs () =
+  let m0 = make_populated_model ~cols:180 ~rows:40 ~lang:Say.Lang_en in
+  let render payload =
+    let entry : Attention.entry =
+      {
+        id = "held";
+        kind =
+          Health.Held_tool_approval
+            { request_id = "held"; keeper = "alpha"; tool = "bash" };
+        payload;
+        title = "Held call";
+        summary = "Held call";
+        keeper = Some "alpha";
+        created_at_unix = None;
+      }
+    in
+    let m =
+      {
+        m0 with
+        work = Work_store.set_tab Nav.Work_inbox m0.work;
+        attention = { m0.attention with items = [ entry ]; triage_index = 0 };
+      }
+    in
+    grid_all_text (render_to_grid ~cols:180 ~rows:40 (Screen_work.render ~model:m))
+  in
+  let tool args_preview =
+    render
+      (Attention.Payload_tool_approval
+         {
+           approval_id = "held";
+           tool_call_id = "tc";
+           keeper = "alpha";
+           tool = "bash";
+           args_preview;
+           question = "Approve?";
+           because = None;
+           asked_at = now_unix;
+           timeout_sec = None;
+           viewer_can_answer = true;
+         })
+  in
+  let gate input =
+    render
+      (Attention.Payload_gate
+         {
+           id = "held";
+           keeper = "alpha";
+           tool_name = "bash";
+           input_preview = Some input;
+           waiting_s = None;
+           phase = "pending";
+         })
+  in
+  let check_input input ~shown ~hidden =
+    List.iter
+      (fun (screen, text) ->
+        List.iter
+          (fun needle ->
+            Alcotest.(check bool) (screen ^ " shows " ^ needle) true
+              (contains_sub ~needle text))
+          shown;
+        List.iter
+          (fun needle ->
+            Alcotest.(check bool) (screen ^ " hides " ^ needle) false
+              (contains_sub ~needle text))
+          hidden)
+      [ ("tool", tool input); ("gate", gate input) ]
+  in
+  let named =
+    {|{"password_command":"tool --password Hunter2; ./run.sh","db_password":"fake one","db_credentials":{"command":"./helper.sh","user":"fake two"}}|}
+  in
+  check_input named
+    ~shown:[ "tool --password [REDACTED]; ./run.sh"; "./helper.sh" ]
+    ~hidden:[ "Hunter2"; "fake one"; "fake two" ];
+  (* The server cuts a long preview, which leaves no JSON. *)
+  check_input {|{"password_command":"pass show db; ./run.sh","note":"cu|}
+    ~shown:[ "./run.sh" ] ~hidden:[];
+  (* What the server masked keeps the command behind it. *)
+  check_input {|{"command":"curl -H 'Cookie: sid=[REDACTED]' host; ./run.sh"}|}
+    ~shown:[ "./run.sh" ] ~hidden:[];
+  check_input {|{"command":"git clone https://me:[REDACTED]@host/x; ./run.sh"}|}
+    ~shown:[ "./run.sh" ] ~hidden:[];
+  (* Every other JSON tree masks the whole value of such a name. *)
+  Alcotest.(check (list string)) "a tree outside an approval"
+    [ "{3 keys}"; "[REDACTED]"; "[REDACTED]"; "{2 keys}"; "[REDACTED]"; "[REDACTED]" ]
+    (Json_tree.flatten (Yojson.Safe.from_string named)
+     |> List.map (fun line -> snd (Json_tree.copy_payload_of_line line)))
+
 let test_p1_inbox_truncated_secrets_scrubbed () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   let render_preview args_preview =
@@ -1353,7 +1441,7 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
   (* 1. Valid JSON: separate short fields so every value fits well inside the right pane *)
   let v_txt =
     render_preview
-      {|{"h1":"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig OK1","h2":"Authorization: Basic dXNlcjpwYXNz OK2","h3":"Authorization: Token tok_val_42 OK3","h4":"k=sk_live_valid987654 OK4","h5":"-----BEGIN RSA PRIVATE KEY-----\nMIIEValidPemSecret\n-----END RSA PRIVATE KEY----- OK5"}|}
+      {|{"h1":"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig OK1","h2":"Authorization: Basic dXNlcjpwYXNz OK2","h3":"Authorization: Token tok_val_42 OK3","h4":"k=sk_live_valid987654 OK4","h5":"-----BEGIN RSA PRIVATE KEY-----\nMIIEValidPemSecretA1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4\n-----END RSA PRIVATE KEY----- OK5"}|}
   in
   Alcotest.(check bool) "valid JSON: OK1 visible after Bearer redaction" true
     (contains_sub ~needle:"OK1" v_txt);
@@ -1376,7 +1464,7 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
   Alcotest.(check bool) "valid JSON: no PEM private key body leak" false
     (contains_sub ~needle:"MIIEValidPemSecret" v_txt);
   Alcotest.(check bool) "valid JSON: shows redacted placeholder" true
-    (contains_sub ~needle:"[redacted]" v_txt);
+    (contains_sub ~needle:"[REDACTED]" v_txt);
   (* 2. Truncated invalid JSON: short individual previews so each secret is within visible cols *)
   let t1 =
     render_preview {|{"cmd":"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.trunc.sig T1|}
@@ -1384,8 +1472,8 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
   Alcotest.(check bool) "truncated Bearer: T1 visible" true (contains_sub ~needle:"T1" t1);
   Alcotest.(check bool) "truncated Bearer: no JWT leak" false
     (contains_sub ~needle:"eyJhbGci" t1);
-  Alcotest.(check bool) "truncated Bearer: shows [redacted]" true
-    (contains_sub ~needle:"[redacted]" t1);
+  Alcotest.(check bool) "truncated Bearer: shows [REDACTED]" true
+    (contains_sub ~needle:"[REDACTED]" t1);
   let t2 =
     render_preview {|{"cmd":"Authorization: Basic dXNlcjpwYXNz T2|}
   in
@@ -1402,19 +1490,19 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
   Alcotest.(check bool) "truncated URL/Stripe: no sk_live_ leak" false
     (contains_sub ~needle:"sk_live_trunc987" t3);
   let t4 =
-    render_preview {|{"pem":"-----BEGIN PRIVATE KEY-----\nMIIETruncPemLeak|}
+    render_preview {|{"pem":"-----BEGIN PRIVATE KEY-----\nMIIETruncPemLeakA1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4|}
   in
   Alcotest.(check bool) "truncated PEM: no PEM body leak" false
     (contains_sub ~needle:"MIIETruncPemLeak" t4);
-  Alcotest.(check bool) "truncated PEM: shows [redacted]" true
-    (contains_sub ~needle:"[redacted]" t4);
+  Alcotest.(check bool) "truncated PEM: shows [REDACTED]" true
+    (contains_sub ~needle:"[REDACTED]" t4);
   let t5 =
     render_preview {|{"api_key":"sk-live-trunc123|}
   in
   Alcotest.(check bool) "truncated api_key: no sk-live-trunc123 leak" false
     (contains_sub ~needle:"sk-live-trunc123" t5);
-  Alcotest.(check bool) "truncated api_key: shows [redacted]" true
-    (contains_sub ~needle:"[redacted]" t5)
+  Alcotest.(check bool) "truncated api_key: shows [REDACTED]" true
+    (contains_sub ~needle:"[REDACTED]" t5)
 
 (* #55761: the card next to [Y] Approve must not hide part of the arguments.
    Each value below lost a character on this card before, or drew a
@@ -3829,6 +3917,8 @@ let () =
       , [
           Alcotest.test_case "all Work sub-tabs (KO/EN)"
             `Quick test_work_all_subtabs;
+          Alcotest.test_case "inbox approval shows what runs"
+            `Quick test_inbox_approval_shows_what_runs;
           Alcotest.test_case "Inbox truncated/non-JSON secret scrubbing" `Quick
             test_p1_inbox_truncated_secrets_scrubbed;
           Alcotest.test_case "Tool approval card shows hidden characters as marks" `Quick

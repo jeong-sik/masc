@@ -117,16 +117,20 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 | `RuntimeResolvedRuntime.modelTableId`, `bindingTableKey`, `exactBodyDeadlineMissing`, `RuntimeConfigRaw.matchesLoadedConfig`, `ModelKeeper.outsideOrders`, 타입 `RuntimeAssignmentUnavailable` | 없습니다 |
 | `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings`. 계정의 이메일(`accountEmails`)은 남습니다 |
 | `AsyncRequest.completedAt`, 타입 `AsyncRequestStatus`와 그 안의 `AsyncRequestInFlight`, `AsyncRequestDone`, `AsyncRequestCancelling`, `AsyncRequestCancelled`, `AsyncRequestLost`, `AsyncRequestPersistenceFailed` | `AsyncRequest.status`가 이제 `QUEUED`나 `RUNNING` 값 하나입니다. `completedAt`은 없습니다. 이 목록은 전에도 끝나지 않은 요청만 답했습니다 |
+| 타입 `DashboardShellSource`, `DashboardShellConfigResolution`, `DashboardShellConfigPathItem`, `DashboardShellConfigSource`, `DashboardShellConfigStatus`, `RuntimeDefaultsSnapshot`, `RuntimeDefaultEntry`, `SetupCredentialKind`, `SetupHostLogin`, `SetupIntegrationOrigin`, `SetupSupport` | 없습니다. 이 표에서 없어진 칸만 쓰던 타입입니다 |
 | `KeeperMemoryHealthRow.changesSinceStart`, 타입 `KeeperMemoryChangesSinceStart`, `KeeperMemoryPassChanges` | 없습니다. 0.89.0에서도 늘 0이었습니다 |
 
-`PresetLane.maxOutputTokens`는 남지만 이제 한도인 숫자이고, 파일에 한도가 없으면 `null`입니다. `state`와
-`value`를 묻는 쿼리는 거절됩니다.
+**다음 칸은 이름이 남고 타입이 바뀝니다.** 스키마로 코드를 만드는 앱은 0.90.0의 `schema.graphql`로 다시
+만듭니다.
 
-`DashboardShellCounts.tasks`와 `DashboardShellScorecard`의 Task 수도 이제 `null`일 수 있습니다.
-Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224).
-`GateConnectorImessageConfig.pollIntervalSec`도 `null`일 수 있습니다. 서버가 설정한 확인 주기를 거절했다는
-뜻입니다. 전에는 2초라고 답했습니다 (#62553). `GET /api/v1/gate/connector/status?name=imessage`의
-`imessage_config.poll_interval_sec`도 같습니다.
+| 칸 | 0.89.0 | 0.90.0 | 뜻 |
+|---|---|---|---|
+| `PresetLane.maxOutputTokens` | `PresetIntSetting!` | `Int` | 이제 한도인 숫자이고, 파일에 한도가 없으면 `null`입니다. `state`와 `value`를 묻는 쿼리는 거절됩니다 (#62204) |
+| `DashboardShellCounts.tasks`, `DashboardShellScorecard`의 `tasksDone24h`, `tasksDoneTotal`, `tasksInProgress`, `tasksClaimed`, `tasksAwaitingVerification`, `tasksTodo`, `tasksCancelled`, `unansweredRejections` | `Int!` | `Int` | `null`은 Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으로 읽은 수를 보여 줬습니다 (#62224) |
+| `GateConnectorImessageConfig.pollIntervalSec` | `Float!` | `Float` | `null`은 서버가 설정한 확인 주기를 거절했다는 뜻입니다. 전에는 2초라고 답했습니다. `GET /api/v1/gate/connector/status?name=imessage`의 `imessage_config.poll_interval_sec`도 같습니다 (#62553) |
+| `DashboardShell.scorecard24h` | `DashboardShellScorecard` | `DashboardShellScorecard!` | 늘 있습니다 (#62224) |
+| `DashboardToolInventoryEntry.domain` | `String` | `String!` | 늘 있습니다 (#62225) |
+| `AsyncRequest.elapsedSec` | `Float` | `Float!` | 늘 있습니다 (#62579) |
 
 **승인 요청의 입력은 비밀값을 가려서 보냅니다** (#62451). 이름이 그대로라 쿼리는 거절되지 않고
 값만 달라집니다. 승인 요청을 읽는 앱이 있으면 확인합니다.
@@ -168,7 +172,7 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | 응답 헤더 | `x-masc-execution-publication-epoch` |
 | 지표 | `masc_dashboard_execution_render_phase_seconds`, `masc_dashboard_snapshot_latency_seconds`, `masc_dashboard_metric_all_zeros`, `masc_keeper_lifecycle_malformed_total`, `masc_telemetry_unified_source_read_failures_total`, `masc_tool_assignment_telemetry_failures_total`, `masc_operator_snapshot_stale_served_total`, `masc_telemetry_summary_cache_rescans_total`, `masc_cache_hits_total`, `masc_cache_misses_total`, `masc_cache_stuck_evictions_total`, `masc_cache_stuck_elapsed_seconds`. 이 지표로 만든 알림은 더는 울리지 않습니다 |
 
-읽는 주소는 대부분 GraphQL에 같은 내용이 있습니다. 아래 이름은 0.89.0에도 있으므로 지금 바꿔도
+없어진 읽기 주소는 `404`로 답합니다. 읽는 주소는 대부분 GraphQL에 같은 내용이 있습니다. 아래 이름은 0.89.0에도 있으므로 지금 바꿔도
 됩니다. 여기에 없는 주소는 대신 읽을 곳이 없습니다.
 
 이름이 비슷하지만 남는 주소도 있습니다: `/api/v1/dashboard/scheduled-automation/failures` (#62489),
@@ -261,6 +265,7 @@ grep -rnE \
   -e '/api/v1/external-activity/(mine/)?gate([^a-zA-Z/_-]|$)' \
   -e '(asyncRequests|AsyncRequest(Status|InFlight|Done|Cancelling|Cancelled|Lost|PersistenceFailed)?)([^a-zA-Z/_-]|$)' \
   -e '(cacheStats|DashboardCache|projection_diagnostics|changesSinceStart|changes_since_start)' \
+  -e '(maxOutputTokens|pollIntervalSec|poll_interval_sec)' \
   -e '(ignored_legacy_keys|recent_activity|latest_tool_names|recent_tool_names|last_proactive_(reason|preview))' \
   "$WATCHERS"
 ```
@@ -289,6 +294,8 @@ grep -rnE \
   `masc_keeper_status`의 답에서 읽던 `latest_tool_names`는 그대로 남습니다.
 - `dashboardShell`, `dashboardTools`, `setupInventory`는 이름은 남고 안의 칸이 줄었습니다. 위
   표의 칸을 묻는지 봅니다.
+- `maxOutputTokens`, `pollIntervalSec`, `poll_interval_sec`가 나오면 프리셋이나 iMessage 연결을 읽는 줄인지
+  보고, 맞으면 위의 타입 표대로 고칩니다.
 - `runtimeResolved`도 이름은 남고 안의 칸이 줄었습니다. 위 표의 칸을 묻는지 봅니다.
 - `/health?full=1`의 `runtime_startup_degradation`에서 `missing_catalog_model_count`,
   `missing_catalog_models`, `disabled_runtime_ids`, `unavailable_assignments`,

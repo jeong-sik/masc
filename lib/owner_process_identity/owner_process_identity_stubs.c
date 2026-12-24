@@ -40,12 +40,17 @@ static struct custom_operations operations = {
   .compare_ext = custom_compare_ext_default,
   .fixed_length = custom_fixed_length_default
 };
+/* The pid of the process whose lock is on the lease, 0 when there is none,
+   and -1 when the kernel could not be asked or gave no pid for the holder.
+   Linux answers a lock whose holder is in a PID namespace the caller cannot
+   see with pid 0: that lease is held. */
 static pid_t lease_owner(int fd) {
   struct flock lock;
   memset(&lock, 0, sizeof(lock));
   lock.l_type = F_WRLCK; lock.l_whence = SEEK_SET;
   if (fcntl(fd, F_GETLK, &lock) < 0) return -1;
-  return lock.l_type == F_UNLCK ? 0 : lock.l_pid;
+  if (lock.l_type == F_UNLCK) return 0;
+  return lock.l_pid > 0 ? lock.l_pid : -1;
 }
 CAMLprim value masc_owner_identity_capture(value lease) {
   CAMLparam1(lease); CAMLlocal2(raw, result);

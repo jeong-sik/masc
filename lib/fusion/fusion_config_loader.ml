@@ -11,34 +11,27 @@ let runtime_toml_path ~base_path : string =
    tens of megabytes of allocation. Callers still read the file bytes on each
    call so edits take effect immediately; unchanged bytes reuse the parsed
    policy without re-running Otoml. *)
-type source_reading =
-  | Parsed of (Fusion_policy.t, string) result
-  | Duplicate_key of string
-
 type kept_reading =
   { content : string
-  ; reading : source_reading
+  ; reading : (Fusion_policy.t, string) result
   }
 
 let last_reading : kept_reading option Atomic.t = Atomic.make None
 
-let read_source content : source_reading =
-  match Otoml.Parser.from_string content with
-  | exception Otoml.Parse_error (_, msg) ->
-    Parsed (Error (Printf.sprintf "runtime.toml parse error: %s" msg))
-  | exception Otoml.Duplicate_key msg -> Duplicate_key msg
-  | toml ->
-    Parsed
-      (match Fusion_config.of_toml toml with
-       | Ok policy -> Ok policy
-       | Error errs ->
-         Error
-           (Printf.sprintf
-              "fusion config invalid: %s"
-              (String.concat "; " (List.map Fusion_config.config_error_message errs))))
+let read_source content : (Fusion_policy.t, string) result =
+  match Otoml.Parser.from_string_result content with
+  | Error msg -> Error (Printf.sprintf "runtime.toml parse error: %s" msg)
+  | Ok toml ->
+    (match Fusion_config.of_toml toml with
+     | Ok policy -> Ok policy
+     | Error errs ->
+       Error
+         (Printf.sprintf
+            "fusion config invalid: %s"
+            (String.concat "; " (List.map Fusion_config.config_error_message errs))))
 ;;
 
-let source_reading content : source_reading =
+let source_reading content : (Fusion_policy.t, string) result =
   match Atomic.get last_reading with
   | Some last when String.equal last.content content -> last.reading
   | Some _ | None ->
@@ -53,7 +46,4 @@ let load ~base_path : (Fusion_policy.t, string) result =
   else
     match In_channel.with_open_bin path In_channel.input_all with
     | exception Sys_error msg -> Error (Printf.sprintf "runtime.toml read error: %s" msg)
-    | content ->
-      (match source_reading content with
-       | Parsed result -> result
-       | Duplicate_key msg -> raise (Otoml.Duplicate_key msg))
+    | content -> source_reading content

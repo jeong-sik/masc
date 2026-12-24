@@ -818,8 +818,6 @@ let read_text (content : string) : (Runtime_schema.config, unread) result =
 
 let parse_string content = Result.map_error errors_of_unread (read_text content)
 
-(* A duplicate key and an Otoml failure leave as the exceptions
-   [Otoml.Parser.from_file] raised for them. *)
 let read_file (path : string) : (string * Runtime_schema.config, unread) result =
   match In_channel.with_open_bin path In_channel.input_all with
   | exception Sys_error message -> Error (Refused [ { path; message } ])
@@ -829,9 +827,10 @@ let read_file (path : string) : (string * Runtime_schema.config, unread) result 
        result
        |> Result.map (fun config -> content, config)
        |> Result.map_error (fun errors -> Refused errors)
-     | Syntax_refused (_, message) -> Error (Not_toml { path; message })
-     | Duplicate_key_refused message -> raise (Otoml.Duplicate_key message)
-     | Otoml_failed message -> failwith message)
+     | Syntax_refused (_, message) | Duplicate_key_refused message ->
+       Error (Not_toml { path; message })
+     | Otoml_failed message ->
+       Error (Not_toml { path; message = Printf.sprintf "otoml internal error: %s" message }))
 ;;
 
 let parse_file path =

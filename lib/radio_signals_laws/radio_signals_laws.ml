@@ -64,7 +64,8 @@ type signal = { sg_call : call; sg_state : state; sg_attempts : int;
 let waits s =
   match s.sg_state with
   | Waiting -> true
-  | _ -> false
+  | Stopped _ -> false
+  | Delivered -> false
 
 (** val highest : int **)
 
@@ -84,6 +85,9 @@ let timely =
 
 let priority = function
 | Studio_cue -> Stdlib.Int.succ 0
+| Script_review -> highest
+| Script_changes -> highest
+| Script_queued -> highest
 | Break_due -> Stdlib.Int.succ 0
 | Break_reminder -> timely
 | Shift_prepare ->
@@ -95,37 +99,64 @@ let priority = function
 | Shift_invite ->
   Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
+| Standby_offer -> highest
+| Panel_ask -> highest
+| Panel_reply -> highest
 | Newsroom_brief ->
   Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
 | Listener_request ->
   Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ 0))))
+| Human_request -> highest
+| Human_reply -> highest
 | External_agent_request ->
   Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ 0))))
-| _ -> highest
 
 (** val live_call : kind -> bool **)
 
 let live_call = function
+| Studio_cue -> false
+| Script_review -> false
+| Script_changes -> false
+| Script_queued -> false
 | Break_due -> true
 | Break_reminder -> true
 | Shift_prepare -> true
 | Shift_start -> true
 | Shift_closing -> true
+| Shift_invite -> false
 | Standby_offer -> true
 | Panel_ask -> true
 | Panel_reply -> true
-| _ -> false
+| Newsroom_brief -> false
+| Listener_request -> false
+| Human_request -> false
+| Human_reply -> false
+| External_agent_request -> false
 
 (** val live_only : kind -> bool **)
 
 let live_only k = match k with
+| Studio_cue -> live_call k
 | Script_review -> true
+| Script_changes -> live_call k
+| Script_queued -> live_call k
+| Break_due -> live_call k
+| Break_reminder -> live_call k
+| Shift_prepare -> live_call k
+| Shift_start -> live_call k
+| Shift_closing -> live_call k
+| Shift_invite -> live_call k
+| Standby_offer -> live_call k
+| Panel_ask -> live_call k
+| Panel_reply -> live_call k
 | Newsroom_brief -> true
 | Listener_request -> true
-| _ -> live_call k
+| Human_request -> live_call k
+| Human_reply -> live_call k
+| External_agent_request -> live_call k
 
 (** val urgent : kind -> bool **)
 
@@ -136,26 +167,149 @@ let urgent k =
 
 let resumable c =
   match c.cl_reason with
+  | Idle -> false
   | Station_fill -> true
   | Prepare_script ->
     (match c.cl_kind with
+     | Studio_cue -> false
+     | Script_review -> false
+     | Script_changes -> false
+     | Script_queued -> false
      | Break_due -> c.cl_in_voice
-     | _ -> false)
-  | _ -> false
+     | Break_reminder -> false
+     | Shift_prepare -> false
+     | Shift_start -> false
+     | Shift_closing -> false
+     | Shift_invite -> false
+     | Standby_offer -> false
+     | Panel_ask -> false
+     | Panel_reply -> false
+     | Newsroom_brief -> false
+     | Listener_request -> false
+     | Human_request -> false
+     | Human_reply -> false
+     | External_agent_request -> false)
+  | Pre_break -> false
+  | Pre_break_reminder -> false
+  | Panel_timeout -> false
+  | Panel_unavailable -> false
+  | Music_research -> false
+  | Day_plan -> false
+  | Reserve_needed -> false
+  | Another_reason -> false
 
 (** val restorable : bool -> call -> stop -> bool **)
 
 let restorable again c why =
   match c.cl_kind with
-  | Break_due -> (match why with
-                  | Primary_returned -> true
-                  | _ -> false)
-  | Break_reminder -> (match why with
-                       | Primary_returned -> true
-                       | _ -> false)
-  | _ -> (match why with
-          | Superseded -> again
-          | _ -> false)
+  | Studio_cue ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Script_review ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Script_changes ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Script_queued ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Break_due ->
+    (match why with
+     | Superseded -> false
+     | Primary_returned -> true
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Break_reminder ->
+    (match why with
+     | Superseded -> false
+     | Primary_returned -> true
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Shift_prepare ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Shift_start ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Shift_closing ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Shift_invite ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Standby_offer ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Panel_ask ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Panel_reply ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Newsroom_brief ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Listener_request ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Human_request ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Human_reply ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | External_agent_request ->
+    (match why with
+     | Superseded -> again
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
 
 type request =
 | Leaves
@@ -167,26 +321,59 @@ type request =
 let requested again = function
 | Some s ->
   (match s.sg_state with
+   | Waiting -> Leaves
    | Stopped why ->
      if restorable again s.sg_call why
      then Restores (resumable s.sg_call)
      else Leaves
-   | _ -> Leaves)
+   | Delivered -> Leaves)
 | None -> Adds
 
 (** val private_ask : call -> bool **)
 
 let private_ask c =
   match c.cl_kind with
+  | Studio_cue -> false
+  | Script_review -> false
+  | Script_changes -> false
+  | Script_queued -> false
+  | Break_due -> false
+  | Break_reminder -> false
+  | Shift_prepare -> false
+  | Shift_start -> false
+  | Shift_closing -> false
+  | Shift_invite -> false
+  | Standby_offer -> false
   | Panel_ask -> negb c.cl_shared
-  | _ -> false
+  | Panel_reply -> false
+  | Newsroom_brief -> false
+  | Listener_request -> false
+  | Human_request -> false
+  | Human_reply -> false
+  | External_agent_request -> false
 
 (** val story_cue : call -> bool **)
 
 let story_cue c =
   match c.cl_kind with
+  | Studio_cue -> false
+  | Script_review -> false
+  | Script_changes -> false
+  | Script_queued -> false
   | Break_due -> c.cl_story
-  | _ -> false
+  | Break_reminder -> false
+  | Shift_prepare -> false
+  | Shift_start -> false
+  | Shift_closing -> false
+  | Shift_invite -> false
+  | Standby_offer -> false
+  | Panel_ask -> false
+  | Panel_reply -> false
+  | Newsroom_brief -> false
+  | Listener_request -> false
+  | Human_request -> false
+  | Human_reply -> false
+  | External_agent_request -> false
 
 (** val added : call -> signal **)
 
@@ -199,36 +386,60 @@ let added c =
 
 let on_the_return c =
   match c.cl_kind with
+  | Studio_cue -> false
+  | Script_review -> false
+  | Script_changes -> false
+  | Script_queued -> false
   | Break_due ->
     (match c.cl_reason with
+     | Idle -> false
+     | Station_fill -> false
      | Prepare_script -> true
      | Pre_break -> true
+     | Pre_break_reminder -> false
      | Panel_timeout -> true
      | Panel_unavailable -> true
-     | _ -> false)
+     | Music_research -> false
+     | Day_plan -> false
+     | Reserve_needed -> false
+     | Another_reason -> false)
   | Break_reminder -> true
   | Shift_prepare -> true
   | Shift_start -> true
   | Shift_closing -> true
+  | Shift_invite -> false
+  | Standby_offer -> false
   | Panel_ask -> true
   | Panel_reply -> true
-  | _ -> false
+  | Newsroom_brief -> false
+  | Listener_request -> false
+  | Human_request -> false
+  | Human_reply -> false
+  | External_agent_request -> false
 
 (** val needed : signal option -> bool **)
 
 let needed = function
 | Some s ->
   (match s.sg_state with
-   | Stopped why -> (match why with
-                     | Superseded -> true
-                     | _ -> false)
-   | _ -> false)
+   | Waiting -> false
+   | Stopped why ->
+     (match why with
+      | Superseded -> true
+      | Primary_returned -> false
+      | Out_of_attempts -> false
+      | Closed -> false)
+   | Delivered -> false)
 | None -> true
 
 (** val answered_by_speaking : call -> bool **)
 
 let answered_by_speaking c =
   match c.cl_kind with
+  | Studio_cue -> false
+  | Script_review -> false
+  | Script_changes -> false
+  | Script_queued -> false
   | Break_due ->
     (match c.cl_reason with
      | Idle -> true
@@ -236,7 +447,12 @@ let answered_by_speaking c =
      | Prepare_script -> true
      | Pre_break -> true
      | Pre_break_reminder -> true
-     | _ -> false)
+     | Panel_timeout -> false
+     | Panel_unavailable -> false
+     | Music_research -> false
+     | Day_plan -> false
+     | Reserve_needed -> false
+     | Another_reason -> false)
   | Break_reminder ->
     (match c.cl_reason with
      | Idle -> true
@@ -244,9 +460,24 @@ let answered_by_speaking c =
      | Prepare_script -> true
      | Pre_break -> true
      | Pre_break_reminder -> true
-     | _ -> false)
+     | Panel_timeout -> false
+     | Panel_unavailable -> false
+     | Music_research -> false
+     | Day_plan -> false
+     | Reserve_needed -> false
+     | Another_reason -> false)
+  | Shift_prepare -> false
+  | Shift_start -> false
+  | Shift_closing -> false
+  | Shift_invite -> false
   | Standby_offer -> true
-  | _ -> false
+  | Panel_ask -> false
+  | Panel_reply -> false
+  | Newsroom_brief -> false
+  | Listener_request -> false
+  | Human_request -> false
+  | Human_reply -> false
+  | External_agent_request -> false
 
 (** val due : bool -> bool -> bool -> signal -> bool **)
 
@@ -254,8 +485,24 @@ let due on_air early queued s =
   (&&)
     ((&&) (waits s) ((||) on_air (negb (live_only s.sg_call.cl_kind))))
     (match s.sg_call.cl_kind with
+     | Studio_cue -> true
+     | Script_review -> true
+     | Script_changes -> true
+     | Script_queued -> true
+     | Break_due -> true
+     | Break_reminder -> true
+     | Shift_prepare -> true
+     | Shift_start -> true
+     | Shift_closing -> true
+     | Shift_invite -> true
+     | Standby_offer -> true
      | Panel_ask -> (||) ((&&) early s.sg_call.cl_early) (negb queued)
-     | _ -> true)
+     | Panel_reply -> true
+     | Newsroom_brief -> true
+     | Listener_request -> true
+     | Human_request -> true
+     | Human_reply -> true
+     | External_agent_request -> true)
 
 (** val may_send : signal -> signal -> bool **)
 
@@ -274,20 +521,58 @@ let settles definitive s =
      | Superseded ->
        (&&) definitive
          (match s.sg_call.cl_kind with
+          | Studio_cue -> false
+          | Script_review -> false
+          | Script_changes -> false
+          | Script_queued -> false
+          | Break_due -> false
+          | Break_reminder -> false
           | Shift_prepare -> true
+          | Shift_start -> false
+          | Shift_closing -> false
+          | Shift_invite -> false
+          | Standby_offer -> false
+          | Panel_ask -> false
+          | Panel_reply -> false
           | Newsroom_brief ->
             (match s.sg_call.cl_reason with
+             | Idle -> false
+             | Station_fill -> false
+             | Prepare_script -> false
+             | Pre_break -> false
+             | Pre_break_reminder -> false
+             | Panel_timeout -> false
+             | Panel_unavailable -> false
              | Music_research -> true
              | Day_plan -> true
              | Reserve_needed -> true
-             | _ -> false)
-          | _ -> false)
+             | Another_reason -> false)
+          | Listener_request -> false
+          | Human_request -> false
+          | Human_reply -> false
+          | External_agent_request -> false)
      | Primary_returned ->
        (match s.sg_call.cl_kind with
+        | Studio_cue -> false
+        | Script_review -> false
+        | Script_changes -> false
+        | Script_queued -> false
         | Break_due -> resumable s.sg_call
         | Break_reminder -> resumable s.sg_call
-        | _ -> false)
-     | _ -> false)
+        | Shift_prepare -> false
+        | Shift_start -> false
+        | Shift_closing -> false
+        | Shift_invite -> false
+        | Standby_offer -> false
+        | Panel_ask -> false
+        | Panel_reply -> false
+        | Newsroom_brief -> false
+        | Listener_request -> false
+        | Human_request -> false
+        | Human_reply -> false
+        | External_agent_request -> false)
+     | Out_of_attempts -> false
+     | Closed -> false)
   | Delivered -> false
 
 (** val most_failures : int **)
@@ -369,8 +654,9 @@ let opened s =
            | Stopped why ->
              (match why with
               | Superseded -> Goes_live
+              | Primary_returned -> Stays
               | Out_of_attempts -> Goes_live
-              | _ -> Stays)
+              | Closed -> Stays)
            | Delivered -> Stays))
   else Not_early
 
@@ -386,8 +672,24 @@ let never_left s =
   (&&)
     ((&&) ((&&) (waits s) s.sg_unsent)
       (match s.sg_call.cl_kind with
+       | Studio_cue -> false
+       | Script_review -> false
+       | Script_changes -> false
+       | Script_queued -> false
+       | Break_due -> false
+       | Break_reminder -> false
+       | Shift_prepare -> false
+       | Shift_start -> false
+       | Shift_closing -> false
+       | Shift_invite -> false
+       | Standby_offer -> false
        | Panel_ask -> true
-       | _ -> false))
+       | Panel_reply -> false
+       | Newsroom_brief -> false
+       | Listener_request -> false
+       | Human_request -> false
+       | Human_reply -> false
+       | External_agent_request -> false))
     (match s.sg_live_from with
      | Some _ -> true
      | None -> false)
@@ -426,31 +728,71 @@ type watch =
 (** val stands : bool -> kind -> bool **)
 
 let stands holds = function
+| Studio_cue -> true
+| Script_review -> true
+| Script_changes -> true
+| Script_queued -> true
+| Break_due -> true
+| Break_reminder -> true
+| Shift_prepare -> true
+| Shift_start -> true
+| Shift_closing -> true
+| Shift_invite -> true
+| Standby_offer -> true
 | Panel_ask -> holds
 | Panel_reply -> holds
-| _ -> true
+| Newsroom_brief -> true
+| Listener_request -> true
+| Human_request -> true
+| Human_reply -> true
+| External_agent_request -> true
 
 (** val paused : signal -> stop -> bool **)
 
 let paused s why =
   match s.sg_call.cl_kind with
-  | Break_due -> (match why with
-                  | Primary_returned -> true
-                  | _ -> false)
-  | Break_reminder -> (match why with
-                       | Primary_returned -> true
-                       | _ -> false)
-  | Shift_prepare -> (match why with
-                      | Superseded -> true
-                      | _ -> false)
+  | Studio_cue -> false
+  | Script_review -> false
+  | Script_changes -> false
+  | Script_queued -> false
+  | Break_due ->
+    (match why with
+     | Superseded -> false
+     | Primary_returned -> true
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Break_reminder ->
+    (match why with
+     | Superseded -> false
+     | Primary_returned -> true
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Shift_prepare ->
+    (match why with
+     | Superseded -> true
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Shift_start -> false
+  | Shift_closing -> false
+  | Shift_invite -> false
+  | Standby_offer -> false
   | Panel_ask ->
     (match opened s with
-     | Goes_live -> true
-     | _ -> false)
-  | Newsroom_brief -> (match why with
-                       | Superseded -> true
-                       | _ -> false)
-  | _ -> false
+     | Not_early -> false
+     | Stays -> false
+     | Goes_live -> true)
+  | Panel_reply -> false
+  | Newsroom_brief ->
+    (match why with
+     | Superseded -> true
+     | Primary_returned -> false
+     | Out_of_attempts -> false
+     | Closed -> false)
+  | Listener_request -> false
+  | Human_request -> false
+  | Human_reply -> false
+  | External_agent_request -> false
 
 (** val watched : bool -> signal -> watch **)
 

@@ -213,70 +213,24 @@ let test_audit_append_failure_keeps_resolution_rule_and_grant_committed () =
          ; continuation_channel = None
          }
        in
-       let audit_frames = ref [] in
-       let subscriber_id = "approval-audit-append-failure" in
-       Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
-         ~id:subscriber_id
-         ~callback:(fun (event : Masc.Sse.external_event) ->
-           audit_frames := event.Masc.Sse.ext_frame :: !audit_frames)
-         ();
-       Fun.protect
-         ~finally:(fun () -> Masc.Sse.unsubscribe_external subscriber_id)
-         (fun () ->
-            (match Gate.decide ~cycle_grant ~keeper_always_allow:false request with
-             | Gate.Allow
-                 { source = Gate.One_shot_resolution actual
-                 ; audit_receipts = [ consumed_receipt; allowed_receipt ]
-                 } ->
-               Alcotest.(check string) "exact grant id" approval_id actual;
-               check_append_failure
-                 Keeper_approval.Audit.Grant_consumed
-                 consumed_receipt;
-               check_append_failure
-                 Keeper_approval.Audit.Gate_allowed
-                 allowed_receipt
-             | Gate.Allow _ ->
-               Alcotest.fail "one-shot authorization receipts were incomplete"
-             | Gate.Deferred _ -> Alcotest.fail "committed grant did not authorize"
-             | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
-             | Gate.Unavailable reason ->
-               Alcotest.fail (Gate.unavailable_reason_to_string reason));
-            let audit_events =
-              !audit_frames
-              |> List.rev
-              |> List.filter_map (fun frame ->
-                match Masc.Sse.data_payload_of_frame frame with
-                | Error Masc.Sse.Missing_data_payload -> None
-                | Ok payload ->
-                  let json = Yojson.Safe.from_string payload in
-                  let open Yojson.Safe.Util in
-                  if json |> member "type" |> to_string_option = Some "approval:audit"
-                  then Some json
-                  else None)
-            in
-            Alcotest.(check int)
-              "failed authorization audits are projected"
-              2
-              (List.length audit_events);
-            let open Yojson.Safe.Util in
-            Alcotest.(check (list string))
-              "authorization audit event order"
-              [ "grant_consumed"; "gate_allowed" ]
-              (List.map
-                 (fun event -> event |> member "payload" |> member "audit" |> member "event" |> to_string)
-                 audit_events);
-            List.iter
-              (fun event ->
-                 let payload = event |> member "payload" in
-                 Alcotest.(check string)
-                   "authorization audit subject"
-                   approval_id
-                   (payload |> member "id" |> to_string);
-                 Alcotest.(check bool)
-                   "authorization audit reports append failure"
-                   false
-                   (payload |> member "audit" |> member "recorded" |> to_bool))
-              audit_events);
+       (match Gate.decide ~cycle_grant ~keeper_always_allow:false request with
+        | Gate.Allow
+            { source = Gate.One_shot_resolution actual
+            ; audit_receipts = [ consumed_receipt; allowed_receipt ]
+            } ->
+          Alcotest.(check string) "exact grant id" approval_id actual;
+          check_append_failure
+            Keeper_approval.Audit.Grant_consumed
+            consumed_receipt;
+          check_append_failure
+            Keeper_approval.Audit.Gate_allowed
+            allowed_receipt
+        | Gate.Allow _ ->
+          Alcotest.fail "one-shot authorization receipts were incomplete"
+        | Gate.Deferred _ -> Alcotest.fail "committed grant did not authorize"
+        | Gate.Refused _ -> Alcotest.fail "a tool cable stopped the call"
+        | Gate.Unavailable reason ->
+          Alcotest.fail (Gate.unavailable_reason_to_string reason));
        (match
           AQ.consume_approved_resolution
             ~base_path
@@ -292,13 +246,11 @@ let test_audit_append_failure_keeps_resolution_rule_and_grant_committed () =
        drop_resolution ~base_path ~keeper_name durable_resolution)
 ;;
 
-let test_cancelled_audit_observation_preserves_committed_allow () =
+let test_a_failed_audit_append_keeps_an_always_allow () =
   let base_path = temp_dir () in
-  let keeper_name = "queue-audit-cancelled-observer" in
-  let subscriber_id = "approval-audit-cancelled-observer" in
+  let keeper_name = "queue-audit-always-allow" in
   Fun.protect
     ~finally:(fun () ->
-      Masc.Sse.unsubscribe_external subscriber_id;
       Keeper_approval.Audit.For_testing.reset_store ();
       AQ.For_testing.reset_runtime_state ();
       cleanup_dir base_path)
@@ -308,19 +260,12 @@ let test_cancelled_audit_observation_preserves_committed_allow () =
        ignore (install_exn ~base_path);
        Keeper_approval.Audit.For_testing.set_append_jsonl
          (fun _path _json -> failwith "deterministic audit append failure");
-       Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
-         ~id:subscriber_id
-         ~callback:(fun _ ->
-           raise
-             (Eio.Cancel.Cancelled
-                (Failure "cancelled approval audit observation")))
-         ();
        let request : Gate.request =
          { keeper_name
          ; operation = "external-effect"
          ; effect_kind = Outside_text_laws.Writes_outside
          ; call_summary = None
-         ; input = `Assoc [ "target", `String "cancelled-observer" ]
+         ; input = `Assoc [ "target", `String "always-allow" ]
          ; base_path
          ; sandbox_profile = None
          ; causal_context = None
@@ -584,9 +529,9 @@ let suites =
             `Quick
             test_audit_append_failure_keeps_resolution_rule_and_grant_committed
       ; Alcotest.test_case
-            "cancelled audit observation preserves committed Allow"
+            "a failed audit append keeps an Always Allow"
             `Quick
-            test_cancelled_audit_observation_preserves_committed_allow
+            test_a_failed_audit_append_keeps_an_always_allow
       ; Alcotest.test_case
             "audit lock wait cancellation remains cancellation"
             `Quick

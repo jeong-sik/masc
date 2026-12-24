@@ -165,18 +165,6 @@ let audit_receipts_to_yojson receipts =
   `List (List.map Keeper_approval.Audit.receipt_to_yojson receipts)
 ;;
 
-let authorization_subject_id = function
-  | One_shot_resolution approval_id -> Some approval_id
-  | Exact_always_rule rule_id -> Some rule_id
-  | Judged_by_cable { call_id; _ } -> Some call_id
-  | Keeper_always_allow
-  | Workspace_always_allow
-  | Readonly_sandbox
-  | Local_output
-  | Observed_in_box _ ->
-    None
-;;
-
 let decision_to_yojson = function
   | Allow authorization ->
     `Assoc

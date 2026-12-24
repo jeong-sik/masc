@@ -29,20 +29,11 @@ let with_admitted_caller reqd f =
 ;;
 
 let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
-       let path = Http.Request.path req in
-       let keeper =
-         match
-           execute_output_keeper
-             ~prefix:"/api/dashboard/execute-output/"
-             path
-         with
-         | Some value -> Some value
-         | None ->
-           execute_output_keeper
-             ~prefix:"/api/v1/dashboard/execute-output/"
-             path
-       in
-       match keeper with
+       match
+         execute_output_keeper
+           ~prefix:"/api/v1/dashboard/execute-output/"
+           (Http.Request.path req)
+       with
        | None ->
          Keeper_api_types.respond_error
            ~status:`Bad_request
@@ -128,9 +119,6 @@ let add_routes ~sw ~clock router =
            Handlers.handle_broadcast state agent_name reqd body_str
          )
        )
-  |> Server_route.prefix_get Server_route.Read_auth
-       "/api/dashboard/execute-output/"
-       (handle_execute_output_stream ~sw ~clock)
   |> Server_route.prefix_get Server_route.Read_auth
        "/api/v1/dashboard/execute-output/"
        (handle_execute_output_stream ~sw ~clock)

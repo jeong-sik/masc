@@ -5073,6 +5073,58 @@ describe('workspaces/work', () => {
     expect(detailButtonNames()).not.toContain('Delete Task')
   })
 
+  // The deletion record holds the cleanup of links and Keepers. A copy of the
+  // backlog that could not be written is in the answer alone.
+  it.each(['REQUIRED', 'VERIFIED'])('Tasks says what a deletion left behind and asks for that cleanup again (record: %s)', async (recorded) => {
+    const taskId = `task-left-${recorded.toLowerCase()}`
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let answer: { readonly status: string; readonly errors: readonly string[]; readonly cleanup: string } | null = null
+    const deletions: string[] = []
+    globalThis.fetch = taskLinkFetch(
+      () => (answer === null
+        ? taskInspectionResponse(taskId, 'backlog', {
+          task: gqlTask({ id: taskId, title: 'Finished last week', status: 'done', assignee: null, priority: 2, goalId: null }),
+        })
+        : taskInspectionResponse(taskId, 'deletion_recorded', {
+          requestedAt: '2026-12-01T00:00:00Z', cleanup: answer.cleanup,
+        })),
+      (url) => {
+        if (!url.startsWith('/api/v1/dashboard/tasks/delete')) return undefined
+        deletions.push(url)
+        answer = deletions.length === 1
+          ? { status: 'cleanup_failed', errors: ['goal links unreadable'], cleanup: recorded }
+          : { status: 'already_absent', errors: [], cleanup: 'VERIFIED' }
+        return jsonResponse({
+          ok: answer.errors.length === 0, task_id: taskId, task_deleted: true, status: answer.status, errors: answer.errors,
+        })
+      },
+    ) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId=${taskId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(6)
+    const press = (name: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')].find((button) => button.textContent?.trim() === name)!.click()
+    press('Delete Task')
+    await flushUi(2)
+    press('삭제 확인')
+    await flushUi(12)
+
+    const said = (text: string) => shellToasts.value.some((toast) => toast.message.includes(text))
+    expect(said('goal links unreadable')).toBe(true)
+    expect(said(`${taskId} 삭제 완료`)).toBe(false)
+    const notice = () => container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')
+    expect(notice()?.textContent).toContain('뒤처리 남음 · goal links unreadable')
+
+    press('뒤처리 다시 하기')
+    await flushUi(12)
+    expect(deletions).toHaveLength(2)
+    expect(notice()?.textContent).toContain('뒤처리 끝남')
+    expect(detailButtonNames()).not.toContain('뒤처리 다시 하기')
+  })
+
   // The transport marks a rate limit, a body cut short and an expired session
   // as not retryable, and each can answer differently the next time.
   it.each([
@@ -5165,6 +5217,7 @@ describe('workspaces/work', () => {
   })
 
   it('Tasks says a linked task was deleted', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
     globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-deleted', 'deletion_recorded', {
       requestedAt: '2026-12-01T00:00:00Z', cleanup: 'REQUIRED',
     })) as typeof fetch
@@ -5178,6 +5231,8 @@ describe('workspaces/work', () => {
     const notice = container.querySelector('.md-detail [data-testid="task-deletion-recorded"]')
     expect(notice?.textContent).toContain('Task(task-deleted)는 삭제되었습니다')
     expect(notice?.textContent).toContain('뒤처리 남음')
+    // Only an admin may delete, so only an admin is offered the cleanup.
+    expect(detailButtonNames()).not.toContain('뒤처리 다시 하기')
     expect(container.querySelector('[data-testid="task-not-observed"]')).toBeNull()
   })
 

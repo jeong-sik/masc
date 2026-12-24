@@ -177,7 +177,7 @@ jobs:
 
   macos-workers:
     if: inputs.mode == 'macos_workers' || inputs.mode == 'macos_radio'
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Validate selected source identity
         env:

@@ -1,6 +1,6 @@
 ---
 name: lane-addon-author
-description: Create a project-specific Lane Add-on for repeated source observations or derived checks, and connect it through MASC's generic package contract.
+description: Create a project-specific Lane Add-on for repeated source observations or derived checks, and connect it through MASC's generic package contract. Use when no existing Add-on or Tool covers a source that has to be watched or checked repeatedly.
 ---
 
 # Project Lane Add-on authoring

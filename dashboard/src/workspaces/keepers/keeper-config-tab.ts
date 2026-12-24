@@ -165,7 +165,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const session = authSession.value
   const adminLocked = !canAdminOperatorKeeper(ownership, session)
   const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
-  const [activeCategoryId, setActiveCategoryId] = useState<string>('')
   const [showKeys, setShowKeys] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, KeeperFieldDraft>>({})
   const [patchOutcome, setPatchOutcome] = useState<PatchOutcome | null>(null)
@@ -201,13 +200,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const activeKeeperRef = useRef(keeperName)
   const schemaAbortRef = useRef<AbortController | null>(null)
   const providersAbortRef = useRef<AbortController | null>(null)
-  const lastAppliedSectionRef = useRef<string | undefined>(undefined)
   activeKeeperRef.current = keeperName
   const routeSection = props.route.query.section
   const connections = isConnectionsSection(routeSection)
-  // A schema read picks its category when it answers, by the section of the address the tab is drawn for then.
-  const routeSectionRef = useRef(routeSection)
-  routeSectionRef.current = routeSection
+  const broughtTo = useRef<string | null>(null)
+  // Another address, or the same one after the connections, is asked for anew. The cleanup runs before the groups look.
+  useEffect(() => () => { broughtTo.current = null }, [keeperName, routeSection])
 
   useEffect(() => {
     mountedRef.current = true
@@ -247,26 +245,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       }
       return
     }
-    // Selection, deep links and drafts use the same set the tab draws.
+    // Deep links and drafts use the same set the tab draws.
     const categories = keeperSettingsCategories(schemaRes.value.categories)
     setSchema({ ...schemaRes.value, categories })
     setDrafts({})
     if (!afterApply) {
       setPatchOutcome(null)
     }
-    const section = routeSectionRef.current
-    const requestedCat = resolveSectionCategoryId(categories, section)
-    const firstCat = categories[0]?.id ?? ''
-    setActiveCategoryId((cur) => {
-      if (cur && categories.some((c) => c.id === cur)) {
-        return cur
-      }
-      if (requestedCat) {
-        lastAppliedSectionRef.current = section
-        return requestedCat
-      }
-      return firstCat
-    })
   }, [keeperName, adminLocked])
 
   const preferredProvider = routeSection === 'oauth' ? props.route.query.provider : undefined
@@ -276,17 +261,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     oauthHeading.current?.focus({ preventScroll: true })
     oauthHeading.current?.scrollIntoView?.({ block: 'start' })
   }, [oauthHeading, routeSection, preferredProvider])
-  useEffect(() => {
-    if (!routeSection) {
-      lastAppliedSectionRef.current = undefined
-      return
-    }
-    if (!schema || routeSection === lastAppliedSectionRef.current) return
-    const matched = resolveSectionCategoryId(schema.categories, routeSection)
-    lastAppliedSectionRef.current = routeSection
-    if (matched) setActiveCategoryId(matched)
-  }, [schema, routeSection])
-
   const loadProviders = useCallback(async () => {
     if (!canAccessMemberWorkspace(authSession.peek()) || !isOperatorKeeper(ownership)) return
     providersAbortRef.current?.abort()
@@ -442,7 +416,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     providersAbortRef.current?.abort()
     setActivity(null)
     setSchema(null)
-    setActiveCategoryId('')
     setDrafts({})
     setPatchOutcome(null)
     setFailure(null)
@@ -457,7 +430,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setOauthError(null)
     setActiveOAuthFlow(null)
     setClientDrawer(null)
-    lastAppliedSectionRef.current = undefined
     if (!adminLocked) void loadSchema()
     return () => {
       schemaAbortRef.current?.abort()
@@ -591,8 +563,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         ${!adminLocked && schema && html`
           <${KeeperConfigSections}
             categories=${schema.categories}
-            activeId=${activeCategoryId}
-            onSelect=${setActiveCategoryId}
+            askedFor=${resolveSectionCategoryId(schema.categories, routeSection)}
+            broughtTo=${broughtTo}
             drafts=${drafts}
             problems=${problems}
             showKeys=${showKeys}
@@ -604,7 +576,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         `}
 
         ${!adminLocked && allFields.some((field) => field.writable) && html`
-          <div className="kp-lifecycle-bar">
+          <div className="kp-lifecycle-bar kp-config-save">
+            <span className="kp-config-when">저장하면 다음 턴부터 적용됩니다.</span>
             <span className="sr-only" role="status">
               ${activity === 'preview' ? '변경분 확인 중' : activity === 'apply' ? '설정 저장 중' : activity === 'readback' ? '저장한 설정 확인 중' : ''}
             </span>

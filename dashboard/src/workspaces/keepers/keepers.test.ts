@@ -5418,9 +5418,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const json = (data: unknown) =>
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
     let schemaCalls = 0
+    let readable = true
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/api/v1/config/schema')) {
+        if (!readable) return new Response('{}', { status: 503 })
         schemaCalls += 1
         return json({
           schema_version: 1,
@@ -5503,24 +5505,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     try {
       const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-      // Initial mount with ?section=sandbox selects sandbox_infra
-      await waitFor(() => {
-        expect(cfg.getByRole('tabpanel').contains(cfg.getByLabelText('keeper.sandbox_backend'))).toBe(true)
-      })
+      // The address asks for the sandbox, so that group takes the focus.
+      const sandboxGroup = () => cfg.getByLabelText('keeper.sandbox_backend').closest('[data-group]')
+      await waitFor(() => expect(document.activeElement).toBe(sandboxGroup()))
 
-      // User manually switches to Autonomy tab
-      fireEvent.click(cfg.getByRole('tab', { name: /Autonomy/ }))
-      await waitFor(() => {
-        expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
-      })
-
-      // Manual schema reload MUST stay on Autonomy (must NOT snap back to sandbox_infra)
-      fireEvent.click(cfg.getByRole('button', { name: '설정 새로고침' }))
+      // A reload or a save must not pull the person back to it.
+      const refresh = cfg.getByRole('button', { name: '설정 새로고침' })
+      refresh.focus()
+      fireEvent.click(refresh)
       await waitFor(() => expect(cfg.container.querySelector('[data-revision]')?.getAttribute('data-revision')).toBe('sha-2'))
       expect(schemaCalls).toBe(2)
-      expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).not.toBe(sandboxGroup())
 
-      // Saving a CAS patch on Autonomy MUST also stay on Autonomy
       const select = cfg.getByLabelText('언제 일하나') as HTMLSelectElement
       select.value = 'autonomous'
       fireEvent(select, new Event('change', { bubbles: true }))
@@ -5530,7 +5526,22 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       fireEvent.click(cfg.getByRole('button', { name: '저장' }))
       await waitFor(() => expect(cfg.container.querySelector('[data-revision]')?.getAttribute('data-revision')).toBe('sha-3'))
       expect(schemaCalls).toBe(3)
-      expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).not.toBe(sandboxGroup())
+
+      // The settings leave the page when they cannot be read after a save. Read again, they still do not pull.
+      readable = false
+      fireEvent.change(cfg.getByLabelText('언제 일하나'), { target: { value: 'manual' } })
+      await waitFor(() => expect((cfg.getByRole('button', { name: '저장' }) as HTMLButtonElement).disabled).toBe(false))
+      fireEvent.click(cfg.getByRole('button', { name: '저장' }))
+      await waitFor(() => expect(cfg.container.querySelector('[data-group]')).toBeNull())
+      readable = true
+      fireEvent.click(cfg.getByRole('button', { name: '설정 새로고침' }))
+      await waitFor(() => expect(cfg.container.querySelector('[data-group]')).not.toBeNull())
+      expect(document.activeElement).not.toBe(sandboxGroup())
+
+      act(() => { navigate('/keepers/code-reviewer-sister/config') })
+      act(() => { navigate('/keepers/code-reviewer-sister/config?section=sandbox') })
+      await waitFor(() => expect(document.activeElement).toBe(sandboxGroup()))
     } finally {
       act(() => { resetRouterForTests() })
     }

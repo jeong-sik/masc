@@ -1,7 +1,11 @@
 import { serializeConfigValue, type ConfigFieldSpec } from '../../api/config-schema'
+import { configChoiceWord } from '../../lib/config-choice-words'
 
 /** The model order a Keeper goes by, as the schema of a Keeper names it. */
 export const KEEPER_ORDER_FIELD = 'runtime.assignments.runtime'
+
+const PROFILE_FIELD = 'keeper.sandbox_profile'
+const NETWORK_FIELD = 'keeper.network_mode'
 
 // Retain the operator's text when a list is switched off, including a typed
 // empty list. Only the declaration below goes into a patch.
@@ -22,8 +26,8 @@ export function keeperValue(field: ConfigFieldSpec, draft?: KeeperFieldDraft): s
   // an explicit profile, network defaults follow that profile and an omitted
   // allow list means the full catalog. Compare drafts against the declaration.
   if (field.provenance === 'default'
-    && (field.full_key === 'keeper.sandbox_profile'
-      || field.full_key === 'keeper.network_mode'
+    && (field.full_key === PROFILE_FIELD
+      || field.full_key === NETWORK_FIELD
       || usesAllowList(field))) return null
   return field.current_value === null ? null : serializeConfigValue(field.current_value)
 }
@@ -56,6 +60,22 @@ export function optionalKeeperScalar(field: ConfigFieldSpec): boolean {
   }
 }
 
+/** The network each environment can give, as `network_mode_rejection` in `keeper_sandbox_profile_laws.ml` has it. */
+const NETWORK_OF: Readonly<Record<string, readonly string[]>> = {
+  docker: ['none', 'inherit'],
+  microvm: ['none', 'inherit', 'policy'],
+  remote_ssh: ['inherit'],
+}
+
+/** Whether a choice can go with the environment chosen on the same form. Everything can while none is chosen. */
+export function choiceFits(
+  field: ConfigFieldSpec, choice: string, fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>,
+): boolean {
+  if (field.full_key !== NETWORK_FIELD) return true
+  const profile = fields.find(({ full_key }) => full_key === PROFILE_FIELD)
+  return NETWORK_OF[(profile && keeperValue(profile, drafts[PROFILE_FIELD])) ?? '']?.includes(choice) ?? true
+}
+
 export interface KeeperFieldProblem {
   readonly field: ConfigFieldSpec
   readonly message: string
@@ -67,7 +87,7 @@ export function keeperBootProblems(
   fields: readonly ConfigFieldSpec[],
   drafts: Readonly<Record<string, KeeperFieldDraft>>,
 ): KeeperFieldProblem[] {
-  const profileField = fields.find((f) => f.full_key === 'keeper.sandbox_profile')
+  const profileField = fields.find((f) => f.full_key === PROFILE_FIELD)
   const profile = profileField && keeperValue(profileField, drafts[profileField.full_key])
   const switching = profileField && changedKeeperField(profileField, drafts[profileField.full_key])
   const problems: KeeperFieldProblem[] = []
@@ -81,6 +101,10 @@ export function keeperBootProblems(
     }
     if (field.full_key === 'keeper.sandbox_image' && (profile === 'docker' || profile === 'microvm') && empty) {
       problems.push({ field, message: 'Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요합니다.' })
+    }
+    const chosen = keeperValue(field, draft)
+    if (profile && chosen !== null && !choiceFits(field, chosen, fields, drafts)) {
+      problems.push({ field, message: `실행 환경이 「${configChoiceWord(PROFILE_FIELD, profile)}」이면 「${configChoiceWord(field.full_key, chosen)}」으로 시작할 수 없습니다.` })
     }
     if (field.full_key === 'keeper.remote_endpoint' && profile === 'remote_ssh' && empty) {
       problems.push({ field, message: '원격 SSH로 시작하려면 등록된 연결 이름이 필요합니다.' })

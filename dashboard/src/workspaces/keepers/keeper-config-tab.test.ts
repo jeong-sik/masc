@@ -129,7 +129,7 @@ describe('KeeperConfigTab multi-line instructions', () => {
     const editor = await view.findByRole('textbox', { name: '개별 지시문' })
     expect(view.getAllByRole('textbox')).toEqual([editor])
     expect(view.getAllByRole('region')[0]!.contains(editor)).toBe(true)
-    expect(view.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['기본', '컨텍스트'])
+    expect([...view.container.querySelectorAll<HTMLElement>('[data-group]')].map((group) => group.dataset.group)).toEqual(['keepers_autonomy', 'runtime_providers'])
     expect(view.queryByText('keeper.instructions')).toBeNull()
     fireEvent.click(view.getByTestId('keeper-config-show-keys'))
     expect(view.getByText('keeper.instructions')).toBeTruthy()
@@ -894,6 +894,8 @@ describe('Keeper connections', () => {
   })
 })
 
+const groups = (view: { readonly container: HTMLElement }) => [...view.container.querySelectorAll<HTMLElement>('[data-group]')]
+
 describe('KeeperConfigTab categories', () => {
   beforeEach(() => {
     resetAuthStateForTests()
@@ -908,7 +910,7 @@ describe('KeeperConfigTab categories', () => {
     resetRouterForTests()
   })
 
-  it('skips empty sections even on a deep link and preserves changes across the remaining panels', async () => {
+  it('skips empty groups even on a deep link and saves the changes of the others together', async () => {
     const voice = keeperField('voice_always_allow', 'boolean', false)
     const stats = keeperField('telemetry_feedback_enabled', 'boolean', true)
     const api = stubConfigApi({ readSchema: () => envelope({
@@ -922,26 +924,9 @@ describe('KeeperConfigTab categories', () => {
     }) })
     const { view, preview } = renderAlpha()
     const voiceSelect = await view.findByLabelText(nameOf(voice))
-    const tabs = view.getAllByRole('tab')
-    expect(tabs).toHaveLength(2)
-    const [first, last] = tabs
-    expect(first!.getAttribute('aria-controls')).toBe(view.getByRole('tabpanel').id)
+    expect(groups(view)).toHaveLength(2)
     fireEvent.change(voiceSelect, { target: { value: 'true' } })
-    first!.focus()
-    fireEvent.keyDown(first!, { key: 'ArrowLeft' })
-    expect(document.activeElement).toBe(last)
-    expect(first!.tabIndex).toBe(-1)
-    expect(last!.tabIndex).toBe(0)
-    expect(first!.getAttribute('aria-selected')).toBe('true')
-    fireEvent.keyDown(last!, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(first)
-    fireEvent.keyDown(first!, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(last)
-    fireEvent.click(last!)
-    expect(view.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(last!.id)
     fireEvent.change(view.getByLabelText(nameOf(stats)), { target: { value: 'false' } })
-    fireEvent.click(first!)
-    expect((view.getByLabelText(nameOf(voice)) as HTMLSelectElement).value).toBe('true')
     preview()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
       { op: 'set_bool', table: 'keeper', key: voice.key, full_key: voice.full_key, value: true },
@@ -949,7 +934,7 @@ describe('KeeperConfigTab categories', () => {
     ]))
   })
 
-  it('links visible labels and errors to their controls and lets a user correct a draft across tabs', async () => {
+  it('links visible labels and errors to their controls and lets a user correct a draft in another group', async () => {
     const size = keeperField('max_context_override', 'integer', 8192)
     const voice = keeperField('voice_always_allow', 'boolean', false)
     const api = stubConfigApi({ readSchema: () => envelope({
@@ -966,8 +951,6 @@ describe('KeeperConfigTab categories', () => {
     const description = input.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!)
     expect(description.some((node) => form.getByRole('alert').contains(node))).toBe(true)
     expect(description.some((node) => node.closest('.kp-config-info'))).toBe(true)
-    fireEvent.click(view.getByRole('tab', { name: /voice/ }))
-    expect(view.queryByLabelText(nameOf(size))).toBeNull()
     apply()
     expect(api.patchBodies).toHaveLength(0)
     fireEvent.click(view.getByRole('button', { name: /컨텍스트 크기.*수정/ }))
@@ -980,7 +963,7 @@ describe('KeeperConfigTab categories', () => {
     await waitFor(() => expect(api.patchBodies[0]?.changes).toMatchObject([{ full_key: size.full_key, value: 4096 }]))
   })
 
-  it('falls back when the selected section empties and shows new fields even in previously empty categories', async () => {
+  it('draws a group while it holds a field, also one that was empty before', async () => {
     const future = keeperField('future_option', 'string', 'original')
     let categories = [category('routing_failover', []), category('extra', [future])]
     const api = stubConfigApi({ readSchema: () => envelope({ ...CONTEXT_AND_ACTIVATION_SCHEMA, categories }) })
@@ -990,12 +973,12 @@ describe('KeeperConfigTab categories', () => {
     const kept = { ...keeperField('name', 'string', 'alpha'), writable: false }
     categories = [category('routing_failover', [kept]), category('extra', [])]
     fireEvent.click(reload)
-    await waitFor(() => expect(view.getByRole('tabpanel').textContent).toContain('alpha'))
+    await waitFor(() => expect(groups(view).map((group) => group.textContent)).toEqual([expect.stringContaining('alpha')]))
     expect(view.queryByLabelText(nameOf(future))).toBeNull()
     expect(view.queryByRole('button', { name: '저장' })).toBeNull()
     categories = [category('extra', [])]
     fireEvent.click(reload)
-    await waitFor(() => expect(view.queryByRole('tablist')).toBeNull())
+    await waitFor(() => expect(groups(view)).toEqual([]))
     expect(api.patchBodies).toHaveLength(0)
   })
 
@@ -1129,7 +1112,7 @@ describe('KeeperConfigTab categories', () => {
     expect(api.patchBodies).toHaveLength(1)
   })
 
-  it('keeps unsaved names when switching a list off, changing tabs and enabling it again', async () => {
+  it('keeps unsaved names when switching a list off and enabling it again', async () => {
     const tools = keeperField('attached_allow', 'string_list', ['a', 'b'], 'keeper.tools')
     const skills = { ...keeperField('names', 'string_list', [], 'keeper.skills'), provenance: 'default' }
     const api = stubConfigApi({ readSchema: () => envelope({
@@ -1137,17 +1120,14 @@ describe('KeeperConfigTab categories', () => {
       categories: [category('tools', [tools]), category('skills', [skills])],
     }) })
     const { view, preview } = renderAlpha()
-    const limit = () => fireEvent.click(view.getByRole('checkbox'))
     fireEvent.input(await view.findByLabelText(nameOf(tools)), { target: { value: 'a' } })
-    limit()
-    fireEvent.click(view.getByRole('tab', { name: /skills/ }))
-    limit()
+    const limit = (group: 0 | 1) => fireEvent.click(within(groups(view)[group]!).getByRole('checkbox'))
+    limit(0)
+    limit(1)
     fireEvent.input(view.getByLabelText(nameOf(skills)), { target: { value: 'review, net' } })
-    limit()
-    fireEvent.click(view.getByRole('tab', { name: /tools/ }))
-    limit()
-    fireEvent.click(view.getByRole('tab', { name: /skills/ }))
-    limit()
+    limit(1)
+    limit(0)
+    limit(1)
     preview()
     await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([
       { op: 'set_string_array', table: tools.table, key: tools.key, full_key: tools.full_key, value: ['a'] },
@@ -1177,6 +1157,43 @@ describe('KeeperConfigTab categories', () => {
       { op: 'remove', table: image.table, key: image.key, full_key: image.full_key },
       { op: 'set_string', table: endpoint.table, key: endpoint.key, full_key: endpoint.full_key, value: 'work' },
     ]))
+  })
+
+  it('offers the networks the chosen environment can give, and does not save one it cannot', async () => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
+    const network = { ...keeperField('network_mode', 'enum', 'none'), enum_values: ['none', 'inherit', 'policy'] }
+    const endpoint = keeperField('remote_endpoint', 'string', 'work')
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, endpoint])],
+    }) })
+    const { view, apply } = renderAlpha()
+    const select = () => view.getByLabelText(nameOf(network)) as HTMLSelectElement
+    const offered = () => [...select().options].filter((option) => option.value !== '' && !option.disabled).map((option) => option.value)
+    await waitFor(() => expect(offered()).toEqual(['none', 'inherit']))
+    fireEvent.change(view.getByLabelText(nameOf(profile)), { target: { value: 'remote_ssh' } })
+    expect(offered()).toEqual(['inherit'])
+    // The choice made before stays in view until the person makes another.
+    expect(select().value).toBe('none')
+    apply()
+    expect(api.patchBodies).toHaveLength(0)
+    fireEvent.change(select(), { target: { value: 'inherit' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toHaveLength(2))
+  })
+
+  it('saves another setting of a Keeper whose stored network does not go with its environment', async () => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
+    const network = { ...keeperField('network_mode', 'enum', 'policy'), enum_values: ['none', 'inherit', 'policy'] }
+    const image = keeperField('sandbox_image', 'string', 'base')
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, image])],
+    }) })
+    const { view, apply } = renderAlpha()
+    fireEvent.input(await view.findByLabelText(nameOf(image)), { target: { value: 'other' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([expect.objectContaining({ full_key: image.full_key, value: 'other' })]))
   })
 })
 
@@ -1373,17 +1390,13 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     expect(view.queryByRole('region', { name: 'Keeper 시크릿 환경변수' })).toBeNull()
 
     // Expanding reveals folded default fields cleanly.
-    const toggle = view.getByTestId('keeper-config-defaults-toggle')
-    expect(toggle.textContent).toContain('기본값 그대로인 설정 3개 펼치기')
-    fireEvent.click(toggle)
+    fireEvent.click(view.getAllByTestId('keeper-config-defaults-toggle')[0]!)
     expect(view.getByLabelText(nameOf(inheritedField))).toBeTruthy()
     expect(view.getByLabelText(nameOf(asShippedField))).toBeTruthy()
     expect(view.getByLabelText(nameOf(optionalField))).toBeTruthy()
 
-    // A category with only defaults says so when collapsed.
-    fireEvent.click(view.getAllByRole('tab')[1]!)
+    // Each group folds its own.
     expect(view.queryByLabelText(nameOf(untouchedCatField))).toBeNull()
-    expect(view.getByText('이 카테고리에는 기본값과 다른 개별 설정이 없습니다.')).toBeTruthy()
   })
 
   it('draws the settings again when the address drops ?section=connections', async () => {

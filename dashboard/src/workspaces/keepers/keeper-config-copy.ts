@@ -4,7 +4,8 @@ import { KEEPER_ORDER_FIELD } from './keeper-config-value'
 
 /** From when a Keeper reads a prompt text that was just saved. A Claude Code session keeps the text it started with
  *  until the client compacts it (`is_carried_on_resume` in keeper_official_client_host.mli). */
-export const PROMPT_USED_FROM = '저장하면 다음 턴부터 씁니다. Claude Code가 이어 가는 대화에서는 대화가 압축되거나 새로 시작할 때 바뀝니다.'
+const LATER_IN_CLAUDE_CODE = 'Claude Code가 이어 가는 대화에서는 대화가 압축되거나 새로 시작할 때 바뀝니다.'
+export const PROMPT_USED_FROM = `저장하면 다음 턴부터 씁니다. ${LATER_IN_CLAUDE_CODE}`
 
 // What a person opens a Keeper's settings for, first. The model order has a
 // card of its own, where a press is saved at once, and the server also sends
@@ -67,7 +68,7 @@ const keeperFields = new Map<string, FieldCopy>([
     label: '언제 일하나',
     description: '「직접 켤 때만」을 고르면 서버를 다시 켤 때 함께 켜지지 않습니다.',
   }],
-  ['keeper.instructions', { label: '개별 지시문', description: `공유 프롬프트 뒤에 붙습니다. ${PROMPT_USED_FROM}` }],
+  ['keeper.instructions', { label: '개별 지시문', description: `공유 프롬프트 뒤에 붙습니다. ${LATER_IN_CLAUDE_CODE}` }],
   ['keeper.mention_targets', { label: '멘션 이름', description: '보드에서 부를 이름을 쉼표로 구분하세요.' }],
   ['keeper.board_interests', {
     label: '보드 관심 주제',
@@ -75,7 +76,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.skills.names', { label: '스킬', description: '패키지 이름을 쉼표로 구분하세요.' }],
   ['keeper.sandbox_profile', { label: '실행 환경', description: 'Docker, microVM 또는 원격 SSH에서 명령을 실행합니다.' }],
-  ['keeper.network_mode', { label: '네트워크 접근', description: '원격 SSH는 「제한 없음」만, Docker는 「허용 목록만」을 뺀 둘만 됩니다.' }],
+  ['keeper.network_mode', { label: '네트워크 접근', description: '고른 실행 환경에서 되는 것만 나옵니다.' }],
   ['keeper.sandbox_image', { label: '샌드박스 이미지', description: 'Docker와 microVM은 등록된 이미지 이름이 필요합니다.' }],
   ['keeper.microvm_backend', {
     label: 'microVM 백엔드',

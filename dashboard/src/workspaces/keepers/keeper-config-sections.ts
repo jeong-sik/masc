@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react'
-import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
 import {
   serializeConfigValue,
   type ConfigCategorySpec,
@@ -8,14 +8,13 @@ import {
   type ConfigReloadScope,
 } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
 import { reloadScopeNotice } from '../settings/types'
 import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy } from './keeper-config-copy'
-import { changedKeeperField, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
+import { changedKeeperField, choiceFits, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
 import './keeper-config-sections.css'
 
 const TEXT_FIELD_ROWS = 8
@@ -38,13 +37,13 @@ function fieldSourceNote(source: ConfigProvenance): string | null {
   }
 }
 
-// Whether a change takes effect by itself is part of deciding to make it, so a
-// field that waits for a restart says so before preview. The other scopes
-// apply on their own and stay silent.
+// The save bar says a change is used from the next turn. A field that is used
+// at another time says so on its own row.
 function fieldReloadNotice(scope: ConfigReloadScope): ReturnType<typeof reloadScopeNotice> | null {
   switch (scope) {
-    case 'restart_required': return reloadScopeNotice(scope)
+    case 'restart_required':
     case 'hot_reload':
+      return reloadScopeNotice(scope)
     case 'next_turn':
       return null
   }
@@ -71,6 +70,8 @@ function renderFieldEditor(
   draft: KeeperFieldDraft | undefined,
   control: ControlAttributes,
   setDraft: (next: KeeperFieldDraft) => void,
+  /** Whether a choice of a list goes with what else is chosen. */
+  fits: (choice: string) => boolean,
 ) {
   const value = keeperValue(field, draft)
   const currentText = value ?? ''
@@ -92,7 +93,8 @@ function renderFieldEditor(
         </select>
       `
     case 'enum':
-    case 'runtime_target':
+    case 'runtime_target': {
+      const choices = kind.values.filter(fits)
       return html`
         <select
           className="kp-input"
@@ -103,10 +105,11 @@ function renderFieldEditor(
           ${(optional || value === null) && html`
             <option value="" disabled=${!optional}>${unsetLabel(field)}</option>
           `}
-          ${value !== null && !kind.values.includes(value) && html`<option disabled value=${value}>${configChoiceWord(field.full_key, value)}</option>`}
-          ${kind.values.map((v) => html`<option key=${v} value=${v}>${configChoiceWord(field.full_key, v)}</option>`)}
+          ${value !== null && !choices.includes(value) && html`<option disabled value=${value}>${configChoiceWord(field.full_key, value)}</option>`}
+          ${choices.map((v) => html`<option key=${v} value=${v}>${configChoiceWord(field.full_key, v)}</option>`)}
         </select>
       `
+    }
     case 'text':
       return html`
         <textarea
@@ -174,8 +177,10 @@ export function isKeeperFieldCustomized(
 
 interface KeeperConfigSectionsProps {
   readonly categories: readonly ConfigCategorySpec[]
-  readonly activeId: string
-  readonly onSelect: (id: string) => void
+  /** The group an address asked for. */
+  readonly askedFor: string | null
+  /** The group already brought into view for that address. The page keeps it, so settings that are read again do not pull the person back. */
+  readonly broughtTo: RefObject<string | null>
   readonly disabled: boolean
   readonly showKeys: boolean
   readonly drafts: Readonly<Record<string, KeeperFieldDraft>>
@@ -183,33 +188,41 @@ interface KeeperConfigSectionsProps {
   readonly onEdit: (key: string, value: KeeperFieldDraft) => void
 }
 
-export function KeeperConfigSections({ categories, activeId, onSelect, drafts, problems, onEdit, disabled, showKeys }: KeeperConfigSectionsProps) {
+/** The fields of this group stand right under the card's own title. */
+const UNDER_THE_CARD_TITLE = 'keepers_autonomy'
+
+/** Every group of a Keeper's settings, one under another: they are saved together, so they are read together. */
+export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, problems, onEdit, disabled, showKeys }: KeeperConfigSectionsProps) {
   const id = useId()
-  const active = categories.find((category) => category.id === activeId) ?? categories[0]
-  const tabs = useManualTabs(active?.id ?? '')
-  const [defaultsOpenByCat, setDefaultsOpenByCat] = useState<Readonly<Record<string, boolean>>>({})
+  const [openDefaults, setOpenDefaults] = useState<ReadonlySet<string>>(new Set())
   const pendingFocus = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (pendingFocus.current) {
       document.getElementById(pendingFocus.current)?.focus()
       pendingFocus.current = null
     }
-  }, [active, defaultsOpenByCat])
+  }, [openDefaults])
+  useEffect(() => {
+    if (askedFor === null || broughtTo.current === askedFor) return
+    broughtTo.current = askedFor
+    const group = document.getElementById(`${id}-group-${askedFor}`)
+    group?.focus({ preventScroll: true })
+    group?.scrollIntoView?.({ block: 'start' })
+  }, [id, askedFor, broughtTo])
   const focusProblem = (field: ConfigFieldSpec) => {
     const category = categories.find((entry) => entry.fields.includes(field))
     if (!category) return
     const target = `${id}-${field.full_key}`
-    setDefaultsOpenByCat((prev) => ({ ...prev, [category.id]: true }))
-    if (category === active && defaultsOpenByCat[category.id]) {
-      document.getElementById(target)?.focus()
-    } else {
+    const drawn = document.getElementById(target)
+    if (drawn) drawn.focus()
+    else {
       pendingFocus.current = target
-      if (category !== active) onSelect(category.id)
+      setOpenDefaults((prev) => new Set(prev).add(category.id))
     }
   }
-  if (!active) return html`<div className="kp-empty" role="status">이 Keeper에 표시할 설정이 없습니다.</div>`
+  const allFields = categories.flatMap(({ fields }) => fields)
+  if (categories.length === 0) return html`<div className="kp-empty" role="status">이 Keeper에 표시할 설정이 없습니다.</div>`
 
-  const defaultsOpen = defaultsOpenByCat[active.id] ?? false
   const renderFieldRow = (field: ConfigFieldSpec) => {
     const key = field.full_key
     const draft = drafts[key]
@@ -252,50 +265,28 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
           `}
         </div>
         ${field.writable
-          ? renderFieldEditor(field, draft, control, (next) => onEdit(key, next))
+          ? renderFieldEditor(field, draft, control, (next) => onEdit(key, next), (choice) => choiceFits(field, choice, allFields, drafts))
           : html`<span className="kp-pill">읽기 전용 (${serializeConfigValue(field.current_value) || '없음'})</span>`}
       </div>
     `
   }
 
-  // While the defaults fold is open, partition by static customization state
-  // so typing into a default field never moves the row and steals focus.
-  const openFields: ConfigFieldSpec[] = []
-  const foldedFields: ConfigFieldSpec[] = []
-  for (const field of active.fields) {
-    const promoted = isKeeperFieldCustomized(field, defaultsOpen ? undefined : drafts[field.full_key])
-    if (promoted || ALWAYS_SHOWN.has(field.full_key)) openFields.push(field)
-    else foldedFields.push(field)
-  }
-
-  return html`
-    <fieldset className="kp-config-sections" disabled=${disabled} aria-busy=${disabled}>
-      <div className="kp-config-tabs" ...${tabs.list} aria-label="설정 카테고리">
-        ${categories.map((category) => {
-          const edited = category.fields.some((field) => changedKeeperField(field, drafts[field.full_key]))
-          return html`
-            <button
-              key=${category.id}
-              type="button"
-              className="kp-tab"
-              ...${tabs.tab(category.id)}
-              onClick=${() => onSelect(category.id)}
-            >
-              ${keeperCategoryTitle(category)}
-              ${edited && html`
-                <span className="kp-config-edit" aria-hidden="true" title="저장 전">●</span>
-                <span className="sr-only">저장 전</span>
-              `}
-            </button>
-          `
-        })}
-      </div>
-      <div ...${tabs.panel}>
-        ${openFields.map(renderFieldRow)}
-        ${openFields.length === 0 && foldedFields.length > 0 && !defaultsOpen && html`
-          <p className="kp-config-empty-custom">이 카테고리에는 기본값과 다른 개별 설정이 없습니다.</p>
-        `}
-        ${foldedFields.length > 0 && html`
+  const renderGroup = (category: ConfigCategorySpec) => {
+    const defaultsOpen = openDefaults.has(category.id)
+    // While the defaults fold is open, partition by static customization state
+    // so typing into a default field never moves the row and steals focus.
+    const shown: ConfigFieldSpec[] = []
+    const folded: ConfigFieldSpec[] = []
+    for (const field of category.fields) {
+      const promoted = isKeeperFieldCustomized(field, defaultsOpen ? undefined : drafts[field.full_key])
+      if (promoted || ALWAYS_SHOWN.has(field.full_key)) shown.push(field)
+      else folded.push(field)
+    }
+    return html`
+      <section key=${category.id} id=${`${id}-group-${category.id}`} tabIndex=${-1} className="kp-config-group" aria-label=${keeperCategoryTitle(category)} data-group=${category.id}>
+        ${category.id !== UNDER_THE_CARD_TITLE && html`<h4>${keeperCategoryTitle(category)}</h4>`}
+        ${shown.map(renderFieldRow)}
+        ${folded.length > 0 && html`
           <div className="kp-config-defaults-section" data-testid="keeper-config-defaults-disclosure">
             <div className="kp-config-defaults-head">
               <button
@@ -303,19 +294,30 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
                 className="kp-config-defaults-toggle"
                 aria-expanded=${defaultsOpen ? 'true' : 'false'}
                 data-testid="keeper-config-defaults-toggle"
-                onClick=${() => setDefaultsOpenByCat((prev) => ({ ...prev, [active.id]: !defaultsOpen }))}
+                onClick=${() => setOpenDefaults((prev) => {
+                  const next = new Set(prev)
+                  if (defaultsOpen) next.delete(category.id)
+                  else next.add(category.id)
+                  return next
+                })}
               >
                 <${Plus} size=${14} aria-hidden="true" />
                 <span>${defaultsOpen
-                  ? `기본값 그대로인 설정 ${foldedFields.length}개 접기`
-                  : `기본값 그대로인 설정 ${foldedFields.length}개 펼치기`}</span>
+                  ? `기본값 그대로인 설정 ${folded.length}개 접기`
+                  : `기본값 그대로인 설정 ${folded.length}개 펼치기`}</span>
               </button>
-              ${!defaultsOpen && html`<span className="kp-config-defaults-names">${foldedFields.map((field) => keeperFieldCopy(field).label).join(', ')}</span>`}
+              ${!defaultsOpen && html`<span className="kp-config-defaults-names">${folded.map((field) => keeperFieldCopy(field).label).join(', ')}</span>`}
             </div>
-            ${defaultsOpen && foldedFields.map(renderFieldRow)}
+            ${defaultsOpen && folded.map(renderFieldRow)}
           </div>
         `}
-      </div>
+      </section>
+    `
+  }
+
+  return html`
+    <fieldset className="kp-config-sections" disabled=${disabled} aria-busy=${disabled}>
+      ${categories.map(renderGroup)}
       ${problems.length > 0 && html`
         <div className="ap-error" role="alert">
           ${problems.map(({ field, message }) => html`

@@ -469,9 +469,8 @@ let test_runtime_inventory_reports_transport_kind () =
 ;;
 
 (* /api/v1/providers is a member read, so a provider row says which kind of
-   credential it has and never where it lives (RFC
-   operator-quota-under-accounts §4.2): the variable name and the key file
-   path are on the admin route only. *)
+   credential it has and never where it lives: the variable name and the key
+   file path are on the admin route only. *)
 let test_runtime_inventory_hides_where_credentials_live () =
   let env_key = "MASC_TEST_INVENTORY_HIDDEN_ENV_5E1C" in
   Masc_test_deps.with_process_env env_key (Some "fixture-inventory-key") @@ fun () ->

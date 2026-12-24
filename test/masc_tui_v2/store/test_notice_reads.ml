@@ -79,11 +79,10 @@ let reads_runtime_accounts cmds =
       | _ -> false)
     (Cmd.flatten cmds)
 
-(* RFC operator-quota-under-accounts §4.2: the operator's account usage is an
-   admin read. A usage, config or standing notice re-reads it on the views
-   that draw it, for an admin only; a worker's session never asks for it. The
-   account read carries the standing the server decides (RFC quotas D4), so a
-   standing notice moves it. *)
+(* The operator's account usage is an admin read. A usage, config or standing
+   notice re-reads it on the views that draw it, for an admin only; a worker's
+   session never asks for it. The account read carries the standing the server
+   decides (RFC quotas D4), so a standing notice moves it. *)
 let test_usage_notices_read_accounts_for_admins_only () =
   List.iter
     (fun dataset ->

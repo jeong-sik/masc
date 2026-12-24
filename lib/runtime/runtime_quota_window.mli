@@ -280,7 +280,7 @@ val owner : scope -> owner
 val scope_of_person_api_key : Authz_types.Provider_account_id.t -> scope
 (** Quota charged to one person's API key on a template provider. Two people
     on the same template, or an operator row with the template's id, never
-    share this scope (RFC operator-quota-under-accounts §4.1). *)
+    share this scope. *)
 
 val scope_of_key_file : string -> scope
 (** Quota charged to the key at this file location. *)

@@ -565,8 +565,8 @@ let test_person_side_table () =
               "http_read_of_runtime returns None for person runtime"
               true
               (Option.is_none (Runtime_provider_usage_read.http_read_of_runtime rt3));
-            (* RFC operator-quota-under-accounts §4.1: the operator's own scope
-               still records while the process serves several accounts. *)
+            (* The operator's own scope still records while the process serves
+               several accounts. *)
             let operator_scope =
               Runtime_quota_window.scope_of_claude_code_home (Some operator_home)
             in

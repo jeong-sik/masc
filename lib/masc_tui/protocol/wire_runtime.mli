@@ -10,7 +10,7 @@ val runtime_resolved_path : string
 
 val runtime_accounts_path : string
 (** [GET /graphql] of [Query.runtimeAccounts]: the operator's accounts and
-    their usage windows. Admin only (RFC operator-quota-under-accounts §4.2). *)
+    their usage windows. Admin only. *)
 
 val runtime_config_raw_path : string
 val runtime_config_raw_read_path : string

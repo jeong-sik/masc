@@ -6682,8 +6682,8 @@ let test_account_cost_state_credit_and_quota () =
     (a2.credential_state = Some Wire_runtime.Credential_client_managed);
   Alcotest.(check string) "claude_code 100% + overage cost_state"
     "Overage active" (Format_val.format_cost a2.cost_state ~lang:Say.Lang_en);
-  (* RFC operator-quota-under-accounts `4.2: each account names where its
-     credential lives and which runtimes use it. *)
+  (* Each account names where its credential lives and which runtimes use
+     it. *)
   Alcotest.(check bool) "openai names its environment variable" true
     (a0.credential_source = Wire_runtime.Source_env "OPENAI_API_KEY");
   Alcotest.(check bool) "xai names its key file" true

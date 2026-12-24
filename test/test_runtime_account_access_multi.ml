@@ -1829,11 +1829,10 @@ streaming = true
                    (Access.is_person_api sealed)
                | _ -> Alcotest.fail "expected Agent_core execution from HTTP of_person_binding");
               Alcotest.(check string) "HTTP binding keeps its template provider ID" "local" http_rt.provider.id;
-              (* RFC operator-quota-under-accounts §4.1: a person's API key
-                 carries its own quota scope. A production person runtime
-                 comes from [of_person_template], which renames the template
-                 row to the account id; that row id told nothing about whose
-                 key it was, so [record] could not refuse it. *)
+              (* A person's API key carries its own quota scope. A production
+                 person runtime comes from [of_person_template], which renames
+                 the template row to the account id; that row id told nothing
+                 about whose key it was, so [record] could not refuse it. *)
               let person_http account =
                 match
                   Runtime_person_template.of_person_template

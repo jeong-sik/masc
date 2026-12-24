@@ -206,8 +206,7 @@ let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
   | None -> []
   | Some snap ->
       (* The account read lists the runtimes that use the account; the
-         runtime document names no account (RFC operator-quota-under-accounts
-         §4.2). *)
+         runtime document names no account. *)
       List.filter
         (fun (r : Wire_runtime.runtime_option) -> List.mem r.id acct.runtime_ids)
         snap.runtimes

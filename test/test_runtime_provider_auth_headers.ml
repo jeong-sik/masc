@@ -4026,7 +4026,7 @@ let check_selected_dashboard_probe ?declared_auth_kind ?hidden ?credential_requi
   Option.iter (fun expected -> check string "auth kind names the declared kind"
     expected row.auth_kind) declared_auth_kind;
   (* A member reads the probe rows: where the credential lives is an admin
-     read (RFC operator-quota-under-accounts §4.2). *)
+     read. *)
   Option.iter (fun name ->
     check bool "the probe never says where the credential lives" false
       (probe_mentions probe name)) hidden;

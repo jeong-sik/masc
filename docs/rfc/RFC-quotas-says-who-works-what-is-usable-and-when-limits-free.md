@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-09
 updated: 2026-12-23
 author: claude
-related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quota-under-accounts", "provider-path-rest"]
+related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "provider-path-rest"]
 ---
 
 # RFC quotas-says-who-works-what-is-usable-and-when-limits-free: Quotas 는 누가 일하는지, 무엇을 쓸 수 있는지, 한도가 언제 풀리는지를 탭 셋으로 나눠 보인다
@@ -176,7 +176,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
   - 호스트 키·CLI OAuth·제공사 인벤토리(Admin) → Settings 의 새 섹션 「제공자」.
   - 막힘(인증·키 없음) 줄에는 그 계정 설정으로 가는 링크 하나만 둔다.
 - 누가 무엇을 보나. 출처의 권한을 그대로 따른다.
-  - accounts·사용량 기록·metrics 는 Admin 만 읽는다(`server_provider_usage_history.ml:13`, `server_routes_http_routes_provider_runs.ml:204`). 그래서 계정 줄, 한도 탭, 사용량 탭은 Admin 만 본다(operator-quota-under-accounts).
+  - accounts·사용량 기록·metrics 는 Admin 만 읽는다(`server_provider_usage_history.ml:13`, `server_routes_http_routes_provider_runs.ml:204`). 그래서 계정 줄, 한도 탭, 사용량 탭은 Admin 만 본다.
   - 구성원은 지금 탭의 Keeper 줄(turns 응답이 그 사람에게 주는 Keeper)과 Account 「제공자 계정」 탭의 자기 구독을 본다.
 
 ### D2 지금 도는 것
@@ -606,7 +606,7 @@ Keeper       확인된 계정 없음 e
 
 - 후보의 순서는 그대로다. Q1의 이유 없는 거절과 재개 시각 없는 결제 거절은 같은 계정에서 최소 요청으로 확인한다. 이미 관측한 거절이 반복되면 턴의 요청을 보내지 않는다. R 층은 같은 입력에 같은 순서를 내는 규칙을 증명된 함수로 옮긴다.
 - Keeper 흐름에 누적 턴·시간·토큰·비용 게이트를 두지 않는다(헌법 `budget_gate`). 이 RFC 의 숫자는 모두 보이기만 한다.
-- 운영자 계정 한도를 Admin 만 읽는 규칙(operator-quota-under-accounts)은 그대로다.
+- 운영자 계정 한도를 Admin 만 읽는 규칙은 그대로다.
 
 ## 6. 운영자가 정한 것 (12-09)
 

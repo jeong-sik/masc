@@ -147,10 +147,9 @@ let may_read_own_providers ~force (m : Model.t) =
   Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
   && (force || Option.is_none m.account.own_provider_forbidden)
 
-(* The operator's account usage, current and history, is admin only (RFC
-   operator-quota-under-accounts §4.2). A session that may not read it asks
-   for nothing, so no view waits on a GET the RBAC filter would drop; the
-   view says why instead. *)
+(* The operator's account usage, current and history, is admin only. A
+   session that may not read it asks for nothing, so no view waits on a GET
+   the RBAC filter would drop; the view says why instead. *)
 let add_runtime_accounts ~force (m : Model.t) acc =
   add_if
     (Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_accounts

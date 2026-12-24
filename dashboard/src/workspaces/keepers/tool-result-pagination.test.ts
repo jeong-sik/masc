@@ -517,7 +517,7 @@ describe('A stored reference in the chat tool card', () => {
       keeper, execution_id: executionId, state: 'unavailable', reason: 'original_not_retained',
     }))
     const entry: KeeperToolCallEntry = {
-      ts: 1, record_kind: 'tool_call', keeper, tool, duration_ms: 12, wire_outcome: 'ok', disposition: 'completed',
+      ts: 1, record_kind: 'tool_call', keeper, tool, duration_ms: 12, outcome: 'succeeded',
       execution_id: executionId, input: {}, output: 'inline preview',
     }
     const detail = render(html`<${KeeperToolCallInspector} keeperName=${keeper} ownership=${{ kind: 'operator' }} entry=${entry} />`)
@@ -706,7 +706,7 @@ describe('Private native images in the original tool result', () => {
 
   function inspector() {
     const entry: KeeperToolCallEntry = {
-      ts: 1, record_kind: 'tool_call', keeper, tool, duration_ms: 12, wire_outcome: 'ok', disposition: 'completed',
+      ts: 1, record_kind: 'tool_call', keeper, tool, duration_ms: 12, outcome: 'succeeded',
       execution_id: executionId, input: {}, output: content,
     }
     return render(html`<${KeeperToolCallInspector} keeperName=${keeper} ownership=${{ kind: 'operator' }} entry=${entry} />`)
@@ -1603,8 +1603,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       keeper: 'code-reviewer-sister',
       tool: 'Read',
       duration_ms: 42,
-      wire_outcome: 'ok',
-      disposition: 'completed',
+      outcome: 'succeeded',
       execution_id: 'exec-inspect-1',
       turn: 7,
       result_bytes: 32_768,
@@ -1831,8 +1830,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       keeper: 'code-reviewer-sister',
       tool: 'Execute',
       duration_ms: 88,
-      wire_outcome: 'ok',
-      disposition: 'completed',
+      outcome: 'succeeded',
       execution_id: 'exec-insp-409',
       input: { command: 'echo hi' },
       output: 'preview',
@@ -1948,8 +1946,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       keeper: 'code-reviewer-sister',
       tool: 'Read',
       duration_ms: 15,
-      wire_outcome: 'ok',
-      disposition: 'completed',
+      outcome: 'succeeded',
       execution_id: 'exec-switch-a',
       result_bytes: 18,
       input: { path: 'a.txt' },
@@ -1961,8 +1958,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       keeper: 'code-reviewer-sister',
       tool: 'Grep',
       duration_ms: 21,
-      wire_outcome: 'ok',
-      disposition: 'completed',
+      outcome: 'succeeded',
       execution_id: 'exec-switch-b',
       result_bytes: 20,
       input: { pattern: 'foo' },

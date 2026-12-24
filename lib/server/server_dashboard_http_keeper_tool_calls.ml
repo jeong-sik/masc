@@ -5,6 +5,18 @@ module Http = Http_server_eio
 let standard_cache_ttl_s = Server_dashboard_http_core_cache.standard_cache_ttl_s
 let freshness_slo_s = Server_dashboard_http_core_cache.freshness_slo_s
 
+(* The row a client reads. The server judges the outcome from the record's
+   disposition and wire outcome, so no client classifies those words itself. *)
+let public_row row =
+  match Keeper_tool_definition_source.annotate_row row with
+  | `Assoc fields ->
+    let outcome =
+      Tool_result.recorded_call_outcome_to_string (Tool_result.recorded_call_outcome row)
+    in
+    `Assoc (("outcome", `String outcome) :: fields)
+  | other -> other
+;;
+
 let keeper_tool_call_lookup_response ~config ~keeper_name req =
   let query = Uri.query (Uri.of_string req.Httpun.Request.target) in
   let execution_parameters =
@@ -43,7 +55,7 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
             `Assoc
               [ "keeper", `String keeper_name
               ; "execution_id", `String execution_id
-              ; "entry", Keeper_tool_definition_source.annotate_row row
+              ; "entry", public_row row
               ])
        | Ok (_ :: _ :: _) ->
          error `Conflict
@@ -102,7 +114,7 @@ let keeper_tool_call_lookup_response ~config ~keeper_name req =
           Some (`OK, `Assoc
             [ "keeper", `String keeper_name
             ; "requested_execution_ids", `List (List.map (fun id -> `String id) execution_ids)
-            ; "entries", `List (List.map Keeper_tool_definition_source.annotate_row rows)
+            ; "entries", `List (List.map public_row rows)
             ])))
   | (_ :: _ :: _ | [ _, ([] | _ :: _ :: _) ]), [] ->
     error `Bad_request
@@ -200,7 +212,7 @@ let handle_calls_get state req reqd name =
               `Service_unavailable,
               tool_call_store_unavailable_json ~keeper_name:name detail
             | Ok { rows; period; window } ->
-            let entries = List.map Keeper_tool_definition_source.annotate_row rows in
+            let entries = List.map public_row rows in
             let { Keeper_tool_call_view.latest_ts
                 ; latest_age_s
                 ; coverage_gaps

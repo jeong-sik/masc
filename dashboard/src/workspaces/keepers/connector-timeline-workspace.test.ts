@@ -162,15 +162,15 @@ function network(options: {
         periods.push(`${keeper}:${from}-${until}`)
         return Response.json({ keeper, health: 'ok', window: { truncated: false }, entries: [
           { record_kind: 'tool_call', keeper, tool: 'github_get_pr_info', ts: Number(from) + 1,
-            execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
+            execution_id: 'shared', outcome: 'succeeded', duration_ms: 15, output: 'clipped preview' },
         ] })
       }
       return Response.json({
         keeper, health: 'ok', entries: [
           { record_kind: 'tool_call', keeper, tool: 'github_get_pr_info', ts: keeper === 'studio' ? 300 : 100,
-            input: options.githubInput, task_id: options.githubTask, execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
-          { record_kind: 'tool_call', keeper, tool: 'notion_misc', ts: 200, wire_outcome: 'error', output: 'lookup error' },
-          { record_kind: 'tool_call', keeper, tool: 'notgithub_fake', ts: 201, wire_outcome: 'ok', output: 'unrelated' },
+            input: options.githubInput, task_id: options.githubTask, execution_id: 'shared', outcome: 'succeeded', duration_ms: 15, output: 'clipped preview' },
+          { record_kind: 'tool_call', keeper, tool: 'notion_misc', ts: 200, outcome: 'failed', output: 'lookup error' },
+          { record_kind: 'tool_call', keeper, tool: 'notgithub_fake', ts: 201, outcome: 'succeeded', output: 'unrelated' },
           ...(options.full ? Array.from({ length: 47 }, () => ({ keeper, record_kind: 'lifecycle_event' })) : []),
         ],
       })
@@ -1435,7 +1435,7 @@ describe('Keeper workspace connector timeline', () => {
       return Response.json({ keeper: 'studio', health: 'ok',
         window: { scope: 'turn', from: turn.from, until: turn.until, truncated: false, clock_reversed: false }, entries: [
           { record_kind: 'tool_call', keeper: 'studio', tool: 'github_get_pr_info', ts: 150,
-            execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
+            execution_id: 'shared', outcome: 'succeeded', duration_ms: 15, output: 'clipped preview' },
         ] })
     } })
     resetRouterForTests(connectorTimelinePath(turn))
@@ -1485,7 +1485,7 @@ describe('Keeper workspace connector timeline', () => {
       window: { scope: 'turn', from: target.from, until: target.until, truncated: false, clock_reversed: false },
       entries: [{
         record_kind: 'tool_call', keeper: target.keeper, ts: 150, duration_ms: 7,
-        wire_outcome: 'ok', output: 'done', tool, execution_id,
+        outcome: 'succeeded', output: 'done', tool, execution_id,
       }],
     })
     const turns: string[] = []

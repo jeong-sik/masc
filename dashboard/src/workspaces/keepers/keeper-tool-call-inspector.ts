@@ -255,7 +255,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   const effectiveOutput = hydratedLoaded
     ? (resultState.displayContent ?? '')
     : previewOutput
-  const outcomeTone = recordedToolOutcomeTone(entry, hydratedLoaded && resultState.isError)
+  const outcomeTone = recordedToolOutcomeTone(entry.outcome, hydratedLoaded && resultState.isError)
   const progressText = formatToolResultProgress(resultState ?? undefined)
   const previewTruncated = isPreviewTruncated(entry)
   const completeOutput = hydratedLoaded ? resultState.eof && !resultState.isBinary : !previewTruncated
@@ -358,7 +358,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
       <div className="kp-pill-row" data-testid="tool-call-inspector-meta">
         <span className="kp-pill" data-tone="info">${entry.tool}</span>
         <span className="kp-pill" data-tone=${outcomeTone}>
-          ${entry.disposition ?? entry.wire_outcome}
+          ${entry.outcome}
         </span>
         <span className="kp-pill">${Math.round(entry.duration_ms)}ms</span>
         ${entry.failure_class && html`

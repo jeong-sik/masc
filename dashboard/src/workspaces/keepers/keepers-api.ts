@@ -94,22 +94,14 @@ import {
 } from '../../core/resource-cache'
 import { readCandleAccountRevision } from '../../lib/candle-observation'
 import { isKeeperEquipment, isPortraitItem, isPortraitSlot, readKeeperPortrait, type KeeperEquipment, type KeeperPortraitStyle, type KeeperScene } from '../../lib/keeper-portrait'
-import { recordedToolOutcome } from '../../lib/recorded-tool-outcome'
+import { readRecordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 
-/**
- * Maps a recorded keeper tool-call row to a UI status pill tone using the
- * shared `recordedToolOutcome` SSOT (`disposition` first, falling back to
- * `wire_outcome` when `disposition` is absent).
- */
+/** The tone of a recorded tool call's outcome. */
 export function recordedToolOutcomeTone(
-  entry: { readonly disposition?: string; readonly wire_outcome?: string },
+  outcome: RecordedToolOutcome,
   hydratedError = false,
 ): 'ok' | 'warn' | 'bad' {
   if (hydratedError) return 'bad'
-  const normalized: Record<string, unknown> = {}
-  if (entry.disposition !== undefined) normalized.disposition = entry.disposition
-  if (entry.wire_outcome !== undefined) normalized.wire_outcome = entry.wire_outcome
-  const outcome = recordedToolOutcome(normalized)
   if (outcome === 'failed' || outcome === 'malformed') return 'bad'
   if (outcome === 'deferred' || outcome === 'unsettled') return 'warn'
   return 'ok'
@@ -4004,14 +3996,7 @@ export function fetchKeeperToolCallsApi(
             keeper: asStr(item.keeper) ?? keeper,
             tool: asStr(item.tool) ?? 'unknown',
             duration_ms: asNum(item.duration_ms) ?? 0,
-            // Keep presence and spelling intact for recordedToolOutcome.
-            // Dropping a malformed decision can promote an approval to success.
-            wire_outcome: !Object.hasOwn(item, 'wire_outcome') ? 'unknown'
-              : typeof item.wire_outcome === 'string' ? item.wire_outcome : 'malformed',
-            ...(Object.hasOwn(item, 'disposition') && {
-              disposition: item.disposition === 'completed' || item.disposition === 'deferred' || item.disposition === 'failed'
-                ? item.disposition : 'malformed',
-            }),
+            outcome: readRecordedToolOutcome(item.outcome),
             failure_class: asStr(item.failure_class) ?? undefined,
             execution_id: asStr(item.execution_id) ?? undefined,
             ...(item.has_mcp_view === true && { hasMcpView: true }),

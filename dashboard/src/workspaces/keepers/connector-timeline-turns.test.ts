@@ -12,7 +12,7 @@ const jira: IdentityConnection = { providerId: 'atlassian', providerLabel: 'Atla
 const source: TimelineSource = { name: 'digest', ownership: { kind: 'operator' }, connections: [jira] }
 const fingerprint = (n: number) => n.toString(16).padStart(64, '0')
 const call = (ts: number, turn: number | undefined, input: number, extra: Partial<KeeperToolCallEntry> = {}): KeeperToolCallEntry => ({
-  ts, keeper: 'digest', tool: 'atlassian_searchJiraIssuesUsingJql', record_kind: 'tool_call', duration_ms: 20, wire_outcome: 'ok',
+  ts, keeper: 'digest', tool: 'atlassian_searchJiraIssuesUsingJql', record_kind: 'tool_call', duration_ms: 20, outcome: 'succeeded',
   execution_id: `exec-${ts}`, input: { jql: `q${input}` }, output: null,
   ...(turn !== undefined && { keeper_turn_id: turn, input_fingerprint: fingerprint(input) }), ...extra,
 })
@@ -24,7 +24,7 @@ describe('Connector calls by Keeper turn', () => {
   // Newest first, as the timeline lists them: turn 8 made three calls, turn 7
   // made two, and a call without a recorded turn stays on its own line.
   const rows = connectorCalls(source, [
-    call(at + 62, 8, 1), call(at + 61, 8, 2), call(at + 60, 8, 3, { wire_outcome: 'error' }),
+    call(at + 62, 8, 1), call(at + 61, 8, 2), call(at + 60, 8, 3, { outcome: 'failed' }),
     call(at + 30, undefined, 9),
     call(at + 2, 7, 1), call(at + 1, 7, 2),
   ])

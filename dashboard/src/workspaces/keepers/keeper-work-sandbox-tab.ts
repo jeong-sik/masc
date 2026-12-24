@@ -477,8 +477,8 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
       header: 'Outcome',
       width: '7rem',
       cell: (r) => html`
-        <span className="kp-pill" data-tone=${recordedToolOutcomeTone(r)}>
-          ${r.disposition ?? r.wire_outcome}
+        <span className="kp-pill" data-tone=${recordedToolOutcomeTone(r.outcome)}>
+          ${r.outcome}
         </span>
       `,
     },

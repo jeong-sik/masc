@@ -21,7 +21,7 @@ const second = attachment('b', 'Second.png')
 function inspect(tool: string, output: unknown) {
   const entry: KeeperToolCallEntry = {
     keeper: 'studio', ts: 1, record_kind: 'tool_call', tool, duration_ms: 20,
-    wire_outcome: 'ok', disposition: 'completed', input: {}, output,
+    outcome: 'succeeded', input: {}, output,
   }
   return render(html`<${KeeperToolCallInspector} keeperName="studio" ownership=${{ kind: 'operator' }} entry=${entry} />`)
 }

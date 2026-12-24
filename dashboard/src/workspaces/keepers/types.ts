@@ -3,6 +3,7 @@ import type { OAuthClientSetup } from '../../lib/oauth-client-setup'
 import type { OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { DiscordReplyOrigin } from './discord-reply'
 import type { ToolPresentationPage } from './tool-result-presentation'
+import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 /**
  * Keepers Workspace wire types (#36).
  */
@@ -475,9 +476,7 @@ export interface KeeperToolCallEntry {
   readonly keeper: string
   readonly tool: string
   readonly duration_ms: number
-  readonly wire_outcome: string
-  /** Only an absent decision permits a fallback to the wire outcome. */
-  readonly disposition?: 'completed' | 'deferred' | 'failed' | 'malformed'
+  readonly outcome: RecordedToolOutcome
   readonly failure_class?: string
   readonly execution_id?: string
   readonly trace_id?: string

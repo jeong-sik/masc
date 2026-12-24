@@ -1418,8 +1418,8 @@ let test_a_lane_read_names_the_installation_it_shows () =
       | Some writers -> List.map (fun writer ->
           Yojson.Safe.to_string (Outside_text_writer.identity_to_json writer)) writers in
     let unknown = {|{"kind":"unknown"}|} in
-    let shown tool = Yojson.Safe.to_string (`Assoc ["kind",`String "addon_output";
-      "installation",`String id;"output",`String tool]) in
+    let shown ?(of_ = id) tool = Yojson.Safe.to_string (`Assoc ["kind",`String "addon_output";
+      "installation",`String of_;"output",`String tool]) in
     let names_it stage = List.iter (fun tool ->
       check (Alcotest.list string) (stage ^ ": " ^ tool) [unknown;shown tool]
         (read tool ["instance_id",`String id])) ["masc_lane_inspect";"masc_lane_slice"] in
@@ -1434,9 +1434,15 @@ let test_a_lane_read_names_the_installation_it_shows () =
       [unknown] (before_the_row rows_only);
     check (Alcotest.list string) "the coverage it reported is its text"
       [unknown;shown "masc_lane_slice"] (before_the_row id);
+    let failed = attach config dir "error" in
+    await_phase clock config failed "failed";
+    check (Alcotest.list string) "a range without rows tells why a worker failed"
+      [unknown;shown ~of_:failed "masc_lane_slice"] (before_the_row failed);
+    check (Alcotest.list string) "a listing tells it too"
+      [unknown;shown ~of_:failed "masc_lane_inspect"] (read "masc_lane_inspect" []);
     List.iter (fun instance ->
       detach config instance;
-      await_phase clock config instance "detached") [rows_only;id];
+      await_phase clock config instance "detached") [rows_only;failed;id];
     Runtime.For_testing.reset ();
     names_it "its records after a restart")
 

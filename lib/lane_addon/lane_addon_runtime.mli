@@ -125,10 +125,12 @@ val dispatch_attributed : ?caller:string -> ?access:Lane_addon_sources.access ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->
   config:Workspace.config -> operation:operation -> Yojson.Safe.t ->
   (Yojson.Safe.t * string list, error) result
-(** {!dispatch}, with the installations whose rows, records or receipts the
-    answer of an [Inspect], [Inspect_live], [Slice] or [Action_status] shows.
-    Each goes by the id its worker is started with: its declaration's, or its
-    instance's for one attached by hand. Every other operation names none. *)
+(** {!dispatch}, with the installations whose text the answer holds: the rows,
+    records or receipts that an [Inspect], [Inspect_live], [Slice] or
+    [Action_status] shows, and the failure of a running worker that a [Slice] or
+    a [List_live] tells. Each goes by the id its worker is started with: its
+    declaration's, or its instance's for one attached by hand. Every other
+    operation names none. *)
 type patchbay_host_action = {
   identity : Lane_webhook_config.identity;
   configuration_revision : string;

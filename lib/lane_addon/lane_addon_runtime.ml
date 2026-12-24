@@ -878,6 +878,11 @@ let status_coverage e = {
     | Failed message -> Some message
     | Detaching -> Some "cleanup pending; environment owners continue"
     | Detached -> Some "detached; history retained") }
+(* Why a worker failed can be its own text, and both the phase and the status
+   tell it. *)
+let tells_a_failure e = match phase_of e with
+  | Failed _ -> true
+  | Attached | Observing | Detaching | Detached -> false
 let visibility_covers consumer producer = match consumer, producer with
   | Operator_only, _ | _, Shared -> true
   | Keeper_only a, Keeper_only b -> String.equal a b
@@ -4116,7 +4121,8 @@ let snapshot m ~access ~retained:wanted ?instance_id () =
     :: ("instances", `List (List.map live_json live @ List.map retained past)) :: output_fields output),
     installations)
 (* On 2026-12-22 one workspace kept 621 instances and 14 of them were attached:
-   the whole snapshot was 3 MB, and a reader saw the head of it. *)
+   the whole snapshot was 3 MB, and a reader saw the head of it. The answer, and
+   the installations whose text it holds: of a worker it tells only a failure. *)
 let live_listing m ~access =
   (* First: it yields while it reads the declarations, and the instances below
      have to be the ones it names. *)
@@ -4129,7 +4135,8 @@ let live_listing m ~access =
       "phase", phase_to_json (Lifecycle.project e.state); "stopping", `Bool e.stopping;
       "rows_count", `Int (List.length e.output.rows);
       "takes_actions", `Bool (Option.is_some e.package.action_tool)] in
-  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration]
+  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration],
+  List.map installation_name (List.filter tells_a_failure readable)
 (* An unreadable record has no recorded reader, so it cannot be shown to
    anyone but the operator. Every caller still learns that the reading is
    incomplete. *)
@@ -4221,7 +4228,8 @@ let slice m ~access args =
             | Some (`Int value) when value >= 0 -> Ok value | _ -> Error "missing retained sequence" in
           let* output = offload (fun () -> Lane_addon_store.query_observations m.store
             ~instance_id:id ~expected_seq ~max_bytes ~since ~until ~lane_id) in
-          let status = match Hashtbl.find_opt m.entries id with
+          let live = Hashtbl.find_opt m.entries id in
+          let status = match live with
             | Some e -> status_coverage e
             | None ->
                 let detached = record_is_detached fields in
@@ -4230,11 +4238,15 @@ let slice m ~access args =
                   detail = Some (if detached then "detached; retained range only"
                     else "previous process; current observation and cleanup state are unknown") } in
           (* The query closes the coverage with its own receipt, so one entry
-             and no row is a record that shows nothing of its installation. *)
-          let installations = match output.rows, output.coverage with
-            | [], ([] | [_]) -> installations
-            | _ :: _, _ | [], _ :: _ :: _ ->
-                name_installation ~instance_id:id binding.binding_owner :: installations in
+             and no row is a record that shows nothing of its installation,
+             unless the status tells its failure. *)
+          let shown = Option.fold ~none:false ~some:tells_a_failure live
+            || (match output.rows, output.coverage with
+                | [], ([] | [_]) -> false
+                | _ :: _, _ | [], _ :: _ :: _ -> true) in
+          let installations = if shown
+            then name_installation ~instance_id:id binding.binding_owner :: installations
+            else installations in
           read (output :: acc) (status :: statuses) installations rest in
   let* outputs, statuses, installations = runtime_result (read [] [] [] selected) in
   (* Each instance response is bounded by its own declared resource envelope.
@@ -6082,7 +6094,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ?
   match operation with
   | Act -> unattributed (enqueue_action ?caller m args)
   | Action_status -> Result.map (fun receipt -> receipt, named) (action_status m args)
-  | List_live -> Ok (live_listing m ~access, [])
+  | List_live -> Ok (live_listing m ~access)
   | Inspect ->
       let* instance_id = match List.assoc_opt "instance_id" args with
         | None -> Ok None | Some _ -> Result.map Option.some (request_result (text args "instance_id")) in

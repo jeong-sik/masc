@@ -35,6 +35,12 @@ const WRONG_ADDRESS = '이 사이트 안의 주소만 넣을 수 있습니다. /
 const workspacePath = (typed: string): string | null =>
   /^(\/|https?:\/\/)/i.test(typed) ? sameOriginBasePath(typed) : null
 
+/** Where a workspace is, as a person would type it in the browser. */
+function workspaceAddress(baseUrl = '/'): string {
+  const path = sameOriginBasePath(baseUrl)
+  return path === null ? baseUrl : window.location.origin + path
+}
+
 type SignedInSession = Extract<AuthSession, { readonly kind: 'signed_in' }>
 
 export function ProfileSessionsTab({
@@ -231,7 +237,7 @@ export function ProfileSessionsTab({
               <li key=${target.id} className="ap-acct-row" data-ws-row=${target.id}>
                 <div>
                   <strong>${target.label}</strong>
-                  <div className="mono ap-muted">${target.baseUrl ?? window.location.origin}</div>
+                  <div className="mono ap-muted">${workspaceAddress(target.baseUrl)}</div>
                 </div>
                 <div className="ap-acct-actions">
                   <button

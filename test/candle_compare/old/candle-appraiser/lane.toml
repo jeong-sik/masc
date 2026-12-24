@@ -1,0 +1,44 @@
+id = "candle-appraiser"
+revision = "0.1.9"
+title = "Candle appraisal worker"
+ui_category = "memory_judgment"
+contributions = ["derive"]
+image = "masc-lane-candle-appraiser:0.1.9"
+command = ["python3", "server.py", "--state", "/state"]
+
+[world]
+host_request_pages = true
+exact_protocol = 1
+
+[world.state]
+mode = "persistent"
+
+[world.tools]
+export = ["candle_appraise"]
+invocation = "host_context"
+hooks = ["validate_input", "validate_output"]
+
+[world.exact_outputs.grade]
+schema = "schemas/grade.json"
+request_schema = true
+
+[world.exact_outputs.relation]
+schema = "schemas/relation.json"
+request_schema = true
+
+[world.exact_outputs.weights]
+schema = "schemas/weights.json"
+request_schema = true
+
+[world.outputs.appraisals]
+lanes = ["candle/appraisals"]
+
+[resources]
+cpus = 0.5
+memory_bytes = 134217728
+pids = 16
+max_reply_bytes = 4194304
+
+[interface]
+binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}},"required":["sources"],"additionalProperties":false}'''
+presentation = '''{"description":"지속 보관되는 Candle 판정 워커이며 정산 권한은 호스트가 소유합니다.","readings":[{"lane_id":"candle/appraisals","path":["pending"],"label":"대기 중인 판정","unit":"건","format":"number"},{"lane_id":"candle/appraisals","path":["finished"],"label":"보관된 결과","unit":"건","format":"number"}]}'''

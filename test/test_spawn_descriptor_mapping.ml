@@ -97,7 +97,7 @@ let posix_spawn_detached_closed_stdin output_path =
          | Some status -> require_exit_zero status
          | None -> raise (Refused Child_failed))))
 
-let forked_quiet_closed_stdin output_path =
+let own_session_closed_stdin output_path =
   Unix.close Unix.stdin;
   let output = open_on Unix.stdin output_path in
   match
@@ -146,7 +146,7 @@ let fixture mode paths =
   | "foreground-swapped", [ stdout_path; stderr_path ] ->
     foreground_swapped ~stdout_path ~stderr_path
   | "posix-spawn-detached-closed-stdin", [ output ] -> posix_spawn_detached_closed_stdin output
-  | "forked-quiet-closed-stdin", [ output ] -> forked_quiet_closed_stdin output
+  | "own-session-closed-stdin", [ output ] -> own_session_closed_stdin output
   | "forked-pipes-closed-standard", [ report ] -> forked_pipes_closed_standard report
   | _, _ -> raise (Refused Unknown_mode)
 
@@ -204,11 +204,11 @@ let () =
           ; test_case "foreground: stdout and stderr swapped" `Quick test_foreground_swapped
           ; test_case "detached: output file on a closed fd 0" `Quick
               (single_output "posix-spawn-detached-closed-stdin")
+          ; test_case "own session: output file on a closed fd 0" `Quick
+              (single_output "own-session-closed-stdin")
           ] )
       ; ( "fork"
-        , [ test_case "quiet: output file on a closed fd 0" `Quick
-              (single_output "forked-quiet-closed-stdin")
-          ; test_case "pipes: all three standard descriptors closed" `Quick
+        , [ test_case "pipes: all three standard descriptors closed" `Quick
               test_forked_pipes_closed_standard
           ] )
       ]

@@ -122,18 +122,9 @@ let test_start_stop_reaped () =
   | Error e -> Alcotest.failf "start failed: %s" e
   | Ok owned ->
       let pgid = L.owned_pgid owned in
-      (* The child sets its own process group after fork, so [-pgid] can lag
-         the parent's return by a scheduler tick; poll briefly rather than
-         race it. *)
-      let rec await_alive tries =
-        if Process_eio_detached.is_pgid_alive ~pgid then true
-        else if tries <= 0 then false
-        else (
-          Unix.sleepf 0.05;
-          await_alive (tries - 1))
-      in
       Alcotest.(check bool)
-        "owned server comes up after start" true (await_alive 40);
+        "owned server comes up after start" true
+        (Process_eio_detached.is_pgid_alive ~pgid);
       L.stop owned ~grace_sec:0.3;
       let rec await_exit tries =
         if not (L.is_running owned) then true
@@ -186,6 +177,15 @@ let start_fake ~script ~base_path ~port =
   with
   | Error e -> Alcotest.failf "start failed: %s" e
   | Ok owned -> owned
+
+(* The TUI runs its network in a second domain, and OCaml refuses fork(2) for
+   the rest of a process that has started one. *)
+let test_a_process_with_domains_starts_a_server () =
+  Domain.join (Domain.spawn (fun () -> ()));
+  let base_path = temp_dir "tui-lifecycle-domain" in
+  let script = write_script base_path "fake-masc" "#!/bin/sh\nexit 4\n" in
+  let report = await_exit_report (start_fake ~script ~base_path ~port:18993) in
+  Alcotest.(check string) "the server ran" "exited with status 4" report.L.status
 
 let last_line_testable =
   Alcotest.testable
@@ -333,7 +333,9 @@ let () =
             test_manual_command_starts_a_server;
         ] );
       ( "start_stop",
-        [ Alcotest.test_case "start then stop is reaped" `Quick test_start_stop_reaped ]
+        [ Alcotest.test_case "start then stop is reaped" `Quick test_start_stop_reaped;
+          Alcotest.test_case "a process with domains starts a server" `Quick
+            test_a_process_with_domains_starts_a_server ]
       );
       ( "startup_output",
         [

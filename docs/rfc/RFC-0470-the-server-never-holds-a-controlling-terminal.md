@@ -24,8 +24,8 @@ implementation_prs: ["#38633", "#55120"]
   SIGTTIN·SIGTTOU 를 보낸다. 기본 동작은 정지다.
 - 서버는 자식을 자기 그룹에 둔다. 그래서 서버와 공식 클라이언트 자식 9개가 모두 `T` 가 됐다.
 
-masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는 서버를 `fork` + `setsid` 로
-띄운다(`lib/process/process_eio_detached.ml`). 서버는 새 세션의 리더가 되고 제어 터미널이 없다.
+masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는 서버를 새 세션으로
+띄운다(`lib/process/process_eio_detached.ml`). 서버는 그 세션의 리더가 되고 제어 터미널이 없다.
 자식이 `/dev/tty` 를 열면 ENXIO 로 실패한다. 프롬프트는 멈춤이 아니라 실패로 끝난다.
 
 터미널에서 `masc start` 로 띄우면 서버와 모든 자식이 그 터미널을 제어 터미널로 갖는다.
@@ -95,7 +95,7 @@ masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는
   1. masc-tui 의 `Masc_tui_server_lifecycle.start` 가 쓰는 시작 경로를 공용 라이브러리로 옮겨
      함께 쓴다. 이 경로는 `open_startup_output` 으로
      `<base_path>/.masc/logs/masc-server-<port>.log` 를 열고,
-     `Process_eio_detached.spawn_detached_writing_to` 로 `masc start` 자식을 `fork` + `setsid` 한다.
+     `Process_eio_detached.spawn_detached_writing_to` 로 `masc start` 자식을 새 세션으로 띄운다.
      자식에게는 제어 터미널이 없으므로 위의 직접 서버 경로로 들어가며, 서버 소유권 잠금은 자식만 잡는다.
   2. 서버의 stdin 은 `/dev/null`, stdout·stderr 는 같은 시작 출력 파일이다. 파일은 서버가 직접
      `O_APPEND` 로 쓰고, 감독은 별도 읽기 디스크립터로 처음부터 따라 읽어 자기 stdout 에 보여 준다.

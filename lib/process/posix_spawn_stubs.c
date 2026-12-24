@@ -145,12 +145,13 @@ static int promote_sources(int fd_count, const int *child_fds, int *parent_fds,
   return 0;
 }
 
+enum child_group { CALLERS_GROUP, OWN_GROUP, OWN_SESSION };
+
 static value spawn_process(value v_executable, value v_argv, value v_env,
-                           value v_options, value v_fds, int search_path)
+                           value v_cwd, value v_fds, enum child_group group,
+                           int search_path)
 {
-  CAMLparam5(v_executable, v_argv, v_env, v_options, v_fds);
-  value v_cwd = Field(v_options, 0);
-  int own_group = Bool_val(Field(v_options, 1));
+  CAMLparam5(v_executable, v_argv, v_env, v_cwd, v_fds);
   const char *call = search_path ? "posix_spawnp" : "posix_spawn";
   /* Native Eio spawning supplies a path; synchronous PATH spawning supplies
      an already-open directory. Opening separately keeps cwd failures distinct
@@ -214,10 +215,14 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
     sigset_t empty;
     sigemptyset(&empty);
     rc = posix_spawnattr_setsigmask(&attr, &empty);
-    if (rc == 0 && own_group) {
+    if (rc == 0 && group == OWN_GROUP) {
       flags |= POSIX_SPAWN_SETPGROUP;
       rc = posix_spawnattr_setpgroup(&attr, 0);
     }
+    /* Never with SETPGROUP: setsid(2) already makes the child the leader of
+       its own group, and glibc calls setpgid(2) after it, which a session
+       leader is refused. */
+    if (group == OWN_SESSION) flags |= POSIX_SPAWN_SETSID;
     if (rc == 0) rc = posix_spawnattr_setflags(&attr, flags);
   }
   if (rc == 0 && cwd != NULL) rc = posix_spawn_file_actions_addchdir_np(&actions, cwd);
@@ -312,18 +317,33 @@ static value spawn_process(value v_executable, value v_argv, value v_env,
   CAMLreturn(Val_int(pid));
 }
 
-CAMLprim value masc_posix_spawn(value executable, value argv, value env,
-                                value cwd, value fds)
+static enum child_group group_of(value options)
 {
-  return spawn_process(executable, argv, env, cwd, fds, 0);
+  return Bool_val(Field(options, 1)) ? OWN_GROUP : CALLERS_GROUP;
+}
+
+CAMLprim value masc_posix_spawn(value executable, value argv, value env,
+                                value options, value fds)
+{
+  return spawn_process(executable, argv, env, Field(options, 0), fds,
+                       group_of(options), 0);
 }
 
 /* Unix fallback retains libc's PATH lookup semantics and supplies cwd as a
    directory descriptor, without duplicating setup or process-group creation. */
 CAMLprim value masc_posix_spawnp(value executable, value argv, value env,
-                                 value cwd, value fds)
+                                 value options, value fds)
 {
-  return spawn_process(executable, argv, env, cwd, fds, 1);
+  return spawn_process(executable, argv, env, Field(options, 0), fds,
+                       group_of(options), 1);
+}
+
+/* The child leads a session of its own, so it has no controlling terminal
+   (RFC-0470). cwd is a directory descriptor, as for masc_posix_spawnp. */
+CAMLprim value masc_posix_spawnp_session(value executable, value argv, value env,
+                                         value cwd, value fds)
+{
+  return spawn_process(executable, argv, env, cwd, fds, OWN_SESSION, 1);
 }
 
 CAMLprim value masc_open_process_directory(value v_path)

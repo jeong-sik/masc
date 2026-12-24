@@ -58,7 +58,11 @@ val spawn_detached_devnull :
 (** Like {!spawn_detached}, but redirects stdin/stdout/stderr to [/dev/null]
     and returns no pipe FDs. Use this for fire-and-forget process starts where
     retaining stdout/stderr pipes would either leak descriptors or backpressure
-    the child. *)
+    the child.
+
+    Started with posix_spawn(2), so a process that runs several domains can
+    call it, where {!spawn_detached} is refused its fork(2). An executable
+    that cannot be started is an [Error]. *)
 
 val spawn_detached_writing_to :
   argv:string list ->

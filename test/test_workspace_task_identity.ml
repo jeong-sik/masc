@@ -337,28 +337,46 @@ let test_verdict_preserves_readable_copies () =
     let verdicts = [D.Verdict_approved; D.Verdict_rejected { reason = "revise"; flaws = None }] in
     Workspace_backlog.write_backlog config (read_backlog config);
     let base = read_backlog config in
-    let write ~assignee ~verification_id pending_completion_approvals =
+    let awaiting ~assignee ~verification_id pending_completion_approvals =
       let task = make_task ~id:task_id
           ~status:(D.AwaitingVerification {assignee; started_at = now; submitted_at = now;
                                             verification_id}) in
-      Workspace_backlog.write_backlog config { base with tasks = [task]; pending_completion_approvals }
+      { base with tasks = [task]; pending_completion_approvals }
     in
     (* The reader refuses a row whose assignee or verification id is blank, and with it the whole
        backlog, so such a row is not written. *)
+    let blank = ["", "v"; "  ", "v"; owner, ""; owner, " "] in
     let before = files () in
     List.iter (fun (assignee, verification_id) ->
-      (match write ~assignee ~verification_id [] with
+      (match Workspace_backlog.write_backlog config (awaiting ~assignee ~verification_id []) with
        | () -> Alcotest.fail "a row the reader refuses was written"
        | exception Workspace_backlog.Backlog_write_failed _ -> ());
       Alcotest.(check bool) "primary and recovery retained" true (before = files ());
       Workspace_backlog.invalidate_backlog_cache config;
       Alcotest.(check bool) "backlog remains readable" true (read_backlog config = base))
-      ["", "v"; "  ", "v"; owner, ""; owner, " "];
+      blank;
+    (* A verdict on a file that already holds such a row stops at the read, and neither copy
+       changes. *)
+    List.iter (fun (assignee, verification_id) ->
+      awaiting ~assignee ~verification_id []
+      |> D.backlog_to_yojson
+      |> Yojson.Safe.to_string
+      |> Fs_compat.save_file (Workspace_backlog.backlog_path config);
+      let before = files () in
+      List.iter (fun verdict ->
+        let result =
+          Workspace_task.commit_verdict_r config ~task_id ~authority ~verification_id ~verdict () in
+        Alcotest.(check bool) "primary and recovery retained" true (before = files ());
+        match result with
+        | Error (D.System (D.System_error.IoError _)) -> ()
+        | _ -> Alcotest.fail "a verdict on an unreadable row was not refused at the read")
+        verdicts)
+      blank;
     (* A row that reads cleanly but already has a pending approval is refused by the verdict. *)
     let pending : D.pending_completion_approval =
       { task_id; producer = owner; verification_id = "old"; authority; committed_at = now }
     in
-    write ~assignee:owner ~verification_id:"v" [pending];
+    Workspace_backlog.write_backlog config (awaiting ~assignee:owner ~verification_id:"v" [pending]);
     let snapshot = read_backlog config in
     let before = files () in
     List.iter (fun verdict ->

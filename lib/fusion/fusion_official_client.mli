@@ -205,6 +205,16 @@ val panel_failure : runtime_id:string -> failure -> Fusion_types.panel_failure
     transport-specific failover decisions have consumed its admission/effect
     observations. *)
 
+val failure_effect : failure -> Tool_result.failure_effect_disposition
+(** Whether the failed turn may have done anything.
+    [Proven_pre_effect]: the turn was never submitted, or it ended on a
+    provider refusal before the client began an answer or a tool call, so
+    asking another account repeats nothing. A Codex turn that outgrew its
+    context window counts here even when part of its answer had arrived, as
+    long as no tool that can have an effect had begun.
+    [Effect_outcome_unknown]: every other failure. Never
+    [Proven_post_effect]. *)
+
 val run_with_images
   :  ?on_usage:(Fusion_types.usage -> unit)
   -> ?host_tools:host_tool_grant

@@ -97,6 +97,7 @@ type error =
       ; message : string
       ; data : Yojson.Safe.t option
       ; refusal : Llm_provider.Retry.signal_refusal option
+      ; answer_or_tool_began : bool
       }
   | Timeout of Runtime_timeout_payload.t
   | Process_exited of
@@ -108,6 +109,7 @@ type error =
       { code : string
       ; message : string
       ; refusal : Llm_provider.Retry.signal_refusal option
+      ; answer_or_tool_began : bool
       }
   | Client_closed
   | Message_over_client_limit of Runtime_acp_driver.message_over_limit
@@ -164,7 +166,7 @@ let error_to_string = function
     "failed to start ACP client: " ^ Process_eio.spawn_refusal_to_string refusal
   | Protocol_error { stage; detail } ->
     Printf.sprintf "ACP protocol error (%s): %s" stage detail
-  | Rpc_error { method_name; code; message; data; refusal = _ } ->
+  | Rpc_error { method_name; code; message; data; _ } ->
     (match data with
      | None -> Printf.sprintf "ACP RPC error in %s (code %d): %s" method_name code message
      | Some json ->
@@ -179,7 +181,7 @@ let error_to_string = function
   | Timeout { seconds; _ } -> Printf.sprintf "ACP timeout after %.1fs" seconds
   | Process_exited { detail; stderr_tail; last_activity } ->
     process_exited_to_string ~detail ~stderr_tail ~last_activity
-  | Host_turn_failed { code; message; refusal = _ } ->
+  | Host_turn_failed { code; message; _ } ->
     Printf.sprintf "ACP host recorded the prompt as failed (%s): %s" code message
   | Client_closed -> "ACP client is closed"
   | Message_over_client_limit { message_bytes; max_bytes } ->
@@ -252,5 +254,5 @@ let rpc_error ~method_name ~code ~message ~data =
           | Retry.Signal_provider_unavailable _ )
       | None ) as other -> other
   in
-  Rpc_error { method_name; code; message; data; refusal }
+  Rpc_error { method_name; code; message; data; refusal; answer_or_tool_began = false }
 ;;

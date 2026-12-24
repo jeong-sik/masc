@@ -104,7 +104,7 @@ let acp_error_to_core_error ?response_clock = function
            (Llm_provider.Error.ProviderReportedError
               { provider = "acp"; error_type = Some (Printf.sprintf "rpc_%d" code); detail }))
       refusal
-  | Runtime_acp_error.Host_turn_failed { code; message; refusal } ->
+  | Runtime_acp_error.Host_turn_failed { code; message; refusal; _ } ->
     let detail =
       Printf.sprintf
         "ACP host recorded the prompt as failed (%s): %s"
@@ -283,7 +283,7 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
            (host_message_length message))
       ~before_activity_error:(acp_error_to_core_error rpc_err)
   | Runtime_acp_error.Host_turn_failed
-      { code; message; refusal = Some (Llm_provider.Retry.Signal_context_overflow _) } as
+      { code; message; refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ } as
     failed ->
     classify_context_overflow
       ~is_gate_continuation

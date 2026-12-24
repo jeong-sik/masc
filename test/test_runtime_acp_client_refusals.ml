@@ -314,6 +314,7 @@ let test_host_recorded_failure_is_a_provider_error () =
       { code = "provider.api_error"
       ; message = "You've reached your weekly (7-day) usage limit."
       ; refusal
+      ; answer_or_tool_began = false
       }
   in
   let rate_limited =
@@ -537,7 +538,8 @@ for line in sys.stdin:
       ~data:overflow_data
   in
   let host_failed refusal =
-    Runtime_acp_error.Host_turn_failed { code = "provider.api_error"; message = page; refusal }
+    Runtime_acp_error.Host_turn_failed
+      { code = "provider.api_error"; message = page; refusal; answer_or_tool_began = false }
   in
   let host_overflow =
     host_failed

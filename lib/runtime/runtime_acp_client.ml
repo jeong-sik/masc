@@ -938,6 +938,7 @@ let prompt
   let host_saved_by_key = Hashtbl.create 4 in
   let host_saved_order_rev = ref [] in
   let tool_calls = ref 0 in
+  let answer_or_tool_began = ref false in
   let unexplained_calls = Hashtbl.create 4 in
   let last_context_used = ref None in
   let last_context_size = ref None in
@@ -957,6 +958,13 @@ let prompt
       if len > 0 then Buffer.add_substring buf s 0 len)
   in
   let handle_event event =
+    (match event with
+     | Runtime_acp_protocol.Text_delta { text = ""; _ } | Runtime_acp_protocol.Thought_delta _
+     | Runtime_acp_protocol.Usage_updated _ | Runtime_acp_protocol.Mode_updated _
+     | Runtime_acp_protocol.Config_options_updated _ -> ()
+     | Runtime_acp_protocol.Text_delta _ | Runtime_acp_protocol.Media_output _
+     | Runtime_acp_protocol.Tool_call_started _ | Runtime_acp_protocol.Tool_call_updated _ ->
+       answer_or_tool_began := true);
     (match event with
      | Runtime_acp_protocol.Text_delta { text; message_id } ->
        append_bounded text_buf text;
@@ -1132,7 +1140,17 @@ let prompt
          Host_record_counted (Host_record_unreadable err))
   in
   match result, host_record with
-  | Error err, _ -> Error (with_cause_from_vibe t ~session_id err)
+  | Error err, _ ->
+    (match with_cause_from_vibe t ~session_id err with
+     | Runtime_acp_error.Rpc_error refused ->
+       Error
+         (Runtime_acp_error.Rpc_error
+            { refused with answer_or_tool_began = !answer_or_tool_began })
+     | ( Runtime_acp_error.Invalid_config _ | Runtime_acp_error.Login_missing
+       | Runtime_acp_error.Spawn_refused _ | Runtime_acp_error.Protocol_error _
+       | Runtime_acp_error.Timeout _ | Runtime_acp_error.Process_exited _
+       | Runtime_acp_error.Host_turn_failed _ | Runtime_acp_error.Client_closed
+       | Runtime_acp_error.Message_over_client_limit _ ) as err -> Error err)
   | Ok _, Host_recorded_failure { code; message; status; quota_evidence } ->
     (* The answer said [end_turn]; the record says the prompt failed. *)
     let refusal =
@@ -1152,7 +1170,10 @@ let prompt
           ~fallback_message:message
           (`Assoc [ "code", `String code; "message", `String message ])
     in
-    let err = Runtime_acp_error.Host_turn_failed { code; message; refusal } in
+    let err =
+      Runtime_acp_error.Host_turn_failed
+        { code; message; refusal; answer_or_tool_began = !answer_or_tool_began }
+    in
     Runtime_acp_connection.log_host_error t err;
     Error err
   | Ok (stop_reason, acp_usage), Host_record_counted host_count ->

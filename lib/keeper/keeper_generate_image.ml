@@ -355,36 +355,10 @@ let classify_http_error (err : Llm_provider.Http_error.http_error) : target_fail
 let classify_official_failure (failure : Fusion_official_client.failure)
   : target_failure_kind
   =
-  match failure with
-  | Fusion_official_client.Setup_failure _
-  | Fusion_official_client.Claude_admission_failure _
-  | Fusion_official_client.Codex_failure
-      (Runtime_codex_error.Subscription_required _ | Account_read_failed _) ->
-    Pre_dispatch_failover
-  | Fusion_official_client.Codex_failure
-      (Runtime_codex_error.Turn_failed
-        { codex_error_info =
-            Some (Usage_limit_exceeded | Session_budget_exceeded | Rate_limit_exceeded | Unauthorized)
-        ; tool_effect_attempted = false; response_emitted = false; _ }) ->
-    Pre_dispatch_failover
-  | Fusion_official_client.Claude_failure
-      (Runtime_claude_error.Subscription_required _
-      | Startup_refused { reason = Org_config_refused; _ }
-      | Quota_blocked { tool_effect_attempted = false; response_emitted = false; _ }
-      | Turn_failed_with_observation
-          { api_error_status = Some (401 | 403 | 429)
-          ; tool_effect_attempted = false; response_emitted = false; _ }
-      | Turn_failed_with_observation
-          { api_error_cause =
-              Some (Authentication_failed | Billing_error | Oauth_org_not_allowed | Rate_limit)
-          ; tool_effect_attempted = false; response_emitted = false; _ }) ->
-    Pre_dispatch_failover
-  | Fusion_official_client.Missing_reply
-  | Fusion_official_client.Codex_failure _
-  | Fusion_official_client.Claude_failure _
-  | Fusion_official_client.Acp_failure _ ->
+  match Fusion_official_client.failure_effect failure with
+  | Tool_result.Proven_pre_effect -> Pre_dispatch_failover
+  | Tool_result.Proven_post_effect | Tool_result.Effect_outcome_unknown ->
     Terminal_no_failover Tool_result.Runtime_failure
-[@@warning "-4"] (* New provider failure variants are terminal by default. *)
 
 let unseal_agent_core ~account (runtime : Runtime_instance.t) =
   match runtime.Runtime_instance.execution with

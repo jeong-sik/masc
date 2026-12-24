@@ -1242,9 +1242,9 @@ let test_official_client_usage_preserves_vendor_cache_conventions () =
       (Usage.codex_usage Runtime_codex_turn.Thread_count_replaced))
 ;;
 
-(* A stand-in ACP host that opens a session and never answers its prompt. It
-   exits when the client closes its input. *)
-let silent_agy_script = {|#!/usr/bin/env python3
+(* A stand-in ACP host that opens a session and runs [on_prompt] when its
+   prompt arrives. It exits when the client closes its input. *)
+let agy_script ~on_prompt = {|#!/usr/bin/env python3
 import json
 import sys
 
@@ -1266,16 +1266,15 @@ for line in sys.stdin:
             "protocolVersion": 1, "agentCapabilities": {}}})
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": req_id, "result": {
-            "sessionId": "silent-agy", "configOptions": []}})
+            "sessionId": "fixture-agy", "configOptions": []}})
     elif method == "session/prompt":
-        continue
+|} ^ on_prompt ^ {|
     else:
         send({"jsonrpc": "2.0", "id": req_id, "result": {}})
 |}
 
-(* A preset deadline bounds the whole ACP run, so a host that never answers
-   ends in a timeout when it passes. *)
-let test_silent_acp_host_ends_on_the_preset_deadline () =
+(* One turn on the stand-in host, and how long it took. *)
+let run_on_agy_host ~on_prompt ~timeout_s =
   let snapshot = Runtime_config_commit.For_testing.snapshot () in
   let base_dir = Filename.temp_dir "fusion-agy-deadline" "" |> Unix.realpath in
   Fun.protect
@@ -1287,7 +1286,7 @@ let test_silent_acp_host_ends_on_the_preset_deadline () =
   let oauth_source = Filename.concat base_dir "oauth.json" in
   let config_path = Filename.concat base_dir "runtime.toml" in
   write_file ~path:oauth_source ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "fixture");
-  write_file ~path:agy_cli ~perm:0o700 silent_agy_script;
+  write_file ~path:agy_cli ~perm:0o700 (agy_script ~on_prompt);
   write_file ~path:config_path ~perm:0o600 (agy_fixture ~agy_cli ~oauth_source ());
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
@@ -1314,11 +1313,17 @@ let test_silent_acp_host_ends_on_the_preset_deadline () =
                ~base_dir
                ~runtime
                ~system_prompt:""
-               ~timeout_s:0.2
+               ~timeout_s
                ~prompt:"Answer the fixture."
                ())))
   in
-  let elapsed = Unix.gettimeofday () -. started in
+  result, Unix.gettimeofday () -. started
+;;
+
+(* A preset deadline bounds the whole ACP run, so a host that never answers
+   ends in a timeout when it passes. *)
+let test_silent_acp_host_ends_on_the_preset_deadline () =
+  let result, elapsed = run_on_agy_host ~on_prompt:"        continue" ~timeout_s:0.2 in
   (match result with
    | Error failure ->
      (match
@@ -1330,6 +1335,32 @@ let test_silent_acp_host_ends_on_the_preset_deadline () =
           (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime failure))
    | Ok _ -> fail "a silent ACP host cannot answer");
   check bool "the preset deadline ended the run" true (elapsed < 30.0)
+;;
+
+(* Another account may take the turn over only while the refused host has begun
+   nothing: a tool it started may already have drawn a paid picture. *)
+let test_acp_refusal_tells_whether_the_host_had_begun () =
+  let module F = Masc.Fusion_official_client in
+  let refuse =
+    {|        send({"jsonrpc": "2.0", "id": req_id, "error": {"code": 429, "message": "fixture limit"}})|}
+  in
+  let draw =
+    {|        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "fixture-agy", "update": {
+                "sessionUpdate": "tool_call", "toolCallId": "draw", "title": "image_gen",
+                "status": "in_progress"}}})
+|}
+  in
+  List.iter
+    (fun (label, on_prompt, nothing_done) ->
+       match fst (run_on_agy_host ~on_prompt ~timeout_s:20.0) with
+       | Error (F.Acp_failure (Runtime_acp_error.Rpc_error _) as failure) ->
+         check bool label nothing_done
+           (F.failure_effect failure = Tool_result.Proven_pre_effect)
+       | Error failure ->
+         failf "%s: %s" label (F.failure_detail ~runtime_id:agy_runtime failure)
+       | Ok _ -> failf "%s: a refused prompt answered" label)
+    [ "refused before anything", refuse, true; "refused while drawing", draw ^ refuse, false ]
 ;;
 
 let effort_agy_script = {|#!/usr/bin/env python3
@@ -1597,6 +1628,10 @@ let () =
             "silent ACP host ends on the preset deadline"
             `Quick
             test_silent_acp_host_ends_on_the_preset_deadline
+        ; test_case
+            "a refusal tells whether the host had begun"
+            `Quick
+            test_acp_refusal_tells_whether_the_host_had_begun
         ] )
     ]
 ;;

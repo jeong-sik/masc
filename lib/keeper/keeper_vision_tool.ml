@@ -637,137 +637,32 @@ type candidate_failure =
       (** The candidate would send with the key its operator declared, and
           this process does not share it (plan D4). *)
 
-(* Preserve the client error until the candidate walk has used its typed
-   admission and effect observations. An accepted-but-unobserved timeout is
-   not evidence that another candidate may safely replace the turn. *)
-let official_failure_can_advance : Fusion_official_client.failure -> bool = function
-  | Missing_reply | Setup_failure _ -> false
+(* The next candidate reads the image when the failed turn did nothing, and
+   also when an ACP host broke off or named its refusal. *)
+let official_failure_can_advance (failure : Fusion_official_client.failure) =
+  match failure with
   | Acp_failure
-      ( Runtime_acp_error.Spawn_refused _
-      | Runtime_acp_error.Invalid_config _
-      | Runtime_acp_error.Login_missing
-      | Runtime_acp_error.Protocol_error _
+      ( Runtime_acp_error.Protocol_error _
       | Runtime_acp_error.Timeout _
       | Runtime_acp_error.Process_exited _
-      | Runtime_acp_error.Client_closed
-      | Runtime_acp_error.Message_over_client_limit _ ) -> true
+      | Runtime_acp_error.Client_closed ) -> true
   | Acp_failure
       ( Runtime_acp_error.Rpc_error { refusal; _ }
       | Runtime_acp_error.Host_turn_failed { refusal; _ } ) -> Option.is_some refusal
-  | Claude_admission_failure (Runtime_claude_error.Invalid_config _)
-  | Claude_admission_failure (Runtime_claude_error.Spawn_refused _)
-  | Claude_admission_failure (Runtime_claude_error.Protocol_error _)
-  | Claude_admission_failure (Runtime_claude_error.Subscription_required _)
-  | Claude_admission_failure (Runtime_claude_error.Unsupported_control_request _)
-  | Claude_admission_failure (Runtime_claude_error.Turn_transport_interrupted _)
-  | Claude_admission_failure (Runtime_claude_error.Context_window_exceeded _)
-  | Claude_admission_failure (Runtime_claude_error.Turn_failed _)
-  | Claude_admission_failure (Runtime_claude_error.Turn_failed_with_observation _)
-  | Claude_admission_failure (Runtime_claude_error.Startup_refused _)
-  | Claude_admission_failure (Runtime_claude_error.Stopped_by_host _)
-  | Claude_admission_failure (Runtime_claude_error.Quota_blocked _)
-  | Claude_admission_failure (Runtime_claude_error.Process_exited _)
-  | Claude_admission_failure (Runtime_claude_error.Unhandled_exception _)
-  | Claude_admission_failure (Runtime_claude_error.Timeout _) -> true
-  | Codex_failure error ->
-    (match error with
-     | Subscription_required _ | Spawn_refused _ | Invalid_config _
-     | Reasoning_effort_admission_failed _
-     | Thread_not_isolated
-     | Account_read_failed _
-     | Timeout { turn_accepted = (Some false | None); _ }
-     (* [None] is unreachable for Codex producers and maps like [Some false].
-        A client that died during initialize, account/read or thread/start
-        submitted no turn, so it owes the walk nothing and the declared media
-        fallback may still be tried. An exit after acceptance is the opposite:
-        the turn may have committed effects upstream. *)
-     | Process_exited { turn_accepted = false; _ }
-     | Context_window_exceeded { tool_effect_attempted = false; _ } -> true
-     | Turn_input_write_failed _ | Protocol_error _
-     | Rpc_error _ | Unsupported_server_request _
-     | Context_window_exceeded _ | Turn_failed _ | Stopped_by_host _
-     | Turn_interrupted | Runtime_shutting_down
-     | Process_exited { turn_accepted = true; _ }
-     | Timeout { turn_accepted = Some true; _ } -> false)
-  | Claude_failure error ->
-    (match error with
-     | Subscription_required _ | Spawn_refused _ | Startup_refused _ | Invalid_config _
-     | Quota_blocked { tool_effect_attempted = false; response_emitted = false; _ }
-     | Context_window_exceeded { tool_effect_attempted = false; response_emitted = false; _ }
-     | Turn_failed_with_observation { tool_effect_attempted = false; response_emitted = false; _ } -> true
-     (* Same rule on this wire: before admission the client submitted no turn,
-        after it the turn may have committed effects upstream. *)
-     | Process_exited { turn_admitted = false; _ } -> true
-     | Protocol_error _ | Unsupported_control_request _
-     | Turn_transport_interrupted _ | Context_window_exceeded _ | Turn_failed _
-     | Turn_failed_with_observation _ | Stopped_by_host _ | Quota_blocked _
-     | Process_exited { turn_admitted = true; _ } | Unhandled_exception _ | Timeout _ -> false)
-;;
-
-let outcome_of_official_failure ~runtime_id failure =
-  Vo_official_failure { runtime_id; failure }
-;;
-
-(* A failed transport does not prove that the accepted turn had no effect.
-   Only typed pre-submission or explicit no-effect observations grant that
-   receipt. The stateless runner supplies no durable recovery session. *)
-let official_failure_effect : Fusion_official_client.failure -> Tool_result.failure_effect_disposition = function
-  | Setup_failure _ | Claude_admission_failure (Runtime_claude_error.Invalid_config _)
-  | Claude_admission_failure (Runtime_claude_error.Spawn_refused _)
-  | Claude_admission_failure (Runtime_claude_error.Protocol_error _)
-  | Claude_admission_failure (Runtime_claude_error.Subscription_required _)
-  | Claude_admission_failure (Runtime_claude_error.Unsupported_control_request _)
-  | Claude_admission_failure (Runtime_claude_error.Turn_transport_interrupted _)
-  | Claude_admission_failure (Runtime_claude_error.Context_window_exceeded _)
-  | Claude_admission_failure (Runtime_claude_error.Turn_failed _)
-  | Claude_admission_failure (Runtime_claude_error.Turn_failed_with_observation _)
-  | Claude_admission_failure (Runtime_claude_error.Startup_refused _)
-  | Claude_admission_failure (Runtime_claude_error.Stopped_by_host _)
-  | Claude_admission_failure (Runtime_claude_error.Quota_blocked _)
-  | Claude_admission_failure (Runtime_claude_error.Process_exited _)
-  | Claude_admission_failure (Runtime_claude_error.Unhandled_exception _)
-  | Claude_admission_failure (Runtime_claude_error.Timeout _) -> Proven_pre_effect
-  | Codex_failure (Invalid_config _ | Subscription_required _ | Spawn_refused _
-      | Reasoning_effort_admission_failed _
-      | Thread_not_isolated
-      | Account_read_failed _
-      | Timeout { turn_accepted = (Some false | None); _ }
-      | Context_window_exceeded { tool_effect_attempted = false; _ }) -> Proven_pre_effect
-  | Claude_failure (Invalid_config _ | Subscription_required _ | Spawn_refused _ | Startup_refused _
-      | Quota_blocked { tool_effect_attempted = false; response_emitted = false; _ }
-      | Context_window_exceeded { tool_effect_attempted = false; response_emitted = false; _ }
-      | Turn_failed_with_observation { tool_effect_attempted = false; response_emitted = false; _ }) -> Proven_pre_effect
   | Acp_failure
       ( Runtime_acp_error.Invalid_config _
       | Runtime_acp_error.Login_missing
       | Runtime_acp_error.Spawn_refused _
-      | Runtime_acp_error.Message_over_client_limit _ ) -> Proven_pre_effect
-  | Missing_reply
-  | Acp_failure
-      ( Runtime_acp_error.Protocol_error _
-      | Runtime_acp_error.Rpc_error _
-      | Runtime_acp_error.Host_turn_failed _
-      | Runtime_acp_error.Timeout _
-      | Runtime_acp_error.Process_exited _
-      | Runtime_acp_error.Client_closed )
-  | Codex_failure
-      ( Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
-      | Unsupported_server_request _ | Turn_failed _ | Stopped_by_host _
-      | Turn_interrupted | Runtime_shutting_down | Process_exited _
-      | Timeout { turn_accepted = Some true; _ }
-      | Context_window_exceeded { tool_effect_attempted = true; _ })
-  | Claude_failure
-      ( Protocol_error _ | Unsupported_control_request _ | Turn_transport_interrupted _
-      | Turn_failed _ | Stopped_by_host _ | Process_exited _ | Unhandled_exception _
-      | Timeout _
-      | Quota_blocked { tool_effect_attempted = true; _ }
-      | Quota_blocked { tool_effect_attempted = false; response_emitted = true; _ }
-      | Context_window_exceeded { tool_effect_attempted = true; _ }
-      | Context_window_exceeded { tool_effect_attempted = false; response_emitted = true; _ }
-      | Turn_failed_with_observation { tool_effect_attempted = true; _ }
-      | Turn_failed_with_observation
-          { tool_effect_attempted = false; response_emitted = true; _ }) ->
-    Effect_outcome_unknown
+      | Runtime_acp_error.Message_over_client_limit _ )
+  | Missing_reply | Setup_failure _ | Codex_failure _ | Claude_failure _
+  | Claude_admission_failure _ ->
+    (match Fusion_official_client.failure_effect failure with
+     | Tool_result.Proven_pre_effect -> true
+     | Tool_result.Proven_post_effect | Tool_result.Effect_outcome_unknown -> false)
+;;
+
+let outcome_of_official_failure ~runtime_id failure =
+  Vo_official_failure { runtime_id; failure }
 ;;
 
 let run_candidates_outcome
@@ -1172,7 +1067,7 @@ let execution_of_vision_outcome ?handle = function
   | Vo_provider { failure_class; detail } ->
     failed ~failure_class ~detail "provider_error"
   | Vo_official_failure { runtime_id; failure } ->
-    let effect_disposition = official_failure_effect failure in
+    let effect_disposition = Fusion_official_client.failure_effect failure in
     let detail = Fusion_official_client.failure_detail ~runtime_id failure in
     let failure_class, code = match failure with
       | Codex_failure (Timeout _)
@@ -1184,6 +1079,7 @@ let execution_of_vision_outcome ?handle = function
       | Claude_admission_failure (Subscription_required _)
       | Acp_failure Runtime_acp_error.Login_missing ->
         Tool_result.Policy_rejection, "provider_error"
+      | Setup_failure _
       | Acp_failure (Runtime_acp_error.Invalid_config _)
       | Codex_failure (Invalid_config _)
       | Claude_failure (Invalid_config _)
@@ -1191,7 +1087,7 @@ let execution_of_vision_outcome ?handle = function
         Tool_result.Runtime_failure, "provider_error"
       | _ when official_failure_can_advance failure ->
         Tool_result.Dependency_unavailable, "provider_error"
-      | Missing_reply | Setup_failure _
+      | Missing_reply
       | Acp_failure
           ( Runtime_acp_error.Spawn_refused _
           | Runtime_acp_error.Protocol_error _ | Runtime_acp_error.Rpc_error _

@@ -11,14 +11,14 @@ type gemini_target =
   ; model_resource : string
   }
 
+let gemini_model_resource model_id =
+  let prefix = "models/" in
+  if String.starts_with ~prefix model_id then model_id else prefix ^ model_id
+;;
+
 let gemini_target ~(config : Provider_config.t) =
   let base_url = Agent_core_strings.trim_trailing_slashes config.base_url in
-  let model_resource =
-    if String.starts_with ~prefix:"models/" config.model_id
-    then config.model_id
-    else "models/" ^ config.model_id
-  in
-  { base_url; model_resource }
+  { base_url; model_resource = gemini_model_resource config.model_id }
 ;;
 
 let gemini_model_url target method_name =

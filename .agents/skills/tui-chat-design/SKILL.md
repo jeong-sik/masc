@@ -7,7 +7,7 @@ description: "MASC TUI(lib/masc_tui)의 채팅 화면을 고치기 전에 본다
 
 이 문서에는 여러 모듈에 걸친 규칙만 둔다. 나머지는 아래 두 곳이 정본이다.
 
-- 키와 화면 동작: [docs/TUI-GUIDE.md](../../../docs/TUI-GUIDE.md)
+- 키와 화면 동작: `docs/TUI-GUIDE.md`
 - 기능 하나의 설계: 그 모듈의 `.mli`
 
 아래 경로는 모두 `lib/masc_tui/` 기준이다. 코드와 다르면 이 문서도 함께 고친다.

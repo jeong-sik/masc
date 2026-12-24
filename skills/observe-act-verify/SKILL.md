@@ -1,6 +1,6 @@
 ---
 name: observe-act-verify
-description: Learn and operate an unfamiliar turn-based interface using screen observation, ordinary input, checkpoints, and verified state changes.
+description: Learn and operate an unfamiliar turn-based interface using screen observation, ordinary input, checkpoints, and verified state changes. Use when playing a game or driving a screen whose rules or controls you have not confirmed yet.
 ---
 
 # Observe, act, verify

@@ -161,6 +161,9 @@ type policy =
           a sandbox-scoped read-only tool appears. *)
   }
 
+(** What the schema check found for one input schema. *)
+type schema_check
+
 type t =
   { id : string
   ; capability_id : string
@@ -170,6 +173,9 @@ type t =
   ; internal_name : string
   ; description : string
   ; input_schema : Yojson.Safe.t
+  ; schema_check : schema_check
+  (** {!check_input_schema} of [input_schema]. {!model_schema_errors} reads it
+      while it belongs to [input_schema], and checks a replaced schema again. *)
   ; model_output_projection : Tool_output.model_projection
   ; execution : execution
   ; tool_kind : tool_kind
@@ -241,6 +247,9 @@ val model_input_schema_errors
   :  tool_name:string
   -> Yojson.Safe.t
   -> string list
+
+val check_input_schema : tool_name:string -> Yojson.Safe.t -> schema_check
+(** {!model_input_schema_errors}, kept with the schema it was read from. *)
 
 (** Objective schema-shape errors that prevent model projection. Empty means
     the descriptor has a resolved object schema whose structural fields are

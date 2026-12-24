@@ -313,7 +313,8 @@ let prepare_agent_setup
   in
   let ctx_snapshot = ctx_work in
   let gate_history, gate_history_omitted =
-    gate_history_slice ~first_message:ctx_work.first_message history_messages
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      gate_history_slice ~first_message:ctx_work.first_message history_messages)
   in
   let skill_turn_ref = Ids.Turn_ref.make
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)

@@ -4500,136 +4500,31 @@ let ask_modal_set_skipped (modal : ask_modal) : ask_modal =
     (fun _q d -> { d with mode = Ask_mode_skipped })
     { modal with editing_free_text = false }
 
-let grapheme_boundaries_of s =
-  let text, clusters = Masc_tui_term.Grapheme.segment s in
-  let ends =
-    List.map (fun (c : Masc_tui_term.Grapheme.cluster) -> c.end_offset) clusters
-  in
-  (text, 0 :: ends)
-
-let clamp_grapheme_cursor text bounds off =
-  let len = String.length text in
-  let target = Int.max 0 (Int.min len off) in
-  List.fold_left
-    (fun best b -> if b <= target then b else best)
-    0 bounds
-
-let prev_grapheme_boundary bounds cursor =
-  List.fold_left
-    (fun best b -> if b < cursor then b else best)
-    0 bounds
-
-let next_grapheme_boundary text bounds cursor =
-  let len = String.length text in
-  match List.find_opt (fun b -> b > cursor) bounds with
-  | Some b -> b
-  | None -> len
-
-let ask_modal_insert_free_text raw (modal : ask_modal) : ask_modal =
+let ask_modal_edit_free_text (edit : Masc_tui_term.Text_cursor.edit) (modal : ask_modal) : ask_modal =
   if not modal.editing_free_text then modal
   else
-    let flat =
-      raw
-      |> String.map (function '\n' | '\r' | '\t' -> ' ' | c -> c)
-      |> Masc_tui_term.Grapheme.sanitize_controls
+    let edit : Masc_tui_term.Text_cursor.edit =
+      match edit with
+      | Insert raw ->
+          Insert
+            (raw
+            |> String.map (function '\n' | '\r' | '\t' -> ' ' | c -> c)
+            |> Masc_tui_term.Grapheme.sanitize_controls)
+      | Backspace | Delete | Kill_word | Kill_line_start | Move _ -> edit
     in
-    if String.equal flat "" then modal
-    else
-      with_current_ask_draft
-        (fun _q d ->
-          let text, bounds = grapheme_boundaries_of d.free_text in
-          let cur = clamp_grapheme_cursor text bounds d.free_text_cursor in
-          let prefix = String.sub text 0 cur in
-          let suffix = String.sub text cur (String.length text - cur) in
-          let free_text = prefix ^ flat ^ suffix in
-          let free_text_cursor = cur + String.length flat in
-          let mode =
-            if not (String.equal (String.trim free_text) "") then
-              Ask_mode_free_text
-            else d.mode
-          in
-          { d with free_text; free_text_cursor; mode })
-        modal
-
-let ask_modal_backspace_free_text (modal : ask_modal) : ask_modal =
-  if not modal.editing_free_text then modal
-  else
     with_current_ask_draft
       (fun _q d ->
-        let text, bounds = grapheme_boundaries_of d.free_text in
-        let cur = clamp_grapheme_cursor text bounds d.free_text_cursor in
-        if cur <= 0 then { d with free_text = text; free_text_cursor = 0 }
-        else
-          let prev = prev_grapheme_boundary bounds cur in
-          let prefix = String.sub text 0 prev in
-          let suffix = String.sub text cur (String.length text - cur) in
-          let free_text = prefix ^ suffix in
-          let mode =
-            if not (String.equal (String.trim free_text) "") then
-              Ask_mode_free_text
-            else if d.choice_ids <> [] then Ask_mode_choices
-            else Ask_mode_unanswered
-          in
-          { d with free_text; free_text_cursor = prev; mode })
-      modal
-
-let ask_modal_delete_free_text (modal : ask_modal) : ask_modal =
-  if not modal.editing_free_text then modal
-  else
-    with_current_ask_draft
-      (fun _q d ->
-        let text, bounds = grapheme_boundaries_of d.free_text in
-        let len = String.length text in
-        let cur = clamp_grapheme_cursor text bounds d.free_text_cursor in
-        if cur >= len then { d with free_text = text; free_text_cursor = len }
-        else
-          let next = next_grapheme_boundary text bounds cur in
-          let prefix = String.sub text 0 cur in
-          let suffix = String.sub text next (len - next) in
-          let free_text = prefix ^ suffix in
-          let mode =
-            if not (String.equal (String.trim free_text) "") then
-              Ask_mode_free_text
-            else if d.choice_ids <> [] then Ask_mode_choices
-            else Ask_mode_unanswered
-          in
-          { d with free_text; free_text_cursor = cur; mode })
-      modal
-
-let ask_modal_move_free_text_cursor dir (modal : ask_modal) : ask_modal =
-  if not modal.editing_free_text then modal
-  else
-    with_current_ask_draft
-      (fun _q d ->
-        let text, bounds = grapheme_boundaries_of d.free_text in
-        let len = String.length text in
-        let cur = clamp_grapheme_cursor text bounds d.free_text_cursor in
-        let next_cur =
-          match dir with
-          | `Left -> prev_grapheme_boundary bounds cur
-          | `Right -> next_grapheme_boundary text bounds cur
-          | `Home -> 0
-          | `End -> len
+        let free_text, free_text_cursor =
+          Masc_tui_term.Text_cursor.apply edit ~text:d.free_text ~cursor:d.free_text_cursor
         in
-        { d with free_text = text; free_text_cursor = next_cur })
-      modal
-
-let ask_modal_kill_free_text_start (modal : ask_modal) : ask_modal =
-  if not modal.editing_free_text then modal
-  else
-    with_current_ask_draft
-      (fun _q d ->
-        let text, bounds = grapheme_boundaries_of d.free_text in
-        let len = String.length text in
-        let cur = clamp_grapheme_cursor text bounds d.free_text_cursor in
-        let free_text = String.sub text cur (len - cur) in
         let mode =
-          if not (String.equal (String.trim free_text) "") then
+          if String.equal free_text d.free_text then d.mode
+          else if not (String.equal (String.trim free_text) "") then
             Ask_mode_free_text
           else if d.choice_ids <> [] then Ask_mode_choices
           else Ask_mode_unanswered
         in
-        { d with free_text; free_text_cursor = 0; mode })
+        { d with free_text; free_text_cursor; mode })
       modal
 
 let ask_modal_confirm_free_text (modal : ask_modal) : ask_modal * bool =

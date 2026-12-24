@@ -15982,7 +15982,7 @@ let test_ux_batch2_modals_settings_overlays () =
     Drafts.empty
     |> Drafts.set_active_keeper "alpha"
     |> Drafts.set_current_text "line1\nline2"
-    |> Drafts.move_cursor_vertical `Up
+    |> Drafts.edit (Move Line_up)
   in
   Alcotest.(check bool) "UX-13 multiline Up moves cursor to line 1" true
     ((Drafts.current_draft d_ml).cursor <= 5);
@@ -16194,36 +16194,6 @@ let test_ux_batch2_modals_settings_overlays () =
         String.equal (Say.resolve Say.Lang_en message) "fatal"
     | Some _ | None -> false);
 
-  (* PR #54557 review regressions: UTF-8 cursor alignment across Text_cursor & Config_store,
-     plus modal_edit_cursor/return_overlay initialization in all inline modal openers. *)
-  let ko_str = "한글제목" in
-  let mid_byte_cursor = 4 in
-  (* Byte 4 is inside '글' (bytes 3..5); helpers must align to boundary 3 instead of splitting UTF-8. *)
-  let ins_s, ins_c =
-    Text_cursor.insert ~text:ko_str ~cursor:mid_byte_cursor "!"
-  in
-  Alcotest.(check string) "PR54557 insert aligns mid-UTF-8 byte to char start"
-    "한!글제목" ins_s;
-  Alcotest.(check int) "PR54557 insert advances past inserted char" 4 ins_c;
-  let bs_s, bs_c =
-    Text_cursor.backspace ~text:ko_str ~cursor:mid_byte_cursor
-  in
-  Alcotest.(check string) "PR54557 backspace aligns mid-UTF-8 safely"
-    "글제목" bs_s;
-  Alcotest.(check int) "PR54557 backspace cursor=0" 0 bs_c;
-  let del_s, del_c =
-    Text_cursor.delete ~text:ko_str ~cursor:mid_byte_cursor
-  in
-  Alcotest.(check string) "PR54557 delete aligns mid-UTF-8 safely"
-    "한제목" del_s;
-  Alcotest.(check int) "PR54557 delete keeps aligned cursor" 3 del_c;
-  let kw_s, kw_c =
-    Text_cursor.kill_word ~text:"hello 한글 world" ~cursor:12
-  in
-  Alcotest.(check string) "PR54557 kill_word deletes Korean word cleanly"
-    "hello  world" kw_s;
-  Alcotest.(check int) "PR54557 kill_word returns word start" 6 kw_c;
-
   (* Config_store UTF-8 mid-cursor editing & Ctrl+W *)
   let cfg_ins =
     {
@@ -16232,12 +16202,12 @@ let test_ux_batch2_modals_settings_overlays () =
       editing_buffer = "한글 메모";
       editing_cursor = 10;
     }
-    |> Config_store.move_edit_cursor `Left
-    |> Config_store.append_edit_char "X"
+    |> Config_store.edit_field (Move Left)
+    |> Config_store.edit_field (Insert "X")
   in
   Alcotest.(check string) "PR54557 Config_store UTF-8 Left+insert places X at char boundary"
     "한글 X메모" cfg_ins.editing_buffer;
-  let cfg_kw = Config_store.kill_edit_word cfg_ins in
+  let cfg_kw = Config_store.edit_field Kill_word cfg_ins in
   Alcotest.(check string) "PR54557 Config_store Ctrl+W deletes word before cursor cleanly"
     "한글 메모" cfg_kw.editing_buffer;
 
@@ -18344,8 +18314,8 @@ let test_ux_sweep_12_fixes () =
     |> Drafts.set_active_keeper "alpha"
     |> Drafts.set_focus true
     |> Drafts.insert_text "hello draft"
-    |> Drafts.move_cursor `Left
-    |> Drafts.move_cursor `Left
+    |> Drafts.edit (Move Left)
+    |> Drafts.edit (Move Left)
   in
   let expected_cursor = (Drafts.current_draft drafts_focused).cursor in
   let m_dive_chat =
@@ -25932,7 +25902,7 @@ let test_music_command () =
     (requests_workbench (typed "/music"));
   let typed_music = typed "/music" in
   let mid_word : Model.t =
-    { typed_music with drafts = Drafts.move_cursor `Left typed_music.drafts }
+    { typed_music with drafts = Drafts.edit (Move Left) typed_music.drafts }
   in
   Alcotest.(check bool)
     "Enter with the cursor inside /music still requests the workbench" true

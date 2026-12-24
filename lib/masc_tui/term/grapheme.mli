@@ -39,6 +39,12 @@ val reveal_hidden : string -> string
     [reveal_hidden s]. A literal mark in the input, such as the text
     [<U+200B>], is drawn the same as the replaced scalar. *)
 
+val iter_all_clusters :
+  string -> (start_offset:int -> end_offset:int -> cell_width:int -> unit) -> unit
+(** Iterate the UAX #29 extended grapheme clusters of any text, in order and
+    leaving out nothing: a control character, an invisible one and a byte that
+    is not UTF-8 come with [cell_width] 0. *)
+
 val iter_sanitized_clusters :
   string -> (start_offset:int -> end_offset:int -> cell_width:int -> unit) -> unit
 (** Iterate UAX #29 extended grapheme clusters directly over an already-sanitized

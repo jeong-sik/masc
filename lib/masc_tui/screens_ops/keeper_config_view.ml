@@ -369,9 +369,7 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
          failed is said instead of a form made up from the roster. *)
       []
   in
-  (* Single-SSOT filtering already applied by Config_store.keeper_visible_fields:
-     pass filter = "" to Form.create so no duplicate Form.filter pass occurs. *)
-  let st0 = { (Form.create fields) with filter = "" } in
+  let st0 = Form.create fields in
   let len = Array.length st0.fields in
   let focused =
     if len = 0 then 0

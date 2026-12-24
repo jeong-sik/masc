@@ -14,7 +14,7 @@ let apply_paste ~now (m : Model.t) text =
     match m.nav.overlay with
     | Some (Nav.System_gate Nav.Auth_gate) | Some Nav.Account ->
         if m.account.token_editor.active then
-          ( { m with account = Account_store.append_token_text text m.account }
+          ( { m with account = Account_store.edit_token_draft (fun draft -> draft ^ text) m.account }
           , [] )
         else (m, [])
     | Some (Nav.System_gate (Nav.Micro_viewport | Nav.Server_offline)) ->
@@ -98,13 +98,7 @@ let apply_paste ~now (m : Model.t) text =
             if not editable then (m, [])
             else
               let paste_into_field () =
-                let cur_val = Model.modal_active_field_value modal in
-                let cur_pos =
-                  Int.max 0
-                    (Int.min (String.length cur_val) m.nav.modal_edit_cursor)
-                in
-                Update_form_edit.edit_modal_field m modal
-                  (Text_cursor.insert ~text:cur_val ~cursor:cur_pos text)
+                Update_form_edit.edit_active_field m modal (Insert text)
               in
               if Nav.equal_inline_action_kind modal.kind Nav.Board_new_post then
                 match Wire_attachment.resolve_local_media_file text with
@@ -144,7 +138,7 @@ let apply_paste ~now (m : Model.t) text =
         ( {
             m with
             config =
-              Config_store.append_edit_char (Update_key_text.strip_newlines text) m.config;
+              Config_store.edit_field (Insert (Update_key_text.strip_newlines text)) m.config;
           }
         , [] )
     | Some (Nav.Settings _ | Nav.Incidents | Nav.Help) when m.nav.filter_focused ->
@@ -157,8 +151,7 @@ let apply_paste ~now (m : Model.t) text =
                 m with
                 ask_modal =
                   Some
-                    (Model.ask_modal_insert_free_text (Update_key_text.strip_newlines text)
-                       modal);
+                    (Model.ask_modal_edit_free_text (Insert text) modal);
               }
             , [] )
         | Some _ | None -> (m, []))
@@ -206,7 +199,8 @@ let apply_paste ~now (m : Model.t) text =
         else if Model.personal_memory_confirming m then
           ( { m with
               personal_memory =
-                Personal_memory_store.append_reason (Update_key_text.strip_newlines text)
+                Personal_memory_store.edit_reason
+                  (fun reason -> reason ^ Update_key_text.strip_newlines text)
                   m.personal_memory
             }
           , [] )
@@ -216,7 +210,7 @@ let apply_paste ~now (m : Model.t) text =
           ( {
               m with
               config =
-                Config_store.append_edit_char (Update_key_text.strip_newlines text) m.config;
+                Config_store.edit_field (Insert (Update_key_text.strip_newlines text)) m.config;
             }
           , [] )
         else

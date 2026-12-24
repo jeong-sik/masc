@@ -7,7 +7,6 @@ module Color = Masc_tui_term.Color
 module Style = Masc_tui_term.Style
 module Grapheme = Masc_tui_term.Grapheme
 module Cell_grid = Masc_tui_term.Cell_grid
-module Input = Masc_tui_term.Input_decoder
 
 type provenance =
   | Prov_default
@@ -65,7 +64,6 @@ type state = {
   fields : field array;
   focused : int;
   editing : bool;
-  filter : string;
 }
 
 let int_val n = Int_val { raw = Int.to_string n; parsed = Some n }
@@ -156,7 +154,7 @@ let make_field ~key ~label ?help ?(provenance = Prov_default)
   }
 
 let create fields =
-  { fields = Array.of_list fields; focused = 0; editing = false; filter = "" }
+  { fields = Array.of_list fields; focused = 0; editing = false }
 
 let masked_display raw =
   let n = String.length raw in
@@ -327,243 +325,10 @@ let validate_field (f : field) =
   | Some _ as err -> err
   | None -> List.find_map (check_validator f.value) f.validators
 
-let validate_all (st : state) =
-  let all_ok = ref true in
-  let fields =
-    Array.map
-      (fun f ->
-        let error = validate_field f in
-        if Option.is_some error then all_ok := false;
-        { f with error })
-      st.fields
-  in
-  ({ st with fields }, !all_ok)
-
 let is_field_dirty (f : field) = not (equal_field_value f.value f.initial)
-
-let is_dirty (st : state) = Array.exists is_field_dirty st.fields
 
 let dirty_fields (st : state) =
   st.fields |> Array.to_list |> List.filter is_field_dirty
-
-let update_field_at idx fn (st : state) =
-  let n = Array.length st.fields in
-  if idx < 0 || idx >= n then st
-  else
-    let next = Array.copy st.fields in
-    let f = next.(idx) in
-    let updated = fn f in
-    next.(idx) <- { updated with error = validate_field updated };
-    { st with fields = next }
-
-let has_substring ~needle ~haystack =
-  let n = String.length needle and h = String.length haystack in
-  if n = 0 then true
-  else if n > h then false
-  else
-    let rec scan i =
-      if i + n > h then false
-      else if String.equal (String.sub haystack i n) needle then true
-      else scan (i + 1)
-    in
-    scan 0
-
-let matches_filter_any filter (f : field) =
-  let q = String.lowercase_ascii (String.trim filter) in
-  if String.length q = 0 then true
-  else
-    has_substring ~needle:q ~haystack:(String.lowercase_ascii f.key)
-    || has_substring ~needle:q
-         ~haystack:(String.lowercase_ascii (Say.resolve Say.Lang_ko f.label))
-    || has_substring ~needle:q
-         ~haystack:(String.lowercase_ascii (Say.resolve Say.Lang_en f.label))
-
-let visible_indices (st : state) =
-  let n = Array.length st.fields in
-  let rec collect i acc =
-    if i >= n then List.rev acc
-    else if matches_filter_any st.filter st.fields.(i) then
-      collect (i + 1) (i :: acc)
-    else collect (i + 1) acc
-  in
-  collect 0 []
-
-let resolved_focused_index (st : state) =
-  let vis = visible_indices st in
-  match vis with
-  | [] -> None
-  | first :: _ ->
-      if List.exists (Int.equal st.focused) vis then Some st.focused
-      else Some first
-
-let set_filter filter (st : state) =
-  let next = { st with filter; editing = false } in
-  let focused =
-    match resolved_focused_index next with
-    | Some idx -> idx
-    | None -> 0
-  in
-  { next with focused }
-
-let set_value ~key value (st : state) =
-  let next =
-    Array.map
-      (fun f ->
-        if String.equal f.key key && not f.read_only then
-          let f' = { f with value } in
-          { f' with error = validate_field f' }
-        else f)
-      st.fields
-  in
-  { st with fields = next }
-
-let move_focus ~dir (st : state) =
-  let vis = Array.of_list (visible_indices st) in
-  let count = Array.length vis in
-  if count = 0 then { st with editing = false }
-  else
-    let cur_pos =
-      let rec find i =
-        if i >= count then None
-        else if Int.equal vis.(i) st.focused then Some i
-        else find (i + 1)
-      in
-      find 0
-    in
-    let next_pos =
-      match (cur_pos, dir) with
-      | Some pos, `Next -> (pos + 1) mod count
-      | Some pos, `Prev -> (pos - 1 + count) mod count
-      | None, `Next -> 0
-      | None, `Prev -> count - 1
-    in
-    { st with focused = vis.(next_pos); editing = false }
-
-let update_focused_if_visible fn (st : state) =
-  match resolved_focused_index st with
-  | None -> st
-  | Some idx when Int.equal idx st.focused -> update_field_at idx fn st
-  | Some _ -> st
-
-let toggle_bool (st : state) =
-  update_focused_if_visible
-    (fun f ->
-      if f.read_only then f
-      else
-        match f.value with
-        | Bool_val b -> { f with value = Bool_val (not b) }
-        | Text_val _
-        | Multiline_val _
-        | Int_val _
-        | Float_val _
-        | Enum_val _
-        | Secret_val _ ->
-            f)
-    st
-
-let step_enum ~dir (st : state) =
-  update_focused_if_visible
-    (fun f ->
-      if f.read_only then f
-      else
-        match f.value with
-        | Enum_val { selected; options } ->
-            let n = Array.length options in
-            if n = 0 then f
-            else
-              let next_sel =
-                match dir with
-                | `Next -> (selected + 1) mod n
-                | `Prev -> (selected - 1 + n) mod n
-              in
-              { f with value = Enum_val { selected = next_sel; options } }
-        | Text_val _
-        | Multiline_val _
-        | Int_val _
-        | Float_val _
-        | Bool_val _
-        | Secret_val _ ->
-            f)
-    st
-
-let toggle_secret_reveal (st : state) =
-  update_focused_if_visible
-    (fun f ->
-      match f.value with
-      | Secret_val { raw; revealed } ->
-          { f with value = Secret_val { raw; revealed = not revealed } }
-      | Text_val _
-      | Multiline_val _
-      | Int_val _
-      | Float_val _
-      | Bool_val _
-      | Enum_val _ ->
-          f)
-    st
-
-let edit_string_field fn (st : state) =
-  update_focused_if_visible
-    (fun f ->
-      if f.read_only then f
-      else
-        match f.value with
-        | Text_val s -> { f with value = Text_val (fn s) }
-        | Multiline_val s -> { f with value = Multiline_val (fn s) }
-        | Int_val { raw; _ } -> { f with value = int_val_of_raw (fn raw) }
-        | Float_val { raw; _ } -> { f with value = float_val_of_raw (fn raw) }
-        | Secret_val { raw; revealed } ->
-            { f with value = Secret_val { raw = fn raw; revealed } }
-        | Bool_val _ | Enum_val _ -> f)
-    st
-
-let handle_key (ev : Input.key_event) (st : state) =
-  if Array.length st.fields = 0 || ev.mods.ctrl || ev.mods.alt then st
-  else
-    match resolved_focused_index st with
-    | None -> { st with editing = false }
-    | Some active_idx ->
-        let st =
-          if Int.equal active_idx st.focused then st
-          else { st with focused = active_idx; editing = false }
-        in
-        let cur = st.fields.(active_idx) in
-        match ev.key with
-        | Input.Up -> move_focus ~dir:`Prev st
-        | Input.Down -> move_focus ~dir:`Next st
-        | Input.Tab ->
-            move_focus ~dir:(if ev.mods.shift then `Prev else `Next) st
-        | Input.Left -> step_enum ~dir:`Prev st
-        | Input.Right -> step_enum ~dir:`Next st
-        | Input.Char " " when not st.editing -> (
-            match cur.value with
-            | Bool_val _ -> toggle_bool st
-            | Enum_val _ -> step_enum ~dir:`Next st
-            | Secret_val _ -> toggle_secret_reveal st
-            | Text_val _ | Multiline_val _ | Int_val _ | Float_val _ ->
-                if cur.read_only then st else { st with editing = true })
-        | Input.Enter -> (
-            match cur.value with
-            | Bool_val _ -> toggle_bool st
-            | Enum_val _ -> step_enum ~dir:`Next st
-            | Multiline_val _ when st.editing ->
-                edit_string_field (fun s -> s ^ "\n") st
-            | Text_val _ | Multiline_val _ | Int_val _ | Float_val _ | Secret_val _ ->
-                if cur.read_only then st else { st with editing = not st.editing })
-        | Input.Escape -> if st.editing then { st with editing = false } else st
-        | Input.Backspace ->
-            if st.editing then edit_string_field Masc_tui_core.Text_util.drop_last_utf8 st else st
-        | Input.Char s ->
-            if st.editing && String.length s > 0 then
-              edit_string_field (fun prev -> prev ^ s) st
-            else st
-        | Input.Delete
-        | Input.Insert
-        | Input.Home
-        | Input.End
-        | Input.Page_up
-        | Input.Page_down
-        | Input.Function _ ->
-            st
 
 let format_diff_value ~after = function
   | Text_val s -> Printf.sprintf "\"%s\"" s
@@ -1077,15 +842,9 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
     let footer_rect =
       Rect.make ~x:rect.x ~y:(Rect.bottom diff_rect) ~w:rect.w ~h:help_footer_h
     in
-    let vis_arr = Array.of_list (visible_indices st) in
-    let vis_count = Array.length vis_arr in
-    let active_idx = resolved_focused_index st in
-    let focused_field =
-      match active_idx with
-      | Some idx when idx >= 0 && idx < Array.length st.fields ->
-          Some st.fields.(idx)
-      | Some _ | None -> None
-    in
+    let count = Array.length st.fields in
+    let selected = if st.focused >= 0 && st.focused < count then st.focused else 0 in
+    let focused_field = if count = 0 then None else Some st.fields.(selected) in
     let inline_text =
       if not (focused && st.editing) then None
       else
@@ -1102,29 +861,17 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
       | None -> 1
       | Some (text, _) -> Int.min (Int.max 1 fields_rect.h) (inline_text_rows text)
     in
-    let focused_pos =
-      match active_idx with
-      | None -> 0
-      | Some target ->
-          let rec find i =
-            if i >= vis_count then 0
-            else if Int.equal vis_arr.(i) target then i
-            else find (i + 1)
-          in
-          find 0
-    in
     let inline_help = not eff_help_footer in
     let heights =
-      Array.init vis_count (fun pos ->
-          let idx = vis_arr.(pos) in
-          let is_focused =
-            match active_idx with Some a -> Int.equal a idx | None -> false
-          in
-          field_row_height ~inline_help ~is_focused st.fields.(idx)
+      Array.mapi
+        (fun pos field ->
+          let is_focused = Int.equal pos selected in
+          field_row_height ~inline_help ~is_focused field
           + if is_focused then editor_rows - 1 else 0)
+        st.fields
     in
     let start_pos =
-      compute_scroll_start ~avail_h:fields_rect.h ~focused_pos heights
+      compute_scroll_start ~avail_h:fields_rect.h ~focused_pos:selected heights
     in
     let y = ref fields_rect.y in
     let bottom = Rect.bottom fields_rect in
@@ -1142,13 +889,10 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
           else Int.max 12 (Int.min 28 (usable_w / 3))
     in
     let right_edge = Rect.right fields_rect - rpad in
-    for pos = start_pos to vis_count - 1 do
-      let idx = vis_arr.(pos) in
-      let f = st.fields.(idx) in
+    for pos = start_pos to count - 1 do
+      let f = st.fields.(pos) in
       if !y < bottom then begin
-        let is_selected =
-          match active_idx with Some a -> Int.equal a idx | None -> false
-        in
+        let is_selected = Int.equal pos selected in
         let is_focused = is_selected && focused in
         let bg_rgb =
           if is_focused then theme.selection_bg
@@ -1359,7 +1103,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
     end;
     if help_footer_h >= 2 then begin
       let above = Int.max 0 start_pos in
-      let below = Int.max 0 (vis_count - start_pos - !drawn) in
+      let below = Int.max 0 (count - start_pos - !drawn) in
       draw_focused_help_footer ~pad_x:eff_pad_x ~above ~below grid
         ~rect:footer_rect ~theme ~lang focused_field
     end;

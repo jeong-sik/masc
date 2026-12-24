@@ -872,8 +872,11 @@ and execute_action ~now (m : Model.t) action =
       ({ m with fleet = Fleet_transcript_view.cycle_thinking_mode m.fleet }, [])
   | Keymap.Cycle_origin_mode ->
       ({ m with fleet = Fleet_transcript_view.cycle_origin_mode m.fleet }, [])
+  | Keymap.Composer_kill_word when m.account.token_editor.active ->
+      let wipe = Masc_tui_term.Text_cursor.at_end Kill_line_start in
+      ({ m with account = Account_store.edit_token_draft wipe m.account }, [])
   | Keymap.Composer_kill_word ->
-      ({ m with drafts = Drafts.kill_word m.drafts }, [])
+      ({ m with drafts = Drafts.edit Kill_word m.drafts }, [])
   | Keymap.Composer_newline ->
       ({ m with drafts = Drafts.insert_newline m.drafts }, [])
   | Keymap.Submit_steer -> submit_composer ~now ~mode:Drafts.Mode_steer m

@@ -155,7 +155,8 @@ composer dispatches navigation or overlay shortcuts (`1`–`6`, `,`, `I`, `?`,
      in tmux and open the TUI in a terminal that reports extended keys.
    - **`/` or `@` popup** — Type `/` (command or argument completion) or `@` (Keeper mention) to open the interactive popup: `↑`/`↓` (`PgUp`/`PgDn`, `Home`/`End`) move selection, `Tab` completes, `Enter` executes or inserts, and `Esc` dismisses the popup while keeping the composer focused (second `Esc` blurs).
    - **`Ctrl+W`** / **`Alt+Backspace`** — Delete the previous word; **`Ctrl+U`** clears to line start; **`Ctrl+A`/`E`** jump to line start/end.
-   - **`←` / `→` / `Home` / `End`** — Move the editing cursor inside the draft (`Ctrl+←/→` or `Alt+←/→` jump by word).
+   - **`←` / `→` / `Home` / `End`** — Move the editing cursor inside the draft (`Ctrl+←/→` or `Alt+←/→` jump by word, `Ctrl+Home`/`End` to the ends of the whole draft).
+   - These editing keys do the same in every place that takes text: forms, settings, Keeper Config, and the answer of an Ask. Filters, the palette, the access token, and the reason of a retraction are typed only at their end, so there `Backspace`, `Ctrl+W`, and `Ctrl+U` apply. A word ends at a space or at `/`, and `Backspace` takes a whole character as it is drawn, such as a flag or a joined emoji.
    - **`PgUp` / `PgDn`** — Scroll the Keeper Chat transcript (or underlying scrollable view) without leaving the composer or losing your draft/cursor.
    - **`Esc`** — Dismiss open `/` or `@` popup first, then blur the composer while preserving your per-Keeper draft.
 4. While reading Chat (unfocused):

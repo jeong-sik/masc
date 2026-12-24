@@ -371,7 +371,7 @@ let reveal_hidden text =
     walk 0 ~after_pictograph:false ~base:None;
     Buffer.contents buf
 
-let iter_sanitized_clusters text f =
+let iter_all_clusters text f =
   let len = String.length text in
   if len = 0 then ()
   else if is_all_printable_ascii text then
@@ -419,8 +419,7 @@ let iter_sanitized_clusters text f =
           else if !hangul_l && !hangul_vt then !widest
           else Int.min 2 !width
         in
-        if cells > 0 then
-          f ~start_offset:!cluster_start ~end_offset:!cluster_end ~cell_width:cells;
+        f ~start_offset:!cluster_start ~end_offset:!cluster_end ~cell_width:cells;
         cluster_start := !cluster_end;
         width := 0;
         widest := 0;
@@ -468,12 +467,17 @@ let iter_sanitized_clusters text f =
         end
         else begin
           close_cluster ();
+          f ~start_offset:offset ~end_offset:(offset + step) ~cell_width:0;
           cluster_start := offset + step;
           cluster_end := offset + step;
           feed (offset + step)
         end
     in
     feed 0
+
+let iter_sanitized_clusters text f =
+  iter_all_clusters text (fun ~start_offset ~end_offset ~cell_width ->
+      if cell_width > 0 then f ~start_offset ~end_offset ~cell_width)
 
 let iter_clusters text f =
   let clean = sanitize_controls text in

@@ -188,10 +188,6 @@ let edit_reason edit t =
     (fun c -> Confirming { c with reason_input = edit c.reason_input })
     t
 
-let append_reason text t = edit_reason (fun input -> input ^ text) t
-let backspace_reason t = edit_reason Text_util.drop_last_utf8 t
-let clear_reason t = edit_reason (fun _ -> "") t
-
 let send ~plan_id t =
   match t.current with
   | None -> None

@@ -4,44 +4,43 @@ open Masc_tui_protocol
 
 let dispatch_token_editor_key ~now (m : Model.t)
     (norm : Keymap.Input.key_event) =
-  match norm.key with
-  | Keymap.Input.Escape ->
-      ({ m with account = Account_store.close_token_editor m.account }, [])
-  | Keymap.Input.Enter ->
-      let trimmed = String.trim m.account.token_editor.draft in
-      if String.equal trimmed "" then
-        ( {
-            m with
-            account =
-              Account_store.set_token_editor_error
-                "Enter a non-empty Bearer token or PAT (or press Esc to cancel)"
-                m.account;
-          }
-        , [] )
-      else Update_session.apply_runtime_token_swap ~now ~token:(Some trimmed) m
-  | Keymap.Input.Backspace ->
-      ({ m with account = Account_store.backspace_token_text m.account }, [])
-  | Keymap.Input.Char "u" when norm.mods.ctrl && not norm.mods.alt ->
-      ({ m with account = Account_store.wipe_token_draft m.account }, [])
-  | Keymap.Input.Char s when Update_key_text.is_printable_key norm ->
-      ({ m with account = Account_store.append_token_text s m.account }, [])
-  | Keymap.Input.Char _
-  | Keymap.Input.Tab
-  | Keymap.Input.Delete
-  | Keymap.Input.Insert
-  | Keymap.Input.Up
-  | Keymap.Input.Down
-  | Keymap.Input.Left
-  | Keymap.Input.Right
-  | Keymap.Input.Home
-  | Keymap.Input.End
-  | Keymap.Input.Page_up
-  | Keymap.Input.Page_down
-  | Keymap.Input.Function _ -> (
-      match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
-      | Some act when Keymap.equal_action act Keymap.Quit_app ->
-          Update_actions.execute_action ~now m Keymap.Quit_app
-      | Some _ | None -> (m, []))
+  match Masc_tui_term.Text_cursor.edit_at_end_of_key norm with
+  | Some edit ->
+      ({ m with account = Account_store.edit_token_draft edit m.account }, [])
+  | None -> (
+      match norm.key with
+      | Keymap.Input.Escape ->
+          ({ m with account = Account_store.close_token_editor m.account }, [])
+      | Keymap.Input.Enter ->
+          let trimmed = String.trim m.account.token_editor.draft in
+          if String.equal trimmed "" then
+            ( {
+                m with
+                account =
+                  Account_store.set_token_editor_error
+                    "Enter a non-empty Bearer token or PAT (or press Esc to cancel)"
+                    m.account;
+              }
+            , [] )
+          else Update_session.apply_runtime_token_swap ~now ~token:(Some trimmed) m
+      | Keymap.Input.Backspace
+      | Keymap.Input.Char _
+      | Keymap.Input.Tab
+      | Keymap.Input.Delete
+      | Keymap.Input.Insert
+      | Keymap.Input.Up
+      | Keymap.Input.Down
+      | Keymap.Input.Left
+      | Keymap.Input.Right
+      | Keymap.Input.Home
+      | Keymap.Input.End
+      | Keymap.Input.Page_up
+      | Keymap.Input.Page_down
+      | Keymap.Input.Function _ -> (
+          match Keymap.dispatch ~scope_chain:[ Keymap.Global ] norm with
+          | Some act when Keymap.equal_action act Keymap.Quit_app ->
+              Update_actions.execute_action ~now m Keymap.Quit_app
+          | Some _ | None -> (m, [])))
 
 let dispatch_account_overlay_key ~now (m : Model.t)
     (norm : Keymap.Input.key_event) =

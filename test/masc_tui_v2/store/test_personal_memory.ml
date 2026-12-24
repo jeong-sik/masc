@@ -445,7 +445,7 @@ let reason_input t =
 let send t = S.send ~plan_id:"tui-retract-1" t
 
 let sent t =
-  match send (S.append_reason "wrong" (S.begin_confirmation t)) with
+  match send (S.edit_reason (fun typed -> typed ^ "wrong") (S.begin_confirmation t)) with
   | Some sent -> sent
   | None -> Alcotest.fail "nothing was sent"
 
@@ -482,9 +482,9 @@ let test_a_confirmation_needs_a_loaded_list_and_a_reason () =
   Alcotest.(check bool) "no reason, nothing sent" true
     (Option.is_none (send t));
   Alcotest.(check bool) "a blank reason, nothing sent" true
-    (Option.is_none (send (S.append_reason "   " t)));
+    (Option.is_none (send (S.edit_reason (fun typed -> typed ^ "   ") t)));
   let t, sent_request =
-    match send (S.append_reason "wrong" t) with
+    match send (S.edit_reason (fun typed -> typed ^ "wrong") t) with
     | Some sent -> sent
     | None -> Alcotest.fail "nothing was sent"
   in
@@ -493,19 +493,7 @@ let test_a_confirmation_needs_a_loaded_list_and_a_reason () =
   Alcotest.(check string) "keeper" keeper sent_request.keeper;
   Alcotest.(check bool) "unanswered" true (S.has_unanswered t);
   Alcotest.(check bool) "one send at a time" true
-    (Option.is_none (send (S.append_reason "x" (S.begin_confirmation t))))
-
-let test_editing_the_reason_removes_whole_characters () =
-  let t =
-    S.begin_confirmation (loaded [ "mem-a" ])
-    |> S.append_reason "ab"
-    |> S.append_reason "한"
-    |> S.backspace_reason
-  in
-  Alcotest.(check (option string)) "backspace" (Some "ab") (reason_input t);
-  Alcotest.(check (option string)) "clear" (Some "")
-    (reason_input (S.clear_reason t));
-  Alcotest.(check bool) "cancel" true (is_idle (S.cancel_confirmation t))
+    (Option.is_none (send (S.edit_reason (fun typed -> typed ^ "x") (S.begin_confirmation t))))
 
 let reread t =
   match S.read_again t with
@@ -514,7 +502,7 @@ let reread t =
 
 let test_a_reread_drops_the_rows_and_the_confirmation () =
   let t =
-    S.begin_confirmation (loaded [ "mem-a" ]) |> S.append_reason "wrong"
+    S.begin_confirmation (loaded [ "mem-a" ]) |> S.edit_reason (fun typed -> typed ^ "wrong")
   in
   let t, _ = reread t in
   Alcotest.(check bool) "reading" true (is_reading t);
@@ -640,7 +628,7 @@ let test_no_confirmation_while_an_answer_is_out () =
 let test_a_withdrawn_confirmation_sends_nothing () =
   let t =
     S.begin_confirmation (loaded [ "mem-a" ])
-    |> S.append_reason "wrong"
+    |> S.edit_reason (fun typed -> typed ^ "wrong")
     |> S.withdraw_confirmation
   in
   Alcotest.(check bool) "withdrawn" true
@@ -1131,8 +1119,6 @@ let () =
         ; case "closing drops the rows" test_closing_drops_the_rows
         ; case "confirming needs a loaded list and a reason"
             test_a_confirmation_needs_a_loaded_list_and_a_reason
-        ; case "editing removes whole characters"
-            test_editing_the_reason_removes_whole_characters
         ; case "a reread drops rows and confirmation"
             test_a_reread_drops_the_rows_and_the_confirmation
         ; case "a chosen fact that left is not replaced"

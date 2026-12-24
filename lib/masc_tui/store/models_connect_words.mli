@@ -22,7 +22,8 @@ val connected : Models_connect.item -> int
 (** How many accounts of it there are. *)
 
 val about : Wire_models.t -> Models_connect.item -> Models_connect.next -> Say.t list
-(** Said before it is chosen: who calls the account after it. *)
+(** Said before it is chosen: that the command of an account it has points
+    nowhere, and who calls the account after it. *)
 
 (** {1 Where it is called from} *)
 

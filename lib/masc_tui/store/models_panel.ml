@@ -49,7 +49,7 @@ let joining = function
       None
 
 let unread ~why = function
-  | Connect Reading -> Connect (Unread why)
+  | Connect (Reading _) -> Connect (Unread why)
   | ( Connect (Unread _ | Open _)
     | Model _ | Keepers _ | Orders _ | Value _ | Menu _ | Get_in _ | Joining _ | Check _
     | Disconnect _ | Remove_login _ ) as panel ->
@@ -290,7 +290,7 @@ let lost settings panel =
   in
   match panel with
   | Model _ | Value _
-  | Connect (Reading | Unread _ | Open { page = Choosing _ | Own _; _ })
+  | Connect (Reading _ | Unread _ | Open { page = Choosing _ | Own _; _ })
   | Get_in _ | Joining _ | Check _ | Disconnect _ | Remove_login _ ->
       None
   | Connect (Open { page = Placing { chosen; _ }; _ }) ->

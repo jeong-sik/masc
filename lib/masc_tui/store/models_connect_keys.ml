@@ -3,8 +3,14 @@ open Masc_tui_protocol
 open Wire_models
 open Models_binding
 
-let look : act =
- fun t -> (Models_store.show (Connect Reading) t, [ Models_request.Connections ])
+(* No notice comes of a program that was installed. Its accounts are judged again
+   when the settings are read. *)
+let look_at service : act =
+ fun t ->
+  ( Models_store.show (Connect (Reading service)) t
+  , [ Models_request.Settings Read; Connections ] )
+
+let look = look_at None
 
 (* The field is open at once. Only the page where its keys are made has to be
    looked up. *)
@@ -27,7 +33,8 @@ let again (service : service) (account : account) =
   let sign_in act = on "l" ~ko:"다시 로그인" ~en:"Sign in again" act in
   match service.kind, account.login_command, account.billing with
   | Client, _, _ when Models_standing.has_no_program account ->
-      on "l" ~ko:"설치 방법 보기" ~en:"How to install it" look
+      on "l" ~ko:"설치 방법 보기" ~en:"How to install it"
+        (look_at (Some service.name))
   | Api, _, _ -> on "l" ~ko:"키 바꾸기" ~en:"Replace its key" (replace_key account.name)
   | Client, Some command, _ ->
       let entry = Models_entry.command command (Again account.name) in
@@ -56,15 +63,23 @@ let one_login =
       "It keeps only one login. To change who is signed in, press l on this account and sign \
        in again."
 
-let to_its_account settings service : act =
+let to_its_account (settings : Wire_models.t) name : act =
  fun t ->
   let t = Models_store.close t in
   let t =
     Option.fold ~none:t
       ~some:(fun row -> Models_store.stand_on (Line row) t)
-      (its_account settings service)
+      (its_account settings name)
   in
-  tell one_login t
+  let has_no_program (service : service) =
+    String.equal service.name name
+    && List.exists Models_standing.has_no_program service.accounts
+  in
+  let says =
+    List.find_opt has_no_program settings.services
+    |> Option.fold ~none:one_login ~some:Models_standing.not_at_its_command
+  in
+  tell says t
 
 let install page : act =
  fun t ->
@@ -107,8 +122,13 @@ let go settings connections page (next : Models_connect.next) =
       enter ~ko:"연결" ~en:"Connect"
         (tell (Say.make ~ko:"이미 연결했습니다." ~en:"This is connected already."))
 
-let look_again =
-  on ~key:Tab "Tab" ~ko:"다시 찾기" ~en:"Look again" look
+let look_again connections choosing =
+  let service =
+    match Models_connect.current connections choosing with
+    | Some (Known (Listed { name; _ })) -> Some name
+    | Some (Known (Here _) | Own_server _) | None -> None
+  in
+  on ~key:Tab "Tab" ~ko:"다시 찾기" ~en:"Look again" (look_at service)
 
 let removes connections choosing kept =
   let behind = Models_connect.Open { connections; page = Choosing choosing } in
@@ -123,7 +143,7 @@ let choosing settings connections choosing =
          (Option.map (removes connections choosing) (Models_connect.kept item))
   in
   Option.fold ~none:[] ~some:line (Models_connect.current connections choosing)
-  @ [ look_again; close ~ko:"닫기" ~en:"Close" ]
+  @ [ look_again connections choosing; close ~ko:"닫기" ~en:"Close" ]
 
 let back connections (from : Models_connect.choosing) =
   on ~key:Escape "Esc" ~ko:"다른 것 고르기" ~en:"Choose something else"
@@ -165,7 +185,7 @@ let own connections (own : Models_connect.own) =
   ]
 
 let connect settings : Models_connect.t -> Models_binding.t list = function
-  | Reading -> [ close ~ko:"닫기" ~en:"Close" ]
+  | Reading _ -> [ close ~ko:"닫기" ~en:"Close" ]
   | Unread _ ->
       [ enter ~ko:"다시 읽기" ~en:"Read again" look; close ~ko:"닫기" ~en:"Close" ]
   | Open { connections; page = Choosing page } -> choosing settings connections page

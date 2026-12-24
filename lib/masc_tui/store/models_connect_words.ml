@@ -37,10 +37,10 @@ let how = function
       | Environment variable ->
           Say.make ~ko:("환경 변수에 키가 있습니다: " ^ variable) ~en:("Its key is in " ^ variable)
       | Local_server -> Say.make ~ko:"모델 서버가 켜져 있습니다" ~en:"Its server is running")
-  | Known (Listed { takes_another = false; _ }) ->
-      Say.make ~ko:"이미 연결했습니다" ~en:"Connected already"
   | Known (Listed { installed = Some false; _ }) ->
       Say.make ~ko:"이 컴퓨터에 없습니다" ~en:"Not on this computer"
+  | Known (Listed { takes_another = false; _ }) ->
+      Say.make ~ko:"이미 연결했습니다" ~en:"Connected already"
   | Known (Listed { way; _ }) -> (
       match way with
       | Login -> Say.make ~ko:"브라우저로 로그인" ~en:"Sign in with your browser"
@@ -99,12 +99,25 @@ let suggested_by : next -> Wire_model_connections.suggestion option = function
       suggested
   | Enters { into = Again _; _ } | Page _ | Not_here _ | Only_one _ | Already_here -> None
 
+(* The client is here, so it can only be the command of the account that is wrong. *)
+let misdirected (settings : Wire_models.t) = function
+  | Known (Listed { name; installed = Some true; _ }) ->
+      let is_it (service : service) =
+        String.equal service.name name
+        && List.exists Models_standing.has_no_program service.accounts
+      in
+      List.filter is_it settings.services |> List.map Models_standing.not_at_its_command
+  | Known (Listed { installed = Some false | None; _ } | Here _) | Own_server _ -> []
+
 let about settings item (next : next) =
   let called () =
     Option.to_list
       (Option.map (will_be_called settings (suggested_by next)) (service_of item))
     @ same_login settings item
   in
+  let misdirected = misdirected settings item in
+  misdirected
+  @
   match next with
   | Joins _ -> called ()
   | Enters { way = Command _; _ } ->
@@ -133,6 +146,8 @@ let about settings item (next : next) =
             (Printf.sprintf "%s is not on this computer. Install it, then press Tab to look again."
                label);
       ]
+  (* Nobody can sign in to it either. *)
+  | Only_one _ when misdirected <> [] -> []
   | Only_one _ ->
       [
         Say.make ~ko:"로그인은 하나만 둘 수 있습니다. 바꾸려면 그 계정에서 다시 로그인하세요."

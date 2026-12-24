@@ -745,10 +745,39 @@ let test_a_program_that_is_not_here () =
   Alcotest.(check int) "it is said once, not of each of its accounts"
     (said Fixture.settings + 1) (said settings);
   let home = account ~service:"claude-code" "claude-home" in
+  let guide = "https://example.test/install" in
+  (* As a client that keeps one login, and has it. *)
+  let on_the_computer installed : Wire_model_connections.t =
+    let of_claude : Wire_model_connections.connectable -> Wire_model_connections.connectable =
+      function
+      | Service ({ name = "claude-code"; _ } as service) ->
+          Service
+            { service with installed = Some installed; page = Some guide; takes_another = false }
+      | (Service _ | Own_server _) as other -> other
+    in
+    { Fixture.connections with
+      connectable = List.map of_claude Fixture.connections.connectable }
+  in
+  let found installed = told (Models_joining.connections (Ok (on_the_computer installed))) in
+  let looks : Models_request.t list = [ Settings Read; Connections ] in
   let store, sent = press (letters "l") (Models_store.stand_on (Line home) (opened settings)) in
-  Alcotest.check requests "nobody is signed in to it" [ Connections ] sent;
-  Alcotest.(check bool) "the window that knows how to install it opens" true
-    (store.panel = Some (Connect Reading))
+  Alcotest.check requests "nobody is signed in to it, and the window opens" looks sent;
+  let window = found false store in
+  let _, sent = press [ enter ] window in
+  Alcotest.check requests "at the line that knows how to install it" [ Open_page guide ] sent;
+  let store, sent = press [ plain Tab ] window in
+  Alcotest.check requests "once it is there, the accounts are judged again" looks sent;
+  let after = fst (read Fixture.settings (found true store)) in
+  let settings_now = Option.get (Observed.to_option after.settings) in
+  Alcotest.(check int) "and nothing says any more that it is not there"
+    (said Fixture.settings) (said settings_now);
+  let advice settings =
+    let store = found true (fst (press [ plain Tab ] window)) in
+    let store = fst (press [ enter ] (fst (read settings store))) in
+    store.told
+  in
+  Alcotest.(check bool) "nobody is told to sign in to a command that points nowhere" true
+    (Option.is_some (advice settings) && advice settings <> advice Fixture.settings)
 
 (* A client that keeps one login would sign the other account out. *)
 let test_a_client_with_one_login () =

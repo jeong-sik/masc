@@ -56,12 +56,12 @@ type page =
   | Own of own
 
 type t =
-  | Reading
+  | Reading of string option  (** The service whose line it opens on. *)
   | Unread of Say.t
   | Open of { connections : Wire_model_connections.t; page : page }
 
-val read : Wire_model_connections.t -> t
-(** The whole list, on its first line. *)
+val read : ?service:string -> Wire_model_connections.t -> t
+(** The whole list, on the line of this service, or else on the first. *)
 
 (** {1 What there is} *)
 

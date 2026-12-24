@@ -38,6 +38,10 @@ val has_no_program : account -> bool
 val not_here : service -> Say.t
 (** Says so of the client itself. *)
 
+val not_at_its_command : service -> Say.t
+(** The client is on that computer, but not where the command of the account
+    points. *)
+
 val is_unsure : step option -> runtime_id:string -> bool
 (** Of the call the server says is next: its account did not answer last time.
     Whether it answers now, nobody knows, so it is only tried again. *)

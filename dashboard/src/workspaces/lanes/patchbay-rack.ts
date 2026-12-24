@@ -19,21 +19,14 @@ import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
-import { approvalProblems, ApprovalRules, approvalSummary, mergeApprovalRules } from './patchbay-approval-rules'
-import { Webhook, Zap } from 'lucide-react'
-import {
-  isDynamicWebhookPackage,
-  POKE_ARMED_LABEL,
-  protocolShortLabel,
-  signalTransportLabelForPort,
-  type WebhookBindingInventory,
-  type WebhookDeclarationInventory,
-} from '../runtime/addon-webhooks'
+import { ApprovalRules, approvalSummary, mergeApprovalRules } from './patchbay-approval-rules'
+import { Webhook } from 'lucide-react'
+import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import { useCanvasPoke } from './patchbay-canvas-poke'
 import { useWebhookInventory } from './patchbay-webhook-inventory'
 import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import type { WizardPatchActionOutcome, WizardPatchActionTarget, WizardPatchTarget, WizardWireOutcome } from './patchbay-trigger-wizard'
-import { addonSettingsPath, entityPath, ROUTE, type PatchbayPractice, type PatchbayTriggersRequest } from '../../routes/paths'
+import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import {
   lazy,
   Suspense,
@@ -53,7 +46,7 @@ import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
 import { PresetRoles, presetRoster } from './patchbay-preset-roles'
 import { FoldedDiagram, RackDiagram } from './patchbay-diagram-view'
-import { CablePassageLog, PASSAGE_RECORD_FAILED } from './patchbay-cable-passages'
+import { CablePassageLog } from './patchbay-cable-passages'
 import {
   AI_COVER_EXHAUSTED_NOTE,
   isAiCoverQuotaExhausted,
@@ -66,35 +59,14 @@ import {
   resolvePatchIdentity,
   type LaneArchetype,
 } from './lane-identity'
-import {
-  PatchbayCablesSvg,
-  type GhostWireState,
-  type JackShelf,
-  type Point2D,
-} from './patchbay-cables-svg'
-import {
-  KeeperNowCard,
-  keeperCardFacts,
-  wakeModeText,
-  type InboundCables,
-  type KeeperNowIndex,
-} from './patchbay-keeper-card'
+import { PatchbayCablesSvg, type GhostWireState } from './patchbay-cables-svg'
+import type { KeeperNowIndex } from './patchbay-keeper-card'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
-import { KeeperChip } from './patchbay-keeper-progress'
-import { ShelfMoreCue } from './patchbay-shelf-cue'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import { usePatchbayLiveReread } from './patchbay-live'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import { useJackDrag } from './patchbay-jack-drag'
-import {
-  inJack,
-  moduleAddrKey,
-  outJack,
-  parseModuleAddr,
-  splitInJack,
-  validatePatchSlug,
-  type InPortName,
-} from './patchbay-address'
+import { validatePatchSlug } from './patchbay-address'
 import {
   buildFlowSummaryChips,
   cableFlowStateLabel,
@@ -103,17 +75,12 @@ import {
   canConnectJacks,
   createEmptyPatch,
   describeCableFlow,
-  DOMAIN_SOURCES,
   encodeFilterExpr,
-  evaluateGateState,
   extractJackModuleKey,
   filterPatchByGoal,
   cableSignature,
   formatCableRecordKo,
-  humanFilterLabel,
-  humanGateLabel,
   humanToolName,
-  isGoalSource,
   isFusionSeat,
   newCable,
   nextFreePatchId,
@@ -126,31 +93,24 @@ import {
   carriesConnector,
   parseInJack,
   parseOutJack,
-  parseSwitchBranches,
   patchRequiresOperatorAuthority,
-  portLabelOn,
   rejectReasonCode,
   removeUtilityFromPatch,
   removeWalkFromPatch,
   renderPatchToml,
   shortJackLabel,
-  shortPortLabel,
-  utilityKindLabel,
   wakeOptionsFor,
   type GateEvalContext,
   type PatchbayAddonPort,
   type PatchbayCable,
-  type PatchbayCategoryFilter,
   type PatchbayControlKind,
   type PatchbayGroup,
   type PatchbayPatch,
-  type PatchbayRefusedFile,
   type PatchbaySnapshot,
   type PatchbayTemplate,
   type PatchbayUtility,
   type PatchbayWalk,
   SILENT_JACK_REASON,
-  SILENT_JACK_WORD,
 } from './patchbay-model'
 import { usePresetOutputs } from './patchbay-preset-outputs'
 import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
@@ -170,7 +130,6 @@ import {
   evaluateWalkthroughProgress,
   findWalkthroughTrack,
   HANDOFF_SOURCE,
-  mergeWalkthroughTools,
   missingWalkthroughGroupIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
   type WalkthroughPulseRequest,
@@ -180,21 +139,17 @@ import {
   walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
-import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
-import { channelFilterLabel, parseChannelFilter } from './patchbay-channel-filter'
-import { refusedReasonLabel } from './patchbay-refused-reason'
+import { defaultRackMode, rackScopeOf, type RackMode } from './patchbay-rack-scope'
+import { parseChannelFilter } from './patchbay-channel-filter'
 import { ConnectorFilter } from './patchbay-connector-filter'
 import { OwnerMentionChannels } from './patchbay-owner-mention'
-import { ownerMentionKeeper, slackChannelNames, useSlackAppChannels } from './patchbay-slack-channels'
-import { shutGuestPathWords } from './patchbay-shut-guest-path'
-import { isReviewer, onlyReviews, WALK_CARD_TEXT, WalkCard } from './patchbay-walk-card'
-import { WalkCreateForm, WalkForm, type WalkChange } from './patchbay-walk-form'
-import { walkLawText, walkRefusalsMessage, type WalkLaw, type WalkRefusal } from './patchbay-walk-law'
+import { WALK_CARD_TEXT } from './patchbay-walk-card'
+import type { WalkChange } from './patchbay-walk-form'
+import { walkRefusalsMessage, type WalkRefusal } from './patchbay-walk-law'
 import {
   hiddenIn,
   hiddenModulesByPatch,
   moduleListItems,
-  shownScope,
   withModuleHidden,
   withOnlyWired,
   withoutPatch,
@@ -218,71 +173,61 @@ import {
   type SignalWave,
 } from './patchbay-signal-flow'
 import { cablesWithActivity, recordSavedPatch, useCableActivity } from './patchbay-cable-activity'
-import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'
-import type { SeatOccupant } from './patchbay-stage-reseat'
 import { PatchbayStageView } from './patchbay-stage-view'
-import { PatchbayGroupChecks } from './patchbay-group-checks'
-import { memberQualification, qualificationNote, qualificationRank } from './patchbay-group-qualification'
+import { memberQualification } from './patchbay-group-qualification'
 import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
 import {
   addonKey,
   archetypeBadge,
   CATEGORY_TABS,
-  CHECK_OUT_PORTS,
   circledIndex,
   clonePatch,
-  defaultPortsForTool,
-  directCardKey,
-  DOMAIN_CARD_TITLE,
   emptyThroughput,
   epochSecNow,
-  extractQuorumPorts,
   FILTER_KIND_OPTIONS,
-  filterBayPorts,
-  foldLabel,
   formatPartialAppliedSuffix,
   formatSlugTitle,
-  GROUP_DEFAULT_OUT_PORTS,
-  CONNECTOR_OUT_PORTS,
-  OPERATOR_OUT_PORTS,
   hasGroupInput,
   hasNewPatchInput,
   hideGroupForm,
   isParsedFilterKind,
-  jackName,
-  KEEPER_DEFAULT_OUT_PORTS,
   KEEPER_WITHOUT_PROFILE_NOTE,
-  keeperKey,
-  KEEPERS_CARD_TITLE,
-  keepersWiredBy,
   memberCardKey,
   mergeGroupAndRoleProgress,
-  mergeUnique,
-  mergeWiredAddons,
-  mergeWiredTools,
   moveKeeperBetweenGroups,
   NO_PULSE,
   pendingMoveQuestion,
   REFRESH_KEPT_EDITS_NOTICE,
   renderPatchbayGateBuilder,
-  renderPortLabel,
   SILENT_PULSE_NOTE,
   storageFailureMessage,
   templateTile,
-  toolKey,
-  TOOLS_CARD_TITLE,
   VIEW_MODE_EDIT_NOTE,
   VISIBLE_FLOW_CHIPS_DEFAULT,
-  WALK_OUT_PORTS,
   walkKey,
-  wiredOutPortsFor,
-  type BayPort,
+  groupKey,
+  utilityKey,
   type GroupForm,
   type NewPatchForm,
   type OpenPopover,
   type PendingMove,
-  type PortTone,
 } from './patchbay-rack-helpers'
+import { addonCard, addonSummary } from './patchbay-addon-strip'
+import { useCableFocus } from './patchbay-cable-focus'
+import type { RackJacks } from './patchbay-jack-bay'
+import {
+  keeperCardKeys,
+  wiredKeeperNames,
+  directKeeperNames,
+  inboundCablesTo,
+  stageRosterOf,
+  seatOccupantsOf,
+  type KeeperCards,
+} from './patchbay-keeper-cards'
+import { TopShelf, BottomShelf, type TopShelfProps, type BottomShelfProps } from './patchbay-rack-shelves'
+import { groupCard, groupSummary, groupSeats } from './patchbay-receiver-strips'
+import { workspaceKeepers, useShelfModules } from './patchbay-shelf-modules'
+import { useShelfView, type ShelfViewSetting } from './patchbay-shelf-view'
 import './patchbay.css'
 
 export { storageFailureMessage }
@@ -506,24 +451,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return true
   }
 
-  const [focusedGoalId, setFocusedGoalId] = useState<string | null>(null)
-  const [selectedGoalSource, setSelectedGoalSource] = useState(() => moduleAddrKey({ kind: 'domain', source: 'goals' }))
-  const [category, setCategory] = useState<PatchbayCategoryFilter>('all')
-  const [toolFilter, setToolFilter] = useState('')
-  const [expandedStrips, setExpandedStrips] = useState<ReadonlySet<string>>(() => new Set())
+  const view = useShelfView()
+  const { category, focusedGoalId } = view
   const [showAllFlows, setShowAllFlows] = useState(false)
-  const [quorumByGroup, setQuorumByGroup] = useState<Readonly<Record<string, number>>>({})
 
-  const [armedOutJack, setArmedOutJack] = useState<string | null>(null)
+  const focus = useCableFocus([epoch, draft?.id, activePresetId, activeWalkthroughId, rackView].join('|'))
+  const { armedOutJack, hoveredInJack, selectedCableId, hoveredCableId, pinnedFlowId } = focus
   // A cable in hand hides the module card: it would sit over the jacks being aimed at.
   const moduleSummary = useModuleSummary(armedOutJack !== null)
-  const [pointer, setPointer] = useState<Point2D | null>(null)
-  const [hoveredInJack, setHoveredInJack] = useState<string | null>(null)
-  const [selectedCableId, setSelectedCableId] = useState<string | null>(null)
-  const [hoveredCableId, setHoveredCableId] = useState<string | null>(null)
-  useLayoutEffect(() => { setHoveredCableId(null) }, [epoch, draft?.id, activePresetId, activeWalkthroughId, rackView])
-  const [hoveredFlowId, setHoveredFlowId] = useState<string | null>(null)
-  const [pinnedFlowId, setPinnedFlowId] = useState<string | null>(null)
   const previewScope = useMemo(
     () => ({ epoch, practice, activePresetId, activeWalkthroughId }),
     [epoch, practice, activePresetId, activeWalkthroughId],
@@ -556,10 +491,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     readonly draft: PatchbayPatch | null
     readonly dirty: boolean
     readonly isNew: boolean
-    readonly expandedStrips: ReadonlySet<string>
-    readonly category: PatchbayCategoryFilter
-    readonly focusedGoalId: string | null
-    readonly toolFilter: string
+    readonly shelf: ShelfViewSetting
   } | null>(null)
 
   useEffect(() => {
@@ -570,27 +502,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
   }, [])
 
-  const toggleStripExpanded = useCallback((stripKey: string) => {
-    setExpandedStrips((prev) => {
-      const next = new Set(prev)
-      if (next.has(stripKey)) next.delete(stripKey)
-      else next.add(stripKey)
-      return next
-    })
-  }, [])
-
+  const { show: showShelf } = view
+  const { clear: clearCableFocus, dropCable, selectCable, hoverFlow } = focus
   const clearBar2Modes = useCallback(() => {
-    setSelectedCableId(null)
-    setPinnedFlowId(null)
-    setArmedOutJack(null)
-    setHoveredInJack(null)
-    setPointer(null)
+    clearCableFocus()
     // The server can withdraw a preview while the user is naming a different patch.
     setNewPatchForm((form) => hasNewPatchInput(form) ? form : null)
     setGroupForm(hideGroupForm)
     setPendingMove(null)
     setRenaming(null)
-  }, [])
+  }, [clearCableFocus])
 
   // The load that follows a mount fills in the rack around a restored patch; it
   // does not replace it. A refresh after that reads the saved patches again,
@@ -808,7 +729,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setPresetSheetError(null)
     setPresetProgress(null)
     setDeleteTarget(null)
-    setHoveredFlowId(null)
+    hoverFlow(null)
     setOpError(null)
     clearBar2Modes()
     if (prev !== null) {
@@ -817,7 +738,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       setDirty(prev.dirty)
       setIsNewPatch(prev.isNew)
     }
-  }, [clearBar2Modes])
+  }, [clearBar2Modes, hoverFlow])
 
   const exitWalkthrough = useCallback(() => {
     const prev = savedBeforeWalkthroughRef.current
@@ -825,7 +746,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setActiveWalkthroughId(null)
     setPulsedCableIds([])
     setDeleteTarget(null)
-    setHoveredFlowId(null)
+    hoverFlow(null)
     setOpError(null)
     clearBar2Modes()
     if (prev !== null) {
@@ -833,12 +754,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
       setDraft(prev.draft)
       setDirty(prev.dirty)
       setIsNewPatch(prev.isNew)
-      setExpandedStrips(prev.expandedStrips)
-      setCategory(prev.category)
-      setFocusedGoalId(prev.focusedGoalId)
-      setToolFilter(prev.toolFilter)
+      showShelf(prev.shelf)
     }
-  }, [clearBar2Modes])
+  }, [clearBar2Modes, hoverFlow, showShelf])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -857,16 +775,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
         event.preventDefault()
         setOpenKeeperKey(null)
       } else if (armedOutJack !== null) {
-        setArmedOutJack(null)
-        setHoveredInJack(null)
-        setPointer(null)
+        dropCable()
       } else if (confirmDelete) {
         setDeleteTarget(null)
       } else if (openKeeperKey !== null) {
         setOpenKeeperKey(null)
       } else if (selectedCableId !== null || pinnedFlowId !== null) {
-        setSelectedCableId(null)
-        setPinnedFlowId(null)
+        selectCable(null)
       } else if (renaming !== null) {
         setRenaming(null)
       } else if (creatingPatch) {
@@ -895,9 +810,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     presetSheetOpen,
     closePresetSheet,
     armedOutJack,
+    dropCable,
     confirmDelete,
     selectedCableId,
     pinnedFlowId,
+    selectCable,
     renaming,
     creatingPatch,
     creatingGroup,
@@ -1021,22 +938,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     ? 'view' : chosenMode.key === shownPatchKey ? chosenMode.mode : shownDefaultMode
   const viewing = rackMode === 'view'
 
-  const workspaceKeeperNames = useMemo(() => {
-    const set = new Set<string>()
-    for (const name of snapshot?.configuredKeeperNames ?? []) {
-      if (name.trim()) set.add(name.trim())
-    }
-    for (const name of props.keeperNames ?? []) {
-      if (name.trim()) set.add(name.trim())
-    }
-    for (const g of liveGroups) {
-      for (const m of g.members) set.add(m.name)
-    }
-    for (const u of snapshot?.unresolvedKeepers ?? []) {
-      if (u.keeperName.trim()) set.add(u.keeperName.trim())
-    }
-    return [...set].sort((a, b) => a.localeCompare(b))
-  }, [snapshot?.configuredKeeperNames, snapshot?.unresolvedKeepers, props.keeperNames, liveGroups])
+  const workspaceKeeperNames = useMemo(
+    () => workspaceKeepers(snapshot, props.keeperNames ?? [], liveGroups),
+    [snapshot, props.keeperNames, liveGroups],
+  )
 
   // The server moves a Keeper between groups by writing its profile file, so
   // only a Keeper that has one can be put in a group. `null` when the snapshot
@@ -1152,9 +1057,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     [groups, goalPhases, previewOnlyGroupIds],
   )
 
-  const slackChannels = useSlackAppChannels(cables)
-  const channelNames = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
-
   const goalScope = useMemo(
     () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, focusedGoalId),
     [draft, cables, groups, focusedGoalId],
@@ -1165,7 +1067,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     [goalScope.visibleCables, groups, utilities],
   )
 
-  const activeFlowId = hoveredFlowId ?? pinnedFlowId
+  const activeFlowId = focus.hoveredFlowId ?? pinnedFlowId
   const activeFlowChip = useMemo(
     () => (activeFlowId !== null ? flowChips.find((c) => c.id === activeFlowId) ?? null : null),
     [activeFlowId, flowChips],
@@ -1183,11 +1085,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     return hidden
   }, [hiddenRecord, savedPatchId, draft, selectedCableId])
-  // 보기 draws the cables' ends less the hidden ones; 편집 still marks every module the cables do not name.
-  const shelfScope = useMemo(
-    () => (viewing ? shownScope(wiredModuleKeys, hiddenModules) : wiredModuleKeys),
-    [viewing, wiredModuleKeys, hiddenModules],
-  )
   const hiddenOnShelf = [...hiddenModules].filter((key) => wiredModuleKeys.has(key)).length
   const moduleItems = useMemo(() => moduleListItems(wiredModuleKeys, groupNameById), [wiredModuleKeys, groupNameById])
 
@@ -1234,11 +1131,26 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return set
   }, [cables])
 
+  const gateChoices = { groups, goalFilterIds, goalTitleById }
 
-  const allTools = useMemo(
-    () => mergeWiredTools(mergeWalkthroughTools(snapshot?.availableTools ?? [], activeWalkthrough), cables),
-    [snapshot?.availableTools, activeWalkthrough, cables],
-  )
+  // Only the empty hands-on lesson limits the palette. Worked examples use the
+  // normal view shelf so every endpoint named by the server can be drawn.
+  const shelf = useShelfModules({
+    snapshot,
+    draft,
+    cables,
+    wiredModuleKeys,
+    hiddenModules,
+    groups,
+    keeperNames: workspaceKeeperNames,
+    rackMode,
+    category,
+    toolFilter: view.toolFilter,
+    walkthrough: activeWalkthrough,
+    handoffOnly: practice === 'course-1',
+    writesWalks: walkVocabulary !== null,
+    wiredAddonsOnly: activePreset !== null && armedOutJack === null,
+  })
 
   const walkthroughProgress = useMemo(
     () => (activeWalkthrough !== null
@@ -1247,107 +1159,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
           armedOutJack,
           selectedCableId,
           openPopover,
-          expandedStrips,
+          expandedStrips: view.expanded,
           pulsedCableIds,
         })
       : null),
-    [activeWalkthrough, draft, armedOutJack, selectedCableId, openPopover, expandedStrips, pulsedCableIds],
+    [activeWalkthrough, draft, armedOutJack, selectedCableId, openPopover, view.expanded, pulsedCableIds],
   )
   const walkthroughTargetTestId = walkthroughProgress?.targetTestId ?? null
-  const walkthroughTargetJack =
-    walkthroughTargetTestId !== null && walkthroughTargetTestId.startsWith('pb-jack-')
-      ? walkthroughTargetTestId.slice('pb-jack-'.length)
-      : null
-
-  // The tool search narrows the 편집 shelf. 보기 shows every wired tool whatever the search holds,
-  // however the rack came to 보기, so a search never hides a cable there.
-  const shownToolFilter = viewing ? '' : toolFilter
-  const filteredTools = useMemo(() => {
-    const q = shownToolFilter.trim().toLowerCase()
-    const matched = q.length === 0
-      ? allTools
-      : allTools.filter(
-          (t) => t.toolName.toLowerCase().includes(q) || t.category.toLowerCase().includes(q),
-        )
-    return [...matched].sort((a, b) => {
-      const aw = wiredModuleKeys.has(toolKey(a)) ? 0 : 1
-      const bw = wiredModuleKeys.has(toolKey(b)) ? 0 : 1
-      if (aw !== bw) return aw - bw
-      return a.toolName.localeCompare(b.toolName)
-    })
-  }, [allTools, shownToolFilter, wiredModuleKeys])
-
-  const allAddons = useMemo(
-    () => mergeWiredAddons(snapshot?.availableAddons ?? [], cables),
-    [snapshot?.availableAddons, cables],
-  )
-
   // Whether something rings each out jack, as the server answers it. A jack it does not offer stays unknown.
   // The saved patch on the rack answers for its own cables' jacks; a jack it does not name falls back on the snapshot.
   const producedByJack = useMemo(
     () => jackRingsFor(snapshot?.outJacks ?? [], savedShownCables),
     [snapshot?.outJacks, savedShownCables],
   )
-  const goalSources = useMemo(() => {
-    const sources = new Map<string, { address: string; id: string | null; jacks: Set<string>; offered: boolean }>()
-    const add = (jack: string, offered: boolean) => {
-      const out = parseOutJack(jack)
-      if (out === null || !isGoalSource(out.owner)) return
-      const address = moduleAddrKey(out.owner)
-      const source = sources.get(address) ?? {
-        address, id: out.owner.kind === 'goal' ? out.owner.id : null, jacks: new Set<string>(), offered,
-      }
-      source.jacks.add(jack)
-      sources.set(address, source)
-    }
-    for (const { jack } of snapshot?.outJacks ?? []) add(jack, true)
-    // A saved cable keeps its socket even when the Goal is absent from the current catalog.
-    for (const cable of cables) add(cable.fromJack, false)
-    return [...sources.values()]
-  }, [snapshot?.outJacks, cables])
   const silentJacks = useMemo(
     () => new Set([...producedByJack].filter(([, rings]) => !rings).map(([jack]) => jack)),
     [producedByJack],
-  )
-
-  // Partition plugins so EACH plugin renders EXACTLY ONCE as a unified card (zero duplicates!).
-  const { topAddons, botAddons } = useMemo(() => {
-    const top: PatchbayAddonPort[] = []
-    const bot: PatchbayAddonPort[] = []
-    for (const addon of allAddons) {
-      const key = addonKey(addon)
-      const hasWiredOut = wiredOutPortsFor(key, cables).length > 0
-      const hasWiredIn = cables.some((c) => splitInJack(c.toJack)?.module === key)
-      if (activePreset !== null && !hasWiredOut && !hasWiredIn && armedOutJack === null) {
-        continue
-      }
-      if (addon.outputs.length > 0 || hasWiredOut) {
-        top.push(addon)
-      } else {
-        bot.push(addon)
-      }
-    }
-    return { topAddons: top, botAddons: bot }
-  }, [allAddons, cables, activePreset, armedOutJack])
-
-  // Every Keeper a cable can reach by name: group members, the workspace's Keepers and those the cables name.
-  const directKeepers = useMemo(() => {
-    const names = new Set<string>([
-      ...groups.flatMap((g) => g.members.map((m) => m.name)),
-      ...workspaceKeeperNames,
-      ...keepersWiredBy(cables),
-    ])
-    return [...names]
-      .map((name) => ({ name, wired: wiredModuleKeys.has(keeperKey(name)) }))
-      .sort((a, b) => {
-        if (a.wired !== b.wired) return a.wired ? -1 : 1
-        return a.name.localeCompare(b.name)
-      })
-  }, [groups, workspaceKeeperNames, cables, wiredModuleKeys])
-  // The patchbay's read of each member's model turn. A Keeper in no group has none.
-  const memberTurnByName = useMemo(
-    () => new Map(groups.flatMap((g) => g.members.map((m) => [m.name, m.status] as const))),
-    [groups],
   )
 
   const activeWave = useMemo(() => {
@@ -1362,7 +1189,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     && lastRead.epoch === epoch && loadError === null
     ? lastRead.patches?.find((patch) => patch.id === savedPatchId) ?? null : null
   const activity = useCableActivity(observedPatch, goalScope.visibleCables, epoch, activeWave)
-  const { reachedJacks, reachedModules, observedIds } = activity
+  const { observedIds } = activity
   // Only the last read says who works now, so a rack that lost the server lights no cable.
   const workByCable = useMemo(() => {
     const said = new Map<string, string>()
@@ -1374,13 +1201,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return said
   }, [observedPatch, cables, nowSec])
   const blockedUtils = useMemo(() => new Set(activeWave?.blockedUtilities ?? []), [activeWave])
-
-  const moduleFlowTooltip = useCallback((moduleKey: string, fallback: string): string => {
-    const lines = cables
-      .filter((c) => extractJackModuleKey(c.fromJack) === moduleKey || extractJackModuleKey(c.toJack) === moduleKey)
-      .map((c) => describeCableFlow(c, groupNameById, utilById))
-    return lines.length > 0 ? `${fallback}\n${lines.join('\n')}` : fallback
-  }, [cables, groupNameById, utilById])
 
   const triggerWave = useCallback((wave: SignalWave, patchId = draftId) => {
     setPreview({ scope: previewScope, patchId, wave })
@@ -1457,10 +1277,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         draft: priorPreset !== null ? priorPreset.draft : (draft ? clonePatch(draft) : null),
         dirty: priorPreset !== null ? priorPreset.dirty : dirty,
         isNew: priorPreset !== null ? priorPreset.isNew : isNewPatch,
-        expandedStrips: new Set(expandedStrips),
-        category,
-        focusedGoalId,
-        toolFilter,
+        shelf: view,
       }
     }
     const sandbox = createWalkthroughSandboxPatch(track, patches.map((p) => p.id))
@@ -1471,11 +1288,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setIsNewPatch(true)
     setDirty(false)
     setDeleteTarget(null)
-    setCategory('all')
-    setFocusedGoalId(null)
-    setToolFilter('')
-    setExpandedStrips(new Set())
-    setHoveredFlowId(null)
+    showShelf()
+    hoverFlow(null)
     setOpError(null)
     clearBar2Modes()
   }
@@ -1487,19 +1301,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
       armedOutJack,
       selectedCableId,
       openPopover,
-      expandedStrips,
+      expandedStrips: view.expanded,
       pulsedCableIds,
     })
     if (res.closePopover) setOpenPopover(null)
-    if (res.expandStripKey !== undefined) {
-      const key = res.expandStripKey
-      setExpandedStrips((prev) => {
-        if (prev.has(key)) return prev
-        const next = new Set(prev)
-        next.add(key)
-        return next
-      })
-    }
+    if (res.expandStripKey !== undefined) view.openCard(res.expandStripKey)
     if (res.nextDraft !== null) {
       setDraft(res.nextDraft)
       setDirty(true)
@@ -1508,14 +1314,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
       setPulsedCableIds([])
     }
     if (res.armedOutJack !== undefined) {
-      setArmedOutJack(res.armedOutJack)
-      setHoveredInJack(null)
-      setPointer(null)
+      dropCable()
+      if (res.armedOutJack !== null) focus.takeCable(res.armedOutJack)
     }
-    if (res.selectedCableId !== undefined) {
-      setSelectedCableId(res.selectedCableId)
-      setPinnedFlowId(null)
-    }
+    if (res.selectedCableId !== undefined) selectCable(res.selectedCableId)
     if (res.triggerPulse !== undefined) previewSignal(res.triggerPulse, res.nextDraft)
   }
 
@@ -1566,11 +1368,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             dirty,
             isNew: isNewPatch,
           }
-      if (priorWalkthrough !== null) {
-        setExpandedStrips(priorWalkthrough.expandedStrips)
-        setCategory(priorWalkthrough.category)
-        setToolFilter(priorWalkthrough.toolFilter)
-      }
+      if (priorWalkthrough !== null) showShelf(priorWalkthrough.shelf)
     }
     setActivePresetId(preset.id)
     setSelectedPatchId(preset.patch.id)
@@ -1580,8 +1378,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setIsNewPatch(target === null)
     setDirty(false)
     setDeleteTarget(null)
-    setFocusedGoalId(null)
-    setHoveredFlowId(null)
+    view.focusGoal(null)
+    hoverFlow(null)
     setPresetSheetOpen(false)
     setPresetConflictMode('new')
     setPresetSheetError(null)
@@ -1876,7 +1674,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setDirty(false)
     setDeleteTarget(null)
     setWalkFormFor(null)
-    setHoveredFlowId(null)
+    hoverFlow(null)
     setOpError(null)
     clearBar2Modes()
   }
@@ -1964,13 +1762,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // Hiding a module takes away what the reader had open in it: a member's card under a hidden group, and the
   // selected cable when one of its ends is hidden. Left set, they would come back unseen with the module.
   const forgetFocusInto = (moduleKey: string) => {
-    const group = groups.find((g) => moduleAddrKey({ kind: 'group', id: g.id }) === moduleKey)
+    const group = groups.find((g) => groupKey(g.id) === moduleKey)
     if (group !== undefined && group.members.some((m) => memberCardKey(group.id, m.name) === openKeeperKey)) {
       setOpenKeeperKey(null)
     }
     const selected = cables.find((c) => c.id === selectedCableId)
     if (selected !== undefined && [selected.fromJack, selected.toJack].some((jack) => extractJackModuleKey(jack) === moduleKey)) {
-      setSelectedCableId(null)
+      focus.deselectCable()
     }
   }
 
@@ -2023,8 +1821,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (draft === null || isReadOnly || inWalkthrough || saving || savingInFlightRef.current || keepFormBeforeMove()) return false
     const unchosen = draft.cables.find((cable) => parseChannelFilter(cable.whenFilter).kind === 'none_yet')
     if (unchosen !== undefined) {
-      setSelectedCableId(unchosen.id)
-      setPinnedFlowId(null)
+      selectCable(unchosen.id)
       setOpError('저장하지 않았습니다. 주인을 부른 글을 받을 채널을 고르세요. 채널 ID를 적거나 「모든 채널」을 누르면 됩니다.')
       return false
     }
@@ -2323,10 +2120,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     mutateDraft((prev) => removeUtilityFromPatch(prev, utilityId))
     if (selectedCableId !== null) {
       const sel = cables.find((c) => c.id === selectedCableId)
-      if (sel && cableTouches(sel, moduleAddrKey({ kind: 'utility', id: utilityId }))) {
-        setSelectedCableId(null)
-        setPinnedFlowId(null)
-      }
+      if (sel && cableTouches(sel, utilityKey(utilityId))) selectCable(null)
     }
   }
 
@@ -2346,10 +2140,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     mutateDraft((prev) => removeWalkFromPatch(prev, walkId))
     if (selectedCableId !== null) {
       const sel = cables.find((c) => c.id === selectedCableId)
-      if (sel && cableTouches(sel, walkKey(walkId))) {
-        setSelectedCableId(null)
-        setPinnedFlowId(null)
-      }
+      if (sel && cableTouches(sel, walkKey(walkId))) selectCable(null)
     }
   }
 
@@ -2361,16 +2152,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }))
   }
 
-  const dropCableInHand = () => {
-    setArmedOutJack(null)
-    setHoveredInJack(null)
-    setPointer(null)
-  }
-
   /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder, a pending delete. */
   const switchRackMode = (next: RackMode) => {
     if (next === 'view') {
-      dropCableInHand()
+      dropCable()
       setOpenPopover(null)
       setDeleteTarget(null)
       setGroupForm(hideGroupForm)
@@ -2393,12 +2178,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (keepFormBeforeMove()) return false
     setOpenPopover(null)
     setDeleteTarget(null)
-    setSelectedCableId(null)
-    setPinnedFlowId(null)
+    selectCable(null)
     setNewPatchForm(null)
     setGroupForm(hideGroupForm)
-    setArmedOutJack(jack)
-    setHoveredInJack(null)
+    focus.takeCable(jack)
     return true
   }
 
@@ -2408,21 +2191,26 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return
     }
     if (armedOutJack === jack) {
-      dropCableInHand()
+      dropCable()
       return
     }
     beginCable(jack)
   }
 
+  const checkConnection = useCallback(
+    (fromJack: string, toJack: string) => canConnectJacks(fromJack, toJack, utilities, cables, {
+      isAdmin: props.isAdmin,
+      owned: draft?.owned === true,
+      peerEnabledPatches,
+    }),
+    [utilities, cables, props.isAdmin, draft?.owned, peerEnabledPatches],
+  )
+
   /** Plugs a cable in. With no patch yet, the cable starts an unsaved one.
    *  False when the pair is refused; the reason is then shown. */
   const connectJacks = (fromJack: string, toJack: string): boolean => {
     if (!canBeginCable || inactiveOutput(fromJack, producedByJack)) return false
-    const check = canConnectJacks(fromJack, toJack, utilities, cables, {
-      isAdmin: props.isAdmin,
-      owned: draft?.owned === true,
-      peerEnabledPatches,
-    })
+    const check = checkConnection(fromJack, toJack)
     if (!check.ok) {
       setOpError(
         `${rejectReasonCode(check.reason)}: ${shortJackLabel(fromJack, groupNameById, utilById)} → ${shortJackLabel(toJack, groupNameById, utilById)}`,
@@ -2438,11 +2226,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     } else {
       mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, added] }))
     }
-    setArmedOutJack(null)
-    setHoveredInJack(null)
-    setPointer(null)
-    setSelectedCableId(added.id)
-    setPinnedFlowId(null)
+    dropCable()
+    selectCable(added.id)
     waveSeqRef.current += 1
     triggerWave(traceCablePulse(added.id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }), slug)
     return true
@@ -2541,8 +2326,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     // Never silently save unrelated unsaved edits.
     if (ctx.draft !== null && (ctx.dirty || ctx.isNewPatch || ctx.hasFormInput)) {
       mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, added] }))
-      setSelectedCableId(added.id)
-      setPinnedFlowId(null)
+      selectCable(added.id)
       waveSeqRef.current += 1
       triggerWave(traceCablePulse(added.id, nextCables, ctx.utilities, { waveId: waveSeqRef.current, gateContext: ctx.gateContext }))
       return {
@@ -2621,8 +2405,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             setSelectedPatchId(saved.id)
             setIsNewPatch(false)
             setDirty(false)
-            setSelectedCableId(added.id)
-            setPinnedFlowId(null)
+            selectCable(added.id)
             waveSeqRef.current += 1
             triggerWave(traceCablePulse(added.id, saved.cables, saved.utilities, {
               waveId: waveSeqRef.current,
@@ -2783,14 +2566,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
       ...prev,
       cables: prev.cables.filter((c) => c.id !== target),
     }))
-    setSelectedCableId(null)
-    setPinnedFlowId(null)
+    selectCable(null)
   }
 
   const trackPointer = (clientX: number, clientY: number) => {
     if (chassisEl === null) return
     const rect = chassisEl.getBoundingClientRect()
-    setPointer({ x: clientX - rect.left, y: clientY - rect.top })
+    focus.setPointer({ x: clientX - rect.left, y: clientY - rect.top })
   }
 
   const handleChassisPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -2806,9 +2588,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onMove: trackPointer,
     onDrop: (fromJack, toJack) => {
       // A cable released over nothing, or over a jack that refuses it, is put down.
-      if (toJack === null || !connectJacks(fromJack, toJack)) dropCableInHand()
+      if (toJack === null || !connectJacks(fromJack, toJack)) dropCable()
     },
-    onCancel: dropCableInHand,
+    onCancel: dropCable,
   })
 
   const selectedCable = selectedCableId !== null
@@ -2823,31 +2605,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
     : null
   const ghostWire = useMemo<GhostWireState | null>(() => {
     if (armedOutJack === null) return null
-    const compat = hoveredInJack !== null
-      ? canConnectJacks(armedOutJack, hoveredInJack, utilities, cables, {
-          isAdmin: props.isAdmin,
-          owned: draft?.owned === true,
-          peerEnabledPatches,
-        }).ok
-      : true
+    const compat = hoveredInJack === null || checkConnection(armedOutJack, hoveredInJack).ok
     return {
       fromJack: armedOutJack,
-      pointer,
+      pointer: focus.pointer,
       snappedInJack: hoveredInJack !== null && compat ? hoveredInJack : null,
       compatible: compat,
     }
-  }, [armedOutJack, hoveredInJack, pointer, utilities, cables, props.isAdmin, draft?.owned, peerEnabledPatches])
-
-  const isCompatibleTarget = useCallback(
-    (toJack: string) =>
-      armedOutJack !== null
-      && canConnectJacks(armedOutJack, toJack, utilities, cables, {
-        isAdmin: props.isAdmin,
-        owned: draft?.owned === true,
-        peerEnabledPatches,
-      }).ok,
-    [armedOutJack, utilities, cables, props.isAdmin, draft?.owned, peerEnabledPatches],
-  )
+  }, [armedOutJack, hoveredInJack, focus.pointer, checkConnection])
 
   const stripDimmed = (moduleKeys: readonly string[]): boolean => {
     if (goalScope.activeModuleKeys !== null && !moduleKeys.some((k) => goalScope.activeModuleKeys!.has(k))) {
@@ -2859,1277 +2624,177 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return false
   }
 
-  // Only the empty hands-on lesson limits the palette. Worked examples use the
-  // normal view shelf so every endpoint named by the server can be drawn.
-  const handoffOnly = practice === 'course-1'
-  const showDomain = category === 'all' || category === 'goals'
-  const showTools = !handoffOnly && (category === 'all' || category === 'tools')
-  const showPlugins = !handoffOnly && (category === 'all' || category === 'plugins')
-  const showGroups = category === 'all' || category === 'groups' || category === 'goals'
-
-  // The modules each shelf draws: every one in 편집, the cables' ends in 보기.
-  const domainSources = useMemo(() => {
-    const sources = DOMAIN_SOURCES.map(({ source, ports }) => ({
-      address: moduleAddrKey({ kind: 'domain', source }), ports,
-    }))
-    // A saved sub-board is a separate cable endpoint. It has no new outputs.
-    for (const address of wiredModuleKeys) {
-      const owner = parseModuleAddr(address)
-      if (owner?.kind === 'domain' && owner.source === 'board' && owner.subBoard !== undefined) {
-        sources.push({ address, ports: [] })
-      }
-    }
-    return sources
-  }, [wiredModuleKeys])
-  const shelfSources = onShelf(rackMode, shelfScope, domainSources, d => d.address)
-  const shelfGoalSources = onShelf(rackMode, shelfScope, goalSources, (goal) => goal.address)
-  const fusionPorts = useMemo(() => {
-    const profiles = new Map<string, Set<string>>()
-    const ports = (id: string) => {
-      const existing = profiles.get(id)
-      if (existing) return existing
-      const outputs = new Set<string>()
-      profiles.set(id, outputs)
-      return outputs
-    }
-    for (const address of draft?.mounted ?? []) {
-      const owner = parseModuleAddr(address)
-      if (owner?.kind === 'fusion') ports(owner.id)
-    }
-    for (const output of snapshot?.outJacks ?? []) {
-      const out = parseOutJack(output.jack)
-      if (out?.owner.kind === 'fusion') ports(out.owner.id).add(out.portName)
-    }
-    for (const cable of cables) {
-      const out = parseOutJack(cable.fromJack)
-      const input = parseInJack(cable.toJack)
-      if (out?.owner.kind === 'fusion') ports(out.owner.id).add(out.portName)
-      if (input?.target.kind === 'fusion') ports(input.target.id)
-    }
-    return [...profiles]
-  }, [draft?.mounted, snapshot?.outJacks, cables])
-  const shelfFusions = onShelf(rackMode, shelfScope, fusionPorts, ([id]) => moduleAddrKey({ kind: 'fusion', id }))
-  const scheduleIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const address of draft?.mounted ?? []) {
-      const owner = parseModuleAddr(address)
-      if (owner?.kind === 'schedule') ids.add(owner.id)
-    }
-    for (const cable of cables) {
-      const owner = parseOutJack(cable.fromJack)?.owner
-      if (owner?.kind === 'schedule') ids.add(owner.id)
-    }
-    return [...ids]
-  }, [draft?.mounted, cables])
-  const shelfSchedules = category === 'all'
-    ? onShelf(rackMode, shelfScope, scheduleIds, (id) => moduleAddrKey({ kind: 'schedule', id }))
-    : []
-  const shelfTopAddons = onShelf(rackMode, shelfScope, topAddons, addonKey)
-  const shelfBotAddons = onShelf(rackMode, shelfScope, botAddons, addonKey)
-  const shelfTools = onShelf(rackMode, shelfScope, filteredTools, toolKey)
-  const shelfUtilities = onShelf(rackMode, shelfScope, utilities, (u) => moduleAddrKey({ kind: 'utility', id: u.id }))
-  // A walk that only reviews shows in the card of the walk it reviews. The server lets no cable onto it in a patch
-  // that is switched on; one a cable touches all the same (a patch switched off is not held to that) keeps its jacks.
-  // While an operator edits, every walk has a strip of its own, since each has a form.
-  const shelfWalks = onShelf(
-    rackMode,
-    shelfScope,
-    walks.filter((w) => walkVocabulary !== null || !onlyReviews(w, walks, cables) || wiredModuleKeys.has(walkKey(w.id))),
-    (w) => walkKey(w.id),
-  )
-  const startingWalk = walkVocabulary !== null && walkFormOpen
-  // An operator who edits always has a place on the shelf to start a walk, as the empty 제어 모듈 card shows where a
-  // control goes. It stays after the first walk: a channel answer may use another walk for review.
-  // With no operator Keeper to borrow, no walk can be made, so the place is not offered.
-  const walkSlot = walkVocabulary !== null && walkVocabulary.hostKeepers.length > 0
-    && draft !== null && !viewing && !startingWalk
-  const shelfGroups = onShelf(rackMode, shelfScope, groups, (g) => moduleAddrKey({ kind: 'group', id: g.id }))
-  const shelfKeepers = onShelf(rackMode, shelfScope, directKeepers, (k) => keeperKey(k.name))
   // With no Keeper anywhere the rack reads one (a declaration, a group, a cable, the roster), the 개인 Keeper card
   // is not drawn, and the shelf offers a place to make the first one. A snapshot not read yet names no Keeper, so
   // the place waits for it. Making a Keeper writes the workspace's configuration: an operator who administers it.
   const firstKeeperSlot = props.isAdmin && !viewing
     && (category === 'all' || category === 'groups')
-    && snapshot !== null && !loading && directKeepers.length === 0
-  const unusedCard = (keys: readonly string[]) => (unusedOnShelf(rackMode, shelfScope, keys) ? 'true' : 'false')
-  const domainOnShelf = showDomain && (shelfSources.length > 0 || shelfGoalSources.length > 0)
-  // In 편집 the tools card stays when no tool matches the search, to say so.
-  const toolsOnShelf = showTools && (!viewing || shelfTools.length > 0)
-  const renderKeepers =
-    !handoffOnly && (category === 'all' || category === 'groups')
-    && shelfKeepers.length > 0
+    && snapshot !== null && !loading && shelf.directKeepers.length === 0
+  const drawsKeepers = shelf.keepers.length > 0
   useEffect(() => {
-    if (!focusKeepersCard || !renderKeepers) return
+    if (!focusKeepersCard || !drawsKeepers) return
     keepersTitleRef.current?.focus()
     setFocusKeepersCard(false)
-  }, [focusKeepersCard, renderKeepers])
+  }, [focusKeepersCard, drawsKeepers])
   // A card stays open only while its chip is drawn: a member's while the shelves draw its group's card, a Keeper's
   // in no group while the 개인 Keeper card draws it on the shelves. When a refresh, a preview, a hidden module, the
   // category or the view drops the chip, the key is cleared here, so the card does not come back unseen and Esc
   // has no unseen state. The stages read their own layout, so on the stages every group's members and every
   // Keeper a cable names count as drawn (a member's own card there is its member's).
   // The flowchart draws no Keeper card.
-  const memberNames = new Set(groups.flatMap((g) => g.members.map((m) => m.name)))
-  const cardsDrawn = (() => {
+  const drawnKeeperCards = (() => {
     switch (rackView) {
       case 'stage':
-        return { groups, keepers: keepersWiredBy(draft?.cables ?? []).filter((name) => !memberNames.has(name)) }
+        return keeperCardKeys(groups, directKeeperNames(groups, draft?.cables ?? []))
       case 'shelf':
-        return {
-          groups: showGroups ? shelfGroups : [],
-          keepers: renderKeepers ? shelfKeepers.filter((k) => k.wired).map((k) => k.name) : [],
-        }
+        return keeperCardKeys(shelf.groups, wiredKeeperNames(shelf.keepers))
       case 'diagram':
-        return { groups: [], keepers: [] }
+        return keeperCardKeys([], [])
     }
   })()
-  const drawnKeeperCardKeys = new Set([
-    ...cardsDrawn.groups.flatMap((g) => g.members.map((m) => memberCardKey(g.id, m.name))),
-    ...cardsDrawn.keepers.map(directCardKey),
-  ])
-  if (openKeeperKey !== null && !drawnKeeperCardKeys.has(openKeeperKey)) setOpenKeeperKey(null)
+  if (openKeeperKey !== null && !drawnKeeperCards.has(openKeeperKey)) setOpenKeeperKey(null)
 
-  /* ── Structured Korean Gate Builder Helper (Zero Raw Code DSL) ───── */
-  const renderGateBuilder = (
-    rawGate: string | null,
-    onChange: (next: string | null) => void,
-    opts: Parameters<typeof renderPatchbayGateBuilder>[3],
-  ) =>
-    renderPatchbayGateBuilder(
-      rawGate,
-      onChange,
-      { groups, goalFilterIds, goalTitleById },
-      opts,
-    )
-
-  /* ── A2 Distinct Physical `↓ 받음` (IN) vs `↑ 내보냄` (OUT) Sockets ─ */
-  const renderPortSocket = (port: BayPort, shelf: JackShelf, module: string) => {
-    const name = jackName(port, module)
-    const isFlashing = reachedJacks.has(port.jack)
-    const isSocketFocused = focusedSocketKeys !== null && focusedSocketKeys.has(port.jack)
-    const isSocketDimmed = focusedSocketKeys !== null && !isSocketFocused
-
-    if (port.dir === 'out') {
-      const isArmed = armedOutJack === port.jack
-      // The server says nothing rings this jack: a cable from it waits for a signal that does not come.
-      const canWire = canBeginCable && !inactiveOutput(port.jack, producedByJack)
-      const isSilent = silentJacks.has(port.jack)
-      const previewOnly = practice !== null && viewing && !isSilent && port.wired
-      const silentNote = isSilent ? ` · ${SILENT_JACK_REASON}` : ''
-      const pulseHint = isSilent ? '' : ', Shift+클릭 또는 더블클릭으로 통과 미리보기'
-      const tip = previewOnly
-        ? `내보냄 · ${name} · 통과 미리보기`
-        : canWire
-        ? `내보냄 · ${name}${silentNote} · 받음 잭으로 끌거나 눌러 연결${pulseHint}`
-        : `내보냄 · ${name}${silentNote}${isSilent ? '' : ' · Shift+클릭 또는 더블클릭으로 통과 미리보기'}`
-      const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
-      const buttonEl = html`
-        <button
-          type="button"
-          className="pb-sock pb-sock--out"
-          data-pb-jack=${port.jack}
-          data-pb-dir="out"
-          data-pb-shelf=${shelf}
-          data-testid=${`pb-jack-${port.jack}`}
-          data-tone=${port.tone}
-          data-wired=${port.wired ? 'true' : 'false'}
-          data-armed=${isArmed ? 'true' : 'false'}
-          data-silent=${isSilent ? 'true' : 'false'}
-          data-flashing=${isFlashing ? 'true' : 'false'}
-          data-focused=${isSocketFocused ? 'true' : 'false'}
-          data-readonly=${canWire || previewOnly ? 'false' : 'true'}
-          data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
-          aria-disabled=${canWire || previewOnly ? undefined : 'true'}
-          aria-pressed=${previewOnly ? undefined : isArmed}
-          aria-label=${previewOnly ? tip : isSilent ? `내보냄 ${name}, ${SILENT_JACK_WORD}` : `내보냄 ${name}`}
-          title=${tip}
-          onPointerDown=${previewOnly ? undefined : (e: ReactPointerEvent<HTMLButtonElement>) => jackDrag.press(port.jack, e)}
-          onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-            e.stopPropagation()
-            handleClickOutJack(port.jack, previewOnly || e.shiftKey)
-          }}
-          onDoubleClick=${previewOnly ? undefined : (e: ReactMouseEvent<HTMLButtonElement>) => {
-            e.stopPropagation()
-            handlePulseJack(port.jack)
-          }}
-        >
-          <span className="pb-sock-emitter" aria-hidden="true"></span>
-        </button>
-      `
-      const labelEl = renderPortLabel(port, module)
-      return html`
-        <div
-          key=${port.jack}
-          className="pb-port pb-port--out"
-          data-shelf=${shelf}
-          data-wired=${port.wired ? 'true' : 'false'}
-          data-dimmed=${isSocketDimmed ? 'true' : 'false'}
-        >
-          ${shelf === 'top' ? html`${labelEl}${buttonEl}` : html`${buttonEl}${labelEl}`}
-        </div>
-      `
-    }
-
-    const compat = armedOutJack !== null
-      ? canConnectJacks(armedOutJack, port.jack, utilities, cables, {
-          isAdmin: props.isAdmin,
-          owned: draft?.owned === true,
-          peerEnabledPatches,
-        })
-      : null
-    const compatAttr = compat === null ? 'idle' : compat.ok ? 'yes' : 'no'
-    const reasonText = compat !== null && !compat.ok ? ` (${rejectReasonCode(compat.reason)})` : ''
-    const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
-    const buttonEl = html`
-      <button
-        type="button"
-        className="pb-sock pb-sock--in"
-        data-pb-jack=${port.jack}
-        data-pb-dir="in"
-        data-pb-shelf=${shelf}
-        data-testid=${`pb-jack-${port.jack}`}
-        data-tone=${port.tone}
-        data-wired=${port.wired ? 'true' : 'false'}
-        data-compat=${compatAttr}
-        data-flashing=${isFlashing ? 'true' : 'false'}
-        data-focused=${isSocketFocused ? 'true' : 'false'}
-        data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
-        disabled=${!canBeginCable || armedOutJack === null}
-        aria-label=${`받음 ${name}${reasonText}`}
-        title=${`받음 · ${name}${reasonText}`}
-        onPointerEnter=${() => {
-          if (armedOutJack !== null) setHoveredInJack(port.jack)
-        }}
-        onPointerLeave=${() => {
-          if (hoveredInJack === port.jack) setHoveredInJack(null)
-        }}
-        onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-          e.stopPropagation()
-          handleClickInJack(port.jack)
-        }}
-      >
-        <span className="pb-sock-cup" aria-hidden="true"></span>
-      </button>
-    `
-    const labelEl = renderPortLabel(port, module)
-    return html`
-      <div
-        key=${port.jack}
-        className="pb-port pb-port--in"
-        data-shelf=${shelf}
-        data-wired=${port.wired ? 'true' : 'false'}
-        data-compat=${compatAttr}
-        data-dimmed=${isSocketDimmed || compatAttr === 'no' ? 'true' : 'false'}
-      >
-        ${shelf === 'top' ? html`${labelEl}${buttonEl}` : html`${buttonEl}${labelEl}`}
-      </div>
-    `
+  const jacks: RackJacks = {
+    armed: armedOutJack,
+    wired: wiredJacks,
+    reached: activity.reachedJacks,
+    focused: focusedSocketKeys,
+    producedByJack,
+    silent: silentJacks,
+    canBeginCable,
+    pressPreviews: practice !== null && viewing,
+    walkthroughTarget: walkthroughTargetTestId,
+    checkTarget: (toJack) => (armedOutJack === null ? null : checkConnection(armedOutJack, toJack)),
+    onPressOut: jackDrag.press,
+    onClickOut: handleClickOutJack,
+    onPulse: handlePulseJack,
+    onEnterIn: (jack) => { if (armedOutJack !== null) focus.setHoveredInJack(jack) },
+    onLeaveIn: (jack) => { if (hoveredInJack === jack) focus.setHoveredInJack(null) },
+    onClickIn: handleClickInJack,
   }
 
-  const renderJackBay = (
-    shelf: JackShelf,
-    module: string,
-    inPorts: readonly BayPort[],
-    outPorts: readonly BayPort[],
-  ) => {
-    const hasIn = inPorts.length > 0
-    const hasOut = outPorts.length > 0
-    const showSplit = hasIn && hasOut
-    const inCaption = html`<span className="pb-bay-dir pb-bay-dir--in" aria-hidden="true">↓ 받음</span>`
-    const outCaption = html`<span className="pb-bay-dir pb-bay-dir--out" aria-hidden="true">↑ 내보냄</span>`
-
-    return html`
-      <div className=${`pb-bay pb-bay--${shelf}`} data-split=${showSplit ? 'true' : 'false'}>
-        ${hasIn && html`
-          <div className="pb-bay-group pb-bay-group--in" aria-label="받음 잭">
-            ${shelf === 'top' && inCaption}
-            <div className="pb-bay-row">${inPorts.map((p) => renderPortSocket(p, shelf, module))}</div>
-            ${shelf === 'bot' && inCaption}
-          </div>
-        `}
-        ${hasOut && html`
-          <div className="pb-bay-group pb-bay-group--out" aria-label="내보냄 잭">
-            ${shelf === 'top' && outCaption}
-            <div className="pb-bay-row">${outPorts.map((p) => renderPortSocket(p, shelf, module))}</div>
-            ${shelf === 'bot' && outCaption}
-          </div>
-        `}
-      </div>
-    `
-  }
-
-  /* ── Strip Renderers ─────────────────────────────────────────────── */
-
-  // The module cards drawn this render say here what they send out and take in, for the card a hover opens.
-  const summaryModules = new Map<string, ModuleSummaryInput>()
-
-  const inPort = (moduleKey: string, port: InPortName, label: string, tone: PortTone): BayPort => {
-    const jack = inJack(moduleKey, port)
-    return { jack, label, tone, wired: wiredJacks.has(jack), dir: 'in' }
-  }
-  const outPort = (moduleKey: string, port: string, label: string, tone: PortTone): BayPort => {
-    const jack = outJack(moduleKey, port)
-    return { jack, label, tone, wired: wiredJacks.has(jack), dir: 'out' }
-  }
-
-  const renderDomainStrip = () => {
-    const stripKey = 'domain'
-    const isExpanded = expandedStrips.has(stripKey)
-    const goalOptions = shelfGoalSources.filter((source) => source.offered)
-    const selected = goalOptions.find((source) => source.address === selectedGoalSource) ?? goalOptions[0]
-    const domainKeys = [...shelfSources.map((d) => d.address), ...shelfGoalSources.map((s) => s.address)]
-    const allPorts: BayPort[] = []
-    for (const dom of shelfSources) {
-      const key = dom.address
-      for (const port of mergeUnique(dom.ports, wiredOutPortsFor(key, cables))) {
-        const shown = outPort(key, port, shortJackLabel(outJack(key, port)), 'orange')
-        if (shown.wired || !inactiveOutput(shown.jack, producedByJack)) allPorts.push(shown)
-      }
-    }
-    for (const source of shelfGoalSources) {
-      for (const jack of source.jacks) {
-        const wired = wiredJacks.has(jack)
-        if (!wired && (viewing || source !== selected) && jack !== armedOutJack) continue
-        allPorts.push({ jack, label: shortJackLabel(jack), tone: 'orange', wired, dir: 'out' })
-      }
-    }
-    const { visible, hiddenCount } = filterBayPorts(
-      allPorts,
-      isExpanded,
-      armedOutJack,
-      isCompatibleTarget,
-      true,
-      walkthroughTargetJack,
-    )
-    const wiredCount = allPorts.filter((p) => p.wired).length
-    return html`
-      <article
-        className="pb-strip-card pb-strip-card--top"
-        data-testid="pb-mod-domain"
-        data-dimmed=${stripDimmed(domainKeys) ? 'true' : 'false'}
-        data-unused=${unusedCard(domainKeys)}
-      >
-        <div className="pb-strip-body" data-pb-zone="top-control">
-          <div className="pb-strip-kicker-row">
-            <span className="pb-kicker">도메인</span>
-            ${(hiddenCount > 0 || isExpanded) && html`
-              <button
-                type="button"
-                className="pb-more-btn"
-                data-testid="pb-expand-domain"
-                onClick=${() => toggleStripExpanded(stripKey)}
-              >
-                ${foldLabel(isExpanded, hiddenCount)}
-              </button>
-            `}
-          </div>
-          <h2 className="pb-strip-title">${DOMAIN_CARD_TITLE}</h2>
-          ${!viewing && goalOptions.length > 1 && html`
-            <label>목표 신호원
-              <select
-                className="pb-select"
-                value=${selected?.address}
-                onChange=${(ev: SyntheticEvent<HTMLSelectElement>) => {
-                  setSelectedGoalSource(ev.currentTarget.value)
-                  setExpandedStrips((prev) => new Set(prev).add(stripKey))
-                }}
-              >
-                ${goalOptions.map(({ address, id }) => {
-                  const title = id === null ? undefined : goalTitleById.get(id)
-                  const name = title && title !== id ? `${title} (${id})` : id ?? '모든 목표'
-                  return html`<option key=${address} value=${address}>${name}</option>`
-                })}
-              </select>
-            </label>
-          `}
-          <p className="pb-strip-sub">
-            ${wiredCount > 0 ? `연결 ${wiredCount}개` : '작업 · 검증 · 산출물'}
-          </p>
-        </div>
-        ${renderJackBay('top', DOMAIN_CARD_TITLE, [], visible)}
-      </article>
-    `
-  }
-
-  const renderFusionStrip = ([id, outputs]: [string, Set<string>]) => {
-    const address = moduleAddrKey({ kind: 'fusion', id })
-    const input = inPort(address, 'deliberate', shortPortLabel('deliberate'), 'blue')
-    const out = [...outputs].map((port) => outPort(address, port, shortPortLabel(port), 'blue'))
-    return html`
-      <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
-        data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
-        <div className="pb-strip-body"><span className="pb-kicker">Fusion</span><h2 className="pb-strip-title">${id}</h2></div>
-        ${renderJackBay('top', `Fusion ${id}`, [input], out)}
-      </article>`
-  }
-
-  // The reason in words, and under it the server's own sentence on what it found: the code is the title.
-  const renderRefusedFile = (kind: 'patch' | 'template' | 'group', f: PatchbayRefusedFile) => html`
-    <div key=${`${kind}-${f.idOrFile}`} data-testid=${`pb-fault-${kind}-${f.idOrFile}`} title=${f.reason}>
-      ${kind === 'template' ? '템플릿 ' : ''}${f.idOrFile} · ${refusedReasonLabel(f.reason)}
-      ${f.detail !== null && html`<span className="pb-fault-detail">${f.detail}</span>`}
-    </div>
-  `
-
-  const renderWalkStrip = (walk: PatchbayWalk) => {
-    const address = walkKey(walk.id)
-    const input = inPort(address, 'run', portLabelOn('walk', 'run'), 'blue')
-    const out = WALK_OUT_PORTS.map((port) => outPort(address, port, portLabelOn('walk', port), 'blue'))
-    // A walk that only reviews is run by the walk it reviews and takes no cable, so its strip offers no jack
-    // unless a cable already touches one.
-    const takesCables = !onlyReviews(walk, walks, cables) || wiredModuleKeys.has(address)
-    // A walk another walk or an answer cable names as its reviewer is in use though no cable touches it.
-    const reviews = isReviewer(walk, walks, cables)
-    const refusedFor: readonly WalkLaw[] = walkRefusals !== null && walkRefusals.draft === draft
-      ? [...new Set(walkRefusals.refusals.flatMap((refusal) =>
-        refusal.about.kind === 'walk' && refusal.about.walk === walk.id ? [refusal.law] : []))]
-      : []
-    return html`
-      <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
-        data-unused=${reviews ? 'false' : unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
-        <div className="pb-strip-body">
-          <div className="pb-strip-kicker-row">
-            <h2 className="pb-strip-title">${walk.id}</h2>
-            ${walkVocabulary !== null && html`
-              <button
-                type="button"
-                className="pb-icon-x"
-                aria-label=${`walk ${walk.id} 제거`}
-                title="walk 제거"
-                data-testid=${`pb-walk-remove-${walk.id}`}
-                onClick=${() => handleRemoveWalk(walk.id)}
-              >
-                ×
-              </button>
-            `}
-          </div>
-          ${walkVocabulary === null
-            ? html`<${WalkCard} walk=${walk} walks=${walks} />`
-            : html`
-              <${WalkForm}
-                walk=${walk}
-                walks=${walks}
-                vocabulary=${walkVocabulary}
-                onChange=${(change: WalkChange) => handleChangeWalk(walk.id, change)}
-              />
-            `}
-          ${refusedFor.length > 0 && html`
-            <ul className="pb-walk-refusals" data-testid=${`pb-walk-refusals-${walk.id}`}>
-              ${refusedFor.map((law) => html`<li key=${law}>${walkLawText(law)}</li>`)}
-            </ul>
-          `}
-        </div>
-        ${takesCables && renderJackBay('top', `walk ${walk.id}`, [input], out)}
-      </article>`
-  }
-
-  const renderScheduleStrip = (id: string) => {
-    const address = moduleAddrKey({ kind: 'schedule', id })
-    const outputs = ['tick', 'all'].map((port) => outPort(address, port, shortPortLabel(port), 'blue'))
-    return html`
-      <article key=${address} className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
-        data-unused=${unusedCard([address])} data-dimmed=${stripDimmed([address]) ? 'true' : 'false'}>
-        <div className="pb-strip-body"><span className="pb-kicker">예약</span><h2 className="pb-strip-title">${id}</h2></div>
-        ${renderJackBay('top', `예약 ${id}`, [], outputs)}
-      </article>`
-  }
-
-  /** Unified bidirectional Plugin / Webhook card (renders ONCE per installation, zero duplicates!). */
-  const renderUnifiedAddonStrip = (addon: PatchbayAddonPort, shelf: JackShelf) => {
-    const key = addonKey(addon)
-    // A saved cable can point at a removed installation or at a previous run.
-    // A practice, preview or template address must not open a live installation.
-    const installed = practice === null && activePreset === null && !inWalkthrough
-      ? snapshot?.availableAddons.find(item => item.runId === addon.runId && item.installationId === addon.installationId)
-      : undefined
-    const isExpanded = expandedStrips.has(key)
-    const webhookDecl = webhooks.byModule.get(key) ?? null
-    const isWebhookAddon = webhookDecl !== null && (isDynamicWebhookPackage(webhookDecl.packageId) || webhookDecl.bindings.length > 0)
-    const isPureWebhook = webhookDecl !== null && isDynamicWebhookPackage(webhookDecl.packageId)
-    const inboundByPort = new Map<string, WebhookBindingInventory>()
-    const outboundByPort = new Map<string, WebhookBindingInventory>()
-    if (webhookDecl !== null) {
-      for (const b of webhookDecl.bindings) {
-        if (b.direction === 'inbound' && !inboundByPort.has(b.port)) inboundByPort.set(b.port, b)
-        if (b.direction === 'outbound' && !outboundByPort.has(b.port)) outboundByPort.set(b.port, b)
-      }
-    }
-
-    const inputActions = addon.actions.filter((name) => addon.inPorts.includes(`act:${name}`))
-    const refresh = inPort(key, 'refresh', '새로고침', 'blue')
-    const allIn: BayPort[] = [
-      ...(!isPureWebhook || refresh.wired ? [refresh] : []),
-      ...inputActions.map((act) => {
-        const bound = outboundByPort.get(act)
-        const label = bound !== undefined
-          ? `발신: ${act} · ${protocolShortLabel(bound.protocol)}`
-          : isPureWebhook
-            ? `발신: ${act}`
-            : `실행: ${act}`
-        return inPort(key, `act:${act}`, label, 'blue')
-      }),
-    ]
-
-    const baseOutNames = [
-      ...addon.outputs,
-      ...addon.actions.map((act) => `action_completed:${act}`),
-    ]
-    const allOutNames = mergeUnique(
-      baseOutNames.length > 0 ? baseOutNames : (isExpanded ? ['all'] : []),
-      wiredOutPortsFor(key, cables),
-    )
-    const allOut = allOutNames.map((port) => {
-      const bound = inboundByPort.get(port)
-      const signalLabel = signalTransportLabelForPort(port)
-      const label = bound !== undefined
-        ? `수신: ${port} · ${signalLabel ?? protocolShortLabel(bound.protocol)}`
-        : shortPortLabel(port)
-      return outPort(key, port, label, 'blue')
-    })
-
-    const hasAnyWired = allIn.some((p) => p.wired) || allOut.some((p) => p.wired)
-    const showWebhookPorts = isWebhookAddon && (allIn.length + allOut.length <= 8)
-    const inFiltered = filterBayPorts(allIn, isExpanded || showWebhookPorts, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'bot')
-    const outFiltered = filterBayPorts(allOut, isExpanded || showWebhookPorts, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'top')
-    const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
-    const isBidirectional = allIn.length > 0 && allOut.length > 0
-    const webhookProtocols = webhookDecl !== null
-      ? [...new Set(webhookDecl.bindings.map((b) => protocolShortLabel(b.protocol)))]
-      : []
-    const webhookUnready = webhookDecl !== null
-      ? webhookDecl.bindings.filter((b) => b.credentialStatus !== 'ready').length
-      : 0
-    const kickerText = isWebhookAddon
-      ? (isBidirectional ? 'Webhook · 양방향' : allOut.length > 0 ? 'Webhook · 수신' : 'Webhook · 발신')
-      : (isBidirectional ? 'Add-on · 양방향' : 'Add-on')
-    // Two runs can install the same Add-on, so its summary and its jacks name it by both.
-    const addonName = `${addon.installationId} (${addon.runId})`
-    summaryModules.set(key, {
-      kicker: isWebhookAddon ? 'Webhook' : 'Add-on',
-      title: addonName,
-      description: isWebhookAddon && webhookDecl !== null
-        ? `Webhook 연결 ${webhookDecl.bindings.length}건 (${webhookProtocols.join(', ') || '미구성'})`
-        : null,
-      outPorts: allOut,
-      inPorts: allIn,
-      outJacks: addon.outJacks,
-    })
-
-    const bodyEl = html`
-      <div className="pb-strip-body" data-pb-zone=${shelf === 'top' ? 'top-control' : 'bot-voice'}>
-        <div className="pb-strip-kicker-row">
-          <span className="pb-kicker">
-            ${isWebhookAddon && html`<${Webhook} size=${12} aria-hidden="true" /> `}
-            ${kickerText}
-          </span>
-          ${(hiddenCount > 0 || isExpanded) && html`
-            <button
-              type="button"
-              className="pb-more-btn"
-              data-testid=${`pb-expand-addon-${addon.runId}-${addon.installationId}`}
-              onClick=${() => toggleStripExpanded(key)}
-            >
-              ${foldLabel(isExpanded, hiddenCount)}
-            </button>
-          `}
-        </div>
-        <h2 className="pb-strip-title" title=${addonName}>${installed?.title?.trim() || addon.installationId}</h2>
-        <p className="pb-strip-sub">${installed?.title && installed.title !== addon.installationId ? addonName : addon.runId}</p>
-        ${installed && html`
-          <div className="pb-install-links">
-            <a href=${`#${entityPath(ROUTE.lanesAddons, installed.installationId)}`}
-              aria-label=${`${addonName} 작업 열기`}>작업 열기</a>
-            ${props.isAdmin && html`<a href=${`#${addonSettingsPath(installed.installationId)}`}
-              aria-label=${`${addonName} 플러그인 설정`}>설정</a>`}
-            ${installed.enabled === false && html`<span>꺼짐</span>`}
-          </div>
-        `}
-        ${isWebhookAddon && webhookDecl !== null && html`
-          <div className="pb-wh-card-meta">
-            ${!webhookDecl.operatorAuthority
-              ? html`<span className="pb-wh-badge" data-tone="warn">권한 필요</span>`
-              : webhookUnready > 0
-                ? html`<span className="pb-wh-badge" data-tone="err">키 점검 ${webhookUnready}</span>`
-                : webhookDecl.bindings.length > 0
-                  ? html`<span className="pb-wh-badge" data-tone="ok">준비됨 ${webhookDecl.bindings.length}</span>`
-                  : html`<span className="pb-wh-badge" data-tone="idle">연결 없음</span>`}
-            ${webhookProtocols.slice(0, 3).map((label) => html`
-              <span key=${label} className="pb-wh-proto-tag">${label}</span>
-            `)}
-          </div>
-          ${canMutateWebhooks && html`
-            <div className="pb-wh-card-actions">
-              <button
-                type="button"
-                className="pb-wh-card-btn"
-                data-testid=${`pb-webhook-manage-${addon.installationId}`}
-                onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-                  e.stopPropagation()
-                  webhooks.openDrawer(addon.installationId, 'webhooks')
-                }}
-              >
-                Webhook 관리
-              </button>
-              ${webhookDecl.enabled && webhookDecl.operatorAuthority && webhookDecl.bindings
-                .filter((b) => b.direction === 'inbound' && b.credentialStatus === 'ready' && b.canProvision)
-                .slice(0, 2)
-                .map((readyBinding, _idx, arr) => {
-                  const pokeKey = `${webhookDecl.installationId}:${readyBinding.id}`
-                  const isPoking = poke.busyKey === pokeKey
-                  const isArmed = poke.armedKey === pokeKey
-                  return html`
-                    <button
-                      key=${readyBinding.id}
-                      type="button"
-                      className="pb-wh-card-btn pb-wh-card-btn--poke"
-                      data-testid=${`pb-canvas-poke-${webhookDecl.installationId}-${readyBinding.id}`}
-                      disabled=${poke.busyKey !== null}
-                      title=${`${readyBinding.id} (out.${readyBinding.port}) 테스트 · 활성 패치에서 실제 작업이 시작될 수 있습니다`}
-                      onMouseDown=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-                        // Safari clears focus when a button is pressed, which would
-                        // disarm it before the click that should send. The press
-                        // leaves focus alone, and the click focuses the button.
-                        e.preventDefault()
-                      }}
-                      onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-                        e.stopPropagation()
-                        e.currentTarget.focus({ preventScroll: true })
-                        poke.press(webhookDecl, readyBinding, e.detail, e.currentTarget)
-                      }}
-                      onKeyDown=${preventRepeatedEnter}
-                      onBlur=${() => poke.disarm(pokeKey)}
-                    >
-                      <${Zap} size=${11} aria-hidden="true" />
-                      ${isPoking ? '전송 중...' : isArmed ? POKE_ARMED_LABEL : arr.length === 1 ? '테스트 신호 보내기' : `${readyBinding.id} 테스트`}
-                    </button>
-                  `
-                })}
-            </div>
-          `}
-        `}
-        ${inputActions.length > 0 && !props.isAdmin && html`
-          <span className="pb-subtle-note">액션 연결은 운영자 전용</span>
-        `}
-      </div>
-    `
-    const bayEl = renderJackBay(shelf, addonName, inFiltered.visible, outFiltered.visible)
-
-    return html`
-      <article
-        key=${`addon-${key}`}
-        className=${`pb-strip-card pb-strip-card--${shelf} pb-strip-card--addon ${isWebhookAddon ? 'pb-strip-card--webhook' : ''}`}
-        data-testid=${`pb-mod-addon-${addon.runId}-${addon.installationId}`}
-        data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
-        data-unused=${unusedCard([key])}
-        data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
-        ...${moduleSummary.triggerProps(key, shelf)}
-      >
-        ${shelf === 'top' ? html`${bodyEl}${bayEl}` : html`${bayEl}${bodyEl}`}
-      </article>
-    `
-  }
-
-  const renderToolsStrip = () => {
-    const stripKey = 'tools'
-    const isFiltering = shownToolFilter.trim().length > 0
-    const isExpanded = expandedStrips.has(stripKey) || isFiltering
-    const toolKeys = allTools.map(toolKey)
-    const allPorts: BayPort[] = []
-    for (const tool of shelfTools) {
-      const key = toolKey(tool)
-      const owner = humanToolName(tool.toolName)
-      for (const port of mergeUnique(defaultPortsForTool(tool), wiredOutPortsFor(key, cables))) {
-        const shown = outPort(key, port, shortPortLabel(port), 'ochre')
-        if (port === 'called' && !shown.wired && inactiveOutput(shown.jack, producedByJack)) continue
-        allPorts.push({ ...shown, owner })
-      }
-    }
-    const { visible, hiddenCount } = filterBayPorts(
-      allPorts,
-      isExpanded,
-      armedOutJack,
-      isCompatibleTarget,
-      true,
-      walkthroughTargetJack,
-    )
-    const wiredToolCount = toolKeys.filter((key) => wiredModuleKeys.has(key)).length
-    return html`
-      <article
-        className="pb-strip-card pb-strip-card--top pb-strip-card--tools"
-        data-testid="pb-mod-tools"
-        data-dimmed=${stripDimmed(toolKeys) ? 'true' : 'false'}
-        data-unused=${unusedCard(toolKeys)}
-      >
-        <div className="pb-strip-body" data-pb-zone="top-control">
-          <div className="pb-strip-kicker-row">
-            <h2 className="pb-tool-title">${TOOLS_CARD_TITLE}</h2>
-            ${(hiddenCount > 0 || expandedStrips.has(stripKey)) && html`
-              <button
-                type="button"
-                className="pb-more-btn"
-                data-testid="pb-expand-tools"
-                data-walkthrough-target=${walkthroughTargetTestId === 'pb-expand-tools' ? 'true' : undefined}
-                onClick=${() => toggleStripExpanded(stripKey)}
-              >
-                ${foldLabel(expandedStrips.has(stripKey), hiddenCount)}
-              </button>
-            `}
-          </div>
-          <details className="pb-tool-info" onClick=${(e: ReactMouseEvent<HTMLDetailsElement>) => e.stopPropagation()}>
-            <summary>연결 ${wiredToolCount}/${allTools.length}<span className="sr-only"> · 도구 설명</span></summary>
-            <p>도구 선택은 Keeper 자율입니다. 연결한 출력에서 실행 결과만 받습니다.</p>
-          </details>
-          ${!viewing && (expandedStrips.has(stripKey) || isFiltering) && html`
-            <input
-              type="search"
-              className="pb-quiet-input"
-              data-testid="pb-tool-filter"
-              aria-label="도구 검색"
-              placeholder="도구 이름 검색…"
-              value=${toolFilter}
-              onInput=${(e: SyntheticEvent<HTMLInputElement>) => setToolFilter(e.currentTarget.value)}
-            />
-          `}
-        </div>
-        ${visible.length > 0
-          ? renderJackBay('top', TOOLS_CARD_TITLE, [], visible)
-          : html`<div className="pb-bay pb-bay--top"><span className="pb-empty-note">일치하는 도구 없음</span></div>`}
-      </article>
-    `
-  }
-
-  const renderUtilityStrip = (util: PatchbayUtility) => {
-    const key = moduleAddrKey({ kind: 'utility', id: util.id })
-    const isExpanded = expandedStrips.has(key)
-    const isBlocked = blockedUtils.has(util.id)
-    const gateState = util.kind === 'GATE' ? evaluateGateState(util.gate, gateContext) : 'open'
-    const branches = util.kind === 'SWITCH' ? parseSwitchBranches(util) : []
-    const allIn: BayPort[] = util.kind === 'FUSION_INPUT' ? []
-      : [inPort(key, 'trigger', '입력', util.kind === 'GATE' ? 'green' : 'blue')]
-
-    const allOut: BayPort[] = util.kind === 'FUSION_OUTPUT' ? [] : util.kind === 'SWITCH'
-      ? branches.map(({ name }) => outPort(key, `branch:${name}`, shortPortLabel(`branch:${name}`), 'blue'))
-      : [outPort(key, 'fire', '통과', 'green')]
-
-    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, true, walkthroughTargetJack)
-    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, true, walkthroughTargetJack)
-    const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
-    // The id is the name the patch gives the module; the kicker above it says what kind it is.
-    const title = 'fusionMember' in util ? util.fusionMember : 'fusionPreset' in util ? util.fusionPreset : util.id
-    const tip = moduleFlowTooltip(key, `${utilityKindLabel(util.kind)} ${title}`)
-
-    return html`
-      <article
-        key=${util.id}
-        className=${`pb-strip-card pb-strip-card--top pb-strip-card--${util.kind.toLowerCase()}`}
-        data-testid=${`pb-mod-util-${util.id}`}
-        data-unused=${unusedCard([key])}
-        data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
-        data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
-        data-blocked=${isBlocked ? 'true' : 'false'}
-        title=${tip}
-      >
-        <div className="pb-strip-body" data-pb-zone="top-control">
-          <div className="pb-strip-kicker-row">
-            <span className="pb-kicker">${utilityKindLabel(util.kind)}</span>
-            <div className="pb-strip-head-actions">
-              ${(hiddenCount > 0 || isExpanded) && html`
-                <button
-                  type="button"
-                  className="pb-more-btn"
-                  data-testid=${`pb-expand-util-${util.id}`}
-                  onClick=${() => toggleStripExpanded(key)}
-                >
-                  ${foldLabel(isExpanded, hiddenCount)}
-                </button>
-              `}
-              ${!shapeLocked && html`
-                <button
-                  type="button"
-                  className="pb-icon-x"
-                  aria-label=${`${title} 제거`}
-                  title="모듈 제거"
-                  onClick=${() => handleRemoveUtility(util.id)}
-                >
-                  ×
-                </button>
-              `}
-            </div>
-          </div>
-
-          <h2 className="pb-strip-title">${title}</h2>
-
-          ${util.kind === 'GATE' && html`
-            <div className="pb-gate-status" data-state=${gateState}>
-              <span className="pb-dot" data-state=${gateState === 'open' ? 'idle' : gateState === 'closed' ? 'off' : 'warn'} aria-hidden="true"></span>
-              <span>${gateState === 'open' ? '통과 가능' : gateState === 'closed' ? '차단됨' : '동적 확인'}</span>
-            </div>
-            ${shapeLocked
-              ? html`<p className="pb-strip-sub" title=${util.gate ?? ''}>${humanGateLabel(util.gate, groupNameById)}</p>`
-              : renderGateBuilder(
-                  util.gate,
-                  (next) => handleUpdateUtilityGate(util.id, next),
-                  { idPrefix: `pb-gate-${util.id}`, optional: false, disabled: false, compact: false },
-                )}
-          `}
-
-          ${util.kind === 'SWITCH' && html`
-            <div className="pb-branch-list">
-              ${branches.map((br) => html`
-                <span key=${br.name} className="pb-branch-item" title=${`${br.name}=${br.filter}`}>
-                  <span className="pb-branch-name">${shortPortLabel(`branch:${br.name}`)}</span>
-                  <span className="pb-branch-cond">${humanFilterLabel(br.filter)}</span>
-                </span>
-              `)}
-            </div>
-          `}
-        </div>
-
-        ${renderJackBay('top', title, inFiltered.visible, outFiltered.visible)}
-      </article>
-    `
-  }
-
-  // A press on a Keeper chip is not a press on empty rack: the chassis would drop an armed out jack and the
-  // selection. A popover is still an outside click for it, so close it.
-  const toggleKeeperCard = (e: ReactMouseEvent<HTMLButtonElement>, key: string) => {
-    e.stopPropagation()
-    moduleSummary.dismiss()
-    if (openPopover !== null) setOpenPopover(null)
-    setOpenKeeperKey((open) => (open === key ? null : key))
-  }
-  /** The cables of the patch on the rack that wake a module (a member's group, or a Keeper in no group), for a
-   *  Keeper's status card. Connector turns and replies bypass the inbox. */
-  const inboundCables = (moduleKey: string): InboundCables =>
-    draft === null
-      ? { kind: 'no_patch' }
-      : {
-          kind: 'patch',
-          enabled: draft.enabled,
-          lines: cables
-            .filter((c) => splitInJack(c.toJack)?.module === moduleKey && cableDelivery(c)?.kind === 'keeper')
-            .map((c) => ({
-              id: c.id,
-              flowText: describeCableFlow(c, groupNameById, utilById),
-              wakeText: wakeModeText(c.wake),
-              activityText: formatCableRecordKo(c, nowSec),
-            })),
-        }
-  const groupAddressOf = (group: PatchbayGroup) => moduleAddrKey({ kind: 'group', id: group.id })
-  // Who the Keepers on the stages are, by the address of their cards.
-  const stageRoster: StageRoster = {
-    groups: new Map(groups.map((g) => [groupAddressOf(g), g])),
-    // A member's own card is its member's; a Keeper in no group is seated by the name its cables call.
-    keepers: new Map<string, SeatedKeeper>([
-      ...keepersWiredBy(draft?.cables ?? []).map((name) => {
-        const address = keeperKey(name)
-        return [address, { kind: 'direct', name, address }] as const
-      }),
-      ...groups.flatMap((g) =>
-        g.members.map((m) => [keeperKey(m.name), { kind: 'member', group: g, member: m }] as const),
-      ),
-    ]),
+  const keeperCards: KeeperCards = {
+    cardId: keeperCardId,
+    openKey: openKeeperKey,
     keeperNow: props.keeperNow,
     turnsObservation: props.turnsObservation ?? null,
-    openKeeperKey,
-    keeperCardId,
-    onToggleKeeper: (key: string) => {
+    inboundFor: (moduleKey) => inboundCablesTo(moduleKey, { draft, cables, groupNameById, utilById, nowSec }),
+    // A popover is still an outside click for a Keeper chip, so it closes.
+    onToggle: (key) => {
       if (openPopover !== null) setOpenPopover(null)
       setOpenKeeperKey((open) => (open === key ? null : key))
     },
-    inboundFor: inboundCables,
-    groupAddressOf,
-    memberKeyOf: (group, member) => memberCardKey(group.id, member.name),
-    directKeyOf: directCardKey,
+    onClose: () => setOpenKeeperKey(null),
   }
 
-  // Who can take a seat on the stages: the Keepers the server has a profile
-  // for, and the groups, under the names their cards carry. Undefined while
-  // the snapshot does not say which Keepers there are: no card is then called
-  // an empty seat.
-  const groupLabel = (group: PatchbayGroup): string => {
-    const name = groupNameById.get(group.id) ?? group.id
-    // Two groups of one name are told apart by their ids.
-    return groups.some((other) => other.id !== group.id && groupNameById.get(other.id) === name) ? `${name} (${group.id})` : name
+  const addonCardOf = (addon: PatchbayAddonPort) =>
+    addonCard(addon, webhooks.byModule.get(addonKey(addon)) ?? null, cables, wiredJacks, view.expanded.has(addonKey(addon)))
+  const groupCardOf = (group: PatchbayGroup) =>
+    groupCard(group, roleByGroupId?.get(group.id), view.quorumOf(group.id), cables, wiredJacks)
+  // The modules whose summary opens on hover, as the shelves draw them.
+  const summaryModules = new Map<string, ModuleSummaryInput>(rackView !== 'shelf' ? [] : [
+    ...[...shelf.topAddons, ...shelf.botAddons].map((addon) => {
+      const card = addonCardOf(addon)
+      return [card.key, addonSummary(addon, card)] as const
+    }),
+    ...shelf.groups.map((group) => {
+      const card = groupCardOf(group)
+      return [card.key, groupSummary(group, card)] as const
+    }),
+  ])
+  // A practice, preview or template address must not open a live installation, or move its members.
+  const onLivePatch = practice === null && activePreset === null && !inWalkthrough
+  // Only a stored group takes members: a preset preview and a walkthrough show groups that are not there yet.
+  const changesGroup = (group: PatchbayGroup) =>
+    props.isAdmin && !viewing && activePreset === null && !inWalkthrough && liveGroups.some((g) => g.id === group.id)
+  const qualificationOf = (required: readonly string[], name: string) => memberQualification(required, identityRead, name)
+  const walkFormShown = walkVocabulary !== null && walkFormOpen
+  const canWireChannels = canBeginCable && !inWalkthrough && (props.isAdmin || draft?.owned === true)
+  const shelfCommon = {
+    modules: shelf,
+    jacks,
+    view,
+    viewing,
+    cables,
+    isDimmed: stripDimmed,
+    reached: activity.reachedModules,
+    summaryTriggerFor: moduleSummary.triggerProps,
+    addons: {
+      cardOf: addonCardOf,
+      // A saved cable can point at a removed installation or at a previous run.
+      installedOf: (addon: PatchbayAddonPort) => (onLivePatch
+        ? snapshot?.availableAddons.find((item) => item.runId === addon.runId && item.installationId === addon.installationId)
+        : undefined) ?? null,
+      isAdmin: props.isAdmin,
+      webhookControls: canMutateWebhooks
+        ? { poke, onManage: (installationId: string) => webhooks.openDrawer(installationId, 'webhooks') }
+        : null,
+    },
+    goalTitleById,
   }
-  const seatOccupants: readonly SeatOccupant[] | undefined =
-    keepersWithProfile === null
-      ? undefined
-      : [
-          ...[...keepersWithProfile].map((name) => ({
-            address: keeperKey(name),
-            label: name,
-            kind: 'keeper' as const,
-          })),
-          ...groups.map((g) => ({ address: groupAddressOf(g), label: groupLabel(g), kind: 'group' as const })),
-        ]
-
-  const renderGroupStrip = (group: PatchbayGroup) => {
-    const key = groupAddressOf(group)
-    const isExpanded = expandedStrips.has(key)
-    const preferredK = quorumByGroup[group.id] ?? 2
-    const quorumKs = extractQuorumPorts(group.id, cables, preferredK)
-    const duty = roleByGroupId?.get(group.id) || group.description || ''
-    const openMember = group.members.find((m) => memberCardKey(group.id, m.name) === openKeeperKey) ?? null
-
-    const allIn = [
-      ...(['dispatch_one', 'route_owner', 'broadcast'] as const).map((port) => inPort(key, port, shortPortLabel(port), 'orange')),
-      ...quorumKs.map((k) => inPort(key, `quorum:${k}`, `${k}명 합동`, 'blue')),
-    ]
-
-    const offeredOut = group.checks.length > 0 ? [...GROUP_DEFAULT_OUT_PORTS, ...CHECK_OUT_PORTS] : GROUP_DEFAULT_OUT_PORTS
-    const allOut = mergeUnique(offeredOut, wiredOutPortsFor(key, cables))
-      .map((port) => outPort(key, port, shortPortLabel(port), 'orange'))
-
-    const hasAnyWired = allIn.some((p) => p.wired) || allOut.some((p) => p.wired)
-    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired, walkthroughTargetJack)
-    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired, walkthroughTargetJack)
-    const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
-    const showQuorumStepper = !shapeLocked && (isExpanded || inFiltered.visible.some((p) => parseInJack(p.jack)?.port.kind === 'group_quorum'))
-    const titleText = group.name || formatSlugTitle(group.id)
-
-    // The Keepers an admin can put in this group or take out of it. Only a
-    // stored group takes members: a preset preview and a walkthrough show
-    // groups that are not there yet.
-    const takesMembers =
-      props.isAdmin
-      && !viewing
-      && transport.setKeeperGroup !== undefined
-      && activePreset === null
-      && !inWalkthrough
-      && liveGroups.some((g) => g.id === group.id)
-    // Keepers that hold every service the group names come first; the others say what they lack. The
-    // operator still picks any of them.
-    const qualificationOf = (name: string) =>
-      memberQualification(group.requiredIdentities, identityRead, name)
-    const joins = !takesMembers
-      ? []
-      : workspaceKeeperNames
-          .filter((name) => !group.members.some((m) => m.name === name))
-          .map((name) => ({ name, qualification: qualificationOf(name) }))
-          .sort((a, b) => qualificationRank(a.qualification) - qualificationRank(b.qualification))
-          .map(({ name, qualification }) => {
-            const from = liveGroups.find((g) => g.members.some((m) => m.name === name))
-            const blocked = canJoinGroup(name) ? null : KEEPER_WITHOUT_PROFILE_NOTE
-            const note = qualificationNote(qualification)
-            const seated = from !== undefined
-              ? `${name} (지금 ${from.name || formatSlugTitle(from.id)})`
-              : name
-            return {
-              key: `join:${name}`,
-              keeperName: name,
-              groupId: group.id as string | null,
-              blocked,
-              label: blocked !== null
-                ? `${name} · ${blocked}`
-                : note !== null
-                  ? `${seated} · ${note}`
-                  : seated,
-            }
-          })
-    const leaves = !takesMembers
-      ? []
-      : group.members.map((m) => ({
-          key: `leave:${m.name}`,
-          keeperName: m.name,
-          groupId: null as string | null,
-          blocked: null as string | null,
-          label: m.name,
-        }))
-    const memberMoves = takesMembers && joins.length + leaves.length > 0 ? [...joins, ...leaves] : null
-    // A group the server read shows its checks once it defines one or a run of it is on record. Stopping a
-    // run is the operator's, on a stored group, like moving its members.
-    const checkRuns = group.checkRuns
-    const showsChecks = checkRuns !== null
-      && (group.checks.length > 0 || (checkRuns.kind === 'listing' && checkRuns.runs.length > 0))
-    const stopsRuns = props.isAdmin
-      && !viewing
-      && activePreset === null
-      && !inWalkthrough
-      && liveGroups.some((g) => g.id === group.id)
-      ? transport.cancelCheckRun ?? null
-      : null
-    summaryModules.set(key, {
-      kicker: '그룹',
-      title: titleText,
-      description: duty === '' ? null : duty,
-      outPorts: allOut,
-      inPorts: allIn,
-      outJacks: group.outJacks,
-    })
-
-    return html`
-      <article
-        key=${group.id}
-        className="pb-strip-card pb-strip-card--bot pb-strip-card--group"
-        data-testid=${`pb-mod-group-${group.id}`}
-        data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
-        data-unused=${unusedCard([key])}
-        data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
-        ...${moduleSummary.triggerProps(key, 'bot')}
-      >
-        ${renderJackBay('bot', titleText, inFiltered.visible, outFiltered.visible)}
-
-        <div className="pb-strip-body" data-pb-zone="bot-voice">
-          <div className="pb-strip-kicker-row">
-            <span className="pb-kicker">그룹</span>
-            <div className="pb-strip-head-actions">
-              ${(hiddenCount > 0 || isExpanded) && html`
-                <button
-                  type="button"
-                  className="pb-more-btn"
-                  data-testid=${`pb-expand-group-${group.id}`}
-                  onClick=${() => toggleStripExpanded(key)}
-                >
-                  ${foldLabel(isExpanded, hiddenCount)}
-                </button>
-              `}
-              ${memberMoves !== null && html`
-                <select
-                  className="pb-select pb-member-move"
-                  data-testid=${`pb-group-keepers-${group.id}`}
-                  aria-label=${`${titleText} 그룹에 Keeper 넣기·빼기`}
-                  value=""
-                  disabled=${saving}
-                  onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-                    const move = memberMoves.find((m) => m.key === e.currentTarget.value)
-                    if (move !== undefined && move.blocked === null) void handleMoveKeeper(move.keeperName, move.groupId)
-                  }}
-                >
-                  <option value="">Keeper 넣기·빼기</option>
-                  ${joins.length > 0 && html`
-                    <optgroup label="이 그룹에 넣기">
-                      ${joins.map((m) => html`
-                        <option key=${m.key} value=${m.key} disabled=${m.blocked !== null}>${m.label}</option>
-                      `)}
-                    </optgroup>
-                  `}
-                  ${leaves.length > 0 && html`
-                    <optgroup label="이 그룹에서 빼기">
-                      ${leaves.map((m) => html`<option key=${m.key} value=${m.key}>${m.label}</option>`)}
-                    </optgroup>
-                  `}
-                </select>
-              `}
-              ${props.isAdmin && !viewing && group.members.length === 0 && activePreset === null && !inWalkthrough && html`
-                <button
-                  type="button"
-                  className="pb-icon-x"
-                  disabled=${saving}
-                  aria-label=${`${titleText} 그룹 삭제`}
-                  title="그룹 삭제"
-                  onClick=${() => void handleDeleteGroup(group.id)}
-                >
-                  ×
-                </button>
-              `}
-            </div>
-          </div>
-
-          <h2 className="pb-strip-title">${titleText}</h2>
-          ${duty && html`
-            <p className="pb-strip-sub pb-role-sub" title=${group.instructions || duty}>${duty}</p>
-          `}
-
-          <div className="pb-member-list" aria-label=${`${titleText} 구성원`}>
-            ${group.members.length === 0
-              ? html`<span className="pb-empty-note">배정된 Keeper 없음</span>`
-              : group.members.map((member) => {
-                  const memberKey = memberCardKey(group.id, member.name)
-                  const note = qualificationNote(qualificationOf(member.name))
-                  const noteId = `${keeperCardId}-qualification-${memberKey}`
-                  const chip = html`
-                    <${KeeperChip}
-                      keeperCardId=${keeperCardId}
-                      key=${member.name}
-                      name=${member.name}
-                      testId=${`pb-member-${memberKey}`}
-                      facts=${keeperCardFacts(member.name, props.keeperNow)}
-                      turn=${member.status}
-                      observation=${props.turnsObservation ?? null}
-                      expanded=${openKeeperKey === memberKey}
-                      onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => toggleKeeperCard(e, memberKey)}
-                      describedBy=${note === null ? null : noteId}
-                    />
-                  `
-                  // The note stays beside its own chip when the list wraps, so it is never read as the next one's.
-                  return note === null
-                    ? chip
-                    : html`
-                      <span key=${member.name} className="pb-member-with-note">
-                        ${chip}
-                        <span
-                          id=${noteId}
-                          className="pb-member-qualification"
-                          data-testid=${`pb-member-qualification-${memberKey}`}
-                        >${note}</span>
-                      </span>
-                    `
-                })}
-          </div>
-
-          ${openMember !== null && html`
-            <${KeeperNowCard}
-              id=${keeperCardId}
-              name=${openMember.name}
-              facts=${keeperCardFacts(openMember.name, props.keeperNow)}
-              turn=${openMember.status}
-              inboundTo="group"
-              inbound=${inboundCables(key)}
-              onClose=${() => setOpenKeeperKey(null)}
-            />
-          `}
-
-          ${showsChecks && checkRuns !== null && html`
-            <${PatchbayGroupChecks}
-              groupTitle=${titleText}
-              checks=${group.checks}
-              runs=${checkRuns}
-              nowSec=${nowSec}
-              cancel=${stopsRuns}
-            />
-          `}
-
-          ${(group.goals.length > 0 || showQuorumStepper) && html`
-            <div className="pb-strip-foot">
-              ${group.goals.map((gid) => html`
-                <button
-                  key=${gid}
-                  type="button"
-                  className="pb-goal-option"
-                  aria-pressed=${focusedGoalId === gid}
-                  title=${goalTitleById.get(gid) ?? gid}
-                  onClick=${() => setFocusedGoalId((prev) => (prev === gid ? null : gid))}
-                >
-                  ${goalTitleById.get(gid) ?? gid}
-                </button>
-              `)}
-              ${showQuorumStepper && html`
-                <span className="pb-quorum-ctrl">
-                  <span>합동 ${preferredK}명</span>
-                  <button
-                    type="button"
-                    className="pb-step-btn"
-                    aria-label=${`${titleText} 합동 인원 줄이기`}
-                    disabled=${preferredK <= 1}
-                    onClick=${() => setQuorumByGroup((p) => ({ ...p, [group.id]: Math.max(1, (p[group.id] ?? 2) - 1) }))}
-                  >−</button>
-                  <button
-                    type="button"
-                    className="pb-step-btn"
-                    aria-label=${`${titleText} 합동 인원 늘리기`}
-                    onClick=${() => setQuorumByGroup((p) => ({ ...p, [group.id]: (p[group.id] ?? 2) + 1 }))}
-                  >+</button>
-                </span>
-              `}
-            </div>
-          `}
-        </div>
-      </article>
-    `
+  const topShelf: TopShelfProps = {
+    ...shelfCommon,
+    walks: {
+      all: walks,
+      vocabulary: walkVocabulary,
+      formFor: walkFormShown ? walkFormFor : null,
+      // An operator who edits always has a place on the shelf to start a walk, as the empty 제어 모듈 card shows where a
+      // control goes. It stays after the first walk: a channel answer may use another walk for review.
+      // With no operator Keeper to borrow, no walk can be made, so the place is not offered.
+      offersNew: walkVocabulary !== null && walkVocabulary.hostKeepers.length > 0
+        && draft !== null && !viewing && !walkFormShown,
+      refusedFor: (walkId) => (walkRefusals !== null && walkRefusals.draft === draft
+        ? [...new Set(walkRefusals.refusals.flatMap((refusal) =>
+          refusal.about.kind === 'walk' && refusal.about.walk === walkId ? [refusal.law] : []))]
+        : []),
+      onOpenForm: () => setWalkFormFor(draftId),
+      onCloseForm: () => setWalkFormFor(null),
+      onCreate: handleCreateWalk,
+      onChange: handleChangeWalk,
+      onRemove: handleRemoveWalk,
+    },
+    controls: {
+      showsEmpty: practice === null && !viewing,
+      gateContext,
+      groupNameById,
+      utilById,
+      gateChoices: shapeLocked ? null : gateChoices,
+      blocked: blockedUtils,
+      onGate: handleUpdateUtilityGate,
+      onRemove: handleRemoveUtility,
+    },
+    faultsOf: practice === null ? snapshot : null,
   }
-
-  const renderKeepersStrip = () => {
-    const stripKey = 'keepers'
-    const isExpanded = expandedStrips.has(stripKey)
-    const keeperKeys = shelfKeepers.map((k) => keeperKey(k.name))
-    // The Keepers this patch calls by name get a chip with what they do now; the rest are only jacks to plug into.
-    const wiredShelfKeepers = shelfKeepers.filter((k) => k.wired)
-    const openDirectKeeper = wiredShelfKeepers.find((k) => directCardKey(k.name) === openKeeperKey)
-    const canWireChannels = canBeginCable && !inWalkthrough && (props.isAdmin || draft?.owned === true)
-    const allIn = shelfKeepers.flatMap((k) => {
-      const key = keeperKey(k.name)
-      const inbox = inPort(key, 'inbox', k.name, 'orange')
-      const channelIn = (port: 'connector_turn' | 'connector_reply') =>
-        ({ ...inPort(key, port, shortPortLabel(port), 'orange'), owner: k.name })
-      const inputs = [channelIn('connector_turn'), channelIn('connector_reply')]
-      return [inbox, ...inputs.filter((input) => canWireChannels || input.wired)]
-    })
-    const startsChecks = new Set(groups.filter((g) => g.checks.length > 0).flatMap((g) => g.members.map((m) => m.name)))
-    const allOut: BayPort[] = []
-    for (const k of shelfKeepers) {
-      const key = keeperKey(k.name)
-      const offeredOut = [
-        ...KEEPER_DEFAULT_OUT_PORTS,
-        ...(startsChecks.has(k.name) ? CHECK_OUT_PORTS : []),
-        ...(canWireChannels ? CONNECTOR_OUT_PORTS : []),
-        ...(canWireChannels && props.isAdmin ? OPERATOR_OUT_PORTS : []),
-      ]
-      for (const port of mergeUnique(offeredOut, wiredOutPortsFor(key, cables))) {
-        allOut.push({ ...outPort(key, port, shortPortLabel(port), 'orange'), owner: k.name })
-      }
-    }
-    // Every Keeper's 받은함 is a place a cable can go, so none is folded away.
-    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, false)
-    const hiddenCount = outFiltered.hiddenCount
-    return html`
-      <article
-        className="pb-strip-card pb-strip-card--bot pb-strip-card--keepers"
-        data-testid="pb-mod-keepers"
-        data-dimmed=${stripDimmed(keeperKeys) ? 'true' : 'false'}
-        data-unused=${unusedCard(keeperKeys)}
-      >
-        ${renderJackBay('bot', KEEPERS_CARD_TITLE, allIn, outFiltered.visible)}
-        <div className="pb-strip-body" data-pb-zone="bot-voice">
-          <div className="pb-strip-kicker-row">
-            <span className="pb-kicker">개인 Keeper</span>
-            ${(hiddenCount > 0 || isExpanded) && html`
-              <button
-                type="button"
-                className="pb-more-btn"
-                data-testid="pb-expand-keepers"
-                onClick=${() => toggleStripExpanded(stripKey)}
-              >
-                ${foldLabel(isExpanded, hiddenCount)}
-              </button>
-            `}
-          </div>
-          <h2 ref=${keepersTitleRef} className="pb-strip-title" tabIndex=${-1}>${KEEPERS_CARD_TITLE}</h2>
-          <p className="pb-strip-sub">${viewing ? `이 패치가 부르는 ${directKeepers.filter((k) => k.wired).length}명` : `${directKeepers.length}명 등록`}</p>
-          ${wiredShelfKeepers.length > 0 && html`
-            <div className="pb-member-list" aria-label="이 패치가 부르는 개인 Keeper">
-              ${wiredShelfKeepers.map((k) => html`
-                <${KeeperChip}
-                  keeperCardId=${keeperCardId}
-                  key=${k.name}
-                  name=${k.name}
-                  testId=${`pb-direct-keeper-${k.name}`}
-                  facts=${keeperCardFacts(k.name, props.keeperNow)}
-                  turn=${memberTurnByName.get(k.name) ?? null}
-                  observation=${props.turnsObservation ?? null}
-                  expanded=${openKeeperKey === directCardKey(k.name)}
-                  onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => toggleKeeperCard(e, directCardKey(k.name))}
-                  describedBy=${null}
-                />
-              `)}
-            </div>
-          `}
-          ${openDirectKeeper !== undefined && html`
-            <${KeeperNowCard}
-              id=${keeperCardId}
-              name=${openDirectKeeper.name}
-              facts=${keeperCardFacts(openDirectKeeper.name, props.keeperNow)}
-              turn=${memberTurnByName.get(openDirectKeeper.name) ?? null}
-              inboundTo="keeper"
-              inbound=${inboundCables(keeperKey(openDirectKeeper.name))}
-              onClose=${() => setOpenKeeperKey(null)}
-            />
-          `}
-        </div>
-      </article>
-    `
+  const bottomShelf: BottomShelfProps = {
+    ...shelfCommon,
+    nowSec,
+    groups: {
+      cardOf: groupCardOf,
+      qualificationOf,
+      saving,
+      seatsOf: (group) => (transport.setKeeperGroup !== undefined && changesGroup(group)
+        ? groupSeats(group, liveGroups, workspaceKeeperNames, canJoinGroup, qualificationOf)
+        : null),
+      onMoveKeeper: (keeperName, groupId) => void handleMoveKeeper(keeperName, groupId),
+      onDelete: props.isAdmin && !viewing && activePreset === null && !inWalkthrough
+        ? (groupId) => void handleDeleteGroup(groupId)
+        : null,
+      // Stopping a run is the operator's, on a stored group, like moving its members.
+      cancelCheckRunOf: (group) => (changesGroup(group) ? transport.cancelCheckRun ?? null : null),
+      stepsQuorum: !shapeLocked,
+    },
+    allGroups: groups,
+    keeperCards: {
+      ...keeperCards,
+      onToggle: (key) => {
+        moduleSummary.dismiss()
+        keeperCards.onToggle(key)
+      },
+    },
+    channelWiring: !canWireChannels ? 'none' : props.isAdmin ? 'operator' : 'owner',
+    keepersTitleRef,
+    onCreateFirstKeeper: firstKeeperSlot ? () => setKeeperCreateOpen(true) : null,
   }
-
-  /* ── Metrics & Layout Signature ──────────────────────────────────── */
-
-  const ruleProblems = approvalProblems(snapshot?.outsideTextPolicy)
-  const faultsCount = ruleProblems.length
-    + (snapshot?.passageReadError ? 1 : 0)
-    + (snapshot?.refusedGroups.length ?? 0)
-    + (snapshot?.refusedPatches.length ?? 0)
-    + (snapshot?.shutGuestPaths.length ?? 0)
-    + (snapshot?.refusedTemplates.length ?? 0)
-    + (snapshot?.unresolvedKeepers.length ?? 0)
 
   const patchIdentity = useMemo(
     () => (draft !== null ? resolvePatchIdentity(draft) : null),
@@ -4189,14 +2854,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return lines
   }, [patches, snapshot?.outJacks, liveGroups, goalPhases, nowSec])
 
-  const expandedSig = [...expandedStrips].sort().join(',')
+  const expandedSig = [...view.expanded].sort().join(',')
   // A changed jack can replace a socket without resizing either module.
   const wiredJackSignature = useMemo(() => JSON.stringify([...wiredJacks]), [wiredJacks])
   const layoutSignature = [
     rackMode,
     wiredJackSignature,
     // In 보기 the shelves hold the modules the cables name; a cable added elsewhere adds a card to measure.
-    viewing ? [...shelfScope].sort().join(',') : '',
+    viewing ? [...shelf.scope].sort().join(',') : '',
     activePresetId ?? '',
     draft?.id ?? '',
     draft?.archetype ?? '',
@@ -4204,12 +2869,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
     category,
     focusedGoalId ?? 'all',
     expandedSig,
-    shownToolFilter,
+    viewing ? '' : view.toolFilter,
     showAllFlows ? '1' : '0',
     armedOutJack ?? '',
     JSON.stringify(utilities.map((u) => [u.id, u.branches])),
-    groups.map((g) => `${g.id}:${g.members.length}:${quorumByGroup[g.id] ?? 2}`).join(','),
-    JSON.stringify(allAddons.map((a) => [a.runId, a.installationId, a.outputs, a.actions])),
+    groups.map((g) => `${g.id}:${g.members.length}:${view.quorumOf(g.id)}`).join(','),
+    JSON.stringify(shelf.allAddons.map((a) => [a.runId, a.installationId, a.outputs, a.actions])),
     selectedCableId ?? '',
   ].join('|')
 
@@ -4359,11 +3024,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             <button
               type="button"
               className="pb-btn"
-              onClick=${() => {
-                setArmedOutJack(null)
-                setHoveredInJack(null)
-                setPointer(null)
-              }}
+              onClick=${dropCable}
             >
               취소
             </button>
@@ -4439,7 +3100,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
             <${OwnerMentionChannels}
               value=${selectedCable.whenFilter}
               disabled=${shapeLocked}
-              channels=${slackChannels.get(ownerMentionKeeper(selectedCable) ?? '')}
               onChange=${(whenFilter: string) => updateSelectedCable({ whenFilter })}
             />
           `}
@@ -4456,7 +3116,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 const v = e.currentTarget.value
                 if (!isParsedFilterKind(v)) return
                 const defaultVal = v === 'tool'
-                  ? (allTools[0]?.toolName ?? '')
+                  ? (shelf.allTools[0]?.toolName ?? '')
                   : v === 'goal'
                     ? (goalFilterIds[0] ?? '')
                     : ''
@@ -4482,7 +3142,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
                   updateSelectedCable({ whenFilter: encodeFilterExpr({ ...parsedFilter, value: e.currentTarget.value }) })}
               >
-                ${allTools.map((t) => html`
+                ${shelf.allTools.map((t) => html`
                   <option key=${t.toolName} value=${t.toolName}>${humanToolName(t.toolName)}</option>
                 `)}
               </select>
@@ -4505,9 +3165,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
           </label>`}
           ${!internalSeat && html`<div className="pb-field">
             <span>통과 조건</span>
-            ${renderGateBuilder(
+            ${renderPatchbayGateBuilder(
               selectedCable.gate,
               (next) => updateSelectedCable({ gate: next }),
+              gateChoices,
               { idPrefix: 'pb-cable-gate', optional: true, disabled: shapeLocked, compact: true },
             )}
           </div>`}
@@ -4533,7 +3194,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
               recordOldestAt=${snapshot?.passageOldestAt ?? null}
               unreadableLines=${snapshot?.passageUnreadableLines ?? null}
               read=${transport.cablePassages}
-              channelNames=${channelNames}
               nowSec=${nowSec}
             />
           `}
@@ -4561,10 +3221,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               type="button"
               className="pb-icon-x"
               aria-label="설정 닫기"
-              onClick=${() => {
-                setSelectedCableId(null)
-                setPinnedFlowId(null)
-              }}
+              onClick=${() => selectCable(null)}
             >×</button>
           </div>
         </div>
@@ -4584,16 +3241,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
             ? html`<span className="pb-empty-note">아직 연결된 케이블이 없습니다</span>`
             : visibleFlowChips.map((chip) => {
                 const isPinned = pinnedFlowId === chip.id
-                const isHovered = hoveredFlowId === chip.id
+                const isHovered = focus.hoveredFlowId === chip.id
                 const primaryCable = cables.find((c) => c.id === chip.primaryCableId)
                 const actTip = primaryCable ? formatCableRecordKo(primaryCable, nowSec) : null
                 const chipState = chipFlowState(chip.cableIds, cableStates)
-                const channels = primaryCable !== undefined && bringsOwnerMentions(primaryCable)
-                  ? channelFilterLabel(primaryCable.whenFilter, channelNames)
-                  : null
                 const chipTip = [
                   chip.detail,
-                  ...(channels === null ? [] : [channels]),
                   ...(statusInput === null ? [] : chipBlockedReasons(chip.cableIds, statusInput)),
                   ...(actTip ? [actTip] : []),
                 ].join(PATCH_STATUS_SEPARATOR)
@@ -4608,20 +3261,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
                     data-active=${isPinned || isHovered ? 'true' : 'false'}
                     aria-pressed=${isPinned}
                     title=${chipTip}
-                    onMouseEnter=${() => setHoveredFlowId(chip.id)}
-                    onMouseLeave=${() => setHoveredFlowId((cur) => (cur === chip.id ? null : cur))}
+                    onMouseEnter=${() => hoverFlow(chip.id)}
+                    onMouseLeave=${() => focus.leaveFlow(chip.id)}
                     onClick=${() => {
-                      if (isPinned) {
-                        setPinnedFlowId(null)
-                        setSelectedCableId(null)
-                      } else {
-                        setArmedOutJack(null)
-                        // The cable strip replaces this chip row under the pointer, so its
-                        // mouseleave never comes; a kept hover would hold the highlight after Esc.
-                        setHoveredFlowId(null)
-                        setPinnedFlowId(chip.id)
-                        setSelectedCableId(chip.primaryCableId)
-                      }
+                      if (isPinned) selectCable(null)
+                      else focus.pinFlow(chip.id, chip.primaryCableId)
                     }}
                   >
                     <span className="pb-flow-num">${circledIndex(chip.index)}</span>
@@ -4630,7 +3274,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       <span className="pb-flow-arrow">${' → '}</span>
                       <span className="pb-flow-end">${chip.to}</span>
                     </span>
-                    ${channels !== null && html`<span className="pb-flow-channels">${channels}</span>`}
                     <span className="pb-flow-state" data-testid=${`pb-flow-chip-state-${chip.index}`}>${cableFlowStateLabel(chipState)}</span>
                   </button>
                 `
@@ -5282,7 +3925,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                           className="pb-seg-item"
                           data-testid=${`pb-cat-${tab.id}`}
                           aria-pressed=${category === tab.id}
-                          onClick=${() => setCategory(tab.id)}
+                          onClick=${() => view.setCategory(tab.id)}
                         >
                           ${tab.label}
                         </button>
@@ -5297,7 +3940,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                           type="button"
                           className="pb-seg-item"
                           aria-pressed=${focusedGoalId === null}
-                          onClick=${() => setFocusedGoalId(null)}
+                          onClick=${() => view.focusGoal(null)}
                         >
                           모든 목표
                         </button>
@@ -5309,7 +3952,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                             data-testid=${`pb-goal-chip-${gid}`}
                             aria-pressed=${focusedGoalId === gid}
                             title=${goalTitleById.get(gid) ?? gid}
-                            onClick=${() => setFocusedGoalId((prev) => (prev === gid ? null : gid))}
+                            onClick=${() => view.toggleGoal(gid)}
                           >
                             ${goalTitleById.get(gid) ?? gid}
                           </button>
@@ -5405,9 +4048,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   title="신호가 지나는 순서대로 모듈을 한 장씩 봅니다"
                   onClick=${() => {
                     // A cable held over the shelf has no socket to land on here.
-                    setArmedOutJack(null)
-                    setHoveredInJack(null)
-                    setPointer(null)
+                    dropCable()
                     setRackView('stage')
                   }}
                 >
@@ -5421,10 +4062,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   title="같은 단을 상자와 화살표로 그린 흐름도로 봅니다"
                   onClick=${() => {
                     // The picture marks no cable, so a cable picked elsewhere is put down.
-                    setArmedOutJack(null)
-                    setHoveredInJack(null)
-                    setPointer(null)
-                    setSelectedCableId(null)
+                    dropCable()
+                    focus.deselectCable()
                     setRackView('diagram')
                   }}
                 >
@@ -5905,7 +4544,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           groupNameById=${groupNameById}
           selectedCableId=${selectedCableId}
           hoveredCableId=${hoveredCableId}
-          onHoverCable=${setHoveredCableId}
+          onHoverCable=${focus.setHoveredCableId}
           activity=${activity}
           workByCable=${workByCable}
           onOpenTriggerWizard=${canMutateWebhooks
@@ -5913,10 +4552,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
             : undefined}
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
-          roster=${stageRoster}
+          roster=${stageRosterOf(groups, draft?.cables ?? [], keeperCards)}
           fusionAvailable=${props.isAdmin && snapshot?.outJacks.some(({ jack }) => parseOutJack(jack)?.owner.kind === 'fusion')}
           reseat=${transport.reseat}
-          seatOccupants=${seatOccupants}
+          seatOccupants=${seatOccupantsOf(groups, keepersWithProfile, groupNameById)}
           webhookByAddress=${webhooks.byModule}
           onOpenWebhookDrawer=${canMutateWebhooks
             ? (installationId: string) => webhooks.openDrawer(installationId, 'webhooks')
@@ -5939,14 +4578,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
             laidOutDraftRef.current = next
             setDraft(next)
             setDirty(true)
-            setSelectedCableId(null)
+            focus.deselectCable()
             setOpError(null)
             pushShellToast(`${what}. 저장 버튼으로 반영할 수 있습니다.`, 'success')
           }}
           onSelectCable=${(id: string) => {
             setOpenPopover(null)
-            setPinnedFlowId(null)
-            setSelectedCableId((prev) => (prev === id ? null : id))
+            focus.toggleCable(id)
           }}
         />
       `}
@@ -5972,138 +4610,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
         }}
         onClick=${() => {
           if (openPopover !== null) setOpenPopover(null)
-          if (armedOutJack !== null) {
-            setArmedOutJack(null)
-            setHoveredInJack(null)
-            setPointer(null)
-          } else if (selectedCableId !== null || pinnedFlowId !== null) {
-            setSelectedCableId(null)
-            setPinnedFlowId(null)
-          }
+          if (armedOutJack !== null) dropCable()
+          else if (selectedCableId !== null || pinnedFlowId !== null) selectCable(null)
           if (confirmDelete) setDeleteTarget(null)
         }}
       >
-        <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="신호원 · Add-on · 논리 제어">
-          <${ShelfMoreCue} edge="start" />
-          ${(domainOnShelf || shelfSchedules.length > 0 || (showPlugins && (shelfFusions.length > 0 || shelfTopAddons.length > 0)) || toolsOnShelf) && html`
-            <div className="pb-zone pb-zone--top pb-zone--sources" data-testid="pb-zone-sources">
-              <div className="pb-zone-head">
-                <span>신호원 · Add-on</span>
-              </div>
-              <div className="pb-zone-cards">
-                ${domainOnShelf && renderDomainStrip()}
-                ${shelfSchedules.map(renderScheduleStrip)}
-                ${showPlugins && shelfFusions.map(renderFusionStrip)}
-                ${showPlugins && shelfTopAddons.map((a) => renderUnifiedAddonStrip(a, 'top'))}
-                ${toolsOnShelf && renderToolsStrip()}
-              </div>
-            </div>
-          `}
-
-          ${(shelfWalks.length > 0 || startingWalk || walkSlot) && html`
-            <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-walks">
-              <div className="pb-zone-head">
-                <span>walk</span>
-              </div>
-              <div className="pb-zone-cards">
-                ${shelfWalks.map(renderWalkStrip)}
-                ${startingWalk && html`
-                  <${WalkCreateForm}
-                    key=${walkFormFor}
-                    suggestedId=${nextUniqueSlug('walk', walks.map((w) => w.id))}
-                    takenIds=${walks.map((w) => w.id)}
-                    hostKeepers=${walkVocabulary.hostKeepers}
-                    onCreate=${handleCreateWalk}
-                    onCancel=${() => setWalkFormFor(null)}
-                  />
-                `}
-                ${walkSlot && html`
-                  <div className="pb-strip-card pb-strip-card--top pb-strip-card--empty" data-testid="pb-walk-blank">
-                    <div className="pb-strip-body" data-pb-zone="top-control">
-                      <span className="pb-kicker">walk</span>
-                      ${walks.length === 0
-                        ? html`
-                            <h2 className="pb-strip-title">비어 있음</h2>
-                            <p className="pb-strip-sub">운영 Keeper를 빌려 한 번 답합니다</p>
-                            <p className="pb-strip-sub">채널 답변을 검토할 walk를 여기서 만듭니다</p>
-                          `
-                        : html`<p className="pb-strip-sub">검토하는 walk도 여기서 만듭니다</p>`}
-                      <button
-                        type="button"
-                        className="pb-btn pb-btn--sm"
-                        data-testid="pb-walk-blank-create"
-                        onClick=${() => setWalkFormFor(draft.id)}
-                      >
-                        walk 만들기
-                      </button>
-                    </div>
-                  </div>
-                `}
-              </div>
-            </div>
-          `}
-
-          ${((practice === null && !viewing) || shelfUtilities.length > 0) && html`
-          <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-logic">
-            <div className="pb-zone-head">
-              <span>논리 제어</span>
-            </div>
-            <div className="pb-zone-cards">
-              ${shelfUtilities.length === 0
-                ? html`
-                    <div className="pb-strip-card pb-strip-card--top pb-strip-card--empty" data-testid="pb-util-blank">
-                      <div className="pb-strip-body" data-pb-zone="top-control">
-                        <span className="pb-kicker">제어 모듈</span>
-                        <h2 className="pb-strip-title">비어 있음</h2>
-                        <p className="pb-strip-sub">상단 + 추가에서 조건·분기 선택</p>
-                      </div>
-                    </div>
-                  `
-                : shelfUtilities.map(renderUtilityStrip)}
-            </div>
-          </div>
-          `}
-
-          ${practice === null && faultsCount > 0 && html`
-            <div className="pb-zone pb-zone--top pb-zone--fault" data-testid="pb-zone-faults">
-              <div className="pb-zone-head">
-                <span>설정 점검</span>
-              </div>
-              <div className="pb-zone-cards">
-                <article className="pb-strip-card pb-strip-card--top pb-strip-card--fault" data-testid="pb-mod-faults">
-                  <div className="pb-strip-body" data-pb-zone="top-control">
-                    <span className="pb-kicker">설정 오류</span>
-                    <h2 className="pb-strip-title">${faultsCount}건 확인 필요</h2>
-                    <div className="pb-fault-list mono">
-                      ${ruleProblems.map((problem) => html`
-                        <div key=${problem} role="alert" data-testid="pb-fault-approval">
-                          도구 실행 승인<span className="pb-fault-detail">${problem}</span>
-                        </div>
-                      `)}
-                      ${snapshot?.passageReadError && html`<div title=${snapshot.passageReadError}>${PASSAGE_RECORD_FAILED} · ${snapshot.passageReadError}</div>`}
-                      ${snapshot?.refusedPatches.map((f) => renderRefusedFile('patch', f))}
-                      ${snapshot?.refusedTemplates.map((f) => renderRefusedFile('template', f))}
-                      ${snapshot?.refusedGroups.map((f) => renderRefusedFile('group', f))}
-                      ${snapshot?.shutGuestPaths.map((path) => {
-                        const { state, remedy } = shutGuestPathWords(path)
-                        return html`
-                          <div key=${`gp-${path.keeperName}`} data-testid=${`pb-fault-guest-path-${path.keeperName}`}>
-                            ${path.keeperName} · ${state}
-                            <span className="pb-fault-detail">${remedy}</span>
-                          </div>
-                        `
-                      })}
-                      ${snapshot?.unresolvedKeepers.map((u) => html`
-                        <div key=${`uk-${u.keeperName}`} title=${u.detail ?? u.groupRef}>${u.keeperName} · ${u.status}</div>
-                      `)}
-                    </div>
-                  </div>
-                </article>
-              </div>
-            </div>
-          `}
-          <${ShelfMoreCue} edge="end" />
-        </div>
+        <${TopShelf} ...${topShelf} />
 
         <div className="pb-corridor" data-pb-corridor="true" aria-hidden="true">
           ${goalScope.visibleCables.length === 0 && html`
@@ -6113,40 +4625,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           `}
         </div>
 
-        <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="그룹 · Keeper">
-          <${ShelfMoreCue} edge="start" />
-          ${((showGroups && shelfGroups.length > 0) || (showPlugins && shelfBotAddons.length > 0) || renderKeepers
-            || firstKeeperSlot) && html`
-            <div className="pb-zone pb-zone--bot pb-zone--voices" data-testid="pb-zone-voices">
-              <div className="pb-zone-cards">
-                ${showGroups && shelfGroups.map(renderGroupStrip)}
-                ${showPlugins && shelfBotAddons.map((a) => renderUnifiedAddonStrip(a, 'bot'))}
-                ${renderKeepers && renderKeepersStrip()}
-                ${firstKeeperSlot && html`
-                  <div className="pb-strip-card pb-strip-card--bot pb-strip-card--empty" data-testid="pb-keeper-blank">
-                    <div className="pb-strip-body" data-pb-zone="bot-voice">
-                      <span className="pb-kicker">개인 Keeper</span>
-                      <h2 className="pb-strip-title">비어 있음</h2>
-                      <p className="pb-strip-sub">만든 Keeper가 여기 놓이고, 케이블로 일을 받습니다</p>
-                      <button
-                        type="button"
-                        className="pb-btn pb-btn--sm"
-                        data-testid="pb-keeper-blank-create"
-                        onClick=${() => setKeeperCreateOpen(true)}
-                      >
-                        + Keeper 만들기
-                      </button>
-                    </div>
-                  </div>
-                `}
-              </div>
-              <div className="pb-zone-head pb-zone-head--bot">
-                <span>그룹 · Keeper</span>
-              </div>
-            </div>
-          `}
-          <${ShelfMoreCue} edge="end" />
-        </div>
+        <${BottomShelf} ...${bottomShelf} />
 
         <${PatchbayCablesSvg}
           chassisEl=${chassisEl}
@@ -6166,11 +4645,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
           layoutSignature=${layoutSignature}
           onSelectCable=${(id: string) => {
             setOpenPopover(null)
-            setArmedOutJack(null)
-            setPinnedFlowId(null)
-            setSelectedCableId((prev) => (prev === id ? null : id))
+            focus.disarm()
+            focus.toggleCable(id)
           }}
-          onHoverCable=${setHoveredCableId}
+          onHoverCable=${focus.setHoveredCableId}
         />
       </div>
       `}

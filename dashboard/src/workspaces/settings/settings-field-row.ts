@@ -5,6 +5,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { isSubmitEnter } from '../../lib/keyboard'
 import { RUNTIME_TOML_PATH } from '../../routes/paths'
 import { changeValueText, numberAfterSave, ReloadPill, secretValueText, variableAfterSave } from './settings-change-preview'
 import type { FieldDraft } from './settings-drafts'
@@ -212,7 +213,7 @@ export function SettingsFieldRow({
           return html`
             <textarea rows=${2} ...${control} disabled=${disabled} value=${display}
               onKeyDown=${(e: KeyboardEvent) => {
-                if (oneLine && e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault()
+                if (oneLine && isSubmitEnter(e)) e.preventDefault()
               }}
               onInput=${(e: SyntheticEvent) => {
                 const { value } = e.target as HTMLTextAreaElement

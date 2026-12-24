@@ -197,10 +197,9 @@ let advance_events_with ~publish ~store retained events =
   | Ok (Owner.Already_stored _) when List.exists (function Progress.Dispatch_intended -> true
       | Transport_observed _ | Approval_intended _ | Approval_wait_retained _
       | Admission_declined _ | Execution_observed _ | Judgment_retained _
-      | Preparation_intended _ | Preparation_observed _ | Replacement_intended _
-      | Replacement_observed _ | Commit_intended _ | Commit_uncertain _
+      | Commit_intended _ | Commit_uncertain _
       | Commit_retry_observed _ | Commit_observed _ | Commit_conflicted _ | Refused _
-      | Refusal_settled _ | Successor_intended _ | Successor_observed _ | Observer _ -> false) events ->
+      | Successor_intended _ | Successor_observed _ | Observer _ -> false) events ->
     Error (Load_store_unavailable "dispatch intention was already retained; dispatch outcome must be restored")
   | Ok (Owner.Stored record | Owner.Already_stored record) -> Ok {retained with record}
 

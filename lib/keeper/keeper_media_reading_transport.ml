@@ -155,11 +155,9 @@ let validate_progress ~original progress =
       link,dispatched,true
     | Progress.Approval_intended _ | Progress.Approval_wait_retained _
     | Progress.Admission_declined _ | Progress.Execution_observed _
-    | Progress.Preparation_intended _ | Progress.Preparation_observed _
-    | Progress.Replacement_intended _ | Progress.Replacement_observed _
     | Progress.Commit_intended _ | Progress.Commit_uncertain _ | Progress.Commit_retry_observed _
     | Progress.Commit_observed _ | Progress.Commit_conflicted _ | Progress.Refused _
-    | Progress.Refusal_settled _ | Progress.Successor_intended _ | Progress.Successor_observed _
+    | Progress.Successor_intended _ | Progress.Successor_observed _
     | Progress.Observer _ -> Ok (link,dispatched,replied))
     (Ok (None,false,false)) (Progress.events progress) in
   link

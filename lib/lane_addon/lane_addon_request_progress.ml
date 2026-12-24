@@ -7,35 +7,27 @@ type refusal = { stage : refusal_stage; evidence : Yojson.Safe.t }
 type change = { before : Yojson.Safe.t; after : Yojson.Safe.t }
 type commit = { judgment : Yojson.Safe.t; change : change }
 type successor = { request_id : string; request_digest : string }
-type preparation_intent = { request_id : string; request : Yojson.Safe.t }
-type preparation = Preparation_pending of preparation_intent | Preparation_confirmed of preparation_intent
 type approval = Intent_pending of Approval.intent | Waiting_for_approval of Approval.intent * Approval.wait
 type event = Approval_intended of Approval.intent | Approval_wait_retained of Approval.wait
   | Transport_observed of Yojson.Safe.t
   | Dispatch_intended | Admission_declined of Yojson.Safe.t | Execution_observed of observation
-  | Judgment_retained of Yojson.Safe.t | Preparation_intended of preparation_intent
-  | Preparation_observed of string | Replacement_intended of preparation_intent
-  | Replacement_observed of string | Commit_intended of change
+  | Judgment_retained of Yojson.Safe.t | Commit_intended of change
   | Commit_uncertain of Yojson.Safe.t | Commit_retry_observed of Yojson.Safe.t
   | Commit_observed of Yojson.Safe.t | Commit_conflicted of Yojson.Safe.t
-  | Refused of refusal | Refusal_settled of Yojson.Safe.t | Successor_intended of successor
+  | Refused of refusal | Successor_intended of successor
   | Successor_observed of string | Observer of Lane_addon_request_receipt.event
 type phase = Captured | Admission_wait of Yojson.Safe.t | Dispatch_pending of observation option
   | Judged of Yojson.Safe.t | Committing of commit
   | Commit_unknown of commit * Yojson.Safe.t | Finished of commit
   | Conflicted of commit * Yojson.Safe.t | Rejected of refusal
   | Subdividing of refusal * successor | Subdivided of refusal * successor
-type t = { events_rev : event list; phase : phase; approval:approval option; preparation:preparation option;
-  replacement:preparation option; settlement:Yojson.Safe.t option; transport:Yojson.Safe.t option;
-  observer:Lane_addon_request_receipt.t }
-let captured = {events_rev=[];phase=Captured;approval=None;preparation=None;replacement=None;settlement=None;transport=None;observer=Lane_addon_request_receipt.empty}
+type t = { events_rev : event list; phase : phase; approval:approval option;
+  transport:Yojson.Safe.t option; observer:Lane_addon_request_receipt.t }
+let captured = {events_rev=[];phase=Captured;approval=None;transport=None;observer=Lane_addon_request_receipt.empty}
 let phase t = t.phase
 let events t = List.rev t.events_rev
 let transport_observation t = t.transport
 let approval t = t.approval
-let preparation t = t.preparation
-let replacement t = t.replacement
-let settlement t = t.settlement
 let observer t = t.observer
 let envelope kind fields = `Assoc (("event", `String kind) :: fields)
 let evidence_event kind evidence = envelope kind ["evidence",evidence]
@@ -50,18 +42,11 @@ let event_to_json = function
   | Execution_observed (Outcome_unknown evidence) -> evidence_event "execution_unknown" evidence
   | Execution_observed (Absent evidence) -> evidence_event "worker_absent" evidence
   | Judgment_retained judgment -> envelope "judgment_retained" ["judgment",judgment]
-  | Preparation_intended successor -> envelope "preparation_intended"
-      ["request_id",`String successor.request_id;"request",successor.request]
-  | Preparation_observed request_id -> envelope "preparation_observed" ["request_id",`String request_id]
-  | Replacement_intended successor -> envelope "replacement_intended"
-      ["request_id",`String successor.request_id;"request",successor.request]
-  | Replacement_observed request_id -> envelope "replacement_observed" ["request_id",`String request_id]
   | Commit_intended change -> envelope "commit_intended" ["before",change.before;"after",change.after]
   | Commit_uncertain evidence -> evidence_event "commit_unknown" evidence
   | Commit_retry_observed before -> envelope "commit_retry_observed" ["before",before]
   | Commit_observed after -> envelope "commit_observed" ["after",after]
   | Commit_conflicted observed -> envelope "commit_conflicted" ["observed",observed]
-  | Refusal_settled evidence -> evidence_event "refusal_settled" evidence
   | Successor_intended successor -> envelope "successor_intended"
       ["request_id",`String successor.request_id;"request_digest",`String successor.request_digest]
   | Successor_observed request_id -> envelope "successor_observed" ["request_id",`String request_id]
@@ -97,35 +82,12 @@ let event_of_json json =
   | "execution_unknown" -> evidence (fun value -> Execution_observed (Outcome_unknown value))
   | "worker_absent" -> evidence (fun value -> Execution_observed (Absent value))
   | "judgment_retained" -> value "judgment" (fun value -> Judgment_retained value)
-  | "preparation_intended" ->
-    let* fields = fields ["request_id";"request"] in
-    (match List.assoc "request_id" fields with
-     | `String request_id when String.trim request_id <> "" ->
-       Ok (Preparation_intended {request_id;request=List.assoc "request" fields})
-     | _ -> Error "preparation intent requires a nonblank child ID")
-  | "preparation_observed" ->
-    let* fields = fields ["request_id"] in
-    (match List.assoc "request_id" fields with
-     | `String request_id when String.trim request_id <> "" -> Ok (Preparation_observed request_id)
-     | _ -> Error "preparation acknowledgement requires a nonblank child ID")
-  | "replacement_intended" ->
-    let* fields = fields ["request_id";"request"] in
-    (match List.assoc "request_id" fields with
-     | `String request_id when String.trim request_id <> "" ->
-       Ok (Replacement_intended {request_id;request=List.assoc "request" fields})
-     | _ -> Error "replacement intent requires a nonblank child ID")
-  | "replacement_observed" ->
-    let* fields = fields ["request_id"] in
-    (match List.assoc "request_id" fields with
-     | `String request_id when String.trim request_id <> "" -> Ok (Replacement_observed request_id)
-     | _ -> Error "replacement acknowledgement requires a nonblank child ID")
   | "commit_intended" -> let* fields = fields ["before";"after"] in
     Ok (Commit_intended {before=List.assoc "before" fields;after=List.assoc "after" fields})
   | "commit_unknown" -> evidence (fun value -> Commit_uncertain value)
   | "commit_retry_observed" -> value "before" (fun value -> Commit_retry_observed value)
   | "commit_observed" -> value "after" (fun value -> Commit_observed value)
   | "commit_conflicted" -> value "observed" (fun value -> Commit_conflicted value)
-  | "refusal_settled" -> evidence (fun value -> Refusal_settled value)
   | "successor_intended" ->
     let* fields = fields ["request_id";"request_digest"] in
     (match List.assoc "request_id" fields, List.assoc "request_digest" fields with
@@ -153,14 +115,6 @@ let step phase = function
       | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
       | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _
       | Subdividing _ | Subdivided _ -> invalid ())
-  | Replacement_intended _ | Replacement_observed _ -> (match phase with
-      | Conflicted _ | Rejected _ -> Ok phase
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-      | Commit_unknown _ | Finished _ | Subdividing _ | Subdivided _ -> invalid ())
-  | Preparation_intended _ | Preparation_observed _ -> (match phase with
-      | Judged _ -> Ok phase
-      | Captured | Admission_wait _ | Dispatch_pending _ | Committing _ | Commit_unknown _
-      | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> invalid ())
   | Observer (Lane_addon_request_receipt.Intended (Completion,_)) -> (match phase with
       | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> Ok phase
       | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
@@ -212,11 +166,6 @@ let step phase = function
       | (Captured | Admission_wait _),Execution | Dispatch_pending _,Before_dispatch
       | (Judged _ | Committing _ | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _),
         (Before_dispatch | Execution) -> invalid ())
-  | Refusal_settled _ -> (match phase with
-      | Rejected {stage=Execution;_} -> Ok phase
-      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-      | Commit_unknown _ | Finished _ | Conflicted _ | Rejected {stage=Before_dispatch;_}
-      | Subdividing _ | Subdivided _ -> invalid ())
   | Successor_intended successor -> (match phase with
       (* Each consumer decides which refusals may lead to a successor; this
          machine only keeps the one intent and its acknowledgement. *)
@@ -238,11 +187,9 @@ let append_validated t event =
     | Transport_observed _,Some _ -> Error "transport observation is immutable and may be retained only once"
     | (Approval_intended _ | Approval_wait_retained _ | Dispatch_intended
       | Admission_declined _ | Execution_observed _ | Judgment_retained _
-      | Preparation_intended _ | Preparation_observed _ | Replacement_intended _
-      | Replacement_observed _ | Commit_intended _ | Commit_uncertain _
-      | Commit_retry_observed _ | Commit_observed _ | Commit_conflicted _
-      | Refused _ | Refusal_settled _ | Successor_intended _ | Successor_observed _
-      | Observer _),(None | Some _) -> Ok t.transport in
+      | Commit_intended _ | Commit_uncertain _ | Commit_retry_observed _
+      | Commit_observed _ | Commit_conflicted _ | Refused _ | Successor_intended _
+      | Successor_observed _ | Observer _),(None | Some _) -> Ok t.transport in
   let* approval = match event,t.approval with
     | Approval_intended intent,None -> Ok (Some (Intent_pending intent))
     | Approval_wait_retained wait,Some (Intent_pending intent)
@@ -252,72 +199,26 @@ let append_validated t event =
     | Approval_wait_retained _,(None | Some (Intent_pending _ | Waiting_for_approval _)) ->
       Error "approval wait does not follow its exact immutable intent, or approval fact is duplicated"
     | (Transport_observed _ | Dispatch_intended | Admission_declined _ | Execution_observed _ | Judgment_retained _
-      | Preparation_intended _ | Preparation_observed _ | Replacement_intended _
-      | Replacement_observed _ | Commit_intended _ | Commit_uncertain _
-      | Commit_retry_observed _ | Commit_observed _ | Commit_conflicted _ | Refused _
-      | Refusal_settled _ | Successor_intended _ | Successor_observed _ | Observer _),
-      (None | Some (Intent_pending _ | Waiting_for_approval _)) -> Ok t.approval in
-  let* preparation = match event,t.preparation with
-    | Preparation_intended successor,None -> Ok (Some (Preparation_pending successor))
-    | Preparation_observed request_id,Some (Preparation_pending successor)
-        when request_id=successor.request_id -> Ok (Some (Preparation_confirmed successor))
-    | Preparation_intended _,Some (Preparation_pending _ | Preparation_confirmed _)
-    | Preparation_observed _,(None | Some (Preparation_pending _ | Preparation_confirmed _)) ->
-      Error "preparation acknowledgement does not follow its exact immutable intent"
-    | Commit_intended _,Some (Preparation_pending _) ->
-      Error "domain commit cannot precede original prerequisite publication acknowledgement"
-    | (Transport_observed _ | Approval_intended _ | Approval_wait_retained _
-      | Dispatch_intended | Admission_declined _ | Execution_observed _ | Judgment_retained _
-      | Commit_intended _ | Commit_uncertain _ | Commit_retry_observed _ | Commit_observed _
-      | Commit_conflicted _ | Refused _ | Refusal_settled _ | Successor_intended _
-      | Successor_observed _ | Observer _ | Replacement_intended _ | Replacement_observed _),
-      (None | Some (Preparation_pending _ | Preparation_confirmed _)) -> Ok t.preparation in
-  let* replacement = match event,t.replacement with
-    | Replacement_intended successor,None -> Ok (Some (Preparation_pending successor))
-    | Replacement_observed request_id,Some (Preparation_pending successor)
-        when request_id=successor.request_id -> Ok (Some (Preparation_confirmed successor))
-    | Replacement_intended _,Some (Preparation_pending _ | Preparation_confirmed _)
-    | Replacement_observed _,(None | Some (Preparation_pending _ | Preparation_confirmed _)) ->
-      Error "replacement acknowledgement does not follow its exact immutable intent"
-    | (Successor_intended _ | Refusal_settled _),Some (Preparation_pending _ | Preparation_confirmed _) ->
-      Error "a replacement publication cannot acquire another refusal disposition"
-    | (Successor_intended _ | Refusal_settled _),None -> Ok None
-    | (Transport_observed _ | Approval_intended _ | Approval_wait_retained _
-      | Dispatch_intended | Admission_declined _ | Execution_observed _ | Judgment_retained _
-      | Preparation_intended _ | Preparation_observed _ | Commit_intended _ | Commit_uncertain _
-      | Commit_retry_observed _ | Commit_observed _ | Commit_conflicted _ | Refused _
-      | Successor_observed _ | Observer _),
-      (None | Some (Preparation_pending _ | Preparation_confirmed _)) -> Ok t.replacement in
-  let* settlement = match event,t.settlement with
-    | Refusal_settled evidence,None -> Ok (Some evidence)
-    | Refusal_settled _,Some _ -> Error "a refusal can be settled only once"
-    | Successor_intended _,Some _ -> Error "a settled refusal cannot be subdivided"
-    | (Transport_observed _ | Approval_intended _ | Approval_wait_retained _
-      | Dispatch_intended | Admission_declined _ | Execution_observed _ | Judgment_retained _
-      | Preparation_intended _ | Preparation_observed _ | Replacement_intended _
-      | Replacement_observed _ | Commit_intended _ | Commit_uncertain _ | Commit_retry_observed _
+      | Commit_intended _ | Commit_uncertain _ | Commit_retry_observed _
       | Commit_observed _ | Commit_conflicted _ | Refused _ | Successor_intended _
-      | Successor_observed _ | Observer _),(None | Some _) -> Ok t.settlement in
+      | Successor_observed _ | Observer _),
+      (None | Some (Intent_pending _ | Waiting_for_approval _)) -> Ok t.approval in
   let* phase = step t.phase event in
   let* observer = match event with
     | Observer event -> Lane_addon_request_receipt.append t.observer event
     | Transport_observed _ | Approval_intended _ | Approval_wait_retained _
     | Dispatch_intended | Admission_declined _ | Execution_observed _ | Judgment_retained _
-    | Preparation_intended _ | Preparation_observed _ | Replacement_intended _ | Replacement_observed _
     | Commit_intended _ | Commit_uncertain _ | Commit_retry_observed _ | Commit_observed _
-    | Commit_conflicted _ | Refused _ | Refusal_settled _ | Successor_intended _
-    | Successor_observed _ -> Ok t.observer in
-  Ok {events_rev=event :: t.events_rev;phase;approval;preparation;replacement;settlement;transport;observer}
+    | Commit_conflicted _ | Refused _ | Successor_intended _ | Successor_observed _ -> Ok t.observer in
+  Ok {events_rev=event :: t.events_rev;phase;approval;transport;observer}
 let append t event =
   let* event = match event with
     (* Receipt and approval construction are opaque. Their append boundaries
        check linkage and ordering; other public payloads still need codecs. *)
     | Observer _ | Approval_intended _ | Approval_wait_retained _ -> Ok event
     | Transport_observed _ | Dispatch_intended | Admission_declined _ | Execution_observed _ | Judgment_retained _
-    | Preparation_intended _ | Preparation_observed _ | Replacement_intended _ | Replacement_observed _
     | Commit_intended _ | Commit_uncertain _ | Commit_retry_observed _ | Commit_observed _
-    | Commit_conflicted _ | Refused _ | Refusal_settled _ | Successor_intended _
-    | Successor_observed _ ->
+    | Commit_conflicted _ | Refused _ | Successor_intended _ | Successor_observed _ ->
       event_of_json (event_to_json event) in
   append_validated t event
 let to_json t = `List (List.map event_to_json (events t))

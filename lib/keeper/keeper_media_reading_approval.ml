@@ -39,12 +39,10 @@ let validate_progress ~original progress =
       else Error "media dispatch has no retained original approval intent"
     | Progress.Transport_observed _
     | Progress.Admission_declined _ | Progress.Execution_observed _
-    | Progress.Judgment_retained _ | Progress.Preparation_intended _
-    | Progress.Preparation_observed _ | Progress.Replacement_intended _
-    | Progress.Replacement_observed _ | Progress.Commit_intended _
+    | Progress.Judgment_retained _ | Progress.Commit_intended _
     | Progress.Commit_uncertain _ | Progress.Commit_retry_observed _
     | Progress.Commit_observed _ | Progress.Commit_conflicted _
-    | Progress.Refused _ | Progress.Refusal_settled _
+    | Progress.Refused _
     | Progress.Successor_intended _ | Progress.Successor_observed _
     | Progress.Observer _ -> Ok has_intent)
       (Ok false) (Progress.events progress) in

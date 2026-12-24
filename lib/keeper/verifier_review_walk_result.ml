@@ -134,10 +134,9 @@ let read progress =
          | P.Execution_observed (P.Waiting _ | P.Absent _)
          | P.Transport_observed _ | P.Approval_intended _ | P.Approval_wait_retained _
          | P.Dispatch_intended | P.Admission_declined _ | P.Judgment_retained _
-         | P.Preparation_intended _ | P.Preparation_observed _ | P.Replacement_intended _
-         | P.Replacement_observed _ | P.Commit_intended _ | P.Commit_uncertain _
+         | P.Commit_intended _ | P.Commit_uncertain _
          | P.Commit_retry_observed _ | P.Commit_observed _ | P.Commit_conflicted _
-         | P.Refused _ | P.Refusal_settled _ | P.Successor_intended _ | P.Successor_observed _
+         | P.Refused _ | P.Successor_intended _ | P.Successor_observed _
          | P.Observer _ -> Ok reading))
     (Ok No_walk_result)
     (P.events progress)

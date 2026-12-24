@@ -33,11 +33,7 @@ let error_to_string = function
 let progress_ids progress =
   List.concat_map
     (function
-      | Progress.Preparation_intended { request_id; _ }
-      | Progress.Replacement_intended { request_id; _ } -> [ request_id ]
-      | Progress.Successor_intended { request_id; _ } -> [ request_id ]
-      | Progress.Preparation_observed request_id
-      | Progress.Replacement_observed request_id
+      | Progress.Successor_intended { request_id; _ }
       | Progress.Successor_observed request_id -> [ request_id ]
       (* An approval ID names the approval queue, not another original. *)
       | Progress.Transport_observed _ | Progress.Approval_intended _ | Progress.Approval_wait_retained _
@@ -45,7 +41,7 @@ let progress_ids progress =
       | Progress.Execution_observed _ | Progress.Judgment_retained _
       | Progress.Commit_intended _ | Progress.Commit_uncertain _
       | Progress.Commit_retry_observed _ | Progress.Commit_observed _
-      | Progress.Commit_conflicted _ | Progress.Refused _ | Progress.Refusal_settled _
+      | Progress.Commit_conflicted _ | Progress.Refused _
       | Progress.Observer _ -> [])
     (Progress.events progress)
 

@@ -214,8 +214,9 @@ type load_failure =
           {!drop_reason} keeps one level down. [File_unread (Not_toml _)] is the
           one case whose text comes from the parser, which can quote any line of
           the file. The rest repeat the names it gives to accounts, services,
-          models, orders and Keepers; of an address or a credential they say
-          which setting holds it. *)
+          models, orders and Keepers, and some the value that is wrong. An
+          address can hold a key, so the refusals of [usage-read],
+          [healthcheck] and [request-path] repeat a host at most. *)
 
 
 val to_diagnostic_text : config_path:string -> load_failure -> string

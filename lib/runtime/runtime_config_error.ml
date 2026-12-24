@@ -109,8 +109,9 @@ type order_refusal =
    instead of matching rendered text — the contract [drop_reason] already keeps
    one level down. [File_unread (Not_toml _)] is the single case whose text comes
    from the parser, which can quote any line of the file. The others repeat the
-   names it gives to accounts, services, models, orders and Keepers; of an
-   address or a credential they say which setting holds it. *)
+   names it gives to accounts, services, models, orders and Keepers, and some
+   the value that is wrong. An address can hold a key, so the refusals of
+   [usage-read], [healthcheck] and [request-path] repeat a host at most. *)
 type load_failure =
   | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list

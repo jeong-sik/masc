@@ -28,8 +28,10 @@ endpoint = "https://example.invalid/v1"|}
 
 (* An order whose one step asks that account for the model "m", and the table
    the service has for it. *)
-let order ?(step = "") ?(model_lines = "tools-support = true") () =
-  account well_typed_provider
+let order ?(provider = well_typed_provider) ?(step = "")
+      ?(model_lines = "tools-support = true") ()
+  =
+  account provider
   ^ Printf.sprintf
       {|
 [runtime]
@@ -276,6 +278,25 @@ let cases =
   ]
 ;;
 
+(* What an account is refused for once its order asks it for a model. *)
+let account_refusal provider =
+  match Runtime_toml.parse_string (order ~provider ()) with
+  | Error errors ->
+    failf "expected the file to parse: %s"
+      (String.concat "; " (List.map (fun (e : Runtime_toml.parse_error) -> e.message) errors))
+  | Ok config ->
+    (match
+       List.map
+         (Runtime_adapter.materialize_provider_binding
+            ~construction:(Runtime_adapter.create_construction ())
+            config)
+         config.bindings
+     with
+     | [ Error refusal ] -> refusal
+     | [ Ok _ ] -> fail "expected the account to be refused, it was taken"
+     | several -> failf "expected one model, the file has %d" (List.length several))
+;;
+
 (* An address can hold a key, and a refusal reaches the log and the screens. *)
 let test_a_refusal_repeats_no_address () =
   let planted = "planted-key" in
@@ -288,19 +309,45 @@ let test_a_refusal_repeats_no_address () =
             "[providers.p.usage-read]\nshape = \"ollama-balance\"\nurl = \"%s\""
             url))
   in
+  let judges ~key_env destinations =
+    let judge = Printf.sprintf "{ endpoint = %S, model = \"m\", api_key_env = %S }" in
+    Printf.sprintf
+      "%s\n[typesafeai]\ndestinations = [%s]"
+      well_typed_provider
+      (String.concat ", " (List.map (fun endpoint -> judge endpoint key_env) destinations))
+  in
+  let repeats_nothing ~setting refusal =
+    check bool (Printf.sprintf "%s is named in: %s" setting refusal) true
+      (String_util.contains_substring refusal setting);
+    check bool (Printf.sprintf "nothing of it is in: %s" refusal) false
+      (String_util.contains_substring refusal planted)
+  in
   List.iter
-    (fun lines ->
-       let errors = load_errors (account lines) in
-       check bool (Printf.sprintf "nothing of it is in: %s" errors) false
-         (String_util.contains_substring errors planted))
-    [ usage_read ("http://example.invalid/usage?key=" ^ planted)
-    ; usage_read ("https://usage.example.test/usage?key=" ^ planted)
-    ; usage_read ~endpoint:("/v1?key=" ^ planted) "https://example.invalid/usage"
-    ; well_typed_provider
-      ^ Printf.sprintf
-          "\n[providers.p.healthcheck]\npath = \"https://example.invalid?key=%s\""
-          planted
-    ]
+    (fun (setting, lines) -> repeats_nothing ~setting (load_errors (account lines)))
+    [ "usage-read.url", usage_read ("http://example.invalid/usage?key=" ^ planted)
+    ; "usage-read.url", usage_read ("https://usage.example.test/usage?key=" ^ planted)
+    ; ( "usage-read.url"
+      , usage_read ~endpoint:("/v1?key=" ^ planted) "https://example.invalid/usage" )
+    ; ( "healthcheck"
+      , well_typed_provider
+        ^ Printf.sprintf
+            "\n[providers.p.healthcheck]\npath = \"https://example.invalid?key=%s\""
+            planted )
+    ; ( "request-path"
+      , well_typed_provider ^ Printf.sprintf "\nrequest-path = \"/v1?key=%s\"" planted )
+    ; ( "api_key_env"
+      , judges ~key_env:("Bearer " ^ planted) [ "https://judge.example.test" ] )
+    ; ( "typesafeai.destinations"
+      , let address = "https://judge.example.test?key=" ^ planted in
+        judges ~key_env:"JUDGE_KEY" [ address; address ] )
+    ];
+  repeats_nothing ~setting:"request-path"
+    (account_refusal
+       (well_typed_provider
+        ^ Printf.sprintf "\nrequest-path = \"/%s/chat/completions\"\nstore = true" planted));
+  match Runtime_external_mcp_server.declare ~name:"docs" ~url:("docs.example.test/" ^ planted) with
+  | Error refusal -> repeats_nothing ~setting:"server URL" refusal
+  | Ok _ -> fail "expected the server to be refused, it was taken"
 ;;
 
 let test_of_case { label; toml; refusal_names } =

@@ -1,6 +1,5 @@
-(** The 11 webhook protocols the bridge signs for, as [bridge.py] names them
-    in [INBOUND_BRIDGE_PROTOCOLS]: every masc inbound protocol but
-    [discord_v1], which masc only sends. The server checks the request in
+(** The 11 webhook protocols the bridge signs for: every masc inbound protocol
+    but [discord_v1], which masc only sends. The server checks the request in
     [Lane_webhook_wire.authenticate_http]. *)
 
 type t =
@@ -17,7 +16,6 @@ type t =
   | Bearer_v1
 
 val all : t list
-(** In [INBOUND_BRIDGE_PROTOCOLS] order. *)
 
 val to_webhook : t -> Webhook_protocol.t
 (** The masc protocol of the same name. *)

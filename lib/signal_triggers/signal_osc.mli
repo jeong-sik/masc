@@ -1,11 +1,9 @@
-(** Open Sound Control 1.0 messages and bundles, as [decode_osc_packet]
-    and [encode_osc_packet] of [detectors.py] read and wrote them. *)
+(** Open Sound Control 1.0 messages and bundles. *)
 
 type arg =
   | Int of int32  (** Tag [i]. *)
   | Float of float
-      (** Tag [f]: the float32, rounded as Python's [round(value, 6)]
-          rounds. *)
+      (** Tag [f]: the float32, rounded to six decimal places. *)
   | String of string  (** Tag [s]: UTF-8. *)
   | Blob of string  (** Tag [b]: the bytes. *)
   | True  (** Tag [T]. *)
@@ -15,18 +13,15 @@ type arg =
 type message = { address : string; args : arg list }
 
 val max_args : int
-(** 256, [MAX_OSC_ARGS]: type tags one message may carry. *)
+(** 256: type tags one message may carry. *)
 
 val max_bundle_elements : int
-(** 128, [MAX_OSC_BUNDLE_ELEMENTS]: elements in one packet, nested bundles
-    counted with their elements. *)
+(** 128: elements in one packet, nested bundles counted with their elements. *)
 
 val max_bundle_depth : int
-(** 8, [MAX_OSC_BUNDLE_DEPTH]: a message inside eight nested bundles is
-    refused. *)
+(** 8: a message inside eight nested bundles is refused. *)
 
-(** Why a packet is refused, one constructor per [ValueError] of
-    [detectors.py]. *)
+(** Why a packet is refused. *)
 type error =
   | Not_a_message  (** Empty, or the first byte is not [/]. *)
   | Unterminated_string  (** No NUL ends a string. *)
@@ -64,17 +59,11 @@ type encode_error =
   | Blob_too_long  (** Longer than [Int32.max_int] bytes. *)
 
 val encode : string -> arg list -> (string, encode_error) result
-(** [encode_osc_packet(address, *args)]: the address, the type tags and
-    the arguments, each padded to four bytes. A float is rounded to the
-    nearest float32.
-
-    Differs from Python on purpose:
-    - A NUL inside the address or a string, or text that is not UTF-8, is
-      refused. Python wrote the NUL, and the packet then decoded to other
-      text.
-    - {!Nil} is written as [N], which {!decode_packet} reads back. Python
-      had no value for it. *)
+(** The address, the type tags and the arguments, each padded to four bytes. A
+    float is rounded to the nearest float32. {!decode_packet} reads the same
+    message back: a NUL inside the address or a string would end it there, so it
+    is refused. *)
 
 val message_json : message -> Yojson.Safe.t
-(** [{"address": ..., "args": [...]}] as the payload carried it: a blob as
+(** [{"address": ..., "args": [...]}], as a payload carries it: a blob as
     lowercase hex, [Nil] as [null]. *)

@@ -54,8 +54,8 @@ let unquote_plus text =
 
 module Names = Map.Make (String)
 
-(* parse_qs(text): blank values dropped; names in the order they first
-   appear, through a map so many names cost no more than their count. *)
+(* Blank values dropped; names in the order they first appear, through a map so
+   many names cost no more than their count. *)
 let parse_qs text =
   let pairs =
     List.filter_map

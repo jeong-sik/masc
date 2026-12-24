@@ -39,13 +39,12 @@ val record : t -> peer:string -> port:int -> now:int -> t * bool
     counts until then, also after a knock on a wrong port. *)
 
 val looks_like_browser_probe : string -> bool
-(** [_looks_like_browser_probe]: the first bytes of a TCP connection open
-    a TLS handshake ([0x16 0x03]), the HTTP/2 preface, or a line that
-    starts with an HTTP method and a space ([GET], [POST], [PUT],
-    [DELETE], [HEAD], [OPTIONS], [PATCH], [CONNECT], [TRACE]) or with
-    [host:] in any case, after any leading [\r] and [\n]. Such a
-    connection is not a knock. Python looked at the first 64 bytes of the
-    connection only; the caller passes at most those. *)
+(** Whether the first bytes of a TCP connection open a TLS handshake
+    ([0x16 0x03]), the HTTP/2 preface, or a line that starts with an HTTP method
+    and a space ([GET], [POST], [PUT], [DELETE], [HEAD], [OPTIONS], [PATCH],
+    [CONNECT], [TRACE]) or with [host:] in any case, after any leading [\r] and
+    [\n]. Such a connection is not a knock. The caller passes at most the first
+    64 bytes. *)
 
 val signal : protocol -> peer:string -> t -> Signal_kind.t * (string * Yojson.Safe.t) list
 (** The [port_knock] signal for a finished sequence, without

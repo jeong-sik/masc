@@ -1004,6 +1004,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       ['http_poll', 'https:status.example.com/health'], ['http_poll', 'https:///host/path'],
       ['sse', 'http://@host/path'], ['sse', 'http://localhost:0/events'],
       ['serial_uart', '/dev/ttyS0@invalid'], ['audio_freq', 'not a tone'],
+      ['net_presence', 'office'], ['net_presence', 'router.local:70000'],
     ] as const) {
       expect(() => buildSignalBridgeCommand(kind, url, 'masc_v1', arg)).toThrow()
       expect(() => buildSignalHubBundleCommand([{ id: 'demo', kind, endpointUrl: url, protocol: 'masc_v1', arg }])).toThrow()

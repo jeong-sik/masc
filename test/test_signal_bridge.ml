@@ -417,6 +417,33 @@ let test_refused_signals_hold_nobody env () =
           let last = hears came "path" (`String "the last") in
           check_json "the one after them" (`String "created") (member "event" last)))
 
+(* A link is not a file of the folder: what it leads to may be anywhere. *)
+let test_a_link_does_not_ring env () =
+  Eio.Switch.run (fun sw ->
+      let came, port = masc ~sw env in
+      let folder = Filename.temp_dir "signal-bridge" "" and elsewhere = Filename.temp_dir "signal-bridge" "" in
+      let make folder name = Out_channel.with_open_bin (Filename.concat folder name) ignore in
+      let files = ref 0 in
+      running env [ route port "fs_watch" folder ] (fun () ->
+          let another () = incr files; make folder (Printf.sprintf "a%d" !files) in
+          let (_ : Yojson.Safe.t) = ring env came "fs_watch" another in
+          make elsewhere "file";
+          Unix.symlink (Filename.concat elsewhere "file") (Filename.concat folder "link");
+          (* A look tells its changes by name, so the link would come first. *)
+          make folder "z";
+          let rec until_z () = match member "path" (Eio.Stream.take came) with
+            | `String "z" -> []
+            | path -> path :: until_z () in
+          Alcotest.(check bool) "the link is not told" false (List.mem (`String "link") (until_z ()))))
+
+(* The bridge takes away the socket that a killed one left, and no other. *)
+let test_a_socket_in_use_stays env () =
+  let path = Filename.concat (Filename.temp_dir "signal-bridge" "") "signal.sock" in
+  Eio.Switch.run (fun sw ->
+      let _listening = Eio.Net.listen ~backlog:1 ~sw (Eio.Stdenv.net env) (`Unix path) in
+      Alcotest.(check int) "the exit status" 1 (hub env [ route 1 "unix" path ]);
+      Alcotest.(check bool) "the socket is still there" true (Sys.file_exists path))
+
 (* A pipe that nobody writes to waits in open, as a serial line does until its
    other side is there. *)
 let test_a_silent_device_does_not_hold_the_bridge env () =
@@ -508,6 +535,7 @@ let () =
                              case "an open door stays on this computer" (test_an_open_door_stays_here env) ];
           "signals", [ case "ports and sockets" (test_ports env); case "a call" (test_call env);
                        case "a message that masc refuses" (test_a_message_that_masc_refuses env);
+                       case "a socket in use" (test_a_socket_in_use_stays env);
                        case "MQTT comes back" (test_mqtt env);
                        case "a login to a broker" (test_a_login_to_a_broker env);
                        case "events and a redirect" (test_sse env) ];
@@ -517,5 +545,6 @@ let () =
                         case "what masc missed" (test_masc_catches_up env);
                         case "a lost answer" (test_a_lost_answer env);
                         case "a lost answer about what goes" (test_a_lost_answer_about_what_goes env);
-                        case "refused signals" (test_refused_signals_hold_nobody env) ];
+                        case "refused signals" (test_refused_signals_hold_nobody env);
+                        case "a link" (test_a_link_does_not_ring env) ];
           "readings", [ case "what programs tell" test_readings ] ])

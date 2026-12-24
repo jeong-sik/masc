@@ -516,8 +516,9 @@ val stimulus_identity_equal : stimulus -> stimulus -> bool
 val admission_identity_equal : stimulus -> stimulus -> bool
 (** A producer retry preserves the existing urgency of a Board signal,
     routing-pending Board delivery, Patchbay event, fork result, check-run
-    result or tool result. Other payloads use {!stimulus_identity_equal}.
-    Selection and acknowledgement still check the exact queue identity. *)
+    result, tool result, Task cancellation or answered question. Other payloads
+    use {!stimulus_identity_equal}. Selection and acknowledgement still check
+    the exact queue identity. *)
 
 type stimulus_identity
 (** Canonical immutable identity projection for {!stimulus}, suitable as an

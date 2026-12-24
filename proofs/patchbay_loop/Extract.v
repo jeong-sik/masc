@@ -24,11 +24,12 @@ Extraction "patchbay_loop_laws.ml"
   hold
   Recipients.admission Recipients.admitted Recipients.awaits
   Recipients.targets Recipients.assign Recipients.allocate
+  Tick.opens_on_a_persons_runtime Tick.writer_of Tick.of_schedule
   Source.combine Source.after
   Recipients.enough Cable.hearing Cable.route Cable.restrict
   Cable.both Cable.invert Cable.direct
   Roles.hidden Roles.reserve Roles.possible Roles.idle
-  Roles.capacity Roles.owner Roles.viable
+  Roles.capacity Roles.all_idle Roles.end_asks Roles.owner Roles.viable
   Declaration.classify Declaration.absent
   Joint.empty Joint.require Joint.fits Joint.deficit
   Joint.permits Joint.essential Joint.coherent.

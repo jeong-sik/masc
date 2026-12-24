@@ -24,10 +24,11 @@ Variable producer : actor.
 
 Definition readable valid finite deleted approved owner pending delivered :=
   valid && Q.admissible finite None &&
-  match T.locate row target (pending ++ delivered) with
-  | T.Unique r =>
-     submission r && payload r && R.active same producer deleted approved owner
-  | T.Missing | T.Ambiguous => false
+  match R.recheck (fun _ => true) submission payload
+          (T.locate row target (pending ++ delivered))
+          (T.Ok_out (E := unit) (R.active same producer deleted approved owner)) with
+  | R.Current => true
+  | R.Obsolete | R.Undecided _ => false
   end.
 
 Hypothesis actors : forall a b, same a b = true <-> a = b.
@@ -42,7 +43,14 @@ Proof.
   destruct (T.locate row target (pending ++ delivered)) as [|r|] eqn:Found.
   - split; [intuition discriminate|].
     intros (_ & _ & [r [Only _]] & _). apply T.unique_iff in Only. congruence.
-  - rewrite !andb_true_iff, (R.active_iff actor same actors).
+  - assert (Kept : match R.recheck (fun _ => true) submission payload (T.Unique r)
+        (T.Ok_out (E := unit) (R.active same producer deleted approved owner)) with
+      | R.Current => true
+      | R.Obsolete | R.Undecided _ => false
+      end = true <-> (submission r = true /\ payload r = true) /\
+        R.active same producer deleted approved owner = true).
+    { simpl. destruct (submission r), (payload r), (R.active _ _ _ _ _); simpl; intuition congruence. }
+    rewrite Kept, (R.active_iff actor same actors).
     split.
     + intros ([V F] & [S P] & Active). repeat split; try tauto.
       exists r. rewrite <- T.unique_iff. auto.
@@ -149,7 +157,8 @@ Proof.
   { unfold check, allowed. rewrite (proj2 (keys lost lost) eq_refl).
     simpl in Submit. destruct (same producer producer); inversion Submit; subst.
     unfold Readership.readable. simpl.
-    destruct (T.locate _ _ _); now rewrite ?andb_false_r. }
+    destruct (T.locate _ _ _) as [|r|]; simpl; [|destruct (submission r), (payload r)|];
+      now rewrite ?andb_false_r. }
   assert (Present : check kept = true).
   { unfold check, allowed. destruct (equal kept lost) eqn:E; [apply keys in E; contradiction|].
     assumption. }

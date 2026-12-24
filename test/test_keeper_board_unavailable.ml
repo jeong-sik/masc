@@ -556,9 +556,6 @@ let test_superseded_rejection_is_retired_before_projection () =
         ~task_id:task.Masc_domain.id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
       |> Result.map (fun _ -> ()))
     ~notes:"note:repaired the evidence and resubmitted" ()));
-  let path = Workspace_backlog.backlog_path config in
-  let fields = Yojson.Safe.from_file path |> Yojson.Safe.Util.to_assoc in
-  Yojson.Safe.to_file path (`Assoc (List.remove_assoc "delivered_completion_rejections" fields));
   let before = rejection_ok (Workspace_backlog.read_backlog_r config) in
   let readable = seed_board "independent work after superseded rejection" in
   let selected = intake () in
@@ -567,6 +564,26 @@ let test_superseded_rejection_is_retired_before_projection () =
   check int "only independent work remains queued" 1 (List.length (pending ()));
   let after = rejection_ok (Workspace_backlog.read_backlog_r config) in
   check bool "stale queue ACK cannot change the newer submission" true (before=after)
+;;
+
+(* The producer gives the rejected Task back and takes it again before it
+   reads the rejection. The release answered it, so the queued row goes
+   although the same producer has the Task in progress. *)
+let test_rejection_of_a_released_and_retaken_task_is_retired () =
+  with_intake_sources ~max_events:1 @@ fun ~seed ~seed_board ~intake ~pending ->
+  let config,task_id,_verification_id,stimulus = prepare_intake_rejection () in
+  seed stimulus;
+  List.iter (fun action ->
+    ignore (rejection_workspace_ok (Workspace.transition_task_r config
+      ~agent_name:"intake-sources" ~task_id ~action ())))
+    [ Masc_domain.Release; Masc_domain.Claim; Masc_domain.Start ];
+  let readable = seed_board "independent work after a released rejection" in
+  let selected = intake () in
+  check (list string) "the answered rejection spends no admission slot" [readable]
+    (admitted_ids selected);
+  check bool "the answered rejection is no intake error" true
+    (Option.is_none selected.event_queue_intake_error);
+  check int "only independent work remains queued" 1 (List.length (pending ()))
 ;;
 
 let test_missing_or_malformed_delivered_evidence_preserves_active_rejection () =
@@ -1115,6 +1132,8 @@ let () =
             test_delivered_rejection_remains_current_at_intake
         ; test_case "superseded rejection retires before projection" `Quick
             test_superseded_rejection_is_retired_before_projection
+        ; test_case "a rejection of a Task given back and taken again is retired" `Quick
+            test_rejection_of_a_released_and_retaken_task_is_retired
         ; test_case "missing or malformed delivered evidence preserves active old rejection" `Quick
             test_missing_or_malformed_delivered_evidence_preserves_active_rejection
         ; test_case "damaged clocks leave a ready sibling" `Quick test_invalid_time_at_intake

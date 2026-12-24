@@ -49,6 +49,10 @@ Print Assumptions Recipients.replacement_iff.
 Print Assumptions Recipients.insufficient_iff.
 Print Assumptions Recipients.recoverable_iff.
 Print Assumptions Recipients.assigned_iff.
+Print Assumptions Tick.a_row_of_a_tick_is_taken.
+Print Assumptions Tick.a_final_refusal_is_the_same_for_every_cable.
+Print Assumptions Tick.one_row_of_a_schedule_waits.
+Print Assumptions Tick.a_firing_leaves_a_row.
 Print Assumptions Source.retry_sticks.
 Print Assumptions Source.preserves_retry.
 Print Assumptions Source.first_retry.
@@ -81,6 +85,11 @@ Print Assumptions Roles.pending_bound.
 Print Assumptions Roles.pending_short.
 Print Assumptions Roles.idle_uncertain.
 Print Assumptions Roles.single_sender_idle.
+Print Assumptions Roles.all_idle_is_said_only_when_true.
+Print Assumptions Roles.all_idle_is_denied_only_when_false.
+Print Assumptions Roles.a_held_signal_goes_out_when_it_is_true.
+Print Assumptions Roles.the_last_end_in_a_group_is_heard.
+Print Assumptions Roles.work_on_the_signal_goes_to_a_free_member.
 Print Assumptions Composition.Listening.idle_conflict.
 Print Assumptions Composition.Listening.idle_repair.
 Print Assumptions Composition.Listening.missing_direct.

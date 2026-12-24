@@ -183,6 +183,32 @@ module Recipients :
     -> 'a1 list -> (unit -> 'a1 list) -> 'a1 allocation
  end
 
+module Tick :
+ sig
+  type row =
+  | First_start
+  | Cable_row of bool
+  | Other_row
+
+  val opens_on_a_persons_runtime : row -> bool
+
+  type 'w writer =
+  | Scheduler_writes of 'w
+  | Cable_writes
+  | Owner_not_read
+  | Reply_needs_a_waking_cable
+  | Reply_has_no_row
+
+  val writer_of : 'a2 option -> bool -> 'a1 Recipients.receiver -> 'a2 writer
+
+  type 'e origin =
+  | Scheduled of bool
+  | Carried of 'e
+  | Unrelated
+
+  val of_schedule : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 origin -> bool
+ end
+
 module Source :
  sig
   type policy =
@@ -265,6 +291,20 @@ module Roles :
   val idle :
     ('a1 -> 'a1 -> bool) -> bool -> 'a1 option -> 'a1 roster -> 'a1 list ->
     Cable.gate
+
+  type member_status =
+  | Member_idle
+  | Member_busy
+  | Member_stopped
+
+  val resting : member_status -> bool
+
+  val working : member_status -> bool
+
+  val all_idle :
+    'a1 roster -> member_status list -> member_status list -> Cable.gate
+
+  val end_asks : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool -> bool
 
   type 'k target =
   | Named of 'k

@@ -1,6 +1,8 @@
-let row_opens_a_turn = function
-  | Keeper_event_queue.Bootstrap -> true
-  | Keeper_event_queue.Patchbay_event event -> event.pe_receiver_admitted
+module Tick = Patchbay_loop_laws.Tick
+
+let row_of_payload = function
+  | Keeper_event_queue.Bootstrap -> Tick.First_start
+  | Keeper_event_queue.Patchbay_event event -> Tick.Cable_row event.pe_receiver_admitted
   | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_routing_pending _
   | Keeper_event_queue.Board_attention _
@@ -16,8 +18,10 @@ let row_opens_a_turn = function
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
-  | Keeper_event_queue.Task_outcome _ -> false
+  | Keeper_event_queue.Task_outcome _ -> Tick.Other_row
 ;;
+
+let row_opens_a_turn payload = Tick.opens_on_a_persons_runtime (row_of_payload payload)
 
 let owned_by_a_person ~keeper_name =
   match Runtime_account_access.engine_keeper_admission keeper_name with

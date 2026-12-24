@@ -37,4 +37,6 @@ val answer :
     then [Answered] is appended. An answer therefore never exists without its
     pointer. An ask already answered admits no pointer, so a consumed answer
     is not delivered again. After [Ok] the live wake hint is sent; a Keeper
-    that is not running reads the pointer when it starts. *)
+    that is not running reads the pointer when it starts. The pointer and the
+    hint follow the wake policy of a person's direct message
+    ({!Keeper_stimulus_wake_policy.stimulus_wake_policy_of}). *)

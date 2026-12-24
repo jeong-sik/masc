@@ -4,8 +4,9 @@
     Scope of extracted OCaml code ([lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}]):
     - [sender_kind] (5), [input_kind] (11), [stimulus_wake_policy] (3),
       [completion_authority_kind] (2), and their canonical finite enumerations.
-    - [sender_of_authority], total 11x5 = 55-cell [stimulus_wake_policy_of],
-      and [task_verdict_wake_policy] (wired into [Keeper_stimulus_wake_policy]).
+    - [sender_of_authority], [sender_of_canceller], total 11x5 = 55-cell
+      [stimulus_wake_policy_of], [task_verdict_wake_policy] and
+      [cancellation_wake_policy] (wired into [Keeper_stimulus_wake_policy]).
     - [idle_backoff_stage] (3), [idle_activity] (2), [effective_idle_stage],
       and [next_self_wake_stage] (wired into [Keeper_keepalive_signal]).
 
@@ -183,6 +184,24 @@ Definition stimulus_wake_policy_of
 Definition task_verdict_wake_policy
     (ik : input_kind) (auth : completion_authority_kind) : stimulus_wake_policy :=
   stimulus_wake_policy_of ik (sender_of_authority auth).
+
+(** Who cancelled a Task. Only an agent's name is looked up among the Keepers.
+    An operator or the system is no Keeper, however its identity is spelled. *)
+Inductive canceller : Type :=
+| Canceller_operator
+| Canceller_agent (names_a_keeper : bool)
+| Canceller_system.
+
+Definition sender_of_canceller (c : canceller) : sender_kind :=
+  match c with
+  | Canceller_operator => Sk_human
+  | Canceller_agent true => Sk_keeper
+  | Canceller_agent false => Sk_human
+  | Canceller_system => Sk_system
+  end.
+
+Definition cancellation_wake_policy (c : canceller) : stimulus_wake_policy :=
+  stimulus_wake_policy_of Ik_task_cancelled_or_rejected (sender_of_canceller c).
 
 (** * 2. Adaptive spontaneous idle backoff stage machine *)
 
@@ -382,6 +401,17 @@ Theorem task_verdict_wake_policy_laws :
 Proof.
   repeat split; try reflexivity.
   intro auth; destruct auth; reflexivity.
+Qed.
+
+(** A person's cancellation wakes the author at once and nobody's cancellation
+    waits for a turn that something else opens. *)
+Theorem a_cancellation_wakes_at_once_iff_a_person_cancelled :
+  forall c,
+    cancellation_wake_policy c <> Wp_carry /\
+    (cancellation_wake_policy c = Wp_now <->
+     c = Canceller_operator \/ c = Canceller_agent false).
+Proof.
+  intro c; destruct c as [| [|] |]; cbn; intuition discriminate.
 Qed.
 
 Theorem effective_idle_stage_reaction_override_iff :

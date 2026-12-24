@@ -94,6 +94,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 - `masc.keeper_wake` 예약의 `delivery` 가 `"patchbay"` 면 회차가 도래할 때 `schedule:<id>.out.tick` 이 울린다. 사건 id 는 회차에서 나온다(`schedule-tick-<occurrence_id>`). 봉투는 `schedule_occurrence` 포인터를 싣는다.
 - 회차는 그 예약에 지정한 Keeper 에게 온 것이다. 그래서 그 Keeper 의 `keeper:<name>.in.inbox` 로 가는 케이블만 받는다. 다른 받는 쪽으로 가는 케이블은 아무것도 전하지 않는다.
 - `now`·`at_tick` 케이블이면 스케줄러가 예약 행을 직접 넣는다. 패치를 거치지 않는 예약의 행과 같아서 답장 목적지를 싣는다. 패치베이는 행을 더하지 않고 통과 기록 줄만 적는다. `carry` 케이블만 있으면 회차를 다른 사건처럼 전한다. 답장 목적지가 있는 예약은 `now`·`at_tick` 케이블이 있어야 넘어간다.
+- 받는 Keeper 의 주인이 사람이면 `wake` 가 무엇이든 케이블이 줄을 넣는다. 그 Keeper 는 패치가 권한을 가졌다고 적힌 줄에만 턴을 여는데, 예약 행에는 그 칸이 없다. 케이블의 줄에는 답장 목적지가 없어서, 답장 목적지가 있는 예약의 회차는 까닭을 남기고 끝난다.
 - 스케줄러는 회차가 받아들여질 때까지 회차를 쥐고 있다. 라우팅이 실패하거나 Keeper 의 큐가 줄을 거절하면 같은 회차를 다시 넘긴다. Keeper 큐는 사건 id 하나를 한 번만 받으므로 두 번째 넘김은 늘어나는 것이 없다.
 
 ### `Addon` (Lane Plugin) 양방향 잭과 비동기 런타임 경계
@@ -307,7 +308,7 @@ type dispatched_effect =
 
 - **구성원 사건**: 구성원이 낸 `task_submitted`, `task_created`, `turn_closed` 와 구성원이 만든 작업의 판정(`verdict_approved`, `verdict_rejected`)이 `group:<id>.out.*` 에서 들린다. 엔진이 사건을 다시 내지 않고 주소 집합으로 듣는다([RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §2.2). `out.all` 은 이 사건들과 그룹 고유 사건을 모두 듣는다.
 - **그룹 고유 출력**:
-  - `out.all_idle`: 구성원의 턴이 끝났을 때 그룹에 쉬는 구성원이 있고 바쁜 구성원이 없으면 `Group_all_idle` 을 낸다. 멈춘 구성원은 세지 않는다.
+  - `out.all_idle`: 구성원의 턴이 끝났을 때 그룹에 쉬는 구성원이 있고 바쁜 구성원이 없으면 `Group_all_idle` 을 낸다. 멈춘 구성원은 세지 않는다. 선언을 읽지 못한 Keeper 는 어느 그룹에든 있을 수 있다. 그중 하나가 턴 중이면 신호를 미룬다(`Roles.all_idle`). 미룬 신호는 어느 Keeper 의 턴이든 끝날 때마다 다시 묻는다(`Roles.end_asks`). 메모리에만 두어서 서버가 다시 시작하면 없어진다. 선언을 읽지 못한 Keeper 의 턴이 끝날 때는 미룬 신호만 묻는다. 그 Keeper 가 그룹에서 마지막으로 일했고 미룬 신호가 없으면, 아는 구성원의 턴이 다음에 끝날 때 묻는다.
 
 ### 5.4 결정론 지도
 

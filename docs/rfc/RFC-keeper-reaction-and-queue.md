@@ -187,7 +187,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
   - 완료 판정: `completion_authority = Human_operator | System_llm_agent` 다.
   - 채팅 작업: 저장소의 `speaker_authority` 가 있다.
   - Board 글·댓글: 작성자는 `Agent_id` 다. 같은 등록부 일치로 가를 수 있다.
-  - 작업 취소: `tc_cancelled_by` 는 문자열이다. 같은 등록부 일치가 필요하다.
+  - 작업 취소: 취소한 쪽은 `task_terminal_actor` 타입으로 온다. 운영자면 사람이다. agent 면 그 이름이 Keeper 등록부나 Keeper meta 파일에 있는지 `Keeper_producer_route.resolve` 로 읽는다. 파일이 있는데 지금 형식으로 풀리지 않으면 그 이름의 Keeper 로 본다. 이 알림은 다시 보내는 곳이 없어서, 줄을 큐에 두고 그 Keeper 가 다시 시작할 때 읽게 한다. 파일을 읽지 못하면 Keeper 가 아니라고 보지 않고 실패로 돌려준다.
 
 ## 4. 제안
 
@@ -205,12 +205,12 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 | `Schedule_due` | `server_schedule_consumers` | 예약 body 가 정함 | `Now` (예약이 시각을 정함) |
 | `Connector_attention` | `server_connector_attention_delivery` | Low | `Now` (결정) |
 | `Hitl_resolved` | 승인 큐 | Immediate | `Now` (결정) |
-| `Ask_answered` | `keeper_ask_answer_wake` | Normal | `Now` (결정) |
+| `Ask_answered` | `keeper_ask_answer_wake` | 깨우기 칸을 따른다 | `Now` (결정) |
 | `Tool_result_ready` | `keeper_client_tool_outbox_wake` | Immediate | `Now` (결정) |
 | `Composition_completed` | `keeper_composition_completion_wake` | Immediate | `Now` (결정) |
 | `Task_outcome` | `keeper_task_outcome_wake` | Immediate | `Carry` (결정) |
 | `Completion_authority_rejected` | `completion_authority_wakeup` | Immediate | `Human_operator` 면 `Now`, `System_llm_agent` 면 `At_tick` |
-| `Task_cancelled` | `keeper_task_cancellation_wake` | Normal | 사람이 취소하면 `Now`, Keeper 가 취소하면 `At_tick` |
+| `Task_cancelled` | `keeper_task_cancellation_wake` | 깨우기 칸을 따른다 | 사람이 취소하면 `Now`, Keeper 가 취소하면 `At_tick` |
 | `Workspace_message` | `server_bootstrap_loops` | Immediate | 외부 작성자면 `Now`, Keeper 면 `At_tick` |
 | `Delegate_completed` | `keeper_delegate_completion_wake` | Immediate | `At_tick` |
 | 채팅 작업 | 채팅 저장소 | 별도 줄 | Keeper 가 보내면 `At_tick`, 사람·외부면 `Now` |

@@ -44,6 +44,15 @@ val stimulus_wake_policy_of :
 val task_verdict_wake_policy :
   input_kind -> completion_authority_kind -> stimulus_wake_policy
 
+type canceller =
+| Canceller_operator
+| Canceller_agent of bool
+| Canceller_system
+
+val sender_of_canceller : canceller -> sender_kind
+
+val cancellation_wake_policy : canceller -> stimulus_wake_policy
+
 type idle_backoff_stage =
 | Stage_30m
 | Stage_1h

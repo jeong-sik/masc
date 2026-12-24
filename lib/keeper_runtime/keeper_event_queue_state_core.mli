@@ -174,10 +174,16 @@ val schedule_cancel_operation_id :
   string
 (** Deterministic operation ID for internal schedule-wake cancellations. *)
 
+val schedule_can_leave : projected_source_kind -> bool
+(** Whether an occurrence of a schedule can wait in a queue as a row of this
+    kind: the scheduler's own row, or the row of a cable that carried its
+    tick. *)
+
 val is_schedule_cancel_cancellation :
   keeper_name:string -> accepted_cancellation -> bool
-(** An internal withdrawal requires a scheduled source and the exact
-    deterministic id for its Keeper, source and admission revision. *)
+(** An internal withdrawal requires a source that {!schedule_can_leave} and
+    the exact deterministic id for its Keeper, source and admission
+    revision. *)
 
 val last_non_immediate_served : t -> Keeper_event_queue.urgency option
 (** Non-immediate urgency currently held in this state ([Normal] or [Low]),

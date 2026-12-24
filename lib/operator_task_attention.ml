@@ -103,7 +103,8 @@ let classify_held ~config ~task_id ~title ~assignee ~since =
     Some (Held_without_keeper_route { task_id; title; assignee; since })
   | Error _ when not (String.equal assignee (String.trim assignee)) ->
     Some (Producer_identity_ambiguous { task_id; title; producer = assignee; since })
-  | Error detail ->
+  | Error failure ->
+    let detail = Keeper_producer_route.failure_to_string failure in
     Some (Producer_record_unreadable { task_id; title; producer = assignee; since; detail })
 ;;
 

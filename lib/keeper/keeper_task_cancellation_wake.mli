@@ -27,10 +27,16 @@ type outcome =
           gate in {!Keeper_registry_event_queue}, which admits every retention
           other than [Remove_meta] for all stimulus producers alike. *)
   | Author_lookup_failed of { author : string; detail : string }
+      (** Whether [created_by] names a Keeper could not be read
+          ({!Keeper_producer_route.resolve}), so no queue is known to be the
+          author's. Nothing is enqueued. A record that was read and does not
+          decode is no such failure: it names its Keeper, whose queue keeps
+          the row until it starts again. *)
   | Canceller_lookup_failed of { agent_name : string; detail : string }
-      (** The agent actor's Keeper lookup failed. Nothing is enqueued because
-          the self-cancellation check cannot be decided. Operator/system
-          identities do not perform this lookup. *)
+      (** Whether the agent is a Keeper could not be read. Nothing is enqueued:
+          neither the self-cancellation check nor the wake can be decided. An
+          agent whose record does not decode is a Keeper.
+          Operator/system identities do not perform this lookup. *)
   | Enqueue_failed of { keeper_name : string; detail : string }
 
 val outcome_label : outcome -> string
@@ -41,5 +47,7 @@ val notify_author :
   task:Masc_domain.task -> outcome
 (** Use the captured committed Task, without re-reading its current backlog
     row. When it is [Cancelled] by someone other than its author, enqueue a
-    durable [Task_cancelled] stimulus on the author's lane and wake it.
+    durable [Task_cancelled] stimulus on the author's lane. Who cancelled
+    decides the row's urgency and the wake
+    ({!Keeper_stimulus_wake_policy.cancellation_wake_policy}).
     Every non-delivery is a typed outcome a caller can surface. *)

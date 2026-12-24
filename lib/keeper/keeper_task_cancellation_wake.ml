@@ -1,5 +1,7 @@
 (** See [keeper_task_cancellation_wake.mli] for the contract. *)
 
+module Laws = Keeper_heartbeat_laws
+
 type outcome =
   | Delivered of { keeper_name : string }
   | Already_present of { keeper_name : string }
@@ -32,39 +34,6 @@ let outcome_label = function
   | Enqueue_failed _ -> "enqueue_failed"
 ;;
 
-(* Only a typed agent actor is eligible for the Keeper self-cancellation check.
-   Its name and [created_by] use the canonical Keeper identity.
-   An operator or system identity may have the same spelling without being that
-   Keeper. Every lookup is scoped to [config.base_path]. A Keeper of the same name in
-   another workspace is not a lane here: enqueueing to it would write a
-   stimulus under this workspace's path that its own Keeper never reads, and
-   report delivery for a wake nobody receives. *)
-let names_a_keeper_lane ~config name =
-  let base_path = config.Workspace.base_path in
-  Option.is_some (Keeper_registry_lookup.find_by_name_in_base_path ~base_path name)
-  || List.exists (String.equal name) (Keeper_meta_store.persisted_keeper_names config)
-;;
-
-let keeper_of_agent_binding ~config ~actor =
-  if names_a_keeper_lane ~config actor then Ok (Some actor) else Ok None
-;;
-
-(* [created_by] is written as a canonical Keeper name. *)
-let keeper_of_author ~config ~author =
-  if names_a_keeper_lane ~config author
-  then Ok (Some author)
-  else keeper_of_agent_binding ~config ~actor:author
-;;
-
-let keeper_of_canceller ~config ~(actor : Workspace_hooks.task_terminal_actor) =
-  match actor with
-  | Workspace_hooks.Task_terminal_agent agent_name ->
-    keeper_of_agent_binding ~config ~actor:agent_name
-    |> Result.map_error (fun detail -> agent_name, detail)
-  | Workspace_hooks.Task_terminal_operator _
-  | Workspace_hooks.Task_terminal_system _ -> Ok None
-;;
-
 (* The wake resolves the same "why" the committed broadcast published. New
    cancels always commit a stated reason ([Workspace_task_lifecycle.decide]
    refuses one without), so the persisted-handoff fallback below serves only
@@ -84,13 +53,16 @@ let cancellation_of_task (task : Masc_domain.task) =
   | Masc_domain.Done _ -> None
 ;;
 
-let enqueue ~config ~keeper_name ~(cancellation : Keeper_event_queue.task_cancellation)
+let enqueue
+      ~config
+      ~keeper_name
+      ~canceller
+      ~(cancellation : Keeper_event_queue.task_cancellation)
   =
+  let wake_policy = Keeper_keepalive_signal.cancellation_wake_policy canceller in
   let stimulus : Keeper_event_queue.stimulus =
     { post_id = Keeper_event_queue.task_cancellation_post_id cancellation
-    ; urgency = Keeper_event_queue.Normal
-      (* Not [Immediate]: the cancellation already committed, so nothing is
-         waiting on the author's response. It must arrive, not pre-empt. *)
+    ; urgency = Keeper_keepalive_signal.urgency_of_stimulus_wake_policy wake_policy
     ; arrived_at = Time_compat.now ()
     ; payload = Keeper_event_queue.Task_cancelled cancellation
     }
@@ -102,14 +74,28 @@ let enqueue ~config ~keeper_name ~(cancellation : Keeper_event_queue.task_cancel
       stimulus
   with
   | Keeper_registry_event_queue.Stimulus_enqueued ->
-    (* The enqueue is the durable delivery; the wake only shortens the latency,
-       so a registry that declines to signal is not a delivery failure. *)
-    let (_ : Keeper_registry.wakeup_outcome) =
-      Keeper_registry.wakeup_running
-        ~intent:Keeper_registry.Reactive_signal
-        ~base_path:config.Workspace.base_path
-        keeper_name
-    in
+    (* The queued row is the durable delivery. The wake only decides when it is
+       read, so a wake that fails is not a delivery failure. *)
+    (match
+       Keeper_task_outcome_wake.notify_and_wake
+         ~wake_policy
+         ~notify:(fun () -> ())
+         ~base_path:config.Workspace.base_path
+         ~keeper_name
+     with
+     | Keeper_task_outcome_wake.Durable_wake_failed { keeper_name; detail } ->
+       Log.Keeper.warn
+         ~keeper_name
+         "task cancellation queued; live wake failed task_id=%s: %s"
+         cancellation.tc_task_id
+         detail
+     | Keeper_task_outcome_wake.Queued_for_later _
+     | Keeper_task_outcome_wake.Signaled _
+     | Keeper_task_outcome_wake.Durable_deferred _
+     | Keeper_task_outcome_wake.Previously_settled _
+     | Keeper_task_outcome_wake.Unroutable_producer _
+     | Keeper_task_outcome_wake.Producer_identity_lookup_failed _
+     | Keeper_task_outcome_wake.Durable_queue_failed _ -> ());
     Delivered { keeper_name }
   | Keeper_registry_event_queue.Stimulus_already_present ->
     Already_present { keeper_name }
@@ -122,6 +108,23 @@ let enqueue ~config ~keeper_name ~(cancellation : Keeper_event_queue.task_cancel
     Enqueue_failed { keeper_name; detail }
 ;;
 
+(* The Keeper that [name] is, looked up in this workspace: a Keeper of the same
+   name elsewhere never reads a row written under this workspace's path. A
+   record that does not decode still names its Keeper. Nothing sends this
+   notice again, so the row waits in that Keeper's queue until it starts. A
+   record that could not be read says nothing about the name, so it is
+   reported. Read as "no Keeper", it would drop the author's notice or pass a
+   Keeper off as a person. *)
+let keeper_named ~config name =
+  match Keeper_producer_route.resolve ~config name with
+  | Ok (Keeper_producer_route.Keeper keeper_name)
+  | Error
+      (Keeper_producer_route.Undecodable_record { keeper_name; detail = (_ : string) }) ->
+    Ok (Some keeper_name)
+  | Ok Keeper_producer_route.No_keeper -> Ok None
+  | Error (Keeper_producer_route.Unresolved { detail }) -> Error detail
+;;
+
 let notify_author ~config ~actor ~(task : Masc_domain.task) =
   match cancellation_of_task task with
   | None -> Not_cancelled
@@ -129,20 +132,30 @@ let notify_author ~config ~actor ~(task : Masc_domain.task) =
     (match task.created_by with
      | None -> No_author
      | Some author ->
-       (match keeper_of_author ~config ~author with
+       (match keeper_named ~config author with
         | Error detail -> Author_lookup_failed { author; detail }
         | Ok None -> Author_not_a_keeper { author }
         | Ok (Some author_keeper) ->
+          let deliver canceller =
+            enqueue
+              ~config
+              ~keeper_name:author_keeper
+              ~canceller
+              ~cancellation:
+                { tc_task_id = task.id; tc_cancelled_by = cancelled_by; tc_reason = reason }
+          in
           (* The typed actor, not the task's current row or a raw name, decides
-             self-cancellation. Operator/system identities remain distinct. *)
-          match keeper_of_canceller ~config ~actor with
-          | Error (agent_name, detail) -> Canceller_lookup_failed { agent_name; detail }
-          | Ok canceller_keeper ->
-            let is_self = match canceller_keeper with
-              | Some canceller -> String.equal canceller author_keeper
-              | None -> false in
-            if is_self then Self_cancelled else
-              enqueue ~config ~keeper_name:author_keeper
-                ~cancellation:
-                  { tc_task_id = task.id; tc_cancelled_by = cancelled_by; tc_reason = reason }))
+             who cancelled. An operator or system identity may be spelled like
+             the author without being that Keeper. *)
+          (match (actor : Workspace_hooks.task_terminal_actor) with
+           | Workspace_hooks.Task_terminal_operator _ -> deliver Laws.Canceller_operator
+           | Workspace_hooks.Task_terminal_system _ -> deliver Laws.Canceller_system
+           | Workspace_hooks.Task_terminal_agent agent_name ->
+             (match keeper_named ~config agent_name with
+              | Error detail -> Canceller_lookup_failed { agent_name; detail }
+              | Ok None -> deliver (Laws.Canceller_agent false)
+              | Ok (Some canceller) ->
+                if String.equal canceller author_keeper
+                then Self_cancelled
+                else deliver (Laws.Canceller_agent true)))))
 ;;

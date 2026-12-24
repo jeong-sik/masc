@@ -210,6 +210,8 @@ let decide_verdict
        ~err:verdict_invalid_of_laws
 ;;
 
+let retires_rejection action = Laws.Rejection.retired_by (action_to_laws action)
+
 let can_stage_verdict ~task_id decided approvals =
   let present value = not (String.equal (String.trim value) "") in
   Laws.can_stage_verdict

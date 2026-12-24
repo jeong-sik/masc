@@ -456,10 +456,9 @@ let perform_task_transition
         end
         else (
           let backlog_update =
-            match action with
-            | Masc_domain.Claim | Masc_domain.Start -> backlog_update
-            | Masc_domain.Release | Masc_domain.Done_action
-            | Masc_domain.Cancel | Masc_domain.Submit_for_verification ->
+            if not (Workspace_task_lifecycle.retires_rejection action)
+            then backlog_update
+            else
               let backlog = backlog_update.backlog in
               { backlog_update with
                 backlog =

@@ -671,6 +671,13 @@ let admission_identity (stimulus : stimulus) =
   let identity = stimulus_identity stimulus in
   match stimulus.payload with
   | Board_signal _ | Board_routing_pending _ -> { identity with id_urgency = Normal }
+  (* The wake follows who cancelled. Whether a name is a Keeper's can change
+     between two readings; the cancellation is still one row. *)
+  | Task_cancelled _ -> { identity with id_urgency = Normal }
+  (* An answer that could not be recorded leaves its pointer queued, and the
+     operator can change that pointer's urgency. The next answer to the
+     question uses the pointer that is there. *)
+  | Ask_answered _ -> { identity with id_urgency = Normal }
   (* A cable chooses when its event wakes the Keeper, and two cables or two
      passes can deliver one event with different wakes. The event is still one
      row: the first admitted row stays, with its wake. *)
@@ -679,8 +686,8 @@ let admission_identity (stimulus : stimulus) =
   | Patchbay_event _ | Fork_completed _ | Check_run_finished _ | Tool_result_ready _ ->
     { identity with id_urgency = Normal }
   | Board_attention _ | Bootstrap
-  | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
-  | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
+  | Schedule_due _ | Connector_attention _ | Hitl_resolved _
+  | Completion_authority_rejected _ | Workspace_message _
   | Delegate_completed _ | Composition_completed _
   | Task_outcome _ -> identity
 ;;

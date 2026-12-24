@@ -67,6 +67,15 @@ let is_no_keeper = function
   | Ok Route.No_keeper -> true
   | Ok (Route.Keeper _) | Error _ -> false
 
+let is_unresolved = function
+  | Error (Route.Unresolved _) -> true
+  | Error (Route.Undecodable_record _) | Ok (Route.Keeper _ | Route.No_keeper) -> false
+
+let names_an_undecodable_record = function
+  | Error (Route.Undecodable_record { keeper_name; detail = _ }) ->
+    String.equal keeper_name producer
+  | Error (Route.Unresolved _) | Ok (Route.Keeper _ | Route.No_keeper) -> false
+
 let test_no_entry_and_no_file_is_no_keeper () =
   with_workspace (fun config ->
     Alcotest.(check bool) "nothing carries this name" true
@@ -87,7 +96,7 @@ let test_route_requires_matching_regular_file () =
   with_workspace (fun config ->
     let path = meta_path config producer in
     let unavailable label =
-      Alcotest.(check bool) label true (Result.is_error (Route.resolve ~config producer)) in
+      Alcotest.(check bool) label true (is_unresolved (Route.resolve ~config producer)) in
     Unix.symlink "unavailable.json" path;
     unavailable "a dangling link is not absence";
     Unix.unlink path;
@@ -103,13 +112,18 @@ let test_legacy_spelling () =
     let resolve name = Route.resolve ~config name in
     Alcotest.(check bool) "an external client still has no queue" true
       (is_no_keeper (resolve (" " ^ producer)));
+    let no_alias_names_a_queue () =
+      List.iter (fun name ->
+        match resolve name with
+        | Error (Route.Unresolved _) -> ()
+        | Error (Route.Undecodable_record _) -> Alcotest.fail "alias named a queue"
+        | Ok Route.No_keeper -> Alcotest.fail "legacy destination silently discarded"
+        | Ok (Route.Keeper _) -> Alcotest.fail "alias authorised a queue write")
+        [" " ^ producer; producer ^ "\t"; "\n" ^ producer ^ " "] in
     persist_meta config producer;
-    List.iter (fun name ->
-      match resolve name with
-      | Error _ -> ()
-      | Ok Route.No_keeper -> Alcotest.fail "legacy destination silently discarded"
-      | Ok (Route.Keeper _) -> Alcotest.fail "alias authorised a queue write")
-      [" " ^ producer; producer ^ "\t"; "\n" ^ producer ^ " "])
+    no_alias_names_a_queue ();
+    let (_ : string) = write_meta_bytes config producer "{}" in
+    no_alias_names_a_queue ())
 
 let fifo () =
   with_workspace (fun config ->
@@ -126,7 +140,7 @@ let test_a_meta_file_is_a_keeper () =
     | Ok (Route.Keeper name) ->
       Alcotest.(check string) "a stopped Keeper still has a queue" producer name
     | Ok Route.No_keeper -> Alcotest.fail "a meta file read as no Keeper"
-    | Error detail -> Alcotest.fail detail)
+    | Error failure -> Alcotest.fail (Route.failure_to_string failure))
 
 (* The in-lock caller relies on this: the read leaves the file exactly as it
    was, bytes and mtime, and the answer is "not now" rather than "no Keeper",
@@ -136,20 +150,18 @@ let test_an_off_canon_meta_is_not_rewritten () =
     let bytes = off_canon_meta_bytes producer in
     let path = write_meta_bytes config producer bytes in
     Unix.utimes path pinned_mtime pinned_mtime;
-    (match Route.resolve ~config producer with
-     | Error _ -> ()
-     | Ok Route.No_keeper -> Alcotest.fail "a meta this decoder will not read is not 'no Keeper'"
-     | Ok (Route.Keeper _) -> Alcotest.fail "an off-canon meta was decoded as current");
+    Alcotest.(check bool) "an off-canon meta still names its Keeper" true
+      (names_an_undecodable_record (Route.resolve ~config producer));
     Alcotest.(check string) "the bytes are exactly as they were" bytes (read_bytes path);
     Alcotest.(check (float 0.)) "the mtime is exactly as it was" pinned_mtime
       (file_mtime path))
 
-(* A file that is not JSON at all is still "there may be a Keeper here". *)
-let test_an_unreadable_meta_is_not_no_keeper () =
+(* A file that is not JSON at all is still a Keeper's. *)
+let test_a_damaged_meta_is_not_no_keeper () =
   with_workspace (fun config ->
     let path = write_meta_bytes config producer "{not json" in
-    Alcotest.(check bool) "an unreadable meta is not an absent one" false
-      (is_no_keeper (Route.resolve ~config producer));
+    Alcotest.(check bool) "a damaged meta still names its Keeper" true
+      (names_an_undecodable_record (Route.resolve ~config producer));
     Alcotest.(check string) "and it is left alone" "{not json" (read_bytes path))
 
 let () =
@@ -169,7 +181,7 @@ let () =
         ; Alcotest.test_case "a meta file is a Keeper" `Quick test_a_meta_file_is_a_keeper
         ; Alcotest.test_case "an off-canon meta is not rewritten" `Quick
             test_an_off_canon_meta_is_not_rewritten
-        ; Alcotest.test_case "an unreadable meta is not no Keeper" `Quick
-            test_an_unreadable_meta_is_not_no_keeper
+        ; Alcotest.test_case "a damaged meta is not no Keeper" `Quick
+            test_a_damaged_meta_is_not_no_keeper
         ] )
     ]

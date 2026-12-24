@@ -100,8 +100,10 @@ let turn_about_to_open ~base_path ~cycle_due ~meta keeper_name =
    answers with ([Deferred_unregistered], [Deferred_lifecycle],
    [Deferred_not_running]); they are read here without sending the signal.
    A queue a shutdown has closed refuses the row itself, so its Keeper stands
-   with the stopped ones. *)
-let keeper_status ~base_path keeper_name : Patchbay_engine.member_status =
+   with the stopped ones. [about_to_open] is asked for a running Keeper with no
+   open turn. *)
+let member_standing ~about_to_open ~base_path keeper_name :
+    Patchbay_engine.member_status =
   match
     ( Keeper_registry.get ~base_path keeper_name,
       Keeper_shutdown_intake_fence.shutdown_operation_id ~base_path
@@ -135,13 +137,25 @@ let keeper_status ~base_path keeper_name : Patchbay_engine.member_status =
                 || Option.is_some (Atomic.get entry.current_turn_switch)
                 || Atomic.get entry.waiting_for_inference
               in
-              let cycle_due =
-                Keeper_wake_flag.get entry.fiber_wakeup
-                || Keeper_wake_flag.get entry.cycle_before_turn
-              in
-              if in_turn || turn_about_to_open ~base_path ~cycle_due ~meta:entry.meta keeper_name
+              if in_turn || about_to_open entry
               then Patchbay_engine.Member_busy
               else Patchbay_engine.Member_idle))
+
+let keeper_status ~base_path keeper_name =
+  member_standing ~base_path keeper_name
+    ~about_to_open:(fun (entry : Keeper_registry.registry_entry) ->
+      let cycle_due =
+        Keeper_wake_flag.get entry.fiber_wakeup
+        || Keeper_wake_flag.get entry.cycle_before_turn
+      in
+      turn_about_to_open ~base_path ~cycle_due ~meta:entry.meta keeper_name)
+
+(* A Keeper whose declaration does not read opens no turn
+   ([Keeper_unified_turn_pre_dispatch.turn_profile_and_meta]), so a row in its
+   queue is no work under way. A turn that was open before is. *)
+let unplaced_status ~base_path keeper_name =
+  member_standing ~base_path keeper_name
+    ~about_to_open:(fun (_ : Keeper_registry.registry_entry) -> false)
 
 let cable_event_id payload =
   match Keeper_event_queue.patchbay_event_of_payload payload with
@@ -186,9 +200,6 @@ let group_table_of (scan : Keeper_group_config.directory_scan) =
   in
   (tbl, valid_ids)
 
-let load_group_table ~config_root =
-  group_table_of (Keeper_group_config.scan_dir ~config_root)
-
 (* Whether a Keeper with this owner stays a group member: the engine admits a
    Keeper by its owner and does not start one the log names no owner for, or
    whose owner is disabled. While the zone is uncertain the log decides nothing and
@@ -214,19 +225,6 @@ let owner_standing_in reading owner : Patchbay_loop_laws.Recipients.standing =
   | Runtime_account_access.Patch_owner_active -> Patchbay_loop_laws.Recipients.Active
   | Runtime_account_access.Patch_owner_inactive -> Patchbay_loop_laws.Recipients.Inactive
   | Runtime_account_access.Patch_owner_unread -> Patchbay_loop_laws.Recipients.Unread_owner
-
-(* Whether the engine starts [keeper_name] now. While the zone is uncertain
-   it starts none, and the Keeper may turn out unowned once the zone can be
-   trusted again. *)
-let engine_runs keeper_name =
-  match Runtime_account_access.engine_keeper_admission keeper_name with
-  | Runtime_account_access.Registered_operator_keeper
-  | Runtime_account_access.Active_person_keeper _ ->
-      true
-  | Runtime_account_access.Authz_uncertain
-  | Runtime_account_access.Owner_disabled _
-  | Runtime_account_access.Unregistered_keeper ->
-      false
 
 (* What could not be read of the groups and of the Keepers that name them. A
    group whose file did not load is not known to have no member, and a Keeper
@@ -1808,6 +1806,9 @@ type pass = {
   unread : string list;
       (* The patch folder or files that could not be read
          ([patches_read]). *)
+  receiver : string -> string Patchbay_loop_laws.Recipients.receiver;
+      (* Whose Keeper a name is, in the reading the effects were chosen
+         with. *)
   effects : Patchbay_engine.dispatched_effect list;
   run :
     Patchbay_engine.dispatched_effect list ->
@@ -1890,14 +1891,30 @@ let whole_pass (plan : unit -> pass) =
     | exception exn -> Error (Printexc.to_string exn)
     | answer -> answer
 
-let kept_pass ~on_refusal plan =
+let kept_pass_outcomes ~on_refusal plan =
   match whole_pass plan with
   | Error held -> Error held
   | Ok routed -> (
       match after_pass ~on_refusal routed with
       | Row_kept (Kept_server_stopping why | Kept_receiver_refused why) ->
           Error why
-      | Row_done -> Ok ())
+      | Row_done -> Ok (List.map snd routed))
+
+let kept_pass ~on_refusal plan =
+  Result.map
+    (fun (_ : delivery_outcome list) -> ())
+    (kept_pass_outcomes ~on_refusal plan)
+
+(* Whether the receiver has a row for the event, added now or by an earlier
+   pass. *)
+let left_a_row = function
+  | Delivery_delivered { row_id = Some (_ : string) }
+  | Delivery_already_held { row_id = (_ : string) } ->
+      true
+  | Delivery_delivered { row_id = None }
+  | Delivery_not_delivered (_ : Patchbay_passage.not_delivered)
+  | Delivery_refused (_ : refusal) ->
+      false
 
 (* A line for an event that went on through a Gate or a Switch says
    delivered, and no receiver has it yet. *)
@@ -1992,6 +2009,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       {
         passed_at = now;
         unread = patches_unread;
+        receiver = keeper_receiver;
         effects = [];
         run = (fun (_ : Patchbay_engine.dispatched_effect list) -> []);
       }
@@ -2002,6 +2020,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
          records. *)
       let reading = Runtime_account_access.read_once () in
       let owner_of = Runtime_account_access.engine_keeper_admission_of reading in
+      let receiver keeper_name = receiver_of (owner_of keeper_name) in
       let members, unread =
         read_group_members ~owner_of ~base_path:config.base_path ~config_root
       in
@@ -2026,7 +2045,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
           ~owner_of_subject
           ~eval_gate:(gate_reader ~config
             ~groups:(Lazy.from_val (rosters, members_unread, group_scan, unread_members)))
-          ~receiver:(fun keeper_name -> receiver_of (owner_of keeper_name))
+          ~receiver
           ~owner_standing:(owner_standing_in reading)
           ~unread_members
           ~unread_aliases:unread.aliases
@@ -2053,6 +2072,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       {
         passed_at = now;
         unread = patches_unread;
+        receiver;
         effects;
         run;
       }
@@ -2127,66 +2147,88 @@ let emit_best_effort ~label ~config ?now ?goal_links
       Log.Keeper.warn "patchbay_runtime: %s raised: %s" label
         (Printexc.to_string exn)
 
-(* Whether a group has nothing in progress: a member is idle and none is
-   busy. A stopped member is not working, so it does not hold the group back. *)
-let group_all_members_idle ~base_path ~config_root ~group_id =
-  let rosters = load_rosters ~base_path ~config_root in
-  match
-    List.find_opt
-      (fun (r : Patchbay_engine.group_roster) ->
-        Patchbay_first_class.equal_slug r.group_id group_id)
-      rosters
-  with
-  | None -> false
-  | Some r ->
-      let some_member wanted =
-        List.exists
-          (fun ((_ : string), status) -> wanted status)
-          r.members
-      in
-      some_member (function
-        | Patchbay_engine.Member_idle -> true
-        | Patchbay_engine.Member_busy | Patchbay_engine.Member_stopped -> false)
-      && not
-           (some_member (function
-             | Patchbay_engine.Member_busy -> true
-             | Patchbay_engine.Member_idle | Patchbay_engine.Member_stopped ->
-                 false))
+(* The groups whose idle signal is held back, each under its workspace. A
+   restart ends the turn that a signal waits for, and forgets the signal. *)
+let held_idle_signals : (string * Patchbay_first_class.slug) list Atomic.t =
+  Atomic.make []
 
+let is_idle_signal_of ~base_path group_id (path, held) =
+  String.equal path base_path && Patchbay_first_class.equal_slug held group_id
+
+let idle_signal_held ~base_path group_id =
+  List.exists
+    (is_idle_signal_of ~base_path group_id)
+    (Atomic.get held_idle_signals)
+
+(* Holds the group's signal back or lets it go, and answers whether it was held
+   back until now. *)
+let rec hold_idle_signal ~base_path group_id hold =
+  let before = Atomic.get held_idle_signals in
+  let held, others =
+    List.partition (is_idle_signal_of ~base_path group_id) before
+  in
+  let after = if hold then (base_path, group_id) :: others else others in
+  if Atomic.compare_and_set held_idle_signals before after then
+    not (List.is_empty held)
+  else hold_idle_signal ~base_path group_id hold
+
+(* A Keeper whose declaration could not be read may be in any group. Its open
+   turn holds the signal of each back. The end of any turn asks again for a
+   signal held back: the Keeper it waits for may end its turn without this
+   question, or be placed or gone by then. A group's members are looked at
+   right before its answer: the signal of the group before it may have given
+   one of them work. *)
 let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
+  let module Roles = Patchbay_loop_laws.Roles in
   let now = match now with Some t -> t | None -> Time_compat.now () in
   let base_path = config.base_path in
-  let config_root = config_root_of config in
-  let group_table, _ = load_group_table ~config_root in
-  let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
-  match Keeper_types_profile.snapshot_keeper_declaration snap keeper_name with
-  | Error _ -> ()
-  | Ok (_ : Keeper_types_profile.keeper_declaration)
-    when not (engine_runs keeper_name) ->
-      (* A Keeper the engine does not start now is in no roster: one whose
-         owner was disabled during its turn, or any Keeper while the zone is
-         uncertain. The end of its turn says nothing of its group. *)
+  let owner_of =
+    Runtime_account_access.engine_keeper_admission_of
+      (Runtime_account_access.read_once ())
+  in
+  match owner_of keeper_name with
+  | Runtime_account_access.Authz_uncertain ->
+      (* Nobody's membership is known. What is held stays held. *)
       ()
-  | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
-      match
-        Keeper_group_config.resolve_membership ~groups:group_table
-          ~raw_group:decl.declared_group
-      with
-      | Keeper_group_config.Member group ->
-          if group_all_members_idle ~base_path ~config_root ~group_id:group.id
-          then
-            emit_best_effort ~label:"group_all_idle" ~config ~now
-              (Patchbay_producer.envelope
-                 (Patchbay_producer.Group_all_idle
-                    {
-                      event_id = next_event_id ~prefix:"idle";
-                      group_id = group.id;
-                    }))
-      | Keeper_group_config.No_group
-      | Keeper_group_config.Missing_group _
-      | Keeper_group_config.Invalid_group_reference _
-      | Keeper_group_config.Unreadable_group _ ->
-          ())
+  | Runtime_account_access.Registered_operator_keeper
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper ->
+      (* A Keeper the engine does not start now, such as one whose owner was
+         disabled during its turn, is in no roster. The end of its turn asks
+         for the held signals alone. *)
+      let members, unread =
+        read_group_members ~owner_of ~base_path
+          ~config_root:(config_root_of config)
+      in
+      let unplaced = List.map fst unread.declarations @ unread.aliases in
+      List.iter
+        (fun (group_id, names) ->
+          let asks held = Roles.end_asks String.equal keeper_name names held in
+          if asks (idle_signal_held ~base_path group_id) then
+            let scan = group_scan unread group_id in
+            let hidden = Roles.hidden scan unplaced in
+            match
+              Roles.all_idle scan
+                (List.map (keeper_status ~base_path) names)
+                (List.map (unplaced_status ~base_path) hidden)
+            with
+            | Patchbay_engine.Gate_opens ->
+                (* Of two turns that end at once, one takes the held signal. *)
+                if asks (hold_idle_signal ~base_path group_id false) then
+                  emit_best_effort ~label:"group_all_idle" ~config ~now
+                    (Patchbay_producer.envelope
+                       (Patchbay_producer.Group_all_idle
+                          { event_id = next_event_id ~prefix:"idle"; group_id }))
+            | Patchbay_engine.Gate_shuts -> ()
+            | Patchbay_engine.Gate_unread ->
+                if not (hold_idle_signal ~base_path group_id true) then
+                  Log.Keeper.warn
+                    "patchbay_runtime: all_idle of group %s is held back: the \
+                     declaration of %s was not read"
+                    (Patchbay_first_class.slug_to_string group_id)
+                    (String.concat ", " hidden))
+        members
 
 (* ------------------------------------------------------------------------- *)
 (* A connector user's message, and the answer to it                             *)
@@ -2556,33 +2598,49 @@ type schedule_tick =
       wake_at : float;
       settle : Patchbay_passage.outcome -> unit;
     }
-      (* A cable with [wake = now] or [at_tick] joins the schedule to its
-         Keeper's inbox. The scheduler queues the occurrence itself, as it
-         does for a schedule no patch routes: the row keeps the schedule's
-         reply destination, and the next occurrence waits while the Keeper
-         still holds this one. [wake_at] is when the cable lets the turn
-         open: the time the occurrence was due, or the Keeper's first tick
-         boundary after it. [settle] writes what the scheduler's queueing
-         came to on the lines of the cables. *)
-  | Tick_only of { deliver : unit -> (unit, string) result }
-      (* No such cable. [deliver] routes the tick as any other event: a
-         [carry] cable adds a row the Keeper reads at its next turn. A row
-         the Keeper's queue refused answers [Error], and the occurrence is
-         for one Keeper, so it stays with the scheduler. *)
+      (* A cable that wakes joins the schedule to the inbox of an operator's
+         Keeper. The scheduler queues the occurrence itself, as it does for a
+         schedule no patch routes: the row keeps the schedule's reply
+         destination, and the next occurrence waits while the Keeper still
+         holds this one. [wake_at] is when the cable lets the turn open: the
+         time the occurrence was due, or the Keeper's first tick boundary
+         after it. [settle] writes what the scheduler's queueing came to on
+         the lines of the cables. *)
+  | Tick_only of { deliver : unit -> (bool, string) result }
+      (* No cable wakes the Keeper, or the Keeper belongs to a person.
+         [deliver] routes the tick as any other event: the cable adds a row
+         with its own wake and the verdict on its patch, for which alone a
+         person's Keeper opens a turn. It answers whether the Keeper has the
+         row. A row the Keeper's queue refused answers [Error], and the
+         occurrence is for one Keeper, so it stays with the scheduler. *)
 
-let reply_needs_active_cable =
-  "Connect the schedule to its Keeper inbox with wake = now or at_tick to \
-   retain the reply destination"
+type schedule_tick_refusal =
+  | Tick_not_decided of string
+  | Reply_needs_a_waking_cable
+  | Reply_has_no_row
+
+let schedule_tick_refusal_to_string = function
+  | Tick_not_decided detail -> detail
+  | Reply_needs_a_waking_cable ->
+      "Connect the schedule to its Keeper inbox with wake = now or at_tick to \
+       retain the reply destination"
+  | Reply_has_no_row ->
+      "The schedule answers in the conversation it was made in. Its Keeper \
+       belongs to a person and takes a schedule only as the row of a cable, \
+       which does not keep that place. Make the schedule outside a \
+       conversation, for example on the dashboard"
 
 (* Reads the patches and decides, and delivers nothing: the scheduler asks
    before it claims an occurrence and again when it does. The tick's id
    comes from the occurrence, and a Keeper takes an event id once, looked
    for from the day the occurrence was due. [needs_reply] says the schedule
-   names where its result goes; only the scheduler's own row carries that,
-   so with no cable that wakes the answer is [Error]. *)
+   names where its result goes. Who queues the row is the law's answer
+   ({!Patchbay_loop_laws.Tick.writer_of}). *)
 let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
     ~occurrence_id ~keeper_name ~message ~needs_reply =
-  if Shutdown.is_shutting_down_global () then Error server_stopping
+  let module Tick = Patchbay_loop_laws.Tick in
+  if Shutdown.is_shutting_down_global () then
+    Error (Tick_not_decided server_stopping)
   else
     match
       plan ~config ~now ~happened_at:due_at ~subject_owner:Owner_in_backlog
@@ -2590,12 +2648,13 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
            (Schedule_due { schedule_id; occurrence_id; keeper_name; message }))
     with
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception exn -> Error (Printexc.to_string exn)
-    | { unread = _ :: _ as unread; _ } -> Error (patches_unread_detail unread)
+    | exception exn -> Error (Tick_not_decided (Printexc.to_string exn))
+    | { unread = _ :: _ as unread; _ } ->
+        Error (Tick_not_decided (patches_unread_detail unread))
     | pass -> (
         (* The engine merges the cables that carry one event to one Keeper
-           into one wake, so at most one effect is the scheduler's. *)
-        let scheduler's = function
+           into one wake, so at most one effect wakes for the tick. *)
+        let waking = function
           | Patchbay_engine.Wake_keeper
               { keeper_name = name
               ; wake
@@ -2637,11 +2696,16 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
           | Patchbay_engine.Trigger_patch_walk _ ->
               None
         in
-        match List.find_map scheduler's pass.effects with
-        | Some (wake_at, record) ->
+        match
+          Tick.writer_of
+            (List.find_map waking pass.effects)
+            needs_reply
+            (pass.receiver keeper_name)
+        with
+        | Tick.Scheduler_writes (wake_at, record) ->
             let others =
               List.filter
-                (fun effect_ -> Option.is_none (scheduler's effect_))
+                (fun effect_ -> Option.is_none (waking effect_))
                 pass.effects
             in
             Ok
@@ -2664,19 +2728,24 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
                            in
                            ());
                  })
-        | None ->
-            if needs_reply then Error reply_needs_active_cable
-            else
-              Ok
-                (Tick_only
-                   {
-                     deliver =
-                       (fun () ->
-                         (* The pass was read when the tick was decided,
-                            with every patch read. *)
-                         kept_pass ~on_refusal:Keep_every_refusal (fun () ->
-                             pass));
-                   }))
+        | Tick.Cable_writes ->
+            Ok
+              (Tick_only
+                 {
+                   deliver =
+                     (fun () ->
+                       (* The pass was read when the tick was decided, with
+                          every patch read. A schedule's cable ends at a
+                          Keeper's inbox, and the engine hands a tick to its
+                          own Keeper alone, so any row is that Keeper's. *)
+                       kept_pass_outcomes ~on_refusal:Keep_every_refusal
+                         (fun () -> pass)
+                       |> Result.map (List.exists left_a_row));
+                 })
+        | Tick.Owner_not_read ->
+            Error (Tick_not_decided (refusal_detail Await_owner))
+        | Tick.Reply_needs_a_waking_cable -> Error Reply_needs_a_waking_cable
+        | Tick.Reply_has_no_row -> Error Reply_has_no_row)
 
 (* A Task row's flaw progress as the Patchbay hears it: its kind, without the
    baseline's flaws. *)

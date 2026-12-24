@@ -40,6 +40,11 @@ val task_verdict_wake_policy :
   input_kind:input_kind -> Masc_domain.completion_authority -> stimulus_wake_policy
 (** Use the verdict's recorded authority when choosing its wake timing. *)
 
+val cancellation_wake_policy : Keeper_heartbeat_laws.canceller -> stimulus_wake_policy
+(** When a Task cancellation wakes the Keeper that filed the Task: [Now] for an
+    operator and for an agent that is no Keeper, [At_tick] for a Keeper and for
+    the system. *)
+
 val urgency_of_stimulus_wake_policy :
   stimulus_wake_policy -> Keeper_event_queue.urgency
 

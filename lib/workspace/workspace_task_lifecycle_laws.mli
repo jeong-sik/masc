@@ -167,4 +167,22 @@ module Rejection :
     ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> bool ->
     VerdictConfirmation.evidence -> 'a1 list -> 'a1 list -> ('a1 list * 'a1
     list) option
+
+  type 'detail conflict =
+  | Several_relations
+  | Relation_of_an_alias
+  | Payload_differs
+  | Not_its_owner
+  | Task_unread of 'detail
+
+  type 'detail standing =
+  | Current
+  | Obsolete
+  | Undecided of 'detail conflict
+
+  val recheck :
+    ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> bool) -> 'a1 selection ->
+    (bool, 'a2) outcome -> 'a2 standing
+
+  val retired_by : action -> bool
  end

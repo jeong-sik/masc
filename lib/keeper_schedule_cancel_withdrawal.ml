@@ -4,16 +4,6 @@ module Store = Schedule_store
 
 open Result.Syntax
 
-let matches schedule_id (source : Keeper_event_queue.stimulus) =
-  match source.payload with
-  | Schedule_due wake -> String.equal schedule_id wake.schedule_id
-  | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
-  | Connector_attention _ | Hitl_resolved _ | Ask_answered _
-  | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
-  | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> false
-;;
-
 let discover ~base_path ~check =
   let discovery = Persistence.discover_keeper_names_with_durable_state ~base_path in
   match discovery.issues with
@@ -24,7 +14,7 @@ let discover ~base_path ~check =
     Error (Store.Invalid_keeper_directory { check; directory_entry; detail })
 ;;
 
-let inspect ~base_path ~schedule_id ~check keeper_name =
+let inspect ~base_path ~of_schedule ~check keeper_name =
   let* view =
     Persistence.delivery_view_result ~base_path ~keeper_name ~order:`Queue
     |> Result.map_error (fun detail -> Store.Keeper_queue_unreadable { check; keeper_name; detail })
@@ -33,7 +23,7 @@ let inspect ~base_path ~schedule_id ~check keeper_name =
     List.exists
       (fun (entry : State.outbox_entry) ->
          match entry.receipt.transition with
-         | Transfer_accepted transfer -> matches schedule_id transfer.source
+         | Transfer_accepted transfer -> of_schedule transfer.source
          | Cancel_accepted _ | Ack_source_terminal _ -> false)
       (State.transition_outbox view.state)
   in
@@ -41,7 +31,7 @@ let inspect ~base_path ~schedule_id ~check keeper_name =
   then Error (Store.Keeper_transfer_pending { check; keeper_name })
   else
     match List.find_opt (fun ((s : State.pending_selection), _) ->
-      matches schedule_id s.source) view.held with
+      of_schedule s.source) view.held with
     | Some (_, detail) -> Error (Store.Keeper_queue_unreadable { check; keeper_name; detail })
     | None -> Ok view.deliverable
 ;;
@@ -56,12 +46,20 @@ let run config (request : Schedule_domain.schedule_request)
      refusal, and partial withdrawals remain durable if a later step fails. *)
   let base_path = config.Workspace.base_path in
   let schedule_id = request.schedule_id in
+  let* of_schedule =
+    Keeper_schedule_row.left_by config
+      ~covers:(fun ~schedule_instance_id:(_ : string) ~schedule_id:row ->
+        String.equal schedule_id row)
+    |> Result.map_error (fun detail ->
+      Store.Discovery_unavailable
+        { check = Store.Before_withdrawal; directory_entry = None; detail })
+  in
   let* owners = discover ~base_path ~check:Store.Before_withdrawal in
   let* () =
     List.fold_left
       (fun result keeper_name ->
          let* () = result in
-         inspect ~base_path ~schedule_id ~check:Store.Before_withdrawal keeper_name
+         inspect ~base_path ~of_schedule ~check:Store.Before_withdrawal keeper_name
          |> Result.map (fun _ -> ()))
       (Ok ()) owners
   in
@@ -85,9 +83,9 @@ let run config (request : Schedule_domain.schedule_request)
   List.fold_left
     (fun result keeper_name ->
        let* () = result in
-       let* pending = inspect ~base_path ~schedule_id ~check:Store.After_withdrawal keeper_name in
+       let* pending = inspect ~base_path ~of_schedule ~check:Store.After_withdrawal keeper_name in
        if List.exists (fun (selection : State.pending_selection) ->
-           matches schedule_id selection.source) pending
+           of_schedule selection.source) pending
        then Error (Store.Keeper_wake_still_pending { keeper_name })
        else Ok ())
     (Ok ()) owners

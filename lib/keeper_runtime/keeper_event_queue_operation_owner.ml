@@ -41,7 +41,7 @@ let witness ~keeper_name (w : State.projected_disposition_witness) =
   match w.kind with
   | Projected_cancel _ ->
     cancellation ~keeper_name id (fun () ->
-      w.source_kind = Source_schedule_due
+      State.schedule_can_leave w.source_kind
       && String.equal id (Id.schedule ~keeper_name ~admitted_revision:w.source_incarnation
                             ~source_ref:w.source_ref))
   | Projected_transfer {from_keeper; to_keeper; _} ->

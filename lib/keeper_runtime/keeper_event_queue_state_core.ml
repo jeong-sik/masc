@@ -1357,11 +1357,22 @@ let schedule_cancel_operation_id ~keeper_name ~admitted_revision source =
     ~source_ref:(source_snapshot_ref source)
 ;;
 
+(* The scheduler queues an occurrence as a row of its own, or a cable carries
+   its tick. *)
+let schedule_can_leave = function
+  | Source_schedule_due | Source_patchbay_event -> true
+  | Source_board_signal | Source_board_attention | Source_bootstrap
+  | Source_connector_attention | Source_hitl_resolved | Source_ask_answered
+  | Source_completion_authority_rejected | Source_task_outcome | Source_task_cancelled
+  | Source_workspace_message | Source_delegate_completed | Source_composition_completed
+  | Source_fork_completed | Source_check_run_finished | Source_tool_result_ready -> false
+;;
+
 let is_schedule_cancel_cancellation
       ~keeper_name
       (cancellation : accepted_cancellation)
   =
-  projected_source_kind cancellation.source.payload = Source_schedule_due
+  schedule_can_leave (projected_source_kind cancellation.source.payload)
   && String.equal
     cancellation.operator_operation_id
     (schedule_cancel_operation_id

@@ -1277,7 +1277,7 @@ let backlog_of_yojson = function
     in
     let pending_result =
       match pending_fields with
-      | [] -> Ok []
+      | [] -> Error "missing backlog.pending_completion_rejections field"
       | [ _, value ] -> completion_rejections_of_yojson ~field:"pending_completion_rejections" value
       | _ -> Error "duplicate backlog.pending_completion_rejections field"
     in
@@ -1285,7 +1285,7 @@ let backlog_of_yojson = function
       List.partition (fun (name, _) -> String.equal name "delivered_completion_rejections") fields
     in
     let delivered_result = match delivered_fields with
-      | [] -> Ok []
+      | [] -> Error "missing backlog.delivered_completion_rejections field"
       | [ _, value ] -> completion_rejections_of_yojson ~field:"delivered_completion_rejections" value
       | _ -> Error "duplicate backlog.delivered_completion_rejections field" in
     let approval_fields, fields =
@@ -1362,7 +1362,7 @@ let backlog_of_yojson = function
        Error "backlog.last_updated must be a non-blank string"
      | _ ->
        Error
-         "backlog requires tasks, last_updated, positive version, delivered rejection state and optional delivery lists")
+         "backlog requires tasks, last_updated, positive version, both completion rejection lists and optional delivery lists")
   | other ->
     Error
       (Printf.sprintf

@@ -60,6 +60,10 @@ Print Assumptions Rejection.replacement_survives.
 Print Assumptions Rejection.unconfirmed.
 Print Assumptions Rejection.no_overwrite.
 Print Assumptions Rejection.single_receipt.
+Print Assumptions Rejection.the_lists_hold_the_unanswered_rejection.
+Print Assumptions Rejection.a_missing_relation_was_answered.
+Print Assumptions Rejection.a_queued_rejection_is_dropped_iff_it_was_answered.
+Print Assumptions Rejection.an_unanswered_rejection_keeps_its_task_in_progress.
 Print Assumptions Composition.task_projection.
 Print Assumptions Composition.goal_projection.
 Print Assumptions Composition.one_link.

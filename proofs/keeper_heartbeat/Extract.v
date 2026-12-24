@@ -19,5 +19,6 @@ Extraction "keeper_heartbeat_laws.ml"
   sender_of_authority
   stimulus_wake_policy_of
   task_verdict_wake_policy
+  cancellation_wake_policy
   effective_idle_stage
   next_self_wake_stage.

@@ -1,5 +1,5 @@
 (* A settings file that the server refuses and that has no order in it: the
-   screen says why, above the offer of a first model, and that one repairs it. *)
+   screen says why, and a new order or a model account repairs it. *)
 
 open Masc_tui_core
 open Masc_tui_term
@@ -52,11 +52,12 @@ let read ~services =
   | Ok settings -> settings
   | Error message -> Alcotest.fail message
 
-let shown ~services =
-  let store, _ =
-    Models_store.arrived ~now:0. ~observed_at:Clock.Mono.zero (read ~services)
-      Models_store.empty
-  in
+let opened ~services =
+  fst
+    (Models_store.arrived ~now:0. ~observed_at:Clock.Mono.zero (read ~services)
+       Models_store.empty)
+
+let shown store =
   let grid = Cell_grid.create ~cols:160 ~rows:40 in
   Screen_models.draw grid
     ~rect:(Rect.make ~x:0 ~y:0 ~w:160 ~h:40)
@@ -69,15 +70,18 @@ let shown ~services =
     store;
   String.concat "\n" (List.init (Cell_grid.rows grid) (row_text grid))
 
-let test_the_refusal_comes_first () =
+let test_it_says_why_and_has_the_keys_that_repair_it () =
   List.iter
-    (fun (services, offer) ->
-      let text = shown ~services in
-      let place words = Astring.String.find_sub ~sub:words text in
-      match place why, place offer with
-      | Some reason, Some offer -> Alcotest.(check bool) "why comes first" true (reason < offer)
-      | None, _ | _, None -> Alcotest.failf "the reason or %S is missing in:\n%s" offer text)
-    [ ("[]", "No model account is connected yet"); (an_account, "make the first one") ]
+    (fun services ->
+      let store = opened ~services in
+      let text = shown store in
+      if not (Astring.String.is_infix ~affix:why text) then
+        Alcotest.failf "the reason is missing in:\n%s" text;
+      let keys = List.map fst (Models_keys.hints store).anywhere in
+      List.iter
+        (fun key -> Alcotest.(check bool) (key ^ " is there") true (List.mem key keys))
+        [ "a"; "n" ])
+    [ "[]"; an_account ]
 
 let test_the_first_order_repairs_the_file () =
   let sent changes =
@@ -105,7 +109,8 @@ let () =
     [
       ( "the screen",
         [
-          Alcotest.test_case "the refusal comes first" `Quick test_the_refusal_comes_first;
+          Alcotest.test_case "it says why and has the keys that repair it" `Quick
+            test_it_says_why_and_has_the_keys_that_repair_it;
           Alcotest.test_case "the first order repairs the file" `Quick
             test_the_first_order_repairs_the_file;
         ] );

@@ -286,17 +286,16 @@ let named ~ko ~en names =
   [ Say.make ~ko:(Printf.sprintf "%s: %s." ko names) ~en:(Printf.sprintf "%s: %s." en names) ]
 
 let without_order (settings : Wire_models.t) =
+  let names =
+    named ~ko:"모델이 없는 Keeper" ~en:"Keepers without a model"
+      (List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings))
+  in
   match settings.orders with
-  | [] ->
-      [
-        Say.make ~ko:"첫 순서를 만드세요." ~en:"Make the first order.";
-        Say.make ~ko:"모든 Keeper가 그 순서를 씁니다." ~en:"Every Keeper will go by it.";
-      ]
+  | [] -> names
   | _ :: _ ->
       Say.make ~ko:"순서로 옮기면 답할 수 있습니다."
         ~en:"Move them to an order, and they can answer."
-      :: named ~ko:"모델이 없는 Keeper" ~en:"Keepers without a model"
-           (List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings))
+      :: names
 
 let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
   match row with

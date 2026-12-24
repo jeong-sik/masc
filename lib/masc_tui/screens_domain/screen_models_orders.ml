@@ -109,8 +109,7 @@ let lines view =
                 [
                   T.gap margin;
                   T.text Soft
-                    (say view ~ko:"아직 순서가 없습니다. n 을 눌러 첫 순서를 만드세요."
-                       ~en:"There is no order yet. Press n to make the first one.");
+                    (say view ~ko:"아직 순서가 없습니다." ~en:"There are no orders yet.");
                 ];
           };
         ];

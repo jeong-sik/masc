@@ -19,7 +19,7 @@ import './models-connect.css'
  * One session for as long as the component is there. What still runs then ends with it. `unfolded` is the row it begins
  * with, and `account` the one that is to be let in again there.
  */
-export function useConnectSession(unfolded: string | null = null, account: string | null = null): ConnectSession {
+export function useConnectSession(unfolded: string | null, account: string | null): ConnectSession {
   const [session] = useState(() => openConnectSession(connectServer, fetchConnections, unfolded, account))
   useEffect(() => {
     void session.lookAgain()

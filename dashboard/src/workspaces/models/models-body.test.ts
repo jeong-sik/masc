@@ -176,8 +176,10 @@ it('repairs a file that names an order it does not have with one save, which ser
   const keepers = [makeKeeper('planner', null, { followsDefault: true }), makeKeeper('reviewer', null, { followsDefault: false })]
   server.begin(at('r1', { running: false, refusal: 'no order is called "main"', orders: [], defaultOrder: null, keepers }))
   open()
+  await press(screen.getByRole('button', { name: '새 순서' }))
   await pickModel('sol')
   expect(within(editor()).queryByRole('checkbox', { name: /^모든 Keeper/ })).toBeNull()
+  expect(editor().textContent).toContain('모든 Keeper가 이 순서를 씁니다.')
   expect(editor().textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
   server.saves(at('r2'))
   await press(within(editor()).getByRole('button', { name: /^만들기/ }))
@@ -412,12 +414,13 @@ it('says how many Keepers lose a choice of their own to an order for everybody, 
 it.each<[string, Partial<ModelSettings>]>([
   ['no account', { services: [] }],
   ['an account', {}],
-])('says why the server refuses a file with no order in it above the offer of a first model: %s', (_, over) => {
+])('says why the server refuses a file with no order in it, and has the two buttons that repair it: %s', (_, over) => {
   const refusal = 'runtime.toml: [runtime].default: no order is called "main"; the file declares none'
   server.begin(at('r1', { running: false, refusal, orders: [], defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true })], ...over }))
   open()
-  const offer = screen.queryByTestId('models-new-order') ?? screen.getByText('아직 연결한 모델 계정이 없습니다')
-  expect(screen.getByText(refusal).compareDocumentPosition(offer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.getByText(refusal)).toBeTruthy()
+  expect(screen.queryByTestId('models-new-order')).toBeNull()
+  for (const name of ['새 순서', '모델 계정 연결']) expect(screen.getByRole('button', { name })).toBeTruthy()
 })
 
 it('has a corrected file read in by a server that waits for it, before the first order too', async () => {

@@ -137,8 +137,7 @@ val tell : Say.t -> t -> t
 val hush : t -> t
 
 val over : t -> (Wire_models.t * Models_panel.t) option
-(** What is open over the list. [None] while the settings are not read yet.
-    Without an account only the windows that connect one are open. *)
+(** What is open over the list. [None] while the settings are not read yet. *)
 
 val types_text : t -> bool
 (** Whether a letter is text now, not a key. *)

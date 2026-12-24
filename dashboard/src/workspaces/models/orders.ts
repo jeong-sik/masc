@@ -32,13 +32,15 @@ function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) =
   `
 }
 
-/** The form of a new order. It opens by itself where the Keepers wait for a first order, and else when a person asks for it, for one Keeper or for no one in particular. */
-type Adding = { readonly by: 'itself' } | { readonly by: 'person'; readonly keeper: string | null }
+/** The form of a new order, for one Keeper or for no one in particular. */
+interface Adding {
+  readonly keeper: string | null
+}
 
 export function Orders() {
   const { stored, shown, mayChange } = useModels()
   const noteSpot = useNoteSpot()
-  const [adds, setAdds] = useState<Adding | null>(stored.orders.length === 0 ? { by: 'itself' } : null)
+  const [adds, setAdds] = useState<Adding | null>(null)
   /** Orders made here stay in sight, though no Keeper is on them yet. So do those somebody has opened something in. */
   const [kept, setKept] = useState<readonly string[]>([])
   /** Of the folded ones, those that have something open: folding them would throw away what is written there. */
@@ -56,9 +58,8 @@ export function Orders() {
   const isShown = (order: ModelOrder) =>
     kept.includes(firstName(order.name)) || isInUse(shown, order) || isNew(order) || noteSpot === `order ${order.name}`
   const folded = orders.filter((order) => !isShown(order))
-  // What opened by itself, since there was no order, is not needed any more once there is one, unless the person has begun on it.
-  const isMaking = mayChange && adds !== null && (adds.by === 'person' || stored.orders.length === 0)
-  const addFor = (keeper: string) => setAdds({ by: 'person', keeper })
+  const isMaking = mayChange && adds !== null
+  const addFor = (keeper: string) => setAdds({ keeper })
   const card = (order: ModelOrder) => {
     const first = firstName(order.name)
     const hold = (isHeld: boolean) => {
@@ -89,15 +90,13 @@ export function Orders() {
         <span className="mdl-gap" />
         <${ContextCap} />
         ${mayChange && html`
-          <button type="button" className="btn-ghost btn-sm" data-focus-home aria-expanded=${isMaking ? 'true' : 'false'} onClick=${() => setAdds(isMaking ? null : { by: 'person', keeper: null })}>
+          <button type="button" className="btn-ghost btn-sm" data-focus-home aria-expanded=${isMaking ? 'true' : 'false'} onClick=${() => setAdds(isMaking ? null : { keeper: null })}>
             <${ShellIcon} name="plus" size=${13} />${say('새 순서', 'New order')}
           </button>
         `}
       </header>
       ${isMaking && html`<${NewOrder}
-        keeper=${adds.by === 'person' ? adds.keeper : null}
-        onBegun=${() => { if (adds.by === 'itself') setAdds({ by: 'person', keeper: null }) }}
-        onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])}
+        keeper=${adds.keeper} onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])}
       />`}
       ${!isMaking && orders.length === 0 && html`<p className="mdl-hint">${say('아직 순서가 없습니다.', 'There are no orders yet.')}</p>`}
       ${cards}

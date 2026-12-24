@@ -1,6 +1,6 @@
 /** Makes an order: press the models in the order they are called, and save. The name is filled in from the first one. */
 
-import { useId, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { useId, useState, type SyntheticEvent } from 'react'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { landed } from './dragging'
@@ -73,24 +73,24 @@ function EverybodyField({ count, isFirst, isChosen, onChoose }: {
   const areHeld = useAreHeld()
   const released = releasedWords(useModels().stored, false)
   return html`
-    ${!isFirst && html`
-      <label className="mdl-check">
-        <input
-          type="checkbox" checked=${isChosen}
-          onChange=${(event: SyntheticEvent<HTMLInputElement>) => { if (!areHeld) onChoose(event.currentTarget.checked) }}
-        />
-        ${say(`모든 Keeper ${count}명이 이 순서를 씁니다`, `Use it for ${count === 1 ? 'your Keeper' : `all ${count} Keepers`}`)}
-      </label>
-    `}
+    ${isFirst
+      ? html`<p className="mdl-hint">${say('모든 Keeper가 이 순서를 씁니다.', 'Every Keeper goes by it.')}</p>`
+      : html`
+        <label className="mdl-check">
+          <input
+            type="checkbox" checked=${isChosen}
+            onChange=${(event: SyntheticEvent<HTMLInputElement>) => { if (!areHeld) onChoose(event.currentTarget.checked) }}
+          />
+          ${say(`모든 Keeper ${count}명이 이 순서를 씁니다`, `Use it for ${count === 1 ? 'your Keeper' : `all ${count} Keepers`}`)}
+        </label>
+      `}
     ${isChosen && released && html`<p className="mdl-hint">${resolveCopy(released)}</p>`}
   `
 }
 
-export function NewOrder({ keeper, onBegun, onClose, onMade }: {
+export function NewOrder({ keeper, onClose, onMade }: {
   /** The Keeper that is to have it alone. `null` when it is made for no one in particular. */
   readonly keeper: string | null
-  /** The person has pressed or written something in it. */
-  readonly onBegun: () => void
   readonly onClose: () => void
   readonly onMade: (name: string) => void
 }) {
@@ -129,10 +129,7 @@ export function NewOrder({ keeper, onBegun, onClose, onMade }: {
       : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 부릅니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
   }
   return html`
-    <article
-      ref=${card} className="mdl-card" data-testid="models-new-order"
-      onClickCapture=${onBegun} onInputCapture=${onBegun} onKeyDownCapture=${(event: KeyboardEvent) => { if (event.key === 'Enter') onBegun() }}
-    >
+    <article ref=${card} className="mdl-card" data-testid="models-new-order">
       <${StepEditor}
         label=${say('새 순서', 'New order')}
         first=${[]}

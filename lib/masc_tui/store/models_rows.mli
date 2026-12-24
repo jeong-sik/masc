@@ -45,7 +45,7 @@ val folded : folds
 
 val list : folds -> Wire_models.t -> t list
 (** In the order they are drawn: the orders, the accounts, the jobs MASC runs
-    itself. Empty while no account is connected. *)
+    itself. *)
 
 val first : section -> t list -> int option
 (** Where a person starts in a part of the list: below its title. *)

@@ -89,15 +89,9 @@ let close t = { t with panel = None; setback = None }
 let tell told t = { t with told = Some told }
 let hush t = { t with told = None }
 
-(* The others are about something in the list. *)
-let stands_alone : Models_panel.t -> bool = function
-  | Connect _ | Get_in _ | Joining _ | Remove_login _ -> true
-  | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Check _ | Disconnect _ -> false
-
 let over t =
   match t.panel, Observed.to_option t.settings with
-  | Some panel, Some settings when settings.services <> [] || stands_alone panel ->
-      Some (settings, panel)
+  | Some panel, Some settings -> Some (settings, panel)
   | (Some _ | None), (Some _ | None) -> None
 
 let panel_is holds t =

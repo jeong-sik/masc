@@ -7,8 +7,8 @@ import { say } from '../words'
 import { callersIn, FIRST_ORDER, type Put } from './connect-plan'
 import { Press } from './connect-parts'
 
-/** Closes what lies over the orders, and goes to the one of this name. `null` where nothing lies over them. */
-export const ToOrders = createContext<((order: string) => void) | null>(null)
+/** Closes what lies over the orders, and goes to the one of this name. */
+export const ToOrders = createContext<(order: string) => void>(goToOrder)
 
 /**
  * The order it was put into, or else one that calls it, before one that is folded away. While none does it is the
@@ -34,5 +34,5 @@ export function goToOrder(name: string): void {
 
 export function SeeOrders({ order }: { readonly order: string }) {
   const toOrders = useContext(ToOrders)
-  return toOrders && html`<${Press} onPress=${() => toOrders(order)}>${say('순서 보기', 'See the order')}<//>`
+  return html`<${Press} onPress=${() => toOrders(order)}>${say('순서 보기', 'See the order')}<//>`
 }

@@ -123,8 +123,6 @@ let all (store : Models_store.t) =
   | Some (settings, panel), _ ->
       { on_line = Models_panel_keys.bindings store settings panel; on_screen = [] }
   | None, None -> { on_line = []; on_screen = [] }
-  | None, Some ({ services = []; _ } as settings) ->
-      { on_line = stopped store settings @ [ connect ]; on_screen = undo store }
   | None, Some settings ->
       let line =
         match store.place.row with

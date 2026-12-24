@@ -134,7 +134,7 @@ let fold line ~is_open rows = function
   | [] -> []
   | _ :: _ as items -> line :: (if is_open then List.concat_map rows items else [])
 
-let every { unused; off } (settings : Wire_models.t) =
+let list { unused; off } (settings : Wire_models.t) =
   let of_order (o : order) = Order o.name :: steps (In_order o.name) o.steps in
   let of_job (j : job) =
     let below =
@@ -163,10 +163,6 @@ let every { unused; off } (settings : Wire_models.t) =
       List.concat_map of_job (jobs settings).shown;
       List.map of_seat settings.media;
     ]
-
-(* Without an account there is nothing to change yet. *)
-let list folds (settings : Wire_models.t) =
-  match settings.services with [] -> [] | _ :: _ -> every folds settings
 
 let first part rows =
   List.find_index (fun row -> section row = part && not (equal row Context_cap)) rows

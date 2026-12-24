@@ -19,8 +19,9 @@ val create :
     refused; [masc_msx_delete] makes room ({!Msx_lane.save}). *)
 
 val contain :
-  tool_name:string -> start_time:Tool_timing.started -> (unit -> Mcp_protocol.Mcp_types.tool_result) ->
+  tool:Msx_tool.t -> start_time:Tool_timing.started -> (unit -> Mcp_protocol.Mcp_types.tool_result) ->
   Mcp_protocol.Mcp_types.tool_result
 (** The worker's exception boundary, applied to every machine call. An
-    exception raised by the call becomes a runtime failure whose effect is
-    unknown; the process and its machine survive. Cancellation is re-raised. *)
+    exception raised by the call becomes a runtime failure. Its effect is
+    unknown, unless the tool only reads ({!Msx_tool.reads_only}) and so had
+    none. The process and its machine survive. Cancellation is re-raised. *)

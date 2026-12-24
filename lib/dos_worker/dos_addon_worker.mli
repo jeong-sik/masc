@@ -35,9 +35,12 @@ val create :
 
 val contained :
   tool_name:string ->
+  can:Machine_controller_contract.call_effect ->
   (unit -> (Mcp_protocol.Mcp_types.tool_result, string) result) ->
   (Mcp_protocol.Mcp_types.tool_result, string) result
 (** Runs a tool handler and turns an exception it raises into an error result
-    with [Runtime_failure] and [Effect_outcome_unknown], the exception and its
-    backtrace in the structured content. [Eio.Cancel.Cancelled] is re-raised.
+    with [Runtime_failure], the exception and its backtrace in the structured
+    content. [can] is what the handler can change: a call that only reads is
+    told as [Proven_pre_effect], any other as [Effect_outcome_unknown]
+    ({!Machine_pad_laws.ending_of}). [Eio.Cancel.Cancelled] is re-raised.
     Every tool [create] registers with a handler goes through it. *)

@@ -125,6 +125,12 @@ transactions. An end-to-end property needs a theorem relating those values.
 | `runtime_concurrency`, `server_state_product` | [Startup.readiness_barrier](runtime_concurrency/Composition.v) | Bootstrap consumes results for the current batch. Serving and completion of every required task have separate state. |
 | `runtime_concurrency`, `verification_report` | [Observation.rebound_rejects_old_answer](verification_report/Composition.v) | When a recovery notice reaches the client, a response for the old ticket cannot restore freshness. Notification delivery is an assumption. |
 
+## The shared DOS machine
+
+| Decision suites | Witness | Product boundary |
+| --- | --- | --- |
+| `machine_pad`, `dos_saves` | [who_may_have_moved_the_machine_holds_it](dos_saves/Composition.v) | One call moves the pad, the machine and its two autosave files under one lock in `lib/dos_lane/dos_lane.ml`. `Dos_lane.reach` says how far a call got that failed, and `ending_of` makes of that both what the pad becomes and what the caller is told. A caller who is told that nothing happened finds the game and both files as they were ([a_call_told_nothing_left_the_game_and_its_files](dos_saves/Composition.v)). The mark that a restart reads is as it was too, or the caller hears that it is gone ([a_lost_mark_is_told](dos_saves/Composition.v)); this needs a disk on which a deed that failed did not happen after all. [a_save_goes_only_in_its_players_turn](dos_saves/Composition.v) names the player whose call wrote over a save. The lane keeps one condition: a failure after the guest ran is `Guest_fault` or an exception, and any other error leaves before the machine changes. For an exception in a call that can change something `lib/dos_worker/dos_addon_worker.ml` tells the caller, and it says "may have moved" also when the call had not begun; the pad is then as the lane found it. |
+
 ## Radio
 
 | Decision suites | Witness | Product boundary |

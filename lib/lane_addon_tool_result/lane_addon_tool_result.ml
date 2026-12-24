@@ -7,6 +7,10 @@ let field class_ disposition =
 
 let of_failure class_ disposition = `Assoc [field class_ disposition]
 
+let effect_told : Machine_pad_laws.ending -> Tool_result.failure_effect_disposition = function
+  | Machine_pad_laws.Nothing_happened -> Tool_result.Proven_pre_effect
+  | Machine_pad_laws.Ran -> Tool_result.Effect_outcome_unknown
+
 let metadata result =
   let fields = match Tool_result.metadata result with
     | Some (`Assoc fields) -> List.filter (fun (name, _) -> name <> key) fields

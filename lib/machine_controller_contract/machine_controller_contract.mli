@@ -69,7 +69,7 @@ type controller_need =
 val controller_need : dos_tool -> controller_need
 
 (** What a call leaves behind in the worker. *)
-type call_effect =
+type call_effect = Machine_pad_laws.call_effect =
   | Reads_only
       (** changes nothing the worker holds, so the worker's last observation
           still shows the machine after the call *)
@@ -79,8 +79,9 @@ type call_effect =
           a line to the activity feed the observation carries. *)
 
 val call_effect : dos_tool -> call_effect
-(** The DOS worker derives both its MCP [annotations.readOnlyHint] and the
-    observation effect it declares to the host from this one value. *)
+(** The DOS worker derives its MCP [annotations.readOnlyHint], the observation
+    effect it declares to the host, and what it says of a call that raised
+    ({!Machine_pad_laws.ending_of}) from this one value. *)
 
 (** {1 Screen errors}
 

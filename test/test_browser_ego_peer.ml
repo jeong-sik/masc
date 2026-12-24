@@ -660,7 +660,8 @@ let test_effects_answer_what_happened () =
    | Error _ -> fail "open_tab failed");
   check string "the url reaches the script" "https://slack.com/" (text (field "url" (last ()).args));
   check (float 0.) "open_tab uses the SDK-owned runner" 0. (last ()).window_s;
-  reply := (fun _ -> refused "the page budget is reached");
+  reply := (fun _ -> answered (obj ["refused",str "the page budget is reached";
+    "targetsBefore",`List [str "T1"];"targetsAfter",`List [str "T1"]]));
   check string "a page ego would not create" "before effect"
     (failure_kind (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/"))));
   reply := (fun _ -> answered (obj ["label",str "p5";"error",str "page.goto failed: net::ERR_NAME_NOT_RESOLVED";
@@ -3023,6 +3024,58 @@ let test_sdk_timed_navigation_waits_the_reply_window () =
   check string "a new tab's first move waits the command's reply window"
     (waits "goto" (Lane.Page_act open_tab)) (seen Live.Page_act (act_args open_tab))
 
+(* A peer whose [step] scripts run in node against [space], as much of ego's
+   SDK as the script uses. *)
+let peer_in_node ~step ~space =
+  let run ~window_s script = match (sent_of ~window_s script).step with
+    | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
+    | "tabs.list" -> answered (`List [tab_row ~label:(str "p1") ~target:"T1" ~title:"A" ~url:"https://a.test/" ~active:true ()])
+    | asked when String.equal asked step -> Ok (in_node (!space ^ script))
+    | other -> failf "unexpected step %s" other in
+  match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now
+      ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+  | Ok peer -> ignore (dispatch peer Live.Tabs_list (obj [])); peer
+  | Error detail -> fail detail
+
+(* ego may throw for a new tab after it made it. Only a Space without a tab
+   that was not there before is told as nothing done. *)
+let test_a_new_tab_that_threw_is_told_by_the_tabs_there () =
+  let space = ref "" in
+  let peer = peer_in_node ~step:"page.open" ~space in
+  let opening ~tabs ~new_page =
+    space := Printf.sprintf {js|
+const rows = [{targetId: "T1"}];
+const taskSpace = async () => ({ownership: "agent", tabs: async () => { %s }, newPage: async () => { %s }});
+|js} tabs new_page;
+    dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://c.test/")) in
+  check string "a refusal that made no tab keeps ego's words" "Page budget reached"
+    (before_effect "a refused tab" (opening ~tabs:"return rows;" ~new_page:{|throw new Error("Page budget reached");|}));
+  (match opening ~tabs:"return rows;" ~new_page:{|rows.push({targetId: "T2"}); throw new Error("Timeout exceeded");|} with
+   | Error (Live.Outcome_unknown detail) ->
+     check bool "a tab that was made is not denied" true
+       (contains detail "Timeout exceeded" && contains detail "list this connection's tabs before opening another")
+   | other -> failf "a tab made before the throw was %s" (failure_kind other));
+  check string "tabs that were not read prove nothing" "unknown"
+    (failure_kind (opening ~tabs:{|throw new Error("no listing");|} ~new_page:{|throw new Error("Page budget reached");|}))
+
+(* The first CDP call of an emulation may have taken effect when it throws. *)
+let test_an_emulation_call_that_threw_is_not_told_as_nothing_done () =
+  let peer = peer_in_node ~step:"page.emulation" ~space:(ref {js|
+const page = {label: "p1",
+  info: async () => ({url: "https://a.test/", title: "A", w: 800, h: 600, sx: 0, sy: 0, pw: 800, ph: 600}),
+  evaluate: async () => ({origin: "https://a.test", locale: "fr-FR", timeZone: "Asia/Seoul", geolocationPermission: "prompt"}),
+  cdp: async () => { throw new Error("Timeout exceeded"); }};
+const taskSpace = async () => ({ownership: "agent", page: () => page,
+  tabs: async () => [{label: "p1", targetId: "T1", openedBy: "agent", url: "https://a.test/", title: "A", active: true}]});
+|js}) in
+  match dispatch peer Live.Page_act (act_args (Lane.Action.On_tab {tab_id=1;
+      interaction=Lane.Action.Set_emulation {geolocation=None;locale=Some "fr-FR";timezone=None}})) with
+  | Error (Live.Observed_failure {disposition=Live.Uncertain;message;receipt}) ->
+    check bool "the failed call and what to read" true
+      (contains message "locale: Timeout exceeded" && contains message "read its environment");
+    check string "no step is confirmed" "[]" (Yojson.Safe.to_string (field "applied" receipt))
+  | other -> failf "an emulation call that threw was %s" (failure_kind other)
+
 (* A step arms its tab's download wait and acts through one Page handle. The
    stand-in hands out a new handle for every task.page call, as ego's lazy
    handles are distinct objects, and names the handle each call went
@@ -4925,6 +4978,8 @@ let () =
       test_case "effects answer what happened" `Quick test_effects_answer_what_happened;
       test_case "history moves one entry and waits for it" `Quick test_history_moves_one_entry;
       test_case "SDK-timed navigation waits the command's reply window" `Quick test_sdk_timed_navigation_waits_the_reply_window;
+      test_case "a new tab that threw is told by the tabs there" `Quick test_a_new_tab_that_threw_is_told_by_the_tabs_there;
+      test_case "an emulation call that threw is not told as nothing done" `Quick test_an_emulation_call_that_threw_is_not_told_as_nothing_done;
       test_case "a snapshot reads ego's own tree" `Quick test_a_snapshot_reads_egos_own_tree;
       test_case "dialog inventory and answers do not require info" `Quick test_dialog_inventory_and_answers_do_not_require_info;
       test_case "an input that opens a dialog answers with it" `Quick test_an_input_that_opens_a_dialog_answers_with_it;

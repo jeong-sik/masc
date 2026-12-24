@@ -35,6 +35,15 @@ let reject ?(data = `Null) ~tool_name ~start_time message =
     ~effect_disposition:Tool_result.Proven_pre_effect ~start_time ~data message
 ;;
 
+(* A read that failed. It is the server's failure and not the caller's, and it
+   changed nothing. *)
+let read_failed ?(data = `Null) ~tool_name ~start_time message =
+  Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure
+    ~effect_disposition:
+      (Lane_addon_tool_result.effect_told (Machine_pad_laws.ending_of Reads_only Broke_off))
+    ~start_time ~data message
+;;
+
 (* The machine pads its text page to a full grid, 80x25 or 40x25 by video
    mode, all U+0020 where nothing was written. A graphics mode leaves the
    text page as it was, which for a game that never wrote text is a blank
@@ -452,6 +461,34 @@ let would_discard_previous ~tool_name ~start_time
   reject ~tool_name ~start_time ~data:(`Assoc data) message
 ;;
 
+(* Whether the caller can ask in another way, or the machine or a file failed
+   under a call that was right. *)
+let class_of : Dos_lane.error -> Tool_result.tool_failure_class = function
+  | Dos_lane.Activity_disabled | Dos_lane.Activity_unobserved | Dos_lane.No_machine
+  | Dos_lane.Invalid_request _ | Dos_lane.Held_by _ | Dos_lane.Other_program _
+  | Dos_lane.Would_discard_previous_autosave _
+  | Dos_lane.No_room (Machine_checkpoint.Full _)
+  | Dos_lane.Checkpoint_refused
+      ( Machine_checkpoint.No_slot _ | Machine_checkpoint.Other_machine _
+      | Machine_checkpoint.Other_format _ ) ->
+    Tool_result.Workflow_rejection
+  | Dos_lane.Unreadable _ | Dos_lane.Guest_fault _ | Dos_lane.Mark_gone _
+  | Dos_lane.Unsaveable _
+  | Dos_lane.No_room (Machine_checkpoint.Uncounted _)
+  | Dos_lane.Checkpoint_refused
+      (Machine_checkpoint.Corrupt _ | Machine_checkpoint.Unreadable _) ->
+    Tool_result.Runtime_failure
+;;
+
+(* The lane says how far the call got, and what its caller is told of the
+   effect follows from that alone. *)
+let of_lane_error ~tool_name ~start_time error =
+  let ending = Machine_pad_laws.ending_of Changes_state (Dos_lane.reach error) in
+  Tool_result.make_err ~tool_name ~class_:(class_of error)
+    ~effect_disposition:(Lane_addon_tool_result.effect_told ending) ~start_time
+    (Dos_lane.error_to_string error)
+;;
+
 (* [png] adds the frame for a model that reads images: the observation's text,
    then the PNG. A caller that shows only text still has the whole observation
    in [data]. *)
@@ -473,27 +510,12 @@ let of_lane ?(extra = []) ?png ~base_path ~tool_name ~start_time
   | Error Dos_lane.No_machine -> no_machine ~extra ~base_path ~tool_name ~start_time
   | Error (Dos_lane.Would_discard_previous_autosave discard) ->
     would_discard_previous ~tool_name ~start_time discard
-  | Error ((Dos_lane.Activity_disabled | Dos_lane.Activity_unobserved) as error) ->
-    Tool_result.make_err ~tool_name ~class_:Tool_result.Workflow_rejection
-      ~effect_disposition:Tool_result.Proven_pre_effect ~start_time
-      (Dos_lane.error_to_string error)
-  | Error (Dos_lane.No_room (Machine_checkpoint.Uncounted _) as e) ->
-    Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure
-      ~effect_disposition:Tool_result.Proven_pre_effect ~start_time
-      (Dos_lane.error_to_string e)
   | Error
-      (( Dos_lane.Invalid_request _ | Dos_lane.Held_by _ | Dos_lane.Other_program _
-       | Dos_lane.No_room (Machine_checkpoint.Full _)
-       | Dos_lane.Checkpoint_refused
-           ( Machine_checkpoint.No_slot _ | Machine_checkpoint.Other_machine _
-           | Machine_checkpoint.Other_format _ ) ) as e) ->
-    reject ~tool_name ~start_time (Dos_lane.error_to_string e)
-  | Error
-      (( Dos_lane.Unreadable _ | Dos_lane.Guest_fault _ | Dos_lane.Unsaveable _
-       | Dos_lane.Checkpoint_refused
-           (Machine_checkpoint.Corrupt _ | Machine_checkpoint.Unreadable _) ) as e) ->
-    Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time
-      (Dos_lane.error_to_string e)
+      (( Dos_lane.Activity_disabled | Dos_lane.Activity_unobserved | Dos_lane.Invalid_request _
+       | Dos_lane.Unreadable _ | Dos_lane.Held_by _ | Dos_lane.Guest_fault _
+       | Dos_lane.Mark_gone _ | Dos_lane.Unsaveable _ | Dos_lane.Checkpoint_refused _
+       | Dos_lane.Other_program _ | Dos_lane.No_room _ ) as error) ->
+    of_lane_error ~tool_name ~start_time error
 ;;
 
 let of_lane_run ?(extra = []) ~base_path ~tool_name ~start_time
@@ -868,8 +890,8 @@ let handle_load ~tool_name ~start_time ~base_path ~agent_name args =
          ()
      | Error reason ->
        Log.DosLog.warn "masc_dos_load: the program inventory cannot be listed: %s" reason;
-       Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time
-         ~data:(reject_data_of_fields autosave) "DOS inventory is unavailable")
+       read_failed ~tool_name ~start_time ~data:(reject_data_of_fields autosave)
+         "DOS inventory is unavailable")
   | Some name ->
     let boot =
       match get_string_opt args "boot" with
@@ -1047,13 +1069,9 @@ let handle_inventory_with_read_hooks ~before_program ~before_read ~after_read ~t
            ; ("saved_overlay", `String "applied_on_load")
            ])
          ()
-     | Error () ->
-       Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time
-         "DOS inventory changed during enumeration")
+     | Error () -> read_failed ~tool_name ~start_time "DOS inventory changed during enumeration")
   with
-  | Sys_error _ ->
-    Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time
-      "DOS inventory is unavailable"
+  | Sys_error _ -> read_failed ~tool_name ~start_time "DOS inventory is unavailable"
 ;;
 
 let handle_inventory ~tool_name ~start_time ~base_path =
@@ -1069,7 +1087,7 @@ let handle_eject ~tool_name ~start_time ~agent_name _args =
      | Ok () ->
        Tool_result.make_ok ~tool_name ~start_time
          ~data:(`Assoc [ ("ejected", `Bool true) ]) ()
-     | Error e -> reject ~tool_name ~start_time (Dos_lane.error_to_string e))
+     | Error error -> of_lane_error ~tool_name ~start_time error)
 ;;
 
 (* [to] is parsed with the board's own agent-id rule, so a name that could
@@ -1142,8 +1160,7 @@ let png_fields ~width ~height ~png =
 ;;
 
 let image_capture_failed ~tool_name ~start_time message =
-  Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time
-    ("DOS image capture failed: " ^ message)
+  read_failed ~tool_name ~start_time ("DOS image capture failed: " ^ message)
 ;;
 
 (* The worker returns PNG bytes beside the captured text observation. *)
@@ -1278,12 +1295,13 @@ let handle_peek ~tool_name ~start_time ~base_path args =
           | Dos_lane.Unreadable _
           | Dos_lane.Held_by _
           | Dos_lane.Guest_fault _
+          | Dos_lane.Mark_gone _
           | Dos_lane.Unsaveable _
           | Dos_lane.Checkpoint_refused _
           | Dos_lane.Other_program _
           | Dos_lane.Would_discard_previous_autosave _
-          | Dos_lane.No_room _ ) as e) ->
-       reject ~tool_name ~start_time (Dos_lane.error_to_string e))
+          | Dos_lane.No_room _ ) as error) ->
+       of_lane_error ~tool_name ~start_time error)
 ;;
 
 (* ---------- checkpoints ---------- *)

@@ -1007,18 +1007,29 @@ let navigation_error = function
   | Some (`String error) -> error ^ "; "
   | Some _ | None -> ""
 
-(* ego answers a new page with p<n> active. *)
+(* The ids of the tabs a script listed, or null when ego did not list them. *)
+let tabs_read = function
+  | Some (`List ids) ->
+    let named = List.filter_map (function `String id -> Some id | _ -> None) ids in
+    if List.compare_lengths named ids = 0 then Outcome.Tabs named else Outcome.Tabs_unread
+  | Some _ | None -> Outcome.Tabs_unread
+
+(* ego answers a new page with p<n> active. When it throws instead, nothing
+   says whether it made the tab first, so the script answers the tabs it saw
+   before and after. *)
 let open_tab t url =
   let* () = http_url url in
   let unknown = "a tab may have been opened: list this connection's tabs before opening another" in
   let timeout = navigation_timeout_ms (Browser_lane.Page_act (Browser_lane.Action.Open_tab url)) in
   match run_native_step t ~step:"page.open" ~args:(obj ["url",str url;"timeoutMs",`Int timeout]) (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
+      "  const targets = async () => { try { return (await task.tabs()).map(tab => tab.targetId); } catch (error) { return null; } };";
+      "  const targetsBefore = await targets();";
       "  let page;";
       "  let refused = null;";
       "  try { page = await task.newPage(); } catch (error) { refused = reason(error); }";
       download_watch;
-      "  if (page === undefined) emit({ok: false, before: true, error: refused});";
+      "  if (page === undefined) emit({ok: true, value: {refused, targetsBefore, targetsAfter: await targets()}});";
       "  else {";
       "    args.label = page.label;";
       "    watchDownloads(page, args.label);";
@@ -1030,8 +1041,8 @@ let open_tab t url =
       "  }" ]) with
   | Error failure -> Error (effect_failure ~unknown failure)
   | Ok value ->
-    match field "label" value with
-    | Some (`String label) ->
+    match field "label" value, field "refused" value with
+    | Some (`String label), (None | Some _) ->
       let id = remember t (Managed label) in
       let created started = ["tabId",`Int id;"action",str "open_tab";"created",`Bool true] @ started_fields started in
       let error = field "error" value and tab = listed_tab value and downloads = started_downloads value in
@@ -1048,7 +1059,13 @@ let open_tab t url =
              Printf.sprintf "New tab was opened as tabId %d on this connection. %s%s. %s" id error (started_note ~listed:(Option.is_some tab) id started) retry
            | Ok _, (None | Some _) ->
              Printf.sprintf "New tab was opened as tabId %d on this connection and was not listed afterwards%s; inspect it with this clientId and tabId." id (started_note ~listed:false id started)}))
-    | Some _ | None -> Error (Live.Outcome_unknown ("ego answered the new tab without its page label; " ^ unknown))
+    | (None | Some _), Some (`String refused) ->
+      let refused = head refused in
+      (match Outcome.after_a_new_tab_threw (tabs_read (field "targetsBefore" value)) (tabs_read (field "targetsAfter" value)) with
+       | Nothing_done -> Error (Live.Before_effect refused)
+       | Not_known -> Error (Live.Outcome_unknown (refused ^ "; " ^ unknown)))
+    | (None | Some _), (None | Some _) ->
+      Error (Live.Outcome_unknown ("ego answered the new tab without its page label; " ^ unknown))
 
 (* A step that moves a page answers where the page is now. The script catches
    what the page step threw and reads the tab's row after it, so a failure
@@ -1137,7 +1154,8 @@ let reload t id =
    on the task's; the grant covers every tab of that origin in the operator's
    ego profile. Overrides and grant end with the SDK process that set them
    (sdkProcessStartedAt); clearing restores the overrides and leaves the
-   grant. *)
+   grant. A CDP call that threw may or may not have taken effect, so a failed
+   step answers what was applied before it and never that nothing was done. *)
 let emulation_script = {js|async function(page, args, reason) {
   const read = () => page.evaluate(`(async () => ({
     origin: location.origin,
@@ -1149,9 +1167,7 @@ let emulation_script = {js|async function(page, args, reason) {
   try { before = await read(); }
   catch (error) { return {ok: false, before: true, error: "the page could not be read before emulation: " + reason(error)}; }
   const applied = [];
-  const stop = (step, error, observed) => applied.length === 0 && observed === null
-    ? {ok: false, before: true, error: step + ": " + error}
-    : {ok: true, value: {applied, failed: {step, error}, before, observed}};
+  const stop = (step, error, observed) => ({ok: true, value: {applied, failed: {step, error}, before, observed}});
   const steps = [];
   let canonical = {};
   if (args.clear) {
@@ -1211,8 +1227,9 @@ let emulation_note = function
       a geolocation grant stays until the ego SDK process that gave it ends (sdkProcessStartedAt changes)"
 
 let emulation_receipt ~id ~action ~kind value =
-  let unknown detail = Error (Live.Outcome_unknown (Printf.sprintf
-    "%s; the %s may have changed tab %d: read its environment before another emulation step" detail action id)) in
+  let may_have_changed detail = Printf.sprintf
+    "%s; the %s may have changed tab %d: read its environment before another emulation step" detail action id in
+  let unknown detail = Error (Live.Outcome_unknown (may_have_changed detail)) in
   match value with
   | `Assoc fields ->
     let answered extra = `Assoc ((("action",str action) :: ("tabId",`Int id) :: fields) @ extra) in
@@ -1228,7 +1245,7 @@ let emulation_receipt ~id ~action ~kind value =
          | Some (`String step), Some (`String error) -> Ok (step ^ ": " ^ error)
          | (None | Some _), (None | Some _) -> unknown "ego answered a failed emulation step without its step and error" in
        (match applied with
-        | [] -> Error (Live.Observed_failure {disposition=Live.Uncertain; message; receipt=answered []})
+        | [] -> Error (Live.Observed_failure {disposition=Live.Uncertain; message=may_have_changed message; receipt=answered []})
         | _ :: _ -> Error (Live.Partial_failure {tab_id=id; message; receipt=answered []}))
      | (None | Some _), (None | Some _) -> unknown "ego answered an emulation receipt without its applied steps")
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> unknown "the emulation receipt is not an object"

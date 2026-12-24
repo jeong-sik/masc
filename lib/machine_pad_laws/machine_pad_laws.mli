@@ -111,9 +111,20 @@ val same : string option -> string option -> bool
 val recheck :
   string option -> ask -> admission option -> (unit -> look) -> worker_answer
 
+type call_effect =
+| Reads_only
+| Changes_state
+
+type reach =
+| Not_begun
+| Broke_off
+| Answered
+
 type ending =
 | Ran
 | Nothing_happened
+
+val ending_of : call_effect -> reach -> ending
 
 val after_call : pad -> string -> ask -> ending -> pad
 

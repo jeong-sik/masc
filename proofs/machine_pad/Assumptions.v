@@ -10,6 +10,8 @@ Print Assumptions a_keeper_that_crashed_keeps_the_pad.
 Print Assumptions a_pad_left_behind_is_taken_up.
 Print Assumptions a_free_pad_goes_to_whoever_moves_first.
 Print Assumptions a_call_that_did_nothing_takes_no_pad.
+Print Assumptions nothing_happened_is_true.
+Print Assumptions a_doubt_is_told_only_where_there_is_one.
 Print Assumptions a_pass_reaches_somebody_at_the_machine.
 Print Assumptions a_misspelt_pass_frees_no_pad.
 Print Assumptions a_player_who_left_moves_nothing.

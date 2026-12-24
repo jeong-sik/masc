@@ -42,4 +42,4 @@ val interrupted_batches : Keeper_chat_operation_store.t -> Chat_operation.t list
 
 val release_committed_checkpoints : keeper_name:string -> session_root:string -> Keeper_chat_operation_store.t -> unit
 
-val log_restart_settlement : keeper_name:string -> observations:(Keeper_chat_operation_store.restart_native_call * ('a, 'b) result) list -> interrupted_here:(Keeper_chat_operation_store.restart_native_call -> bool) -> unit
+val log_restart_settlement : keeper_name:string -> observations:(Keeper_chat_operation_settlement.restart_native_call * ('a, 'b) result) list -> interrupted_here:(Keeper_chat_operation_settlement.restart_native_call -> bool) -> unit

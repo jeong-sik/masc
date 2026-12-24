@@ -328,7 +328,7 @@ End Handoff.
     holds it in both cases ([Keeper_fork_order]). The store passes over a row
     that its own phase or receipts block, and a row whose room is held. It
     starts the first row that is left
-    ([Keeper_chat_operation_store.claim_next]).
+    ([Keeper_chat_operation_queue.claim_next]).
 
     The Owner publishes such a scan and gives the free slot to a line with it
     ([Keeper_owner]). The claim scans again and can find other rows and other

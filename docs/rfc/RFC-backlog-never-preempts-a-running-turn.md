@@ -252,7 +252,7 @@ flowchart LR
 
 **안내문과 도구만 두면 도구가 잘 불리지 않는다.** 기억 검색은 도구와 "사실 N개" 안내문이 이미 있는데 도구 호출 276,804건 중 2,201건(0.80%)이다. 도구를 쓴 턴 100개당 검색한 턴은 `claude_code` 1.45 에서 `antigravity` 12.91 까지다(#53438 에서 지운 `RFC-keeper-recall-reaches-the-turn` 의 0절, 2.1절. 지금은 열리지 않는다).
 
-**읽는 길은 이미 있다.** 대기 선택은 `Keeper_registry_event_queue.pending_selections_result` 로, 대기·실행 중인 채팅 입력은 `Keeper_chat_operation_store.inspect_pending_inputs` 로 읽는다. 뒤의 것은 읽기 전용 SQLite 스냅샷이고 claim 하지 않는다. 둘 다 Librarian 이 쓰고 있다(`keeper_librarian_context_io.ml:22-33`). 운영자용 `masc_keeper_waiting_inventory` 는 같은 큐를 행 단위로 투영한다. 행마다 출처(`event_queue_pending`, `chat_operation_queued`, `chat_operation_running` 등), 운영자 문장(`what`), 깨운 쪽(`wake_producer`), 기다린 시각(`since`)이 있다(`server_keeper_waiting_inventory.ml:40-52`).
+**읽는 길은 이미 있다.** 대기 선택은 `Keeper_registry_event_queue.pending_selections_result` 로, 대기·실행 중인 채팅 입력은 `Keeper_chat_operation_inspection.inspect_pending_inputs` 로 읽는다. 뒤의 것은 읽기 전용 SQLite 스냅샷이고 claim 하지 않는다. 둘 다 Librarian 이 쓰고 있다(`keeper_librarian_context_io.ml:22-33`). 운영자용 `masc_keeper_waiting_inventory` 는 같은 큐를 행 단위로 투영한다. 행마다 출처(`event_queue_pending`, `chat_operation_queued`, `chat_operation_running` 등), 운영자 문장(`what`), 깨운 쪽(`wake_producer`), 기다린 시각(`since`)이 있다(`server_keeper_waiting_inventory.ml:40-52`).
 
 **[확인 필요]** 한 턴에 어떤 32개가 admit 되는지(대기 행을 고르는 순서, `pending_frontier_result`)는 읽지 않았다.
 

@@ -148,7 +148,7 @@ let settle_confirmed_empty_if_needed ~base_path ~keepers_dir ~keeper_name
       match Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name with
       | Error _ | Ok (_ :: _) -> false
       | Ok [] ->
-        (match Keeper_chat_operation_store.inspect_pending_inputs ~path:chat_path with
+        (match Keeper_chat_operation_inspection.inspect_pending_inputs ~path:chat_path with
          | Ok (Some []) -> true
          | Ok (Some (_ :: _) | None) | Error _ -> false)
     in

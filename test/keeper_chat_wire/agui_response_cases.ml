@@ -92,7 +92,7 @@ let turns case : (turn_context -> E.keeper_chat_event list) list =
     (* The process stops inside a tool call's arguments, so the turn writes
        no end. The restart puts the operation back in the queue (its native
        call was active), and a cancel settles it there
-       (keeper_chat_operation_store.ml settle_running_without_executor_with_journal_terminal). *)
+       (keeper_chat_operation_settlement.ml settle_running_without_executor_with_journal_terminal). *)
     let occurrence = occurrence ~scope:1 in
     [ (fun ctx ->
         connected

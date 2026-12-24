@@ -112,9 +112,9 @@ let settle_one ~base_path ~keeper_name request_id lost =
     Keeper_owner_registry.settle_lost_receipt ~base_path ~keeper_name ~request_id ~retain
   with
   | Ok
-      ( Keeper_chat_operation_store.Receipt_resolved
-      | Keeper_chat_operation_store.Receipt_already_arrived
-      | Keeper_chat_operation_store.Receipt_without_owner ) -> Ok ()
+      ( Keeper_chat_receipts.Receipt_resolved
+      | Keeper_chat_receipts.Receipt_already_arrived
+      | Keeper_chat_receipts.Receipt_without_owner ) -> Ok ()
   | Error error ->
     Error
       (Printf.sprintf

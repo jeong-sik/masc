@@ -1,5 +1,4 @@
 module Chat_operation = Keeper_chat_operation
-module Chat_operation_store = Keeper_chat_operation_store
 module Operation_id = Chat_operation.Operation_id
 
 type operation_execution =
@@ -130,13 +129,13 @@ let accepted_execution (operation : Chat_operation.t) =
 
 let read_pending_projection store operation_id =
   let open Result.Syntax in
-  let* operations = Chat_operation_store.batch_operations store ~operation_id in
+  let* operations = Keeper_chat_operation_store.batch_operations store ~operation_id in
   match operations with
-  | [] -> Error (Chat_operation_store.Integrity_error "recovery found an empty operation batch")
+  | [] -> Error (Keeper_chat_operation_store.Integrity_error "recovery found an empty operation batch")
   | leader :: _ ->
     match accepted_execution leader with
     | Some (Operation_failed _ | Operation_succeeded _ as execution) ->
       Ok (Some (operation_id, operations, execution))
     | Some Operation_deferred -> Ok None
-    | None -> Error (Chat_operation_store.Integrity_error "operation still Running after recovery")
+    | None -> Error (Keeper_chat_operation_store.Integrity_error "operation still Running after recovery")
 ;;

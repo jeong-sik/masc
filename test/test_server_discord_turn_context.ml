@@ -1423,18 +1423,18 @@ let test_the_next_input_says_the_last_reply_was_not_delivered () =
       let operation_id = ok (Operation.Operation_id.of_string name) in
       ignore
         (stored
-           (Operations.submit store ~now ~operation_id
+           (Keeper_chat_operation_queue.submit store ~now ~operation_id
               ~source:(discord_source_json ~trigger_message_id:"150" ())
               ~input:(input name)));
-      ignore (stored (Operations.claim_next store ~now:(now +. 1.)));
+      ignore (stored (Keeper_chat_operation_queue.claim_next store ~now:(now +. 1.)));
       ignore (stored (finish ~now:(now +. 2.) ~operation_id))
     in
     let failed kind ~now ~operation_id =
-      Operations.fail_running store ~now ~operation_id ~kind ~detail:"its review blocked it"
+      Keeper_chat_operation_settlement.fail_running store ~now ~operation_id ~kind ~detail:"its review blocked it"
         ~outcome_ref:(Some "turn")
     in
     let delivered ~now ~operation_id =
-      Operations.succeed_running store ~now ~operation_id ~outcome_ref:"turn"
+      Keeper_chat_operation_settlement.succeed_running store ~now ~operation_id ~outcome_ref:"turn"
     in
     let host_lines_about_the_reply () =
       match

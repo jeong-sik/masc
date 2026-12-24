@@ -1,5 +1,4 @@
 module Chat_operation = Keeper_chat_operation
-module Chat_operation_store = Keeper_chat_operation_store
 module Operation_id = Chat_operation.Operation_id
 
 type operation_projection =
@@ -47,12 +46,12 @@ let run_operation_store ~label f =
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
     Error
-      (Chat_operation_store.Store_unavailable
+      (Keeper_chat_operation_store.Store_unavailable
          (Printf.sprintf "%s raised: %s" label (Printexc.to_string exn)))
 ;;
 
 let operation_projection_of_inventory ~channel_observation_due ~has_claimable_queued ~next_runtime_retry_wake inventory =
-  { queued_count = inventory.Chat_operation_store.queued_count
+  { queued_count = inventory.Keeper_chat_operation_store.queued_count
   ; oldest_queued_created_at = inventory.oldest_queued_created_at
   ; has_claimable_queued
   ; channel_observation_due
@@ -67,11 +66,11 @@ let operation_projection_of_inventory ~channel_observation_due ~has_claimable_qu
 let read_operation_projection ~meta ~base_path ~keeper operation_store ~now =
   run_operation_store ~label:"keeper chat operation projection" (fun () ->
     let open Result.Syntax in
-    let* inventory = Chat_operation_store.inventory operation_store in
+    let* inventory = Keeper_chat_operation_store.inventory operation_store in
     let stale = ref false in
     let* has_claimable_queued =
-      if inventory.Chat_operation_store.queued_count = 0 then Ok false
-      else Chat_operation_store.has_claimable_queued
+      if inventory.Keeper_chat_operation_store.queued_count = 0 then Ok false
+      else Keeper_chat_operation_queue.has_claimable_queued
         ~may_start:(Keeper_fork_order.may_start ~base_path ~keeper ~meta
           ~unavailable:(fun () -> stale := true)) operation_store ~now
     in
@@ -79,7 +78,7 @@ let read_operation_projection ~meta ~base_path ~keeper operation_store ~now =
        If the deadline passes before the sleeper is armed, the cached deadline
        still schedules an immediate wake instead of disappearing from a scan. *)
     let* next_runtime_retry_wake =
-      Chat_operation_store.next_runtime_retry_wake operation_store ~now
+      Keeper_chat_operation_queue.next_runtime_retry_wake operation_store ~now
     in
     Ok (operation_projection_of_inventory
           ~channel_observation_due:!stale ~has_claimable_queued ~next_runtime_retry_wake inventory))
@@ -94,7 +93,7 @@ let interrupted_batches operation_store interrupted =
       (fun result (operation : Chat_operation.t) ->
          let* reversed = result in
          let* members =
-           Chat_operation_store.batch_operations operation_store
+           Keeper_chat_operation_store.batch_operations operation_store
              ~operation_id:operation.operation_id
          in
          Ok (List.rev_append members reversed))
@@ -116,7 +115,7 @@ let interrupted_batches operation_store interrupted =
    A failed removal is logged the same way; the command result stands. *)
 let release_committed_checkpoints ~keeper_name ~session_root operation_store =
   List.iter (fun released ->
-    let sha256 = (Chat_operation_store.released_reference released).Keeper_checkpoint_ref.sha256 in
+    let sha256 = (Keeper_chat_operation_store.released_reference released).Keeper_checkpoint_ref.sha256 in
     match Keeper_checkpoint_store.release_retained ~session_root released with
     | Ok () -> ()
     | Error Keeper_checkpoint_store.Lock_held_elsewhere ->
@@ -126,7 +125,7 @@ let release_committed_checkpoints ~keeper_name ~session_root operation_store =
     | Error (Keeper_checkpoint_store.Release_failed detail) ->
       Log.Keeper.warn ~keeper_name "released retained checkpoint %s was not removed: %s"
         sha256 detail)
-    (Chat_operation_store.take_released_checkpoints operation_store)
+    (Keeper_chat_operation_store.take_released_checkpoints operation_store)
 ;;
 
 (* What one restart settlement did with the calls it found Active on Running
@@ -137,7 +136,7 @@ let release_committed_checkpoints ~keeper_name ~session_root operation_store =
 let log_restart_settlement ~keeper_name ~observations ~interrupted_here =
   let ids keep =
     List.filter_map
-      (fun ((observed : Chat_operation_store.restart_native_call), _) ->
+      (fun ((observed : Keeper_chat_operation_settlement.restart_native_call), _) ->
          if keep observed
          then Some (`String (Operation_id.to_string observed.operation.operation_id))
          else None)

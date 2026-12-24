@@ -93,14 +93,11 @@ let is_path_under_dir ~dir path =
     || String.starts_with ~prefix:(norm_dir ^ Stdlib.Filename.dir_sep) norm_path
 ;;
 
-let test_home_guard_allowed_value value =
-  Option.bind value String_util.bool_of_word = Some true
-;;
-
 let test_home_isolation_breach ?(read_env = Sys.getenv_opt) path =
   if not (running_under_test_executable ())
   then None
-  else if test_home_guard_allowed_value (read_env test_allow_home_base_path_env)
+  else if
+    Option.bind (read_env test_allow_home_base_path_env) String_util.bool_of_word = Some true
   then None
   else (
     match read_env "HOME" with

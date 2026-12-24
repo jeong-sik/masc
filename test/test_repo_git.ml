@@ -1051,7 +1051,7 @@ let test_a_bounded_read_ends_a_stalled_git () =
        | Error (Repo_git.Read_timed_out _) ->
          Alcotest.(check bool) "returned without waiting the stalled git out" true
            (Unix.gettimeofday () -. started_at < float_of_int stalled_git_sleep_sec)
-       | Error (Repo_git.Read_failed detail) ->
+       | Error (Repo_git.Read_failed detail | Repo_git.Read_too_large detail) ->
          Alcotest.failf "a stalled git read as a failure: %s" detail
        | Ok _ -> Alcotest.fail "a stalled git read as an answer")
 
@@ -1059,8 +1059,8 @@ let test_a_bounded_read_keeps_a_failure_apart () =
   with_fake_git ~stdout:"" ~exit_code:128 (fun cwd ->
       match Repo_git.run_git_within ~timeout_sec:10.0 ~cwd [ "log" ] with
       | Error (Repo_git.Read_failed _) -> ()
-      | Error (Repo_git.Read_timed_out detail) ->
-        Alcotest.failf "a failed git read as a timeout: %s" detail
+      | Error (Repo_git.Read_timed_out detail | Repo_git.Read_too_large detail) ->
+        Alcotest.failf "a failed git read as another error: %s" detail
       | Ok _ -> Alcotest.fail "a failed git read as an answer")
 
 (* Labels of the outcomes that quote [printed_marker], or that accepted what

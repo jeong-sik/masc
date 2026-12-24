@@ -254,15 +254,24 @@ let git_argv ~cwd args =
   in
   "git" :: "-C" :: cwd :: no_repository_programs @ place [] args
 
+(* The parsers below read a cut output as a shorter complete one: a list with
+   entries missing, a blame with lines missing. *)
+let whole_stdout args = function
+  | Process_eio.Untruncated_stdout output -> Stdlib.Ok output
+  | Process_eio.Truncated_stdout _ ->
+    Stdlib.Error
+      (Printf.sprintf "git %s printed more than one process capture keeps"
+         (String.concat " " args))
+
 let run_git_raw ~cwd ?(env = []) ?timeout_sec args : (string, string) result =
   let argv = git_argv ~cwd args in
   let envp = git_env env in
   let status, stdout, stderr =
-    Process_eio.run_argv_with_status_split
+    Process_eio.run_argv_with_status_split_captured_stdout
       ~env:envp ?timeout_sec argv
   in
   match status with
-  | Unix.WEXITED 0 -> Ok stdout
+  | Unix.WEXITED 0 -> whole_stdout args stdout
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
     Error (git_failure_detail args status ~stderr)
 
@@ -272,16 +281,20 @@ let run_git ~cwd ?(env = []) ?timeout_sec args : (string list, string) result =
 type bounded_read_error =
   | Read_timed_out of string
   | Read_failed of string
+  | Read_too_large of string
 
 let run_git_within ~timeout_sec ~cwd args =
   let status, stdout, stderr =
-    Process_eio.run_argv_with_status_split
+    Process_eio.run_argv_with_status_split_captured_stdout
       ~env:(git_env read_only_git_env)
       ~timeout_sec
       (git_argv ~cwd args)
   in
   match Process_eio.exit_reason_of_status status with
-  | Process_eio.Completed 0 -> Stdlib.Ok (split_lines stdout)
+  | Process_eio.Completed 0 ->
+    (match whole_stdout args stdout with
+     | Stdlib.Ok output -> Stdlib.Ok (split_lines output)
+     | Stdlib.Error detail -> Stdlib.Error (Read_too_large detail))
   | Process_eio.Timed_out ->
     Stdlib.Error (Read_timed_out (git_failure_detail args status ~stderr))
   | Process_eio.Completed _ | Process_eio.Signaled _ | Process_eio.Stopped _ ->
@@ -299,13 +312,7 @@ let run_git_read_only_raw ~cwd args =
   in
   match status with
   | Unix.WEXITED 0 ->
-    (match stdout with
-     | Process_eio.Untruncated_stdout output -> Ok output
-     | Process_eio.Truncated_stdout _ ->
-       Error
-         (Output_too_large
-            (Printf.sprintf "git %s printed more than one process capture keeps"
-               (String.concat " " args))))
+    Result.map_error (fun detail -> Output_too_large detail) (whole_stdout args stdout)
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
     Error (Git_failed (git_failure_detail args status ~stderr))
 
@@ -319,18 +326,25 @@ let run_git_yes_or_no ~cwd args =
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
     Stdlib.Error (git_failure_detail args status ~stderr)
 
+(* A command run for its effect. What it prints is not read, so a long print is
+   no failure: a fast-forward prints a line for every file it changed. *)
+let run_git_effect ~cwd ?(env = []) args =
+  let status, _stdout, stderr =
+    Process_eio.run_argv_with_status_split ~env:(git_env env) (git_argv ~cwd args)
+  in
+  match status with
+  | Unix.WEXITED 0 -> Stdlib.Ok ()
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+    Stdlib.Error (git_failure_detail args status ~stderr)
+
 let clone ~repository =
   let open Result.Syntax in
   let* () = validate_argument ~field:"url" repository.url in
   let env = network_git_env in
   let parent_dir = Filename.dirname repository.local_path in
   Fs_compat.mkdir_p parent_dir;
-  match
-    run_git ~cwd:parent_dir ~env
-      ["clone"; "--"; repository.url; repository.local_path]
-  with
-  | Ok _ -> Ok ()
-  | Error msg -> Error msg
+  run_git_effect ~cwd:parent_dir ~env
+    ["clone"; "--"; repository.url; repository.local_path]
 
 (* FETCH_HEAD is used here only at the completion boundary of our own fetch.
    A later unrelated fetch can change its mtime or append old lines, so readers
@@ -380,10 +394,10 @@ let record_target_fetch ~repository =
 
 let fetch ~repository : (string list, string) result =
   let env = network_git_env in
-  match run_git ~env ~cwd:repository.local_path
+  match run_git_effect ~env ~cwd:repository.local_path
           [ "-c"; "fetch.append=false"; "fetch"; "--all" ] with
   | Error msg -> Error msg
-  | Ok _ -> (
+  | Ok () -> (
       (match record_target_fetch ~repository with
        | Ok () -> ()
        | Error message -> Log.Misc.warn "repo target fetch receipt: %s" message);
@@ -404,12 +418,8 @@ let fetch ~repository : (string list, string) result =
 let fast_forward ~repository ~target_ref : (unit, string) result =
   let open Result.Syntax in
   let* () = validate_argument ~field:"target_ref" target_ref in
-  match
-    run_git ~cwd:repository.local_path
-      [ "-c"; "core.hooksPath=/dev/null"; "merge"; "--ff-only"; "--"; target_ref ]
-  with
-  | Ok _ -> Ok ()
-  | Error msg -> Error msg
+  run_git_effect ~cwd:repository.local_path
+    [ "-c"; "core.hooksPath=/dev/null"; "merge"; "--ff-only"; "--"; target_ref ]
 
 let get_branches ~repository =
   match

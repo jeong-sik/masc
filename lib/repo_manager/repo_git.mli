@@ -69,18 +69,22 @@ val run_git :
     not a tree someone else writes. Callers must pass
     argv tokens, never shell text. A failure names the arguments, the exit
     status and standard error, never standard output: a run stopped part-way
-    leaves there what it had read. *)
+    leaves there what it had read. Output that one process capture does not
+    keep whole is a failure as well, here and in every reader below: the part
+    that is kept would read as a complete answer. *)
 
 type bounded_read_error =
   | Read_timed_out of string  (** Git had not finished and was ended. *)
   | Read_failed of string  (** Git did not start, or did not exit 0. *)
+  | Read_too_large of string
+      (** Git printed more than one process capture keeps. *)
 
 val run_git_within :
   timeout_sec:float -> cwd:string -> string list -> (string list, bounded_read_error) result
 (** [run_git] for a reader that takes no lock ([GIT_OPTIONAL_LOCKS=0]) and must
     not wait on a git that hangs: git is ended after [timeout_sec]. The error
-    says whether it ran out of time, so a reader can tell that from a git that
-    answered with a failure. *)
+    says whether it ran out of time or printed too much, so a reader can tell
+    that from a git that answered with a failure. *)
 
 type exact_read_error =
   | Git_failed of string  (** Git did not start, or did not exit 0. *)

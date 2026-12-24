@@ -3572,7 +3572,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
         with_optional_idle_timeout clock
           (window_for_phase config !receive_phase)
           (fun () -> Eio.Buf_read.line reader)
-        |> parse_wire_line
+        |> Runtime_official_client_json.decode_line ~name:__FUNCTION__ parse_wire_line
       with
       | End_of_file ->
         if is_shutting_down ()

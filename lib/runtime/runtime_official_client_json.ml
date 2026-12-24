@@ -1,3 +1,12 @@
+let decode_line ~name decode line =
+  if String.length line < Safe_ops.json_parse_offload_min_bytes
+  then decode line
+  else (
+    match Domain_pool_ref.submit_cpu_or_inline ~name (fun () -> decode line) with
+    | decoded -> decoded
+    | exception Eio.Cancel.Cancelled _ -> decode line)
+;;
+
 module type Error = sig
   type t
 

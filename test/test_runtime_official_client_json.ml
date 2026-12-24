@@ -132,6 +132,58 @@ let test_unbounded_phase_remains_owner_cancellable () =
   check bool "the cancelled operation releases its resources" true !cleaned
 ;;
 
+let decode_line decode line =
+  Runtime_official_client_json.decode_line ~name:"test-client-line" decode line
+;;
+
+let long_line = String.make Safe_ops.json_parse_offload_min_bytes ' '
+
+let with_pool f =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests f
+;;
+
+let test_a_long_line_is_decoded_on_the_pool () =
+  with_pool
+  @@ fun () ->
+  let reader = Domain.self () in
+  let decoded_here line = decode_line (fun (_ : string) -> Domain.self () = reader) line in
+  check bool "a short line stays with its reader" true (decoded_here "{}");
+  check bool "a long line does not" false (decoded_here long_line);
+  check bool "a malformed long line raises what the parser raised" true
+    (match decode_line Yojson.Safe.from_string (long_line ^ "{") with
+     | (_ : Yojson.Safe.t) -> false
+     | exception Yojson.Json_error _ -> true)
+;;
+
+(* The client sent the line once: a cancelled reader still hands it on. *)
+let test_a_cancel_does_not_lose_a_line_in_hand () =
+  with_pool
+  @@ fun () ->
+  let reader = Domain.self () in
+  let started = Atomic.make false and released = Atomic.make false in
+  let decode line =
+    Atomic.set started true;
+    while Domain.self () <> reader && not (Atomic.get released) do
+      Domain.cpu_relax ()
+    done;
+    String.length line
+  in
+  let handed_on = ref None in
+  Eio.Fiber.first
+    (fun () -> handed_on := Some (decode_line decode long_line))
+    (fun () ->
+      while not (Atomic.get started) do
+        Eio.Fiber.yield ()
+      done;
+      Atomic.set released true);
+  check (option int) "the line" (Some (String.length long_line)) !handed_on
+;;
+
 let () =
   Alcotest.run
     "runtime official client json"
@@ -142,6 +194,12 @@ let () =
             test_stderr_overflow_never_exposes_a_suffix_without_its_prefix
         ; test_case "short diagnostics need no newline" `Quick
             test_stderr_preserves_short_diagnostics_without_newline ])
+    ; ( "a line's decoding"
+      , [ test_case "a long line is decoded on the pool" `Quick
+            test_a_long_line_is_decoded_on_the_pool
+        ; test_case "a cancel does not lose a line in hand" `Quick
+            test_a_cancel_does_not_lose_a_line_in_hand
+        ] )
     ; ( "the idle window"
       , [ test_case
             "a line that arrived as the window passed is the line"

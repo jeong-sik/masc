@@ -796,6 +796,17 @@
 .pb-flow-btn[data-signal="addon"] { --pb-flow-color: var(--pb-blue); }
 .pb-flow-btn[data-signal="trigger"] { --pb-flow-color: var(--pb-orange); }
 
+/* The channels an owner-mention cable takes posts from. */
+.pb-flow-channels {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--pb-ink);
+}
+
 /* Keep the state word readable on both themes, including when the chip is dim. */
 .pb-flow-state {
   flex: none;

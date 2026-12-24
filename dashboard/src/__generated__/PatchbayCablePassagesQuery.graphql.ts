@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<57a6e98d9e69665a90719cba9938a6f8>>
- * @relayHash fc324798af89e7e660678239e9e90e0e
+ * @generated SignedSource<<4e77943d54785b52a82f9954a4a6b025>>
+ * @relayHash a7e000dbe6021ed0c29eaaf7340d0fbe
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 9045910e72ce4bb75c6db974a8c91b3097097b1c7e464d413f93ac3941e7d3bf
+// @relayRequestID d0f5c0750300d0e17fdb003a7225afe4519194f96fedceb7f4a51a9fa4f2ca9f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayPassageOutcome = "ALREADY_HELD" | "DELIVERED" | "UNDELIVERED" | "%future added value";
@@ -25,6 +25,7 @@ export type PatchbayCablePassagesQuery$data = {
     readonly __typename: "PatchbayCablePassageLines";
     readonly newest: ReadonlyArray<{
       readonly at: number;
+      readonly channelId: string | null | undefined;
       readonly inQueue: boolean | null | undefined;
       readonly keeperName: string | null | undefined;
       readonly outcome: PatchbayPassageOutcome;
@@ -156,6 +157,13 @@ v5 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "channelId",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "keeperName",
                 "storageKey": null
               },
@@ -274,16 +282,16 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "fc324798af89e7e660678239e9e90e0e",
-    "id": "9045910e72ce4bb75c6db974a8c91b3097097b1c7e464d413f93ac3941e7d3bf",
+    "cacheID": "a7e000dbe6021ed0c29eaaf7340d0fbe",
+    "id": "d0f5c0750300d0e17fdb003a7225afe4519194f96fedceb7f4a51a9fa4f2ca9f",
     "metadata": {},
     "name": "PatchbayCablePassagesQuery",
     "operationKind": "query",
-    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "b630487598b3ca0ac61d26b08a9a0166";
+(node as any).hash = "441e349315d86dc7fb3b8a84f489595a";
 
 export default node;

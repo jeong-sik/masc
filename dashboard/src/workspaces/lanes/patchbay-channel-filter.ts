@@ -28,7 +28,34 @@ export function parseChannelFilter(raw: string): ChannelFilter {
   return { kind: 'these', channels }
 }
 
-export function channelFilterLabel(raw: string): string {
+/** What follows `channel:`, as it stands while someone types it. Empty when the cable takes every channel. */
+export function typedChannels(raw: string): string {
+  const value = raw.trim()
+  return value === EVERY_CHANNEL || !isChannelFilter(value) ? '' : value.slice(CHANNEL_FILTER_PREFIX.length)
+}
+
+/** The channels already chosen, an id still being typed left out. */
+export function chosenChannels(raw: string): readonly string[] {
+  return [...new Set(typedChannels(raw).split(',').filter((id) => CHANNEL_ID.test(id)))]
+}
+
+/** The filter after a press on one channel: it is added, or taken out when it was chosen. */
+export function toggleChannel(raw: string, id: string): string {
+  const chosen = chosenChannels(raw)
+  const next = chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id]
+  return `${CHANNEL_FILTER_PREFIX}${next.join(',')}`
+}
+
+/** Channel names by id, as far as the reader may know them. */
+export type ChannelNames = ReadonlyMap<string, string>
+
+/** `#name`, or the id of a channel whose name is not known. */
+export function channelText(id: string, names?: ChannelNames): string {
+  const name = names?.get(id)
+  return name === undefined ? id : `#${name}`
+}
+
+export function channelFilterLabel(raw: string, names?: ChannelNames): string {
   const filter = parseChannelFilter(raw)
   switch (filter.kind) {
     case 'every':
@@ -36,7 +63,7 @@ export function channelFilterLabel(raw: string): string {
     case 'none_yet':
       return '채널을 고르지 않음'
     case 'these':
-      return `채널 ${filter.channels.join(', ')}`
+      return `채널 ${filter.channels.map((id) => channelText(id, names)).join(', ')}`
     case 'unreadable':
       return raw
   }

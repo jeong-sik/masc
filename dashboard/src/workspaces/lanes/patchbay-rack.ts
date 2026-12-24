@@ -189,10 +189,11 @@ import {
 } from './patchbay-walkthrough'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
-import { parseChannelFilter } from './patchbay-channel-filter'
+import { channelFilterLabel, parseChannelFilter } from './patchbay-channel-filter'
 import { refusedReasonLabel } from './patchbay-refused-reason'
 import { ConnectorFilter } from './patchbay-connector-filter'
 import { OwnerMentionChannels } from './patchbay-owner-mention'
+import { ownerMentionKeeper, slackChannelNames, useSlackAppChannels } from './patchbay-slack-channels'
 import { shutGuestPathWords } from './patchbay-shut-guest-path'
 import { isReviewer, onlyReviews, WALK_CARD_TEXT, WalkCard } from './patchbay-walk-card'
 import { WalkCreateForm, WalkForm, type WalkChange } from './patchbay-walk-form'
@@ -1383,6 +1384,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }),
     [groups, goalPhases, previewOnlyGroupIds],
   )
+
+  const slackChannels = useSlackAppChannels(cables)
+  const channelNames = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
 
   const goalScope = useMemo(
     () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, focusedGoalId),
@@ -4668,6 +4672,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             <${OwnerMentionChannels}
               value=${selectedCable.whenFilter}
               disabled=${shapeLocked}
+              channels=${slackChannels.get(ownerMentionKeeper(selectedCable) ?? '')}
               onChange=${(whenFilter: string) => updateSelectedCable({ whenFilter })}
             />
           `}
@@ -4761,6 +4766,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               recordOldestAt=${snapshot?.passageOldestAt ?? null}
               unreadableLines=${snapshot?.passageUnreadableLines ?? null}
               read=${transport.cablePassages}
+              channelNames=${channelNames}
               nowSec=${nowSec}
             />
           `}
@@ -4815,8 +4821,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 const primaryCable = cables.find((c) => c.id === chip.primaryCableId)
                 const actTip = primaryCable ? formatCableRecordKo(primaryCable, nowSec) : null
                 const chipState = chipFlowState(chip.cableIds, cableStates)
+                const channels = primaryCable !== undefined && bringsOwnerMentions(primaryCable)
+                  ? channelFilterLabel(primaryCable.whenFilter, channelNames)
+                  : null
                 const chipTip = [
                   chip.detail,
+                  ...(channels === null ? [] : [channels]),
                   ...(statusInput === null ? [] : chipBlockedReasons(chip.cableIds, statusInput)),
                   ...(actTip ? [actTip] : []),
                 ].join(PATCH_STATUS_SEPARATOR)
@@ -4853,6 +4863,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       <span className="pb-flow-arrow">${' → '}</span>
                       <span className="pb-flow-end">${chip.to}</span>
                     </span>
+                    ${channels !== null && html`<span className="pb-flow-channels">${channels}</span>`}
                     <span className="pb-flow-state" data-testid=${`pb-flow-chip-state-${chip.index}`}>${cableFlowStateLabel(chipState)}</span>
                   </button>
                 `

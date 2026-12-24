@@ -13,6 +13,7 @@ function linesWith(line: Partial<WireLine>): Payload {
     newest: [{
       at: 1_700_000_000,
       subjectKey: 'task-1',
+      channelId: null,
       keeperName: null,
       outcome: 'DELIVERED',
       undelivered: null,

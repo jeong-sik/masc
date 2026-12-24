@@ -22,6 +22,7 @@ import type { ApiError } from '../../core/transport'
 import { formatDateTimeKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { err, ok, type Result } from '../../lib/result'
+import { channelText, type ChannelNames } from './patchbay-channel-filter'
 import { formatRelativeTimeKo, parseInJack, type PatchbayCableWaiting } from './patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedBeyondLogText, unreadQueuesText } from './patchbay-queued-rows'
 import {
@@ -53,6 +54,7 @@ export const patchbayCablePassagesQuery = graphql`
         newest {
           at
           subjectKey
+          channelId
           keeperName
           outcome
           undelivered
@@ -89,6 +91,8 @@ export interface CablePassageLine {
   /** Unix seconds. */
   readonly at: number
   readonly subjectKey: string
+  /** The channel of a post that called the Keeper's owner. Null for every other event. */
+  readonly channelId: string | null
   /** Null when the line is for an Add-on, or when the patchbay stopped before it chose a Keeper. */
   readonly keeperName: string | null
   readonly outcome: CablePassageOutcome
@@ -156,6 +160,7 @@ export function decodeCablePassages(payload: Payload): Result<CablePassagesOutco
         newest.push({
           at: line.at,
           subjectKey: line.subjectKey,
+          channelId: line.channelId ?? null,
           keeperName: line.keeperName ?? null,
           outcome: outcome.value,
           inQueue: line.inQueue ?? null,
@@ -242,7 +247,8 @@ export function passageOutcomeLabel(outcome: CablePassageOutcome, end: CablePass
 function lineTitle(line: CablePassageLine): string {
   const at = new Date(line.at * 1000).toLocaleString('ko-KR')
   const detail = line.outcome.kind === 'undelivered' ? line.outcome.detail : null
-  const said = detail === null ? at : `${at} · ${detail}`
+  // A post's line is named by its channel, so its id is said here.
+  const said = [at, line.channelId === null ? null : line.subjectKey, detail].filter((part) => part !== null).join(' · ')
   return line.inQueue === true ? `${QUEUED_ROWS_TEXT.hint} · ${said}` : said
 }
 
@@ -280,6 +286,8 @@ export interface CablePassageLogProps {
   /** The record's lines the server could not read. Null when it did not read the record. */
   readonly unreadableLines: number | null
   readonly read: ReadCablePassages
+  /** The names of the channels the lines' posts came from, as far as the reader may know them. */
+  readonly channelNames?: ChannelNames
   readonly nowSec: number
 }
 
@@ -367,7 +375,9 @@ export function CablePassageLog(props: CablePassageLogProps) {
                   data-testid="pb-cable-passage"
                   data-queued=${queued ? 'true' : 'false'}
                 >
-                  <span className="pb-cable-passage-subject">${line.subjectKey}</span>
+                  <span className="pb-cable-passage-subject">
+                    ${line.channelId === null ? line.subjectKey : channelText(line.channelId, props.channelNames)}
+                  </span>
                   <span className="pb-cable-passage-keeper">${line.keeperName ?? ''}</span>
                   <span className="pb-cable-passage-outcome" data-tone=${queued ? 'info' : outcomeTone}>
                     ${queued ? QUEUED_ROWS_TEXT.inQueue : outcomeLabel}

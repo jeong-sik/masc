@@ -5791,6 +5791,7 @@ type PatchbayCablePassage {
 type PatchbayCablePassageLine {
   at: Float!
   subjectKey: String!
+  channelId: String
   keeperName: String
   outcome: PatchbayPassageOutcome!
   undelivered: PatchbayUndeliveredReason
@@ -7129,6 +7130,7 @@ type Query {
   runtimeMetrics: RuntimeMetricsObservation!
   gateConnectors: [GateConnector!]!
   gateConnectorNames(afterId: String, connector: String!, limit: Int, scope: GateConnectorNameScope!): GateConnectorNames!
+  gateSlackAppChannels(keeper: String!): [GateConnectorNameMapping!]!
   keeperBoardAttention(keeper: String!): KeeperBoardAttention!
   keeperWaitingInventory(keeper: String!): KeeperWaitingInventory!
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!

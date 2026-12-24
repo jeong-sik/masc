@@ -2,11 +2,11 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { err, ok } from '../../lib/result'
-import { bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import * as clipboard from '../../components/common/copyable-code'
 import * as observer from '../../core/observer'
 import type { ObserverFrame, ObserverListener } from '../../core/observer'
@@ -104,6 +104,8 @@ import { PATCHBAY_PRESETS, findPatchbayPreset, shippedPresetTemplates } from './
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 import { WALK_FORM_TEXT } from './patchbay-walk-form'
@@ -822,7 +824,7 @@ describe('patchbay-model', () => {
     expect(formatRelativeTimeKo(nowSec - 2, nowSec)).toBe('방금 전')
     expect(formatRelativeTimeKo(nowSec - 18, nowSec)).toBe('18초 전')
     expect(formatRelativeTimeKo(nowSec - 180, nowSec)).toBe('3분 전')
-    expect(formatLastActivityKo({ lastSubjectKey: 'task-42', lastFiredAt: nowSec - 18 }, nowSec)).toBe(
+    expect(formatLastActivityKo({ ...baseCable, lastSubjectKey: 'task-42', lastFiredAt: nowSec - 18 }, nowSec)).toBe(
       '마지막 통과: task-42 · 18초 전',
     )
   })
@@ -1212,6 +1214,31 @@ describe('PatchbayRack DOM integration', () => {
     expect(saved[0]!.toml).toContain('operator_authority = true')
     expect(saved[0]!.toml).toContain('from = "keeper:imp.out.owner_mention"')
     expect(saved[0]!.toml).toContain('when = "channel:C0123456789,G0987"')
+  })
+
+  it('names the channels of an owner-mention cable without opening its settings', async () => {
+    resetRelayEnvironmentForTest()
+    onTestFinished(resetAuthStateForTests)
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const asked: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const request = parseGraphqlRequest(String(input))
+      if (request?.op !== 'GateSlackAppChannelsReadQuery') return new Response('{}', { status: 503 })
+      asked.push(request.vars)
+      return new Response(JSON.stringify({
+        data: { gateSlackAppChannels: [{ mappingId: 'C0123456789', name: 'general' }] },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const calls = connectorCable('calls', 'keeper:imp.out.owner_mention', 'keeper:imp.in.inbox')
+    const rack = await mountConnectorPatch({
+      walks: [], cables: [{ ...calls, whenFilter: 'channel:C0123456789,G0987' }],
+    })
+    await waitFor(() => expect(rack.getByTestId('pb-flow-chip-1').textContent).toContain('채널 #general, G0987'))
+    expect(asked).toEqual([{ keeper: 'imp' }])
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
+    const settings = rack.getByTestId('pb-cable-channels')
+    expect(settings.textContent).toContain('채널 #general, G0987')
+    expect(within(settings).queryByRole('button')).toBeNull()
   })
 
   it('saves a new owner-mention cable only after its channels are chosen', async () => {
@@ -7015,10 +7042,11 @@ describe('PatchbayRack DOM integration', () => {
       kind: 'lines',
       total: 12,
       newest: [
-        { at: nowSec - 125, subjectKey: 'task-7', keeperName: 'reviewer-1', outcome: { kind: 'delivered' }, inQueue: false },
+        { at: nowSec - 125, subjectKey: 'task-7', channelId: null, keeperName: 'reviewer-1', outcome: { kind: 'delivered' }, inQueue: false },
         {
           at: nowSec - 3700,
           subjectKey: 'task-6',
+          channelId: null,
           keeperName: null,
           outcome: { kind: 'undelivered', reason: 'keeper_absent', detail: null },
           inQueue: null,
@@ -7111,7 +7139,7 @@ describe('PatchbayRack DOM integration', () => {
       late(ok({
         kind: 'lines',
         total: 1,
-        newest: [{ at: nowSec, subjectKey: 'task-9', keeperName: 'late', outcome: { kind: 'delivered' }, inQueue: false }],
+        newest: [{ at: nowSec, subjectKey: 'task-9', channelId: null, keeperName: 'late', outcome: { kind: 'delivered' }, inQueue: false }],
         waiting: { rowCount: 0, oldestAt: null },
         unreadQueues: [],
       }))

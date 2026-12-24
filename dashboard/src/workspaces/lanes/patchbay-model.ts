@@ -12,7 +12,7 @@ import {
   type LaneArchetype,
 } from './lane-identity'
 import { writerFilterLabel } from './patchbay-channel-writers'
-import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET } from './patchbay-channel-filter'
+import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
 import { GOAL_PHASES, type GoalPhase } from '../work/types'
 import {
   isBlank,
@@ -1770,7 +1770,7 @@ export function domainSourceLabel(source: PatchbayDomainSource): string {
   }
 }
 
-export function humanFilterLabel(filter: string): string {
+export function humanFilterLabel(filter: string, channelNames?: ChannelNames): string {
   switch (filter.trim()) {
     case '':
     case 'any':
@@ -1794,7 +1794,7 @@ export function humanFilterLabel(filter: string): string {
     case 'has_ref:check':
       return '검사 참조 포함'
     default:
-      return isChannelFilter(filter) ? channelFilterLabel(filter) : writerFilterLabel(filter)
+      return isChannelFilter(filter) ? channelFilterLabel(filter, channelNames) : writerFilterLabel(filter)
   }
 }
 
@@ -2316,12 +2316,13 @@ export function formatRelativeTimeKo(
 
 /** The cable's newest delivery: the server reads its time and its subject from one line of the passage record. */
 export function formatLastActivityKo(
-  cable: Pick<PatchbayCable, 'lastSubjectKey' | 'lastFiredAt'>,
+  cable: Pick<PatchbayCable, 'fromJack' | 'lastSubjectKey' | 'lastFiredAt'>,
   nowSec: number,
 ): string | null {
   const rel = formatRelativeTimeKo(cable.lastFiredAt, nowSec)
   if (rel === null) return null
-  const subject = cable.lastSubjectKey?.trim() ?? ''
+  // A channel post's subject is its record's id, which tells a reader nothing.
+  const subject = bringsOwnerMentions(cable) ? '' : cable.lastSubjectKey?.trim() ?? ''
   return subject.length > 0 ? `마지막 통과: ${subject} · ${rel}` : `마지막 통과: ${rel}`
 }
 
@@ -2355,7 +2356,7 @@ export function formatUndeliveredKo(
  * When the server could not read the record, the line says that instead.
  */
 export function formatCableRecordKo(
-  cable: Pick<PatchbayCable, 'lastSubjectKey' | 'lastFiredAt' | 'undelivered'>,
+  cable: Pick<PatchbayCable, 'fromJack' | 'lastSubjectKey' | 'lastFiredAt' | 'undelivered'>,
   nowSec: number,
 ): string | null {
   if (cableRecordOf(cable).kind === 'unread') return PASSAGE_UNREAD_WORD

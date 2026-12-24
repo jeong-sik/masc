@@ -226,6 +226,7 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
   const lineOf = (subjectKey: string, minutesAgo: number, inQueue: boolean | null): CablePassageLine => ({
     at: NOW_SEC - minutesAgo * MINUTE,
     subjectKey,
+    channelId: null,
     keeperName: 'k-1',
     outcome: { kind: 'delivered' },
     inQueue,

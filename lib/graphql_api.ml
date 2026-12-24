@@ -127,6 +127,7 @@ let field_permissions : (string * string * field_gate) list =
      the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
      D1). *)
   ; ("Query", "gateConnectorNames", Holds Masc_domain.CanAdmin)
+  ; ("Query", "gateSlackAppChannels", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperBoardAttention", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperWaitingInventory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolStats", Holds Masc_domain.CanReadState)
@@ -16606,6 +16607,25 @@ let execution =
                                     ~connector ~scope:keeper_scope)
                                  ~after_id ~limit
                            }))))
+    ; Schema.io_field "gateSlackAppChannels"
+        ~doc:
+          "The channels the Keeper's own Slack app is in, by name, as the app \
+           learned them since it last opened. Empty while no app of the \
+           Keeper has opened. A channel whose name Slack did not give is not \
+           listed."
+        ~typ:
+          (Schema.non_null
+             (Schema.list (Schema.non_null gate_connector_name_mapping_typ)))
+        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+        ~resolve:(fun info () keeper ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"gateSlackAppChannels"
+          with
+          | Error msg -> Error msg
+          | Ok _ ->
+              Ok
+                (Keeper_slack_channel_names.channels
+                   ~keeper_name:(String.trim keeper)))
     ; Schema.io_field "keeperBoardAttention"
         ~typ:(Schema.non_null keeper_board_attention_typ)
         ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]

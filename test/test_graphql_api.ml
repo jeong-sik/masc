@@ -817,6 +817,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
     ; ( "gateConnectorNames"
       , "{ gateConnectorNames(connector: \"discord\", scope: CHANNEL) { connectorId } }" )
+    ; ("gateSlackAppChannels", "{ gateSlackAppChannels(keeper: \"alpha\") { id } }")
     ; ( "keeperBoardAttention"
       , "{ keeperBoardAttention(keeper: \"alpha\") { keepers { keeperName } } }" )
     ; ( "keeperWaitingInventory"
@@ -995,7 +996,7 @@ let test_permission_set_narrowing_denies_reads () =
              && field = field_name
              && perm = Graphql_api.Holds Masc_domain.CanAdmin)
            Graphql_api.field_permissions))
-    [ "dashboardLogs"; "gateConnectorNames"; "keeperCleanup" ];
+    [ "dashboardLogs"; "gateConnectorNames"; "gateSlackAppChannels"; "keeperCleanup" ];
   Alcotest.(check bool)
     "field_permissions declares Query.sandboxes with CanAdmin"
     true
@@ -4890,6 +4891,7 @@ let test_player_is_refused_workspace_reads () =
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
     ; ( "gateConnectorNames"
       , "{ gateConnectorNames(connector: \"discord\", scope: CHANNEL) { connectorId } }" )
+    ; ("gateSlackAppChannels", "{ gateSlackAppChannels(keeper: \"alpha\") { id } }")
     ; ( "keeperBoardAttention"
       , "{ keeperBoardAttention(keeper: \"alpha\") { keepers { keeperName } } }" )
     ; ( "keeperWaitingInventory"
@@ -7530,6 +7532,53 @@ let test_patchbay_same_count_replacement () =
   install Mod_wiki;
   Alcotest.(check int) "same size" count (Tool_dispatch.tag_registry_count ());
   Alcotest.(check string) "replacement" "WIKI" (category ())
+
+(* The record keeps the channel of a post that called the owner, so its line
+   can say which channel it came from. *)
+let test_patchbay_passage_names_the_channel () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let from_jack = "keeper:desk.out.owner_mention" in
+  let to_jack = "keeper:desk.in.inbox" in
+  let ends : Patchbay_signal.cable_ends =
+    { from_end = ok_or_fail "from jack" (Patchbay_first_class.parse_out_jack from_jack)
+    ; to_end = ok_or_fail "to jack" (Patchbay_first_class.parse_in_jack to_jack)
+    }
+  in
+  let line : Patchbay_passage.t =
+    { at = Unix.gettimeofday ()
+    ; patch_id = "calls"
+    ; cable_id = "owner-called"
+    ; ends
+    ; envelope =
+        Patchbay_connector_path.owner_mention_event ~keeper_name:"desk"
+          ~channel_id:"C0123456789" ~event_id:"post-1"
+    ; receiver =
+        Patchbay_passage.Keeper
+          { name = "desk"; wake = Patchbay_first_class.Wake_now }
+    ; outcome = Patchbay_passage.Delivered { row_id = None }
+    }
+  in
+  ok_or_fail "append"
+    (Masc.Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir config) line);
+  let newest =
+    exec_ok ~config
+      {|{
+          patchbayCablePassages(patchId: "calls", cableId: "owner-called",
+            fromJack: "keeper:desk.out.owner_mention", toJack: "keeper:desk.in.inbox", limit: 5) {
+            ... on PatchbayCablePassageLines { newest { subjectKey channelId } }
+          }
+        }|}
+    |> member "data" |> member "patchbayCablePassages" |> member "newest" |> to_list
+  in
+  Alcotest.(check (list (pair string (option string))))
+    "the post and its channel"
+    [ ("post-1", Some "C0123456789") ]
+    (List.map
+       (fun row ->
+         ( row |> member "subjectKey" |> to_string
+         , row |> member "channelId" |> to_string_option ))
+       newest)
 
 (* 14. Query.patchbay snapshot: groups, refused files, unresolved keepers,
        patches, availableTools and goalThroughput. *)
@@ -13138,7 +13187,25 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
     (member "data" member_read = `Null
      || member "gateConnectorNames" (member "data" member_read) = `Null);
   Alcotest.(check bool) "a worker is refused" true
-    (List.length (member "errors" member_read |> to_list) >= 1)
+    (List.length (member "errors" member_read |> to_list) >= 1);
+  (* A Keeper's list holds the channels of its own app, not another's. *)
+  List.iter
+    (fun (keeper_name, channel_id, name) ->
+       Masc.Keeper_slack_channel_names.remember ~keeper_name ~channel_id ~name)
+    [ ("w2d-desk", "C12", "ops"); ("w2d-desk", "C11", "general"); ("w2d-other", "C13", "private") ];
+  let app_channels = {|{ gateSlackAppChannels(keeper: "w2d-desk") { id name } }|} in
+  Alcotest.(check (list (pair string string)))
+    "the channels of the Keeper's own app, by name"
+    [ ("C11", "general"); ("C12", "ops") ]
+    (exec_ok ~config app_channels
+     |> member "data" |> member "gateSlackAppChannels" |> to_list
+     |> List.map (fun row ->
+          (row |> member "id" |> to_string, row |> member "name" |> to_string)));
+  Alcotest.(check bool) "a worker is refused the app's channels" true
+    (List.length
+       (exec_ok ~config ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ()) app_channels
+        |> member "errors" |> to_list)
+     >= 1)
 
 let test_preset_detail_query_union_and_cache () =
   let open Yojson.Safe.Util in
@@ -14116,6 +14183,8 @@ let () =
     ; ( "patchbay"
       , [ test_case "Query.patchbay snapshot, unresolved statuses, tools"
             `Quick test_patchbay_query
+        ; test_case "a passage line names the channel of the post that called the owner"
+            `Quick test_patchbay_passage_names_the_channel
         ; test_case "patchbay reads a replaced tool at the same registry size"
             `Quick test_patchbay_same_count_replacement
         ; test_case "patchbay goalProducerHold shows why the Goal producer stopped"

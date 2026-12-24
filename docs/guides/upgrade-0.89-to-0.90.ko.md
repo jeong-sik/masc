@@ -218,8 +218,9 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
   답의 `status`가 `cleanup_failed`입니다 (#62286).
 - **Board의 하위 게시판 고치기:** MCP 도구 `masc_board_sub_board_*`로 합니다 (#62492).
 - **MSX에서 불러오기, 저장, 되돌리기:** MSX Add-on의 도구로 합니다 (#62500).
-- **Add-on이 바뀐 것을 `lanes` 이벤트로 알던 앱:** Add-on 알림 `lane_addon_declarations`를 듣습니다.
-  Add-on, Workflow, 음악 화면도 그렇게 바뀌었습니다 (#62486).
+- **Add-on이 바뀐 것을 `lanes` 이벤트로 알던 앱:** Add-on 알림을 듣습니다. 선언이 바뀐 것은
+  `lane_addon_declarations`, 도는 Add-on이 바뀐 것은 `lane_addons`입니다. Add-on, Workflow, 음악 화면도
+  그렇게 바뀌었습니다 (#62486).
 - `/api/v1/keepers/<이름>/lifecycle`은 없어지지만, Keeper의 수명 주기 이벤트는 전처럼 이벤트 버스로
   나갑니다 (#62380).
 

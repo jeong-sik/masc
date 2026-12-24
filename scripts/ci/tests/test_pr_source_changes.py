@@ -108,6 +108,8 @@ class RadioWebInputs(unittest.TestCase):
             "lib/iana_zone/iana_zone.ml",
             "lib/addon_records/addon_records_json.ml",
             "lib/otoml_strings/otoml_strings.ml",
+            "lib/sqlite_file/sqlite_file.ml",
+            "lib/result_list/masc_result_list.ml",
             "bin/masc_addon_worker.ml",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",

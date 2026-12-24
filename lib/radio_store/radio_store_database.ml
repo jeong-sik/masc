@@ -1,7 +1,7 @@
 module Db = Addon_database
 
 type t = Db.db
-type writing = Db.db
+type writing = { file : Db.db; mutable over : bool }
 
 let ( let* ) = Result.bind
 
@@ -86,13 +86,20 @@ let first_rows =
   "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', 'live'); \
    INSERT OR IGNORE INTO radio_studio(desk, nonce) VALUES(1, lower(hex(randomblob(32))))"
 
+(* Whether the file has tables, which must then be those of this station. *)
+let made db =
+  let* made = has_tables db in
+  if made then Result.map (fun () -> true) (check db) else Ok false
+
 let prepare db =
   let* () = Sqlite_file.configure_lock_wait db in
+  (* A file that is refused stays as it was, also its journal. *)
+  let* (_ : bool) = made db in
   let* () = Result.map_error Sqlite_file.journal_error_to_string (Sqlite_file.set_journal db Sqlite_file.Wal) in
   let* () = Db.run db "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON" in
   Db.within db "BEGIN IMMEDIATE" (fun db ->
-    let* made = has_tables db in
-    let* () = if made then check db else Db.run db Radio_store_ddl.text in
+    let* made = made db in
+    let* () = if made then Ok () else Db.run db Radio_store_ddl.text in
     Db.run db first_rows)
 
 let close db = ignore (Sqlite3.db_close db : bool)
@@ -108,10 +115,17 @@ let open_ ~state =
     | Ok () -> Ok db
     | Error _ as error -> close db; error)
 
-let transaction db act = Db.caught (fun () -> Db.within db "BEGIN IMMEDIATE" act)
-let reading db = db
+let transaction db act =
+  let writing = { file = db; over = false } in
+  Fun.protect ~finally:(fun () -> writing.over <- true) (fun () ->
+    Db.caught (fun () -> Db.within db "BEGIN IMMEDIATE" (fun _ -> act writing)))
+
+let reading writing = writing.file
 let rows db sql values read = Db.caught (fun () -> Db.rows db sql values read)
-let change db sql values = Db.caught (fun () -> Db.change db sql values)
+
+let change writing sql values =
+  if writing.over then Error "the transaction of this change is over"
+  else Db.caught (fun () -> Db.change writing.file sql values)
 
 let meta db key =
   let* found = rows db "SELECT value FROM meta WHERE key = ?" [ Db.text key ] (fun row -> Db.text_at row 0) in

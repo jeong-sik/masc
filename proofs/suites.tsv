@@ -87,3 +87,6 @@ proofs/signal_pulses	MascSignalPulses	SignalPulseLaws.v	signal_pulse_laws	lib/si
 proofs/signal_knocks	MascSignalKnocks	SignalKnockLaws.v	signal_knock_laws	lib/signal_knock_laws	5
 proofs/signal_tone	MascSignalTone	SignalToneLaws.v	signal_tone_laws	lib/signal_tone_laws	5
 proofs/signal_topics	MascSignalTopics	SignalTopicLaws.v	signal_topic_laws	lib/signal_topic_laws	3
+proofs/signal_follow	MascSignalFollow	SignalFollowLaws.v	signal_follow_laws	lib/signal_follow_laws	5
+proofs/signal_watch	MascSignalWatch	SignalWatchLaws.v	signal_watch_laws	lib/signal_watch_laws	4
+proofs/signal_flow	MascSignalFlow	SignalFlowLaws.v	signal_flow_laws	lib/signal_flow_laws	4

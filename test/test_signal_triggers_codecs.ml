@@ -316,13 +316,23 @@ let pulses ?(slow = 0) ?(shown = fun now -> now / 60_000_000_000) ~until schedul
   Alcotest.(check int) "each failed delivery is reported" (List.length !rung) !failed;
   List.rev !rung
 
+(* Read before any other local time, so that it holds for all of them. *)
+let () = Unix.putenv "TZ" "EST5EDT,M3.2.0,M11.1.0"
+
+(* On 1 November 2026 this zone shows 01:30 at 05:30 and again at 06:30 UTC. *)
+let test_an_hour_that_comes_twice () =
+  let first = S.Cron.Local_time.at 1793511030. and second = S.Cron.Local_time.at 1793514630. in
+  let half_past_one = Result.get_ok (S.Cron.parse "30 1 1 11 *") in
+  Alcotest.(check (list bool)) "both are 01:30" [ true; true ] (List.map (S.Cron.matches half_past_one) [ first; second ]);
+  Alcotest.(check int) "they are different minutes" 60 S.Cron.Local_time.(minute second - minute first)
+
 let test_cron_pulse () =
   let rung = Alcotest.(check (list (triple int string int))) in
   let cron text = Result.get_ok (S.Cron.parse text) and every seconds = Option.get (S.Cron_pulse.interval seconds) in
   let seconds n = n * 1_000_000_000 in
   rung "each minute once, though no delivery arrives" [ (0, "cron", 1); (60_000, "cron", 2); (120_000, "cron", 3) ]
     (pulses ~until:(seconds 170) (Cron (cron "* * * * *")));
-  rung "a clock that goes back over the minute's edge does not ring it again" [ (60_000, "cron", 1) ]
+  rung "a clock that goes back into a minute without a ring does not ring the next one again" [ (60_000, "cron", 1) ]
     (pulses ~until:(seconds 100) (Cron (cron "1 * * * *"))
        ~shown:(fun now -> let second = now / 1_000_000_000 in if second >= 61 && second < 63 then 0 else second / 60));
   rung "an interval skips what a slow delivery missed" [ (1_000, "interval", 1); (4_000, "interval", 2); (7_000, "interval", 3) ]
@@ -342,4 +352,5 @@ let () =
           Alcotest.test_case "port knock" `Quick test_knock;
           Alcotest.test_case "MIDI" `Quick test_midi;
           Alcotest.test_case "cron" `Quick test_cron;
+          Alcotest.test_case "an hour that comes twice" `Quick test_an_hour_that_comes_twice;
           Alcotest.test_case "cron pulse" `Quick test_cron_pulse ] ) ]

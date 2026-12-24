@@ -1,0 +1,36 @@
+(include_subdirs no)
+
+;; The signal bridge (add-on OCaml RFC #60623, layer 6): the program that an
+;; operator runs beside a signal source. It turns what the source does into
+;; signed webhooks. The Signal_*_laws libraries decide what rings, how much
+;; passes, when it connects again and where a token goes.
+
+(library
+ (name signal_bridge)
+ (public_name masc.signal_bridge)
+ (libraries
+  base64
+  ca-certs
+  cohttp
+  cohttp-eio
+  cstruct
+  digestif
+  domain-name
+  eio
+  eio.unix
+  eqaf
+  http
+  ipaddr
+  masc.crypto_rng
+  masc.egress_proxy_net
+  masc.signal_flow_laws
+  masc.signal_follow_laws
+  masc.signal_triggers
+  masc.signal_watch_laws
+  mtime
+  re
+  tls
+  tls-eio
+  unix
+  uri
+  yojson))

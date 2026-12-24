@@ -10,7 +10,7 @@
 ;; When a schedule rings is decided by proofs/signal_pulses, when knocks
 ;; ring by proofs/signal_knocks, what tone a sound holds by
 ;; proofs/signal_tone, and which MQTT messages ring by proofs/signal_topics.
-;; Nothing runs it yet.
+;; lib/signal_bridge runs it.
 
 (library
  (name signal_triggers)

@@ -267,16 +267,24 @@ cp "$BASE/.masc/runtime_params.json" ~/runtime_params-0.90.0.json
 jq . "$BASE/.masc/runtime_params.json"
 ```
 
-파일이 없거나 비어 있으면 이 절은 끝입니다. 다 옮기고 0.91.0에서 확인한 뒤에는 `runtime_params.json`과
-`param_audit.jsonl`을 지워도 됩니다. 복사본은 0.90.0으로 돌아갈 때 필요합니다.
+파일이 없거나 비어 있으면 이 절은 끝입니다.
+
+**0.90.0 서버를 끈 뒤에 `runtime.toml`에 적습니다.** 0.90.0은 아래 표의 새 키를 몰라서, 키가 들어 있으면
+켜지지 않습니다. 0.90.0으로 돌아갈 때는 새로 적은 키를 `runtime.toml`에서 빼고 복사본을 제자리에 둡니다.
+0.91.0에서 확인한 뒤에는 `runtime_params.json`과 `param_audit.jsonl`을 지워도 됩니다.
+
+아래 값이 있으면 특히 빠뜨리지 않습니다.
 
 - **`slack.trigger_policy`나 `discord.trigger_policy`가 있으면 꼭 먼저 옮깁니다.** 답할 글을 좁혀 두고
   옮기지 않으면 `runtime.toml`의 조건이 쓰여, 더 많은 사람의 글이 턴이 됩니다.
+- **`keeper.chat_redact_identity_scalars`를 `true`로 저장했으면 꼭 먼저 옮깁니다.** 옮기지 않으면 채팅과
+  도구 결과에 나온 계정 이름이 그대로 보입니다. 토큰과 비밀번호는 옮기지 않아도 늘 가립니다.
 - **`schedule.terminal_retention_days`를 7보다 길게 저장했으면 꼭 먼저 옮깁니다.** 옮기지 않고 켜면
   7일이 지난 끝난 스케줄과 깨움 기록이 바로 지워지고, 되돌릴 수 없습니다.
 - **정리를 끄거나 늦춰 두었으면 꼭 먼저 옮깁니다.** `keeper_remote_workspace_cleanup_enabled`나
   `keeper_build_cleanup_enabled`를 `false`로 저장한 곳은 옮기지 않고 켜면 정리가 다시 돌아, 오래
-  손대지 않은 원격 작업 폴더와 빌드 폴더를 지웁니다. 두 정리의 `_retention_sec`를 늘려 둔 곳도 같습니다.
+  손대지 않은 원격 작업 폴더와 빌드 폴더를 지웁니다. 원격 작업 폴더는 커밋하지 않은 파일까지 지워지고,
+  되돌릴 수 없습니다. 두 정리의 `_retention_sec`를 늘려 둔 곳도 같습니다.
 - `keeper.checkpoint_history_retained`를 3보다 크게 저장했으면 먼저 옮깁니다. 옮기지 않으면 다음
   저장에서 3개만 남습니다.
 - `keeper.keepalive_interval_sec`를 옮기지 않으면 Keeper가 스스로 깨는 간격이 `runtime.toml`의

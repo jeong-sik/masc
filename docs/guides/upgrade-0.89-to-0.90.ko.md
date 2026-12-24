@@ -95,7 +95,8 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 없으면 여기서 멈추고 0.89.0에 머뭅니다. 없으면 1-2로 갑니다.
 
 **GraphQL을 직접 읽는 앱.** 다음 이름이 없어집니다
-(#62204, #62215, #62224, #62225, #62416, #62506, #62527, #62528, #62529, #62530). 쿼리나 필터에 이 이름을 쓰는 앱은 요청 전체가
+(#62204, #62215, #62224, #62225, #62416, #62506, #62527, #62528, #62529, #62530, #62578,
+#62579). 쿼리나 필터에 이 이름을 쓰는 앱은 요청 전체가
 거절됩니다.
 
 | 없어지는 것 | 대신 읽을 것 |
@@ -115,6 +116,7 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 | `RuntimeResolved.configPath` | `RuntimeConfigRaw.path` |
 | `RuntimeResolvedRuntime.modelTableId`, `bindingTableKey`, `exactBodyDeadlineMissing`, `RuntimeConfigRaw.matchesLoadedConfig`, `ModelKeeper.outsideOrders`, 타입 `RuntimeAssignmentUnavailable` | 없습니다 |
 | `SetupInventory.defaultRuntimeId`, 그리고 `SetupIntegration`에서 `id`와 `configuredRuntimeIds`를 뺀 모든 칸 | `Query.modelSettings` |
+| `AsyncRequest.completedAt`, 타입 `AsyncRequestStatus`와 그 안의 `AsyncRequestInFlight`, `AsyncRequestDone`, `AsyncRequestCancelling`, `AsyncRequestCancelled`, `AsyncRequestLost`, `AsyncRequestPersistenceFailed` | `AsyncRequest.status`가 이제 `QUEUED`나 `RUNNING` 값 하나입니다. `completedAt`은 없습니다. 이 목록은 전에도 끝나지 않은 요청만 답했습니다 |
 | `KeeperMemoryHealthRow.changesSinceStart`, 타입 `KeeperMemoryChangesSinceStart`, `KeeperMemoryPassChanges` | 없습니다. 0.89.0에서도 늘 0이었습니다 |
 
 `PresetLane.maxOutputTokens`는 남지만 이제 숫자이거나 `null`입니다. `state`와 `value`를 묻는
@@ -134,6 +136,9 @@ Task를 읽지 못했다는 뜻이고 0이 아닙니다. 전에는 마지막으�
 - 원문은 그 요청에 답할 수 있는 사람이 로그인한 세션으로 읽을 때만 옵니다. 관리자도 남의 개인
   Keeper가 한 요청에서는 `null`을 받습니다. **개인 액세스 토큰이나 서비스 자격으로 읽는 앱은 관리자
   권한이 있어도 늘 `null`을 받습니다.** `inputMasked`가 참인데 원문이 `null`이면 이 경우입니다.
+- `GET /api/v1/external-activity/gate`와 `/api/v1/external-activity/mine/gate`는 남지만 `input`과
+  `input_preview`가 가린 입력이 됩니다. 원문은 `original_input`에 있고, 위와 같은 사람에게만 옵니다.
+  `mine/gate`는 요청에 답할 수 없는 사람에게도 이제 가린 입력을 줍니다 (#62598).
 
 Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **Hive에 기록이 없다고 쓰는
 앱이 없는 것은 아닙니다.** 기록을 보내지 않는 앱은 나오지 않으므로, 앱을 만든 사람에게
@@ -181,6 +186,10 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | `presets`, `presets/show`, `prompts`, `skills` | `presets`, `preset`, `prompts`, `skills` |
 | `candle/ledger`, `tui/preferences`, `verification/requests` | `candleLedger`, `tuiPreferences`, `verificationRequests` |
 
+**`asyncRequests`의 `status`는 지금 바꾸지 않습니다.** 0.89.0에서는 안의 칸까지 적어야 하고
+0.90.0에서는 적으면 거절되어, 한 쿼리가 두 버전에서 함께 돌지 않습니다. 올릴 때까지는 `status`와
+`completedAt`을 빼고 묻습니다 (#62579).
+
 `keeperEfficiency`는 이번 달 것만, 모든 Keeper를 답합니다. `keeper-efficiency`에 `month`나 `active_only`를
 붙여 읽었다면 대신 읽을 곳이 없습니다.
 
@@ -213,6 +222,8 @@ grep -rnE \
   -e '(SYSTEM_LOG|preservedLaneSettings|skippedLanes|MASC_PORT|--print-port|disconnect_account)' \
   -e '(tasks/result|tasks/list)' \
   -e '(dashboardGate|DashboardGatePendingApproval)([^a-zA-Z/_-]|$)' \
+  -e '/api/v1/external-activity/(mine/)?gate([^a-zA-Z/_-]|$)' \
+  -e '(asyncRequests|AsyncRequest(Status|InFlight|Done|Cancelling|Cancelled|Lost|PersistenceFailed)?)([^a-zA-Z/_-]|$)' \
   -e '(cacheStats|DashboardCache|projection_diagnostics|changesSinceStart|changes_since_start)' \
   "$WATCHERS"
 ```
@@ -244,7 +255,10 @@ grep -rnE \
   `configured_default_runtime_id`가 빠집니다 (#62530).
 - MCP 도구 `masc_keeper_up`과 `masc_keeper_runtime_assign`의 `runtime_id`는 순서 이름만 받습니다.
   `<계정>.<모델>`을 보내던 스크립트는 그 모델을 부르는 순서의 이름으로 바꿉니다 (#62526).
-- `dashboardGate`가 나오거나 `/api/v1/dashboard/gate`를 읽었으면, 승인 요청의 입력을 원문으로
+- `asyncRequests`가 나오면 `status`나 `completedAt`을 묻는지 봅니다. 묻는다면 0.90.0에서 거절되니
+  위의 설명대로 고칩니다 (#62579).
+- `dashboardGate`가 나오거나 `/api/v1/dashboard/gate`, `/api/v1/external-activity/gate`,
+  `/api/v1/external-activity/mine/gate`를 읽었으면, 승인 요청의 입력을 원문으로
   쓰는지 봅니다. 쓴다면 위의 설명대로 고칩니다 (#62451).
 - 모델 설정을 바꾸거나 읽던 스크립트는 아래처럼 고칩니다 (#62416). 대신 쓸 주소와
   `modelSettings`는 0.89.0에도 있습니다.
@@ -1475,7 +1489,7 @@ old_runs
 ```
 
 `== 끝: 0개`이면 4단계로 갑니다. 나온 줄은 명령을 시작한 시각, Keeper, 상태, 파일입니다. 그 명령은 끝까지
-돌았을 수도, 중간에 멈췄을 수도 있습니다. 0.90.0이 다시 돌리지는 않습니다. 같은 셸에서 지웁니다.
+돌았을 수도, 중간에 멈췄을 수도, 시작하지 못했을 수도 있습니다. 0.90.0이 다시 돌리지는 않습니다. 같은 셸에서 지웁니다.
 
 ```sh
 # [고치기-실행]
@@ -1568,7 +1582,8 @@ MASC_DEPLOYMENT_PREFLIGHT_HELPER="$NEW" "$GATE" --base-path "$BASE"
 이 검사가 TRPG 선언(3-2), Slack 답변 조건(3-3), Candle 감정사 선언(3-5), Music Studio
 선언(3-7), 패키지의 사본(3-8)을 보는지는 확인하지 못했습니다. [찾기-1]을 다시 실행해 「3-8」에 남은
 줄이 없는지 봅니다. masc 밖의 앱(1-1), 늦은 승인 기록(3-4), 외부 글
-규칙(3-6)은 보지 않습니다. 직접 다시 봅니다.
+규칙(3-6), 백그라운드 명령의 기록(3-9)은 보지 않습니다. 직접 다시 봅니다. 3-9는 [찾기-실행]을 다시
+실행해 `== 끝: 0개`가 나오면 됩니다.
 
 모두 확인했으면 설치합니다. 처음 설치할 때와 같은 `--prefix`와 `--base-path`를
 씁니다. `MASC_PORT`를 주던 스크립트로 설치한다면 `MASC_HTTP_PORT`로 바꿉니다.

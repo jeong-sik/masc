@@ -5535,7 +5535,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       fireEvent.click(cfg.getByRole('button', { name: '저장' }))
       await waitFor(() => expect(cfg.container.querySelector('[data-group]')).toBeNull())
       readable = true
-      fireEvent.click(cfg.getByRole('button', { name: '설정 새로고침' }))
+      // It has this name again once the failed read is over.
+      fireEvent.click(await cfg.findByRole('button', { name: '설정 새로고침' }))
       await waitFor(() => expect(cfg.container.querySelector('[data-group]')).not.toBeNull())
       expect(document.activeElement).not.toBe(sandboxGroup())
 

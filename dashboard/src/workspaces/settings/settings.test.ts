@@ -487,6 +487,38 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-testid="settings-dry-run-panel"]')).toBeNull()
   })
 
+  it('leaves out what a switch that is off governs, until it is turned on, searched for or being edited', async () => {
+    const field = (key: string, type: string, current: unknown) => ({
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+      table: 'wire_capture', key, full_key: `wire_capture.${key}`, label: key, type,
+      unit: type === 'integer' ? 'days' : undefined,
+      range: type === 'integer' ? { kind: 'integer', min_inclusive: 1, max_inclusive: null } : undefined,
+      enum_values: undefined, current_value: current, default_value: current,
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => jsonResponse(String(input).startsWith('/api/v1/config/schema')
+      ? { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1, data: { ...SAMPLE_SCHEMA, categories: [{
+        id: 'observability_ops', title: 'General', fields: [field('enabled', 'boolean', false), field('retention_days', 'integer', 3)],
+      }] } }
+      : {})) as typeof fetch
+    resetRouterForTests('/settings/records')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="records" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const row = (key: string) => container.querySelector(`[data-field-key="wire_capture.${key}"]`)
+    const flip = () => fireEvent.click(row('enabled')!.querySelector('input[type="checkbox"]')!)
+    await vi.waitFor(() => expect(row('enabled')).not.toBeNull())
+    expect(row('retention_days')).toBeNull()
+
+    const search = container.querySelector('input[aria-label="설정 찾기"]')!
+    fireEvent.input(search, { target: { value: 'retention' } })
+    expect(row('retention_days')).not.toBeNull()
+    fireEvent.input(search, { target: { value: '' } })
+    expect(row('retention_days')).toBeNull()
+
+    flip()
+    fireEvent.input(row('retention_days')!.querySelector('input')!, { target: { value: '9' } })
+    flip()
+    expect(row('retention_days')!.querySelector('input')!.value).toBe('9')
+  })
+
   it('stores a byte count typed in MiB in bytes and keeps an oversized count out of the patch', async () => {
     const patchBodies: Record<string, unknown>[] = []
     const mib = 1_048_576

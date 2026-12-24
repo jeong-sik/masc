@@ -29,13 +29,6 @@ val sha256 : string -> (string, string) result
 val video_id : string -> (string, string) result
 (** The 11 characters of a YouTube video. *)
 
-val catalog_id : string -> (string, string) result
-(** A track as the catalog names it: a YouTube video, or [spotify:track:],
-    [apple:], [local:], [vault:] or [sc:] with the id of that kind. *)
-
-val is_local_file : string -> bool
-(** Whether a {!catalog_id} names a file of the station. *)
-
 val supertonic_voice : string -> (string, string) result
 (** The name of a Supertonic preset, which is a file name without [.json]. *)
 
@@ -44,3 +37,18 @@ val port : string -> string -> (string, string) result
     signal to one Keeper. Patchbay takes at most 63 lowercase characters
     without a dot, so any other name is folded and gets ten digits of its
     SHA-256. *)
+
+(** {1 Characters of ids} *)
+
+val letter_or_digit : char -> bool
+val key_character : char -> bool
+(** A letter, a digit, [_] or [-]. *)
+
+val hexadecimal : char -> bool
+(** A digit or [a] to [f]. *)
+
+val exactly : int -> (char -> bool) -> string -> bool
+(** So many characters, each of this kind. *)
+
+val after : string -> string -> string option
+(** What follows a prefix, when the text starts with it. *)

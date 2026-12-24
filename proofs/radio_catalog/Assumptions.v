@@ -1,0 +1,18 @@
+From MascRadioCatalog Require Import RadioCatalogLaws.
+
+Print Assumptions a_song_in_use_does_not_change.
+Print Assumptions nothing_known_is_forgotten.
+Print Assumptions what_is_said_of_a_free_song_is_known.
+Print Assumptions saying_it_again_changes_nothing.
+Print Assumptions same_source_is_equality.
+Print Assumptions a_declared_recording_is_of_the_song.
+Print Assumptions linked_recordings_are_of_different_services.
+Print Assumptions another_recording_is_another_and_can_be_shown.
+Print Assumptions a_link_gives_out_no_file.
+Print Assumptions automatic_sources_differ.
+Print Assumptions an_automatic_source_has_a_recording.
+Print Assumptions once_due_it_stays_due.
+Print Assumptions what_was_found_rests_longest.
+Print Assumptions something_is_looked_for.
+Print Assumptions before_orders_the_ranks.
+Print Assumptions more_words_rank_no_lower.

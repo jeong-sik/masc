@@ -1,11 +1,16 @@
 (* Does to the records in a folder what each line of its input says, and answers
-   each with a line. addons/tests/test_radio_store_in_ocaml.py has the Python
-   station do the same and compares the answers and the files. *)
+   each with a line. addons/tests/test_radio_store_in_ocaml.py and
+   test_radio_catalog_in_ocaml.py have the Python station do the same and compare
+   the answers and the files. *)
 
 module Channels = Radio_store.Channels
 module Config = Radio_station.Config
 module Database = Radio_store.Database
+module Laws = Radio_catalog_laws
 module Lineup = Radio_station.Lineup
+module Recordings = Radio_store.Recordings
+module Track = Radio_station.Track
+module Tracks = Radio_store.Tracks
 
 let ( let* ) = Result.bind
 
@@ -26,7 +31,145 @@ let whole = function
   | `Int value -> Ok value
   | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _ -> Error "an instant is a whole number"
 
+(* -- Songs. -- *)
+
+let text = function
+  | `String value -> Ok value
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> Error "a text is missing"
+
+let or_nothing read = function `Null -> Ok None | value -> Result.map Option.some (read value)
+
+let source value =
+  let* name = text value in
+  Option.to_result (Track.source_of_string name) ~none:(name ^ " is no source")
+
+let track value = Result.bind (text value) Track.of_string
+let tracks = Masc_result_list.map track
+
+let field entry name = Option.value (List.assoc_opt name entry) ~default:`Null
+
+let song = function
+  | `Assoc entry ->
+    let field = field entry in
+    let* written = text (field "track") in
+    let* place = match Result.bind (Track.of_string written) Track.place, Track.of_link written with
+      | Ok place, _ | Error _, Some place -> Ok place
+      | Error reason, None -> Error reason in
+    let* source = source (field "source") in
+    let* de_artist = text (field "artist") in
+    let* de_title = text (field "title") in
+    let* de_seconds = whole (field "seconds") in
+    let* de_channel = or_nothing text (field "channel") in
+    let* de_tags = match field "tags" with
+      | `List tags -> Masc_result_list.map text tags
+      | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Ok [] in
+    let* isrc = or_nothing text (field "isrc") in
+    let* de_album = or_nothing text (field "album") in
+    let* de_year = or_nothing whole (field "release_year") in
+    let* de_file = or_nothing text (field "local_path") in
+    if source <> Track.source place.id then Error (written ^ " is a song of another service")
+    else
+      Tracks.song place
+        { de_artist; de_title; de_seconds; de_channel; de_tags; de_album; de_year; de_file;
+          de_isrc = Option.bind isrc Radio_recording.isrc_of_string }
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error "a song is an object"
+
+let or_null write = function Some value -> write value | None -> `Null
+let written value = `String value
+let given value = `String (Option.value value ~default:"")
+
+let details (about : Tracks.details) =
+  [ "artist", `String about.de_artist; "title", `String about.de_title; "seconds", `Int about.de_seconds;
+    "channel", given about.de_channel; "tags", `List (List.map written about.de_tags);
+    "isrc", or_null (fun isrc -> `String (Radio_recording.isrc_to_string isrc)) about.de_isrc;
+    "album", given about.de_album; "release_year", or_null (fun year -> `Int year) about.de_year;
+    "local_path", or_null written about.de_file ]
+
+let kept (kept : Tracks.kept) =
+  `Assoc ([ "id", `String (Track.to_string kept.id);
+            "source", `String (Track.source_to_string (Track.source kept.id)); "url", `String kept.address;
+            "added_by", or_null written kept.added_by; "added_at", `Float kept.added_at ] @ details kept.about)
+
+let ids songs = `List (List.map (fun (song : Tracks.kept) -> `String (Track.to_string song.id)) songs)
+
+let key = function
+  | `List [ `String "isrc"; `String code ] ->
+    Option.to_result (Radio_recording.isrc_of_string code) ~none:(code ^ " is not an ISRC")
+    |> Result.map (fun isrc -> Recordings.By_isrc isrc)
+  | `List [ `String "track"; `String id ] -> Result.map (fun id -> Recordings.By_track id) (Track.of_string id)
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error "not a recording"
+
+let outcome = function
+  | "resolved" -> Ok Laws.Linked
+  | "single_source" -> Ok Laws.Alone
+  | "error" -> Ok Laws.Unanswered
+  | other -> Error (other ^ " is no outcome")
+
+let access file current = Result.map (fun station -> Recordings.access station ~current) (Config.load file)
+
+(* A song as the catalog has it, but maybe for another length. *)
+let asked db = function
+  | `List [ id; seconds ] ->
+    let* id = track id in
+    let* seconds = or_nothing whole seconds in
+    let* found = Tracks.find db id in
+    (match found, seconds with
+     | None, _ -> Error "it is not in the catalog"
+     | Some song, None -> Ok (id, song.about)
+     | Some song, Some seconds -> Ok (id, { song.about with de_seconds = seconds }))
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error "not a song"
+
 let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
+  | `List [ `String "run"; `String sql ] ->
+    Result.map (fun rows -> `Int rows) (Database.transaction db (fun db -> Database.change db sql []))
+  | `List [ `String "add song"; entry; by; `Float at ] ->
+    let* song = song entry in
+    let* by = or_nothing text by in
+    Result.map kept (Database.transaction db (fun db -> Tracks.add db song ~by ~at))
+  | `List [ `String "song"; id ] -> Result.map (or_null kept) (Result.bind (track id) (Tracks.find db))
+  | `List [ `String "preview"; `List entries ] ->
+    let* songs = Masc_result_list.map song entries in
+    Result.map (fun all -> `List (List.map (fun about -> `Assoc (details about)) all)) (Tracks.preview db songs)
+  | `List [ `String "link"; name; `List songs; `Float at ] ->
+    let* key = key name in
+    let* songs = tracks songs in
+    Result.map (fun linked -> `Int linked) (Database.transaction db (fun db -> Recordings.link db key songs ~at))
+  | `List [ `String "siblings"; id ] -> Result.map ids (Result.bind (track id) (Recordings.siblings db))
+  | `List [ `String "same recording"; one; other ] ->
+    let* one = Result.bind (track one) (Recordings.recording db) in
+    let* other = Result.bind (track other) (Recordings.recording db) in
+    Ok (`Bool (Option.is_some one && one = other))
+  | `List [ `String "asked"; id; `String status; `Float at ] ->
+    let* id = track id in
+    let* outcome = outcome status in
+    nothing (Database.transaction db (fun db -> Recordings.asked db id outcome ~at))
+  | `List [ `String "due"; id; `Float now ] ->
+    Result.map (fun due -> `Bool due) (Result.bind (track id) (fun id -> Recordings.due db id ~now))
+  | `List [ `String "others"; `String file; `Bool current; id; seconds ] ->
+    let* access = access file current in
+    let* id = track id in
+    let* seconds = whole seconds in
+    let* others = Recordings.others db access id ~seconds in
+    Ok (`List (List.map (fun (other : Recordings.candidate) ->
+        `List [ `String (Track.to_string other.id); or_null written other.pin ]) others))
+  | `List [ `String "automatic"; `String file; `Bool current; `Bool ordering; `List songs; `List files ] ->
+    let* access = access file current in
+    let* songs = Masc_result_list.map (asked db) songs in
+    let ready (one : Recordings.candidate) =
+      List.mem (`List [ `String (Track.to_string one.id); or_null written one.file; or_null written one.pin ]) files in
+    let* sources = Recordings.automatic db access ~ordering ~ready songs in
+    Ok (`List (List.map (fun found ->
+        `List (List.map (fun source -> `String (Track.source_to_string source)) found)) sources))
+  | `List [ `String "recent"; name; `Int most; `List without ] ->
+    let* source = or_nothing source name in
+    let* without = tracks without in
+    Result.map ids (Tracks.recent db ?source ~most ~without ())
+  | `List [ `String "search"; name; `String query ] ->
+    let* source = or_nothing source name in
+    Result.map ids (Radio_store.Search.songs db ?source query)
+  | `List [ `String "count" ] -> Result.map (fun songs -> `Int songs) (Tracks.count db)
+  | `List [ `String "seed"; library; `Float at ] ->
+    Result.map (fun songs -> `Int songs) (Database.transaction db (fun db -> Radio_store.Seed.add db library ~at))
   | `List [ `String "open channel"; channel; `Float at ] ->
     let* channel = Result.bind (toml channel) Lineup.pop_up in
     nothing (Database.transaction db (fun db -> Channels.open_pop_up db channel ~at))

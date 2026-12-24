@@ -1,4 +1,5 @@
 module Text = Radio_station_text
+module Track = Radio_station_track
 module Config = Radio_station_config
 module Document = Radio_station_document
 module Schedule = Radio_station_schedule

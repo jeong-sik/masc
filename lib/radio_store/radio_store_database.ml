@@ -109,6 +109,7 @@ let open_ ~state =
     | Error _ as error -> close db; error)
 
 let transaction db act = Db.caught (fun () -> Db.within db "BEGIN IMMEDIATE" act)
+let reading db = db
 let rows db sql values read = Db.caught (fun () -> Db.rows db sql values read)
 let change db sql values = Db.caught (fun () -> Db.change db sql values)
 

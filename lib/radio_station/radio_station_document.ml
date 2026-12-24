@@ -57,7 +57,9 @@ let studio_port (port : Config.studio_port) =
   `Assoc [ "binding", text port.binding; "label", text port.label; "direction", optional port.direction ]
 
 let recording (recording : Config.recording) =
-  `Assoc [ "tracks", texts recording.tracks; "local_sha256", texts_by_name recording.local_sha256 ]
+  let id = Radio_station_track.to_string in
+  let pins = List.map (fun (track, sha256) -> id track, sha256) recording.local_sha256 in
+  `Assoc [ "tracks", texts (List.map id recording.tracks); "local_sha256", texts_by_name pins ]
 
 let named write pairs = `Assoc (List.map (fun (name, value) -> name, write value) pairs)
 

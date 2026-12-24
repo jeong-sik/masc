@@ -10,6 +10,7 @@ val number : int -> value
 val real : float -> value
 val bytes : string -> value
 val text_or_null : string option -> value
+val number_or_null : int option -> value
 
 val run : db -> string -> (unit, string) result
 (** Statements without values or rows. *)
@@ -24,6 +25,7 @@ val change : db -> string -> value list -> (int, string) result
 val text_at : row -> int -> (string, string) result
 val text_or_null_at : row -> int -> (string option, string) result
 val number_at : row -> int -> (int, string) result
+val number_or_null_at : row -> int -> (int option, string) result
 val real_at : row -> int -> (float, string) result
 val bytes_at : row -> int -> (string, string) result
 

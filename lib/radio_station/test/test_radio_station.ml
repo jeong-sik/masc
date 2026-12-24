@@ -82,6 +82,17 @@ let test_a_file_others_can_write_is_refused () =
     Unix.chmod path 0o666;
     Alcotest.(check bool) "of everyone" true (Result.is_error (Config.load path)))
 
+(* A listener must not get at a file of the station by writing its id. *)
+let test_a_link_names_no_file () =
+  let named text = Option.map (fun (place : Radio_station.Track.place) -> Radio_station.Track.to_string place.id)
+      (Radio_station.Track.of_link text) in
+  let sha256 = String.make 64 'a' in
+  let check = Alcotest.(check (option string)) in
+  check "a vault file" None (named ("vault:" ^ sha256));
+  check "a local file" None (named ("local:" ^ sha256));
+  check "a video" (Some "dQw4w9WgXcQ") (named "https://youtu.be/dQw4w9WgXcQ");
+  check "another site" None (named "https://example.org/watch?v=dQw4w9WgXcQ")
+
 let () =
   Alcotest.run "radio station"
     [ "schedule",
@@ -90,4 +101,5 @@ let () =
         Alcotest.test_case "a skipped programme" `Quick test_a_skipped_programme_moves_to_the_next_day ];
       "settings",
       [ Alcotest.test_case "a host on two channels" `Quick test_one_host_on_two_channels_is_refused;
-        Alcotest.test_case "a file others can write" `Quick test_a_file_others_can_write_is_refused ] ]
+        Alcotest.test_case "a file others can write" `Quick test_a_file_others_can_write_is_refused ];
+      "songs", [ Alcotest.test_case "a link names no file" `Quick test_a_link_names_no_file ] ]

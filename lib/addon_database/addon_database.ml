@@ -11,6 +11,7 @@ let number value = Sqlite3.Data.INT (Int64.of_int value)
 let real value = Sqlite3.Data.FLOAT value
 let bytes value = Sqlite3.Data.BLOB value
 let text_or_null = function Some value -> text value | None -> Sqlite3.Data.NULL
+let number_or_null = function Some value -> number value | None -> Sqlite3.Data.NULL
 
 let not_ours = Error "a record is not one that this worker wrote"
 let at (row : row) column = if column < Array.length row then row.(column) else Sqlite3.Data.NONE
@@ -27,6 +28,11 @@ let text_or_null_at row column = match at row column with
 let number_at row column = match at row column with
   | Sqlite3.Data.INT value -> Ok (Int64.to_int value)
   | NONE | NULL | TEXT _ | FLOAT _ | BLOB _ -> not_ours
+
+let number_or_null_at row column = match at row column with
+  | Sqlite3.Data.INT value -> Ok (Some (Int64.to_int value))
+  | NULL -> Ok None
+  | NONE | TEXT _ | FLOAT _ | BLOB _ -> not_ours
 
 let real_at row column = match at row column with
   | Sqlite3.Data.FLOAT value -> Ok value

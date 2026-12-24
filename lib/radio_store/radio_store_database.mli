@@ -21,6 +21,9 @@ val transaction : t -> (writing -> ('a, string) result) -> ('a, string) result
 (** {1 Questions}
     A question of [t] inside a transaction sees what the transaction wrote. *)
 
+val reading : writing -> t
+(** The file, for the questions of a transaction itself. *)
+
 val rows :
   t -> string -> Addon_database.value list -> (Addon_database.row -> ('a, string) result) -> ('a list, string) result
 

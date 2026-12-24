@@ -120,17 +120,6 @@ let after prefix value =
     Some (String.sub value length (String.length value - length))
   else None
 
-let is_local_file value = String.starts_with ~prefix:"local:" value
-
-let catalog_id value =
-  let decimal = function '0' .. '9' -> true | _ -> false in
-  let apple id = id <> "" && String.length id <= 20 && not (Char.equal id.[0] '0') && String.for_all decimal id in
-  let kinds = [ "spotify:track:", exactly 22 letter_or_digit; "apple:", apple; "local:", exactly 64 hexadecimal;
-                "vault:", exactly 64 hexadecimal; "sc:", exactly 32 hexadecimal ] in
-  let named (prefix, holds) = match after prefix value with Some id -> holds id | None -> false in
-  if is_video value || List.exists named kinds then Ok value
-  else Error "must be a track ID from the station catalog"
-
 (* 255 bytes of a file name, less ".json". *)
 let supertonic_length = 250
 

@@ -235,6 +235,11 @@
   scroll-padding-bottom: var(--set-save-bar-room);
 }
 
+/* On a narrow phone the bar's words take their own rows above the buttons. */
+@media (max-width: 30rem) {
+  .ap-main:has(.set-save-dock:not(:empty)) { --set-save-bar-base-room: 7rem; }
+}
+
 /* The save bar and what came of a save stay at the bottom of the page, in view wherever it is scrolled. */
 .set-save-dock {
   position: sticky;
@@ -280,15 +285,28 @@
   justify-content: space-between;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--warn-border);
+  border: 1px solid var(--line-2);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
   box-shadow: 0 -2px 8px color-mix(in oklch, var(--bg-0) 60%, transparent);
 }
 
+.set-save-bar[data-edited] {
+  border-color: var(--warn-border);
+}
+
 .set-save-bar-text {
-  color: var(--warn-fg);
+  color: var(--fg-2);
   font-size: var(--fs-13);
+}
+
+/* At rest the words may wrap beside the one button. */
+.set-save-bar:not([data-edited]) .set-save-bar-text {
+  flex: 1 1 14rem;
+}
+
+.set-save-bar[data-edited] .set-save-bar-text {
+  color: var(--warn-fg);
   font-weight: 600;
 }
 

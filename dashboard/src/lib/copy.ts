@@ -276,15 +276,15 @@ export const TASK_STATUS_COPY = Object.freeze({
 
 export const RELOAD_SCOPE_COPY = Object.freeze({
   hot_reload: {
-    label: { ko: '바로 반영', en: 'Applies now' },
+    label: { ko: '저장하면 바로 적용', en: 'Applies when saved' },
     detail: {
-      ko: '적용하면 돌고 있는 서버에 바로 반영됩니다. 다시 시작하지 않아도 됩니다.',
+      ko: '저장하면 돌고 있는 서버에 바로 적용됩니다. 다시 시작하지 않아도 됩니다.',
       en: 'Takes effect immediately on the running server. No restart required.',
     },
     tone: 'ok' as const,
   },
   next_turn: {
-    label: { ko: '다음 턴부터 반영', en: 'From the next turn' },
+    label: { ko: '저장하면 다음 턴부터 적용', en: 'From the next turn' },
     detail: {
       ko: '지금 하고 있는 턴은 그대로 두고, 다음 턴부터 새 설정을 씁니다.',
       en: 'In-flight turns continue unchanged; new settings apply on the next turn.',
@@ -294,7 +294,7 @@ export const RELOAD_SCOPE_COPY = Object.freeze({
   restart_required: {
     label: { ko: '서버 재시작 필요', en: 'Restart required' },
     detail: {
-      ko: '설정 파일에는 저장되지만, MASC 서버를 다시 시작해야 모두 반영됩니다.',
+      ko: '설정 파일에는 저장되지만, MASC 서버를 다시 시작해야 모두 적용됩니다.',
       en: 'Saved to the settings file, but the MASC server must restart for full effect.',
     },
     tone: 'warn' as const,

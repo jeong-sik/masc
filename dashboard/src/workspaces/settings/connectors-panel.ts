@@ -340,7 +340,7 @@ function ScopedConnectorPanel({
                     </div>
                   </div>
                   <p className="conn-desc">
-                    서버에서 커넥터 목록을 불러오지 못해 ${activeTile.displayName} 상태를 확인할 수 없습니다. 위 <strong>새로고침</strong>으로 다시 시도하세요.
+                    서버에서 커넥터 목록을 불러오지 못해 ${activeTile.displayName} 상태를 확인할 수 없습니다. 메신저 목록의 <strong>새로고침</strong>을 눌러 다시 시도하세요.
                   </p>
                 </div>
               `

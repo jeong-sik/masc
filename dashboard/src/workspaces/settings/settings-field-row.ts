@@ -200,7 +200,7 @@ export function SettingsFieldRow({
     <div className="set-field-readonly">
       ${field.env === null
         ? html`<a href=${`#${RUNTIME_TOML_PATH}`}>「설정 파일」에서 고치기</a>`
-        : html`<span>${changeValueText(field, field.current_value)}</span><span>환경변수 <code>${field.env.name}</code></span>`}
+        : html`<span>${changeValueText(field, field.current_value)}</span><span>환경변수 <code>${field.env.name}</code>에 넣습니다.</span>`}
     </div>
   `
 

@@ -395,7 +395,7 @@ let overlapping_webhooks () =
         ; refresh_policy=T.Every_hint;model_access=T.Model_disabled;exact_outputs=[]
         ; operator_asks=false;web_search=false;shared_storage=false;host_request_listing=T.One_answer
         ; binding_schema=None;presentation=Lane_addon_presentation.empty
-        ; execution=T.Container {runtime=T.Docker;image="unused";image_label=None;
+        ; execution=T.Container {runtime=T.Docker;image="unused";
             resources={cpus=0.5;memory_bytes=134217728L;pids=Some 16;max_reply_bytes=65536}} } in
       let station ?(run_id = "current") installation_id =
         let owner = Export.configured_owner ~owner:(Export.create_owner ~instance_id:installation_id)

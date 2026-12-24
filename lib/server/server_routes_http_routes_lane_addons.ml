@@ -139,11 +139,11 @@ let decode_catalog_query = function
 
 (* A caller that shows whether each pinned image is present asks with
    [images=check]: the catalog then asks the engine the question Attach asks
-   ([Lane_addon_worker.inspect_image], the image label included) for every
+   ([Lane_addon_worker.inspect_image]) for every
    container package row before the rows are shown, so a package whose pinned
    image the engine lacks is listed with that reason instead of as an installed
-   package that fails only at Attach (#57273). Those are two engine commands
-   per row, in sequence: 31 container packages took about 20 s on 2026-12-14.
+   package that fails only at Attach (#57273). That is one engine command
+   per row, in sequence.
    A caller that only needs a manifest path, such as the Patchbay trigger
    wizard, asks with no parameter and gets rows without an [image] field and
    without that wait. Manifests are read in the system thread with the

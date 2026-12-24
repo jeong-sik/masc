@@ -16,7 +16,8 @@ import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
 import { currentUiLang, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { focusNavigationControl, isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
+import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   type ReactNode,
@@ -332,46 +333,29 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      if (isEditableTarget(event.target)) return
-      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null) return
+      const inRosterList = event.target instanceof Element && Boolean(event.target.closest('.kp-roster-list'))
+      const action = listNavDelta(event, {
+        arrows: inRosterList ? 'never' : 'always', homeEnd: 'always', extraContainerSelector: '[role="toolbar"]',
+      })
+      if (action === null || action === 'enter') return
       if (filteredKeepers.length === 0) return
       const root = rosterRef.current
       if (!root) return
       if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(root).display === 'none') return
       if (isMobileViewport.peek() && Boolean(entityId)) return
-      if (event.target instanceof Element && event.target.closest('[role="tablist"], [role="toolbar"], [role="menu"], [role="listbox"], [role="radiogroup"]') !== null) return
-      const inRosterList = event.target instanceof Element && Boolean(event.target.closest('.kp-roster-list'))
+      const lastIdx = filteredKeepers.length - 1
       const currentIdx = activeKeeper ? filteredKeepers.findIndex((k) => k.keeper_id === activeKeeper.keeper_id) : -1
-      const selectAndScroll = (keeperId: string) => {
-        event.preventDefault()
-        handleSelectKeeper(keeperId)
-        for (const btn of root.querySelectorAll<HTMLElement>('[data-keeper]')) {
-          if (btn.getAttribute('data-keeper') === keeperId) {
-            btn.scrollIntoView?.({ block: 'nearest' })
-            break
-          }
+      const next = filteredKeepers[action === 'home' ? 0
+        : action === 'end' ? lastIdx
+          : Math.max(0, Math.min(lastIdx, currentIdx + action))]
+      if (!next) return
+      event.preventDefault()
+      handleSelectKeeper(next.keeper_id)
+      for (const btn of root.querySelectorAll<HTMLElement>('[data-keeper]')) {
+        if (btn.getAttribute('data-keeper') === next.keeper_id) {
+          btn.scrollIntoView?.({ block: 'nearest' })
+          break
         }
-      }
-      if (event.code === 'KeyJ' || event.key === 'j' || (!inRosterList && event.key === 'ArrowDown')) {
-        const next = filteredKeepers[currentIdx < 0 ? 0 : Math.min(filteredKeepers.length - 1, currentIdx + 1)]
-        if (next) selectAndScroll(next.keeper_id)
-        return
-      }
-      if (event.code === 'KeyK' || event.key === 'k' || (!inRosterList && event.key === 'ArrowUp')) {
-        const next = filteredKeepers[currentIdx <= 0 ? 0 : currentIdx - 1]
-        if (next) selectAndScroll(next.keeper_id)
-        return
-      }
-      if (event.key === 'Home') {
-        const first = filteredKeepers[0]
-        if (first) selectAndScroll(first.keeper_id)
-        return
-      }
-      if (event.key === 'End') {
-        const last = filteredKeepers[filteredKeepers.length - 1]
-        if (last) selectAndScroll(last.keeper_id)
       }
     }
     window.addEventListener('keydown', onKeyDown)

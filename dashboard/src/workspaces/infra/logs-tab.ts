@@ -71,7 +71,8 @@ import {
   type TimelineLevel,
   type WorkspaceViewProps,
 } from './types'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
+import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { ROUTE } from '../../routes/paths'
 import { navigate } from '../../routes/router'
 import { MergedActivityPanel } from './merged-activity-panel'
@@ -555,58 +556,24 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-      if (isEditableTarget(event.target)) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return
-      if (event.target instanceof Element && event.target.closest('[role="tablist"], [role="menu"], [role="listbox"]')) return
-      if (filtered.length === 0) return
-
-      const currentIdx = selectedEntry ? filtered.findIndex((item) => item.id === selectedEntry.id) : -1
-      const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
-      if (event.code === 'KeyJ' || event.key === 'j' || (!inList && event.key === 'ArrowDown')) {
-        event.preventDefault()
-        const nextIdx = Math.min(filtered.length - 1, currentIdx + 1)
-        const nextItem = filtered[nextIdx]
-        if (nextItem) {
-          setSelectedEntry(nextItem)
-          logsListRef.current?.scrollToIndex(nextIdx)
-        }
-        return
-      }
-      if (event.code === 'KeyK' || event.key === 'k' || (!inList && event.key === 'ArrowUp')) {
-        event.preventDefault()
-        const nextIdx = currentIdx <= 0 ? 0 : currentIdx - 1
-        const nextItem = filtered[nextIdx]
-        if (nextItem) {
-          setSelectedEntry(nextItem)
-          logsListRef.current?.scrollToIndex(nextIdx)
-        }
-        return
-      }
-      if (event.key === 'Home') {
-        event.preventDefault()
-        const first = filtered[0]
-        if (first) {
-          setSelectedEntry(first)
-          logsListRef.current?.scrollToIndex(0)
-        }
-        return
-      }
-      if (event.key === 'End') {
-        event.preventDefault()
-        const lastIdx = filtered.length - 1
-        const last = filtered[lastIdx]
-        if (last) {
-          setSelectedEntry(last)
-          logsListRef.current?.scrollToIndex(lastIdx)
-        }
-        return
-      }
-      if (event.key === 'Enter' && selectedEntry
-        && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
+      const action = listNavDelta(event, { arrows: 'outside-vlist', homeEnd: 'always' })
+      if (action === null || filtered.length === 0) return
+      if (action === 'enter') {
+        if (!selectedEntry) return
         event.preventDefault()
         openInspector(selectedEntry)
+        return
+      }
+      event.preventDefault()
+      const lastIdx = filtered.length - 1
+      const currentIdx = selectedEntry ? filtered.findIndex((item) => item.id === selectedEntry.id) : -1
+      const nextIdx = action === 'home' ? 0
+        : action === 'end' ? lastIdx
+          : Math.max(0, Math.min(lastIdx, currentIdx + action))
+      const nextItem = filtered[nextIdx]
+      if (nextItem) {
+        setSelectedEntry(nextItem)
+        logsListRef.current?.scrollToIndex(nextIdx)
       }
     }
     window.addEventListener('keydown', onKeyDown)

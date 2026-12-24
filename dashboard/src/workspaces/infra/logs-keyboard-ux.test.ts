@@ -157,6 +157,15 @@ describe('Logs & KeeperRoster VirtualList keyboard UX', () => {
     })
     expect(vlist.scrollTop).toBe(0)
 
+    const radios = document.createElement('div')
+    radios.setAttribute('role', 'radiogroup')
+    container.appendChild(radios)
+    await act(() => {
+      radios.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', code: 'End', bubbles: true, cancelable: true }))
+    })
+    expect(vlist.scrollTop).toBe(0)
+    radios.remove()
+
     const nativeDialog = document.createElement('dialog')
     nativeDialog.setAttribute('open', '')
     document.body.appendChild(nativeDialog)

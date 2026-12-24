@@ -1,9 +1,6 @@
 /**
- * Shared IME-safe list keyboard navigation helpers.
- *
- * Single source of truth for the modal/composite-widget guard selectors and
- * `j`/`k`/Arrow/`Home`/`End`/`Enter` action decoding shared across Dashboard
- * workspaces (replacing per-tab copy-pasted guards and selectors).
+ * IME-safe list keyboard navigation: which focused widgets keep their own keys, and what
+ * `j`/`k`/Arrow/`Home`/`End`/`Enter` ask of a list.
  */
 
 import { isEditableTarget, isImeComposing } from './keyboard'

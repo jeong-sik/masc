@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for how much the signal bridge lets through
+;; (proofs/signal_flow/SignalFlowLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_signal_flow_laws)
+ (public_name masc.signal_flow_laws)
+ (wrapped false))

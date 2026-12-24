@@ -34,7 +34,9 @@ val sequence : t -> int list
 val record : t -> peer:string -> port:int -> now:int -> t * bool
 (** A knock from [peer] on [port] at [now], nanoseconds on a clock that does
     not go back. [true] when it finishes the sequence
-    ([Signal_knock_laws.knocked]). *)
+    ([Signal_knock_laws.knocked]). When more peers knock than the limit, the
+    one that was quiet longest is forgotten. A peer that began the sequence
+    counts until then, also after a knock on a wrong port. *)
 
 val looks_like_browser_probe : string -> bool
 (** [_looks_like_browser_probe]: the first bytes of a TCP connection open

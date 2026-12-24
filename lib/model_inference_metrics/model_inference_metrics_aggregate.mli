@@ -21,6 +21,10 @@ val runtime_counted : raw_entry list -> counted list
     under the runtime its attempt ran on. A decision without its turn row
     is a {!Turn_without_ledger_row}. An entry that names neither runtime is
     left out. *)
+
+val fleet_cost_usd : model_stats list -> float option
+(** See {!Model_inference_metrics.fleet_cost_usd}. *)
+
 val latency_histogram : raw_entry list -> latency_bucket list
 val compute : base_path:string -> window_minutes:int -> (aggregate, read_error) result
 

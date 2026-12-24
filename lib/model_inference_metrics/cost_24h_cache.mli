@@ -9,7 +9,7 @@
 val peek : base_path:string -> now:float -> float option
 (** The last stored cost in USD, without I/O. [None] when none is stored, when
     it is older than {!Model_inference_metrics_kept.max_cached_staleness_s}, or
-    when no model reported a cost. *)
+    when {!Model_inference_metrics.fleet_cost_usd} was unknown. *)
 
 val store : base_path:string -> now:float -> float option -> unit
 (** Keep what a scan at [now] read. An entry read later than [now] stays. *)

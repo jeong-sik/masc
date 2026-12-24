@@ -11,7 +11,7 @@ val compute_cost_latency_json :
 (** Decision read failures propagate to the cache. Token and cost totals are
     nullable: a field is a complete total only when every successful sample in
     its lane reports that field. Explicit reported zero remains zero. Global
-    cost is null for no samples or any lane with incomplete cost evidence. *)
+    cost is {!Model_inference_metrics_aggregate.fleet_cost_usd} of the lanes. *)
 
 (** One runtime of the history: its totals and buckets, and the number of
     readings (requests no decision describes) that counted for it. *)

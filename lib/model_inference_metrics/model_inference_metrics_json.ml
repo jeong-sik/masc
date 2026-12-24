@@ -311,10 +311,7 @@ let compute_cost_latency_json ~base_path ~window_minutes =
     |> Array.of_list
     |> median_and_p95
   in
-  (* total cost across all models *)
-  let total_cost_usd =
-    complete_sum ( +. ) (fun (m : model_stats) -> m.total_cost_usd) model_stats_list
-  in
+  let total_cost_usd = fleet_cost_usd model_stats_list in
   let latency_buckets = latency_histogram entries in
   let latency_bucket_to_json (b : latency_bucket) =
     `Assoc

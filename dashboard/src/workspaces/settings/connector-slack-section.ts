@@ -130,7 +130,7 @@ export function SlackConnectorSection({
             >
               ${copyButtonLabel}
             </button>
-            ${power.offButton}
+            ${!(everyAppListed && keeperApps.length === 0) && power.offButton}
           </div>
         </div>
 

@@ -128,7 +128,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
       variables: { presetId: 'icloud', name: 'icloud', subfolder: null },
     }])
     expect(server.tokens).toEqual(['csrf-test-token'])
-    expect(quick.getByText('연결됨 · icloud')).toBeTruthy()
+    expect(quick.getByText('연결됨')).toBeTruthy()
     expect(view.getByRole('article', { name: 'icloud' })).toBeTruthy()
   })
 
@@ -427,7 +427,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
       op: 'register',
       variables: { presetId: externalPreset.presetId, name: 'external', subfolder: null },
     }])
-    expect(quick.getByText('연결됨 · external')).toBeTruthy()
+    expect(quick.getByText('연결됨')).toBeTruthy()
   })
 
   it.each([false, true])('checks an unverified external registration even when directoryExists is %s', async exists => {
@@ -453,7 +453,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     expect(folder.getByText('경로 확인 필요')).toBeTruthy()
     expect(folder.getByRole('button', { name: 'external 연결 해제' })).toBeTruthy()
     expect(quick.queryByRole('button', { name: /하위 폴더 연결$/ })).toBeNull()
-    expect(quick.queryByText('연결됨 · external')).toBeNull()
+    expect(quick.queryByText('연결됨')).toBeNull()
     expect(quick.getByText('경로 확인 필요 · external')).toBeTruthy()
     expect(view.queryByText(/external 공유 폴더를 연결했습니다/)).toBeNull()
     expect((await view.findByRole('alert')).textContent).toContain('경로')
@@ -462,7 +462,7 @@ describe('The places a shared folder can be connected in, and disconnecting one'
     server.folders = [{ ...server.folders[0]!, directoryVerified: true }]
     server.presets = [{ ...server.presets[0]!, directoryExists: true }]
     fireEvent.click(view.getByRole('button', { name: '새로고침' }))
-    expect(await quick.findByText('연결됨 · external')).toBeTruthy()
+    expect(await quick.findByText('연결됨')).toBeTruthy()
     expect(view.queryByRole('alert')).toBeNull()
     expect(quick.getByRole('button', { name: /하위 폴더 연결$/ })).toBeTruthy()
     expect(server.writes).toHaveLength(1)

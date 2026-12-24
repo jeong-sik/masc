@@ -246,9 +246,9 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
       ${state === 'ready' && connections.length === 0 && html`
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-empty">
-          이 Keeper 전용으로 만든 웹훅이 없습니다.
+          이 Keeper만 부르는 웹훅이 없습니다.
           ${showQuickConnect
-            ? ' 「웹훅 연결」의 고급 설정에서 키 소유 주체를 「특정 Keeper 전용」으로 고르면 여기에 나옵니다.'
+            ? ' 「웹훅 연결」의 고급 설정에서 「특정 Keeper 전용」을 고르면 여기에 나옵니다.'
             : ' 관리자가 만들면 여기서 서명 키를 승인합니다.'}
         </p>
       `}

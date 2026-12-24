@@ -62,15 +62,6 @@
   border-color: var(--focus);
 }
 
-.kp-config-count {
-  padding-inline: var(--sp-1);
-  background: var(--bg-2);
-  border-radius: var(--radius-pill);
-  font-family: var(--font-mono);
-  font-size: var(--fs-11);
-  font-variant-numeric: tabular-nums;
-}
-
 .kp-config-edit {
   font-size: var(--fs-10);
   color: var(--warn-fg);

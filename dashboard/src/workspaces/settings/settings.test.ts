@@ -739,7 +739,7 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
     fireEvent.input(input, { target: { value: 'other' } })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-save-bar"]')?.textContent)
-      .toContain('저장하지 않은 변경 1개 · 저장하고 서버를 다시 시작하면 적용됩니다'))
+      .toContain('masc restart'))
   })
 
   it('reaches a number that does not read, in a closed section and past a search', async () => {
@@ -852,13 +852,8 @@ describe('workspaces/settings', () => {
       expect(container.querySelector('[data-field-key="otel.endpoint"]')).not.toBeNull()
     }, { timeout: 3000 })
 
-    const navCount = (label: string) => {
-      const link = Array.from(container.querySelectorAll('.set-nav-btn'))
-        .find((a) => a.querySelector('span')?.textContent === label)
-      return link?.querySelector('.set-nav-count .sr-only')?.textContent ?? null
-    }
-    expect(navCount('기록 보관')).toBe('기본값과 다른 값 2개')
-    expect(navCount('샌드박스')).toBeNull()
+    // What differs from the defaults is listed on 「한눈에 보기」. A bare number in the menu says nothing.
+    expect(container.querySelector('.set-nav-count')).toBeNull()
 
     for (const shown of ['wire_capture.retention_days', 'otel.endpoint', 'otel.token', 'otel.timeout']) {
       expect(container.querySelector(`[data-field-key="${shown}"]`)).not.toBeNull()

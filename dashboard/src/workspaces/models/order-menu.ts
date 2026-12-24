@@ -101,7 +101,7 @@ export function OrderRemoval({ order, onClose }: { readonly order: ModelOrder; r
   const users = usersWords(keepersOf(shown, order.name).length, followersOf(shown, order.name).length)
   const isFixed = order.fusionSeats.length > 0
   const question = isFixed
-    ? `${resolveCopy(fusionUses(order.fusionSeats))} ${say('Fusion 설정에서 먼저 바꾸세요.', 'Change that in the Fusion settings first.')}`
+    ? `${resolveCopy(fusionUses(order, shown.orders))} ${say('Fusion 설정에서 먼저 바꾸세요.', 'Change that in the Fusion settings first.')}`
     : shown.orders.every(({ name }) => name === order.name)
       ? say('하나뿐인 순서라 지울 수 없습니다. 새 순서를 먼저 만드세요.', 'This is the only order. Make another one first.')
       : users !== null

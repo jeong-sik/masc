@@ -8,7 +8,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
 } from 'react'
-import { Plus } from 'lucide-react'
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { ErrorState, LoadingState } from '../../components/common/feedback-state'
@@ -266,9 +265,7 @@ function ScopedConnectorPanel({
         </div>
         <div className="kp-pill-row">
           ${canManageWorkspaceContent(session) && html`
-            <a className="conn-add" href=${'#' + connectorSetupPath({ kind: 'service', service: activeTile.id, keeper: preselectedKeeper })}>
-              <${Plus} size=${15} aria-hidden="true" />연결 추가
-            </a>`}
+            <a className="btn-ghost" href=${'#' + connectorSetupPath()}>외부 도구 · 웹훅 · 기기 연결 →</a>`}
           <${RefreshButton}
             label="새로고침"
             reading=${loadState.kind === 'loading'}

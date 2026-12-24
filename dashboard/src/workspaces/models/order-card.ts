@@ -116,7 +116,7 @@ export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
       <${SpareLine} order=${order} />
       <${CardNote} spot=${`order ${order.name}`} />
       <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} onNewOrder=${onNewOrder} />
-      ${order.fusionSeats.length > 0 && html`<p className="mdl-hint">${resolveCopy(fusionUses(order.fusionSeats))}</p>`}
+      ${order.fusionSeats.length > 0 && html`<p className="mdl-hint">${resolveCopy(fusionUses(order, shown.orders))}</p>`}
     </article>
   `
 }

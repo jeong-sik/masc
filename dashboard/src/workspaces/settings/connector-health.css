@@ -1,22 +1,7 @@
 .conn-panel .wka-h { flex-wrap: wrap; gap: var(--sp-2); margin-bottom: 0; }
-.conn-panel .conn-add {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  min-height: 32px;
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-md);
-  font-weight: 600;
-  font-size: var(--fs-13);
-  background: var(--info-soft);
-  color: var(--info-fg);
-  text-decoration: none;
-  border: 1px solid var(--info-border);
-}
-.conn-panel .conn-add:hover { border-color: var(--info-fg); }
 
 /* A phone taps the connector links and checks as 44px targets. */
-.ap-shell[data-mobile="true"] :is(.conn-panel .conn-add, .conn-panel .conn-check-button, .conn-activity-heading a, .conn-record a) {
+.ap-shell[data-mobile="true"] :is(.conn-panel .conn-check-button, .conn-activity-heading a, .conn-record a) {
   min-height: var(--mobile-touch-target-min);
 }
 

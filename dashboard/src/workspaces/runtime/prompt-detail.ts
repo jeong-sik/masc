@@ -44,7 +44,7 @@ function overridePatch(entry: PromptEntry): string | null {
   return firstChange < 0 ? '' : patch.slice(firstChange)
 }
 
-export function PromptDetail({ prompt: { entry, name, about }, canEdit, draft, onDraft, write, onSend }: PromptDetailProps) {
+export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit, draft, onDraft, write, onSend }: PromptDetailProps) {
   const [chosenView, setView] = useState<DetailView>('text')
   const busy = write?.kind === 'sending'
   const note = write === undefined || write.kind === 'sending' ? null : writeEndText(write)
@@ -109,6 +109,7 @@ export function PromptDetail({ prompt: { entry, name, about }, canEdit, draft, o
           onInput=${(e: SyntheticEvent) => onDraft(entry.key, (e.currentTarget as HTMLTextAreaElement).value)}
         />
         ${note !== null && html`<div role="alert" className="ap-error" data-testid="prompt-refusal">${note}</div>`}
+        ${usedFrom !== undefined && html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>${usedFrom}</div>`}
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           <button type="button" className="btn-primary" data-testid="prompt-save" disabled=${busy || !dirty} onClick=${() => void onSend({ action: 'set', key: entry.key, value: text })}>
             저장

@@ -26,8 +26,8 @@
 
 .set-home-open {
   display: grid;
-  grid-template-columns: 11rem minmax(0, 1fr);
-  align-items: baseline;
+  grid-template-columns: 11rem minmax(0, 1fr) auto;
+  align-items: center;
   gap: var(--sp-4);
   width: 100%;
   padding: var(--sp-2);
@@ -46,6 +46,10 @@
   font-size: var(--fs-14);
 }
 
+.set-home-open > svg {
+  color: var(--fg-3);
+}
+
 .set-home-open:hover {
   background: var(--bg-2);
 }
@@ -57,7 +61,7 @@
 
 :where(:root:has(.ap-shell[data-mobile="true"])) {
   .set-home-open {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 0;
     min-height: var(--mobile-touch-target-min);
   }

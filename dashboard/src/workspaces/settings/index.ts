@@ -574,7 +574,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       label: page.title,
       href: `#${addressOfPage(page.id)}`,
       edited: page.fields.filter((field) => field.full_key in staged).length,
-      changed: page.fields.filter(isChanged).length,
       dividerBefore: page.id === 'file',
     }))
     return [{ id: HOME_ID, label: HOME_TITLE, href: `#${ROUTE.settings}` }, ...choices]

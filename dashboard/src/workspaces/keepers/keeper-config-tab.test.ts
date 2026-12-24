@@ -1334,11 +1334,6 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     expect(view.queryByLabelText(nameOf(asShippedField))).toBeNull()
     expect(view.queryByLabelText(nameOf(optionalField))).toBeNull()
 
-    // Category tabs show customized counts only when > 0.
-    const tabs = view.getAllByRole('tab')
-    expect(tabs[0]!.querySelector('.kp-config-count')?.textContent).toBe('2')
-    expect(tabs[1]!.querySelector('.kp-config-count')).toBeNull()
-
     // Default runtime mode hides connections/secrets cards.
     expect(view.queryByRole('region', { name: 'OAuth 연결 계정 및 도구' })).toBeNull()
     expect(view.queryByRole('region', { name: 'Keeper 시크릿 환경변수' })).toBeNull()
@@ -1351,8 +1346,8 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     expect(view.getByLabelText(nameOf(asShippedField))).toBeTruthy()
     expect(view.getByLabelText(nameOf(optionalField))).toBeTruthy()
 
-    // All-default category omits zero badge and shows quiet note when collapsed.
-    fireEvent.click(tabs[1]!)
+    // A category with only defaults says so when collapsed.
+    fireEvent.click(view.getAllByRole('tab')[1]!)
     expect(view.queryByLabelText(nameOf(untouchedCatField))).toBeNull()
     expect(view.getByText('이 카테고리에는 기본값과 다른 개별 설정이 없습니다.')).toBeTruthy()
   })

@@ -437,10 +437,6 @@
 
 .set-nav-count {
   font-size: var(--fs-11);
-  color: var(--fg-1);
-}
-
-.set-nav-count.is-staged {
   color: var(--warn-fg);
 }
 

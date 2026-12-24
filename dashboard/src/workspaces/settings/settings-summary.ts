@@ -3,7 +3,7 @@
  * page the values this workspace changed on it. It edits nothing.
  */
 
-import { ArrowRight, Check, Copy } from 'lucide-react'
+import { ArrowRight, Check, ChevronRight, Copy } from 'lucide-react'
 import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { html } from '../../lib/html'
 import { changeValueText } from './settings-change-preview'
@@ -150,6 +150,7 @@ export function SettingsHome({ pages, onOpenPage, onOpenField, showKeyPath = fal
           <button type="button" className="set-home-open" onClick=${() => onOpenPage(page.id)}>
             <strong>${page.title}</strong>
             <span>${page.about}</span>
+            <${ChevronRight} size=${14} aria-hidden="true" />
           </button>
           <${ChangedValues} page=${page} onOpenField=${onOpenField} showKeyPath=${showKeyPath}
             copiedKey=${copiedKey} onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)} />

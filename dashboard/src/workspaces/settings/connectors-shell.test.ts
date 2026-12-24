@@ -242,7 +242,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       .toBe('#/keepers?view=connectors&receipt=' + 'f'.repeat(64))
     expect(view.container.querySelector('.conn-webhook summary')?.textContent).toContain('서명 불일치')
     expect(records).toHaveBeenCalledWith('/api/v1/external-activity/latest')
-    expect(view.getByRole('link', { name: '연결 추가' }).getAttribute('href')).toContain('setup=add')
+    expect(view.getByRole('link', { name: /기기 연결/ }).getAttribute('href')).toContain('setup=add')
     expect(check).not.toHaveBeenCalled()
   })
 
@@ -386,7 +386,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     await waitFor(() => expect(view.container.querySelector('[role=tabpanel] .conn-activity-pending')?.textContent).toContain('불러오지 못했습니다'))
     expect(view.queryByRole('link', { name: /채널 관찰 · sangsu/ })).toBeNull()
     expect(view.queryByTestId('connector-check')).toBeNull()
-    expect(view.queryByRole('link', { name: '연결 추가' })).toBeNull()
+    expect(view.queryByRole('link', { name: /기기 연결/ })).toBeNull()
     expect(check).not.toHaveBeenCalled()
   })
 
@@ -534,7 +534,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['한눈에 보기', '외부 연결', 'Git 저장소', '공유 프롬프트'])
 
     // A member changes no connection, so nothing here leads to the wizard.
-    expect(view.queryByRole('link', { name: /연결 추가|Webhook 추가/ })).toBeNull()
+    expect(view.queryByRole('link', { name: /기기 연결/ })).toBeNull()
   })
 
   it('renders admin view with connectorsTab above storageTab, switches all 4 messenger tabs, and syncs URL query', async () => {

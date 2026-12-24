@@ -65,10 +65,7 @@ export function visibleMachineStreamSources(
   return spectator !== null ? [spectator] : []
 }
 
-/**
- * The packages in `Lane_addon_carried.all` that this form offers, by `Lane_addon_carried.name`.
- * The others need a binding or a listener that this form does not ask for.
- */
+/** The packages in `Lane_addon_carried.all` that this form offers, by `Lane_addon_carried.name`. */
 export const CARRIED_PACKAGES = ['candle-appraiser'] as const
 export type CarriedPackageName = (typeof CARRIED_PACKAGES)[number]
 

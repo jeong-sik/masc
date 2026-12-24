@@ -75,3 +75,26 @@ is the `id` of the declaration.
 The server binds a request to the installation that it was sent to. Another
 installation id starts with an empty state folder and does not answer for the
 first one ([installing with TOML](../../docs/guides/lane-addon-toml.md#서버가-가진-패키지)).
+
+## Moving an installation from the container
+
+Earlier servers ran this package in a container. The state of a container cannot
+move to a host process, so the installation gets another id and starts empty. A
+declaration with `package` has to move together with the server. One with
+`manifest_path` keeps its own image and can move later.
+
+1. Wait until the old installation shows no waiting request in **Lanes → Add-ons**.
+   The server does not send a waiting request to another installation.
+2. Stop the server.
+3. In the declaration, write a new `id`, `operator_authority = true` and
+   `package = "candle-appraiser"` in place of `manifest_path`. In `runtime.toml`,
+   rename the three tables `[runtime.addon_exact_lanes.<old id>.…]` to the new id.
+4. Install the new masc and start it.
+
+The old volume stays, and what was paid stays in the Candle ledger. To go back,
+restore the old declaration and tables. If the old declaration named `package`,
+also install the earlier masc.
+
+The container had no network and a read-only root. A host process runs as the user
+who runs masc. This worker opens no connection and writes only in its state folder,
+but nothing outside the worker enforces that.

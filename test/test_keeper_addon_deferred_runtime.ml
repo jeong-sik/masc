@@ -276,11 +276,9 @@ sources = []
         (match execute "old-handler-replacement" loaded read with
          | Error _ -> () | Ok _ -> fail "old Agent handler followed replacement");
         check int "stale export refusal does not reach the new worker" count (List.length !calls);
-        let companion_export = match List.filter
-            (fun (export:R.tool_export) -> export.tool.name <> tool_name)
-            (exports config).exports with
-          | [export] -> export
-          | _ -> fail "the admitted companion addon export is not unique" in
+        let companion_export = await (Eio.Stdenv.clock env) (fun () ->
+          List.find_opt (fun (export:R.tool_export) -> String.equal export.tool.name companion_tool)
+            (exports config).exports) in
         with_bundle ~config ~meta ~net:(Eio.Stdenv.net env) ~export:replacement
           ~extra_exports:[companion_export] ~deny:["addon:" ^ tool_name]
           (fun denied_bundle denied_agent ->

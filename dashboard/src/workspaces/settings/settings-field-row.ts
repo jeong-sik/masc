@@ -1,5 +1,5 @@
 import { Check, Copy } from 'lucide-react'
-import { useState, type SyntheticEvent } from 'react'
+import { useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { configChoiceWord } from '../../lib/config-choice-words'
@@ -141,8 +141,7 @@ export function SettingsFieldRow({
     />
   `
   // The field kind alone picks the editor. A `text` value keeps its line breaks only in a `<textarea>`; an
-  // `<input>` drops them. A `string` that was stored long also gets a `<textarea>`, to be read whole, and its line
-  // breaks become spaces.
+  // `<input>` drops them. A `string` that was stored long also gets a `<textarea>`, to be read whole.
   const editor = () => {
     switch (kind.type) {
       case 'boolean': {
@@ -206,10 +205,19 @@ export function SettingsFieldRow({
               }} />
           `
         }
-        if (!field.secret && shownValue(field).length > LONG_TEXT) {
+        if (shownValue(field).length > LONG_TEXT) {
+          // One line, as an `<input>` takes it: Enter does nothing, and a pasted line break becomes a space. A value
+          // the file already holds in lines keeps them.
+          const oneLine = !shownValue(field).includes('\n')
           return html`
             <textarea rows=${2} ...${control} disabled=${disabled} value=${display}
-              onInput=${(e: SyntheticEvent) => onChange(field, (e.target as HTMLTextAreaElement).value.replace(/\s*\n\s*/g, ' '))}
+              onKeyDown=${(e: KeyboardEvent) => {
+                if (oneLine && e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault()
+              }}
+              onInput=${(e: SyntheticEvent) => {
+                const { value } = e.target as HTMLTextAreaElement
+                onChange(field, oneLine ? value.replace(/\n+$/, '').replace(/\n+/g, ' ') : value)
+              }}
               className="mono ap-textarea set-field-textarea" />
           `
         }

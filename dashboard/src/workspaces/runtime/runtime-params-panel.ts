@@ -144,7 +144,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
       ${rows?.length === 0 && html`<p className="ap-muted">바꿀 수 있는 값이 없습니다.</p>`}
       ${selected && html`
         <div className="flex flex-col gap-2">
-          <label htmlFor=${`${id}-key`}>파라미터</label>
+          <label htmlFor=${`${id}-key`}>바꿀 값</label>
           <select id=${`${id}-key`} className="ap-select mono" disabled=${busy} value=${selected.key}
             onChange=${(event: SyntheticEvent) => {
               setKey((event.currentTarget as HTMLSelectElement).value)
@@ -157,7 +157,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
           <dl className="flex flex-wrap gap-4">
             <div><dt>현재값</dt><dd className="mono">${displayValue(selected.current)}</dd></div>
             <div><dt>설정된 기본값</dt><dd className="mono">${displayValue(selected.default)}</dd></div>
-            ${selected.has_override && html`<div><dt>적용 중</dt><dd>실시간 변경값</dd></div>`}
+            ${selected.has_override && html`<div><dt>적용 중</dt><dd>여기서 바꾼 값</dd></div>`}
           </dl>
         </div>
         <form className="flex flex-col gap-2" onSubmit=${(event: SyntheticEvent) => {

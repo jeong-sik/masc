@@ -297,12 +297,12 @@ export function QueueContextOverlayBody(): ReactElement {
                 <strong className="ap-mini-kpi-v tnum">${formatMetric(observed.kind === 'value' ? observed.data.tasks : null)}</strong>
               </div>
               <div className="ap-mini-kpi">
-                <span className="ap-mini-kpi-k">HITL Queue</span>
+                <span className="ap-mini-kpi-k">승인 · 질문</span>
                 <strong className="ap-mini-kpi-v tnum">
                   ${formatInboxPendingCount(totalHitl, inboxUnchecked.length > 0)}
                 </strong>
                 ${verifications.length > 0 && html`
-                  <span className="ap-mini-kpi-sub tnum">+${verifications.length} verif</span>
+                  <span className="ap-mini-kpi-sub tnum">검증 ${verifications.length}</span>
                 `}
                 ${sourceStatus.verification.kind !== 'ok' && html`
                   <span className="ap-mini-kpi-sub">

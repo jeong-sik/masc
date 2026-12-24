@@ -61,7 +61,7 @@ export function personConnectRows(
 }
 
 /** Why the service cannot be connected, and what the person can do about it. */
-export function refusalWords(why: PersonIntegrationRefusal): string {
+function refusalWords(why: PersonIntegrationRefusal): string {
   switch (why) {
     case 'native_unpublished':
       return resolveCopy({ ko: '서버가 아직 준비되지 않았습니다. 잠시 뒤 새로고침하세요.', en: 'The server is not ready yet. Refresh in a moment.' })

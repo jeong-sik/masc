@@ -191,13 +191,13 @@ export function FastApprovalStrip(): ReactElement | null {
       <section
         className="ap-fast-strip ap-fast-strip--ask"
         role="status"
-        aria-label="HITL 대기열 일부 미확인"
+        aria-label="승인 · 질문 일부 미확인"
         data-testid="fast-approval-strip"
         data-hitl-unchecked="true"
       >
         <div className="ap-fast-row">
           <div className="ap-fast-summary">
-            <span className="ap-fast-pill">HITL · ${countTag}</span>
+            <span className="ap-fast-pill">승인 · 질문 · ${countTag}</span>
             <span className="ap-fast-question">
               미확인 소스: ${detailText}
             </span>

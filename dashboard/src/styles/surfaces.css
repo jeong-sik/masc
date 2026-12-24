@@ -513,7 +513,6 @@
   /* As tall as its text, so a long value is read whole. */
   field-sizing: content;
   min-height: 3.6em;
-  max-height: 16em;
 }
 
 .set-field-removed {
@@ -671,7 +670,7 @@ body[data-resizing="row"] {
 
 /* At rest the short bar reads as a stain between two panes. The cursor and the hover bar say the edge moves; a
    touch screen has neither, so the bar stays there. */
-@media (hover: hover) {
+@media not (any-pointer: coarse) {
   .split-handle:not(:hover, :focus-visible) .split-handle-grip {
     background: transparent;
   }

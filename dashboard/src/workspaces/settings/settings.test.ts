@@ -970,7 +970,7 @@ describe('workspaces/settings', () => {
     expect(pills('[data-field-key="wire_capture.retention_days"]')).toEqual(['저장하면 바로 적용'])
     const size = () => container.querySelector<HTMLButtonElement>('[data-section="records/size"] button')!
     expect(size().getAttribute('aria-expanded')).toBe('false')
-    expect(size().querySelector('.set-section-count')!.textContent).toContain('1')
+    expect(size().querySelector('.set-section-count')!.textContent).toMatch(/\b1\D/)
     fireEvent.click(size())
     expect(size().getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector('[data-field-key="metrics.max_bytes"]')).not.toBeNull()

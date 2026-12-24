@@ -858,9 +858,9 @@ export function SimpleConnectorSection({
 
   let telegramSourceDesc = '설정된 Telegram 봇 토큰을 사용 중입니다.'
   if (row.credential_source === 'file') {
-    telegramSourceDesc = '서버 전용 보호 파일(0600)에 저장된 토큰을 사용 중입니다.'
+    telegramSourceDesc = '서버만 읽는 파일에 저장된 토큰을 씁니다.'
   } else if (row.credential_source === 'env') {
-    telegramSourceDesc = '환경변수 토큰을 사용 중입니다. 새 토큰을 등록하면 보호 파일(0600)이 우선 적용됩니다.'
+    telegramSourceDesc = '환경변수의 토큰을 씁니다. 여기서 토큰을 등록하면 등록한 것을 먼저 씁니다.'
   }
 
   let telegramSubmitLabel = '봇 토큰 등록'
@@ -964,7 +964,7 @@ export function SimpleConnectorSection({
               data-testid="telegram-token-delete-confirm-bar"
             >
               <span className="conn-confirm-text">
-                저장된 Telegram 봇 토큰 파일(0600)을 삭제합니다. 환경변수에 토큰이 없으면 Telegram 연결이 중단됩니다.
+                저장된 Telegram 봇 토큰을 지웁니다. 환경변수에 토큰이 없으면 Telegram 연결이 끊깁니다.
               </span>
               <div className="conn-row-actions">
                 <button

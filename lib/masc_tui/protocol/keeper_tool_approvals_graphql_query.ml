@@ -5,10 +5,10 @@
 let operation_name = "TuiKeeperToolApprovalsQuery"
 
 let query =
-  "query TuiKeeperToolApprovalsQuery {\n  keeperToolApprovals {\n    approvalId\n    toolCallId\n    keeperName\n    tool\n    args\n    question\n    because\n    askedAt\n    timeoutSec\n  }\n}\n"
+  "query TuiKeeperToolApprovalsQuery {\n  keeperToolApprovals {\n    approvalId\n    toolCallId\n    keeperName\n    tool\n    args\n    question\n    because\n    askedAt\n    timeoutSec\n    viewerCanAnswer\n  }\n}\n"
 
 let compact_query =
-  "query TuiKeeperToolApprovalsQuery{keeperToolApprovals{approvalId toolCallId keeperName tool args question because askedAt timeoutSec}}"
+  "query TuiKeeperToolApprovalsQuery{keeperToolApprovals{approvalId toolCallId keeperName tool args question because askedAt timeoutSec viewerCanAnswer}}"
 
 let get_path =
-  "/graphql?query=query%20TuiKeeperToolApprovalsQuery%7BkeeperToolApprovals%7BapprovalId%20toolCallId%20keeperName%20tool%20args%20question%20because%20askedAt%20timeoutSec%7D%7D"
+  "/graphql?query=query%20TuiKeeperToolApprovalsQuery%7BkeeperToolApprovals%7BapprovalId%20toolCallId%20keeperName%20tool%20args%20question%20because%20askedAt%20timeoutSec%20viewerCanAnswer%7D%7D"

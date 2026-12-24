@@ -230,7 +230,7 @@ let test_exhaustive_decision_matrix () =
       Rbac.Manage_own_keeper;
       Rbac.Own_keeper_sandbox_read;
       Rbac.Observer_sse;
-      Rbac.Keeper_operator_decision;
+      Rbac.Keeper_answer { viewer_can_answer = true };
       Rbac.Machine_play;
     ]
   in
@@ -311,12 +311,15 @@ let test_exhaustive_decision_matrix () =
       Rbac.Machine_play;
     ];
 
+  (* The server says on each row who may answer. The role does not add to it:
+     an Admin cannot answer another person's Keeper, and its owner can. *)
   List.iter (fun session ->
-      check_verdict "Keeper decisions keep account credential restrictions"
-        (Rbac.decide session Rbac.Admin_only)
-        (Rbac.decide session Rbac.Keeper_operator_decision))
-    [Rbac.admin_session; Rbac.admin_pat; Rbac.worker_session; Rbac.worker_pat;
-     Rbac.player_session; Rbac.service_worker];
+      check_verdict "the row allows this session's answer" Rbac.Allowed
+        (Rbac.decide session (Rbac.Keeper_answer { viewer_can_answer = true }));
+      check_verdict "the row refuses this session's answer"
+        (Rbac.Denied Rbac.Answered_by_another)
+        (Rbac.decide session (Rbac.Keeper_answer { viewer_can_answer = false })))
+    [Rbac.admin_session; Rbac.admin_pat; Rbac.worker_session; Rbac.worker_pat];
 
   (* Worker Session: allowed everything except Admin_only *)
   check_verdict "worker_session Admin_only"

@@ -2635,7 +2635,10 @@ let active_attention_query (m : Model.t) =
 
 let submit_ask_choice ~now (ask : Wire_approvals.ask_row) ~choice_1based (m : Model.t)
     =
-  match Rbac.decide m.auth_session Rbac.Keeper_operator_decision with
+  match
+    Rbac.decide m.auth_session
+      (Rbac.Keeper_answer { viewer_can_answer = ask.viewer_can_answer })
+  with
   | Rbac.Denied reason ->
       (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
   | Rbac.Allowed ->

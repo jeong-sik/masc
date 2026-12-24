@@ -329,6 +329,7 @@ let populated_model ~cols ~rows ~lang =
             };
           ];
         resolution = Wire_approvals.Ask_open;
+        viewer_can_answer = true;
       };
     ]
   in
@@ -344,6 +345,7 @@ let populated_model ~cols ~rows ~lang =
         because = None;
         asked_at = now_unix -. 30.0;
         timeout_sec = Some 300.0;
+        viewer_can_answer = true;
       };
     ]
   in
@@ -1480,6 +1482,7 @@ let test_pulse_selection_scroll_and_velocity_units () =
               };
             ];
           resolution = Wire_approvals.Ask_open;
+          viewer_can_answer = true;
         })
   in
   let m_scroll =
@@ -1871,6 +1874,7 @@ let test_attention_reserves_an_approval_strip () =
       because = None;
       asked_at = 1763701100.0;
       timeout_sec = Some 300.0;
+      viewer_can_answer = true;
     }
   in
   List.iter

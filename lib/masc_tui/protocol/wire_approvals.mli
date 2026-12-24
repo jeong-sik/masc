@@ -41,6 +41,8 @@ type ask_row = {
   context : string option;
   questions : ask_question list;
   resolution : ask_resolution;
+  viewer_can_answer : bool;
+      (** Whether the server takes this credential's answer. *)
 }
 
 type ask_response =
@@ -58,6 +60,8 @@ type held_tool_approval = {
   because : string option;
   asked_at : float;
   timeout_sec : float option;
+  viewer_can_answer : bool;
+      (** Whether the server takes this credential's answer. *)
 }
 
 type tool_approval_decision =

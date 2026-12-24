@@ -96,6 +96,7 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
     ; "because"
     ; "askedAt"
     ; "timeoutSec"
+    ; "viewerCanAnswer"
     ]
 
 (* Opens the waits in [held], runs [body] once they are all listed, then
@@ -243,6 +244,7 @@ let answer ?(approval_id = "ap-1") ?(tool_call_id = "tc-1") ?(keeper = "k1")
                     ; ("because", `String because)
                     ; ("askedAt", `Float asked_at)
                     ; ("timeoutSec", `Float timeout_sec)
+                    ; ("viewerCanAnswer", `Bool true)
                     ]
                 ] )
           ] )

@@ -41,6 +41,7 @@ type ask_row = {
   context : string option;
   questions : ask_question list;
   resolution : ask_resolution;
+  viewer_can_answer : bool;
 }
 
 type ask_response =
@@ -58,6 +59,7 @@ type held_tool_approval = {
   because : string option;
   asked_at : float;
   timeout_sec : float option;
+  viewer_can_answer : bool;
 }
 
 type tool_approval_decision =
@@ -190,6 +192,7 @@ let decode_graphql_ask_row (row : Keeper_asks_graphql_t.keeper_ask) =
       context = Wire_schedules.sched_opt_nonblank row.context;
       questions;
       resolution;
+      viewer_can_answer = row.viewer_can_answer;
     }
 
 let decode_asks_snapshot json =
@@ -249,6 +252,7 @@ let decode_tool_approval_row
       because = Wire_goals.nonblank_opt (Some row.because);
       asked_at;
       timeout_sec;
+      viewer_can_answer = row.viewer_can_answer;
     }
 
 let decode_tool_approvals json =

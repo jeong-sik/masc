@@ -383,6 +383,7 @@ let sample_asks : Wire_approvals.ask_row list =
           };
         ];
       resolution = Wire_approvals.Ask_open;
+      viewer_can_answer = true;
     };
   ]
 
@@ -398,6 +399,7 @@ let sample_tool_approvals : Wire_approvals.held_tool_approval list =
       because = Some "Workspace write boundary";
       asked_at = now_unix -. 30.0;
       timeout_sec = Some 300.0;
+      viewer_can_answer = true;
     };
   ]
 
@@ -1333,6 +1335,7 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
         because = None;
         asked_at = now_unix -. 5.0;
         timeout_sec = Some 60.0;
+        viewer_can_answer = true;
       }
     in
     let m =
@@ -1431,6 +1434,7 @@ let test_tool_approval_card_shows_hidden_characters () =
       because = None;
       asked_at = now_unix -. 5.0;
       timeout_sec = Some 60.0;
+      viewer_can_answer = true;
     }
   in
   let m =

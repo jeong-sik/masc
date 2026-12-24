@@ -865,6 +865,12 @@ describe('workspaces/settings', () => {
     }
     expect(container.querySelector('[data-section="records/wire"] h3 button')).toBeNull()
     expect(container.querySelector('[data-field-key="metrics.max_bytes"]')).toBeNull()
+    // Values that all apply at once say so once, on their heading. A value alone in its section says it itself.
+    const pills = (selector: string) => [...container.querySelectorAll(`${selector} .set-pill--reload`)].map((pill) => pill.textContent)
+    const together = [...container.querySelectorAll('.set-section')].find((section) => section.querySelectorAll('.set-row').length > 1)!
+    expect(pills(`[data-section="${together.getAttribute('data-section')}"]`)).toEqual(['저장하면 바로 적용'])
+    expect(together.querySelector('.set-section-head .set-pill--reload')).not.toBeNull()
+    expect(pills('[data-field-key="wire_capture.retention_days"]')).toEqual(['저장하면 바로 적용'])
     const size = () => container.querySelector<HTMLButtonElement>('[data-section="records/size"] button')!
     expect(size().getAttribute('aria-expanded')).toBe('false')
     expect(size().querySelector('.set-section-count')!.textContent).toBe('1')

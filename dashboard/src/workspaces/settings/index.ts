@@ -67,7 +67,7 @@ import { isChanged, isDotKeyQuery } from './settings-field-state'
 import { placeSettings, type SettingsSection } from './settings-places'
 import { useConfigActionFocus } from './use-config-action-focus'
 import { useCopyConfigKey } from './use-copy-config-key'
-import { ChangeCards, changeValueText, fieldChanges } from './settings-change-preview'
+import { ChangeCards, changeValueText, fieldChanges, ReloadPill } from './settings-change-preview'
 import { SettingsExportPanel } from './settings-export-panel'
 import { SettingsImportPanel } from './settings-import-panel'
 import { SettingsSaveBar, whenASaveApplies, type EditNotice } from './settings-save-bar'
@@ -584,20 +584,29 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const open = isSectionOpen(section)
     const Chevron = open ? ChevronDown : ChevronRight
     const headingId = `${fieldPrefix}-section-${encodeURIComponent(section.key)}`
+    // Rows that all apply at the same moment say it once, beside their heading.
+    const [first, ...rest] = section.fields
+    const sharedReload = first !== undefined && first.reload_scope !== 'restart_required'
+      && rest.length > 0 && rest.every((field) => field.reload_scope === first.reload_scope)
+      ? first.reload_scope
+      : null
     return html`
       <section key=${section.key} className=${`set-section${section.closed && effectiveSearchQuery === '' ? ' is-closing' : ''}`} aria-labelledby=${headingId} data-section=${section.key}>
-        <h3 id=${headingId}>
-          ${section.closed && effectiveSearchQuery === ''
-            ? html`
-              <button type="button" className="set-section-toggle" aria-expanded=${open ? 'true' : 'false'}
-                onClick=${() => setToggled((prev) => ({ ...prev, [section.key]: !open }))}>
-                <${Chevron} size=${14} aria-hidden="true" />
-                <span>${section.title}</span>
-                <span className="mono tnum set-section-count">${section.fields.length}</span>
-              </button>
-            `
-            : section.title}
-        </h3>
+        <div className="set-section-head">
+          <h3 id=${headingId}>
+            ${section.closed && effectiveSearchQuery === ''
+              ? html`
+                <button type="button" className="set-section-toggle" aria-expanded=${open ? 'true' : 'false'}
+                  onClick=${() => setToggled((prev) => ({ ...prev, [section.key]: !open }))}>
+                  <${Chevron} size=${14} aria-hidden="true" />
+                  <span>${section.title}</span>
+                  <span className="mono tnum set-section-count">${section.fields.length}</span>
+                </button>
+              `
+              : section.title}
+          </h3>
+          ${open && sharedReload !== null && html`<${ReloadPill} scope=${sharedReload} />`}
+        </div>
         ${open && section.fields.map((field) => html`
           <${SettingsFieldRow}
             key=${field.full_key}
@@ -605,6 +614,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             field=${field}
             draft=${staged[field.full_key]?.draft}
             showKey=${keyPathsVisible}
+            reloadOnHeading=${sharedReload !== null}
             copied=${copiedKey === field.full_key}
             saving=${busy === 'apply'}
             onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)}

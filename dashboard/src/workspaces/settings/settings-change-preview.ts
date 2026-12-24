@@ -11,12 +11,17 @@ import type {
 import { reloadScopeNotice } from './types'
 import { formatNumberInUnit } from './settings-number-format'
 
-export function reloadScopeIcon(scope: ConfigReloadScope) {
-  switch (scope) {
-    case 'hot_reload': return Zap
-    case 'next_turn': return Clock
-    case 'restart_required': return RotateCw
-  }
+const RELOAD_ICON = { hot_reload: Zap, next_turn: Clock, restart_required: RotateCw } as const satisfies Record<ConfigReloadScope, unknown>
+
+/** When the server starts using a saved value. */
+export function ReloadPill({ scope }: { readonly scope: ConfigReloadScope }) {
+  const notice = reloadScopeNotice(scope)
+  const Icon = RELOAD_ICON[scope]
+  return html`
+    <span className=${`set-pill set-pill--reload${scope === 'restart_required' ? ' set-pill--restart' : ''}`} title=${notice.detail}>
+      <${Icon} size=${12} aria-hidden="true" />${notice.label}
+    </span>
+  `
 }
 
 const SECRET_MASK = '••••••••'
@@ -126,8 +131,6 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
       ${changes.map(({ field, change }) => {
         const removed = change.op === 'remove'
         const after = removed ? field.default_value : change.value
-        const reload = reloadScopeNotice(field.reload_scope)
-        const ReloadIcon = reloadScopeIcon(field.reload_scope)
         const variable = variableAfterSave(field, removed)
         // The reload badge follows the name, so it takes the first row's auto
         // column at its own width. After the full-width rows it fell into the
@@ -138,12 +141,7 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
               <strong>${field.label || field.key}</strong>
               <span className="mono set-change-key">${field.full_key}</span>
             </div>
-            <span
-              className=${`set-pill set-pill--reload ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : ''}`}
-              title=${reload.detail}
-            >
-              <${ReloadIcon} size=${12} aria-hidden="true" />${reload.label}
-            </span>
+            <${ReloadPill} scope=${field.reload_scope} />
             <div className="set-change-values">
               <span className="mono set-change-before">${changeValueText(field, field.current_value)}</span>
               <${ArrowRight} size=${14} role="img" aria-label="바뀐 뒤" />

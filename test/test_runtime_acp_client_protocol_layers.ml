@@ -536,12 +536,12 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
       ~agent_compaction:None
       base_cfg
   in
-  check string "process_config_sha256 ignores warm-reconfigurable model/effort/mode"
-    h_base h_same_proc_diff_model;
+  check bool "process_config_sha256 ignores warm-reconfigurable model/effort/mode" true
+    (Agent_core_sha256.equal h_base h_same_proc_diff_model);
   check bool "process_config_sha256 changes on oauth_source change" true
-    (not (String.equal h_base h_diff_oauth));
+    (not (Agent_core_sha256.equal h_base h_diff_oauth));
   check bool "process_config_sha256 changes on native_posture change" true
-    (not (String.equal h_base h_diff_posture));
+    (not (Agent_core_sha256.equal h_base h_diff_posture));
   let h_compaction threshold =
     Keeper_acp_runtime.For_testing.process_config_sha256
       ~native_posture:Runtime_native_tools.Native_none
@@ -550,9 +550,9 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
       base_cfg
   in
   check bool "process_config_sha256 changes when a compaction point is declared" true
-    (not (String.equal h_base (h_compaction 0.95)));
+    (not (Agent_core_sha256.equal h_base (h_compaction 0.95)));
   check bool "process_config_sha256 changes with the compaction point" true
-    (not (String.equal (h_compaction 0.95) (h_compaction 0.9)));
+    (not (Agent_core_sha256.equal (h_compaction 0.95) (h_compaction 0.9)));
   let h_muse effort =
     Keeper_acp_runtime.For_testing.process_config_sha256
       ~native_posture:Runtime_native_tools.Native_none
@@ -562,7 +562,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
   in
   check int "one Keeper's Muse Code hosts at two efforts, and at none, are three processes" 3
     (List.length
-       (List.sort_uniq String.compare
+       (List.sort_uniq Agent_core_sha256.compare
           Llm_provider.Reasoning_effort.
             [ h_muse None; h_muse (Some Low); h_muse (Some High) ]))
 ;;

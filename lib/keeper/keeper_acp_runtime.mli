@@ -197,7 +197,7 @@ module For_testing : sig
     -> skills_dirs:string list
     -> agent_compaction:Runtime_acp_protocol.agent_compaction option
     -> Runtime_execution.acp_client
-    -> string
+    -> Agent_core_sha256.t
 
   (** The rollover a turn missed because its count came after the prompt's
       response: [Some (used_tokens, limit_tokens)] when the session's newest

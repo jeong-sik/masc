@@ -26,7 +26,7 @@ val evict_all : unit -> unit
 (** Stop and remove every persistent ACP child process in the pool (used during
     server shutdown and root-switch teardown). Safe to call multiple times. *)
 
-val process_config_sha256 : native_posture:Runtime_native_tools.posture -> skills_dirs:string list -> agent_compaction:Runtime_acp_protocol.agent_compaction option -> Runtime_execution.acp_client -> string
+val process_config_sha256 : native_posture:Runtime_native_tools.posture -> skills_dirs:string list -> agent_compaction:Runtime_acp_protocol.agent_compaction option -> Runtime_execution.acp_client -> Agent_core_sha256.t
 
 val tool_spec : Keeper_official_client_host.dynamic_tool -> Yojson.Safe.t
 

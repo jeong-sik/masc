@@ -225,7 +225,8 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
           ~native_posture:Runtime_native_tools.Native_none ~claim_plan prepared))) previous;
     let key : Keeper_acp_pool.key =
       { keeper_name = "surface"; runtime_id = "muse.fixture"; tool_surface_sha256 = digest;
-        process_config_sha256 = "fixed"; cwd = Keeper_acp_pool.Keeper_folder "fixed"; dangerously_skip_permissions = false } in
+        process_config_sha256 = Agent_core_sha256.digest_string "fixed";
+        cwd = Keeper_acp_pool.Keeper_folder "fixed"; dangerously_skip_permissions = false } in
     let cached = Keeper_acp_pool.find_opt pool key in
     check bool "reuses the child with the same pinned catalog" reuse (Option.is_some cached);
     let bridge = match cached with

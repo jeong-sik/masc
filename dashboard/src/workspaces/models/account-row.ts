@@ -201,7 +201,7 @@ export function AccountRow(props: AccountRowProps) {
           onSave=${(max: number, save: (edit: Edit) => void) => save(setAccount(account, { kind: 'max_concurrent', max }))}
         />
       `}
-      ${open === 'removal' && html`<${AccountRemoval} account=${account} onClose=${close} />`}
+      ${open === 'removal' && html`<${AccountRemoval} service=${service} account=${account} onClose=${close} />`}
       <${Answers} asking=${asking} namesAccount=${false} />
       ${account.enabled && html`<${UsageLines} usage=${account.usage} />`}
       ${shared.length > 0 && html`<p className="mdl-hint">${say(

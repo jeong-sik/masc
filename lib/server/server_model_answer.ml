@@ -15,9 +15,11 @@ let keys_left ~before ~after =
   let files (config : Runtime_schema.config) =
     List.filter_map
       (fun (account : Runtime_schema.provider) ->
-         match account.credentials with
-         | Some (File path) -> Some (path, account.display_name)
-         | Some (Env _ | Inline _) | None -> None)
+         match account.credentials, Runtime_schema.service_of_provider account with
+         | Some (File path), (Claude_code | Http _) -> Some (path, account.display_name)
+         (* The file of an ACP client is the login it keeps for itself, and
+            Codex takes none. *)
+         | Some (File _), (Codex | Acp _) | (Some (Env _ | Inline _) | None), _ -> None)
       config.providers
   in
   let kept = files after in

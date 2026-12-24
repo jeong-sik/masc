@@ -432,7 +432,7 @@ let test_a_key_makes_an_account () =
     check (list string) "and in no sentence of its own" [] (texts "warnings" gone))
 ;;
 
-let test_a_key_file_of_an_official_client_is_told_too () =
+let test_only_a_file_that_holds_a_key_is_told () =
   with_route (fun { fx; post; on_disk; write; _ } ->
     let saved changes =
       let status, answer =
@@ -452,14 +452,30 @@ protocol = "claude-code"
 command = "claude"
 credentials = { type = "file", path = "/nowhere/key" }
 
+[providers.helper]
+display-name = "Helper"
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
+credentials = { type = "file", path = "/nowhere/login" }
+
 [runtime.services.claude-code]
 accounts = ["first", "spare"]
 |});
     let (_ : Yojson.Safe.t) = saved (`List []) in
-    let gone =
-      saved (changes {|[{"change":"disconnect_account","account":"spare","with_steps":[]}]|})
+    let keys_left account =
+      saved
+        (`List
+            [ `Assoc
+                [ "change", `String "disconnect_account"
+                ; "account", `String account
+                ; "with_steps", `List []
+                ]
+            ])
+      |> texts "keys_left"
     in
-    check (list string) "it says whose key it is" [ "Spare" ] (texts "keys_left" gone))
+    check (list string) "the login a client keeps is no key" [] (keys_left "helper");
+    check (list string) "it says whose key it is" [ "Spare" ] (keys_left "spare"))
 ;;
 
 let test_an_address_makes_an_account () =
@@ -938,9 +954,9 @@ let () =
     ; ( "the accounts route"
       , [ test_case "a key makes an account" `Quick test_a_key_makes_an_account
         ; test_case
-            "a key file of an official client is told too"
+            "only a file that holds a key is told"
             `Quick
-            test_a_key_file_of_an_official_client_is_told_too
+            test_only_a_file_that_holds_a_key_is_told
         ; test_case "an address makes an account" `Quick test_an_address_makes_an_account
         ; test_case
             "a refused server is not named in the audit"

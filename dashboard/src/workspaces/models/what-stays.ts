@@ -6,6 +6,7 @@ import { loadRuntimeAccounts, readRuntimeAccounts } from '../runtime/operator-ac
 import type { ProviderUsageScope } from '../runtime/types'
 import type { ModelAccount } from './model-types'
 import { keyLeft } from './save'
+import type { Asked } from './standing-words'
 
 export interface Stays {
   readonly words: BilingualCopy
@@ -13,22 +14,22 @@ export interface Stays {
   readonly told: 'here' | 'by_server'
 }
 
-/** `null` where nobody says what the account goes by, or its key is not there. A key that is written in the settings goes with them. */
+/** `null` where nobody says what the account goes by, or its key is not there. A key that is written in the settings goes with them. The file of an account that goes by a login holds that login. */
 export function staysWords(
-  { name, label, login }: Pick<ModelAccount, 'name' | 'label' | 'login'>, known: readonly Pick<ProviderUsageScope, 'providers' | 'credential_source' | 'credential_state'>[],
+  { name, label, login }: Pick<ModelAccount, 'name' | 'label' | 'login'>, goesBy: Asked, known: readonly Pick<ProviderUsageScope, 'providers' | 'credential_source' | 'credential_state'>[],
 ): Stays | null {
   const read = known.find(({ providers }) => providers.some(({ id }) => id === name))
   const source = read?.credential_state === 'configured' ? read.credential_source : null
-  if (source?.kind === 'file') return { words: keyLeft(label), told: 'by_server' }
+  if (source?.kind === 'file' && goesBy === 'key') return { words: keyLeft(label), told: 'by_server' }
   if (source?.kind === 'env') {
     return { words: { ko: `키는 환경 변수 ${source.name}에 남아 있습니다.`, en: `Its key is still in the environment variable ${source.name}.` }, told: 'here' }
   }
-  return typeof login === 'string' ? { words: { ko: '로그인은 이 컴퓨터에 남아 있습니다.', en: 'Its login is still on this computer.' }, told: 'here' } : null
+  return typeof login === 'string' || source?.kind === 'file' ? { words: { ko: '로그인은 이 컴퓨터에 남아 있습니다.', en: 'Its login is still on this computer.' }, told: 'here' } : null
 }
 
 /** It is asked for while the account is there: the server names only the accounts it has. */
-export function useWhatStays(account: ModelAccount): Stays | null {
+export function useWhatStays(account: ModelAccount, goesBy: Asked): Stays | null {
   useEffect(() => { void loadRuntimeAccounts('mount') }, [])
   const read = readRuntimeAccounts()
-  return staysWords(account, read.kind === 'value' && !read.stale ? read.data.provider_usage_windows : [])
+  return staysWords(account, goesBy, read.kind === 'value' && !read.stale ? read.data.provider_usage_windows : [])
 }

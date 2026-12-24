@@ -80,6 +80,7 @@ function changeText(change: ArrivalChange): string {
     case 'goals_dropped': return `여기에 없는 Goal 연결은 빠집니다: ${change.goals.join(', ')}`
     case 'key_files_of_this_server': return `API 키를 이 서버의 파일에서 읽습니다: ${change.providers.join(', ')}`
     case 'tables_of_this_server': return `이 서버의 값을 그대로 둡니다: ${change.tables.join(', ')}`
+    case 'settings_left_out': return `이 서버에 없는 설정은 빠집니다: ${change.settings.join(', ')}`
   }
 }
 

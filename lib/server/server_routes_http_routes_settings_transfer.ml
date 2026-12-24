@@ -90,6 +90,11 @@ let change_to_yojson = function
       [ "kind", `String "tables_of_this_server"
       ; "tables", `List (List.map (fun table -> `String table) tables)
       ]
+  | Settings_arrival.Settings_left_out settings ->
+    `Assoc
+      [ "kind", `String "settings_left_out"
+      ; "settings", `List (List.map (fun setting -> `String setting) settings)
+      ]
 ;;
 
 (* What a document needs beside it is in the same file, and an apply names what

@@ -22,6 +22,7 @@ const ROWS = [
   row('groups', 'kept.toml', { kind: 'same' }),
   row('runtime', 'runtime.toml', { kind: 'change', diff: '--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n' }, [
     { kind: 'tables_of_this_server', tables: ['transport'] },
+    { kind: 'settings_left_out', settings: ['bootstrap.gone_sec', 'dashboard.gone_too'] },
   ], [
     { kind: 'accounts_not_ready', accounts: [
       { provider: 'one', missing: 'environment', variable: 'ONE_KEY' }, { provider: 'two', missing: 'login' },
@@ -115,6 +116,7 @@ describe('Settings: opening the file of another server', () => {
     expect(line('beta.toml').textContent).toContain('its group gone is neither here nor in the file')
     expect(box('alpha: KEPT')).toBeNull()
     expect(line('runtime.toml').textContent).toContain('transport')
+    expect(line('runtime.toml').textContent).toContain('이 서버에 없는 설정은 빠집니다: bootstrap.gone_sec, dashboard.gone_too')
     // The key of the third account is in the same file. The fourth has none there.
     expect(line('runtime.toml').textContent).toContain('one (환경 변수 ONE_KEY 없음), two (로그인 필요), four (키 파일 없음)')
     expect(line('runtime.toml').textContent).not.toContain('three')

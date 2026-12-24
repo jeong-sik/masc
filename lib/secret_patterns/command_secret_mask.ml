@@ -1041,25 +1041,32 @@ let close_cut_json text =
     ends
 ;;
 
-(* [redact_text] masks a header to the end of its line, and printed arguments are
-   one line: the text it leaves may be no JSON, with a secret in front of the
-   header still in it. So each string is masked before the arguments are printed.
-   It then runs on the whole text as well, so that what it hid before stays
-   hidden. *)
+(* What [redact_text] hides comes first, and the secrets of a command are masked in
+   what it leaves. The other way round, a mask can take the name of a header, and
+   with it all that [redact_text] hides behind that name: printed arguments are one
+   line, and it goes on to the end of the line. What is left is then cut off like a
+   call that was. Where a mask took a quote of the JSON, the arguments are read as
+   they were. *)
 let redact_printed_arguments ~redact_text text =
-  let parsed =
+  let parse text =
     match Yojson.Safe.from_string text with
     | json -> Some (json, "")
     | exception Yojson.Json_error _ -> close_cut_json text
   in
+  let hidden = redact_text text in
+  let parsed =
+    match parse hidden with
+    | Some _ as parsed -> parsed
+    | None -> parse text
+  in
   match parsed with
-  | None -> redact_text text
+  | None -> hidden
   | Some (json, added) ->
-    let strings_masked = mask_strings ~redact_text json in
     (* A quote that closes the JSON says that a text of it is cut off. *)
-    let masked = mask_tree ~cut:(String.starts_with ~prefix:"\"" added) strings_masked in
-    if Yojson.Safe.equal strings_masked masked
-    then redact_text text
+    let cut = String.starts_with ~prefix:"\"" added in
+    let masked = mask_strings ~redact_text json |> mask_tree ~cut in
+    if Yojson.Safe.equal json masked
+    then hidden
     else (
       let printed = Yojson.Safe.to_string masked in
       redact_text

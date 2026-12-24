@@ -1092,10 +1092,12 @@ let test_append_turn_masks_the_secrets_of_a_command () =
     ~finally:(fun () -> try remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-command-secret" in
-      let value = "not-a-real-value" in
+      let value = "abc123fakefake" in
       let args shown =
         `Assoc
-          [ "command", `String ("DB_PASSWORD=" ^ shown ^ " tool --password " ^ shown ^ " && echo after")
+          [ "command", `String
+                ("AUTH=\"Bearer " ^ shown ^ "\" tool --password " ^ shown ^ " --retry 3 && DB_PASSWORD=" ^ shown
+                 ^ " deploy")
           ; "argv", `List [ `String "tool"; `String "--password"; `String shown; `String "run" ]
           ; "timeout_sec", `Float 1.5
           ; "run_in_background", `Bool false

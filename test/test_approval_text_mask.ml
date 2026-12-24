@@ -272,6 +272,19 @@ let test_printed_arguments_hide_more_and_never_less () =
   List.iter
     (fun text -> check string "written as before" (log text) (shown text))
     [ "{ \"command\" : \"ls -la\" }"; {|{"note":"--password is a flag"}|}; {|{"command":"ls -l|}; "" ];
+  (* The log rule hides all behind a header name, also in the next fields. A mask
+     that takes the name must not bring them back. *)
+  List.iter
+    (fun text ->
+       check bool ("the log rule hides the next field: " ^ text) false (Re.execp (Re.compile (Re.str "later1")) (log text));
+       check bool ("so do the arguments: " ^ text) true (hides text "later1");
+       check bool ("and the secret of the command: " ^ text) true (hides text "fake1"))
+    [ {|{"command":"tool --password fake1\nCookie:Cookie: x","note":"later1"}|}
+    ; {|{"command":"tool --password fake1 --token Bearer Cookie: x","note":"later1"}|}
+    ; {|{"note":"\nCookie:Authorization: x","command":"tool --password fake1 later1"}|}
+    ];
+  check bool "a header at the start of a line, with no secret in a command" true
+    (hides {|{"note":"a\nCookie: fake1","command":"ls"}|} "fake1");
   (* The lines of a private key in more than one string. *)
   let line word = "-----" ^ word ^ " PRIVATE KEY-----" in
   let first, last = line "BEGIN", line "END" in

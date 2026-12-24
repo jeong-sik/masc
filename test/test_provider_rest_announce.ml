@@ -71,7 +71,7 @@ let test_every_writer_reports_a_record () =
     check int "each write reports once" 11 !calls)
 ;;
 
-let with_broadcast ~toml test =
+let with_broadcast ?(pooled = false) ~toml test =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let clock = Eio.Stdenv.clock env in
@@ -83,6 +83,7 @@ let with_broadcast ~toml test =
       Runtime_candidate_backpressure.install_rest_observer ignore;
       Runtime.install_config_commit_observer (fun ~runtime_config_path:_ -> ());
       Keeper_registry.For_testing.clear ();
+      Domain_pool_ref.clear_for_tests ();
       Fs_compat.remove_tree base_path)
     (fun () ->
       let path = Filename.concat base_path "runtime.toml" in
@@ -123,6 +124,9 @@ let with_broadcast ~toml test =
         ();
       Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
         Eio.Switch.run @@ fun sw ->
+        if pooled then
+          Domain_pool_ref.set
+            (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
         let alerts = Eio.Stream.create max_int in
         Server_provider_rest_broadcast.install ~sw ~clock ~config
           ~tell_operator:(Eio.Stream.add alerts);
@@ -178,6 +182,38 @@ let test_moved_rests_announce_their_keepers () =
   (match Eio.Time.with_timeout clock quiet_wait_s (fun () -> Ok (Eio.Stream.take standings)) with
    | Ok () -> fail "a signal that changed no standing announced one"
    | Error `Timeout -> ())
+;;
+
+let read_on_the_pool () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:"Server_provider_rest_broadcast.install.read_next"
+      (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* What a wake reads is a pool job, and what moved is still announced: the
+   Keeper's row and the runtime's standing. *)
+let test_a_wake_reads_on_the_pool () =
+  let before = read_on_the_pool () in
+  with_broadcast ~pooled:true ~toml:(fun _ -> runtime_toml) @@
+  fun ~clock:_ ~candidate ~heard:_ ~standings:_ ~expect_row ~expect_standing ~expect_alert:_ ->
+  let installed = read_on_the_pool () in
+  check bool "the baseline is read on the pool" true (installed > before);
+  Runtime_candidate_backpressure.note_rate_limit ~candidate
+    ~retry_after:(Some rest_retry_after_s);
+  expect_row "a rate limit rests the Keeper's walk";
+  expect_standing "a rate limit changes the runtime's standing";
+  (* The rest outlives this runtime file, so the next case would start with it. *)
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  expect_row "a success ends the rest";
+  (* The read made at the install may still have been running when [installed]
+     was taken, and may be the one that told the rest. The success is noted
+     after that, so its row came from a later job. *)
+  check bool "the wake is read on the pool" true (read_on_the_pool () > installed)
 ;;
 
 (* A model the shipped file puts in the pool the report calls "3p". *)
@@ -298,6 +334,7 @@ let () =
     ; ( "rows"
       , [ test_case "moved rests announce their Keepers" `Quick
             test_moved_rests_announce_their_keepers
+        ; test_case "a wake reads on the pool" `Quick test_a_wake_reads_on_the_pool
         ; test_case "model waits notify the roster, standing and alerts" `Quick
             test_model_wait_announcements ] )
     ; ( "standing"

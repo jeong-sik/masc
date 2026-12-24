@@ -106,6 +106,25 @@ let standing_moved ~before ~after =
   | Standing _, Standing_unbuilt | Standing_unbuilt, Standing _ -> true
 ;;
 
+(* What one wake reads. *)
+type readings =
+  { shown : (string * Yojson.Safe.t) list
+  ; next_release : float option
+  ; standing : standing
+  ; next_change : float option
+  ; alerts : Server_runtime_alerts.alert list option
+      (* [None] until a read since the server started succeeds. *)
+  }
+
+let nothing_read =
+  { shown = []
+  ; next_release = None
+  ; standing = Standing_unbuilt
+  ; next_change = None
+  ; alerts = None
+  }
+;;
+
 let install ~sw ~clock ~(config : Workspace.config) ~tell_operator =
   let wake = Eio.Stream.create 1 in
   let wake_mu = Stdlib.Mutex.create () in
@@ -159,50 +178,59 @@ let install ~sw ~clock ~(config : Workspace.config) ~tell_operator =
     | [] -> ()
     | _ :: _ as alerts -> Eio.Stream.add told (Server_runtime_alerts.Open_at_start alerts)
   in
-  (* [before] is [None] until a read since the server started succeeds. *)
-  let next_alerts before =
-    let after = match read_alerts () with Some read -> Some read | None -> before in
-    (match before, after with
-     | Some before, Some after ->
-       if not (List.equal Server_runtime_alerts.equal before after) then
-         Workspace_dataset_event.announce Workspace_dataset_event.Runtime_alerts;
-       List.iter (Eio.Stream.add told) (Server_runtime_alerts.changes ~before ~after)
-     | None, Some after ->
-       Workspace_dataset_event.announce Workspace_dataset_event.Runtime_alerts;
-       tell_first_read after
-     | Some (_ : Server_runtime_alerts.alert list), None | None, None -> ());
-    after
+  let tell_alerts ~before ~after =
+    match before, after with
+    | Some before, Some after ->
+      if not (List.equal Server_runtime_alerts.equal before after) then
+        Workspace_dataset_event.announce Workspace_dataset_event.Runtime_alerts;
+      List.iter (Eio.Stream.add told) (Server_runtime_alerts.changes ~before ~after)
+    | None, Some after ->
+      Workspace_dataset_event.announce Workspace_dataset_event.Runtime_alerts;
+      tell_first_read after
+    | Some (_ : Server_runtime_alerts.alert list), None | None, None -> ()
+  in
+  (* A wake walks every Keeper, every runtime and every account, and a busy
+     server records a rest about once a second. The walk and its comparison
+     with the last one are one pool job; what they read is atomics and tables
+     behind a [Stdlib.Mutex]. The announcements stay with this fiber. *)
+  let read_next last =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
+    let shown, next_release = read ~before:last.shown in
+    let standing, next_change =
+      next_standing ~config ~now:(Eio.Time.now clock) ~next_change_before:last.next_change
+    in
+    let alerts =
+      match read_alerts () with
+      | Some alerts -> Some alerts
+      | None -> last.alerts
+    in
+    ( { shown; next_release; standing; next_change; alerts }
+    , moved ~before:last.shown ~after:shown
+    , standing_moved ~before:last.standing ~after:standing )
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
-    let rec watch before standing_before next_change_before alerts_before =
-      let after, next_release = read ~before in
+    let rec watch last =
+      let next, moved_keepers, standing_changed = read_next last in
       List.iter
         (fun keeper_name -> Keeper_row_broadcast.changed ~keeper_name)
-        (moved ~before ~after);
-      let standing, next_change =
-        next_standing ~config ~now:(Eio.Time.now clock) ~next_change_before
-      in
+        moved_keepers;
       (* A runtime's quota or rate-limit standing, a reset passing included,
          changes what [Query.runtimeResolved] answers the Usage view. The history does
          not move with it, so this is announced apart from a usage report. *)
-      if standing_moved ~before:standing_before ~after:standing then
+      if standing_changed then
         Workspace_dataset_event.announce Workspace_dataset_event.Provider_standing;
-      let alerts = next_alerts alerts_before in
-      (match earliest (Option.to_list next_release @ Option.to_list next_change) with
+      tell_alerts ~before:last.alerts ~after:next.alerts;
+      (match earliest (Option.to_list next.next_release @ Option.to_list next.next_change) with
        | None -> Eio.Stream.take wake
        | Some at ->
          Eio.Fiber.first
            (fun () -> Eio.Stream.take wake)
            (fun () -> Eio.Time.sleep_until clock at));
-      watch after standing next_change alerts
+      watch next
     in
-    let initial, _ = read ~before:[] in
-    let initial_standing, initial_next_change =
-      next_standing ~config ~now:(Eio.Time.now clock) ~next_change_before:None
-    in
-    let initial_alerts = read_alerts () in
-    Option.iter tell_first_read initial_alerts;
+    let initial, (_ : string list), (_ : bool) = read_next nothing_read in
+    Option.iter tell_first_read initial.alerts;
     Eio.Promise.resolve publish_baseline_ready ();
-    watch initial initial_standing initial_next_change initial_alerts);
+    watch initial);
   Eio.Promise.await baseline_ready
 ;;

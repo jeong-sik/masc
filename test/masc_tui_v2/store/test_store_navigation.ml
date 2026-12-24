@@ -545,17 +545,6 @@ let test_p2_grouped_top_header_row0_restoration () =
       generated_at_unix = 1_795_200_000.0;
       days_covered = 22;
       keepers = List.init 12 mk_eff;
-      fleet =
-        {
-          turns_total = 120;
-          calls_per_turn = 1.0;
-          tool_s_per_turn = 0.5;
-          output_tokens_per_turn = 100.0;
-          input_tokens_per_turn = 1000.0;
-          cost_usd_per_turn = 1.0;
-          cost_complete = true;
-          fleet_cache_hit_pct = Observed.known ~observed_at:t0 50.0;
-        };
       velocity = [];
     }
   in

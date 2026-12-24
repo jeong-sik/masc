@@ -285,7 +285,7 @@ let record_vision_candidate_attempt
       ~runtime_id
       ~result
       ~reason
-      ~duration_ms
+      ~stopwatch
       ~success
       () =
   Otel_metric_store.inc_counter
@@ -299,7 +299,7 @@ let record_vision_candidate_attempt
               ; "reason", `String reason
               ])
     ~wire_outcome:(if success then Tool_result.Ok else Tool_result.Error)
-    ~duration_ms
+    ~duration_ms:(Monotonic_deadline.elapsed_ms stopwatch)
     ?tool_use_id
     ?trace_id
     ()
@@ -307,7 +307,8 @@ let record_vision_candidate_attempt
 
 (* The start row is written when a candidate arm begins, before any provider
    work, so a parent cancellation that kills the in-flight call still leaves
-   the arm's opening event joined to the parent call. *)
+   the arm's opening event joined to the parent call. The stopwatch it returns
+   times the arm for the row that ends it. *)
 let record_vision_candidate_start
       ?tool_use_id
       ?trace_id
@@ -326,7 +327,8 @@ let record_vision_candidate_start
     ~duration_ms:0.0
     ?tool_use_id
     ?trace_id
-    ()
+    ();
+  Monotonic_deadline.start ()
 ;;
 
 (* The cancelled row terminates a candidate whose provider call the parent
@@ -340,7 +342,7 @@ let record_vision_candidate_start
    is the same [Cancelled], so nothing outside can tell. The write runs in
    its own uncancelled context; the caller re-raises the original
    cancellation afterwards. *)
-let record_vision_candidate_cancelled ?tool_use_id ?trace_id ~runtime_id () =
+let record_vision_candidate_cancelled ?tool_use_id ?trace_id ~runtime_id ~stopwatch () =
   Eio.Cancel.protect (fun () ->
     Otel_metric_store.inc_counter
       Keeper_metrics.(to_string VisionCandidateAttempts)
@@ -357,7 +359,7 @@ let record_vision_candidate_cancelled ?tool_use_id ?trace_id ~runtime_id () =
                 ; "reason", `String "parent_cancelled"
                 ])
       ~wire_outcome:Tool_result.Error
-      ~duration_ms:0.0
+      ~duration_ms:(Monotonic_deadline.elapsed_ms stopwatch)
       ?tool_use_id
       ?trace_id
       ())
@@ -838,9 +840,11 @@ let run_candidates_outcome
            ; detail = Provider_http_error.to_message err
            })
     | (runtime_id, rt, Official_client) :: rest ->
-      record_vision_candidate_start
-        ?tool_use_id ?trace_id ~runtime_id ~attempt_index
-        ~candidate_count ();
+      let stopwatch =
+        record_vision_candidate_start
+          ?tool_use_id ?trace_id ~runtime_id ~attempt_index
+          ~candidate_count ()
+      in
       let result = match base_path with
         | None -> Error (Fusion_official_client.Setup_failure
             "official-client image analysis requires the workspace base path")
@@ -859,13 +863,13 @@ let run_candidates_outcome
            with
            | Eio.Cancel.Cancelled _ as exn ->
              record_vision_candidate_cancelled
-               ?tool_use_id ?trace_id ~runtime_id ();
+               ?tool_use_id ?trace_id ~runtime_id ~stopwatch ();
              raise exn) in
       (match result with
        | Error failure ->
          record_vision_candidate_attempt
            ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-           ~reason:"official_client_error" ~duration_ms:0.0 ~success:false ();
+           ~reason:"official_client_error" ~stopwatch ~success:false ();
          if official_failure_can_advance failure then
            loop ~last_error:(Some (Candidate_official_failure { runtime_id; failure }))
              ~attempt_index:(attempt_index + 1) rest
@@ -876,7 +880,7 @@ let run_candidates_outcome
           | Ok text when String.trim text <> "" ->
             record_vision_candidate_attempt
               ?tool_use_id ?trace_id ~runtime_id ~result:"ok"
-              ~reason:"provider_response" ~duration_ms:0.0 ~success:true ();
+              ~reason:"provider_response" ~stopwatch ~success:true ();
             Vo_ok { text; runtime_id; requested_model = rt.model.api_name;
                     response_model = response.model }
           | (Ok _ | Error _) as parsed ->
@@ -886,16 +890,18 @@ let run_candidates_outcome
             let detail = record_invalid ~runtime_id ~attempt_index error in
             record_vision_candidate_attempt
               ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-              ~reason:"invalid_structured_output" ~duration_ms:0.0
+              ~reason:"invalid_structured_output" ~stopwatch
               ~success:false ();
             if not (List.is_empty rest) then sleep_before_next_candidate ~clock ~attempt_index;
             loop ~last_error:(Some (Candidate_invalid_output
               (Printf.sprintf "%s: %s" runtime_id detail)))
               ~attempt_index:(attempt_index + 1) rest))
     | (runtime_id, rt, Api sealed) :: rest ->
-      record_vision_candidate_start
-        ?tool_use_id ?trace_id ~runtime_id ~attempt_index
-        ~candidate_count ();
+      let stopwatch =
+        record_vision_candidate_start
+          ?tool_use_id ?trace_id ~runtime_id ~attempt_index
+          ~candidate_count ()
+      in
       let continue_with last_error =
         (if not (List.is_empty rest)
          then sleep_before_next_candidate ~clock ~attempt_index);
@@ -910,7 +916,7 @@ let run_candidates_outcome
       | Error refusal ->
         record_vision_candidate_attempt
           ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-          ~reason:"account_refused" ~duration_ms:0.0 ~success:false ();
+          ~reason:"account_refused" ~stopwatch ~success:false ();
         continue_with (Candidate_refused { runtime_id; refusal })
       | Ok provider_config ->
       let config =
@@ -926,7 +932,7 @@ let run_candidates_outcome
             with
             | Eio.Cancel.Cancelled _ as exn ->
               record_vision_candidate_cancelled
-                ?tool_use_id ?trace_id ~runtime_id ();
+                ?tool_use_id ?trace_id ~runtime_id ~stopwatch ();
               raise exn)
          with
        | Error (Llm_provider.Http_error.TimeoutError _ as err) ->
@@ -935,7 +941,7 @@ let run_candidates_outcome
               ~quota_scope:(Runtime_instance.quota_scope_of_runtime rt) err;
             record_vision_candidate_attempt
               ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-              ~reason:"timeout" ~duration_ms:0.0 ~success:false ();
+              ~reason:"timeout" ~stopwatch ~success:false ();
             continue_with Candidate_timeout
        | Error
            (( Llm_provider.Http_error.HttpError _
@@ -950,7 +956,7 @@ let run_candidates_outcome
             then (
               record_vision_candidate_attempt
                 ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-                ~reason:"candidate_capacity_error" ~duration_ms:0.0
+                ~reason:"candidate_capacity_error" ~stopwatch
                 ~success:false ();
               (* Another attempt on this binding cannot change its hard limit;
                  advance without transient-outage backoff or rewriting pixels. *)
@@ -962,7 +968,7 @@ let run_candidates_outcome
             then (
               record_vision_candidate_attempt
                 ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-                ~reason:"candidate_policy_error" ~duration_ms:0.0
+                ~reason:"candidate_policy_error" ~stopwatch
                 ~success:false ();
               (* The verdict is this binding's; waiting changes nothing about
                  it, so advance without the transient-outage backoff. *)
@@ -974,13 +980,13 @@ let run_candidates_outcome
             then (
               record_vision_candidate_attempt
                 ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-                ~reason:"transient_provider_error" ~duration_ms:0.0
+                ~reason:"transient_provider_error" ~stopwatch
                 ~success:false ();
               continue_with (Candidate_provider_error err))
             else (
               record_vision_candidate_attempt
                 ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-                ~reason:"runtime_provider_error" ~duration_ms:0.0
+                ~reason:"runtime_provider_error" ~stopwatch
                 ~success:false ();
               Vo_provider
                 { failure_class = failure_class_of_http_error err
@@ -999,7 +1005,7 @@ let run_candidates_outcome
              | Vo_truncated ->
                record_vision_candidate_attempt
                  ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-                 ~reason:"output_token_limit" ~duration_ms:0.0
+                 ~reason:"output_token_limit" ~stopwatch
                  ~success:false ();
                (* A typed length stop is candidate-local. Keep the same pixels
                   and query, and let the next serializer enforce its own
@@ -1012,7 +1018,7 @@ let run_candidates_outcome
              | Vo_invalid_structured_response detail ->
                record_vision_candidate_attempt
                  ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-                 ~reason:"invalid_structured_output" ~duration_ms:0.0
+                 ~reason:"invalid_structured_output" ~stopwatch
                  ~success:false ();
                (* A finished reply whose JSON broke mid-string is the
                   json_object flake, not a verdict: which backends break
@@ -1033,7 +1039,7 @@ let run_candidates_outcome
                    "empty extraction") in
                record_vision_candidate_attempt
                  ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-                 ~reason:"empty_extraction" ~duration_ms:0.0
+                 ~reason:"empty_extraction" ~stopwatch
                  ~success:false ();
                continue_with
                  (Candidate_invalid_output
@@ -1042,12 +1048,12 @@ let run_candidates_outcome
                | Vo_provider _ | Vo_official_failure _) as outcome ->
                record_vision_candidate_attempt
                  ?tool_use_id ?trace_id ~runtime_id ~result:"error"
-                 ~reason:"structured_response_state" ~duration_ms:0.0
+                 ~reason:"structured_response_state" ~stopwatch
                  ~success:false ();
                outcome
              | Vo_ok _ as outcome -> record_vision_candidate_attempt
                  ?tool_use_id ?trace_id ~runtime_id ~result:"ok"
-                 ~reason:"provider_response" ~duration_ms:0.0
+                 ~reason:"provider_response" ~stopwatch
                  ~success:true ();
                outcome))
   in

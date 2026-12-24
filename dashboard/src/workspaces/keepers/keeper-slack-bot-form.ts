@@ -78,6 +78,10 @@ export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSave
   const save = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (savingRef.current) return
+    if (keeperName === '') {
+      setError('봇을 붙일 Keeper를 고르세요.')
+      return
+    }
     const app = appToken.trim()
     const bot = botToken.trim()
     if (!isValidSlackToken(app, 'xapp-')) {
@@ -119,8 +123,6 @@ export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSave
     }
   }
 
-  const canSave = !saving && keeperName !== '' && appToken.trim() !== '' && botToken.trim() !== ''
-
   return html`
     <form className="kp-slack-bot-form" data-testid="keeper-slack-bot-form"
       onSubmit=${(event: SyntheticEvent) => { void save(event) }}>
@@ -160,7 +162,7 @@ export function KeeperSlackBotForm({ keeperName, keeperPicker, replacing, onSave
         </div>
       `}
       <div className="ap-acct-actions">
-        <button type="submit" className="btn-primary" data-action="save" disabled=${!canSave}>
+        <button type="submit" className="btn-primary" data-action="save" disabled=${saving}>
           ${saving ? '연결 중…' : replacing ? '토큰 교체' : '등록하고 바로 연결'}
         </button>
         ${onClose !== null && html`

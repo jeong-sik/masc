@@ -9,7 +9,10 @@ export const PROMPT_USED_FROM = '저장하면 다음 턴부터 씁니다. Claude
 // What a person opens a Keeper's settings for, first. The model order has a
 // card of its own, where a press is saved at once, and the server also sends
 // workspace categories that hold nothing for a Keeper.
-const CATEGORY_ORDER = ['keepers_autonomy', 'sandbox_infra', 'runtime_providers', 'economy_connectors', 'observability_ops']
+const CATEGORY_ORDER = ['keepers_autonomy', 'sandbox_infra', 'runtime_providers']
+/** Two categories of the server hold a single choice of a Keeper each, which belongs with the others of its kind: the
+ *  approval of its voice beside the approval of its tools, and the statistics a turn carries with its context. */
+const JOINED: Readonly<Record<string, string>> = { economy_connectors: 'sandbox_infra', observability_ops: 'runtime_providers' }
 export const INSTRUCTIONS_FIELD = 'keeper.instructions'
 
 const placeOf = (category: ConfigCategorySpec): number => {
@@ -19,7 +22,15 @@ const placeOf = (category: ConfigCategorySpec): number => {
 
 /** The groups the Keeper settings draw, in the order it draws them, with the instructions at the top. */
 export function keeperSettingsCategories(categories: readonly ConfigCategorySpec[]): readonly ConfigCategorySpec[] {
-  return categories
+  const groups = new Map<string, ConfigCategorySpec>()
+  for (const category of categories) {
+    const id = JOINED[category.id] ?? category.id
+    const group = groups.get(id)
+    // The fields a category had of its own go ahead of the ones that join it.
+    const fields = id === category.id ? [...category.fields, ...(group?.fields ?? [])] : [...(group?.fields ?? []), ...category.fields]
+    groups.set(id, { ...(id === category.id ? category : group ?? category), id, fields })
+  }
+  return [...groups.values()]
     .map((category) => {
       const fields = category.fields.filter((field) => field.full_key !== KEEPER_ORDER_FIELD)
       const instructions = fields.filter((field) => field.full_key === INSTRUCTIONS_FIELD)
@@ -36,8 +47,6 @@ export function keeperCategoryTitle(category: ConfigCategorySpec): string {
     case 'runtime_providers': return resolveCopy({ ko: '컨텍스트', en: 'Context' })
     case 'keepers_autonomy': return resolveCopy({ ko: '기본', en: 'Basics' })
     case 'sandbox_infra': return resolveCopy({ ko: '샌드박스 · 도구', en: 'Sandbox & tools' })
-    case 'economy_connectors': return resolveCopy({ ko: '음성 승인', en: 'Voice approval' })
-    case 'observability_ops': return resolveCopy({ ko: '추론 통계', en: 'Inference stats' })
     default: return category.title
   }
 }
@@ -55,7 +64,7 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.name', { label: 'Keeper 이름', description: '설정 파일의 식별자입니다.' }],
   ['keeper.group', { label: '그룹', description: '기존 그룹 ID를 입력하세요. 비우면 그룹에서 나옵니다.' }],
   ['keeper.activation_mode', {
-    label: '일하는 방식',
+    label: '언제 일하나',
     description: '「직접 켤 때만」을 고르면 서버를 다시 켤 때 함께 켜지지 않습니다.',
   }],
   ['keeper.instructions', { label: '개별 지시문', description: `공유 프롬프트 뒤에 붙습니다. ${PROMPT_USED_FROM}` }],

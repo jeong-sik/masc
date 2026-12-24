@@ -620,7 +620,7 @@ describe('SlackConnectorSection', () => {
       const view = render(
         html`<${SlackConnectorSection} row=${row} canAdmin=${false} keeperNames=${[]} refreshNonce=${0} onMutated=${vi.fn()} />`,
       )
-      const tone = view.getByTestId('slack-status-pill').getAttribute('data-tone')
+      const tone = view.queryByTestId('slack-status-pill')?.getAttribute('data-tone')
       view.unmount()
       return tone
     }
@@ -630,8 +630,8 @@ describe('SlackConnectorSection', () => {
     expect(toneOf(base)).toBe('ok')
     // An app that is open but not connected yet is a warning, whatever the connector-wide aggregate says.
     expect(toneOf(withApps(apps.map((app) => ({ ...app, connected: false }))))).toBe('warn')
-    // With no Keeper app, Slack is simply not set up.
-    expect(toneOf(withApps([]))).toBeNull()
+    // With no Keeper app there is no bot whose state could be told.
+    expect(toneOf(withApps([]))).toBeUndefined()
   })
 
   const withoutBots = (base: GateConnectorRow): GateConnectorRow => (
@@ -658,9 +658,11 @@ describe('SlackConnectorSection', () => {
     fireEvent.change(view.getByTestId('keeper-slack-app-token'), { target: { value: 'xapp-1-a' } })
     fireEvent.change(view.getByTestId('keeper-slack-bot-token'), { target: { value: 'xoxb-1-b' } })
     const save = view.container.querySelector<HTMLButtonElement>('[data-action="save"]')!
-    expect(save.disabled).toBe(true)
+    // Without a Keeper the press says what is missing and sends nothing.
+    fireEvent.click(save)
+    expect(view.getByTestId('keeper-slack-bot-form-error')).toBeTruthy()
+    expect(posts).toEqual([])
     fireEvent.change(picker, { target: { value: 'new one' } })
-    expect(save.disabled).toBe(false)
     fireEvent.click(save)
     // The answer is for this Keeper, so another cannot be picked under it.
     expect(picker.disabled).toBe(true)

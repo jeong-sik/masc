@@ -3441,9 +3441,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     mem.unmount()
 
     const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    await waitFor(() => expect(cfg.getByLabelText('일하는 방식')).toBeTruthy())
+    await waitFor(() => expect(cfg.getByLabelText('언제 일하나')).toBeTruthy())
 
-    const select = cfg.getByLabelText('일하는 방식') as HTMLSelectElement
+    const select = cfg.getByLabelText('언제 일하나') as HTMLSelectElement
     fireEvent.change(select, { target: { value: 'autonomous' } })
 
     fireEvent.click(cfg.getByRole('button', { name: '바뀌는 것 보기' }))
@@ -4077,8 +4077,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // P2-4: OAuth switch preserves unsaved TOML drafts & authorize_url renders clickable https link
     const cfg = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    await waitFor(() => expect(cfg.getByLabelText('일하는 방식')).toBeTruthy())
-    const select = cfg.getByLabelText('일하는 방식') as HTMLSelectElement
+    await waitFor(() => expect(cfg.getByLabelText('언제 일하나')).toBeTruthy())
+    const select = cfg.getByLabelText('언제 일하나') as HTMLSelectElement
     select.value = 'autonomous'
     fireEvent(select, new Event('change', { bubbles: true }))
     expect(cfg.container.textContent).toContain('저장하지 않은 변경 1개')
@@ -4114,7 +4114,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // Draft change must still be preserved when switching back to runtime config!
     openKeeperSettings('code-reviewer-sister')
     expect(cfg.container.textContent).toContain('저장하지 않은 변경 1개')
-    expect((cfg.getByLabelText('일하는 방식') as HTMLSelectElement).value).toBe('autonomous')
+    expect((cfg.getByLabelText('언제 일하나') as HTMLSelectElement).value).toBe('autonomous')
   })
 
   it('recovers cut-reply stream via /chat/events journal and renders Work & Sandbox tab', async () => {
@@ -5521,7 +5521,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(cfg.getByRole('tab', { name: /Autonomy/ }).getAttribute('aria-selected')).toBe('true')
 
       // Saving a CAS patch on Autonomy MUST also stay on Autonomy
-      const select = cfg.getByLabelText('일하는 방식') as HTMLSelectElement
+      const select = cfg.getByLabelText('언제 일하나') as HTMLSelectElement
       select.value = 'autonomous'
       fireEvent(select, new Event('change', { bubbles: true }))
       await waitFor(() => {

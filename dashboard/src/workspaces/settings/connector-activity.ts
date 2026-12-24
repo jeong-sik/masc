@@ -124,14 +124,14 @@ export function ConnectorActivity({ id, activity, personal, canManage }: {
 }) {
   const webhook = id === 'webhook'
   const recent = activity.kind === 'ready' ? lastTraffic(activity.entries, id) : null
-  const scope = personal ? '내 Keeper' : webhook ? '조회 가능한 설치와 Keeper' : '조회 가능한 모든 Keeper'
-  const title = providers[id] + ' 수발신'
+  const scope = personal ? '내 Keeper' : webhook ? '내가 볼 수 있는 설치와 Keeper' : '내가 볼 수 있는 Keeper 모두'
+  const title = webhook ? 'Webhook 수발신' : `${providers[id]}에서 주고받은 글`
   return html`<section className="conn-activity" aria-label=${title} data-service=${id}>
     <div className="conn-activity-heading">
       ${webhook && html`<${Webhook} size=${17} aria-hidden="true" />`}
       <h3>${title}</h3><span>${scope}</span>
       <a href=${'#' + connectorTimelinePath({ kind: 'service', service: id }, personal)}
-        aria-label=${providers[id] + ' 수발신 타임라인'}>타임라인 <${ExternalLink} size=${13} aria-hidden="true" /></a>
+        aria-label=${`${title} 타임라인`}>타임라인 <${ExternalLink} size=${13} aria-hidden="true" /></a>
       ${webhook && canManage && html`<a href=${'#' + patchbayTriggersPath()}>Webhook 추가</a>`}
     </div>
     ${recent && !Object.values(recent).some(Boolean) ? html`<p className="conn-activity-pending">아직 기록이 없습니다.</p>`

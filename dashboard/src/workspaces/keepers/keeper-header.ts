@@ -604,7 +604,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   </div>
                 `}
                 ${keeper.activation_mode !== null && html`<div className="kp-meta-row" data-testid="keeper-activation-mode">
-                  <span className="kp-meta-key">${say('일하는 방식', 'How it works')}</span>
+                  <span className="kp-meta-key">${say('언제 일하나', 'When it works')}</span>
                   <span className="kp-meta-val">
                     ${configChoiceWord('keeper.activation_mode', keeper.activation_mode)}
                     ${canAdminLifecycle && html` · <a className="kp-models-link" href=${`#${keeperPath(keeper.name, 'config')}`}>${say('설정에서 고치기', 'Change it in Settings')}</a>`}

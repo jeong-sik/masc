@@ -242,8 +242,8 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
             <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
           `}
           ${key === 'keeper.board_interests' && html`
-            <a href=${`#${ROUTE.settings}?section=board-memory`} target="_blank" rel="noopener">
-              ${resolveCopy({ ko: '설정의 「게시판 · 기억」 ↗', en: 'Board & Memory in Settings ↗' })}
+            <a href=${`#${ROUTE.settings}?section=typesafeai`} target="_blank" rel="noopener">
+              ${resolveCopy({ ko: '설정의 「TypeSafe AI」 ↗', en: 'TypeSafe AI in Settings ↗' })}
             </a>
           `}
           ${sourceNote && html`<div className="kp-config-source">${sourceNote}</div>`}

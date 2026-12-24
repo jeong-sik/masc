@@ -894,10 +894,10 @@ describe('workspaces/settings', () => {
       data: SAMPLE_SCHEMA,
     })) as typeof fetch
 
-    navigate('/settings?section=board-memory')
+    navigate('/settings?section=memory')
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const current = () => container.querySelector('nav a[aria-current="page"] span')?.textContent
-    await vi.waitFor(() => { expect(current()).toBe('게시판 · 기억') })
+    await vi.waitFor(() => { expect(current()).toBe('Keeper 기억') })
     navigate('/settings?section=nowhere')
     await vi.waitFor(() => { expect(current()).toBe('한눈에 보기') })
   })

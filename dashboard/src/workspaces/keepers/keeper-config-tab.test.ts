@@ -242,7 +242,7 @@ function renderAlpha() {
     diff: () => view.container.querySelector('.kp-diff')?.textContent ?? null,
     contextInput: () => waitFor(() => view.getByLabelText('컨텍스트 크기 (토큰)')),
     pickActivation: (value: string) =>
-      fireEvent.change(view.getByLabelText('일하는 방식'), { target: { value } }),
+      fireEvent.change(view.getByLabelText('언제 일하나'), { target: { value } }),
     preview: () => fireEvent.click(view.getByRole('button', { name: '바뀌는 것 보기' })),
     apply: () => fireEvent.click(view.getByRole('button', { name: '저장' })),
   }
@@ -344,9 +344,9 @@ describe('Keeper connections', () => {
 
     openKeeperSettings('alpha', 'connections')
     await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
-    expect(within(view.getByRole('region', { name: 'OAuth 연결 계정 및 도구' })).getByRole('alert').textContent).toContain('응답 시간')
+    expect(within(view.getByRole('region', { name: '서비스 로그인' })).getByRole('alert').textContent).toContain('응답 시간')
     await retry('연결 다시 읽기')
-    expect(document.activeElement).toBe(view.getByRole('heading', { name: 'OAuth 연결' }))
+    expect(document.activeElement).toBe(view.getByRole('heading', { name: '서비스 로그인' }))
     expect(view.queryByRole('button', { name: '연결 다시 읽기' })).toBeNull()
 
     openKeeperSettings('alpha')
@@ -447,7 +447,7 @@ describe('Keeper connections', () => {
     if (!stay) other.focus()
     answer(json({ providers: [{ ...github, attached: false }] }))
     await waitFor(() => expect(disconnect.isConnected).toBe(false))
-    expect(document.activeElement).toBe(stay ? view.getByRole('heading', { name: 'OAuth 연결' }) : other)
+    expect(document.activeElement).toBe(stay ? view.getByRole('heading', { name: '서비스 로그인' }) : other)
   })
 
   // The attached-tools reply as the server gives it, and every write with its body.
@@ -1369,7 +1369,7 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     expect(view.queryByLabelText(nameOf(optionalField))).toBeNull()
 
     // Default runtime mode hides connections/secrets cards.
-    expect(view.queryByRole('region', { name: 'OAuth 연결 계정 및 도구' })).toBeNull()
+    expect(view.queryByRole('region', { name: '서비스 로그인' })).toBeNull()
     expect(view.queryByRole('region', { name: 'Keeper 시크릿 환경변수' })).toBeNull()
 
     // Expanding reveals folded default fields cleanly.
@@ -1396,13 +1396,13 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     }))
 
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    expect(await view.findByRole('region', { name: 'OAuth 연결 계정 및 도구' })).toBeTruthy()
+    expect(await view.findByRole('region', { name: '서비스 로그인' })).toBeTruthy()
 
     const { navigate } = await import('../../routes/router')
     await act(async () => {
       navigate('/keepers/alpha/config')
     })
     expect(await view.findByRole('region', { name: '지시문 · 동작' })).toBeTruthy()
-    expect(view.queryByRole('region', { name: 'OAuth 연결 계정 및 도구' })).toBeNull()
+    expect(view.queryByRole('region', { name: '서비스 로그인' })).toBeNull()
   })
 })

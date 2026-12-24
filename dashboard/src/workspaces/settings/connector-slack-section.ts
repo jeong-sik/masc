@@ -88,9 +88,12 @@ export function SlackConnectorSection({
         <div className="conn-block-title">
           <div className="kp-pill-row">
             <h3>Keeper 전용 봇</h3>
-            <span className="kp-pill" data-testid="slack-status-pill" data-tone=${connectionStatus.tone ?? undefined}>
-              ${connectionStatus.label}
-            </span>
+            <!-- Without a bot the tile above says so, and the form below is what to do about it. -->
+            ${(connectorUnavailable || !everyAppListed || !firstBot) && html`
+              <span className="kp-pill" data-testid="slack-status-pill" data-tone=${connectionStatus.tone ?? undefined}>
+                ${connectionStatus.label}
+              </span>
+            `}
             ${dedicatedCountBadge !== null && html`<span className="kp-pill">${dedicatedCountBadge}</span>`}
           </div>
           <div className="conn-row-actions">

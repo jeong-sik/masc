@@ -672,9 +672,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
         <section className="kp-connect-side" aria-labelledby=${`${connectId}-out`}>
           <h3 id=${`${connectId}-out`}>이 Keeper가 쓰는 서비스</h3>
-          <section className="kp-card" aria-label="OAuth 연결 계정 및 도구">
+          <section className="kp-card" aria-label="서비스 로그인" data-testid="keeper-service-logins">
             <div className="kp-card-head">
-              <h3 ref=${oauthFocus.heading} tabIndex=${-1}>OAuth 연결</h3>
+              <h3 ref=${oauthFocus.heading} tabIndex=${-1}>서비스 로그인</h3>
               <div className="kp-pill-row">
                 ${!adminLocked && html`<a className="btn-ghost btn-sm"
                   href=${'#' + connectorTimelinePath({ kind: 'tools', keeper: keeperName })}>도구 호출 기록</a>`}

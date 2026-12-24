@@ -92,16 +92,16 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'turn.crash_persist_drain_interval_sec': ['Keeper 오류 기록을 파일에 쓰는 간격'],
   'bootstrap.listener_retry_interval_sec': ['Keeper가 켜지고 꺼지는 신호를 다시 듣는 간격', '듣다가 실패하면 이 시간 뒤에 다시 듣습니다.'],
 
-  // 게시판 · 기억
+  // Keeper 기억, TypeSafe AI, 게시판 저장
   'memory_os.recall': ['턴마다 기억 보내기', '켜면 Keeper가 턴마다 자기 기억을 받습니다.'],
   'memory_os.librarian': ['턴이 끝나면 기억 뽑기', '켜면 턴에서 기억할 것을 뽑습니다. 뽑는 모델은 「모델」 화면의 「기억 정리」에서 정합니다.'],
   'memory_os.facts_max_bytes': ['기억을 정리하기 시작하는 크기', '넘으면 일부를 보관소로 옮깁니다.'],
   'memory_os.digest_max_bytes': ['턴마다 보내는 기억의 크기', '넘는 기억은 Keeper가 기억 검색으로 찾습니다.'],
   'memory_os.read_max_turns': ['기억을 뽑을 때 한 번에 읽는 턴 수', '남은 턴은 바로 이어서 읽습니다.'],
-  'typesafeai.enabled': ['TypeSafe AI 쓰기', '물으면 보기 가운데 하나를 고르고 얼마나 확실한지 알려 주는 외부 서비스입니다. 끄면 게시판에서도 쓰지 않습니다.', '켜져 있지만 아직 쓰지 못합니다. 아래 서버에 키가 하나도 없습니다.'],
+  'typesafeai.enabled': ['TypeSafe AI 쓰기', '물으면 보기 가운데 하나를 고르고 얼마나 확실한지 알려 주는 외부 서비스입니다. 끄면 아래 판단을 하나도 묻지 않습니다.', '켜져 있지만 아직 쓰지 못합니다. 아래 서버에 키가 하나도 없습니다.'],
   'typesafeai.destinations': ['TypeSafe AI 서버', '적은 차례대로 묻습니다. 키는 서버마다 정한 환경변수에 넣습니다. 처음 들어 있는 서버의 키는 `TYPESAFEAI_API_KEY`에 넣습니다.'],
-  'typesafeai.board_attention': ['새 글을 볼 Keeper를 TypeSafe AI로 고르기', '새 게시글과 댓글의 내용, Keeper의 관심사를 보내 서로 관련 있는지 묻습니다. 끄면 모델이 고릅니다.', '지금은 모델이 고릅니다. 아래 「TypeSafe AI」가 꺼져 있거나 키가 없습니다.'],
-  'typesafeai.board_attention_confidence_floor': ['TypeSafe AI 답을 그대로 쓰는 최소 확신', '0부터 1까지입니다. 이보다 자신 없는 답은 모델이 다시 판단합니다. 올릴수록 모델을 더 자주 부릅니다.'],
+  'typesafeai.board_attention': ['새 글을 볼 Keeper 고르기', '새 게시글과 댓글의 내용, Keeper의 관심사를 보내 서로 관련 있는지 묻습니다. 끄면 모델이 고릅니다.', '지금은 모델이 고릅니다. TypeSafe AI가 꺼져 있거나 키가 없습니다.'],
+  'typesafeai.board_attention_confidence_floor': ['고른 답을 그대로 쓰는 최소 확신', '0부터 1까지입니다. 이보다 자신 없는 답은 모델이 다시 판단합니다. 올릴수록 모델을 더 자주 부릅니다.'],
   'typesafeai.context_review': ['정리한 요청이 원래 뜻과 같은지 묻기', '받은 요청과 정리한 글을 TypeSafe AI로 보냅니다.', '지금은 묻지 않습니다. TypeSafe AI가 꺼져 있거나 키가 없습니다.'],
   'typesafeai.skill_applicability': ['Skill이 지금 일에 맞는지 묻기', 'Skill과 지금 하는 일의 내용을 TypeSafe AI로 보냅니다.', '지금은 묻지 않습니다. TypeSafe AI가 꺼져 있거나 키가 없습니다.'],
   'typesafeai.workspace_memory_selection_enabled': ['지금 일에 맞는 공유 기억 고르기', '지금 하는 일과 공유 기억의 내용을 TypeSafe AI로 보냅니다.', '지금은 고르지 않습니다. TypeSafe AI가 꺼져 있거나 키가 없습니다.'],

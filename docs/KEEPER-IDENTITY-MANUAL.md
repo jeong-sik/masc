@@ -806,7 +806,7 @@ or changing the filter does not run another search.
 A Keeper can hold more than one account of a service, each under a name of
 lowercase letters, digits and `-` (1–24 characters). The first login is the
 `default` account. To add another, open the Keeper's settings → the
-**OAuth 연결** card, press **계정 추가** on the service's row, name the account and
+**서비스 로그인** card, press **계정 추가** on the service's row, name the account and
 press **로그인**. The name field offers first the names that have an app filed
 but no login yet. A typed name shows which app it logs in with; a name already
 held logs that account in again and replaces its connection. Google asks which

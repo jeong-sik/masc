@@ -89,11 +89,9 @@ diff from all edited tabs before applying the changes.
 
 | Tab | What it controls |
 |---|---|
-| Context | Set the context size. Clear it to follow the window of the model that is called. |
-| Basics | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. See **Settings → Board & Memory** for shared board and memory settings. |
-| Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. |
-| Voice approval | Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
-| Inference stats | Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |
+| Basics | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. **Settings → TypeSafe AI** chooses how the Keepers that see a new post are picked, and **Settings → Keeper memory** how large their memory is. |
+| Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
+| Context | Set the context size. Clear it to follow the window of the model that is called. Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |
 
 Which model answers is chosen above the tabs, on the **Model order** card. A press is
 saved at once and does not wait for you to apply the other changes. The choice goes into

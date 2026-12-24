@@ -80,21 +80,27 @@ export const SETTINGS_PAGES = [
     ],
   },
   {
+    id: 'memory',
+    title: { ko: 'Keeper 기억', en: 'Keeper memory' },
+    about: { ko: 'Keeper가 턴마다 받는 기억과 쌓아 두는 기억의 크기를 정합니다.', en: 'Choose how much memory a Keeper gets each turn and how much it keeps.' },
+    sections: [
+      { id: 'each-turn', title: { ko: '턴마다 보내는 기억', en: 'Memory sent each turn' }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes'] },
+      { id: 'made', title: { ko: '기억 만들기', en: 'Making memories' }, holds: ['memory_os.librarian', 'memory_os.read_max_turns', 'memory_os.facts_max_bytes', 'memory_os'] },
+    ],
+  },
+  {
     id: 'prompts',
     title: { ko: '공유 프롬프트', en: 'Shared prompts' },
     about: { ko: '모든 Keeper와 내부 작업이 함께 받는 글입니다.', en: 'The text every Keeper and internal job receives.' },
     sections: [],
   },
   {
-    id: 'board-memory',
-    title: { ko: '게시판 · 기억', en: 'Board & Memory' },
-    about: { ko: '새 글을 어느 Keeper에게 보일지와 Keeper 기억의 크기를 정합니다.', en: 'Choose which Keepers see a new post and how large Keeper memory is.' },
+    id: 'typesafeai',
+    title: { ko: 'TypeSafe AI', en: 'TypeSafe AI' },
+    about: { ko: '새 글을 볼 Keeper 고르기 같은 판단을 이 외부 서비스에 맡길지 정합니다.', en: 'Choose which decisions, such as who sees a new post, go to this outside service.' },
     sections: [
-      { id: 'board', title: { ko: '게시판', en: 'Board' }, holds: ['typesafeai.board_attention', 'typesafeai.board_attention_confidence_floor'] },
-      { id: 'memory', title: { ko: 'Keeper 기억', en: 'Keeper memory' }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes', 'memory_os.librarian', 'memory_os.read_max_turns', 'memory_os.facts_max_bytes', 'memory_os'] },
-      { id: 'typesafeai', title: { ko: 'TypeSafe AI (판단을 맡기는 외부 서비스)', en: 'TypeSafe AI (an outside service that decides)' }, holds: ['typesafeai.enabled', 'typesafeai.destinations', 'typesafeai.excluded_keepers', 'typesafeai'] },
-      { id: 'board-store', title: { ko: '게시판 저장', en: 'Writing the Board' }, holds: ['board'], closed: true },
-      { id: 'candle', title: { ko: 'Candle', en: 'Candle' }, holds: ['candle'], closed: true },
+      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['typesafeai.enabled', 'typesafeai.destinations', 'typesafeai.excluded_keepers'] },
+      { id: 'questions', title: { ko: '맡기는 판단', en: 'What it decides' }, holds: ['typesafeai.board_attention', 'typesafeai.board_attention_confidence_floor', 'typesafeai'] },
     ],
   },
   {
@@ -146,6 +152,7 @@ export const SETTINGS_PAGES = [
       { id: 'days', title: { ko: '보관하는 기간', en: 'Days kept' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days'] },
       { id: 'wire', title: { ko: '모델과 주고받은 원문', en: 'Raw exchanges with models' }, holds: ['wire_capture'] },
       { id: 'log', title: { ko: '서버 로그', en: 'Server log' }, holds: ['debug', 'process_memory_log'] },
+      { id: 'board', title: { ko: '게시판 저장', en: 'Writing the Board' }, holds: ['board'], closed: true },
       { id: 'size', title: { ko: '기록 파일의 크기', en: 'Size of record files' }, holds: ['metrics'], closed: true },
       { id: 'otel', title: { ko: '밖으로 보내기 (OpenTelemetry)', en: 'Sending out (OpenTelemetry)' }, holds: ['otel'], closed: true },
       { id: 'cycles', title: { ko: '정리하고 확인하는 주기', en: 'Cleanup and check cycles' }, holds: ['maintenance', 'repositories'], closed: true },
@@ -185,7 +192,7 @@ export const PAGE_OF_SERVER_CATEGORY: Readonly<Record<string, SettingsPageId>> =
   economy_connectors: 'connectors',
   routing_failover: 'keepers',
   keepers_autonomy: 'keepers',
-  memory_knowledge: 'board-memory',
+  memory_knowledge: 'memory',
   sandbox_infra: 'sandbox',
   observability_ops: 'records',
 }

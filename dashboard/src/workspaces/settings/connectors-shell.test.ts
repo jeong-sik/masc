@@ -232,7 +232,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const check = vi.fn(async () => jsonResponse({}, 404))
     wireChecks(check, records)
     const view = render(html`<${ConnectorsPanel} connector="discord" />`)
-    const panel = await view.findByRole('region', { name: 'Discord 수발신' })
+    const panel = await view.findByRole('region', { name: 'Discord에서 주고받은 글' })
     await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(3))
     expect(panel.querySelector('[data-slot="inbound"] time')).toBeNull()
     for (const [slot, ts] of [['outbound', 300], ['issue', 400], ['ambient', 500]] as const) {
@@ -256,7 +256,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const older = { ...record, id: 'b'.repeat(64), ts: 400, kind: 'post', state: 'not_sent' }
     wireChecks(async () => jsonResponse({}, 404), () => latest([reply, older]))
     const view = render(html`<${ConnectorsPanel} connector="discord" />`)
-    const panel = await view.findByRole('region', { name: 'Discord 수발신' })
+    const panel = await view.findByRole('region', { name: 'Discord에서 주고받은 글' })
     await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(2))
     for (const slot of ['outbound', 'issue']) {
       const link = panel.querySelector(`[data-slot="${slot}"] a`)
@@ -276,7 +276,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const records = vi.fn(() => latest([post, reply]))
     wireChecks(async () => jsonResponse({}, 404), records)
     const view = render(html`<${ConnectorsPanel} connector="slack" />`)
-    const panel = await view.findByRole('region', { name: 'Slack 수발신' })
+    const panel = await view.findByRole('region', { name: 'Slack에서 주고받은 글' })
     await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(2))
     expect(records).toHaveBeenCalledExactlyOnceWith('/api/v1/external-activity/mine/latest')
     expect(panel.querySelector('[data-slot="outbound"] a')?.getAttribute('href'))
@@ -605,7 +605,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     // The steps that set the connection up come first, and what it carried after them.
     const setup = view.getByTestId('connector-detail-slack')
-    const records = view.getByRole('region', { name: 'Slack 수발신' })
+    const records = view.getByRole('region', { name: 'Slack에서 주고받은 글' })
     const webhook = view.container.querySelector('.conn-webhook')!
     expect(setup.compareDocumentPosition(records) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(records.compareDocumentPosition(webhook) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -617,7 +617,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(discordTab.getAttribute('aria-selected')).toBe('true')
     expect(view.getByTestId('connector-detail-discord')).toBeTruthy()
     expect(onNavigate).toHaveBeenCalledWith('/settings/connectors?connector=discord&keeper=sangsu')
-    expect(view.getByRole('region', { name: 'Discord 수발신' })).toBeTruthy()
+    expect(view.getByRole('region', { name: 'Discord에서 주고받은 글' })).toBeTruthy()
 
     // Switch to Telegram & iMessage
     fireEvent.click(telegramTab)

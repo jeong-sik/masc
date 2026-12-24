@@ -220,6 +220,22 @@ let trigger_of_json = function
   | _ -> Error "expected JSON object for compaction_trigger"
 ;;
 
+(* What wrote an epoch. The next summary folds onto an evicted epoch's anchor.
+   A cleared epoch ends the summary: the conversation it told of is over. *)
+type epoch_cause =
+  | Evicted of compaction_trigger
+  | History_cleared
+
+let epoch_cause_to_json = function
+  | Evicted trigger -> trigger_to_json trigger
+  | History_cleared -> `Assoc [ "kind", `String "history_cleared" ]
+;;
+
+let epoch_cause_of_json = function
+  | `Assoc [ "kind", `String "history_cleared" ] -> Ok History_cleared
+  | json -> Result.map (fun trigger -> Evicted trigger) (trigger_of_json json)
+;;
+
 (* --- Anchor rendering as pinned Agent_core message --- *)
 
 let render_anchor_text (a : compaction_anchor) =
@@ -373,6 +389,7 @@ let newest_person_request (atoms : archived_atom list) =
    intent is not carried over: it is a string that does not say who wrote
    it, and the archive, which keeps each message's speaker, answers instead. *)
 let fold_anchor
+      ~epoch_id
       ~(previous : compaction_anchor option)
       ~coverage
       ~(fresh : archived_atom list)
@@ -392,7 +409,7 @@ let fold_anchor
            (Keeper_compaction_observation.of_messages atom.messages))
       fresh
   in
-  { epoch_id = Option.fold ~none:1 ~some:(fun a -> a.epoch_id + 1) previous
+  { epoch_id
   ; coverage
   ; archived_epochs_through = Option.bind previous (fun a -> a.archived_epochs_through)
   ; active_intent
@@ -929,27 +946,55 @@ let encode_messages (msgs : Agent_core.Types.message list) =
   Yojson.Safe.to_string (`List (List.map Agent_core.Checkpoint.message_to_json msgs))
 ;;
 
-let select_latest_anchor db ~operation =
+let decode_cause_string ~context raw =
+  match Yojson.Safe.from_string raw with
+  | exception Yojson.Json_error detail -> Error (Corrupt_record { context; detail })
+  | json ->
+    epoch_cause_of_json json
+    |> Result.map_error (fun detail -> Corrupt_record { context; detail })
+;;
+
+type latest_epoch =
+  { last : compaction_anchor
+  ; cause : epoch_cause
+  ; stored_bytes : int
+  }
+
+let select_latest_epoch db ~operation =
   with_stmt
     db
     operation
-    "SELECT anchor_json FROM compaction_epochs ORDER BY epoch_id DESC LIMIT 1"
+    "SELECT anchor_json, trigger_json FROM compaction_epochs ORDER BY epoch_id DESC LIMIT 1"
     (fun stmt ->
        let rc = Sqlite3.step stmt in
        if rc = Sqlite3.Rc.ROW
        then (
          let raw = Sqlite3.column_text stmt 0 in
-         let* anchor = decode_anchor_string ~context:operation raw in
-         Ok (Some (anchor, String.length raw)))
+         let* last = decode_anchor_string ~context:operation raw in
+         let* cause = decode_cause_string ~context:operation (Sqlite3.column_text stmt 1) in
+         Ok (Some { last; cause; stored_bytes = String.length raw }))
        else if rc = Sqlite3.Rc.DONE
        then Ok None
        else Error (sqlite_err db operation rc))
 ;;
 
+(* The epoch that holds the running conversation's summary. *)
+let summary_epoch = function
+  | None | Some { cause = History_cleared; last = _; stored_bytes = _ } -> None
+  | Some { cause = Evicted (_ : compaction_trigger); last = _; stored_bytes = _ } as epoch ->
+    epoch
+;;
+
+let summary_of latest = Option.map (fun epoch -> epoch.last) (summary_epoch latest)
+
+let last_epoch_id = function
+  | None -> 0
+  | Some { last; cause = _; stored_bytes = _ } -> last.epoch_id
+;;
+
 let latest_anchor ~keepers_dir ~keeper_id =
   with_db ~create:false ~keepers_dir ~keeper_id (fun db ->
-    let* latest = select_latest_anchor db ~operation:"latest_anchor" in
-    Ok (Option.map fst latest))
+    Result.map summary_of (select_latest_epoch db ~operation:"latest_anchor"))
 ;;
 
 type stats =
@@ -979,14 +1024,15 @@ let inspect_stats ~keepers_dir ~keeper_id =
       let* archived_atom_count =
         query_count db ~op:"count_archived_atoms" ~sql:"SELECT COUNT(*) FROM archived_atoms"
       in
-      let* latest = select_latest_anchor db ~operation:"inspect_stats" in
+      let* latest = select_latest_epoch db ~operation:"inspect_stats" in
       Ok
         (Some
            { present = true
            ; epoch_count
-           ; latest_anchor = Option.map fst latest
+           ; latest_anchor = summary_of latest
            ; archived_atom_count
-           ; anchor_bytes = Option.fold ~none:0 ~some:snd latest
+           ; anchor_bytes =
+               Option.fold ~none:0 ~some:(fun epoch -> epoch.stored_bytes) (summary_epoch latest)
            }))
   in
   match res with
@@ -1216,7 +1262,7 @@ let decode_live_blob_references_json path =
               Result.map_error store_error_to_string res)))
 ;;
 
-let insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~(archived : archived_atom list) =
+let insert_epoch_and_atoms_in_tx db ~frame ~cause ~anchor ~(archived : archived_atom list) =
   let previous_epoch =
     if anchor.epoch_id > 1
     then Sqlite3.Data.INT (Int64.of_int (anchor.epoch_id - 1))
@@ -1238,7 +1284,7 @@ let insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~(archived : archive
              [ Sqlite3.Data.INT (Int64.of_int anchor.epoch_id)
              ; Sqlite3.Data.TEXT (Keeper_compaction_atom.frame_to_string frame)
              ; Sqlite3.Data.TEXT (Yojson.Safe.to_string (anchor_to_json anchor))
-             ; Sqlite3.Data.TEXT (Yojson.Safe.to_string (trigger_to_json trigger))
+             ; Sqlite3.Data.TEXT (Yojson.Safe.to_string (epoch_cause_to_json cause))
              ; previous_epoch
              ]
          in
@@ -1278,6 +1324,63 @@ let insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~(archived : archive
            else Error (sqlite_err db "insert_archived_atom" rc)
        in
        insert_all 0 archived)
+;;
+
+let in_write_tx db work =
+  let* () = exec_sql db "begin_tx" "BEGIN IMMEDIATE;" in
+  let rollback () =
+    ignore (exec_sql db "rollback_tx" "ROLLBACK;" : (unit, store_error) result)
+  in
+  match
+    let* value = work () in
+    let* () = exec_sql db "commit_tx" "COMMIT;" in
+    Ok value
+  with
+  | Ok _ as ok -> ok
+  | Error _ as err ->
+    rollback ();
+    err
+  | exception exn ->
+    rollback ();
+    raise exn
+;;
+
+(* An epoch over each kind of list that covers nothing: the next list starts
+   with none of its atoms archived, and the next summary folds onto none. The
+   numbers go on, because the turn store compares them with its own. *)
+let clear_summary_in_tx db =
+  let* latest_epoch = select_latest_epoch db ~operation:"clear_summary" in
+  match latest_epoch with
+  | None | Some { cause = History_cleared; last = _; stored_bytes = _ } ->
+    Ok (last_epoch_id latest_epoch)
+  | Some { cause = Evicted (_ : compaction_trigger); last; stored_bytes = _ } ->
+    let empty epoch_id frame =
+      insert_epoch_and_atoms_in_tx
+        db
+        ~frame
+        ~cause:History_cleared
+        ~anchor:
+          { epoch_id
+          ; coverage = { Keeper_compaction_atom.through = None; beyond = [] }
+          ; archived_epochs_through = None
+          ; active_intent = ""
+          ; observations = []
+          }
+        ~archived:[]
+    in
+    let* () = empty (last.epoch_id + 1) Keeper_compaction_atom.Message_history in
+    let* () = empty (last.epoch_id + 2) Keeper_compaction_atom.Canonical_turns in
+    Ok (last.epoch_id + 2)
+;;
+
+let clear_summary ~keepers_dir ~keeper_id =
+  let* present = existing_db_present (db_path ~keepers_dir ~keeper_id) in
+  if not present
+  then Ok 0
+  else
+    with_db ~create:true ~keepers_dir ~keeper_id (fun db ->
+      Result.map Option.some (in_write_tx db (fun () -> clear_summary_in_tx db)))
+    |> Result.map (Option.value ~default:0)
 ;;
 
 let default_anchor_message_bytes (msg : Agent_core.Types.message) =
@@ -1323,11 +1426,6 @@ let effective_anchor_budget ?max_anchor_bytes trigger =
      | Provider_context_overflow { provider_limit_tokens = None } -> ceiling)
 ;;
 
-let latest_anchor_in_tx db =
-  let* latest = select_latest_anchor db ~operation:"latest_anchor_tx" in
-  Ok (Option.map fst latest)
-;;
-
 let decode_archived_messages ~context raw =
   let corrupt detail = Error (Corrupt_record { context; detail }) in
   match Yojson.Safe.from_string raw with
@@ -1345,27 +1443,35 @@ let decode_archived_messages ~context raw =
     corrupt "archived atom messages must be a JSON list"
 ;;
 
-(* The newest person request the archive holds, in commit order: the newest
-   epoch first and, inside it, the last atom and its last message. That is
-   the order the summary carries itself on in ([latest_anchor_in_tx]), across
-   both kinds of list. The scan stops at the first one it finds. *)
+(* The newest person request the archive holds of the running conversation, in
+   commit order: the newest epoch first and, inside it, the last atom and its
+   last message. That is the order the summary carries itself on in
+   ([select_latest_epoch]), across both kinds of list. The scan stops at the
+   first one it finds, or at a clear. *)
 let latest_archived_person_request db =
   let operation = "latest_archived_person_request" in
   with_stmt
     db
     operation
-    "SELECT messages_json FROM archived_atoms ORDER BY epoch_id DESC, sequence_ord DESC"
+    "SELECT epoch.trigger_json, atom.messages_json \
+     FROM compaction_epochs AS epoch \
+     LEFT JOIN archived_atoms AS atom ON atom.epoch_id = epoch.epoch_id \
+     ORDER BY epoch.epoch_id DESC, atom.sequence_ord DESC"
     (fun stmt ->
        let rec next () =
          let rc = Sqlite3.step stmt in
          if rc = Sqlite3.Rc.ROW
          then (
-           let* messages =
-             decode_archived_messages ~context:operation (Sqlite3.column_text stmt 0)
-           in
-           match List.find_map person_request_text (List.rev messages) with
-           | Some _ as text -> Ok text
-           | None -> next ())
+           let* cause = decode_cause_string ~context:operation (Sqlite3.column_text stmt 0) in
+           match cause with
+           | History_cleared -> Ok None
+           | Evicted (_ : compaction_trigger) ->
+             let* messages =
+               decode_archived_messages ~context:operation (Sqlite3.column_text stmt 1)
+             in
+             (match List.find_map person_request_text (List.rev messages) with
+              | Some _ as text -> Ok text
+              | None -> next ()))
          else if rc = Sqlite3.Rc.DONE
          then Ok None
          else Error (sqlite_err db operation rc)
@@ -1414,11 +1520,11 @@ let latest_coverages db =
   Ok { Keeper_compaction_atom.message_history; canonical_turns }
 ;;
 
-(* Fold the atoms [eviction] drops onto the latest anchor, reading the store
-   inside the caller's transaction: the next epoch's anchor and the atoms it
-   archives, or [None] when no evicted atom is new. The latest epoch of either
-   kind carries the summary on; only an epoch over this kind of list says
-   which atoms are archived. *)
+(* Fold the atoms [eviction] drops onto the running conversation's summary,
+   reading the store inside the caller's transaction: the next epoch's anchor
+   and the atoms it archives, or [None] when no evicted atom is new. The
+   latest epoch of either kind carries the summary on; only an epoch over this
+   kind of list says which atoms are archived. *)
 let fold_evicted_in_tx
       db
       ~effective_redact
@@ -1428,7 +1534,8 @@ let fold_evicted_in_tx
       ~(atoms : Keeper_compaction_atom.atom array)
       ~eviction
   =
-  let* previous = latest_anchor_in_tx db in
+  let* latest_epoch = select_latest_epoch db ~operation:"latest_epoch_tx" in
+  let previous = summary_of latest_epoch in
   let* latest = latest_coverages db in
   let* step =
     Keeper_compaction_atom.advance
@@ -1481,6 +1588,7 @@ let fold_evicted_in_tx
     in
     let anchor =
       fold_anchor
+        ~epoch_id:(last_epoch_id latest_epoch + 1)
         ~previous
         ~coverage
         ~fresh:(List.map snd unsummarized)
@@ -1519,39 +1627,28 @@ let compact_evicted_messages
     let transact () =
       with_db ~create:true ~keepers_dir ~keeper_id (fun db ->
         let effective_redact = resolve_redact ?redact ~keepers_dir ~keeper_id () in
-        let* () = exec_sql db "begin_tx" "BEGIN IMMEDIATE;" in
-        let rollback () =
-          ignore (exec_sql db "rollback_tx" "ROLLBACK;" : (unit, store_error) result)
+        let* committed =
+          in_write_tx db (fun () ->
+            let* folded =
+              fold_evicted_in_tx
+                db
+                ~effective_redact
+                ~budget
+                ~measure_message_bytes
+                ~frame
+                ~atoms
+                ~eviction
+            in
+            match folded with
+            | None -> Ok None
+            | Some (anchor, archived) ->
+              let* () =
+                insert_epoch_and_atoms_in_tx db ~frame ~cause:(Evicted trigger) ~anchor ~archived
+              in
+              Ok (Some anchor))
         in
-        let work () =
-          let* folded =
-            fold_evicted_in_tx
-              db
-              ~effective_redact
-              ~budget
-              ~measure_message_bytes
-              ~frame
-              ~atoms
-              ~eviction
-          in
-          match folded with
-          | None ->
-            let* () = exec_sql db "commit_noop_tx" "COMMIT;" in
-            Ok None
-          | Some (anchor, archived) ->
-            let* () = insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~archived in
-            let* () = exec_sql db "commit_tx" "COMMIT;" in
-            Atomic.set publication (Publication.Saved anchor);
-            Ok (Some anchor)
-        in
-        match work () with
-        | Ok _ as ok -> ok
-        | Error _ as err ->
-          rollback ();
-          err
-        | exception exn ->
-          rollback ();
-          raise exn)
+        Option.iter (fun anchor -> Atomic.set publication (Publication.Saved anchor)) committed;
+        Ok committed)
     in
     let notify () =
       let state, anchor = Publication.publish (Atomic.get publication) in

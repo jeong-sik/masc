@@ -194,11 +194,14 @@ val record_compaction_watermark
   -> anchor:Keeper_compaction.compaction_anchor
   -> (int64 option, store_error) result
 
-(** Record an operator history-clear boundary ([reset_after_seq],
-    [reset_after_anchor_epoch]) in [<keepers_dir>/<keeper_id>.canonical-turns.db]
-    so subsequent {!load_handoff_context} calls
-    never resurrect pre-clear compaction anchors or pre-clear canonical turns,
-    and the next committed turn begins a fresh parent chain. *)
+(** The operator cleared the history: end the summary
+    ({!Keeper_compaction.clear_summary}), then record the boundary
+    ([reset_after_seq], [reset_after_anchor_epoch]) in
+    [<keepers_dir>/<keeper_id>.canonical-turns.db], so no later turn starts
+    from a summary or a canonical turn from before the clear and the next
+    committed turn begins a fresh parent chain. An [Error] may leave the
+    summary ended and the turns in place; running it again finishes the
+    job. *)
 val record_history_reset
   :  keepers_dir:string
   -> keeper_id:string

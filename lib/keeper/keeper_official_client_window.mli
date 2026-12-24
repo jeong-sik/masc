@@ -21,9 +21,6 @@ val watch :
     it, [on_response] the range a completed response answered, and [on_refused]
     the range a typed refusal answered. *)
 
-val restart : t -> unit
-(** Forgets what an earlier call of the same candidate handed over. *)
-
 val handed_over :
   t -> (Runtime_model_input_tail_window.window_observation -> unit) option
 (** What the client's runtime calls with the range it measured. [None] when

@@ -24,12 +24,6 @@ let watch ~keeper_name ~runtime_id ?on_window ?on_response ?on_refused () =
   }
 ;;
 
-let restart t =
-  t.handed <- None;
-  t.in_flight <- None;
-  t.sent_at <- None
-;;
-
 let handed_over t =
   match t.on_window, t.on_response, t.on_refused with
   | None, None, None -> None

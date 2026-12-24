@@ -390,7 +390,6 @@ let run_codex (config : Runtime_execution.codex_app_server) turn candidate =
          with
          | Error error -> refused error
          | Ok account ->
-           Window.restart window;
            Keeper_codex_runtime.run
              ?continuation_channel:turn.continuation_channel
              ~on_guidance_prepared:(prepare_guidance turn guidance)
@@ -495,7 +494,6 @@ let run_acp (config : Runtime_execution.acp_client) turn candidate =
            ~field:Runtime_number_key.(name Max_context)
            (Printf.sprintf "ACP runtime %s has no declared max-context" runtime.id))
     | Ok host, Some input_limit ->
-      Window.restart window;
       let tools = supported_tools candidate in
       Keeper_acp_runtime.run
         ?continuation_channel:turn.continuation_channel
@@ -587,7 +585,6 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
             with
             | Error error -> refused error
             | Ok account ->
-              Window.restart window;
               let tools = supported_tools candidate in
               let attempt : Runtime_native_tasks.attempt =
                 { routing_run_id = candidate.routing_run_id

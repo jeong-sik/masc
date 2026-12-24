@@ -298,7 +298,8 @@ val handle_query :
     GraphQL error.
     [authz_state] is the authorization state the request was judged against:
     when it is omitted, queries selecting [Query.personalKeepers] or
-    [Query.providerAccounts] fail closed with a GraphQL error.
+    [Query.providerAccounts] fail closed with a GraphQL error, and
+    [Query.dashboardGate] sends no original input.
     [observer_instance_id] identifies the captured workspace scope instance
     ([Server_observer_scope.instance_id]); it defaults to
     {!Build_identity.runtime_instance_id} when omitted. *)

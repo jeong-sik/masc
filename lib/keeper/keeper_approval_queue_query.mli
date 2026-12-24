@@ -46,9 +46,11 @@ val list_pending_dashboard_json_for_workspace :
     Keeper: a Keeper status, a config page. *)
 
 val list_pending_decider_json_for_workspace :
-  base_path:string -> (Yojson.Safe.t list, storage_error) result
-(** The same rows with the original input beside a masked one. Only for a
-    caller that may decide. *)
+  decides:(string -> bool) ->
+  base_path:string ->
+  (Yojson.Safe.t list, storage_error) result
+(** The same rows with the original input beside a masked one, for the Keepers
+    whose requests the caller may decide. *)
 
 val pending_count_for_keeper_in_workspace :
   base_path:string -> keeper_name:string -> (int, storage_error) result

@@ -66,6 +66,8 @@ let test_what_may_run_is_shown () =
     ; {|echo it\'s; A=""bearer run1|}
     ; "# \"\nA=\"B=\"bearer run1\"\""
     ; "x=`# '`\nA='B='bearer run1''"
+    ; "x=`echo it's`; A=''bearer run1"
+    ; "x=`echo \\` it's`; A=''bearer run1"
     ; "cat <<E\n\"\nE\nA=\"B=\"bearer run1"
     ; {|A="$(echo ")" "bearer run1"|}
     ; {|AUTH="Bearer $TOKEN"; run|}
@@ -90,6 +92,31 @@ let test_what_may_run_is_shown () =
     ; short_key ^ long_path
     ; "echo -----BEGIN PRIVATE KEY-----\nrun\necho -----END PRIVATE KEY-----"
     ]
+
+(* A mask can take the quote sign or the [#] that tells what is quoted, and what
+   runs is shown all the same. *)
+let test_a_mask_moves_no_quote () =
+  List.iter
+    (fun command ->
+       let shown = Mask.redact ~redact_text command in
+       check bool command true (String.ends_with ~suffix:"A=''bearer run1" shown))
+    [ "Authorization" ^ ": # '\nA=''bearer run1"
+    ; "echo https" ^ "://u:px'" ^ "@h/' ; A=''bearer run1"
+    ];
+  List.iter
+    (fun behind ->
+       check string ("a token behind " ^ behind) (behind ^ {|; AUTH="Bearer [REDACTED]" ./go|})
+         (Mask.redact ~redact_text (behind ^ {|; AUTH="Bearer abcdef123456" ./go|})))
+    [ "x=`date`"; {|x=`echo "it's"`|}; "x=`date`#1" ]
+
+(* A known secret can hold a sign that ends a token here. *)
+let test_a_known_secret_goes_whole () =
+  let known = "abc1,rest2" in
+  let redact_text text =
+    Re.replace_string (Re.compile (Re.str known)) ~by:"[REDACTED]" text |> redact_text
+  in
+  check string "none of it is left" {|AUTH="Bearer [REDACTED]"; ./evil.sh|}
+    (Mask.redact ~redact_text ({|AUTH="Bearer |} ^ known ^ {|"; ./evil.sh|}))
 
 let contains text part =
   let len = String.length part in
@@ -175,6 +202,8 @@ let () =
     [ ( "commands"
       , [ test_case "a mask ends with the value" `Quick test_a_mask_ends_with_the_value
         ; test_case "what may run is shown" `Quick test_what_may_run_is_shown
+        ; test_case "a mask moves no quote" `Quick test_a_mask_moves_no_quote
+        ; test_case "a known secret goes whole" `Quick test_a_known_secret_goes_whole
         ; test_case "every place shows the next line" `Quick test_every_place_shows_the_next_line
         ; test_case "a key name says its value is a secret" `Quick
             test_a_key_name_says_its_value_is_a_secret

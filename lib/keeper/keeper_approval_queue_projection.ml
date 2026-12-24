@@ -50,11 +50,11 @@ let shown_input (entry : pending_approval) =
 type input_fields =
   | No_input
   | Masked_input
-  | Masked_and_original_input
+  | Masked_and_original_input of { decides : string -> bool }
 
-let input_json_fields entry = function
+let input_json_fields (entry : pending_approval) = function
   | No_input -> []
-  | (Masked_input | Masked_and_original_input) as fields ->
+  | (Masked_input | Masked_and_original_input _) as fields ->
     let shown = shown_input entry in
     [ "input", shown.input
     ; "input_preview", `String (input_preview_of_json shown.input)
@@ -62,8 +62,12 @@ let input_json_fields entry = function
     ]
     @
     (match fields with
-     | Masked_and_original_input ->
-       [ "original_input", Option.value shown.original ~default:`Null ]
+     | Masked_and_original_input { decides } ->
+       [ ( "original_input"
+         , match shown.original with
+           | Some original when decides entry.keeper_name -> original
+           | Some _ | None -> `Null )
+       ]
      | No_input | Masked_input -> [])
 ;;
 

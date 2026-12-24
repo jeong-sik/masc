@@ -12,11 +12,11 @@ module Channel = Keeper_continuation_channel
 module Registry = Runtime_exact_output_registry
 open Result.Syntax
 
-(* Whose rows a caller gets. One that may decide requests sees every Keeper's:
-   an admin does not read a person's own Keeper, and still decides what that
-   Keeper asks. Anyone else sees the rows of the Keepers it may read. *)
+(* Whose rows a caller gets. An administrator sees that any Keeper waits, also a
+   person's own Keeper, whose requests only that person decides. Such a row holds
+   the masked input alone. Anyone else sees the rows of the Keepers it may read. *)
 type reader =
-  | Decides_requests
+  | Decides_requests of { decides : string -> bool }
   | Reads_keepers of (string -> bool)
 
 type authorized =
@@ -618,17 +618,17 @@ let read_approval_queue ~base_path ~now_ts ~reader : queue_result =
     let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
     let shown =
       match reader with
-      | Decides_requests -> entries
+      | Decides_requests _ -> entries
       | Reads_keepers reads_keeper ->
         List.filter
           (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
           entries
     in
-    let shown_input entry =
+    let shown_input (entry : Rules_types.pending_approval) =
       let shown = Keeper_approval_queue_projection.shown_input entry in
       match reader with
-      | Decides_requests -> shown
-      | Reads_keepers _ -> { shown with original = None }
+      | Decides_requests { decides } when decides entry.keeper_name -> shown
+      | Decides_requests _ | Reads_keepers _ -> { shown with original = None }
     in
     let items =
       List.map
@@ -895,14 +895,14 @@ let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapsh
   let approval_queue = read_approval_queue ~base_path ~now_ts ~reader in
   let recent_resolved =
     match reader with
-    | Decides_requests ->
+    | Decides_requests _ ->
       read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ~force
     | Reads_keepers reads_keeper ->
       read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper
   in
   let approval_rules =
     match reader, read_approval_rules ~base_path ~force with
-    | Decides_requests, rules -> rules
+    | Decides_requests _, rules -> rules
     | Reads_keepers _, (Rules_unavailable _ as unavailable) -> unavailable
     | Reads_keepers reads_keeper, Rules_ready rules ->
       Rules_ready

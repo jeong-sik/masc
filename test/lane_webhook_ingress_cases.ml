@@ -294,7 +294,8 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     check int ("read " ^ path) 200 status;
     Yojson.Safe.from_string body
   in
-  let check_rows ~inputs expected json =
+  (* [originals]: the Keepers whose requests the caller decides. *)
+  let check_rows ?(originals = []) ~inputs expected json =
     let open Yojson.Safe.Util in
     let rows = member "approval_queue" json |> to_list in
     let names = List.map (fun row -> member "keeper_name" row |> to_string) rows in
@@ -309,7 +310,10 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
           String_util.contains_substring
             (member key row |> member "arguments" |> member "command" |> to_string) "Hunter2" in
         check bool "the input is masked" false (password "input");
-        check bool "one that decides gets the original" true (password "original_input"));
+        let keeper = member "keeper_name" row |> to_string in
+        if List.mem keeper originals
+        then check bool ("one that decides gets the original of " ^ keeper) true (password "original_input")
+        else check bool ("no original of " ^ keeper) true (member "original_input" row = `Null));
       List.iter (fun key -> check bool key true (List.mem_assoc key fields))
         ["input_hash"; "origin"; "continuation_channel"; "exact_attempt"; "summary_attempt_disposition"])
       rows
@@ -351,11 +355,39 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     check bool "no workspace rules" true (Yojson.Safe.Util.member "approval_rules" own = `List []);
     check string "no rule store read" "unavailable"
       Yojson.Safe.Util.(member "approval_rules_state" own |> member "state" |> to_string);
-    check_rows ~inputs:true [admin_keeper] (read personal admin);
-    check_rows ~inputs:true [stranger; admin_keeper] (read (operators ^ "?force=1") admin);
+    let admins = [stranger; admin_keeper] in
+    check_rows ~inputs:true ~originals:[admin_keeper] [admin_keeper] (read personal admin);
+    check_rows ~inputs:true ~originals:admins admins (read (operators ^ "?force=1") admin);
+    (* An admin sees that another person's own Keeper waits, and that person
+       alone decides, so the row holds no original. *)
+    let all = [target; stranger; admin_keeper] in
+    check_rows ~inputs:true ~originals:admins all (read dashboard admin);
+    let graphql headers =
+      let open Yojson.Safe.Util in
+      let query =
+        "{ dashboardGate { approvalQueue { ... on DashboardGateApprovalQueueReady { items { \
+         keeperName inputJson originalInputJson } } } } }" in
+      read ("/graphql?query=" ^ Uri.pct_encode ~component:`Query_value query) headers
+      |> member "data" |> member "dashboardGate" |> member "approvalQueue" |> member "items" |> to_list
+      |> List.filter_map (fun row ->
+        check bool "GraphQL: the input is masked" false
+          (String_util.contains_substring (member "inputJson" row |> to_string) "Hunter2");
+        Option.map (fun original ->
+            check bool "GraphQL: the original" true (String_util.contains_substring original "Hunter2");
+            member "keeperName" row |> to_string)
+          (member "originalInputJson" row |> to_string_option))
+      |> List.sort String.compare in
+    check (list string) "GraphQL: an admin's originals" (List.sort String.compare admins) (graphql admin);
     (* A pre-warmed admin snapshot must never be reused by a member. *)
-    check_rows ~inputs:true [target; stranger; admin_keeper] (read dashboard admin);
-    check_rows ~inputs:false [target] (read dashboard worker))
+    check_rows ~inputs:false [target] (read dashboard worker);
+    (* Nor by another admin, who decides for other Keepers. *)
+    (match Masc_test_rbac_fixture.grant_worker_admin fx with
+     | Ok (_ : Authz_zone.committed) -> ()
+     | Error error -> fail (Authz_zone.error_detail error));
+    let others = [target; stranger] in
+    check_rows ~inputs:true ~originals:others all (read dashboard worker);
+    check (list string) "GraphQL: the other admin's originals" (List.sort String.compare others) (graphql worker);
+    check_rows ~inputs:true ~originals:admins all (read dashboard admin))
 
 let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
   let open Yojson.Safe.Util in
@@ -518,7 +550,9 @@ sources=[]
     ignore (one_live config);
     let router = H.Router.create ()
       |> Server_routes_http_routes_lane_webhooks.add_routes
-      |> Server_routes_http_routes_keeper_gate.add_routes in
+      |> Server_routes_http_routes_keeper_gate.add_routes
+      |> Server_route.add Server_route.Ready_read_signed_in ~path:"/graphql" ~methods:[`GET]
+           Server_routes_http_pages.handle_graphql in
     with_transport ~protocol ~clock ~router (fun send ->
     let url = "/api/v1/lane-webhooks/" ^ installation ^ "/" ^ binding in
     let payload = {|{ "actor":"spoofed-operator","target":"unrelated-reader","authority":"admin","value": 11 }|} in

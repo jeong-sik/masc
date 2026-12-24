@@ -39,17 +39,17 @@ let judge_lane_json () =
 ;;
 
 type scope =
-  | Workspace
+  | Workspace of { decides : string -> bool }
   | Selected of
       { keepers : string list
-      ; include_input : bool
+      ; decides : (string -> bool) option
       ; principal : (string -> string option) option
       }
 
 let hitl_status_json ~base_path ~scope =
   let mode json =
     match scope with
-    | Workspace -> json
+    | Workspace _ -> json
     | Selected _ ->
       let fields = Yojson.Safe.Util.to_assoc json in
       `Assoc
@@ -62,7 +62,7 @@ let hitl_status_json ~base_path ~scope =
   in
   let judge_lane =
     match scope with
-    | Workspace -> judge_lane_json ()
+    | Workspace _ -> judge_lane_json ()
     | Selected _ ->
       `Assoc
         [ "status", `String "unavailable"
@@ -109,11 +109,11 @@ let pending_identity (entry : Keeper_approval_queue_rules_types.pending_approval
 
 let queue_items ~base_path ~scope =
   match scope with
-  | Workspace ->
-    Keeper_approval_queue.list_pending_decider_json_for_workspace ~base_path
+  | Workspace { decides } ->
+    Keeper_approval_queue.list_pending_decider_json_for_workspace ~decides ~base_path
     |> Result.map (fun rows -> rows, [])
   | Selected { keepers = []; _ } -> Ok ([], [])
-  | Selected { keepers; include_input; principal } ->
+  | Selected { keepers; decides; principal } ->
     let names = Names.of_list keepers in
     let unavailable : Keeper_approval_queue_result.storage_error =
       { path = "approval queue"; reason = "unavailable" }
@@ -126,8 +126,9 @@ let queue_items ~base_path ~scope =
            Names.mem entry.keeper_name names) entries
        in
        let input =
-         if include_input then Keeper_approval_queue_projection.Masked_and_original_input
-         else Keeper_approval_queue_projection.No_input
+         match decides with
+         | Some decides -> Keeper_approval_queue_projection.Masked_and_original_input { decides }
+         | None -> Keeper_approval_queue_projection.No_input
        in
        let rows = List.map (fun entry ->
          `Assoc (Keeper_approval_queue_projection.pending_entry_json_fields ~input entry))
@@ -160,7 +161,7 @@ let rules_json ~base_path ~scope =
   in
   match scope with
   | Selected _ -> unavailable "Workspace rules are not part of this timeline."
-  | Workspace ->
+  | Workspace _ ->
     (match Keeper_approval_queue_rules.list_rules_dashboard_json ~base_path () with
      | Ok json -> json, `Assoc [ "state", `String "ready" ]
      | Error error ->
@@ -180,7 +181,7 @@ let gate_json ~scope ~base_path ~limit ~window_minutes =
   let now_ts = Unix.gettimeofday () in
   let recent =
     match scope with
-    | Workspace ->
+    | Workspace _ ->
       Keeper_approval.Audit.list_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ()
     | Selected { keepers; _ } ->
       Keeper_approval.Audit.list_recent_resolved_for_keepers
@@ -195,7 +196,7 @@ let gate_json ~scope ~base_path ~limit ~window_minutes =
     | Error error ->
       let detail =
         match scope with
-        | Workspace -> error.detail
+        | Workspace _ -> error.detail
         | Selected _ -> "Gate history unavailable"
       in
       ( `Null
@@ -209,7 +210,7 @@ let gate_json ~scope ~base_path ~limit ~window_minutes =
   let approval_rules, approval_rules_state = rules_json ~base_path ~scope in
   let operations =
     match scope with
-    | Workspace | Selected { principal = None; _ } -> []
+    | Workspace _ | Selected { principal = None; _ } -> []
     | Selected { principal = Some principal; _ } ->
       let recorded = match recent with
         | Ok history -> resolved_identities ~base_path ~principal history.resolved_rows
@@ -233,8 +234,8 @@ let gate_json ~scope ~base_path ~limit ~window_minutes =
     ])
 ;;
 
-let dashboard_json = gate_json ~scope:Workspace
+let dashboard_json ~decides = gate_json ~scope:(Workspace { decides })
 
-let scoped_json ~base_path ~keepers ~include_input ~principal ~limit ~window_minutes =
-  gate_json ~scope:(Selected { keepers; include_input; principal }) ~base_path ~limit ~window_minutes
+let scoped_json ~base_path ~keepers ~decides ~principal ~limit ~window_minutes =
+  gate_json ~scope:(Selected { keepers; decides; principal }) ~base_path ~limit ~window_minutes
 ;;

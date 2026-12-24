@@ -62,8 +62,8 @@ let narrowed_no_read_caller () : Auth_gate.authenticated =
 ;;
 
 (* A case that tests who reads names its caller; the rest run as the operator. *)
-let exec_raw ~config ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper query =
-  let response = Graphql_api.handle_query ~config ~caller ?reads_keeper ~query () in
+let exec_raw ~config ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper ?authz_state query =
+  let response = Graphql_api.handle_query ~config ~caller ?reads_keeper ?authz_state ~query () in
   Alcotest.(check bool) "HTTP 200" true (response.Graphql_api.status = `OK);
   Yojson.Safe.from_string response.Graphql_api.body
 ;;
@@ -75,8 +75,8 @@ let errors_of json =
   | _ -> Alcotest.fail "errors field must be a list or null"
 ;;
 
-let exec_ok ~config ?caller ?reads_keeper query =
-  let json = exec_raw ~config ?caller ?reads_keeper query in
+let exec_ok ~config ?caller ?reads_keeper ?authz_state query =
+  let json = exec_raw ~config ?caller ?reads_keeper ?authz_state query in
   Alcotest.(check int) "no GraphQL errors" 0 (List.length (errors_of json));
   json
 ;;
@@ -297,17 +297,17 @@ let test_only_a_decider_gets_the_original_input () =
   let held password = `Assoc [ "arguments", `String (Yojson.Safe.to_string (call password)) ] in
   let named = submit_input "migrates" (call "fake one") in
   let wrapped = submit_input "held" (held "fake one") in
-  let rows caller =
+  let rows ?authz_state caller =
     let open Yojson.Safe.Util in
-    exec_ok ~config ~caller ~reads_keeper:(String.equal "mine-keeper")
+    exec_ok ~config ~caller ?authz_state ~reads_keeper:(String.equal "mine-keeper")
       {|{ dashboardGate { approvalQueue { ... on DashboardGateApprovalQueueReady {
             items { toolName inputJson inputMasked originalInputJson inputPreview } } } } }|}
     |> member "data" |> member "dashboardGate" |> member "approvalQueue" |> member "items"
     |> to_list
     |> List.map (fun row -> to_string (member "toolName" row), row)
   in
-  let check_reader who caller ~original =
-    let rows = rows caller in
+  let check_reader ?authz_state who caller ~original =
+    let rows = rows ?authz_state caller in
     let open Yojson.Safe.Util in
     let field tool name = member name (List.assoc tool rows) in
     Alcotest.(check string) (who ^ ": the whole command, without the password")
@@ -338,8 +338,39 @@ let test_only_a_decider_gets_the_original_input () =
     Alcotest.(check (option string)) (who ^ ": nor sent twice") None
       (to_string_option (field "lists" "originalInputJson"))
   in
-  check_reader "a decider" (Masc_test_deps.operator_caller ()) ~original:(Some secret);
-  check_reader "a reader" (worker_caller ()) ~original:None
+  let state_after register =
+    Masc_test_rbac_fixture.with_fixture (fun fx ->
+      register fx;
+      (Authz_zone.snapshot fx.zone).state)
+  in
+  let operators =
+    state_after (fun fx -> Masc_test_rbac_fixture.register_operator_keeper fx "mine-keeper")
+  in
+  let persons =
+    state_after (fun fx ->
+      Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+        ~keeper_id:"mine" ~engine_name:"mine-keeper")
+  in
+  let admin = Masc_test_deps.operator_caller () in
+  let id = function
+    | Ok id -> id
+    | Error error -> Alcotest.fail (Authz_id.error_to_string error)
+  in
+  let service =
+    { admin with
+      Auth_gate.principal =
+        Authz_types.Principal.Service (id (Authz_types.Service_id.of_string "a-service"))
+    ; binding =
+        Auth_gate.Service_credential
+          (id (Authz_types.Service_credential_id.of_string "a-service-credential"))
+    }
+  in
+  check_reader ~authz_state:operators "a decider" admin ~original:(Some secret);
+  check_reader ~authz_state:operators "a reader" (worker_caller ()) ~original:None;
+  check_reader ~authz_state:operators "a service, which decides nothing" service ~original:None;
+  check_reader ~authz_state:persons "an administrator, of another person's own Keeper" admin
+    ~original:None;
+  check_reader "a caller judged against no state" admin ~original:None
 ;;
 
 (* 2. Modes, mode file invalidation, invalid mode sanitization, and judge lane. *)

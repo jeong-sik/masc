@@ -26,9 +26,10 @@ type input_fields =
   | No_input
   | Masked_input
       (** [input] and [input_preview], both masked, and [input_masked]. *)
-  | Masked_and_original_input
-      (** Also [original_input]: null when nothing is masked. Only for a caller
-          that may decide the request. *)
+  | Masked_and_original_input of { decides : string -> bool }
+      (** Also [original_input]: null when nothing is masked, and in a row of a
+          Keeper whose requests the caller may not decide, as [decides] says of
+          its name. *)
 
 val pending_entry_json_fields :
   input:input_fields -> pending_approval -> (string * Yojson.Safe.t) list

@@ -71,8 +71,8 @@ let list_pending_json ~input ~base_path =
 
 let list_pending_dashboard_json_for_workspace = list_pending_json ~input:Masked_input
 
-let list_pending_decider_json_for_workspace =
-  list_pending_json ~input:Masked_and_original_input
+let list_pending_decider_json_for_workspace ~decides =
+  list_pending_json ~input:(Masked_and_original_input { decides })
 ;;
 
 let pending_count_for_keeper_in_workspace ~base_path ~keeper_name =

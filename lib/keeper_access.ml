@@ -204,6 +204,18 @@ let check ~state ~caller ~scope ~keeper =
     && check_authenticated ~state ~caller:(asker_of_person state person) ~scope ~keeper
 ;;
 
+let gate_decider ~state ~(caller : Auth_gate.authenticated) ~keeper =
+  match caller.binding, caller.principal with
+  | Auth_gate.Session _, Authz_types.Principal.Human user
+    when Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin)
+         && check ~state ~caller:(Caller caller) ~scope:Private_mutate ~keeper ->
+    Some user
+  | ( ( Auth_gate.Session _ | Auth_gate.Pat _ | Auth_gate.Service_credential _
+      | Auth_gate.Player_credential _ )
+    , (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ) ->
+    None
+;;
+
 let holds_admin ~caller =
   match caller with
   | Caller authenticated -> is_admin_session authenticated

@@ -1319,9 +1319,12 @@ let test_the_pending_event_masks_the_input () =
          | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
          | Ok rows -> List.find (fun row -> member "id" row = `String id) rows
        in
-       let row = row_of (AQ.list_pending_decider_json_for_workspace ~base_path) in
+       let row = row_of (AQ.list_pending_decider_json_for_workspace ~decides:(Fun.const true) ~base_path) in
        Alcotest.(check yojson) "a decider's row is masked too" masked (member "input" row);
        Alcotest.(check yojson) "and holds the original" input (member "original_input" row);
+       let row = row_of (AQ.list_pending_decider_json_for_workspace ~decides:(Fun.const false) ~base_path) in
+       Alcotest.(check yojson) "a row of a Keeper it does not decide for is masked" masked (member "input" row);
+       Alcotest.(check yojson) "and its original is null" `Null (member "original_input" row);
        let row = row_of (AQ.list_pending_dashboard_json_for_workspace ~base_path) in
        Alcotest.(check yojson) "a reader's row is masked" masked (member "input" row);
        Alcotest.(check bool) "and has no original" false

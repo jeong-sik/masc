@@ -93,10 +93,6 @@ let to_json ~origin result =
   Keeper_client_tool_outbox_codec.to_json
     ~origin:(Keeper_continuation_channel.to_yojson origin) result
 
-let filename json =
-  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    Keeper_client_tool_outbox_codec.filename json)
-
 let decode path body = Safe_ops.parse_json_off_fiber ~context:path body
 
 let read path =
@@ -107,6 +103,22 @@ let read path =
   | Some body ->
     let* json = decode path body in
     Ok (Some json)
+
+type stored =
+  | Absent
+  | Same
+  | Different
+
+(* A receipt carries the whole tool answer, so reading one back and comparing
+   it is one pool job. *)
+let stored_beside path json =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let* stored = read path in
+    Ok
+      (match stored with
+       | None -> Absent
+       | Some stored when stored = json -> Same
+       | Some _ -> Different))
 
 (* Every committed receipt passed [validate], so a loaded entry has an origin
    this type reads. The codec checks only the field's shape; the channel is
@@ -127,24 +139,32 @@ let validate path json =
     |> Result.map (fun (_ : Keeper_continuation_channel.t) -> ())
     |> Result.map_error (fun detail -> "invalid tool outbox origin: " ^ detail))
 
+(* The name, the checks and the bytes of a new receipt, in one pool job.
+
+   [load] validates every file in this directory on each Keeper request, so a
+   committed receipt that reads back different from its name blocks the Keeper
+   until someone removes it. The round trip is proved here on the bytes that
+   are written, before any file exists. *)
+let encode ~directory json =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let path = Filename.concat directory (Keeper_client_tool_outbox_codec.filename json) in
+    let* () = validate path json in
+    let bytes = Yojson.Safe.to_string json in
+    match decode path bytes with
+    | Ok decoded when decoded = json -> Ok (path, bytes)
+    | Ok _ -> Error "tool outbox receipt changes when read back"
+    | Error detail -> Error detail)
+
 let retain_json ~base_path ~keeper_name json =
   let* directory = directory ~base_path ~keeper_name in
-  let path = Filename.concat directory (filename json) in
-  let* () = validate path json in
-  (* [load] validates every file in this directory on each Keeper request, so
-     a committed receipt that reads back different from its name blocks the
-     Keeper until someone removes it. Prove the round trip on the bytes that
-     [save_json_durable_atomic] writes before any file exists. *)
-  let* () = match decode path (Yojson.Safe.to_string json) with
-    | Ok decoded when decoded = json -> Ok ()
-    | Ok _ -> Error "tool outbox receipt changes when read back"
-    | Error detail -> Error detail in
+  let* path, bytes = encode ~directory json in
   let temp_dir = Filename.concat (Filename.dirname directory) ".undelivered-tools-staging" in
-  let* () = Keeper_fs.save_json_durable_atomic ~ownership_root:base_path ~temp_dir
-      ~pretty:false path json
+  let* () = Keeper_fs.save_bytes_durable_atomic ~ownership_root:base_path ~temp_dir path bytes
     |> Result.map_error Keeper_fs.durable_write_error_to_string in
-  let* persisted = read path in
-  if persisted = Some json then Ok {path;json} else Error "tool outbox receipt readback differs"
+  let* stored = stored_beside path json in
+  match stored with
+  | Same -> Ok {path;json}
+  | Absent | Different -> Error "tool outbox receipt readback differs"
 
 let retain ~base_path ~keeper_name ~origin result =
   retain_json ~base_path ~keeper_name (to_json ~origin result) |> Result.map (fun _ -> ())
@@ -413,6 +433,7 @@ let start_host_producer ~sw ~base_path ~keeper_name ~runtime_label ~turn_count ~
   Ok producer
 
 let load_committed ~base_path ~keeper_name =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let* directory, paths = committed_paths ~base_path ~keeper_name in
   (* Read the set once, after the listing. A producer joins the set before it
      writes any receipt, so the producer of a listed receipt that is missing
@@ -862,11 +883,10 @@ let place_carrier carrier messages =
   split [] reversed
 
 let pending_matches entry =
-  let* current = read entry.path in
-  match current with
-  | None -> Ok ()
-  | Some json when json = entry.json -> Ok ()
-  | Some _ -> Error "tool outbox receipt changed before acknowledgement"
+  let* stored = stored_beside entry.path entry.json in
+  match stored with
+  | Absent | Same -> Ok ()
+  | Different -> Error "tool outbox receipt changed before acknowledgement"
 
 let consumed_path (snapshot : snapshot) entry =
   Filename.concat snapshot.consumed_directory (Filename.basename entry.path)
@@ -874,11 +894,10 @@ let consumed_path (snapshot : snapshot) entry =
 let publish_consumed (snapshot : snapshot) entry =
   let path = consumed_path snapshot entry in
   let* () = validate path entry.json in
-  let* existing = read path in
+  let* existing = stored_beside path entry.json in
   let* () = match existing with
-    | None -> Ok ()
-    | Some json when json = entry.json -> validate path json
-    | Some _ -> Error "consumed tool outbox receipt differs from the acknowledged original" in
+    | Absent | Same -> Ok ()
+    | Different -> Error "consumed tool outbox receipt differs from the acknowledged original" in
   (* A visible equal file may be left by a failed post-rename fsync. Publish
      the same immutable JSON through the strict writer on every retry before
      retiring pending delivery. Concurrent ACKs write the same digest-bound
@@ -891,10 +910,10 @@ let publish_consumed (snapshot : snapshot) entry =
     |> Result.map_error (fun error ->
       "consumed tool outbox receipt publication failed: "
       ^ Keeper_fs.durable_write_error_to_string error) in
-  let* persisted = read path in
+  let* persisted = stored_beside path entry.json in
   match persisted with
-  | Some json when json = entry.json -> validate path json
-  | None | Some _ -> Error "consumed tool outbox receipt readback differs from the original"
+  | Same -> Ok ()
+  | Absent | Different -> Error "consumed tool outbox receipt readback differs from the original"
 
 (* Only cleanup reads a consumed receipt back, for the files it names. *)
 let with_stored_bytes_named snapshot entries =

@@ -79,57 +79,60 @@ let cached_page cache ~bypassed ~key compute =
   if bypassed then compute ()
   else cached_by_key cache ~key ~ttl_s:(keeper_list_cache_ttl_s ()) compute
 
-(* The names a list reads, sorted. A Keeper declared in config that has never
-   started has no registry entry and no metadata, so the runtime names miss
-   it (#55725). A whole-row read lists it by name like the rest, and its row
-   says it has not started and what it still needs. A short roster row is a
-   runtime reading (health, runtime_path_rest) that native clients decode
-   field by field (keeper_chat_wire.atd keeper_roster_row); a declaration has
-   no runtime reading to put in it, so the short roster does not list it.
-
-   Every listed name is a Keeper name. Stored names are those of metadata
-   files named as Keepers ([Keeper_meta_store.persisted_keeper_names_result])
-   and a registry entry is registered from such metadata, so reading each as
-   a Keeper name drops none of them. A declaration is already named as one. *)
-let listed_names ~(config : Workspace.config) ~named ~with_declarations persisted_names =
+(* The Keepers that have started, sorted: a registry entry or metadata names
+   each. Every one is a Keeper name. Stored names are those of metadata files
+   named as Keepers ([Keeper_meta_store.persisted_keeper_names_result]) and a
+   registry entry is registered from such metadata, so reading each as a
+   Keeper name drops none of them. *)
+let started_names ~(config : Workspace.config) persisted_names =
   let registry_names =
     Keeper_registry.all ~base_path:config.base_path ()
     |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name)
   in
-  let runtime_names =
-    registry_names @ persisted_names
-    |> List.filter_map (fun name -> Result.to_option (Keeper_id.Keeper_name.of_string name))
-    |> List.sort_uniq Keeper_id.Keeper_name.compare
-  in
-  let declarations =
-    if with_declarations then
-      Keeper_declared_roster.missing ~base_path:config.base_path
-        ~persisted_names:(runtime_names :> string list)
-    else []
-  in
-  let listed =
-    runtime_names
-    @ List.map (fun (declaration : Keeper_declared_roster.t) -> declaration.name)
-        declarations
-    |> List.sort_uniq Keeper_id.Keeper_name.compare
-  in
-  let names = match named with
-    | None -> listed
-    | Some named -> List.filter (Keeper_id.Keeper_name.equal named) listed
-  in
-  names, declarations
+  registry_names @ persisted_names
+  |> List.filter_map (fun name -> Result.to_option (Keeper_id.Keeper_name.of_string name))
+  |> List.sort_uniq Keeper_id.Keeper_name.compare
+
+let never_started ~(config : Workspace.config) (started : Keeper_id.Keeper_name.t list) =
+  Keeper_declared_roster.missing ~base_path:config.base_path
+    ~persisted_names:(started :> string list)
+
+let is_named name (declaration : Keeper_declared_roster.t) =
+  Keeper_id.Keeper_name.equal declaration.name name
+
+(* The names a whole-row read lists, sorted, with the declarations among
+   them. A Keeper declared in config that has never started has no registry
+   entry and no metadata (#55725). It is listed by name like the rest, and its
+   row says it has not started and what it still needs. A short roster row is
+   a runtime reading (health, runtime_path_rest) that native clients decode
+   field by field (keeper_chat_wire.atd keeper_roster_row); a declaration has
+   no runtime reading to put in it, so the short roster lists the started
+   Keepers only.
+
+   The declarations are read from every Keeper's settings file, so a read of
+   one Keeper reads them only for a name no Keeper has started under. The
+   dashboard reads one Keeper each time it changes. *)
+let listed_names ~config ~named persisted_names =
+  let started = started_names ~config persisted_names in
+  let names_of = List.map (fun (declaration : Keeper_declared_roster.t) -> declaration.name) in
+  match named with
+  | None ->
+      let declarations = never_started ~config started in
+      ( List.sort_uniq Keeper_id.Keeper_name.compare (started @ names_of declarations)
+      , declarations )
+  | Some name when List.exists (Keeper_id.Keeper_name.equal name) started -> [ name ], []
+  | Some name ->
+      let declarations = List.filter (is_named name) (never_started ~config started) in
+      names_of declarations, declarations
+
+let started_row ~config name = keeper_detail_list_row ~runtime_class:"keeper" config name
 
 (* A listed name with no metadata has nothing to put in a row, so a
    whole-row page can hold fewer rows than names. *)
 let whole_row ~config ~declarations name =
-  match
-    List.find_opt
-      (fun (declaration : Keeper_declared_roster.t) ->
-         Keeper_id.Keeper_name.equal declaration.name name)
-      declarations
-  with
+  match List.find_opt (is_named name) declarations with
   | Some declaration -> Some (Keeper_roster_row.Declared declaration)
-  | None -> keeper_detail_list_row ~runtime_class:"keeper" config name
+  | None -> started_row ~config name
 
 let whole_rows ~config ~declarations names =
   List.filter_map (whole_row ~config ~declarations) names
@@ -162,7 +165,7 @@ let short_page ?observer_instance ?candle ?offset ~config (request : list_reques
     persisted_names : Keeper_roster_row.short_body Keeper_roster_row.page list_answer =
   let bypassed = cache_bypassed ~offset request in
   let compute () : Keeper_roster_row.short_body Keeper_roster_row.page =
-    let all_names, _ = listed_names ~config ~named:None ~with_declarations:false persisted_names in
+    let all_names = started_names ~config persisted_names in
     let names, total, truncated = first_names ~limit:request.limit all_names in
     { body =
         { names
@@ -181,9 +184,7 @@ let short_page ?observer_instance ?candle ?offset ~config (request : list_reques
 (* A named read is never cached. *)
 let named_page ?candle ?offset ~config (request : list_request) named persisted_names
   : Keeper_roster_row.named_body Keeper_roster_row.page list_answer =
-  let names, declarations =
-    listed_names ~config ~named:(Some named) ~with_declarations:true persisted_names
-  in
+  let names, declarations = listed_names ~config ~named:(Some named) persisted_names in
   { page =
       { body = { name = named; listed = names; rows = whole_rows ~config ~declarations names }
       ; total = List.length names; limit = request.limit; truncated = false
@@ -197,7 +198,7 @@ let detailed_page ?observer_instance ?candle ?offset ~config (request : list_req
   let bypassed = cache_bypassed ~offset request in
   let compute () =
     let all_names, declarations =
-      listed_names ~config ~named:request.named ~with_declarations:true persisted_names
+      listed_names ~config ~named:request.named persisted_names
     in
     let names, total, truncated, scope =
       match request.named, observer_instance with
@@ -271,20 +272,24 @@ type keeper_answer = {
 }
 
 (* Whole rows by name, for [node(id:)] and the edges to a Keeper. The names
-   are listed once, here. The listed names hold each name once, so a name has
-   one row or none. Like a named list read, a row is never cached. *)
+   are listed once: the started ones here, and the declarations when a name
+   is asked for that none started under. Like a named list read, a row is
+   never cached. *)
 let observer_keepers ?candle ~config () =
   Result.map
     (fun persisted_names ->
-       let listed, declarations =
-         listed_names ~config ~named:None ~with_declarations:true persisted_names
-       in
+       let started = started_names ~config persisted_names in
+       let declarations = lazy (never_started ~config started) in
        let keeper_portrait = portrait_reader ?candle ~config () in
+       let row_of name =
+         if List.exists (Keeper_id.Keeper_name.equal name) started
+         then started_row ~config name
+         else
+           List.find_opt (is_named name) (Lazy.force declarations)
+           |> Option.map (fun declaration -> Keeper_roster_row.Declared declaration)
+       in
        fun name ->
-         Option.map
-           (fun keeper_row -> { keeper_row; keeper_portrait })
-           (Option.bind (List.find_opt (Keeper_id.Keeper_name.equal name) listed)
-              (whole_row ~config ~declarations)))
+         Option.map (fun keeper_row -> { keeper_row; keeper_portrait }) (row_of name))
     (read_census config)
 
 let observer_list ?candle ?offset ~instance ~config args =

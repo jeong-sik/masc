@@ -126,7 +126,6 @@ type config =
         profile. *)
   }
 
-val default_admission_timeout_s : float
 val default_config : unit -> config
 
 val mark_shutting_down : unit -> unit

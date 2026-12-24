@@ -1736,6 +1736,15 @@ let all =
       ~category:Voice
       "Seconds the audio test tone may take, sox start-up included"
   ; shipped_file_setting
+      ~meaning:Env_config_runtime.Voice.validate_whisper_model_url
+      ~effective:(Reader Env_config_runtime.Voice.whisper_model_url)
+      ~env_name:Env_config_runtime.Voice.whisper_model_url_env
+      ~toml_key:Env_config_runtime.Voice.whisper_model_url_toml_key
+      ~value_kind:String
+      ~consumers:[ "Sandbox_prerequisites.catalog" ]
+      ~category:Voice
+      "Address of the speech model setup downloads for whisper-cli"
+  ; shipped_file_setting
       ~range:(float_range ~min:0.0 ())
       ~effective:
         (Reader (fun () -> display_file_float (Env_config_runtime.Board.flush_interval_sec ())))
@@ -1904,6 +1913,59 @@ let all =
       ~consumers:[ "Runtime_codex_app_server" ]
       ~category:Transport
       "Display title sent in initialize clientInfo to Codex app-server hosts"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime.Official_clients.admission_timeout_sec ())))
+      ~env_name:Env_config_runtime.Official_clients.admission_timeout_env
+      ~toml_key:Env_config_runtime.Official_clients.admission_timeout_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:
+        [ "Runtime_adapter"; "Runtime_claude_code"; "Runtime_codex_app_server" ]
+      ~category:Transport
+      "Seconds Claude Code and Codex may stay silent before they take a turn's request"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime.Official_clients.session_idle_sec ())))
+      ~env_name:Env_config_runtime.Official_clients.session_idle_env
+      ~toml_key:Env_config_runtime.Official_clients.session_idle_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Keeper_acp_runtime" ]
+      ~category:Transport
+      "Seconds an unused ACP client process is kept"
+  ; shipped_file_setting
+      ~range:(float_above ~max:1.0 0.0)
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Official_clients.context_rollover_threshold ())))
+      ~env_name:Env_config_runtime.Official_clients.context_rollover_threshold_env
+      ~toml_key:Env_config_runtime.Official_clients.context_rollover_threshold_toml_key
+      ~value_kind:(Float Number_unit.Multiple)
+      ~consumers:[ "Keeper_acp_runtime" ]
+      ~category:Transport
+      "Share of its context window an ACP session may use before the next turn opens a new one"
+  ; shipped_file_setting
+      ~range:
+        (Float_range
+           { lower = Some (Kind.Inclusive 0.0); upper = Some (Kind.Exclusive 1.0) })
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Official_clients.compaction_keep_ratio ())))
+      ~env_name:Env_config_runtime.Official_clients.compaction_keep_ratio_env
+      ~toml_key:Env_config_runtime.Official_clients.compaction_keep_ratio_toml_key
+      ~value_kind:(Float Number_unit.Multiple)
+      ~consumers:[ "Keeper_acp_runtime" ]
+      ~category:Transport
+      "Share of the newest history a summary leaves as it is in an ACP client's next session"
   ; shipped_file_setting
       ~range:(float_range ~min:30. ())
       ~effective:
@@ -2227,6 +2289,30 @@ let all =
       ~consumers:[ "Server_dashboard_http_keeper_activity_summary.handle_get" ]
       ~category:Dashboard
       "How many tool-call rows one activity summary reads for one Keeper"
+  ; shipped_file_setting
+      ~range:(float_range ~min:30.0 ~max:Masc_time_constants.day ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime.Dashboard.agent_quiet_threshold_sec ())))
+      ~env_name:Env_config_runtime.Dashboard.agent_quiet_threshold_env
+      ~toml_key:Env_config_runtime.Dashboard.agent_quiet_threshold_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Runtime_settings.dashboard_agent_quiet_threshold_sec" ]
+      ~category:Dashboard
+      "Seconds without activity after which a label calls an agent quiet"
+  ; shipped_file_setting
+      ~range:(float_range ~min:60.0 ~max:(7.0 *. Masc_time_constants.day) ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime.Dashboard.agent_stuck_threshold_sec ())))
+      ~env_name:Env_config_runtime.Dashboard.agent_stuck_threshold_env
+      ~toml_key:Env_config_runtime.Dashboard.agent_stuck_threshold_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Runtime_settings.dashboard_agent_stuck_threshold_sec" ]
+      ~category:Dashboard
+      "Seconds without activity after which a label calls an agent stuck"
   ]
 ;;
 

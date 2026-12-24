@@ -524,6 +524,27 @@ let test_linux_with_a_cache_gets_the_same_download () =
   | P.Run_commands _ | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
     fail "linux with a cache directory must get the download too"
 
+(* The address is runtime.toml's, and the file takes the last part of its path:
+   a query belongs to the request, not to the name. *)
+let test_the_model_is_the_one_the_settings_name () =
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests @@ fun () ->
+  let url = "https://models.example/ggml/ggml-small.bin?download=true" in
+  Config_boot_overrides.set Env_config_runtime.Voice.whisper_model_url_env url;
+  let actions =
+    P.catalog ~model_dir:"/cache" ~host:(mac 26) ~distribution:P.Other P.Whisper_cli
+  in
+  let step = find "whisper_model_download" actions in
+  check (option string) "the file is named after the address" (Some "/cache/ggml-small.bin")
+    step.writes;
+  match step.action_effect with
+  | P.Run_commands [ fetch; publish ] ->
+    check (list string) "the address is fetched as it is written"
+      [ "curl"; "-fL"; "--create-dirs"; "-o"; "/cache/ggml-small.bin.part"; url ] fetch;
+    check (list string) "and published under the same name"
+      [ "mv"; "/cache/ggml-small.bin.part"; "/cache/ggml-small.bin" ] publish
+  | P.Run_commands _ | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
+    fail "the model step must fetch beside the path and then publish"
+
 let apple_catalog apple_builder =
   P.catalog ~apple_builder ~host:(mac 26) ~distribution:P.Other (P.Sandbox S.Apple_container)
 let needs_rosetta user_config = P.Needs_missing_rosetta {user_config}
@@ -1091,6 +1112,8 @@ let () = run "prerequisite actions" ["user-selected plans",[
     test_linux_gets_instructions_rather_than_a_guessed_package;
   test_case "linux with a cache gets the same download" `Quick
     test_linux_with_a_cache_gets_the_same_download;
+  test_case "the model is the one the settings name" `Quick
+    test_the_model_is_the_one_the_settings_name;
   test_case "hearing names the recorder, not only the transcriber" `Quick
     test_hearing_names_the_recorder_not_only_the_transcriber;
   test_case "the recorder is named where the package manager is known" `Quick

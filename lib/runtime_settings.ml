@@ -159,7 +159,7 @@ let dashboard_min_border_length =
 let dashboard_agent_quiet_threshold_sec =
   register_float
     ~key:"dashboard.agent_quiet_threshold_sec"
-    ~default:(fun () -> Env_config_runtime.InternalTimers.label_quiet_threshold_sec)
+    ~default:(fun () -> Env_config_runtime.Dashboard.agent_quiet_threshold_sec ())
     ~min:30.0 ~max:Masc_time_constants.day
     ~meta:{
       description = "대시보드 quiet 상태 임계값(초)";
@@ -172,7 +172,7 @@ let dashboard_agent_quiet_threshold_sec =
 let dashboard_agent_stuck_threshold_sec =
   register_float
     ~key:"dashboard.agent_stuck_threshold_sec"
-    ~default:(fun () -> Env_config_runtime.InternalTimers.label_stuck_threshold_sec)
+    ~default:(fun () -> Env_config_runtime.Dashboard.agent_stuck_threshold_sec ())
     ~min:60.0 ~max:(7.0 *. Masc_time_constants.day)
     ~meta:{
       description = "대시보드 STUCK 상태 임계값(초)";

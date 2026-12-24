@@ -91,7 +91,6 @@ type config =
         is not a Keeper turn. *)
   }
 
-val default_admission_timeout_s : float
 val default_config : cwd:string -> config
 val account_file : account -> string option
 (** Prefer the legacy [.config.json] in the captured configuration directory

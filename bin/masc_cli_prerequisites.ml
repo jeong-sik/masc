@@ -26,15 +26,18 @@ let searxng_config_dir ~base_path () =
   | None, None, None ->
     let base_path = Env_config.normalize_masc_base_path_input (base_path ()) in
     Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.searxng_dirname
-(* SearXNG is started and looked at where this workspace's
-   [web_search.searxng_url] says it answers, read from runtime.toml the way the
-   server reads it. A file the loader refuses is reported, not read as an
-   unset address. *)
-let searxng_url ~base_path =
+(* This workspace's runtime.toml, applied the way the server applies it. A file
+   the loader refuses is reported, not read as one that sets nothing. *)
+let apply_settings ~base_path =
   match Keeper_runtime_config.load_and_apply
           ~base_path:(Env_config.normalize_masc_base_path_input (base_path ())) with
   | Error failure -> Error (Keeper_runtime_config.load_failure_to_string failure)
-  | Ok (_ : int) -> Web_search_provider.configured_address Web_search_provider.Searxng
+  | Ok (_ : int) -> Ok ()
+(* SearXNG is started and looked at where [web_search.searxng_url] says it
+   answers. *)
+let searxng_url ~base_path =
+  Result.bind (apply_settings ~base_path) (fun () ->
+    Web_search_provider.configured_address Web_search_provider.Searxng)
 (* [None] for a name no catalog has; [Error] when the dependency is known and
    what it needs from the workspace could not be read. *)
 let dependency ~base_path = function
@@ -42,7 +45,9 @@ let dependency ~base_path = function
   | "presentation-tools" ->
     Some (Ok (Prerequisites.Presentation_tools
                 { base_path = Env_config.normalize_masc_base_path_input (base_path ()) }))
-  | "whisper" -> Some (Ok Prerequisites.Whisper_cli)
+  (* The model to download is [voice_bridge.whisper_model_url]. *)
+  | "whisper" ->
+    Some (Result.map (fun () -> Prerequisites.Whisper_cli) (apply_settings ~base_path))
   | "ego-browser" -> Some (Ok Prerequisites.Ego_browser)
   | "searxng" ->
     Some (Result.map (fun url -> Prerequisites.Searxng { config_dir = searxng_config_dir ~base_path (); url })

@@ -229,6 +229,52 @@ module Voice = struct
       (get_float
          ~default:(Shipped_runtime_toml.float audio_test_tone_timeout_toml_key)
          audio_test_tone_timeout_env)
+
+  let whisper_model_url_env = "MASC_WHISPER_MODEL_URL"
+  let whisper_model_url_toml_key = "voice_bridge.whisper_model_url"
+
+  type whisper_model =
+    { url : string
+    ; file_name : string
+    }
+
+  (* The file is saved under the last part of the address, so an address that
+     ends in no name has nowhere to go. *)
+  let parse_whisper_model_url raw =
+    let url = String.trim raw in
+    let uri = Uri.of_string url in
+    let file_name =
+      match List.rev (String.split_on_char '/' (Uri.path uri)) with
+      | last :: _ -> last
+      | [] -> ""
+    in
+    match Uri.scheme uri, Uri.host uri with
+    | Some "https", Some host
+      when (not (String.equal host ""))
+           && Option.is_none (Uri.userinfo uri)
+           && not (List.mem file_name [ ""; "."; ".." ]) -> Ok { url; file_name }
+    | (Some _ | None), (Some _ | None) ->
+      Error "expected an https address that ends in the model's file name"
+  ;;
+
+  let validate_whisper_model_url raw =
+    Result.map (fun (_ : whisper_model) -> ()) (parse_whisper_model_url raw)
+  ;;
+
+  let whisper_model_url () =
+    get_string
+      ~default:(Shipped_runtime_toml.string whisper_model_url_toml_key)
+      whisper_model_url_env
+  ;;
+
+  let whisper_model () =
+    match parse_whisper_model_url (whisper_model_url ()) with
+    | Ok model -> model
+    | Error detail ->
+      raise
+        (Env_config_core.Config_error
+           (Printf.sprintf "%s: %s" whisper_model_url_toml_key detail))
+  ;;
 end
 
 let positive_float ~env_name ~toml_key =
@@ -779,6 +825,24 @@ module Dashboard = struct
       ~default:(Shipped_runtime_toml.int activity_summary_rows_toml_key)
       activity_summary_rows_env
   ;;
+
+  let agent_quiet_threshold_env = "MASC_DASHBOARD_AGENT_QUIET_THRESHOLD_SEC"
+  let agent_quiet_threshold_toml_key = "dashboard.agent_quiet_threshold_sec"
+
+  let agent_quiet_threshold_sec () =
+    get_float
+      ~default:(Shipped_runtime_toml.float agent_quiet_threshold_toml_key)
+      agent_quiet_threshold_env
+  ;;
+
+  let agent_stuck_threshold_env = "MASC_DASHBOARD_AGENT_STUCK_THRESHOLD_SEC"
+  let agent_stuck_threshold_toml_key = "dashboard.agent_stuck_threshold_sec"
+
+  let agent_stuck_threshold_sec () =
+    get_float
+      ~default:(Shipped_runtime_toml.float agent_stuck_threshold_toml_key)
+      agent_stuck_threshold_env
+  ;;
 end
 
 (** {1 Internal Timers and TTLs}
@@ -787,12 +851,6 @@ end
     centralized here to eliminate scattered magic 300.0/3600.0 literals. *)
 
 module InternalTimers = struct
-  (** Dashboard label "quiet" threshold (seconds, 5 min). *)
-  let label_quiet_threshold_sec = 300.0
-
-  (** Dashboard label "stuck" threshold (seconds, 15 min). *)
-  let label_stuck_threshold_sec = 900.0
-
   (** SSE buffer TTL (seconds, 5 min). *)
   let sse_buffer_ttl_sec = 300.0
 end
@@ -904,6 +962,45 @@ module Official_clients = struct
     get_string
       ~default:(Shipped_runtime_toml.string client_title_toml_key)
       client_title_env
+  ;;
+
+  let admission_timeout_env = "MASC_OFFICIAL_CLIENTS_ADMISSION_TIMEOUT_SEC"
+  let admission_timeout_toml_key = "official_clients.admission_timeout_sec"
+
+  let admission_timeout_sec () =
+    get_float
+      ~default:(Shipped_runtime_toml.float admission_timeout_toml_key)
+      admission_timeout_env
+  ;;
+
+  let session_idle_env = "MASC_OFFICIAL_CLIENTS_SESSION_IDLE_SEC"
+  let session_idle_toml_key = "official_clients.session_idle_sec"
+
+  let session_idle_sec () =
+    get_float
+      ~default:(Shipped_runtime_toml.float session_idle_toml_key)
+      session_idle_env
+  ;;
+
+  let context_rollover_threshold_env = "MASC_OFFICIAL_CLIENTS_CONTEXT_ROLLOVER_THRESHOLD"
+
+  let context_rollover_threshold_toml_key =
+    "official_clients.context_rollover_threshold"
+  ;;
+
+  let context_rollover_threshold () =
+    get_float
+      ~default:(Shipped_runtime_toml.float context_rollover_threshold_toml_key)
+      context_rollover_threshold_env
+  ;;
+
+  let compaction_keep_ratio_env = "MASC_OFFICIAL_CLIENTS_COMPACTION_KEEP_RATIO"
+  let compaction_keep_ratio_toml_key = "official_clients.compaction_keep_ratio"
+
+  let compaction_keep_ratio () =
+    get_float
+      ~default:(Shipped_runtime_toml.float compaction_keep_ratio_toml_key)
+      compaction_keep_ratio_env
   ;;
 end
 

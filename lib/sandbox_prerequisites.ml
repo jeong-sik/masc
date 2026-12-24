@@ -66,15 +66,6 @@ let sox_source = "https://sourceforge.net/projects/sox/"
 let searxng_docker_source = "https://docs.searxng.org/admin/installation-docker.html"
 let ego_lite_source = "https://lite.ego.app/"
 
-(* The model masc asks whisper for by default. Measured 2026-09-12: this file
-   is 1,624,555,275 bytes, and on an M3 Max it transcribed a Korean sentence in
-   5.1s with the language auto-detected at p = 0.998641. The smaller models
-   download faster and hear Korean worse. *)
-let whisper_model_file = "ggml-large-v3-turbo.bin"
-
-let whisper_model_url =
-  "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" ^ whisper_model_file
-
 (* The container SearXNG runs in. One name, so a second run finds the first
    rather than starting another; [scripts/searxng-local.sh] names its container
    the same, so a stopped container that script made is the one a start
@@ -245,22 +236,25 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
         ~detail:"Choose a ggml model and note where it lands: the voice configuration names that path."
         ~source_url:whisper_models_source whisper_models_source
     | Some dir ->
-      let final = Filename.concat dir whisper_model_file in
+      let { Env_config_runtime.Voice.url = model_url; file_name } =
+        Env_config_runtime.Voice.whisper_model ()
+      in
+      let final = Filename.concat dir file_name in
       (* [writes] is the final path, stated as data. A reader that needs to
          know where the model landed used to take the curl [-o] argument, and
          when the fetch moved to a [.part] beside the path that argument became
          a file that never exists after a successful download. *)
       commands ~writes:final ~id:"whisper_model_download"
         ~label:"Download the whisper model masc asks for"
-        ~detail:"Fetches ggml-large-v3-turbo (1.6GB), which auto-detects Korean. The voice configuration names this path as the section's model."
+        ~detail:("Fetches " ^ file_name ^ ", the model runtime.toml names in voice_bridge.whisper_model_url. The voice configuration names this path as the section's model.")
         ~source_url:whisper_models_source ~requires_admin:false
         [ (* -f, or an HTTP error body is written under the model's name and
              curl still exits 0: the plan then reports the prerequisite done
-             and leaves 1.6GB of error page where whisper expects a model.
+             and leaves an error page where whisper expects a model.
              Fetched beside the final path and moved only after curl
              succeeded, so a run that dies part way leaves nothing at the path
              the configuration points at. *)
-          [ "curl"; "-fL"; "--create-dirs"; "-o"; final ^ ".part"; whisper_model_url ]
+          [ "curl"; "-fL"; "--create-dirs"; "-o"; final ^ ".part"; model_url ]
         ; [ "mv"; final ^ ".part"; final ]
         ]
   in

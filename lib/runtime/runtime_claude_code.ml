@@ -3762,19 +3762,48 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
 (* The replacement System channel supports files in print mode. Keep complete
    projected context off argv (Linux limits each argument independently), and
    keep the private file alive until the child and its scoped fibers exit. *)
+let remove_system_prompt_file path =
+  try Sys.remove path with Sys_error detail ->
+    Log.Runtime_agent.warn "Claude system context file cleanup failed: %s" detail
+;;
+
+let write_system_prompt_file contents =
+  let path, output = Filename.open_temp_file ~perms:0o600 ~mode:[Open_binary]
+    (Printf.sprintf "masc-claude-system-%d-" (Unix.getpid ())) ".txt" in
+  match output_string output contents; close_out output with
+  | () -> path
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    close_out_noerr output;
+    remove_system_prompt_file path;
+    Printexc.raise_with_backtrace exn backtrace
+;;
+
+(* The pool writes the file. A cancelled submit raises once a job that had
+   begun is over, and its answer is lost, so the job also leaves the path
+   where the file can still be removed. *)
+let write_system_prompt_file_on_pool contents =
+  let written = Atomic.make None in
+  match
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      let path = write_system_prompt_file contents in
+      Atomic.set written (Some path);
+      path)
+  with
+  | path -> path
+  | exception (Eio.Cancel.Cancelled _ as exn) ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    Option.iter remove_system_prompt_file (Atomic.get written);
+    Printexc.raise_with_backtrace exn backtrace
+;;
+
 let with_system_prompt_file prompt use = match prompt with
   | None -> use None
   | Some contents ->
-    let path, output = Filename.open_temp_file ~perms:0o600 ~mode:[Open_binary]
-      (Printf.sprintf "masc-claude-system-%d-" (Unix.getpid ())) ".txt" in
+    let path = write_system_prompt_file_on_pool contents in
     Fun.protect
-      ~finally:(fun () ->
-        close_out_noerr output;
-        try Sys.remove path with Sys_error detail ->
-          Log.Runtime_agent.warn "Claude system context file cleanup failed: %s" detail)
+      ~finally:(fun () -> remove_system_prompt_file path)
       (fun () ->
-        output_string output contents;
-        close_out output;
         let absolute_path = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
         use (Some absolute_path))
 ;;

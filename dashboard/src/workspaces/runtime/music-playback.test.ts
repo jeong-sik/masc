@@ -160,6 +160,38 @@ it('plays, mutes and edits an opened song without asking the host again', async 
   expect(new Set(command.mock.calls.map(([request]) => request.op))).toEqual(new Set(['list', 'open']))
 })
 
+it('plays with Space wherever the last click was, but not from a text or a button that Tab went to', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, asked } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  const plays = () => asked.filter(({ how }) => how === 'play').length
+  /** Whether Space made the song play. The browser tells how the focus came. */
+  const space = async (on: HTMLElement, byKeyboard = false) => {
+    field('stop').click()
+    const before = plays(), { matches } = HTMLElement.prototype
+    vi.spyOn(on, 'matches').mockImplementation(rule => rule === ':focus-visible' ? byKeyboard : matches.call(on, rule))
+    on.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    on.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true }))
+    await Promise.resolve()
+    return plays() > before
+  }
+  expect(await space(document.body)).toBe(true)
+  expect(await space(field('metronome'))).toBe(true)
+  expect(await space(field('speed'))).toBe(true)
+  expect(await space(field('metronome'), true)).toBe(false)
+  expect(await space(field('title'), true)).toBe(false)
+  const chat = document.createElement('textarea'), menu = document.createElement('button')
+  document.body.append(chat, menu)
+  expect(await space(chat)).toBe(false)
+  expect(await space(menu)).toBe(false)
+  field('stop').click()
+  const before = plays()
+  close!()
+  close = undefined
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }))
+  expect(plays()).toBe(before)
+})
+
 it('plays slower, repeats, clicks and counts in as chosen before, while it is prepared and while it plays', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
   const { field, asked } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,

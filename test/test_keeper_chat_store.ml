@@ -692,9 +692,9 @@ let test_structured_only_assistant_row_survives_reload () =
     ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-structured-only" in
-      K.append_assistant_message ~base_dir ~keeper_name ~content:""
+      K.append_assistant_message_result ~base_dir ~keeper_name ~content:""
         ~blocks:[ B.Image { src = "https://example.com/generated.png"; cap = None; mime_type = None } ]
-        ();
+        () |> Result.get_ok |> ignore;
       match K.load ~base_dir ~keeper_name with
       | [ assistant ] ->
         Alcotest.(check string) "empty text is retained" "" assistant.content;
@@ -868,7 +868,7 @@ let test_recent_direct_context_omits_voice_audio_self_echo () =
     ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-recent-voice" in
-      K.append_assistant_message ~base_dir ~keeper_name
+      K.append_assistant_message_result ~base_dir ~keeper_name
         ~content:"I will say this out loud now."
         ~surface:(Masc.Surface_ref.Dashboard { session_id = None })
         ~audio:
@@ -880,7 +880,7 @@ let test_recent_direct_context_omits_voice_audio_self_echo () =
           ; device_id = None
           ; expired = false
           }
-        ();
+        () |> Result.get_ok |> ignore;
       let lines =
         K.load ~base_dir ~keeper_name
         |> MS.recent_direct_conversation_of_messages
@@ -1258,10 +1258,10 @@ let test_append_user_message_roundtrip () =
             speaker_name = Some "jane";
             speaker_authority = K.External }
         ();
-      K.append_assistant_message ~base_dir ~keeper_name
+      K.append_assistant_message_result ~base_dir ~keeper_name
         ~content:"reply recorded separately"
         ~surface:(Masc.Surface_ref.Gate { label = "discord"; address = [] })
-        ~conversation_id:"discord:guild-1:channel:chan-7" ();
+        ~conversation_id:"discord:guild-1:channel:chan-7" () |> Result.get_ok |> ignore;
       match K.load ~base_dir ~keeper_name with
       | [ user; assistant ] ->
           Alcotest.(check string) "lone user line first" "user" (K.Role.to_label user.K.role);
@@ -2713,7 +2713,7 @@ let test_audio_clip_marked_expired_when_file_missing () =
     (fun () ->
       let keeper_name = "keeper-chat-audio-expired" in
       let token = "voice-token-missing" in
-      K.append_assistant_message ~base_dir ~keeper_name
+      K.append_assistant_message_result ~base_dir ~keeper_name
         ~content:"I will say this out loud now."
         ~surface:(Masc.Surface_ref.Dashboard { session_id = None })
         ~audio:
@@ -2725,7 +2725,7 @@ let test_audio_clip_marked_expired_when_file_missing () =
           ; device_id = None
           ; expired = false
           }
-        ();
+        () |> Result.get_ok |> ignore;
       let messages = K.load ~base_dir ~keeper_name in
       let rows = Yojson.Safe.Util.to_list (K.to_json_array ~base_dir messages) in
       Alcotest.(check int) "one json row" 1 (List.length rows);
@@ -2765,7 +2765,7 @@ let test_audio_url_and_device_id_persist () =
     ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-audio-url" in
-      K.append_assistant_message ~base_dir ~keeper_name
+      K.append_assistant_message_result ~base_dir ~keeper_name
         ~content:"voice line"
         ~audio:
           { K.token = "voice-token-url"
@@ -2776,7 +2776,7 @@ let test_audio_url_and_device_id_persist () =
           ; device_id = Some "device-42"
           ; expired = false
           }
-        ();
+        () |> Result.get_ok |> ignore;
       let raw = read_file (chat_path ~base_dir ~keeper_name) in
       Alcotest.(check bool) "audio_url persisted"
         true
@@ -2806,7 +2806,7 @@ let test_invalid_audio_token_treated_as_expired () =
     ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-audio-token" in
-      K.append_assistant_message ~base_dir ~keeper_name
+      K.append_assistant_message_result ~base_dir ~keeper_name
         ~content:"voice line"
         ~audio:
           { K.token = "../../../etc/passwd"
@@ -2817,7 +2817,7 @@ let test_invalid_audio_token_treated_as_expired () =
           ; device_id = None
           ; expired = false
           }
-        ();
+        () |> Result.get_ok |> ignore;
       let messages = K.load ~base_dir ~keeper_name in
       let rows = Yojson.Safe.Util.to_list (K.to_json_array ~base_dir messages) in
       Alcotest.(check int) "one json row" 1 (List.length rows);
@@ -3115,7 +3115,7 @@ let test_append_assistant_message_redacts_audio () =
       let root = secret_root_default ~base_dir ~keeper_name in
       let secret = "assistant-audio.secret!" in
       write_file (Filename.concat (Filename.concat root "env") "GH_TOKEN") secret;
-      K.append_assistant_message ~base_dir ~keeper_name
+      K.append_assistant_message_result ~base_dir ~keeper_name
         ~content:("spoken " ^ secret)
         ~audio:
           { K.token = "voice-token-redact"
@@ -3126,7 +3126,7 @@ let test_append_assistant_message_redacts_audio () =
           ; device_id = Some "device-1"
           ; expired = false
           }
-        ();
+        () |> Result.get_ok |> ignore;
       let raw = read_file (chat_path ~base_dir ~keeper_name) in
       Alcotest.(check bool) "assistant content secret not persisted" false
         (String_util.contains_substring raw secret);

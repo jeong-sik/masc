@@ -254,7 +254,7 @@ type chat_message = {
   turn_ref : Ids.Turn_ref.t option;
       (** ["<trace_id>#<absolute_turn>"] join key for the turn
           that produced this row.  Stamped by [append_turn] /
-          [append_assistant_message] when the caller supplies it; [None]
+          [append_assistant_message_result] when the caller supplies it; [None]
           on inbound user lines (no turn yet) and rows written before this
           field.  A malformed persisted value is reported as a persistence
           read drop and reads as [None]; the row stays valid. *)

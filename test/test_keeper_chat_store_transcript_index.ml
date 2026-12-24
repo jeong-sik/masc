@@ -281,7 +281,7 @@ let test_a_user_row_id_names_its_delivery () =
 let test_rows_without_provenance_do_not_hide_a_delivery () =
   with_store (fun base_dir ->
     warm ~base_dir;
-    K.append_assistant_message ~base_dir ~keeper_name ~content:"a row without provenance" ();
+    K.append_assistant_message_result ~base_dir ~keeper_name ~content:"a row without provenance" () |> Result.get_ok |> ignore;
     K.append_user_message ~base_dir ~keeper_name ~content:"another one" ();
     check_present "a delivery from before those rows" (reply "warm" ~base_dir);
     check answer_testable "a new delivery" Appended (question "next" ~base_dir);
@@ -566,7 +566,7 @@ let test_a_kept_index_answers_as_a_whole_read_does () =
       (fun (label, step, expected) ->
          match step, expected with
          | Row_without_provenance, _ ->
-           K.append_assistant_message ~base_dir ~keeper_name ~content:"a row without provenance" ()
+           K.append_assistant_message_result ~base_dir ~keeper_name ~content:"a row without provenance" () |> Result.get_ok |> ignore
          | Other_writer rows, _ -> append_raw ~base_dir rows
          | Deliver deliver, expected ->
            let whole_read = in_copy ~base_dir deliver in

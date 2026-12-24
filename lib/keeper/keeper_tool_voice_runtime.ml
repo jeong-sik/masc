@@ -188,13 +188,22 @@ let handle_speak_with_outcome
                 ~message_text:message
                 ~device_id:audio_device)
           in
-          Keeper_chat_store.append_assistant_message
-            ~base_dir ~keeper_name:meta.name ~content:message ~surface ?audio:clip ();
+          (* The utterance is spoken or recorded by now, so a chat row that was
+             not stored is told in the result rather than failing the speak. *)
+          let chat_error =
+            match
+              Keeper_chat_store.append_assistant_message_result
+                ~base_dir ~keeper_name:meta.name ~content:message ~surface ?audio:clip ()
+            with
+            | Ok _row_id -> []
+            | Error detail -> [ "chat_error", `String detail ]
+          in
           let json, stored =
             match json, Json_util.get_string json "audio_file" with
             | `Assoc fields, Some audio_file ->
-              with_clip_attachment ~base_dir ~keeper:meta.name ~audio_file fields
-            | `Assoc _, None
+              with_clip_attachment ~base_dir ~keeper:meta.name ~audio_file (fields @ chat_error)
+            | `Assoc fields, None -> `Assoc (fields @ chat_error), []
+            (* Not reached: a payload without a status is no speak result. *)
             | ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
               | `List _ ), _ -> json, []
           in

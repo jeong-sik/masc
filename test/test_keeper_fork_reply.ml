@@ -59,8 +59,8 @@ let room base_path =
     Chat.append_user_message ~base_dir:base_path ~keeper_name:keeper ~content ~surface ?speaker () in
   let ann : Chat.speaker = {speaker_id=Some "U2"; speaker_name=Some "Ann"; speaker_authority=External} in
   said ~speaker:ann (slack ()) "When is the show?";
-  Chat.append_assistant_message ~base_dir:base_path ~keeper_name:keeper ~content:"At eight."
-    ~surface:(slack ()) ();
+  Chat.append_assistant_message_result ~base_dir:base_path ~keeper_name:keeper ~content:"At eight."
+    ~surface:(slack ()) () |> Result.get_ok |> ignore;
   said (slack ~thread:(Some "2.0") ()) "another thread";
   said (slack ~thread:None ()) "the channel itself";
   said (slack ~channel:"C2" ()) "another channel";

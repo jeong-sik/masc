@@ -358,6 +358,39 @@ if [ -d "$M/config/lane-addons" ]; then
   find -L "$M/config/lane-addons" -type f -name '*.toml' \
     -exec grep -nE '^[[:space:]]*manifest_path[[:space:]]*=.*music-studio' /dev/null {} +
 fi
+echo '== 3-8 masc가 싣는 패키지의 사본'
+python3 - "$M/config/lane-addons" <<'PY'
+import os, re, sys
+
+HERE = {"trpg-table": "3-2", "candle-appraiser": "3-5", "music-studio": "3-7"}
+OURS = {"camera", "operator-quiz", "signal-triggers", "vst-phrase", "webhook", *HERE}
+MACHINES = {"dos-machine", "msx-machine"}
+
+
+def key(text, name):
+    top = re.split(r"(?m)^[ \t]*\[", text)[0]
+    found = re.search(r'''(?m)^[ \t]*%s[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)')''' % name, top)
+    return found and (found.group(1) or found.group(2))
+
+
+for folder, _, names in os.walk(sys.argv[1], followlinks=True):
+    for path in sorted(os.path.join(folder, n) for n in names if n.endswith(".toml")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                manifest = key(f.read(), "manifest_path")
+            if not manifest:
+                continue
+            with open(os.path.join(folder, manifest), encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as error:
+            print("읽지 못했습니다: %s (%s)" % (path, error))
+            continue
+        package, host = key(text, "id"), key(text, "runtime") == "host_process"
+        if package in OURS or (package in MACHINES and host):
+            kind = "" if host else ", 컨테이너"
+            step = "1-5" if package == "operator-quiz" and not host else HERE.get(package, "3-8")
+            print("%s: %s%s → %s" % (path, package, kind, step))
+PY
 echo '== 5-3 없어진 프롬프트에 저장한 글'
 GONE='^(keeper\.(recall\.(status|body)\..*|world\.autonomous_trigger\.since_last)|librarian\.(working_context_input|turn_inputs|continuity|admission_policy|retirement_policy|absorb_.*))$'
 if [ -e "$M/prompt_overrides.json" ]; then
@@ -374,8 +407,11 @@ echo '== 끝'
   다시 실행합니다.
 - 「3-1」에는 대개 열한 줄이 나옵니다. 0.89.0의 기본 파일에 들어 있던 키입니다. 「1-3」에 나오는
   `no longer used`도 이 키를 말합니다.
-- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「3-7」, 「5-3」은 나온 것만 해당합니다. 적어 두세요. 3-4는
+- 「3-2」, 「3-3」, 「3-5」, 「3-6」, 「3-7」, 「3-8」, 「5-3」은 나온 것만 해당합니다. 적어 두세요. 3-4는
   서버를 멈춘 뒤에 봅니다.
+- **「3-8」에 나온 선언은 바꾸지 않으면 0.90.0에서 켜지지 않습니다.** 화살표 뒤의 절에서 바꿉니다.
+  폴더 이름이 패키지 이름과 달라도 나오므로, 「3-2」, 「3-5」, 「3-7」에 없던 선언이 여기에만 나올 수
+  있습니다.
 - `== 끝`이 나오지 않거나, `Permission denied`나 「읽지 못했습니다」가 나오면 확인하지
   못한 것입니다. 풀고 다시 실행합니다.
 
@@ -699,9 +735,15 @@ cp -p "$(realpath "$M/config/runtime.toml").new" "$TOOLS/copy/.masc/config/runti
   echo '== 끝'
   ```
 
-- **TRPG 테이블이 낭독을 기다리지 않을 때 멈춥니다.** 「3-2」에 출력이 있을 때만
+- **TRPG 테이블이 낭독을 기다리지 않을 때 멈춥니다.** [3-2](#3-2-trpg-테이블)를 해야 할 때만
   해당합니다. 기다리는 중에 올리면 「낭독이 거절됐습니다」 질문이 한 번 옵니다. 「다시
   낭독을 청합니다」를 고르면 이어집니다 (#62186).
+- **컨테이너로 도는 Operator Quiz를 정리합니다.** 「3-8」에 `operator-quiz, 컨테이너`가 나온 때만
+  해당합니다. 그 기록은 새 설치로 옮길 수 없고, 0.90.0을 설치한 뒤에는 옛 설치를 켤 수도 없습니다.
+  열린 퀴즈 질문에 답하고, 남길 기록은 `export`로 보관하고, 선언 파일을 작업 공간 밖에 복사해 둔 뒤
+  지웁니다. 컨테이너 볼륨은 지우지 않습니다. 순서는
+  [컨테이너 설치에서 넘어오기](operator-quiz.md#컨테이너-설치에서-넘어오기)의 1~3에 있고, 4~7은
+  설치한 뒤에 합니다 (#62601).
 - **도는 Keeper 수를 적어 둡니다.** 5-1에서 비교합니다. 로그인이 필요한 서버라면 인증
   헤더를 더합니다.
 
@@ -808,7 +850,7 @@ addons/signal-triggers/…` 명령을 띄워 둔 때만 합니다. 0.90.0에는 
 SCRIPTS=/path/to/scripts-and-services
 BRIDGE='(signal-triggers|(^|[^A-Za-z0-9_.-])(hub|bridge)\.py)'
 echo '== 도는 다리'
-ps -axww -o pid,args | grep -E "$BRIDGE" | grep -vE 'grep|masc-addon-worker' |
+ps -axww -o pid,args | grep -E "$BRIDGE" | grep -vE 'grep|masc-addon-worker[^ ]* signal-triggers' |
   sed -E -e 's/(--(secret|mqtt-password|http-call-token|sse-token)[ =])[^ ]+/\1…/g' \
     -e 's/([A-Z_]*(SECRET|PASSWORD|TOKEN)=)[^ ]+/\1…/g'
 echo '== 다시 켤 때 띄우는 곳'
@@ -1084,8 +1126,8 @@ PY
 
 ### 3-2. TRPG 테이블
 
-[찾기-1]의 「3-2」에 출력이 있을 때만 합니다. 0.90.0부터 이 Add-on은 masc 안에 들어
-있습니다. 선언을 바꾸지 않으면 전에 설치한 Python 판을 계속 쓰고, 새 판은 받지 못합니다.
+[찾기-1]의 「3-2」에 출력이 있거나 「3-8」에 `→ 3-2`로 끝나는 줄이 있을 때만 합니다. 0.90.0부터 이
+Add-on은 masc 안에 들어 있습니다. **선언을 바꾸지 않으면 TRPG 테이블이 켜지지 않습니다** (#62601).
 `scripts/install-trpg-table.py`도 없어졌습니다 (#62186).
 
 캠페인 기록은 이어집니다. `rulesets/`에 직접 넣은 룰셋으로는 새 캠페인을 열 수 없지만,
@@ -1096,6 +1138,11 @@ PY
 `package = "trpg-table"`로 바꿉니다. `id`와 `run_id`는 바꾸지 않습니다. 바꾸면 캠페인과
 Patchbay 케이블이 이어지지 않습니다.
 
+**사본에서 화면 포트를 바꿨다면** 기본 포트 19474로 돌아갑니다. TRPG는 `arguments`로 포트를 받지
+않으니 적지 마세요. 적으면 켜지지 않습니다. 테이블이 둘이면 캠페인은 둘 다 이어지지만, 화면은 포트를
+먼저 잡은 테이블만 냅니다. 다른 테이블의 화면을 보려면 먼저 잡은 테이블의 선언에 `enabled = false`를
+적어 끕니다. 포트는 몇 초 안에 넘어갑니다.
+
 ```sh
 # [고치기-trpg]
 TRPG="$M/config/lane-addons/trpg-table.toml"
@@ -1105,17 +1152,28 @@ import os, re, shutil, sys
 path = os.path.realpath(sys.argv[1])
 with open(path, encoding="utf-8", newline="") as f:
     text = f.read()
-moved = r'(?m)^([ \t]*)manifest_path[ \t]*=[^\r\n]*trpg-table[^\r\n]*'
+head = re.split(r"(?m)^[ \t]*\[", text)[0]
+moved = r'''(?m)^([ \t]*)manifest_path[ \t]*=[ \t]*(?:"([^"\r\n]*)"|'([^'\r\n]*)')[^\r\n]*'''
 packaged = r'(?m)^[ \t]*package[ \t]*='
-count, has_package = len(re.findall(moved, text)), re.search(packaged, text) is not None
-if count == 0 and has_package:
+found, has_package = re.findall(moved, head), re.search(packaged, head) is not None
+if not found and has_package:
     sys.exit(print("이미 바꿨습니다"))
-if count != 1 or has_package:
-    sys.exit("바꾸지 않았습니다: manifest_path %d줄, package 줄 %s" % (count, "있음" if has_package else "없음"))
-print("옛 줄:", re.search(moved, text).group(0).strip())
+if len(found) != 1 or has_package:
+    sys.exit("바꾸지 않았습니다: manifest_path %d줄, package 줄 %s" % (len(found), "있음" if has_package else "없음"))
+# manifest_path는 선언이 놓인 폴더에서 푼다
+manifest = os.path.join(os.path.dirname(sys.argv[1]), found[0][1] or found[0][2])
+try:
+    with open(manifest, encoding="utf-8") as f:
+        copy = re.split(r"(?m)^[ \t]*\[", f.read())[0]
+except (OSError, UnicodeDecodeError) as error:
+    sys.exit("바꾸지 않았습니다: 사본을 읽지 못했습니다 (%s)" % error)
+own = re.search(r'''(?m)^[ \t]*id[ \t]*=[ \t]*["']([^"']*)''', copy)
+if not own or own.group(1) != "trpg-table":
+    sys.exit("바꾸지 않았습니다: trpg-table의 사본이 아닙니다 (%s)" % manifest)
+print("옛 줄:", re.search(moved, head).group(0).strip())
 new = path + ".masc-new"
 with open(new, "w", encoding="utf-8", newline="") as f:
-    f.write(re.sub(moved, lambda m: m.group(1) + 'package = "trpg-table"', text))
+    f.write(re.sub(moved, lambda m: m.group(1) + 'package = "trpg-table"', head) + text[len(head):])
     f.flush()
     os.fsync(f.fileno())
 shutil.copymode(path, new)
@@ -1125,7 +1183,8 @@ PY
 ```
 
 `바꿨습니다`나 `이미 바꿨습니다`가 나와야 합니다. 「바꾸지 않았습니다」가 나오면 파일을 열어
-봅니다. 두 줄이 함께 있으면 서버가 그 선언을 거절합니다. 옛 패키지 폴더는 지우지 않습니다.
+봅니다. 「사본이 아닙니다」는 `id`가 다른 패키지라는 뜻이니 그대로 둡니다. 두 줄이 함께 있으면
+서버가 그 선언을 거절합니다. 옛 패키지 폴더는 지우지 않습니다.
 
 ### 3-3. Slack 답변 조건
 
@@ -1176,13 +1235,9 @@ rm "$M/gate/late-approval.log.jsonl"
 
 ### 3-5. Candle 감정사
 
-[찾기-1]의 「3-5」에 나온 줄에 따라 다릅니다.
-
-- `package = "candle-appraiser"`이면 아래를 합니다.
-- `manifest_path`가 masc 소스의 checkout 안을 가리키고 그 checkout도 함께 올린다면, 아래를
-  하면서 `manifest_path` 줄을 `package = "candle-appraiser"`로 바꿉니다.
-- `manifest_path`가 따로 복사해 둔 패키지를 가리키면 전처럼 자기 컨테이너로 돕니다. 지금은
-  건너뛰고 나중에 옮겨도 됩니다.
+[찾기-1]의 「3-5」에 출력이 있거나 「3-8」에 `candle-appraiser`가 나왔을 때만 합니다. 나온 줄이
+`manifest_path`이면 아래를 하면서 그 줄을 `package = "candle-appraiser"`로 바꿉니다. 따로 복사해 둔
+패키지를 가리켜도 같습니다. 바꾸지 않으면 감정사가 켜지지 않습니다 (#62601).
 
 0.90.0의 감정사는 컨테이너가 아니라 masc를 켜는 사용자의 프로세스로 돕니다. 컨테이너에 있던
 상태는 옮길 수 없어서 **서버를 시작하기 전에** 새 이름으로 다시 선언합니다 (#62377). 이미
@@ -1220,9 +1275,9 @@ Patchbay의 `[[outside_text]]` 규칙은 `ask`에 적힌 종류의 일을 하기
 
 ### 3-7. Music Studio
 
-[찾기-1]의 「3-7」에 출력이 있을 때만 합니다. 0.90.0부터 이 Add-on의 작업자는 masc와 함께
-설치됩니다. **선언을 바꾸지 않으면 대시보드의 Music Studio 편집기가 열리지 않습니다.** Keeper의
-음악 도구는 옛 작업자로 계속 돕니다 (#62532).
+[찾기-1]의 「3-7」에 출력이 있거나 「3-8」에 `→ 3-7`로 끝나는 줄이 있을 때만 합니다. 0.90.0부터 이
+Add-on의 작업자는 masc와 함께 설치됩니다 (#62532). **선언을 바꾸지 않으면 Music Studio가 켜지지
+않습니다.** 대시보드의 편집기도 Keeper의 음악 도구도 쓰지 못합니다 (#62601).
 
 `MUSIC`에는 [찾기-1]에 나온 파일 경로를 넣습니다. `manifest_path` 한 줄을 `package`와
 `arguments` 두 줄로 바꿉니다. `arguments`에는 이 작업 공간의 곡 폴더가 들어갑니다. 곡, 나눔
@@ -1238,19 +1293,31 @@ path = os.path.realpath(sys.argv[1])
 songs = os.path.join(os.path.realpath(sys.argv[2]), "music", "projects")
 with open(path, encoding="utf-8", newline="") as f:
     text = f.read()
-moved = r'(?m)^([ \t]*)manifest_path[ \t]*=[^\r\n]*music-studio[^\r\n]*(\r?\n|\Z)'
+head = re.split(r"(?m)^[ \t]*\[", text)[0]
+moved = r'''(?m)^([ \t]*)manifest_path[ \t]*=[ \t]*(?:"([^"\r\n]*)"|'([^'\r\n]*)')[^\r\n]*(\r?\n|\Z)'''
 named = r'(?m)^[ \t]*(package|arguments)[ \t]*='
-count, has_new = len(re.findall(moved, text)), sorted(set(re.findall(named, text)))
-if count == 0 and has_new == ["arguments", "package"]:
+found, has_new = re.findall(moved, head), sorted(set(re.findall(named, head)))
+if not found and has_new == ["arguments", "package"]:
     sys.exit(print("이미 바꿨습니다"))
-if count != 1 or has_new:
-    sys.exit("바꾸지 않았습니다: manifest_path %d줄, 이미 있는 줄 %s" % (count, ", ".join(has_new) or "없음"))
-print("옛 줄:", re.search(moved, text).group(0).strip())
+if len(found) != 1 or has_new:
+    sys.exit("바꾸지 않았습니다: manifest_path %d줄, 이미 있는 줄 %s" % (len(found), ", ".join(has_new) or "없음"))
+# manifest_path는 선언이 놓인 폴더에서 푼다
+manifest = os.path.join(os.path.dirname(sys.argv[1]), found[0][1] or found[0][2])
+try:
+    with open(manifest, encoding="utf-8") as f:
+        copy = re.split(r"(?m)^[ \t]*\[", f.read())[0]
+except (OSError, UnicodeDecodeError) as error:
+    sys.exit("바꾸지 않았습니다: 사본을 읽지 못했습니다 (%s)" % error)
+own = re.search(r'''(?m)^[ \t]*id[ \t]*=[ \t]*["']([^"']*)''', copy)
+if not own or own.group(1) != "music-studio":
+    sys.exit("바꾸지 않았습니다: music-studio의 사본이 아닙니다 (%s)" % manifest)
+print("옛 줄:", re.search(moved, head).group(0).strip())
 lines = ['package = "music-studio"',
          "arguments = " + json.dumps(["--project-root", songs], ensure_ascii=False)]
 new = path + ".masc-new"
 with open(new, "w", encoding="utf-8", newline="") as f:
-    f.write(re.sub(moved, lambda m: "".join(m.group(1) + line + (m.group(2) or "\n") for line in lines), text))
+    f.write(re.sub(moved, lambda m: "".join(m.group(1) + line + (m.group(4) or "\n") for line in lines), head)
+            + text[len(head):])
     f.flush()
     os.fsync(f.fileno())
 shutil.copymode(path, new)
@@ -1261,7 +1328,8 @@ grep -nE '^[[:space:]]*(id|run_id|package|arguments)[[:space:]]*=' "$MUSIC"
 ```
 
 `바꿨습니다`나 `이미 바꿨습니다`가 나와야 합니다. 「바꾸지 않았습니다」가 나오면 파일을 열어
-고칩니다. 마지막에 나온 네 줄을 확인합니다.
+고칩니다. 「사본이 아닙니다」는 `id`가 다른 패키지라는 뜻이니 그대로 둡니다. 바꿨다면 마지막에 나온 네
+줄을 확인합니다.
 
 - `id`와 `run_id`는 둘 다 `"music-studio"`여야 합니다. 다르면 편집기가 열리지 않습니다.
 - `arguments`의 폴더는 `.masc`의 **실제 경로** 아래 `music/projects`여야 합니다. 작업 공간이
@@ -1271,6 +1339,99 @@ grep -nE '^[[:space:]]*(id|run_id|package|arguments)[[:space:]]*=' "$MUSIC"
 없어졌습니다. 부르는 스크립트가 있으면 지웁니다. 이제 음악 프로그램을 새로 설치해도 선언은
 바꾸지 않습니다. 옛 패키지 폴더 `.masc/packages/music-studio/`는 되돌릴 때 쓰므로 아직 지우지
 않습니다.
+
+### 3-8. masc가 싣는 패키지의 사본
+
+[찾기-1]의 「3-8」에 `→ 3-8`로 끝나는 줄이 있을 때만 합니다. masc가 함께 싣는 패키지를 따로 복사해
+두고 `manifest_path`로 가리킨 선언입니다. 0.90.0은 이런 선언을 켜지 않습니다 (#62601). 직접 만든
+패키지와 DOS·MSX의 컨테이너 패키지는 전과 같습니다.
+
+`operator-quiz, 컨테이너`는 1-5에서 정리했으니 여기서는 건너뜁니다. 나머지는 줄마다 `DECL`에 그 파일
+경로를 넣고 실행합니다. `id`와 `run_id`는 바꾸지 않습니다.
+
+```sh
+# [고치기-사본]
+DECL="$M/config/lane-addons/camera.toml"
+python3 - "$DECL" <<'PY'
+import os, re, shutil, sys
+
+path = os.path.realpath(sys.argv[1])
+NAMES = {"camera": "camera", "operator-quiz": "operator-quiz", "signal-triggers": "signal-triggers",
+         "vst-phrase": "vst-phrase", "webhook": "webhook",
+         "dos-machine": "dos-machine-host", "msx-machine": "msx-machine-host"}
+
+
+def top(text):
+    return re.split(r"(?m)^[ \t]*\[", text)[0]
+
+
+def stop(why):
+    sys.exit("바꾸지 않았습니다: " + why)
+
+
+with open(path, encoding="utf-8", newline="") as f:
+    text = f.read()
+head = top(text)
+moved = r'''(?m)^([ \t]*)manifest_path[ \t]*=[ \t]*(?:"([^"\r\n]*)"|'([^'\r\n]*)')[^\r\n]*(\r?\n|\Z)'''
+found, named = re.findall(moved, head), re.search(r"(?m)^[ \t]*package[ \t]*=", head)
+if not found and named:
+    sys.exit(print("이미 바꿨습니다"))
+if len(found) != 1 or named:
+    stop("manifest_path %d줄, package 줄 %s" % (len(found), "있음" if named else "없음"))
+# manifest_path는 선언이 놓인 폴더에서 푼다
+manifest = os.path.join(os.path.dirname(sys.argv[1]), found[0][1] or found[0][2])
+try:
+    with open(manifest, encoding="utf-8") as f:
+        copy = f.read()
+except (OSError, UnicodeDecodeError) as error:
+    stop("사본을 읽지 못했습니다 (%s)" % error)
+package = re.search(r'''(?m)^[ \t]*id[ \t]*=[ \t]*["']([^"']*)''', top(copy))
+package = package.group(1) if package else "?"
+host = re.search(r'''(?m)^[ \t]*runtime[ \t]*=[ \t]*["']host_process["']''', top(copy))
+if package not in NAMES:
+    stop("이 절에서 바꾸는 패키지가 아닙니다 (%s)" % package)
+if not host and package in ("operator-quiz", "dos-machine", "msx-machine"):
+    stop("컨테이너 패키지입니다 (%s)" % package)
+authority = re.search(r"(?m)^[ \t]*operator_authority[ \t]*=[ \t]*(\w+)", head)
+if authority and authority.group(1) != "true":
+    stop("operator_authority를 true로 바꾸고 다시 실행하세요")
+print("옛 줄:", re.search(moved, head).group(0).strip())
+command = re.search(r"(?ms)^[ \t]*command[ \t]*=[ \t]*(\[.*?\])", top(copy))
+print("사본의 명령:", " ".join(command.group(1).split()) if command else "없음")
+lines = ['package = "%s"' % NAMES[package]] + ([] if authority else ["operator_authority = true"])
+print("새 줄:", ", ".join(lines))
+head = re.sub(moved, lambda m: "".join(m.group(1) + line + (m.group(4) or "\n") for line in lines), head)
+new = path + ".masc-new"
+with open(new, "w", encoding="utf-8", newline="") as f:
+    f.write(head + text[len(top(text)):])
+    f.flush()
+    os.fsync(f.fileno())
+shutil.copymode(path, new)
+os.replace(new, path)
+print("바꿨습니다:", path)
+PY
+```
+
+`바꿨습니다`나 `이미 바꿨습니다`가 나와야 합니다. 「옛 줄」과 「새 줄」은 되돌릴 때 쓰므로 적어 둡니다.
+
+- **`operator_authority`를 `true`로 바꾸라고 나오면** 그렇게 바꾸고 다시 실행합니다. 0.90.0의 패키지는
+  컨테이너가 아니라 masc를 켜는 사용자의 프로세스로 돌아서 이 값이 있어야 켜집니다.
+- **사본에서 포트 같은 값을 바꿨다면** 「사본의 명령」에서 그 값을 찾아 `package` 줄 아래에 적습니다.
+  적지 않으면 기본값으로 돕니다. 카메라의 기본 포트는 19473입니다.
+
+  ```toml
+  arguments = ["--port", "19500"]
+  ```
+
+- **사본의 코드나 다른 줄을 고쳐 쓰고 있었다면** 그 수정은 새 패키지에 없습니다. 고친 사본을 계속
+  쓰려면 선언을 옛 줄로 되돌리고 사본의 `lane.toml`에서 `id`를 다른 이름으로 바꿉니다. DOS, MSX,
+  Operator Quiz처럼 상태를 저장하는 패키지는 이때 빈 상태로 시작합니다. 옛 상태는 지워지지 않고 옛
+  폴더에 남습니다. DOS·MSX는 TUI의 기계 화면에도 나오지 않습니다.
+- **DOS·MSX의 host 패키지는** 릴리스 설치에 작업자가 들어 있지 않습니다. 4단계에서 설치한 뒤 서버를
+  켜기 전에 `v0.90.0` 소스에서 `scripts/install-local-build.sh --machine-workers`를 실행합니다.
+  masc도 그 빌드로 바뀝니다. 자세한 것은 [기계 Add-on의 상태](machine-addon-state.md)에 있습니다.
+
+사본 폴더는 되돌릴 때 쓰므로 아직 지우지 않습니다.
 
 ## 4. 검사하고 설치하기
 
@@ -1313,7 +1474,10 @@ for name in ("backlog.json", "backlog.json.last-good"):
         sys.exit("링크라서 바꾸지 않았습니다: " + path)
     with open(path, encoding="utf-8", newline="") as f:
         text = f.read()
-    record = json.loads(text)
+    try:
+        record = json.loads(text)
+    except ValueError as error:
+        sys.exit("JSON으로 읽지 못해 바꾸지 않았습니다: %s (%s)" % (path, error))
     if not isinstance(record, dict) or not record:
         sys.exit("Task 기록의 모양이 아니라서 바꾸지 않았습니다: " + path)
     fields = ("pending_completion_rejections", "delivered_completion_rejections")
@@ -1348,7 +1512,8 @@ MASC_DEPLOYMENT_PREFLIGHT_HELPER="$NEW" "$GATE" --base-path "$BASE"
 ```
 
 이 검사가 TRPG 선언(3-2), Slack 답변 조건(3-3), Candle 감정사 선언(3-5), Music Studio
-선언(3-7)을 보는지는 확인하지 못했습니다. masc 밖의 앱(1-1), 늦은 승인 기록(3-4), 외부 글
+선언(3-7), 패키지의 사본(3-8)을 보는지는 확인하지 못했습니다. [찾기-1]을 다시 실행해 「3-8」에 남은
+줄이 없는지 봅니다. masc 밖의 앱(1-1), 늦은 승인 기록(3-4), 외부 글
 규칙(3-6)은 보지 않습니다. 직접 다시 봅니다.
 
 모두 확인했으면 설치합니다. 처음 설치할 때와 같은 `--prefix`와 `--base-path`를
@@ -1360,7 +1525,7 @@ curl -fsSL -o "$TOOLS/install.sh" "$URL/install.sh"
 bash "$TOOLS/install.sh" --version "$TAG" --base-path "$BASE" --force --no-wizard
 ```
 
-3-2, 3-5, 3-7에서 선언을 바꿨다면 이 설치가 그 패키지도 설치합니다. 설치 끝에
+3-2, 3-5, 3-7, 3-8에서 선언을 바꿨다면 이 설치가 그 패키지도 설치합니다. 설치 끝에
 `a carried Add-on package`로 시작하는 경고가 나왔으면, 원인을 풀고 서버를 시작하기 전에
 방금 설치한 `masc`로 다시 실행합니다.
 
@@ -1616,6 +1781,13 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
   `operator_authority` 줄을 지웁니다.
 - 3-7에서 Music Studio 선언을 바꿨다면 `package`와 `arguments` 두 줄을 지우고
   [고치기-music]이 보여 준 옛 줄을 적습니다.
+- 3-8에서 사본을 바꿨다면 [고치기-사본]이 보여 준 새 줄과 직접 적은 `arguments` 줄을 지우고 옛 줄을
+  적습니다. `operator_authority`를 `false`에서 바꿨다면 그것도 되돌립니다. 0.89.0은 선언의
+  `arguments`를 모르므로 남기면 그 선언을 거절합니다.
+- 1-5에서 Operator Quiz의 선언을 지웠다면 복사해 둔 파일을 제자리에 둡니다.
+
+**사본을 가리키는 옛 선언은 0.89.0을 다시 설치한 뒤에만 켜집니다.** 아래 순서로 백업을 풀면 옛
+선언도 돌아오지만, 0.90.0이 설치된 채로 시작하면 거절합니다. 3번을 마친 뒤에 서버를 켭니다.
 
 5-5에서 신호 다리를 바꿨다면 `masc-addon-worker signal-hub`를 끄고 옛 `python3` 명령으로 다시 띄웁니다.
 0.89.0의 `masc-addon-worker`에는 `signal-hub`가 없습니다. 옛 명령은 masc 소스의 `v0.89.0` 태그에 있는

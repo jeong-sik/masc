@@ -5,6 +5,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Wire_models
 open Wire_models_write
+open Models_items
 
 type purpose =
   | Change of Models_edit.at
@@ -17,12 +18,6 @@ type purpose =
   | Describe of { service : string; model : string }
       (** Only what is written down of a model the catalog does not know. *)
 
-type line =
-  | Offered of { service : service; offer : offer }
-  | Written of { service : service; model : string }
-      (** The model's own name, and nothing the settings say of it: what was
-          typed, or what is called now and no longer offered. *)
-
 type manner =
   | As_each_step_says  (** Only when a model is replaced everywhere. *)
   | Up_to_service
@@ -32,6 +27,7 @@ type manner =
 type question = {
   window : string;  (** What was typed so far. *)
   tools : bool option;
+  images : bool option;  (** Whether it reads them. *)
 }
 (** What has to be said of a model nobody describes. *)
 
@@ -46,24 +42,34 @@ type t = private {
   drops_values : bool;
       (** Whether the steps stop sending their own request values along. *)
   question : question option;
+  listings : listings;
+  leads : string option;  (** The service whose models go first. *)
 }
 
 val start : Wire_models.t -> purpose -> t
-(** On the model the step calls now. [Describe] starts with the question. *)
+(** On the model the step calls now. [Describe] starts with the question, and
+    with what is written down already. *)
 
-val lines : Wire_models.t -> t -> line list
-val current : Wire_models.t -> t -> line option
-val service_of : line -> service
-val model_of : line -> string
+val suggest :
+  Wire_models.t -> service:string -> Wire_model_connections.suggestion -> t -> t
+(** Puts the cursor on the model, with its effort. *)
+
+val items : Wire_models.t -> t -> item list
+
+val unfit : Wire_models.t -> t -> service list
+(** The services whose model of the typed name cannot do the work. *)
+
+val under_cursor : Wire_models.t -> t -> item option
 
 val is_present : t -> line -> bool
 (** Whether this is what is called now. *)
 
-val needs_tools : Wire_models.t -> t -> line -> bool
-(** Whether an order calls the model, or will: no Keeper can do without tools. *)
+val current : Wire_models.t -> t -> line option
+(** The model under the cursor. *)
 
-val manner_of : spec -> manner
-(** What a step asks of its model now. *)
+val has_to : Wire_models.t -> t -> line -> need -> bool
+(** Whether the model has to do this, where it is put or where it is called
+    already. For an order it takes tools, which no Keeper can do without. *)
 
 val manners : t -> line -> manner list
 (** What the model takes. Empty when it has nothing to choose. *)
@@ -78,6 +84,24 @@ val names_manner : manner list -> Say.t
 val manner : t -> line -> manner option
 (** The one that is saved with the line: what was asked for when the model
     takes it, and the first choice when it does not. *)
+
+val keeps_manner : t -> line -> spec -> bool
+(** Whether it is what the step asks for now. *)
+
+val nobody_says : line -> bool
+(** Whether neither the catalog nor the server says how hard the model can
+    think. An official client judges that for itself. *)
+
+val efforts_to_state : Wire_models.t -> t -> line -> effort list option
+(** What a person says with the choice: that the model takes every effort that
+    was offered. [None] when no effort goes out with the line, and where somebody
+    says which ones it takes. *)
+
+val said_of_images : line -> bool option
+(** Whether the model reads them, as far as anybody says. *)
+
+val images : line -> bool option list
+(** What a person can say of it. [None] is nothing, while nobody has said it. *)
 
 val callers : t -> line -> string list option list
 (** Which accounts can answer. [None] is the service's own order. Empty when
@@ -98,8 +122,33 @@ val accounts_left : Wire_models.t -> t -> line -> string list
 (** The accounts the steps name now, when the line is of another service and takes
     their place everywhere. For a single step the choice shows who answers. *)
 
+(** {1 Models the catalog does not know} *)
+
+val ask_account : Wire_models.t -> account:string -> t -> t
+(** Its server is asked now. *)
+
+val look_at : Wire_models.t -> service:string -> account:string -> t -> t
+(** Asks the server of the account too. What it has goes first, and the cursor
+    waits for that. *)
+
+val heard :
+  Wire_models.t ->
+  account:string ->
+  (Wire_model_listing.model list, Say.t) result ->
+  t ->
+  t
+(** From the account, the cursor goes on to the first model it listed. *)
+
+val lost : reason:Say.t -> t -> t
+(** What was asked is answered no more. *)
+
+val listed_as : t -> line -> Wire_model_listing.model option
+(** What a server said of the model, whether or not the catalog knows it. *)
+
+(** {1 Moving and writing} *)
+
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
-(** Stays on the same model when the settings are read again. *)
+(** Stays on the same line when the settings are read again. *)
 
 val move : Wire_models.t -> int -> t -> t
 val turn_manner : Wire_models.t -> int -> t -> t
@@ -111,7 +160,13 @@ val type_text : string -> t -> t
 
 val backspace : t -> t
 val turn_tools : t -> t
-val ask : t -> t
-(** Opens the question, as when the server says the window is not known. *)
+val turn_images : Wire_models.t -> int -> t -> t
+
+val said_so_far : t -> line -> question
+(** What the settings and the servers say of the model. *)
+
+val ask : ?said:question -> t -> t
+(** Opens the question, as when the server says the window is not known. What is
+    [said] is filled in. *)
 
 val stop_asking : t -> t

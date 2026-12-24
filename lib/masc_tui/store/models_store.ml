@@ -1,8 +1,8 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-type origin = { chosen_in : Models_panel.t option; follows : bool }
-type refused = { refusals : Wire_models_answer.refusal list; is_earlier : bool }
+type setback = { what : Models_setback.t; is_earlier : bool }
+type connected = { account : string; since : Models_check.since }
 
 type t = {
   settings : Wire_models.t Observed.t;
@@ -10,10 +10,12 @@ type t = {
   wake_at : float option;
   place : Models_place.t;
   panel : Models_panel.t option;
-  refused : refused option;
+  setback : setback option;
   told : Say.t option;
   save : Models_save.t;
-  asked : (Models_save.action * origin) list;
+  asked : Models_asked.t;
+  unseen : connected option;
+  numbered : int;
   workspace : Wire_common.workspace_identity option;
 }
 
@@ -24,17 +26,19 @@ let empty =
     wake_at = None;
     place = Models_place.start;
     panel = None;
-    refused = None;
+    setback = None;
     told = None;
     save = Models_save.quiet;
     asked = [];
+    unseen = None;
+    numbered = 0;
     workspace = None;
   }
 
 let in_workspace (identity : Wire_common.workspace_identity) t =
   let here = Some { identity with instance_id = None } in
   if Option.is_none t.workspace || t.workspace = here then { t with workspace = here }
-  else { empty with workspace = here }
+  else { empty with workspace = here; numbered = t.numbered }
 
 (* {1 Where the person is} *)
 
@@ -55,157 +59,179 @@ let near t =
 let stand_on spot t =
   in_list t (fun settings -> Models_place.stand_on settings spot)
 
-(* The person goes somewhere else, so no change on its way takes the cursor. *)
-let left t =
-  let stays (action, origin) = (action, { origin with follows = false }) in
-  { t with asked = List.map stays t.asked }
-
+let left t = { t with asked = Models_asked.left_behind t.asked }
 let move by t = in_list (left t) (fun settings -> Models_place.move settings by)
 let jump by t = in_list (left t) (fun settings -> Models_place.jump settings by)
 let fold folds t = { t with place = { t.place with folds } }
+let show panel t = { t with panel = Some panel; setback = None }
 
 let model_in settings : Models_panel.t -> (string * string) option = function
   | Model choice ->
       Option.map
-        (fun line -> ((Models_choice.service_of line).name, Models_choice.model_of line))
+        (fun line -> ((Models_items.service_of line).name, Models_items.model_of line))
         (Models_choice.current settings choice)
-  | Keepers _ | Orders _ | Menu _ | Value _ -> None
+  | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _
+  | Disconnect _ | Remove_login _ ->
+      None
 
 (* What was refused of one model says nothing of the next one. *)
-let show panel t =
-  let refused =
-    match t.panel, t.refused, Observed.to_option t.settings with
+let change panel t =
+  let setback =
+    match t.panel, t.setback, Observed.to_option t.settings with
     | Some before, Some { is_earlier = false; _ }, Some settings
       when model_in settings before <> model_in settings panel ->
         None
-    | (Some _ | None), (Some _ | None), (Some _ | None) -> t.refused
+    | (Some _ | None), (Some _ | None), (Some _ | None) -> t.setback
   in
-  { t with panel = Some panel; refused }
+  { t with panel = Some panel; setback }
 
-let close t = { t with panel = None; refused = None }
+let close t = { t with panel = None; setback = None }
 let tell told t = { t with told = Some told }
 let hush t = { t with told = None }
 
+(* The others are about something in the list. *)
+let stands_alone : Models_panel.t -> bool = function
+  | Connect _ | Get_in _ | Joining _ | Remove_login _ -> true
+  | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Check _ | Disconnect _ -> false
+
 let over t =
   match t.panel, Observed.to_option t.settings with
-  | Some panel, Some ({ services = _ :: _; _ } as settings) -> Some (settings, panel)
+  | Some panel, Some settings when settings.services <> [] || stands_alone panel ->
+      Some (settings, panel)
   | (Some _ | None), (Some _ | None) -> None
 
-let types_text t =
-  match over t with
-  | Some (_, (Model _ | Keepers _ | Orders _ | Value _)) -> true
-  | Some (_, Menu _) | None -> false
+let panel_is holds t =
+  Option.fold ~none:false ~some:(fun (_, panel) -> holds panel) (over t)
+
+let types_text = panel_is Models_panel.takes_text
+let awaits_login = panel_is Models_panel.awaits_login
 
 (* {1 Saving} *)
 
-(* What was chosen is not needed any more once it is saved. *)
-let still_asked (save : Models_save.t) asked =
-  let unsaved = Models_save.unsaved save in
-  let kept (action, origin) =
-    if List.mem action unsaved then Some (action, origin)
-    else
-      match save.progress with
-      | Settling { action = saved; _ } when saved = action ->
-          Some (action, { origin with chosen_in = None })
-      | Quiet | Sending _ | Rereading _ | Settling _ | Stopped _ -> None
+(* The window that waits for an account closes with the last that is done for it. *)
+let hold save t =
+  let t = { t with save; asked = Models_asked.still_asked save t.asked } in
+  let is_done joining =
+    Option.is_none (Models_asked.origin_of (Connect joining) t.asked)
   in
-  List.filter_map kept asked
+  match Option.bind t.panel Models_panel.joining with
+  | Some joining when is_done joining -> close t
+  | Some _ | None -> t
 
-let hold save t = { t with save; asked = still_asked save t.asked }
+let to_server = List.map (fun request -> Models_request.Settings request)
 
 (* What a file or an undo brings is not on the screen, so no line has it. *)
 let line_refused (settings : Wire_models.t) (action : Models_save.action) ~on refusal =
   match action with
-  | Change _ when String.equal settings.revision on -> Models_rows.of_refusal settings refusal
-  | Change _ | Take_back | Read_file -> None
+  | (Change _ | Connect _) when String.equal settings.revision on ->
+      Models_rows.of_refusal settings refusal
+  | Change _ | Connect _ | Take_back | Read_file -> None
 
-let to_correct refusals (panel : Models_panel.t) : Models_panel.t =
-  let asks_window =
-    List.exists
-      (function
-        | Wire_models_answer.Unknown_window _ -> true
-        | Unknown_service _ | Effort_not_taken _ | Window_too_small _
-        | Request_refused _ | Nobody_answers _ | Count_missing _
-        | Deadline_missing _ | Limit_missing _ | Answer_form_unstated _
-        | Service_does_no_jobs _ | Cannot_judge _ | Reads_no_images _ | Makes_no_images _
-        | Accounts_undecided _ | Order_in_use _ | Order_exists _ | Order_absent _
-        | Model_in_use _ | Differs_only_in_case _ | Invalid _ ->
-            false)
-      refusals
+(* What a panel that opens by itself has to ask for. *)
+let fills : Models_panel.t -> Models_request.t list = function
+  | Connect Reading -> [ Connections ]
+  | Connect (Unread _ | Open _)
+  | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Get_in _ | Joining _ | Check _
+  | Disconnect _ | Remove_login _ ->
+      []
+
+(* It is said in the panel it was chosen in, open again as it was, or the panel asks
+   about it itself. A window that only waits gives way to it, and any other says it
+   too. A change made with one key stops on the list. *)
+let said_where_chosen (settings : Wire_models.t) (action, what) t =
+  let origin = Models_asked.origin_of action t.asked in
+  let refusals, spot =
+    match Models_setback.refused what with
+    | Some { refusals; on } ->
+        (refusals, List.find_map (line_refused settings action ~on) refusals)
+    | None -> ([], None)
   in
-  match panel with
-  | Model choice when asks_window -> Model (Models_choice.ask choice)
-  | Model _ | Keepers _ | Orders _ | Menu _ | Value _ -> panel
-
-(* It is said in the panel the change was chosen in, open again as it was, and
-   what waits goes on. A change made with one key stops on the list. *)
-let refused settings action refusals ~on t =
-  let origin = List.assoc_opt action t.asked in
-  let t =
-    match origin, List.find_map (line_refused settings action ~on) refusals with
+  let at_its_line t =
+    match origin, spot with
     | Some { follows = true; _ }, Some spot -> stand_on spot t
     | (Some _ | None), (Some _ | None) -> t
   in
-  let said_in panel ~is_earlier =
-    let save, requests = Models_save.let_go settings t.save in
-    let refused = Some { refusals; is_earlier } in
-    (hold save { t with panel = Some panel; refused }, requests)
+  let opened panel setback t =
+    ( hold (Models_save.put_down t.save) { t with panel = Some panel; setback }
+    , fills panel )
   in
-  match t.panel, Option.bind origin (fun origin -> origin.chosen_in) with
-  | Some panel, _ -> said_in panel ~is_earlier:true
-  | None, Some panel -> said_in (to_correct refusals panel) ~is_earlier:false
-  | None, None -> (t, [])
+  let said ~is_earlier = Some { what; is_earlier } in
+  match t.panel, Option.bind origin (fun (o : Models_asked.origin) -> o.chosen_in) with
+  | Some panel, _ when Option.is_none (Models_panel.joining panel) ->
+      let t, _ = opened panel (said ~is_earlier:true) (at_its_line t) in
+      (t, [])
+  | (Some _ | None), None -> (at_its_line t, [])
+  | (Some _ | None), Some panel -> (
+      match Models_reopen.after refusals panel with
+      | As_it_was panel -> opened panel (said ~is_earlier:false) (at_its_line t)
+      | Asking panel -> opened panel None t)
 
-(* What the answer that came just now refuses. *)
-let newly_refused (before : Models_save.t) (after : Models_save.t) =
-  match before.progress, after.progress with
-  | Sending _, Stopped { action; why = Refused { refusals; on } } ->
-      Some (action, refusals, on)
-  | ( Sending _
-    , ( Stopped
-          { why = Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _; _ }
-      | Quiet | Sending _ | Rereading _ | Settling _ ) )
-  | ( (Quiet | Rereading _ | Settling _ | Stopped _)
-    , (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ) ->
-      None
-
-(* A job leaves the default order without the models that cannot do its work.
-   What goes out then is another change, and it stands for the one that was
-   asked for. *)
-let passed_on (before : Models_save.t) (after : Models_save.t) asked =
-  match before.progress, after.progress with
-  | Sending { action = was; _ }, Sending { action = now; _ }
-    when not (List.mem_assoc now asked) ->
-      List.map
-        (fun (action, origin) -> ((if action = was then now else action), origin))
-        asked
-  | ( (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _)
-    , (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ) ->
-      asked
+(* The save after an answer or a read. What waits goes on. *)
+let goes_on settings (save, requests) t =
+  let earlier = t.save in
+  let t = hold save t in
+  let t, asks =
+    match Models_setback.newly earlier save with
+    | None -> (t, [])
+    | Some setback -> said_where_chosen settings setback t
+  in
+  let save, more = Models_save.resume settings t.save in
+  (hold save t, to_server (requests @ more) @ asks)
 
 let on_settings t act =
   match Observed.to_option t.settings with
   | None -> (t, [])
-  | Some settings -> (
-      let save, requests = act settings t.save in
-      let after = hold save { t with asked = passed_on t.save save t.asked } in
-      match newly_refused t.save save with
-      | None -> (after, requests)
-      | Some (action, refusals, on) ->
-          let after, more = refused settings action refusals ~on after in
-          (after, requests @ more))
+  | Some settings -> goes_on settings (act settings t.save) t
 
 let answered answer t = on_settings t (fun settings -> Models_save.answered settings answer)
 
-let ask_from chosen_in action t =
-  let asked = (action, { chosen_in; follows = true }) :: t.asked in
-  on_settings { t with asked } (fun settings -> Models_save.ask settings action)
+let sent chosen_in action t =
+  let asked = Models_asked.add chosen_in action t.asked in
+  on_settings { t with asked; unseen = None } (fun settings ->
+      Models_save.ask settings action)
 
-let ask action t = ask_from None action t
-let save_from panel edit t = ask_from (Some panel) (Change edit) (close t)
+let ask action = sent None action
+
+let ask_from chosen_in (action : Models_save.action) t =
+  let t =
+    match action with
+    | Connect joining -> show (Joining joining) t
+    | Change _ | Take_back | Read_file -> close t
+  in
+  sent chosen_in action t
+
 let go_on t = on_settings t Models_save.go_on
 let let_go t = on_settings t Models_save.let_go
-let lost ~reason t = hold (Models_save.lost ~reason t.save) t
+
+(* {1 Asking for an answer} *)
+
+let number t =
+  let attempt = t.numbered + 1 in
+  (attempt, { t with numbered = attempt })
+
+let try_out since about t =
+  match Observed.to_option t.settings with
+  | None -> (t, [])
+  | Some settings ->
+      let steps = Models_check.specs settings since about in
+      let attempt, t = number t in
+      ( show (Check (Models_check.start ~attempt since about steps)) t
+      , if steps = [] then [] else [ Models_request.Ask { attempt; steps } ] )
+
+let sign_in into ~behind t =
+  let attempt, t = number t in
+  let entry = Models_entry.login ~attempt into in
+  let into : Wire_model_login.into =
+    match into with
+    | New { service; _ } -> New_account service
+    | Again account ->
+        let scope_id =
+          Option.bind (Observed.to_option t.settings) (fun settings ->
+              Models_words.scope_of settings account)
+        in
+        Account { account; scope_id }
+  in
+  (show (Get_in { entry; behind }) t, [ Models_request.Sign_in { attempt; into } ])
 
 (* {1 Reading} *)
 
@@ -226,28 +252,52 @@ let follow ~after t =
   match Observed.to_option t.settings with
   | None -> t
   | Some before ->
-      let follow = Option.map (Models_panel.follow ~before ~after) in
-      let in_origin (action, origin) =
-        (action, { origin with chosen_in = follow origin.chosen_in })
-      in
-      { t with panel = follow t.panel; asked = List.map in_origin t.asked }
-
-let takes_away at : Models_save.action -> bool = function
-  | Change edit -> Models_edit.takes_away edit at
-  | Take_back -> true
-  | Read_file -> false
+      {
+        t with
+        panel = Option.map (Models_panel.follow ~before ~after) t.panel;
+        asked = Models_asked.follow ~before ~after t.asked;
+      }
 
 (* When the person's own change took the step they are on away, its number goes to
    what is left of the list. When somebody else's did, nothing is chosen. *)
 let after_own_change ~stood asked t =
   match t.place.row, Option.bind stood Models_rows.step with
-  | None, Some at when List.exists (fun (action, _) -> takes_away at action) asked ->
+  | None, Some at when Models_asked.take_away at asked ->
       stand_on (Number { owner = at.owner; step = at.step }) t
   | (Some _ | None), (Some _ | None) -> t
 
+(* The account that is connected and not on the screen yet. *)
+let connected (save : Models_save.t) =
+  match save.progress with
+  | Settling
+      {
+        action = Connect { suggested; _ };
+        joined = Some { account; places; began };
+        saved_as;
+        _;
+      } ->
+      Some { account; since = Connected { suggested; places; began; saved_as } }
+  | Settling { action = Connect _; joined = None; _ }
+  | Settling { action = Change _ | Take_back | Read_file; _ }
+  | Quiet | Sending _ | Rereading _ | Stopped _ ->
+      None
+
+(* It is asked for an answer as soon as it is on the screen, unless the person
+   opened something meanwhile. *)
+let seen settings ~follows { account; since } t =
+  match Models_words.account_named settings account with
+  | None -> (t, [])
+  | Some (service, _) -> (
+      let row = Models_rows.Account { service = service.name; account } in
+      let t = if follows then stand_on (Line row) t else t in
+      let t = { t with unseen = None } in
+      match t.panel with
+      | Some _ -> (t, [])
+      | None -> try_out since (Account account) t)
+
 let arrived ~now ~observed_at settings t =
   let t = follow ~after:settings t in
-  let asked = t.asked and stood = t.place.row in
+  let asked = t.asked and stood = t.place.row and earlier = t.save in
   let before = Observed.to_option t.settings in
   let t =
     after_own_change ~stood asked
@@ -260,20 +310,45 @@ let arrived ~now ~observed_at settings t =
       }
   in
   let save, requests, landed = Models_save.read settings t.save in
-  let t = hold save t in
-  let follows action =
-    match List.assoc_opt action asked with Some { follows; _ } -> follows | None -> false
+  let t, requests = goes_on settings (save, requests) t in
+  let then_seen ~follows account =
+    let t, asks = seen settings ~follows account t in
+    (t, requests @ asks)
   in
-  match landed with
-  | Some (Change edit as action) when follows action ->
+  match landed, connected earlier, t.unseen with
+  | Some action, Some account, _ -> then_seen ~follows:(Models_asked.follows action asked) account
+  | None, _, Some account -> then_seen ~follows:false account
+  | Some (Change edit as action), None, _ when Models_asked.follows action asked ->
       let spot = Models_rows.of_edit settings edit in
       (Option.fold ~none:t ~some:(fun spot -> stand_on spot t) spot, requests)
-  | Some (Change _ | Take_back | Read_file) | None -> (t, requests)
+  | Some (Change _ | Connect _ | Take_back | Read_file), None, _ | None, _, None ->
+      (t, requests)
 
-let failed failure t =
-  hold
+(* Nothing was asked for since, so the account waits for the next read. *)
+let not_read t =
+  match connected t.save, t.save.waiting with
+  | (Some _ as unseen), [] -> { t with unseen }
+  | Some _, _ :: _ | None, _ -> t
+
+(* Nothing goes on until the settings are read. A window that opens with a list to
+   read says why it has none. *)
+let stops ~why save t =
+  let earlier = t.save in
+  let t = hold save (not_read t) in
+  match Models_setback.newly earlier save, Observed.to_option t.settings with
+  | Some setback, Some settings -> (
+      match said_where_chosen settings setback t with
+      | t, [] -> t
+      | t, _ :: _ -> { t with panel = Option.map (Models_panel.unread ~why) t.panel })
+  | (Some _ | None), (Some _ | None) -> t
+
+let failed (failure : Observed.failure) t =
+  stops
+    ~why:(Say.literal failure.reason)
     (Models_save.read_failed t.save)
     { t with settings = Observed.settle (Observed.answer_failed failure) t.settings }
+
+let lost ~reason t = stops ~why:reason (Models_save.lost ~reason t.save) t
 
 let why_not_read t =
   match t.settings with

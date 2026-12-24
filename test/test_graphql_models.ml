@@ -179,7 +179,7 @@ let query =
             failedAttempt { failure recordedBy } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
-        accounts { name label place enabled billing login loginCommand sameLoginAs maxConcurrent listsModels
+        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts thinkingSwitch takesTools takesImages makesImages described }
         unknownModelEfforts }
@@ -766,6 +766,12 @@ let test_what_the_file_says_of_accounts_and_models () =
        , account |> member "place" |> to_int_option
        , account |> member "billing" |> to_string )));
   let own_service = settings |> member "services" |> named "own" in
+  let scopes =
+    claude |> member "accounts" |> to_list
+    |> List.map (fun account -> account |> member "scopeId" |> to_string)
+  in
+  check int "each account of a client says which login it is" 4
+    (List.length (List.sort_uniq String.compare scopes));
   check
     string
     "a server on this machine costs nothing"

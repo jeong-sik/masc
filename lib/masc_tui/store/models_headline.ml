@@ -47,12 +47,16 @@ let everybody (settings : Wire_models.t) =
            is_answered_later o && Models_rows.is_awaited settings o.name)
          settings.orders)
   in
-  let logins =
-    List.length
-      (List.filter
-         (fun (a : account) -> Models_standing.needs_login ~enabled:a.enabled a.standing)
-         (List.concat_map (fun (s : service) -> s.accounts) settings.services))
+  let wanted =
+    List.concat_map
+      (fun (s : service) ->
+        List.filter_map (Models_standing.wants s) s.accounts)
+      settings.services
   in
+  let wanting help = List.length (List.filter (fun wanted -> wanted = help) wanted) in
+  let logins = wanting Models_standing.New_login
+  and keys = wanting Models_standing.New_key
+  and turned_away = wanting Models_standing.Its_environment in
   (* Of the steps that are called: not those of an order nobody uses or of a job
      that is off. *)
   let misfits =
@@ -179,6 +183,28 @@ let everybody (settings : Wire_models.t) =
                (plural logins "account" "accounts"));
       ]
   in
+  let key =
+    if keys = 0 then []
+    else
+      [
+        urgent
+          ~ko:(Printf.sprintf "계정 %d개에 맞는 키를 넣으세요." keys)
+          ~en:
+            (plural keys "Give 1 account a key that works."
+               (Printf.sprintf "Give %d accounts keys that work." keys));
+      ]
+  in
+  let refused =
+    if turned_away = 0 then []
+    else
+      [
+        urgent
+          ~ko:(Printf.sprintf "계정 %d개가 거절됐습니다." turned_away)
+          ~en:
+            (plural turned_away "1 account was refused."
+               (Printf.sprintf "%d accounts were refused." turned_away));
+      ]
+  in
   let to_change =
     if misfits = 0 then []
     else
@@ -192,8 +218,8 @@ let everybody (settings : Wire_models.t) =
   in
   List.concat
     [
-      halted settings; unknown; all; cannot; no_model; may_not; not_told; later; login;
-      to_change;
+      halted settings; unknown; all; cannot; no_model; may_not; not_told; later; login; key;
+      refused; to_change;
     ]
 
 let stuck ~clock settings (order : order) =

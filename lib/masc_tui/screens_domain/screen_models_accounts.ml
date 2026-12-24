@@ -6,14 +6,9 @@ open Screen_models_line
 module T = Screen_models_text
 
 let billing view (service : service) =
-  let one = function
-    | Subscription -> say view ~ko:"구독" ~en:"Subscription"
-    | Api_key -> say view ~ko:"API 요금" ~en:"Pay per use"
-    | Local -> say view ~ko:"내 컴퓨터" ~en:"Your machine"
-  in
   List.fold_left
     (fun said (a : account) ->
-      let words = one a.billing in
+      let words = Say.resolve view.lang (Models_words.billing a.billing) in
       if List.mem words said then said else said @ [ words ])
     [] service.accounts
   |> String.concat " · "
@@ -21,10 +16,7 @@ let billing view (service : service) =
 let account_state view (account : account) =
   let tone = Models_standing.tone ~enabled:account.enabled account.standing in
   let words =
-    if Models_standing.needs_login ~enabled:account.enabled account.standing then
-      say view ~ko:"다시 로그인하세요" ~en:"Sign in again"
-    else
-      Say.resolve view.lang (Models_standing.account ~clock:view.clock view.settings account)
+    Say.resolve view.lang (Models_standing.account ~clock:view.clock view.settings account)
   in
   (tone, String.capitalize_ascii words)
 

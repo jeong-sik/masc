@@ -131,8 +131,9 @@ val at_spot : ?before:t list -> t list -> spot -> t option
     beside it [before] is another one. *)
 
 val nearest : t list -> spot -> t option
-(** Without a step of that number, the last one of the same list: one that was to
-    be added is refused, or the last one was taken out. *)
+(** Without a step of that number, the last line of the same list: one that was to
+    be added is refused, or the last one was taken out. For a job that is off or
+    follows the default order that is the line that names it. *)
 
 val of_refusal : Wire_models.t -> refusal -> spot option
 (** The line a refusal is about. [None] when the server names none. *)

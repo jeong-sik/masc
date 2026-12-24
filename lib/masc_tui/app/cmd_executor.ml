@@ -41,6 +41,7 @@ let rec execute t = function
             t.Executor_state.planning_graphql_cache <- None);
         ignore (Atomic.fetch_and_add t.Executor_state.wiki_editor_gen 1 : int);
         ignore (Atomic.exchange t.Executor_state.pending_editor None : Executor_state.pending_editor option);
+        Cmd_streams.hang_up_models t;
         ignore
           (Sse_hub.sync_streams t.Executor_state.sse_hub ~on_event [] : (Sse_hub.sync_diff, string) result)
       end;
@@ -100,6 +101,7 @@ let rec execute t = function
         ~kind ~mode ~theme_preset ~ko ~tz_offset_sec ~now_unix ~max_width
         ~pele_timeout_s ~chart
   | Cmd.Cancel_memory_diagram -> Memory_diagram_render.cancel_active_memory_diagram t
+  | Cmd.Hang_up_models -> Cmd_streams.hang_up_models t
   | Cmd.Fetch_artifact_and_copy { epoch; id; revision } ->
       Executor_state.fork_safe t (fun () ->
           let path = Wire_artifacts.published_artifact_detail_path ~id ?revision () in

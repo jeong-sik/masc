@@ -1,0 +1,20 @@
+(** Pure decision extraction for the scripts of a radio station. Revisions and
+    instants are nonnegative integers, so [nat] extracts to OCaml [int]. Ids,
+    names and texts are an OCaml [string]. *)
+
+From Stdlib Require Import ExtrOcamlBasic ExtrOcamlNativeString.
+From MascRadioScripts Require Import RadioScriptsLaws.
+
+Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
+  "(fun z s n -> if n <= 0 then z () else s (n - 1))".
+Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
+Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
+Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
+Unset Extraction Optimize.
+Set Extraction Output Directory ".".
+Extraction Language OCaml.
+Extraction "radio_scripts_laws.ml"
+  outstanding to_record decided other_song_possible revised decides_anew queued
+  withdrawn may_decide at_the_head for_the_editor brings delivery_of can_help
+  may_be_replaced keeps_song keeps_request keeps_the_turn keeps_story
+  shown_answer says_what_was_accepted may_recall only_news.

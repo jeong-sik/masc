@@ -1,0 +1,904 @@
+"""The OCaml station keeps the scripts and what editors make of them as the Python station does.
+
+As in test_radio_store_in_ocaml.py, radio-store-driver and script_desk.py do the
+same random work in a folder each, and must answer alike and leave the same rows.
+The programme, the rules for wording, the speech and the queue are not in OCaml
+yet, so the Python desk is told that they agree, and SQL plays the queue.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Iterator
+import json
+from pathlib import Path
+import random
+import shutil
+import sqlite3
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
+import test_radio_news_in_ocaml as news  # noqa: E402
+import test_radio_panel_in_ocaml as panel  # noqa: E402
+import test_radio_store_in_ocaml as records  # noqa: E402
+from inputs import SpeechUnavailable  # noqa: E402
+from models import PlaybackMode, SegmentStatus, SignalKind, binding_id, identity  # noqa: E402
+from patchbay_signal import event_id  # noqa: E402
+from script_desk import Approval, DeliveryState, ScriptDesk, State, Verdict  # noqa: E402
+
+FOLDERS = 24
+STEPS = 170
+INSTALLATION = "radio-1"
+EDITORS = ("ed", "ed", "ed", "eve")
+GUESTS = panel.GUESTS
+WORDS = ("밤이 깊었습니다.", "A \"quiet\" song.", "Next: 비.", "C:\\radio", "다시 인사드려요.")
+SONGS = (("youtube", "abcdefghij0", 180), ("youtube", "abcdefghij1", 200),
+         ("spotify", "spotify:track:0123456789abcdefghijAB", 240), ("vault", "vault:" + "ab" * 32, 95))
+WAITS = "('in_review', 'changes_requested')"
+KEEP = object()
+
+type Request = records.Request
+type Copy = dict[str, object]
+sql = panel.sql
+
+
+def plain(copy: Copy) -> Copy:
+    """Without what is null in one of the two and missing in the other, which mean the same to both."""
+    kept = {key: value for key, value in copy.items() if not (key == "music_offer" and value is None)}
+    if isinstance(reply := kept.get("panel_reply"), dict) and reply.get("backchannel") is None:
+        kept["panel_reply"] = {key: value for key, value in reply.items() if key != "backchannel"}
+    return kept
+
+
+def version_row(row: sqlite3.Row | dict) -> dict[str, object]:
+    review = row["decision"] and [row["reviewer"], row["decision"], row["feedback"], row["suggestion"],
+                                  row["reviewed_at"]]
+    return {"revision": row["revision"], "copy": json.loads(row["copy_json"]), "submitted": row["submitted_at"],
+            "event": row["review_event_id"], "beside": row["review_ask_id"], "review": review}
+
+
+class Desk(ScriptDesk):
+    """The desk as far as the records say what it does."""
+
+    def __init__(self, station: Station) -> None:
+        self.now = 0.0
+        self.offered: object = KEEP
+        settings = SimpleNamespace(
+            recover_unread_reviews=False, speech_retry_seconds=1.0, timed_minutes=False,
+            is_participant=lambda _: True, channel=lambda _: None)
+        air = SimpleNamespace(
+            store=station.store, clock=lambda: self.now, wired_outputs=set(),
+            config=SimpleNamespace(station=settings, last_error=None),
+            briefs=SimpleNamespace(current_excerpt=lambda *_: {"prepared_by": "somebody"}))
+        super().__init__(air, INSTALLATION)
+
+    def _stale_reason(self, *_: object, **__: object) -> None:
+        return None
+
+    def _current(self, *_: object, **__: object) -> bool:
+        return True
+
+    def _queue_reason(self, *_: object, **__: object) -> None:
+        return None
+
+    def _next_start(self, _: str, now: float) -> float:
+        return now
+
+    def _news_item(self, source: dict, *_: object, **__: object) -> dict:
+        return source
+
+    def _needs_panel_feedback(self, *_: object) -> bool:
+        return False
+
+    def _music_origin(self, _: object, copy: Copy, __: float) -> object:
+        return copy.get("music_offer") if self.offered is KEEP or not copy.get("recording") else self.offered
+
+    @staticmethod
+    def _fits_intro(*_: object, **__: object) -> bool:
+        return True
+
+    @staticmethod
+    def _fits_offer(*_: object) -> bool:
+        return True
+
+    def _check_request(self, _: str) -> None:
+        return None
+
+    def _wake_next(self, _: str, __: float) -> None:
+        return None
+
+    def _retire_calls(self, *_: object) -> None:
+        return None
+
+    async def _record(self, *_: object, **__: object) -> None:
+        raise SpeechUnavailable("Nobody speaks in this test")
+
+
+class Station(news.Station, panel.Station):
+    """The Python store and its desk, asked as presenters, editors and the playout ask them."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__(folder)
+        self.desk = Desk(self)
+        # Without the queue, which can have a song that no script brought.
+        self.bare = Desk(self)
+        self.bare.store = SimpleNamespace(db=self.store.db, mode=lambda: PlaybackMode.LIVE,
+                                          queued_song=lambda *_, **__: None)
+
+    def script(self, name: str) -> dict[str, object] | None:
+        rows = self.store.db.execute(
+            """SELECT s.*, v.*, (SELECT f.submitted_at FROM radio_script_versions f
+                                 WHERE f.script_id=s.script_id AND f.revision=1) AS first_at
+               FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.script_id=?""", (name,)).fetchall()
+        return {
+            "id": name, "channel": rows[0]["channel"], "author": rows[0]["author"], "programme": rows[0]["programme"],
+            "state": rows[0]["state"], "context": json.loads(rows[0]["context_json"]),
+            "reason": rows[0]["cancellation_reason"], "first": rows[0]["first_at"], "version": version_row(rows[0]),
+            "voice": rows[0]["voice_segment_id"], "song": rows[0]["track_segment_id"]} if rows else None
+
+    def request(self, request: Request) -> object:
+        store, desk = self.store, self.desk
+        match request:
+            case ["script", str() as name, str() as channel, str() as author, str() as programme, dict() as context,
+                  dict() as copy, float() as at]:
+                # As submit and submit_reply.
+                with store.transaction():
+                    store.db.execute(
+                        "INSERT INTO radio_scripts(script_id, channel, author, programme, context_json, revision, state)"
+                        " VALUES(?, ?, ?, ?, ?, 1, ?)",
+                        (name, channel, author, programme, json.dumps(context), State.REVIEW))
+                    desk._version(name, 1, copy, at)
+                return self.script(name)
+            case ["rewrite", str() as name, int() as revision, dict() as copy, float() as at]:
+                # As revise.
+                with store.transaction():
+                    desk._pending(name, revision, State.CHANGES, at)
+                    desk._version(name, revision + 1, copy, at)
+                    store.db.execute("UPDATE radio_scripts SET state=?, revision=? WHERE script_id=?",
+                                     (State.REVIEW, revision + 1, name))
+                return self.script(name)
+            case ["verdict", str() as name, int() as revision, list() as said, str() as by, str() as event,
+                  float() as at]:
+                return self.decided(name, revision, said, by, event, at)
+            case ["recorded", str() as name, int() as revision, str() as voice, song, offered, float() as at]:
+                return self.recorded(name, revision, voice, panel.optional(song), offered, at)
+            case ["give up", str() as name, str() as reason, float() as at]:
+                desk.now, row = at, desk._get(name)
+                queued = desk._queued(row["voice_segment_id"]) if row["state"] == State.QUEUED else None
+                if row["state"] == State.CANCELLED or queued is not None and queued["started_at"] is not None:
+                    return False
+                with store.transaction():
+                    desk._withdraw(row, reason)
+                return True
+            case ["stop scripts", str() as channel, str() as reason, float() as at]:
+                # As cancel_channel_queue, which takes the pieces off the queue too.
+                desk.now = at
+                with store.transaction():
+                    for row in store.db.execute(
+                            """SELECT s.script_id FROM radio_scripts s LEFT JOIN segments v ON v.id=s.voice_segment_id
+                               WHERE s.channel=? AND (s.state IN (?, ?)
+                                 OR (s.state=? AND v.status=? AND v.started_at IS NULL))""",
+                            (channel, State.REVIEW, State.CHANGES, State.QUEUED, SegmentStatus.QUEUED)).fetchall():
+                        desk._withdraw(row, reason)
+                return None
+            case ["to the editor", str() as name, str(), instead_of, float() as at]:
+                with store.transaction():
+                    row = desk._get(name)
+                    desk._signal(row, SignalKind.SCRIPT_REVIEW, at, replaces=panel.optional(instead_of))
+                key = f"{name}:{row['revision']}"
+                return store._signal_id("script_review", SignalKind.SCRIPT_REVIEW,
+                                        identity(key, instead_of) if instead_of else key)
+            case ["again to the editor", str() as name, str(), int() as revision, str() as message, float() as at]:
+                desk.now = at
+                desk.redispatch(None, name, revision, message)
+                return None
+            case _:
+                return self.look(request)
+
+    def decided(self, name: str, revision: int, said: list, by: str, event: str, at: float) -> None:
+        desk = self.desk
+        desk.now = at
+        match said:
+            case ["accepts", feedback]:
+                verdict, suggestion, copy = Verdict.APPROVE, None, json.loads(desk._get(name)["copy_json"])
+            case [_, bool() as other_song, feedback, suggestion]:
+                verdict, copy = Verdict.RESELECT if other_song else Verdict.REVISE, {}
+            case _:
+                raise AssertionError(said)
+        asyncio.run(desk.review(
+            by, name, revision, verdict, panel.optional(feedback), panel.optional(suggestion), event, lambda: None,
+            verified_excerpt_id=copy.get("excerpt_id"), verified_source=bool(copy.get("panel_report"))))
+
+    def recorded(self, name: str, revision: int, voice: str, song: str | None, offered: object, at: float) -> None:
+        store, desk = self.store, self.desk
+        row = desk._get(name)
+        if not desk._awaiting_recording(row):
+            raise ValueError("The station records what an editor has accepted")
+        piece = store.get_segment(song) if song else None
+        track = {"id": song, "track": store.get_track(piece["track_id"]), "text": piece["text"]} if piece else None
+        desk.offered = KEEP if offered is False else offered
+        approval = Approval(name, revision, row["reviewer"], row["review_event_id"], None)
+        try:
+            with store.transaction():
+                desk.commit(approval, store.get_segment(voice) or {}, track, at)
+        finally:
+            desk.offered = KEEP
+
+    def look(self, request: Request) -> object:
+        store, desk = self.store, self.desk
+        match request:
+            case ["script now", str() as name]:
+                found = self.script(name)
+                if found is None:
+                    return None
+                row = desk._get(name)
+                message = desk._delivery(row)
+                return {"script": found, "readable": desk._summary(row)["next_for_review"],
+                        "message": message and [message["delivery_id"], message["status"].value]}
+            case ["may still help", str() as name, float() as until]:
+                message = desk._delivery({"script_id": name}, until=until)
+                return bool(message and message["status"] in (DeliveryState.PENDING, DeliveryState.RETAINED))
+            case ["outstanding", str() as channel, programme, author]:
+                there = desk.list(panel.optional(author), script_id=None, channel=channel, file_ready=lambda *_: False)
+                rows = [desk._get(item["script_id"]) for item in there["scripts"]]
+                presenters = desk._host_copies(channel, programme=panel.optional(programme),
+                                               host=panel.optional(author))
+                return [[row["script_id"] for row in rows if programme in (None, row["programme"])],
+                        [row["script_id"] for row in presenters]]
+            case ["script channels"]:
+                return sorted(desk.pending_channels())
+            case ["to record", str() as channel]:
+                return [row["script_id"] for row in desk._unrecorded(channel)]
+            case ["latest words", str() as channel, str() as author]:
+                key = desk.host_call_key(channel, author, "")
+                return key.split(":")[1] if key else None
+            case ["versions", str() as name, before, int() as most]:
+                rows = store.db.execute(
+                    "SELECT * FROM radio_script_versions WHERE script_id=? AND revision<? ORDER BY revision DESC LIMIT ?",
+                    (name, 1000 if before is None else before, most))
+                return [version_row(row) for row in rows]
+            case ["all scripts", channel, author, before, int() as most]:
+                there = desk.list(panel.optional(author), script_id=None, channel=panel.optional(channel),
+                                  include_closed=True, before=panel.optional(before), file_ready=lambda *_: False)
+                return [item["script_id"] for item in there["scripts"][:most]]
+            case ["songs kept", str() as channel]:
+                return sorted(desk.pending_tracks(channel, 0.0))
+            case ["requests kept", str() as channel, only, bool() as open_only, since, bool() as stand_in]:
+                return sorted(desk.reserved_requests(
+                    channel, 0.0, only=panel.optional(only), include_queued=not open_only,
+                    submitted_since=panel.instant(since), for_fill=stand_in))
+            case ["next song kept", str() as channel, but, bool() as stand_in]:
+                return self.bare.next_song_reserved(channel, replacing_script=panel.optional(but), for_fill=stand_in)
+            case ["script of story", str() as story]:
+                row = desk._news_reservation(story)
+                return row and row["script_id"]
+            case ["script of piece", str() as piece]:
+                row = desk._queued(piece)
+                return [row and row["script_id"], desk.needs_previous_song(piece)]
+            case ["questions waiting"]:
+                return [[guest, line["id"]] for guest, line in desk.queued_questions()]
+            case ["news waits", str() as channel, reader]:
+                return [store.has_queued_news(channel), store.only_queued_bulletins(channel, panel.optional(reader))]
+            case ["brought", str() as event]:
+                # As _delivered_copy.
+                row = store.db.execute(
+                    """SELECT s.script_id FROM radio_script_versions v JOIN radio_scripts s USING(script_id, revision)
+                       WHERE v.review_event_id=?""", (event,)).fetchone()
+                return row and row["script_id"]
+            case ["brought back", str(), str() as event, str() as author]:
+                return desk._author_result(author, event)
+            case ["first question", str() as channel, str() as thread]:
+                row = desk._opening_report(channel, thread)
+                return row and [row["started_at"] is not None, desk.thread_report(channel, thread)]
+            case ["was accepted", str() as ask, str() as piece]:
+                line = store.get_segment(piece)
+                if line is None:
+                    raise ValueError("no such piece")
+                return bool(desk.approved_reply(self.ask(ask), line))
+            case ["last answer", str() as ask, str() as reader, float() as now]:
+                last = desk.last_reply_review(self.ask(ask), reader, now)
+                return last and [last["voice_segment_id"], last["aired_text"], last["feedback"]]
+            case ["correction", str() as channel, str() as author, str() as programme, [str() as scope, start],
+                  float() as now]:
+                within = {"since": start} if scope == "since" else {"guest_thread": start}
+                last = desk.last_script_edit(channel, author, programme, now, **within)
+                return last and [last["script_id"], last["revision"], last["aired_text"], last["feedback"]]
+            case _:
+                return super().request(request)
+
+
+def comparable(request: Request, said: dict[str, object]) -> dict[str, object]:
+    """Without the wording of a refusal, and with the copies as both write them."""
+    if "refused" in said:
+        return {"refused": True}
+    match request[0], said["ok"]:
+        case "questions waiting", list() as there:
+            return {"ok": sorted(there)}
+        case ("script" | "rewrite"), dict() as script:
+            return {"ok": without_nulls(script)}
+        case "script now", {"script": dict() as script, **others}:
+            return {"ok": {**others, "script": without_nulls(script)}}
+        case "versions", list() as versions:
+            return {"ok": [{**version, "copy": plain(version["copy"])} for version in versions]}
+        case _:
+            return said
+
+
+def without_nulls(script: dict) -> dict[str, object]:
+    return {**script, "version": {**script["version"], "copy": plain(script["version"]["copy"])}}
+
+
+def rows(path: Path) -> dict[str, list[str]]:
+    """Every row. A copy counts for what it says, not for the order of its keys."""
+    there = records.rows(path)
+    versions = [json.loads(row) for row in there["radio_script_versions"]]
+    return {**there, "radio_script_versions": sorted(
+        json.dumps({**row, "copy_json": plain(json.loads(row["copy_json"]))}, sort_keys=True) for row in versions)}
+
+
+@unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
+class ScriptsInOcaml(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+
+    def test_the_same_work_leaves_the_same_scripts(self) -> None:
+        rng = random.Random(63_200)
+        done: dict[str, int] = {}
+        for folder in range(FOLDERS):
+            ours, theirs = self.folder / f"ocaml-{folder}", self.folder / f"python-{folder}"
+            requests, expected = Work(rng).done_by_python(theirs)
+            for request, wanted, said in zip(requests, expected, records.ask(ours, requests), strict=True):
+                with self.subTest(folder=folder, request=request, python=wanted.get("refused"),
+                                  ocaml=said.get("refused")):
+                    self.assertEqual(comparable(request, said), comparable(request, wanted))
+                for answer in answers_of(request, wanted):
+                    done[answer] = done.get(answer, 0) + 1
+            self.assertEqual(rows(ours / "radio.sqlite3"), rows(theirs / "radio.sqlite3"), folder)
+        # The comparison means something only while the work is done and finds something.
+        self.assertGreater(min(done.values()), 10, done)
+
+
+ASKED_ELSEWHERE = ("run", "ask", "decide", "post", "claim", "delivered", "refused", "note song", "after song",
+                   "withdraw before", "leave floor")
+
+
+def answers_of(request: Request, wanted: dict[str, object]) -> Iterator[str]:
+    """Which answers of a request the work has brought about."""
+    kind, said = str(request[0]), wanted.get("ok")
+    if kind in ASKED_ELSEWHERE:
+        return
+    match said:
+        case _ if "refused" in wanted:
+            yield f"{kind}: refused"
+        case bool():
+            yield f"{kind}: {said}"
+        case {"script": {"state": state}, "readable": readable, "message": message}:
+            yield f"{kind}: {state}"
+            yield f"{kind}: readable {readable}"
+            yield f"{kind}: message {message and message[1]}"
+        case [bool(), *_] if kind != "first question":
+            for part in said:
+                yield f"{kind}: {part}"
+        case [bool() as heard, report]:
+            yield f"{kind}: heard {heard}"
+            yield f"{kind}: report {report is not None}"
+        case [name, bool() as follows]:
+            yield f"{kind}: {name is not None}, {follows}"
+        case _:
+            yield f"{kind}: {'some' if said else 'none'}"
+
+
+class Work(panel.Work):
+    """Presenters, guests and readers of news write, two editors decide, and much goes wrong."""
+
+    def __init__(self, rng: random.Random) -> None:
+        super().__init__(rng)
+        self.written = 0
+
+    def done_by_python(self, folder: Path) -> tuple[list[Request], list[dict[str, object]]]:
+        self.station = Station(folder)
+        requests: list[Request] = []
+        answers: list[dict[str, object]] = []
+        try:
+            for step in range(STEPS):
+                self.clock += self.rng.choice((0.25, 1.0, 5.0, 20.0, 40.0, -3.0))
+                for request in self.catalog() if step == 0 else self.step():
+                    requests.append(request)
+                    answers.append(json.loads(json.dumps(self.station.answer(request))))
+        finally:
+            self.station.store.close()
+        return requests, answers
+
+    # -- What there is. --
+
+    def catalog(self) -> list[Request]:
+        return [*self.song_of_the_catalog(),
+                *(["run", "INSERT INTO tracks(id, source, artist, title, seconds, added_at) "
+                          f"VALUES({sql(name)}, {sql(source)}, 'A', 'B', {seconds}, {panel.DAWN})"]
+                  for source, name, seconds in SONGS)]
+
+    def new_name(self) -> str:
+        self.written += 1
+        return identity("script", self.written)
+
+    def script(self, where: str = "1") -> sqlite3.Row | None:
+        """One of the last scripts."""
+        found = self.there(
+            "SELECT s.*, v.copy_json, v.review_event_id, v.decision, v.reviewer FROM radio_scripts s "
+            f"JOIN radio_script_versions v USING(script_id, revision) WHERE {where} ORDER BY s.rowid DESC LIMIT 8")
+        return self.rng.choice(found) if found else None
+
+    def in_turn(self, where: str) -> sqlite3.Row | None:
+        """Mostly the first of its programme that is not through."""
+        first = ("s.rowid = (SELECT min(o.rowid) FROM radio_scripts o WHERE o.programme = s.programme "
+                 f"AND o.state IN {WAITS})")
+        return self.script(f"{where} AND {first}" if self.rng.random() < 0.9 else where)
+
+    def script_name(self) -> str:
+        row = self.script() if self.rng.random() < 0.97 else None
+        return str(row["script_id"]) if row else identity("no such script")
+
+    @staticmethod
+    def message(name: str, revision: int, binding: str = "script_review",
+                kind: SignalKind = SignalKind.SCRIPT_REVIEW) -> str:
+        return panel.signals.RadioStore._signal_id(binding, kind, f"{name}:{revision}")
+
+    @classmethod
+    def event(cls, name: str, revision: int) -> str:
+        """What the editor receives with the invitation for this revision."""
+        return event_id(INSTALLATION, "script_review", cls.message(name, revision))
+
+    # -- What the scripts say. --
+
+    def with_song(self) -> Copy:
+        rng, (source, name, seconds) = self.rng, self.rng.choice(SONGS)
+        song: Copy = {
+            "track_id": name, "listen_for": rng.choice((None, "the drums", "가사")),
+            "recording": {"id": name, "source": source, "artist": "A", "title": "B", "seconds": seconds}}
+        if rng.random() < 0.3:
+            song["allow_station_music"] = rng.random() < 0.5
+        if rng.random() < 0.2:
+            song["break_note"] = "쉬어 갈 자리"
+        if rng.random() < 0.3:
+            song["music_offer"] = self.offer()
+        return song
+
+    def offer(self) -> dict[str, object]:
+        curators = self.rng.sample(("cue", "kim"), self.rng.choice((1, 2)))
+        return {"proposals": [{"edition": f"edition-{name}", "curator": name} for name in curators],
+                "deadline": int(panel.DAWN) + self.rng.randrange(9)}
+
+    def presents(self, **more: object) -> Copy:
+        rng = self.rng
+        copy: Copy = {"text": rng.choice(WORDS), "track_id": None, "listen_for": None, "ask_guest": None,
+                      "question": None, "thread_id": None, "request_id": None, "recording": None}
+        if rng.random() < 0.6:
+            copy.update(self.with_song())
+        if rng.random() < 0.35:
+            copy["request_id"] = f"request-{rng.randrange(4)}"
+        for key, chance, value in (
+                ("previous_segment_id", 0.3, "piece-1"), ("excerpt_id", 0.1, "excerpt-1"),
+                ("panel_reply_id", 0.1, "a1"), ("repeat_of_ask_id", 0.1, "a2"), ("self_review", 0.1, {
+                    "voice_segment_id": "piece-1", "observation": "말이 빨랐다", "change": "천천히"})):
+            if rng.random() < chance:
+                copy[key] = value
+        return {**copy, **more}
+
+    def invites(self, channel: str) -> Copy:
+        rng = self.rng
+        copy = self.presents(ask_guest=rng.choice(GUESTS), question=rng.choice((None, *panel.PROMPTS)),
+                             thread_id=self.thread(channel))
+        if rng.random() < 0.3:
+            copy["panel_report"] = {"publisher": "연합뉴스", "published_on": "2027-01-15",
+                                    "url": "https://example.com/a", "fact": "눈이 온다"}
+        return copy
+
+    def replies(self, ask: sqlite3.Row | dict) -> Copy:
+        rng = self.rng
+        copy: Copy = {
+            "text": rng.choice(WORDS), "track_id": None, "recording": None, "listen_for": None, "ask_guest": None,
+            "request_id": None, "thread_id": ask["thread_id"], "panel_reply": {
+                "ask_id": ask["id"], "callout_guest": rng.choice((None, *GUESTS)),
+                "backchannel": rng.choice((None, {"text": "음", "at_ms": 800})),
+                "share_for_review": rng.random() < 0.5, "sources": rng.choice(([], ["piece-1", "piece-2"]))}}
+        if rng.random() < 0.1:
+            copy["self_review"] = {"voice_segment_id": "piece-1", "observation": "길었다", "change": "짧게"}
+        return copy
+
+    def reads(self, channel: str) -> tuple[list[Request], Copy]:
+        """A story of the desk that no other script reads now, or one that only the script has."""
+        rng = self.rng
+        about: dict[str, object] = {"channel": channel, "title": "소식", "kind": rng.choice(("bulletin", "pitch")),
+                                    "author": rng.choice(("cho", "cho", "eve")), "priority": rng.randint(1, 5)}
+        requests: list[Request] = []
+        if rng.random() < 0.3:
+            about["created_at"] = self.now()
+        else:
+            free = self.there(
+                "SELECT id FROM newsroom_items n WHERE NOT EXISTS (SELECT 1 FROM radio_scripts s JOIN "
+                "radio_script_versions v USING(script_id, revision) LEFT JOIN segments p ON p.id = s.voice_segment_id "
+                f"WHERE json_extract(v.copy_json, '$.newsroom.id') = n.id AND (s.state IN {WAITS} OR p.status = 'queued'))")
+            if free and rng.random() < 0.5:
+                about["id"] = rng.choice(free)["id"]
+            else:
+                about["id"] = f"story-{self.new_name()[:8]}"
+                requests.append([
+                    "run", "INSERT INTO newsroom_items(id, channel, kind, author, title, body, status, created_at, "
+                           f"updated_at) VALUES({sql(str(about['id']))}, {sql(channel)}, {sql(str(about['kind']))}, "
+                           f"{sql(str(about['author']))}, '소식', '본문', 'approved', {self.now()!r}, {self.now()!r})"])
+            if rng.random() < 0.5:
+                about["edition"] = "edition-1"
+        return requests, {"text": rng.choice(WORDS), "track_id": None, "listen_for": None, "request_id": None,
+                          "ask_guest": None, "question": None, "newsroom": about, "recording": None}
+
+    # -- One thing after another. --
+
+    def handed_in(self, name: str, channel: str, author: str, programme: str, copy: Copy) -> list[Request]:
+        context = {"title": "밤 \"인사\"", "at": 1.5, "hosts": [author]}
+        return [["script", name, channel, author, programme, self.rng.choice(({}, context)), copy, self.now()],
+                *self.invited_to(name)]
+
+    def invited_to(self, name: str) -> list[Request]:
+        """An editor is asked at once, when nothing is wrong."""
+        return [["to the editor", name, INSTALLATION, None, self.now()]] if self.rng.random() < 0.9 else []
+
+    def writes(self) -> list[Request]:
+        rng, channel = self.rng, self.channel()
+        programme = self.programmes[channel]
+        match rng.choice(("song", "song", "guest", "answer", "answer", "news")):
+            case "song":
+                return self.handed_in(self.new_name(), channel, rng.choice(panel.HOSTS[channel]), programme,
+                                      self.presents())
+            case "guest":
+                return self.handed_in(self.new_name(), channel, rng.choice(panel.HOSTS[channel]), programme,
+                                      self.invites(channel))
+            case "answer":
+                asks = self.there("SELECT * FROM panel_asks a WHERE a.state = 'open' AND a.reply_review_id IS NOT NULL "
+                                  "AND NOT EXISTS (SELECT 1 FROM radio_scripts s WHERE s.script_id = a.reply_review_id)")
+                if not asks:
+                    return []
+                ask = rng.choice(asks)
+                return self.handed_in(ask["reply_review_id"], ask["channel"], ask["guest"],
+                                      self.programmes[ask["channel"]], self.replies(ask))
+            case _:
+                requests, copy = self.reads(channel)
+                return [*requests, *self.handed_in(self.new_name(), channel, "ben.b", programme, copy)]
+
+    def judges(self) -> list[Request]:
+        """An editor decides, sometimes on what is not theirs to decide."""
+        rng, row = self.rng, self.in_turn("s.state = 'in_review'" if self.rng.random() < 0.9 else "1")
+        if row is None or "text" not in (copy := json.loads(row["copy_json"])):
+            return []
+        name, revision = row["script_id"], row["revision"]
+        by, event = rng.choice(EDITORS), row["review_event_id"] or "webhook:none"
+        if rng.random() < 0.15:
+            by = copy["newsroom"]["author"] if "newsroom" in copy else row["author"]
+        if rng.random() < 0.05:
+            event = "webhook:none"
+        said: list[object] = ["accepts", "좋아요" if copy.get("panel_report") else rng.choice((None, "좋아요"))]
+        if rng.random() < 0.45:
+            said = ["wants", rng.random() < 0.4, "더 짧게", rng.choice((None, "짧은 말"))]
+        return [["verdict", name, revision - int(rng.random() < 0.05), said, by, event, self.now()]]
+
+    def rewrites(self) -> list[Request]:
+        rng, row = self.rng, self.in_turn("s.state = 'changes_requested'" if self.rng.random() < 0.9 else "1")
+        if row is None:
+            return []
+        copy = json.loads(row["copy_json"])
+        if "newsroom" in copy or "panel_reply" in copy:
+            if "text" not in copy:
+                return []
+            copy["text"] = rng.choice(WORDS)
+        else:
+            copy = self.invites(row["channel"]) if copy["ask_guest"] else self.presents()
+        return [["rewrite", row["script_id"], row["revision"] - int(rng.random() < 0.05), copy, self.now()],
+                *self.invited_to(row["script_id"])]
+
+    def said(self, name: str, revision: int, channel: str, author: str, copy: Copy) -> tuple[list[Request], str]:
+        """The accepted words are spoken and wait in the queue with what belongs to them."""
+        rng, reply, thread, text = self.rng, copy.get("panel_reply"), copy.get("thread_id"), copy["text"]
+        assert (thread is None or isinstance(thread, str)) and isinstance(text, str)
+        request, voice = self.piece("voice", channel, author, thread, panel=isinstance(reply, dict))
+        requests, song = [request, self.set(voice, text=text)], None
+        if copy["recording"]:
+            track, listen_for = copy["track_id"], copy["listen_for"]
+            assert isinstance(track, str) and (listen_for is None or isinstance(listen_for, str))
+            request, song = self.piece("track", channel, author, None, track=track)
+            requests += [request, self.set(song, text=listen_for),
+                         ["run", f"INSERT INTO track_intros VALUES({sql(song)}, {sql(voice)})"]]
+        offered = rng.choice((False, False, None, self.offer())) if song else False
+        requests.append(["recorded", name, revision, voice, song, offered, self.now()])
+        if isinstance(reply, dict):
+            requests.append(["decide", reply["ask_id"], [
+                "answers", voice, reply["callout_guest"], reply["share_for_review"]], self.now()])
+        if guest := copy["ask_guest"]:
+            self.asks += 1
+            requests.append(["ask", f"a{self.asks}", voice, guest, copy["question"] or text, rng.random() < 0.8,
+                             self.now()])
+        news = copy.get("newsroom")
+        if isinstance(news, dict) and "id" in news:
+            requests.append(["run", f"UPDATE newsroom_items SET status = 'queued', aired_segment_id = {sql(voice)} "
+                                    f"WHERE id = {sql(news['id'])}"])
+        return requests, voice
+
+    def records(self) -> list[Request]:
+        accepted = "s.state = 'in_review' AND v.decision = 'approve'"
+        row = self.in_turn(accepted if self.rng.random() < 0.85 else "s.state = 'changes_requested'")
+        if row is None or "text" not in (copy := json.loads(row["copy_json"])):
+            return []
+        if row["state"] != "in_review":
+            request, voice = self.piece("voice", row["channel"], row["author"], None)
+            return [request, ["recorded", row["script_id"], row["revision"], voice, None, False, self.now()]]
+        return self.said(row["script_id"], row["revision"], row["channel"], row["author"], copy)[0]
+
+    def off_the_queue(self, name: str) -> Request:
+        return ["run", "UPDATE segments SET status = 'cancelled' WHERE status = 'queued' AND id IN (SELECT "
+                       "voice_segment_id FROM radio_scripts WHERE script_id = "
+                       f"{sql(name)} UNION SELECT track_segment_id FROM radio_scripts WHERE script_id = {sql(name)})"]
+
+    def gives_up(self) -> list[Request]:
+        name = self.script_name() if self.rng.random() < 0.9 else identity("no such script")
+        return [["give up", name, self.rng.choice(("withdrawn", "programme_changed")), self.now()],
+                *([self.off_the_queue(name)] if self.rng.random() < 0.8 else [])]
+
+    def stops(self, channel: str) -> list[Request]:
+        return [["stop scripts", channel, "channel_stopped", self.now()],
+                ["run", f"UPDATE segments SET status = 'cancelled' WHERE status = 'queued' AND channel = {sql(channel)}"]]
+
+    # -- The messages about them. --
+
+    def carried(self) -> list[Request]:
+        """A message about a script arrives, or cannot."""
+        rng = self.rng
+        row = self.some("SELECT * FROM signals WHERE coalesce_key LIKE 'script:%' AND delivered_at IS NULL "
+                        "AND terminal_error IS NULL")
+        if row is None:
+            return []
+        event = event_id(INSTALLATION, row["binding"], row["id"])
+        end: Request = (["delivered", row["id"], event, self.now()] if rng.random() < 0.7
+                        else ["refused", row["id"], "nobody is there", self.now()])
+        return [["claim", row["id"], bool(row["reserved"]), row["attempts"], json.loads(row["payload_json"])], end]
+
+    def asks_again(self) -> list[Request]:
+        rng = self.rng
+        arrived = ("EXISTS (SELECT 1 FROM signals g WHERE g.coalesce_key = 'script:' || s.script_id "
+                   "AND g.kind = 'radio_script_review' AND (g.delivered_at IS NOT NULL OR g.terminal_error IS NOT NULL))")
+        row = self.in_turn("s.state = 'in_review' AND v.decision IS NULL AND " + arrived if rng.random() < 0.7 else "1")
+        row = row or self.in_turn("s.state = 'in_review'")
+        if row is None:
+            return []
+        last = self.there("SELECT id FROM signals WHERE coalesce_key = ? ORDER BY rowid DESC LIMIT 1",
+                          f"script:{row['script_id']}")
+        message = last[0]["id"] if last and rng.random() < 0.9 else identity("no such message")
+        return [["again to the editor", row["script_id"], INSTALLATION, row["revision"] - int(rng.random() < 0.05),
+                 message, self.now()]]
+
+    # -- What seldom happens by itself. --
+
+    def question(self, channel: str, host: str, thread: str) -> tuple[list[Request], str, str]:
+        """Most of the answers go to an editor first."""
+        requests, name, piece = super().question(channel, host, thread)
+        requests[1][5] = self.rng.random() < 0.8
+        return requests, name, piece
+
+    def through(self, name: str, channel: str, author: str, copy: Copy, rewritten: bool) -> tuple[list[Request], str]:
+        """From the first words to the queue, alone in its programme."""
+        rng, programme = self.rng, f"{channel}-{name[:8]}"
+        editor, news = rng.choice(EDITORS), copy.get("newsroom")
+        if isinstance(news, dict):
+            editor = "ed"
+        requests: list[Request] = [["script", name, channel, author, programme, {}, copy, self.now()],
+                                   ["to the editor", name, INSTALLATION, None, self.now()]]
+        revision = 1
+        if rewritten:
+            copy = {**copy, "text": rng.choice(WORDS)}
+            revision = 2
+            other = bool(copy["recording"]) and not copy["request_id"] and rng.random() < 0.4
+            requests += [["verdict", name, 1, ["wants", other, "더 짧게", rng.choice((None, "짧은 말"))], editor,
+                          self.event(name, 1), self.now()],
+                         ["rewrite", name, 1, copy, self.now()], ["to the editor", name, INSTALLATION, None, self.now()]]
+        note = "좋아요" if copy.get("panel_report") else rng.choice((None, "좋아요"))
+        requests.append(["verdict", name, revision, ["accepts", note], editor, self.event(name, revision), self.now()])
+        if rng.random() < 0.3:
+            requests.append(["verdict", name, revision, ["accepts", rng.choice((note, "더 좋아요"))], rng.choice(EDITORS)
+                             if not news else "ed", self.event(name, revision), self.now()])
+        spoken, voice = self.said(name, revision, channel, author, copy)
+        return [*requests, *spoken], voice
+
+    def corrected(self) -> list[Request]:
+        """The words of a presenter are heard after somebody wanted them to be better."""
+        rng, channel = self.rng, self.channel()
+        author, name, before, copy = rng.choice(panel.HOSTS[channel]), self.new_name(), [], self.presents()
+        if rng.random() < 0.2:
+            before, copy = self.reads(channel)
+        requests, voice = self.through(name, channel, author, copy, rng.random() < 0.7)
+        requests = [*before, *requests, *self.heard(voice, channel)]
+        start, ended = self.last_heard()
+        if rng.random() < 0.15:
+            requests.append(["run", f"UPDATE radio_scripts SET state = 'cancelled' WHERE script_id = {sql(name)}"])
+        since = start + rng.choice((0.0, 0.0, -60.0, panel.APART))
+        return [*requests, *self.looks_back(channel, author, ["since", since], ended)]
+
+    def last_heard(self) -> tuple[float, float]:
+        """When the piece of the last [heard] started and ended."""
+        end = self.clock + self.instants * panel.APART
+        return end - 10.0, end
+
+    def looks_back(self, channel: str, author: str, scope: list[object], ended: float) -> list[Request]:
+        """Also at the very instant at which the words end, and just before it."""
+        at = self.rng.choice((self.now(), self.now(), ended, ended - panel.APART))
+        return [["correction", channel, author, self.programme(channel), scope, at]]
+
+    def conversation(self) -> list[Request]:
+        """A guest answers with accepted words, and the presenter asks again."""
+        rng, channel = self.rng, self.channel()
+        host, thread = rng.choice(panel.HOSTS[channel]), self.thread(channel)
+        requests, name, question = self.question(channel, host, thread)
+        ask, guest = requests[1], str(requests[1][3])
+        ask[5] = True
+        requests += self.heard(question, channel)
+        copy = self.replies({"id": name, "thread_id": thread})
+        answered, reply = self.through(identity("review", name), channel, guest, copy, rng.random() < 0.6)
+        requests += [*answered, ["was accepted", name, reply], ["was accepted", name, question]]
+        if rng.random() < 0.15:
+            requests += [["give up", identity("review", name), "withdrawn", self.now()], ["was accepted", name, reply]]
+        requests += self.heard(reply, channel)
+        start, ended = self.last_heard()
+        if rng.random() < 0.6:
+            requests.append(self.harm(name, reply, question))
+        requests += [["was accepted", name, reply], *self.looks_back(channel, guest, ["in", thread], ended),
+                     *self.looks_back(channel, guest, ["since", start], ended),
+                     *self.looks_back(channel, host, ["in", thread], ended)]
+        follow = self.presents(ask_guest=guest, question="그래서요?", thread_id=thread)
+        author = host if rng.random() < 0.8 else rng.choice(panel.HOSTS[channel])
+        invited, _ = self.through(self.new_name(), channel, author, follow, False)
+        later = f"a{self.asks}"
+        now = rng.choice((self.now(), self.now(), ended, ended - panel.APART))
+        return [*requests, *invited, *(["last answer", later, reader, now] for reader in (guest, "ed", "eve"))]
+
+    def harm(self, ask: str, reply: str, question: str) -> Request:
+        """Something does not belong to the answer that an editor accepted."""
+        rng, script = self.rng, sql(identity("review", ask))
+        if rng.random() < 0.5:
+            return self.set(reply, **rng.choice(({"text": "다른 말"}, {"text": None}, {"speaker": "cho"},
+                                                 {"status": "skipped"})))
+        if rng.random() < 0.3:
+            return ["run", "UPDATE radio_script_versions SET copy_json = json_set(copy_json, '$.panel_reply.ask_id', 'a1') "
+                           f"WHERE script_id = {script}"]
+        change = rng.choice(("author = 'cho'", "channel = 'else'", f"voice_segment_id = {sql(question)}"))
+        return ["run", f"UPDATE radio_scripts SET {change} WHERE script_id = {script}"]
+
+    def sent_back_twice(self) -> list[Request]:
+        """The author comes with an old message, after the words were sent back once more."""
+        rng, channel, name = self.rng, self.channel(), self.new_name()
+        author = rng.choice(panel.HOSTS[channel])
+        binding = binding_id("script", author)
+        requests: list[Request] = [["script", name, channel, author, f"{channel}-{name[:8]}", {}, self.presents(),
+                                    self.now()]]
+        old = event_id(INSTALLATION, binding, self.message(name, 1, binding, SignalKind.SCRIPT_CHANGES))
+        for revision in (1, 2):
+            told = self.message(name, revision, binding, SignalKind.SCRIPT_CHANGES)
+            requests += [["to the editor", name, INSTALLATION, None, self.now()],
+                         ["verdict", name, revision, ["wants", False, "다시", None], "ed", self.event(name, revision),
+                          self.now()],
+                         ["delivered", told, event_id(INSTALLATION, binding, told), self.now()],
+                         ["brought back", INSTALLATION, old, author]]
+            if revision == 1:
+                requests.append(["rewrite", name, 1, self.presents(), self.now()])
+        return requests
+
+    def asked_twice(self) -> list[Request]:
+        """The editor lost the first message, and decides with the second."""
+        rng, channel, name = self.rng, self.channel(), self.new_name()
+        first = self.message(name, 1)
+        second = panel.signals.RadioStore._signal_id(
+            "script_review", SignalKind.SCRIPT_REVIEW, identity(f"{name}:1", first))
+        events = [event_id(INSTALLATION, "script_review", message) for message in (first, second)]
+        end: Request = rng.choice((["delivered", first, events[0], self.now()],
+                                   ["refused", first, "nobody is there", self.now()]))
+        return [["script", name, channel, "ann", f"{channel}-{name[:8]}", {}, self.presents(), self.now()],
+                ["to the editor", name, INSTALLATION, None, self.now()], end, ["script now", name],
+                ["again to the editor", name, INSTALLATION, 1, first, self.now()], ["script now", name],
+                *(["verdict", name, 1, ["accepts", None], "ed", event, self.now()] for event in events)]
+
+    def only_news(self) -> list[Request]:
+        """Everything is taken off the queue, and then only news waits."""
+        rng, channel = self.rng, self.channel()
+        requests = self.stops(channel)
+        for reader in rng.sample(("ann", "ben.b"), rng.choice((1, 2))):
+            before, copy = self.reads(channel)
+            requests += [*before, *self.through(self.new_name(), channel, reader, copy, False)[0]]
+        if rng.random() < 0.5:
+            before, copy = self.reads(channel)
+            request, piece = self.piece("voice", channel, "ben.b", None)
+            news = copy["newsroom"]
+            assert isinstance(news, dict)
+            requests += [*before, request, ["run", f"UPDATE newsroom_items SET status = 'queued', aired_segment_id = "
+                                                   f"{sql(piece)} WHERE id = {sql(news.get('id'))}"]]
+        return [*requests, *(["news waits", channel, reader] for reader in (None, "ann", "ben.b"))]
+
+    def reports(self) -> list[Request]:
+        """A conversation opens with a report that the editor has checked."""
+        rng, channel = self.rng, self.channel()
+        thread = f"{channel}-new-{self.instants}"
+        copy = {**self.invites(channel), "thread_id": thread}
+        requests, voice = self.through(self.new_name(), channel, rng.choice(panel.HOSTS[channel]), copy, False)
+        asks: list[Request] = [["first question", channel, thread]]
+        return [*requests, *asks, *self.heard(voice, channel), *asks]
+
+    # -- What the station looks at. --
+
+    def looks_at_a_script(self) -> list[Request]:
+        rng, name = self.rng, self.script_name()
+        row = self.script()
+        event = row["review_event_id"] if row and row["review_event_id"] and rng.random() < 0.9 else "webhook:none"
+        last = self.there("SELECT next_attempt_at FROM signals WHERE coalesce_key = ? ORDER BY rowid DESC LIMIT 1",
+                          f"script:{name}")
+        due = last[0]["next_attempt_at"] if last else self.now()
+        waits = self.script("s.state = 'changes_requested'")
+        return [["script now", name], ["script now", waits["script_id"] if waits else name],
+                *(["may still help", name, until] for until in (self.now() - 60.0, due, due + panel.APART)),
+                ["versions", name, rng.choice((None, None, 1, 2)), rng.choice((1, 12))], ["brought", event]]
+
+    def looks_at_the_messages(self) -> list[Request]:
+        """The author comes with what a message about the script has brought."""
+        rng = self.rng
+        row = self.some("SELECT * FROM signals WHERE kind IN (?, ?) ORDER BY rowid DESC LIMIT 6",
+                        SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED)
+        if row is None:
+            return []
+        event = event_id(INSTALLATION, row["binding"], row["id"])
+        author = next(name for name in ("ann", "ben.b", *GUESTS)
+                      if row["binding"] in (binding_id("script", name), binding_id("panel", name)))
+        return [["brought back", INSTALLATION, rng.choice((event, event, event, event, "webhook:none")),
+                 rng.choice((author, author, author, author, "ann"))]]
+
+    def looks_at_the_desk(self, channel: str) -> list[Request]:
+        rng = self.rng
+        programmes, authors = (None, None, self.programmes[channel]), (None, None, "ann", "ben.b", "dee")
+        return [["outstanding", channel, rng.choice(programmes), rng.choice(authors)], ["script channels"],
+                ["to record", channel], ["latest words", channel, rng.choice(("ann", "ben.b", "dee"))],
+                ["all scripts", rng.choice((None, channel)), rng.choice(authors),
+                 rng.choice((None, self.script_name())), rng.choice((3, 50))]]
+
+    def looks_at_the_reserves(self, channel: str) -> list[Request]:
+        rng = self.rng
+        there = self.script("json_type(v.copy_json, '$.newsroom.id') = 'text'")
+        story = json.loads(there["copy_json"])["newsroom"]["id"] if there else "no such story"
+        asked = self.some("SELECT v.submitted_at FROM radio_script_versions v JOIN radio_scripts s USING(script_id) "
+                          "WHERE s.channel = ? AND json_type(v.copy_json, '$.request_id') = 'text' "
+                          "ORDER BY v.rowid DESC LIMIT 4", channel)
+        since = rng.choice((None, None, asked["submitted_at"] if asked else self.now() - 300.0))
+        return [["songs kept", channel],
+                ["requests kept", channel, rng.choice((None, None, "request-1")), rng.random() < 0.3,
+                 since, rng.random() < 0.3],
+                ["next song kept", channel, rng.choice((None, self.script_name())), rng.random() < 0.5],
+                ["script of story", story], ["questions waiting"],
+                ["script of piece", self.piece_name("kind IN ('voice', 'track')")],
+                ["news waits", channel, rng.choice((None, "ben.b", "ann"))]]
+
+    def step(self) -> list[Request]:
+        rng, channel = self.rng, self.channel()
+        kinds: tuple[tuple[int, Callable[[], list[Request]]], ...] = (
+            (16, self.writes), (20, self.judges), (10, self.rewrites), (14, self.records), (4, self.gives_up),
+            (1, lambda: self.stops(channel)), (10, self.carried), (6, self.asks_again),
+            (8, self.asks_somebody), (2, self.decided), (14, lambda: self.played(channel)), (2, self.dropped),
+            (1, lambda: self.changes_programme(channel)),
+            (3, self.corrected), (4, self.conversation), (2, self.reports), (1, self.sent_back_twice),
+            (1, self.asked_twice), (1, self.only_news),
+            (10, self.looks_at_a_script), (8, self.looks_at_the_messages), (8, lambda: self.looks_at_the_desk(channel)),
+            (10, lambda: self.looks_at_the_reserves(channel)))
+        return rng.choices([requests for _, requests in kinds], [weight for weight, _ in kinds])[0]()
+
+
+if __name__ == "__main__":
+    unittest.main()

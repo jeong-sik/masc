@@ -108,6 +108,10 @@ let digest values = Result.map_error Json.describe (Json.digest (`List values))
 let id ~binding kind ~key =
   digest [ `String "radio-sig-v2"; `String binding; `String (kind_to_string kind); `String key ]
 
+let event ~installation ~output id =
+  let* digest = digest [ `String "lane-webhook-named-v1"; `String installation; `String output; `String id ] in
+  Ok ("webhook:" ^ digest)
+
 (* -- Rows. -- *)
 
 let columns =

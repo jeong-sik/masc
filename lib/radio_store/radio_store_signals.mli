@@ -87,6 +87,10 @@ val presenter_speaks :
 
 val withdraw : Radio_store_database.writing -> Laws.kind -> ask:string -> reason:string -> (unit, string) result
 
+val call_back : Radio_store_database.writing -> coalesce:string -> at:float -> (unit, string) result
+(** Those with this word are not sent any more. Each gets a receipt that says
+    that it is superseded. *)
+
 val withdraw_talk : Radio_store_database.writing -> channel:string -> reason:string -> (unit, string) result
 (** Every question and every decision on a channel that a guest or a presenter
     was still to hear of. *)

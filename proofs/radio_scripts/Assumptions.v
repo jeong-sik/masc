@@ -1,0 +1,16 @@
+From MascRadioScripts Require Import RadioScriptsLaws.
+
+Print Assumptions what_is_over_stays_over.
+Print Assumptions heard_words_stay.
+Print Assumptions only_accepted_words_are_queued.
+Print Assumptions new_words_need_a_new_decision.
+Print Assumptions words_sent_back_are_not_queued.
+Print Assumptions nobody_accepts_their_own_words.
+Print Assumptions one_script_of_a_programme_is_read.
+Print Assumptions only_the_author_hears_what_became_of_it.
+Print Assumptions nobody_waits_for_a_lost_message.
+Print Assumptions a_message_on_its_way_is_not_doubled.
+Print Assumptions what_is_done_keeps_nothing.
+Print Assumptions an_answer_is_shown_with_consent.
+Print Assumptions an_answer_is_heard_as_accepted.
+Print Assumptions no_words_of_the_presenter_wait.

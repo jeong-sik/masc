@@ -56,12 +56,6 @@ let awaits_answer db ~channel ~programme ~cutoff ~may_wait =
     Ok (Laws.reserves (Instant.parts cutoff) programme introduces (may_wait kept) (exchange kept)) in
   Result.map (List.exists Fun.id) (Masc_result_list.map reserves there)
 
-(* A guest hears of a question over its own output or over its return line. *)
-let event_of ~installation output (signal : Signal.kept) =
-  let* digest =
-    Signal.digest [ `String "lane-webhook-named-v1"; `String installation; `String output; `String signal.id ] in
-  Ok ("webhook:" ^ digest)
-
 let letter payload =
   let said = Signal.text_in payload in
   { Laws.lt_channel = said "channel"; lt_thread = said "thread_id"; lt_guest = said "guest"; lt_host = said "host" }
@@ -85,9 +79,10 @@ let invitation db ~installation ~event ~guest =
   let* on_its_way = sent "receipt_id IS NULL" [] in
   let rec look = function
     | [] -> Ok None
-    | signal :: rest ->
+    | (signal : Signal.kept) :: rest ->
+      (* A guest hears of a question over its own output or over its return line. *)
       let output = Signal.line signal in
-      let* its_event = event_of ~installation output signal in
+      let* its_event = Signal.event ~installation ~output signal.id in
       if not (String.equal its_event event) then look rest
       else if not (String.equal output binding || String.equal output return) then Ok None
       else
@@ -176,6 +171,11 @@ let close_channel db ~channel ~reason ~at =
   let* ended = all db there (Withdraws reason) ~at in
   let* () = Signals.withdraw_talk db ~channel ~reason:withdrawn in
   Ok (List.length ended)
+
+let withdraw db id ~reason ~at =
+  let* known = find (Database.reading db) id in
+  let* ended = all db (Option.to_list known) (Withdraws reason) ~at in
+  no_notice db withdrawn ended
 
 let withdraw_before db ~channel start ~at =
   let* there = undecided (Database.reading db) ~channel () in

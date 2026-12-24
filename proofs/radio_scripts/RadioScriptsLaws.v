@@ -1,0 +1,499 @@
+(** Who reads the words of a radio station before they go on the air.
+
+    A presenter, a newsreader or a guest writes a script. An editor who did not
+    write it accepts it or sends it back, and then its author writes it anew.
+    The station records an accepted one and queues it. This says what may be
+    done to a script, whose turn it is at the editor, and what a script keeps
+    for itself until it was played. *)
+
+From Stdlib Require Import String Bool List Arith Lia.
+Import ListNotations.
+
+Inductive state :=
+| In_review
+| Sent_back
+| Queued
+| Cancelled.
+
+Inductive decision :=
+| Approve
+| Revise
+| Reselect.
+
+Record script := {
+  sc_id : string;
+  sc_author : string;
+  sc_programme : string;
+  sc_state : state;
+  sc_revision : nat;
+  sc_decision : option decision   (* on this revision *)
+}.
+
+Definition outstanding (s : script) : bool :=
+  match sc_state s with
+  | In_review | Sent_back => true
+  | Queued | Cancelled => false
+  end.
+
+Definition accepts (d : decision) : bool :=
+  match d with
+  | Approve => true
+  | Revise | Reselect => false
+  end.
+
+Definition accepted (s : script) : bool :=
+  match sc_decision s with
+  | Some d => accepts d
+  | None => false
+  end.
+
+(** The editor has decided. Only the sound is missing. *)
+Definition to_record (s : script) : bool :=
+  match sc_state s with
+  | In_review => accepted s
+  | Sent_back | Queued | Cancelled => false
+  end.
+
+(** ---- What may be done to one ---- *)
+
+Definition moved (to : state) (s : script) : script :=
+  {| sc_id := sc_id s; sc_author := sc_author s;
+     sc_programme := sc_programme s; sc_state := to;
+     sc_revision := sc_revision s; sc_decision := sc_decision s |}.
+
+Definition after (d : decision) : state :=
+  match d with
+  | Approve => In_review
+  | Revise | Reselect => Sent_back
+  end.
+
+(** An accepted script can still be sent back while it has no sound. *)
+Definition decided (d : decision) (s : script) : option script :=
+  match sc_state s with
+  | In_review =>
+      Some {| sc_id := sc_id s; sc_author := sc_author s;
+              sc_programme := sc_programme s;
+              sc_state := after d; sc_revision := sc_revision s;
+              sc_decision := Some d |}
+  | Sent_back | Queued | Cancelled => None
+  end.
+
+(** Only a song that the presenter picked can be changed for another. *)
+Definition other_song_possible (song request : bool) : bool :=
+  song && negb request.
+
+Definition revised (s : script) : option script :=
+  match sc_state s with
+  | Sent_back =>
+      Some {| sc_id := sc_id s; sc_author := sc_author s;
+              sc_programme := sc_programme s; sc_state := In_review;
+              sc_revision := S (sc_revision s); sc_decision := None |}
+  | In_review | Queued | Cancelled => None
+  end.
+
+(** Accepted again without a word, the first decision stays as it was. *)
+Definition decides_anew (said : bool) (s : script) : bool :=
+  said || negb (to_record s).
+
+Definition queued (s : script) : option script :=
+  if to_record s then Some (moved Queued s) else None.
+
+(** [heard]: its words have started on the air. *)
+Definition withdrawn (heard : bool) (s : script) : option script :=
+  match sc_state s with
+  | In_review | Sent_back => Some (moved Cancelled s)
+  | Queued => if heard then None else Some (moved Cancelled s)
+  | Cancelled => None
+  end.
+
+Theorem what_is_over_stays_over : forall s,
+  sc_state s = Cancelled ->
+  (forall d, decided d s = None) /\ revised s = None /\ queued s = None
+  /\ (forall heard, withdrawn heard s = None).
+Proof.
+  intros s H. unfold decided, revised, queued, to_record, withdrawn.
+  rewrite H. split; [intros d; reflexivity |]. split; [reflexivity |].
+  split; [reflexivity |]. intros heard. reflexivity.
+Qed.
+
+Theorem heard_words_stay : forall s,
+  sc_state s = Queued ->
+  (forall d, decided d s = None) /\ revised s = None
+  /\ withdrawn true s = None.
+Proof.
+  intros s H. unfold decided, revised, withdrawn.
+  rewrite H. split; [intros d; reflexivity |]. split; reflexivity.
+Qed.
+
+Theorem only_accepted_words_are_queued : forall s q,
+  queued s = Some q ->
+  sc_state s = In_review /\ sc_decision s = Some Approve
+  /\ sc_revision q = sc_revision s.
+Proof.
+  intros s q H. unfold queued in H.
+  destruct (to_record s) eqn:E; [| discriminate H].
+  injection H as H. subst q. unfold to_record in E.
+  destruct (sc_state s) eqn:Es; try discriminate E.
+  unfold accepted in E.
+  destruct (sc_decision s) as [d |] eqn:Ed; [| discriminate E].
+  destruct d; try discriminate E.
+  split; [reflexivity |]. split; [reflexivity |].
+  unfold moved. reflexivity.
+Qed.
+
+Theorem new_words_need_a_new_decision : forall s r,
+  revised s = Some r ->
+  sc_revision r = S (sc_revision s) /\ sc_decision r = None
+  /\ queued r = None.
+Proof.
+  intros s r H. unfold revised in H.
+  destruct (sc_state s); try discriminate H.
+  injection H as H. subst r. split; [reflexivity |]. split; reflexivity.
+Qed.
+
+Theorem words_sent_back_are_not_queued : forall d s r,
+  decided d s = Some r -> accepts d = false -> queued r = None.
+Proof.
+  intros d s r H Hd. unfold decided in H.
+  destruct (sc_state s); try discriminate H.
+  injection H as H. subst r.
+  destruct d; [discriminate Hd | reflexivity | reflexivity].
+Qed.
+
+(** ---- The editor ---- *)
+
+(** [writer] wrote the story that the words are about. *)
+Definition independent (author : string) (writer : option string)
+  (actor : string) : bool :=
+  negb (String.eqb actor author)
+  && match writer with
+     | Some w => negb (String.eqb actor w)
+     | None => true
+     end.
+
+(** [invited] is the event that brought this revision to its editor. *)
+Definition may_decide (author : string) (writer invited : option string)
+  (actor event : string) : bool :=
+  independent author writer actor
+  && match invited with
+     | Some e => String.eqb e event
+     | None => false
+     end.
+
+Theorem nobody_accepts_their_own_words :
+  forall author writer invited actor event,
+    may_decide author writer invited actor event = true ->
+    actor <> author /\ writer <> Some actor /\ invited = Some event.
+Proof.
+  intros author writer invited actor event H. unfold may_decide in H.
+  apply andb_true_iff in H. destruct H as [H Hi]. unfold independent in H.
+  apply andb_true_iff in H. destruct H as [Ha Hw].
+  apply negb_true_iff in Ha. apply String.eqb_neq in Ha.
+  split; [exact Ha |]. split.
+  - destruct writer as [w |]; [| discriminate].
+    apply negb_true_iff in Hw. apply String.eqb_neq in Hw.
+    intros E. injection E as E. apply Hw. symmetry. exact E.
+  - destruct invited as [e |]; [| discriminate Hi].
+    apply String.eqb_eq in Hi. rewrite Hi. reflexivity.
+Qed.
+
+Definition waits_in (programme : string) (s : script) : bool :=
+  outstanding s && String.eqb (sc_programme s) programme.
+
+(** [scripts] are in the order in which they were written. *)
+Definition head (programme : string) (scripts : list script) : option script :=
+  find (waits_in programme) scripts.
+
+Definition at_the_head (scripts : list script) (s : script) : bool :=
+  match head (sc_programme s) scripts with
+  | Some first => String.eqb (sc_id first) (sc_id s)
+  | None => false
+  end.
+
+Definition for_the_editor (scripts : list script) (s : script) : bool :=
+  match sc_state s with
+  | In_review => negb (accepted s) && at_the_head scripts s
+  | Sent_back | Queued | Cancelled => false
+  end.
+
+Theorem one_script_of_a_programme_is_read : forall scripts a b,
+  sc_programme a = sc_programme b ->
+  for_the_editor scripts a = true -> for_the_editor scripts b = true ->
+  sc_id a = sc_id b.
+Proof.
+  assert (forall scripts s,
+            for_the_editor scripts s = true -> at_the_head scripts s = true)
+    as Hh.
+  { intros scripts s H. unfold for_the_editor in H.
+    destruct (sc_state s); try discriminate H.
+    apply andb_true_iff in H. destruct H as [_ H]. exact H. }
+  intros scripts a b Hp Ha Hb. apply Hh in Ha. apply Hh in Hb.
+  unfold at_the_head in Ha, Hb. rewrite Hp in Ha.
+  destruct (head (sc_programme b) scripts) as [first |];
+    [| discriminate Ha].
+  apply String.eqb_eq in Ha. apply String.eqb_eq in Hb.
+  rewrite <- Ha. exact Hb.
+Qed.
+
+(** What the editor made of a script goes to its author. [back]: it says that
+    the words are to be written anew, not that they were queued. *)
+Definition brings (back : bool) (actor : string) (revision : nat)
+  (s : script) : bool :=
+  String.eqb (sc_author s) actor && (sc_revision s =? revision)
+  && match sc_state s with
+     | Sent_back => back
+     | Queued => negb back
+     | In_review | Cancelled => false
+     end.
+
+Theorem only_the_author_hears_what_became_of_it :
+  forall back actor revision s,
+    brings back actor revision s = true ->
+    sc_author s = actor /\ sc_revision s = revision
+    /\ sc_state s = if back then Sent_back else Queued.
+Proof.
+  intros back actor revision s H. unfold brings in H.
+  apply andb_true_iff in H. destruct H as [H Hs].
+  apply andb_true_iff in H. destruct H as [Ha Hr].
+  apply String.eqb_eq in Ha. apply Nat.eqb_eq in Hr.
+  split; [exact Ha |]. split; [exact Hr |].
+  destruct (sc_state s); try discriminate Hs.
+  - rewrite Hs. reflexivity.
+  - apply negb_true_iff in Hs. rewrite Hs. reflexivity.
+Qed.
+
+(** ---- The message that brings one to its reader ---- *)
+
+Inductive delivery :=
+| Sending
+| Arrived
+| Undeliverable
+| Called_back.
+
+(** The last message about a script. *)
+Record posted := {
+  po_called_back : bool;
+  po_stopped : bool;
+  po_arrived : bool;
+  po_next : nat   (* when it is sent again *)
+}.
+
+Definition delivery_of (p : posted) : delivery :=
+  if po_called_back p then Called_back
+  else if po_stopped p then Undeliverable
+  else if po_arrived p then Arrived
+  else Sending.
+
+(** Whether an answer can still come of it before [until]. *)
+Definition can_help (until : nat) (p : posted) : bool :=
+  match delivery_of p with
+  | Arrived => true
+  | Sending => po_next p <? until
+  | Undeliverable | Called_back => false
+  end.
+
+Theorem nobody_waits_for_a_lost_message : forall until p,
+  can_help until p = true ->
+  po_called_back p = false /\ po_stopped p = false
+  /\ (po_arrived p = true \/ po_next p < until).
+Proof.
+  intros until p H. unfold can_help, delivery_of in H.
+  destruct (po_called_back p); [discriminate H |].
+  destruct (po_stopped p); [discriminate H |].
+  split; [reflexivity |]. split; [reflexivity |].
+  destruct (po_arrived p); [left; reflexivity | right].
+  apply Nat.ltb_lt. exact H.
+Qed.
+
+(** The editor may be sent another message about the same revision. *)
+Definition may_be_replaced (d : delivery) : bool :=
+  match d with
+  | Arrived | Undeliverable => true
+  | Sending | Called_back => false
+  end.
+
+Theorem a_message_on_its_way_is_not_doubled : forall p,
+  may_be_replaced (delivery_of p) = true ->
+  po_called_back p = false /\ (po_stopped p = true \/ po_arrived p = true).
+Proof.
+  intros p H. unfold delivery_of in H.
+  destruct (po_called_back p); [discriminate H |].
+  split; [reflexivity |].
+  destruct (po_stopped p); [left; reflexivity | right].
+  destruct (po_arrived p); [reflexivity | discriminate H].
+Qed.
+
+(** ---- What a script keeps for itself ---- *)
+
+(** Whether its words, and its song when it has one, still wait in the queue. *)
+Record place := {
+  pl_words : bool;
+  pl_song : option bool
+}.
+
+Definition song_waits (p : place) : bool :=
+  match pl_song p with
+  | Some waits => waits
+  | None => false
+  end.
+
+(** Nobody else may choose its song. *)
+Definition keeps_song (s : script) (p : place) : bool :=
+  outstanding s || song_waits p.
+
+(** A listener's request is answered by the song, or by words alone. *)
+Definition keeps_request (s : script) (p : place) : bool :=
+  outstanding s
+  || match pl_song p with
+     | Some waits => waits
+     | None => pl_words p
+     end.
+
+(** Whether no other song may be chosen to come next. [stand_in]: for one that
+    only fills the time until an accepted introduction has its sound. *)
+Definition keeps_the_turn (stand_in song : bool) (s : script) : bool :=
+  outstanding s && song && negb (stand_in && to_record s).
+
+(** Nobody else may read the story that it is about. *)
+Definition keeps_story (s : script) (p : place) : bool :=
+  outstanding s || pl_words p.
+
+Theorem what_is_done_keeps_nothing : forall s p,
+  outstanding s = false -> pl_words p = false -> song_waits p = false ->
+  keeps_song s p = false /\ keeps_request s p = false
+  /\ keeps_story s p = false.
+Proof.
+  intros s p Ho Hw Hs. unfold keeps_song, keeps_request, keeps_story.
+  rewrite Ho, Hw, Hs. cbn [orb]. split; [reflexivity |].
+  split; [| reflexivity]. unfold song_waits in Hs.
+  destruct (pl_song p) as [waits |]; [exact Hs | reflexivity].
+Qed.
+
+(** ---- What a guest lets the editor see ---- *)
+
+(** The last question of a conversation. *)
+Record turn := {
+  tu_ask : string;
+  tu_host : string;
+  tu_guest : string;
+  tu_answered : bool;
+  tu_shared : bool
+}.
+
+(** The answer beside which the editor reads a presenter's next question to the
+    same guest. *)
+Definition shown_answer (author guest : string) (latest : option turn)
+  : option string :=
+  match latest with
+  | Some t =>
+      if String.eqb (tu_host t) author && String.eqb (tu_guest t) guest
+         && tu_answered t && tu_shared t
+      then Some (tu_ask t) else None
+  | None => None
+  end.
+
+Theorem an_answer_is_shown_with_consent : forall author guest latest ask,
+  shown_answer author guest latest = Some ask ->
+  exists t, latest = Some t /\ tu_ask t = ask /\ tu_guest t = guest
+            /\ tu_answered t = true /\ tu_shared t = true.
+Proof.
+  intros author guest latest ask H. unfold shown_answer in H.
+  destruct latest as [t |]; [| discriminate H].
+  destruct (String.eqb (tu_host t) author && String.eqb (tu_guest t) guest
+            && tu_answered t && tu_shared t) eqn:E; [| discriminate H].
+  injection H as H. apply andb_true_iff in E. destruct E as [E Es].
+  apply andb_true_iff in E. destruct E as [E Ea].
+  apply andb_true_iff in E. destruct E as [_ Eg].
+  apply String.eqb_eq in Eg. exists t. split; [reflexivity |].
+  split; [exact H |]. split; [exact Eg |]. split; [exact Ea | exact Es].
+Qed.
+
+(** ---- An answer that an editor read ---- *)
+
+Definition equals (value : string) (kept : option string) : bool :=
+  match kept with
+  | Some v => String.eqb v value
+  | None => false
+  end.
+
+(** What the editor accepted of a guest's answer to one question. *)
+Record answer := {
+  an_script : script;
+  an_editor : option string;
+  an_ask : string;
+  an_words : option string;
+  an_piece : option string   (* the recording that was queued for it *)
+}.
+
+(** Whether this piece says the words that somebody else accepted. *)
+Definition says_what_was_accepted (ask guest piece words : string)
+  (a : answer) : bool :=
+  match sc_state (an_script a) with
+  | Queued =>
+      accepted (an_script a) && String.eqb (sc_author (an_script a)) guest
+      && match an_editor a with
+         | Some e => negb (String.eqb e guest)
+         | None => false
+         end
+      && String.eqb (an_ask a) ask && equals piece (an_piece a)
+      && equals words (an_words a)
+  | In_review | Sent_back | Cancelled => false
+  end.
+
+Theorem an_answer_is_heard_as_accepted : forall ask guest piece words a,
+  says_what_was_accepted ask guest piece words a = true ->
+  sc_decision (an_script a) = Some Approve /\ an_editor a <> Some guest
+  /\ an_ask a = ask /\ an_words a = Some words.
+Proof.
+  intros ask guest piece words a H. unfold says_what_was_accepted in H.
+  destruct (sc_state (an_script a)); try discriminate H.
+  apply andb_true_iff in H. destruct H as [H Hw].
+  apply andb_true_iff in H. destruct H as [H _].
+  apply andb_true_iff in H. destruct H as [H Hk].
+  apply andb_true_iff in H. destruct H as [H He].
+  apply andb_true_iff in H. destruct H as [H _].
+  split.
+  { unfold accepted in H.
+    destruct (sc_decision (an_script a)) as [d |]; [| discriminate H].
+    destruct d; [reflexivity | discriminate H | discriminate H]. }
+  split.
+  { destruct (an_editor a) as [e |]; [| discriminate He].
+    apply negb_true_iff in He. apply String.eqb_neq in He.
+    intros E. injection E as E. exact (He E). }
+  split; [apply String.eqb_eq; exact Hk |].
+  unfold equals in Hw. destruct (an_words a) as [v |]; [| discriminate Hw].
+  apply String.eqb_eq in Hw. rewrite Hw. reflexivity.
+Qed.
+
+(** The author and the editor of an answer may be reminded of it. *)
+Definition may_recall (reader guest : string) (a : answer) : bool :=
+  String.eqb reader guest || equals reader (an_editor a).
+
+(** ---- News in the queue ---- *)
+
+(** One piece that waits, and whether it reads a story of the newsroom. *)
+Record waiting := {
+  wt_speaker : option string;
+  wt_news : bool
+}.
+
+(** Whether nothing waits but news. With [host], news that they read count as
+    their own words. *)
+Definition only_news (host : option string) (queue : list waiting) : bool :=
+  forallb (fun w =>
+    wt_news w
+    && match host with
+       | Some h => negb (equals h (wt_speaker w))
+       | None => true
+       end) queue.
+
+Theorem no_words_of_the_presenter_wait : forall h queue w,
+  only_news (Some h) queue = true -> In w queue ->
+  wt_news w = true /\ wt_speaker w <> Some h.
+Proof.
+  intros h queue w H Hin. unfold only_news in H.
+  rewrite forallb_forall in H. specialize (H w Hin). cbn beta iota in H.
+  apply andb_true_iff in H. destruct H as [Hn Hs]. split; [exact Hn |].
+  intros E. rewrite E in Hs. unfold equals in Hs. cbn beta iota in Hs.
+  rewrite String.eqb_refl in Hs. discriminate Hs.
+Qed.

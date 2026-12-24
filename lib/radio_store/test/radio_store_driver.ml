@@ -1,6 +1,6 @@
 (* Does to the records in a folder what each line of its input says, and answers
    each with a line.
-   addons/tests/test_radio_{store,catalog,shifts,signals,panel,listeners,news}_in_ocaml.py
+   addons/tests/test_radio_{store,catalog,shifts,signals,panel,listeners,news,scripts}_in_ocaml.py
    have the Python station do the same and compare the answers and the files. *)
 
 module Channels = Radio_store.Channels
@@ -184,7 +184,7 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     let* station = Result.bind (Config.load file) (Channels.on_air db) in
     let* instants = Masc_result_list.map whole instants in
     Result.map (fun fields -> `Assoc fields) (Radio_station.Inspect.meaning station instants)
-  | request -> Radio_news_requests.act db request
+  | request -> Radio_script_requests.act db request
 
 let rec answer db = match In_channel.input_line stdin with
   | None -> ()

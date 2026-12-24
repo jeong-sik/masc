@@ -110,7 +110,7 @@ class Station(signals.Station):
         store, review = self.store, ask["reply_review_id"]
         right = review == (identity("panel-reply-review", ask["id"]) if review else None)
         store.db.execute("UPDATE panel_asks SET id = ?, reply_review_id = ? WHERE id = ?",
-                         (name, f"review {name}" if review else None, ask["id"]))
+                         (name, identity("review", name) if review else None, ask["id"]))
         return {"right": right, "turn": turn(store.get_panel_ask(name))}
 
     def ask(self, name: str) -> dict:

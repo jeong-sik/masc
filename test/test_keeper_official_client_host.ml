@@ -2937,7 +2937,7 @@ let test_loading_plan_names_the_on_demand_tools () =
   check bool "no declaration keeps a tool on demand" true
     (is_on_demand Host.All_on_demand "masc_board_post");
   let declared =
-    Host.Declared { on_demand = [ "masc_board_post" ]; result_bounds = [] }
+    Host.declared_plan ~on_demand:[ "masc_board_post" ] ~result_bounds:[]
   in
   check bool "a named tool loads on demand" true
     (is_on_demand declared "masc_board_post");
@@ -2955,10 +2955,9 @@ let test_result_bound_follows_the_bundle_bounds () =
     | Runtime_official_client_tool.Unbounded -> None
   in
   let declared =
-    Host.Declared
-      { on_demand = [ "unbounded__search" ]
-      ; result_bounds = [ "keeper_task_done", 16384 ]
-      }
+    Host.declared_plan
+      ~on_demand:[ "unbounded__search" ]
+      ~result_bounds:[ "keeper_task_done", 16384 ]
   in
   check (option int) "no declaration bounds nothing" None
     (bound Host.All_on_demand "keeper_task_done");

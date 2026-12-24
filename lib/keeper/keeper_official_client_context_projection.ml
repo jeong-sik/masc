@@ -586,8 +586,11 @@ let carried_summaries ~turn_observation ?composed_context messages =
     })
 ;;
 
+(* Encoding and hashing the carried context is CPU work over immutable
+   messages, for this and [resume_prompt]. *)
 let start_held_context ~turn_observation ?composed_context messages =
-  held_of_carried (carried_context ~turn_observation ~composed_context messages)
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    held_of_carried (carried_context ~turn_observation ~composed_context messages))
 ;;
 
 (* Blocks sent together read as one carrier, as they do on a start. *)
@@ -922,8 +925,8 @@ let rec rendered_messages = function
   | sent :: rest -> (sent_item sent).message :: rendered_messages rest
 ;;
 
-let resume_prompt ~goal ~held ~turn_observation ?composed_context
-    ?(system_observations_in_developer = []) messages =
+let compose_resume_prompt ~goal ~held ~turn_observation ~composed_context
+    ~system_observations_in_developer messages =
   let carried = carried_context ~turn_observation ~composed_context messages
     |> List.filter (fun item -> match item.source with
       | Issued_system_observation block ->
@@ -1058,7 +1061,13 @@ let resume_prompt ~goal ~held ~turn_observation ?composed_context
   { prompt; held_context
   ; unchanged_sections = List.concat_map sent_unchanged sent
   ; partly_held_sections = List.concat_map (fun sent -> List.map fst (sent_held_rows sent)) sent }
+;;
 
+let resume_prompt ~goal ~held ~turn_observation ?composed_context
+    ?(system_observations_in_developer = []) messages =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    compose_resume_prompt ~goal ~held ~turn_observation ~composed_context
+      ~system_observations_in_developer messages)
 ;;
 
 let last_tool_results messages =

@@ -1118,9 +1118,10 @@ let start_range_projection ~input_source ?argument_projection
     (fun observe ->
        observe selected.selected_front
          ~transmitted_bytes:
-           (List.fold_left
-              (fun total message -> total + measure_message_bytes message)
-              0 selected.selected_messages)
+           (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+              List.fold_left
+                (fun total message -> total + measure_message_bytes message)
+                0 selected.selected_messages))
          ~place:
            (Keeper_request_start.place source_openings
               ~first_atom:
@@ -1130,10 +1131,11 @@ let start_range_projection ~input_source ?argument_projection
 ;;
 
 let render_start_messages ~started_at messages =
-  messages
-  |> List.map (fun (message : Agent_core.Types.message) ->
-    history_role_label message.role ^ encode_start_message ~started_at message)
-  |> String.concat "\n\n"
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    messages
+    |> List.map (fun (message : Agent_core.Types.message) ->
+      history_role_label message.role ^ encode_start_message ~started_at message)
+    |> String.concat "\n\n")
 ;;
 
 type framed_delivery =
@@ -1383,18 +1385,34 @@ type dynamic_tool = Runtime_official_client_tool.dynamic_tool =
   ; call : call_id:string -> Yojson.Safe.t -> dynamic_tool_result
   }
 
+module Tool_name_set = Set.Make (String)
+module Tool_name_map = Map.Make (String)
+
+(* Every tool of the turn is looked up in both, so they are keyed by name. *)
 type loading_plan =
   | All_on_demand
-  | Declared of
-      { on_demand : string list
-      ; result_bounds : (string * int) list
-      }
+  | Declared of declared_loading
+
+and declared_loading =
+  { on_demand : Tool_name_set.t
+  ; result_bounds : int Tool_name_map.t
+  }
+
+let declared_plan ~on_demand ~result_bounds =
+  Declared
+    { on_demand = Tool_name_set.of_list on_demand
+    ; result_bounds =
+        List.fold_right
+          (fun (name, bytes) bounds -> Tool_name_map.add name bytes bounds)
+          result_bounds Tool_name_map.empty
+    }
+;;
 
 let loading_of_plan plan name : Runtime_official_client_tool.loading =
   match plan with
   | All_on_demand -> Runtime_official_client_tool.On_demand
   | Declared { on_demand; result_bounds = _ } ->
-    if List.mem name on_demand
+    if Tool_name_set.mem name on_demand
     then Runtime_official_client_tool.On_demand
     else Runtime_official_client_tool.Upfront
 ;;
@@ -1403,7 +1421,7 @@ let result_bound_of_plan plan name : Runtime_official_client_tool.result_bound =
   match plan with
   | All_on_demand -> Runtime_official_client_tool.Unbounded
   | Declared { on_demand = _; result_bounds } ->
-    (match List.assoc_opt name result_bounds with
+    (match Tool_name_map.find_opt name result_bounds with
      | Some bytes -> Runtime_official_client_tool.Bounded_bytes bytes
      | None -> Runtime_official_client_tool.Unbounded)
 ;;

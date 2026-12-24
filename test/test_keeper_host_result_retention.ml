@@ -1293,8 +1293,8 @@ let test_results_asked_before_a_write_both_list_the_row () = with_workspace (fun
 
 let test_a_result_the_block_would_push_past_its_bound_goes_out_as_it_was () = with_workspace (fun base_path ->
   let rows = [arrived_row ~arrival:1L ~arrived_at:(after_projection ()) "background-run"] in
-  let loading_plan = Host.Declared
-    {on_demand=[]; result_bounds=["CompleteEffect", String.length marker + 5]} in
+  let loading_plan = Host.declared_plan ~on_demand:[]
+    ~result_bounds:["CompleteEffect", String.length marker + 5] in
   let tool = project ~loading_plan ~read_arrived:(fun () -> Ok rows)
     ~base_path ~stop:None ~terminal_error:(ref None) (fun _ -> returned ()) in
   let result = tool.call ~call_id:"bounded" (`Assoc []) in
@@ -1336,7 +1336,8 @@ let test_the_bound_is_judged_on_the_text_the_client_receives () = with_workspace
     let tool = project ~loading_plan ~read_arrived:(fun () -> Ok rows)
       ~base_path ~stop:None ~terminal_error:(ref None) (fun _ -> returned ()) in
     tool.call ~call_id (`Assoc []) in
-  let bounded limit = Host.Declared {on_demand=[]; result_bounds=["CompleteEffect", limit]} in
+  let bounded limit =
+    Host.declared_plan ~on_demand:[] ~result_bounds:["CompleteEffect", limit] in
   let full = String.length (call Host.All_on_demand "unbounded").content in
   check string "one byte under the repaired length: left alone" marker
     (call (bounded (full - 1)) "one-under").content;

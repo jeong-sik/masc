@@ -31,6 +31,8 @@ val execute : Executor_state.t -> Cmd.t -> unit
     saves through its revision-checked runtime config route.
     {!Cmd.Edit_keeper_toml} only launches [$EDITOR] and writes local TOML when
     the server is on a loopback host or an owned local server is running.
+    It replaces only the text it opened: a file changed meanwhile stays as it
+    is, and the next launch brings the draft back beside it.
     Remote [--url] sessions refuse local TOML edits and emit an error
     {!Msg.Reply_action_ack}; {!Cmd.Edit_wiki_page} always uses HTTP GET/PUT
     with CAS and works on both local and remote servers. *)

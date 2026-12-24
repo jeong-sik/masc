@@ -93,6 +93,8 @@ let as_much_as_fits ?id ~max_reply_bytes port whole =
 let too_long =
   { code = Unavailable; message = "The answer does not fit one reply. Read the song before you ask for a change again." }
 
+let too_long_to_read = { code = Invalid; message = "What was asked for does not fit one reply" }
+
 (* [Done] is never said of these: {!Laws.told} says it only of what was done. *)
 let not_done port (outcome : Laws.outcome) why = match outcome with
   | Nothing_happened -> failed port "failed_before_effect" Tool_result.Proven_pre_effect why
@@ -105,7 +107,8 @@ let tell ?id ~max_reply_bytes port doing heard =
     let answer = done_ port (as_much_as_fits ?id ~max_reply_bytes port whole) in
     (match Laws.told doing Laws.Said_done (Lane_worker_reply.bytes ?id answer <= max_reply_bytes) with
      | Laws.Done -> answer
-     | (Laws.Nothing_happened | Laws.Nobody_knows) as outcome -> not_done port outcome too_long)
+     | Laws.Nothing_happened -> not_done port Laws.Nothing_happened too_long_to_read
+     | Laws.Nobody_knows -> not_done port Laws.Nobody_knows too_long)
   | Did_not why -> not_done port (told Laws.Said_not_done) why
   | Unsure why -> not_done port (told Laws.Said_unsure) why
   | No_word why -> not_done port (told Laws.Said_nothing) why

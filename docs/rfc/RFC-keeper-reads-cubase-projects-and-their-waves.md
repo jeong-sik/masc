@@ -47,8 +47,8 @@ related: []
 - `addons/music-studio/lane.toml` 12행이 도구 일곱 개를 내보낸다.
   - 내보내는 도구: `music_projects`, `music_inspect`, `music_read_notes`, `music_add_phrase`, `music_edit_audio`, `music_get_arrangement`, `music_propose_arrangement`.
   - 응답 한도는 256 KiB 다(22행).
-- 도구 schema 와 설명은 `addons/music-studio/server.py` 76~91행의 `EXPORTS` 에 있다.
-- worker 는 Keeper 호출을 받으면 권한 DB(`keeper_access.py`)에서 그 Keeper 가 그 프로젝트를 초대받았는지 본다. 그다음 Node 자식 `studio-action.mjs` 에 넘긴다.
+- 도구 schema 와 설명은 `lib/music_studio_worker/music_studio_tools.ml` 에 있다.
+- worker 는 Keeper 호출을 받으면 권한 DB(`lib/music_studio_worker/music_studio_access.ml`)에서 그 Keeper 가 그 프로젝트를 초대받았는지 본다. 그다음 Node 자식 `studio-action.mjs` 에 넘긴다.
 - `studio-action.mjs` 의 `project`(38~50행)가 Keeper 가 보는 모양을 만든다.
   - WAV 프로젝트는 sample rate, channels, frames, edit 만 낸다(39~42행). 파형은 내지 않는다.
   - 다른 프로젝트는 트랙과 음표 수를 낸다.
@@ -84,7 +84,7 @@ related: []
 
 ### 1.5 편곡 요청 (#57125)
 
-- 음악가가 트랙에서 마디 구간을 고르고 Keeper 와 지시를 적는다. 그러면 operator `request_arrangement` 가 요청을 저장한다(`arrangement_requests.py`).
+- 음악가가 트랙에서 마디 구간을 고르고 Keeper 와 지시를 적는다. 그러면 operator `request_arrangement` 가 요청을 저장한다(`lib/music_studio_worker/music_studio_arrangements.ml`).
 - Keeper 는 `music_get_arrangement` 로 구간의 음표, 템포·박자, 마디를 읽는다. 그리고 `music_propose_arrangement` 로 새 멜로디 MIDI 파트 하나를 낸다.
 - 음악가는 원곡 구간과 제안을 넣은 구간을 들어 본 뒤 적용하거나 버린다.
 - audio 프로젝트와 native MIDI 는 거절한다. CPR 은 라이브러리에 없어서 걸 수 없다.

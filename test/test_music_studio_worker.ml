@@ -296,7 +296,8 @@ let a_change_whose_answer_is_too_long_is_in_doubt songs =
   let studio = a_studio () in
   let worker = with_a_phrase ~max_reply_bytes:4000 studio songs in
   studio.saving <- (fun () -> confirmed (`Assoc [ "revision", `String (String.make 5000 'r') ]));
-  check "in doubt" "outcome_unknown" (status (musician worker "apply_arrangement" request))
+  check "in doubt" "outcome_unknown" (status (musician worker "apply_arrangement" request));
+  check "a look at it did nothing" "invalid" (code (musician worker "get_arrangement" request))
 
 let what_is_not_offered_is_refused songs =
   let studio = a_studio () in

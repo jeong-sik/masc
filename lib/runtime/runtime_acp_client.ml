@@ -300,6 +300,7 @@ type host_session_tool =
   | Plan_list
   | Mcp_tool_search
   | Session_wait
+  | Saved_result_read
   | Context_compaction
 
 type tool_call_identity =
@@ -1568,7 +1569,46 @@ let host_session_tool_of_wire ~driver (wire : tool_call_wire) =
       | Tool_unknown _ ) -> None
 ;;
 
-let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : tool_call_wire)
+(* A path a [Native_read] host may read: absolute, resolvable, and inside
+   one of its folders once resolved, so a link or [..] that leads out is
+   refused. A relative path or one that does not resolve is refused: MASC
+   cannot tell what the host would open. *)
+let read_path_within ~read_roots raw =
+  (not (Filename.is_relative raw))
+  && (not (String.contains raw '\000'))
+  &&
+  match Unix.realpath raw with
+  | exception Unix.Unix_error _ -> false
+  | canonical ->
+    List.exists
+      (fun root -> Runtime_antigravity_policy.path_is_within ~root canonical)
+      read_roots
+;;
+
+let is_file_read (wire : tool_call_wire) =
+  match wire.name with
+  | None | Some "read_file" -> Option.equal equal_tool_kind wire.kind (Some Tool_read)
+  | Some _ -> false
+;;
+
+(* A read of what the host itself saved for its session: every path the call
+   names is a file inside [saved_results_root], once links and [..] are
+   resolved. A call that names an MCP server is that server's. *)
+let reads_saved_results ~saved_results_root (wire : tool_call_wire) =
+  match saved_results_root with
+  | Some root when is_file_read wire && Option.is_none wire.meta_server_name ->
+    (match extract_schema_read_paths wire with
+     | Some (_ :: _ as paths) -> List.for_all (read_path_within ~read_roots:[ root ]) paths
+     | Some [] | None -> false)
+  | Some _ | None -> false
+;;
+
+let classify_tool_call
+      ~driver
+      ?managed_schema_root
+      ?saved_results_root
+      ?mcp_server_name
+      (wire : tool_call_wire)
   : tool_call_identity
   =
   let fallback () =
@@ -1611,6 +1651,9 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
   match host_session_tool_of_wire ~driver wire with
   | Some tool -> Host_session_tool { tool; name = wire.meta_tool_name }
   | None ->
+  if reads_saved_results ~saved_results_root wire
+  then Host_session_tool { tool = Saved_result_read; name = wire.name }
+  else
   if is_grok_use_tool
   then (
     let qualified =
@@ -1702,15 +1745,8 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
             child file inside this client's MASC-owned
             [<gemini_dir>/antigravity-cli/mcp/<server>] folder. *)
       let schema_read =
-        let allowed_read_tool_name =
-          match wire.name with
-          | None | Some "read_file" -> true
-          | Some _ -> false
-        in
         match managed_schema_root with
-        | Some (srv, schema_dir)
-          when allowed_read_tool_name
-               && Option.equal equal_tool_kind wire.kind (Some Tool_read) ->
+        | Some (srv, schema_dir) when is_file_read wire ->
           (match extract_schema_read_paths wire with
            | None -> None
            | Some paths ->
@@ -1770,8 +1806,15 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
              | Some _ | None -> fallback ()))))
 ;;
 
-let classify_tool_call_json ~driver ?managed_schema_root ?mcp_server_name json =
-  parse_tool_call_wire json |> classify_tool_call ~driver ?managed_schema_root ?mcp_server_name
+let classify_tool_call_json
+      ~driver
+      ?managed_schema_root
+      ?saved_results_root
+      ?mcp_server_name
+      json
+  =
+  parse_tool_call_wire json
+  |> classify_tool_call ~driver ?managed_schema_root ?saved_results_root ?mcp_server_name
 ;;
 
 let is_acp_image_generation_tool_name raw =
@@ -1820,22 +1863,6 @@ let is_host_image_generation_call = function
   | Mcp_tool _
   | Managed_mcp_schema_read _
   | Host_session_tool _ -> false
-;;
-
-(* A path a [Native_read] host may read: absolute, resolvable, and inside
-   one of its folders once resolved, so a link or [..] that leads out is
-   refused. A relative path or one that does not resolve is refused: MASC
-   cannot tell what the host would open. *)
-let read_path_within ~read_roots raw =
-  (not (Filename.is_relative raw))
-  && (not (String.contains raw '\000'))
-  &&
-  match Unix.realpath raw with
-  | exception Unix.Unix_error _ -> false
-  | canonical ->
-    List.exists
-      (fun root -> Runtime_antigravity_policy.path_is_within ~root canonical)
-      read_roots
 ;;
 
 (* A [think] call reads nothing. A read or search call is allowed when it
@@ -1891,7 +1918,8 @@ let should_allow_tool_call
      the host's session tools, which a Grok turn needs before any MCP call. *)
   let is_host_session_tool = function
     | Host_session_tool
-        { tool = Plan_list | Mcp_tool_search | Session_wait | Context_compaction
+        { tool =
+            Plan_list | Mcp_tool_search | Session_wait | Saved_result_read | Context_compaction
         ; name = _
         } -> true
     | Mcp_tool _ | Managed_mcp_schema_read _ | Native_tool _ -> false
@@ -1954,7 +1982,14 @@ type host_saved_key =
   | By_tool_call of string
   | By_path of string
 
-let parse_session_update_with ~driver ?managed_schema_root ?mcp_server_name ?merged_wire params =
+let parse_session_update_with
+      ~driver
+      ?managed_schema_root
+      ?saved_results_root
+      ?mcp_server_name
+      ?merged_wire
+      params
+  =
   let update =
     match json_field "update" params with
     | Some u -> u
@@ -1995,7 +2030,9 @@ let parse_session_update_with ~driver ?managed_schema_root ?mcp_server_name ?mer
       |> Option.map parse_tool_status
       |> Option.value ~default:Tool_pending
     in
-    let identity = classify_tool_call ~driver ?managed_schema_root ?mcp_server_name wire in
+    let identity =
+      classify_tool_call ~driver ?managed_schema_root ?saved_results_root ?mcp_server_name wire
+    in
     Some
       (Tool_call_started
          { tool_call_id = wire.tool_call_id
@@ -2013,7 +2050,14 @@ let parse_session_update_with ~driver ?managed_schema_root ?mcp_server_name ?mer
     let raw_output = json_field "rawOutput" update in
     let identity =
       if tool_call_wire_has_identity_fields wire
-      then Some (classify_tool_call ~driver ?managed_schema_root ?mcp_server_name wire)
+      then
+        Some
+          (classify_tool_call
+             ~driver
+             ?managed_schema_root
+             ?saved_results_root
+             ?mcp_server_name
+             wire)
       else None
     in
     (* Only collect generated images from native image-generation tools; never
@@ -2644,39 +2688,86 @@ let create_isolated_workspace ~sw ?(prefix = "acp") () =
   Ok dir
 ;;
 
-let prepare_antigravity_gemini_dir ~oauth_source ~mcp_server ~cwd ~native_posture =
-  (* PID-tag temp dir so Orphan_hygiene_sweep reaps dead-PID leftovers on boot
-     while never deleting a live persistent ACP session's --gemini-dir (>24h).
-     Canonicalize via [Unix.realpath] so macOS [/var] vs [/private/var] aliases
-     match Antigravity's own canonicalized paths in settings and locations. *)
-  let* dir =
-    try
-      let raw_dir = Runtime_process_folder.create ~purpose:"agy-acp" in
-      try Ok (Unix.realpath raw_dir) with
-      | Unix.Unix_error (err, fn, arg) ->
-        (try Fs_compat.remove_tree raw_dir with Sys_error _ | Unix.Unix_error _ -> ());
-        Error
-          (Invalid_config
-             (Printf.sprintf
-                "failed to canonicalize Antigravity --gemini-dir (%s: %s %s)"
-                (Unix.error_message err)
-                fn
-                arg))
-    with
-    | Sys_error detail ->
-      Error (Invalid_config ("failed to create Antigravity --gemini-dir: " ^ detail))
+(* The [--gemini-dir] of one Antigravity host: a folder made for it, or its
+   Keeper's own, whose conversations a later host resumes. *)
+type gemini_dir =
+  | Made_gemini_dir of string
+  | Kept_gemini_dir of Runtime_antigravity_kept_dir.t
+
+let gemini_dir_path = function
+  | Made_gemini_dir dir -> dir
+  | Kept_gemini_dir kept -> Runtime_antigravity_kept_dir.dir kept
+;;
+
+(* Calls [remove] once with the paths that go with the host. *)
+let with_gemini_dir_leftovers gemini_dir remove =
+  match gemini_dir with
+  | None -> remove []
+  | Some (Made_gemini_dir dir) -> remove [ dir ]
+  | Some (Kept_gemini_dir kept) -> Runtime_antigravity_kept_dir.leave kept remove
+;;
+
+(* PID-tag temp dir so Orphan_hygiene_sweep reaps dead-PID leftovers on boot
+   while never deleting a live persistent ACP session's --gemini-dir (>24h).
+   Canonicalize via [Unix.realpath] so macOS [/var] vs [/private/var] aliases
+   match Antigravity's own canonicalized paths in settings and locations. *)
+let make_gemini_dir () =
+  try
+    let raw_dir = Runtime_process_folder.create ~purpose:"agy-acp" in
+    try Ok (Unix.realpath raw_dir) with
     | Unix.Unix_error (err, fn, arg) ->
+      (try Fs_compat.remove_tree raw_dir with Sys_error _ | Unix.Unix_error _ -> ());
       Error
         (Invalid_config
            (Printf.sprintf
-              "failed to create Antigravity --gemini-dir (%s: %s %s)"
+              "failed to canonicalize Antigravity --gemini-dir (%s: %s %s)"
               (Unix.error_message err)
               fn
               arg))
+  with
+  | Sys_error detail ->
+    Error (Invalid_config ("failed to create Antigravity --gemini-dir: " ^ detail))
+  | Unix.Unix_error (err, fn, arg) ->
+    Error
+      (Invalid_config
+         (Printf.sprintf
+            "failed to create Antigravity --gemini-dir (%s: %s %s)"
+            (Unix.error_message err)
+            fn
+            arg))
+;;
+
+let take_gemini_dir dir =
+  match Runtime_antigravity_kept_dir.take dir with
+  | kept -> Ok (Kept_gemini_dir kept)
+  | exception Sys_error detail ->
+    Error (Invalid_config (Printf.sprintf "Antigravity folder %s: %s" dir detail))
+  | exception Unix.Unix_error (err, fn, arg) ->
+    Error
+      (Invalid_config
+         (Printf.sprintf
+            "Antigravity folder %s (%s: %s %s)"
+            dir
+            (Unix.error_message err)
+            fn
+            arg))
+;;
+
+(* [kept_dir] is the Keeper's own folder. Without one the host gets a folder
+   made for it. *)
+let prepare_antigravity_gemini_dir ~kept_dir ~oauth_source ~mcp_server ~cwd ~native_posture =
+  let* gemini_dir =
+    match kept_dir with
+    | Some dir -> take_gemini_dir dir
+    | None -> Result.map (fun dir -> Made_gemini_dir dir) (make_gemini_dir ())
   in
+  let dir = gemini_dir_path gemini_dir in
   let remove_dir_best_effort () =
-    try Fs_compat.remove_tree dir with
-    | Sys_error _ | Unix.Unix_error _ -> ()
+    with_gemini_dir_leftovers
+      (Some gemini_dir)
+      (List.iter (fun path ->
+         try Fs_compat.remove_tree path with
+         | Sys_error _ | Unix.Unix_error _ -> ()))
   in
   try
     let mcp_server_name = Option.map (fun (srv : mcp_http_server) -> srv.name) mcp_server in
@@ -2760,7 +2851,9 @@ let prepare_antigravity_gemini_dir ~oauth_source ~mcp_server ~cwd ~native_postur
     let config_dir = Filename.concat dir "config" in
     Unix.mkdir config_dir 0o700;
     let agy_cli_dir = Filename.concat dir "antigravity-cli" in
-    Unix.mkdir agy_cli_dir 0o700;
+    (match gemini_dir with
+     | Made_gemini_dir _ -> Unix.mkdir agy_cli_dir 0o700
+     | Kept_gemini_dir _ -> ());
     let settings_path = Filename.concat agy_cli_dir "settings.json" in
     write_private_file_0600 settings_path (Yojson.Safe.pretty_to_string settings_json);
     let managed_schema_root =
@@ -2785,7 +2878,7 @@ let prepare_antigravity_gemini_dir ~oauth_source ~mcp_server ~cwd ~native_postur
          let dest = Filename.concat agy_cli_dir "antigravity-oauth-token" in
          write_private_file_0600 dest content)
       oauth_bytes_opt;
-    Ok (dir, managed_schema_root)
+    Ok (gemini_dir, managed_schema_root)
   with
   | Eio.Cancel.Cancelled _ as exn ->
     Eio.Cancel.protect remove_dir_best_effort;
@@ -2915,6 +3008,9 @@ type t =
   ; mutable capabilities : agent_capabilities
   ; mutable init_latency_ms : int
   ; managed_schema_root : (string * string) option
+  ; saved_results_root : string option
+    (* Where the host keeps the tool results it shows the model as a path
+       ({!Runtime_antigravity_kept_dir.brain}). *)
   ; mcp_server_name : string option
   ; mcp_server_isolation : mcp_server_isolation
   ; host_saved_media_root : string option
@@ -3262,6 +3358,7 @@ let handle_permission_request t ~id ~params =
         classify_tool_call
           ~driver:t.driver
           ?managed_schema_root:t.managed_schema_root
+          ?saved_results_root:t.saved_results_root
           ?mcp_server_name
           effective_wire
       in
@@ -3405,6 +3502,7 @@ let dispatch_incoming_message t msg =
       parse_session_update_with
         ~driver:t.driver
         ?managed_schema_root:t.managed_schema_root
+        ?saved_results_root:t.saved_results_root
         ?mcp_server_name
         ?merged_wire
         params
@@ -3777,14 +3875,14 @@ let build_argv
       ?native_posture
       ?mcp_server
       (config : config)
-      ~temp_gemini_dir
+      ~gemini_dir
   =
   let profile = profile_of_driver config.driver in
   let base_args = if config.args <> [] then config.args else profile.default_args in
   match config.driver with
   | Antigravity ->
     let gemini_args =
-      match temp_gemini_dir with
+      match gemini_dir with
       | Some dir -> [ "--gemini-dir"; dir ]
       | None -> []
     in
@@ -3847,7 +3945,7 @@ let read_ndjson_line ~max_bytes reader =
 ;;
 
 let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use
-    ?muse_home ?(keeps_session = false) ?(remove_with_host = []) ?(on_host_event = ignore) () =
+    ?kept_home ?(keeps_session = false) ?(remove_with_host = []) ?(on_host_event = ignore) () =
   let profile = profile_of_driver config.driver in
   if String.trim config.cli_path = ""
   then Error (Invalid_config "cli_path must be non-empty")
@@ -3868,12 +3966,13 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
             "ACP driver %s takes no compaction point; leave agent-compaction-threshold unset"
             (driver_to_string config.driver)))
   else (
-    let* temp_gemini_dir, managed_schema_root =
+    let* gemini_dir, managed_schema_root =
       match profile.mcp_wiring with
       | Gemini_dir_mcp_config ->
         Result.map
-          (fun (dir, schema_root) -> Some dir, schema_root)
+          (fun (folder, schema_root) -> Some folder, schema_root)
           (prepare_antigravity_gemini_dir
+             ~kept_dir:kept_home
              ~oauth_source:config.oauth_source
              ~mcp_server
              ~cwd:config.cwd
@@ -3884,11 +3983,10 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
     let stderr_secrets = stderr_secrets_of_mcp_server mcp_server in
     let gemini_dir_cleaned = Atomic.make false in
     (* For a start that ends before its host is spawned, and at [sw]'s end;
-       once a host was spawned, its reaper removes the folder first. *)
+       once a host was spawned, its reaper removes what goes with it first. *)
     let cleanup_gemini_dir () =
       if Atomic.compare_and_set gemini_dir_cleaned false true
-      then
-        Option.iter (fun dir -> remove_host_folders_at_release [ dir ]) temp_gemini_dir
+      then with_gemini_dir_leftovers gemini_dir remove_host_folders_at_release
     in
     Eio.Switch.on_release sw cleanup_gemini_dir;
     let server_env = Unix.environment () in
@@ -3944,7 +4042,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
         (* A Keeper's host gets its Keeper's HOME, kept across starts; any
            other host an empty one that goes with it. *)
         let* home, made_home =
-          match muse_home with
+          match kept_home with
           | Some home -> Ok (home, None)
           | None ->
             Result.map
@@ -4054,7 +4152,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
         ?native_posture
         ?mcp_server
         { config with cli_path = resolved_cli_path; args = host_args }
-        ~temp_gemini_dir
+        ~gemini_dir:(Option.map gemini_dir_path gemini_dir)
     in
     let started_at = Time_compat.now () in
     let close_promise, resolve_close = Eio.Promise.create () in
@@ -4063,12 +4161,10 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
       if Atomic.compare_and_set close_signalled false true
       then Eio.Promise.resolve resolve_close ()
     in
-    (* Every folder made for this host: removed once its child is reaped,
-       before the host is told ended, so a caller that waits for the reap
-       also learns what stayed. *)
-    let host_folders =
-      Option.to_list temp_gemini_dir @ Option.to_list made_home @ remove_with_host
-    in
+    (* What goes with this host is removed once its child is reaped, before
+       the host is told ended, so a caller that waits for the reap also
+       learns what stayed. *)
+    let host_folders = Option.to_list made_home @ remove_with_host in
     let reaped_promise, resolve_reaped = Eio.Promise.create () in
     (* The reap is resolved even when [on_host_event] raises, so no close
        waits out [reap_wait_seconds] for a host that ended. A removal that
@@ -4078,7 +4174,8 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
       let { folders = removed; raised } =
         Eio.Cancel.protect (fun () ->
           Atomic.set gemini_dir_cleaned true;
-          remove_host_folders host_folders)
+          with_gemini_dir_leftovers gemini_dir (fun leftovers ->
+            remove_host_folders (leftovers @ host_folders)))
       in
       Fun.protect
         ~finally:(fun () -> ignore (Eio.Promise.try_resolve resolve_reaped removed : bool))
@@ -4144,6 +4241,10 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
                       }
                   ; init_latency_ms = 0
                   ; managed_schema_root
+                  ; saved_results_root =
+                      Option.map
+                        (fun folder -> Runtime_antigravity_kept_dir.brain (gemini_dir_path folder))
+                        gemini_dir
                   ; mcp_server_name
                   ; mcp_server_isolation
                   ; host_saved_media_root

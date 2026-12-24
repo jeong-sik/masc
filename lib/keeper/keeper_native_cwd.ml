@@ -61,6 +61,7 @@ let private_workspaces = function
 
 let codex_homes = "codex-homes"
 let muse_homes = "muse-homes"
+let antigravity_dirs = "antigravity-dirs"
 
 let client_label = function
   | Codex_app_server -> "Codex"
@@ -197,6 +198,12 @@ let muse_home ~config_dir ~base_path ~keeper_name =
     private_folder ~config_dir ~base_path ~keeper_name ~what:"Muse home" ~folder:muse_homes)
 ;;
 
+let antigravity_dir ~config_dir ~base_path ~keeper_name =
+  catching_file_errors (fun () ->
+    private_folder ~config_dir ~base_path ~keeper_name ~what:"Antigravity folder"
+      ~folder:antigravity_dirs)
+;;
+
 let muse_empty_workspace ~temp_dir ~base_path ~keeper_name =
   catching_file_errors (fun () ->
     let name =
@@ -228,4 +235,30 @@ let base_folder ~config_dir ~canonical_base =
                 Filename.concat
                 root
                 [ official_clients_dirname; sha256_hex canonical_base ])))
+;;
+
+let antigravity_dir_path ~config_dir ~canonical_base ~keeper_name =
+  base_folder ~config_dir ~canonical_base
+  |> Result.map
+       (Option.map (fun base ->
+          List.fold_left Filename.concat base [ antigravity_dirs; sha256_hex keeper_name ]))
+;;
+
+let antigravity_dirs_made ~config_dir ~canonical_base =
+  Result.bind (base_folder ~config_dir ~canonical_base) (function
+    | None -> Ok []
+    | Some base ->
+      let parent = Filename.concat base antigravity_dirs in
+      catching_file_errors (fun () ->
+        if not (Sys.file_exists parent)
+        then Ok []
+        else
+          Sys.readdir parent
+          |> Array.to_list
+          |> List.map (Filename.concat parent)
+          |> List.filter (fun dir ->
+            match Unix.lstat dir with
+            | stat -> stat.Unix.st_kind = Unix.S_DIR
+            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false)
+          |> Result.ok))
 ;;

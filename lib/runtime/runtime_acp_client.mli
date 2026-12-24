@@ -547,9 +547,13 @@ type host_session_tool =
   | Session_wait
       (** Waits for time to pass or for the session's next input: Mistral Vibe
           [self.sleep] and [self.wait]. *)
+  | Saved_result_read
+      (** Reads back a tool result the host saved in its own folder and showed
+          the model as a path: Antigravity [read_file] inside
+          {!Runtime_antigravity_kept_dir.brain}. *)
   | Context_compaction
       (** The host puts a summary in place of what the session held. The model
-          calls the three tools above; the host does this one on its own, so it
+          calls the four tools above; the host does this one on its own, so it
           does not show that the model answered. Mistral Vibe marks it in
           [_meta.checkpoint_kind]. Muse Code marks it only in its journal
           ({!Runtime_muse_session_log.compaction_calls}), which {!prompt} reads
@@ -573,7 +577,9 @@ type tool_call_identity =
               for a compaction. *)
       }
       (** Recognized only from the host's structured name under a driver
-          that has such tools, with no kind, [think] or [other]. A policy that
+          that has such tools, with no kind, [think] or [other]; a
+          [Saved_result_read] from the paths it names, with kind [read]. A
+          policy that
           admits MASC's MCP tools admits it; [Allow_host_image_generation]
           and [Deny_all] do not. *)
   | Native_tool of
@@ -959,7 +965,7 @@ val start
   -> ?mcp_server:mcp_http_server
   -> ?native_posture:Runtime_native_tools.posture
   -> ?grok_host_use:Runtime_grok_home.host_use
-  -> ?muse_home:string
+  -> ?kept_home:string
   -> ?keeps_session:bool
   -> ?remove_with_host:string list
   -> ?on_host_event:(host_event -> unit)
@@ -994,7 +1000,14 @@ val start
     another policy names its use, as Fusion does. Other drivers ignore
     [grok_host_use].
 
-    A Muse Code host starts with [HOME] set to [muse_home], the Keeper's own
+    [kept_home] is the Keeper's own folder for this driver, which outlives the
+    host. An Antigravity host takes it as its [--gemini-dir] and leaves only
+    its conversations there ({!Runtime_antigravity_kept_dir}), so a later host
+    given the same folder can resume them; given none, its folder is made for
+    it and removed with it. Muse Code takes it as described next. Other
+    drivers ignore it.
+
+    A Muse Code host starts with [HOME] set to [kept_home], the Keeper's own
     folder ([Keeper_native_cwd.muse_home]), or, when none is given, to an
     empty folder made for it and removed with it. Unless its posture is
     [Native_full], {!Runtime_muse_home.share_unpacked} links that folder to a
@@ -1005,8 +1018,7 @@ val start
     {!Runtime_muse_home.variables_left_out} are removed from its environment,
     and {!Runtime_muse_home.prepare} places the links to the operator's
     sign-in in that [HOME] first; a [HOME] it cannot prepare returns
-    [Invalid_config] with nothing spawned. Other drivers ignore
-    [muse_home].
+    [Invalid_config] with nothing spawned.
 
     A Kimi Code or Mistral Vibe host saves its session in a folder made for
     this host ({!Runtime_acp_home}), so the session ends with the host. A
@@ -1015,9 +1027,11 @@ val start
     own folder, where a later start can load it. Other drivers ignore
     [keeps_session].
 
-    The folders made for one host are its [--gemini-dir] (Antigravity), the
+    The folders made for one host are the [--gemini-dir] of an Antigravity host
+    given no [kept_home] (given one, what it leaves there besides its
+    conversations), the
     [HOME] made for a Grok Build host or a Muse Code host given no
-    [muse_home], the folder a session that is not kept is saved in, and [remove_with_host],
+    [kept_home], the folder a session that is not kept is saved in, and [remove_with_host],
     folders the caller made for this host alone. Once the host's fiber has reaped the child (or never spawned
     it), they are removed, the result goes to [on_host_event] as
     [Host_ended], and only then can {!close_awaiting_reap} return it. A host
@@ -1245,7 +1259,7 @@ module For_testing : sig
     :  ?native_posture:Runtime_native_tools.posture
     -> ?mcp_server:mcp_http_server
     -> config
-    -> temp_gemini_dir:string option
+    -> gemini_dir:string option
     -> string list
   val utf8_safe_suffix : max_bytes:int -> string -> string
   val redact_stderr_text : ?extra_secrets:string list -> string -> string
@@ -1259,6 +1273,7 @@ module For_testing : sig
   val classify_tool_call_json
     :  driver:driver
     -> ?managed_schema_root:string * string
+    -> ?saved_results_root:string
     -> ?mcp_server_name:string
     -> Yojson.Safe.t
     -> tool_call_identity

@@ -35,6 +35,11 @@ val evict_if_same : 'a t -> key:key -> target:'a -> close:('a -> unit) -> unit
 
 val evict_keeper : 'a t -> keeper_name:string -> close:('a -> unit) -> unit
 
+val evict_keeper_if :
+  'a t -> keeper_name:string -> matches:('a -> bool) -> close:('a -> unit) -> unit
+(** {!evict_keeper} when the Keeper's entry [matches], which runs under the
+    registry lock. *)
+
 val evict_all : 'a t -> close:('a -> unit) -> unit
 (** Remove all entries, attempt every close, then propagate the first close
     failure with its original backtrace. *)

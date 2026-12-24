@@ -165,9 +165,14 @@ is, stays the account home; a login kept in the OS keyring
 (`cli_auth_credentials_store = "keyring"` or `"auto"`) was not tried with this
 `HOME`. The commands the Keeper runs through Codex see the same `HOME`, so
 settings they find through `HOME` (git, `gh`, `rustup`, `opam`) are not the
-operator's. When that config directory is inside the base
-path (a base path of `$HOME`), these Keepers, and every Codex Keeper, do not
-start; set
+operator's. An Antigravity Keeper's hosts all start with the same
+`--gemini-dir`, `antigravity-dirs/<SHA-256 of the Keeper name>` beside it: agy
+1.6.3 finds a conversation only in the folder it was started with. When a host
+ends, MASC leaves only the conversations there and removes the settings, the
+MCP address and the copy of the login it wrote; what a killed server left is
+removed when the next one starts. Deleting the Keeper removes the folder. When that config directory is inside the base
+path (a base path of `$HOME`), these Keepers, and every Codex and Antigravity
+Keeper, do not start; set
 `XDG_CONFIG_HOME` to a folder outside the base path. At `read` and
 `full` the host also gets the `skills-dirs` folders, and no other: Kimi as
 `--skills-dir`, Vibe as session folders, Muse and Antigravity as session
@@ -179,7 +184,8 @@ Keeper's turn with a configuration error before the host starts. At `read`
 MASC allows a native read or search the host asks about only when every path
 the call names, in `locations` or its input's path keys, is absolute and
 resolves inside the Keeper's folder or a `skills-dirs` folder; a call that
-names no path is refused. Keepers get MASC's skill catalog through
+names no path is refused. At every posture an Antigravity host may read back
+the tool results it saved in its own folder. Keepers get MASC's skill catalog through
 `keeper_skill` at every posture. `driver` is required; `account-home` is refused. Use
 `strip-env` when a host API-key variable must be removed so the client uses its
 subscription login (for example, `strip-env = ["MISTRAL_API_KEY"]` on `vibe-acp`

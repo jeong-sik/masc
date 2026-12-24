@@ -3,7 +3,7 @@ rfc: "antigravity-runs-only-on-the-acp-driver"
 title: "Antigravity Keepers run on the ACP driver alone, and the Antigravity CLI lane is removed"
 status: Draft
 created: 2026-11-25
-updated: 2026-12-13
+updated: 2026-12-24
 author: claude-main
 related: ["keeper-context-window-in-tokens"]
 ---
@@ -219,6 +219,33 @@ ACP 만의 크기 계산을 따로 두지 않는다. Agent Core 레인이 이미
 - ACP 에서 `agy` 가 메시지 뒤에 붙이는 것은 CLI 보다 길 수 있다. host 저장소의 대화형 단계에는 skill·plan 블록이 붙어 1,130~21,202 바이트인 것이 있었다. 그러면 메시지는 다 들어가도 뒤의 메타데이터가 잘리고 표시가 붙는다.
 - 단계가 정확히 192,000 바이트일 때 잘리는지는 재지 않았다. 한도는 그 1 바이트 앞에서 멈춘다.
 - `agy` 버전이 바뀌면 한도가 바뀔 수 있다. 1.3.1(2026-10-08, CLI)과 1.5.16(2026-11-25, ACP)에서는 같았다. 11-19~27 CLI 기록을 남긴 버전은 확인하지 않았다.
+
+### 4.4 Keeper 의 `--gemini-dir` 는 늘 같은 폴더다
+
+`agy` 는 `--gemini-dir` 안의 `antigravity-cli/conversations` 와 `antigravity-cli/brain` 에서만 대화를 찾는다. 프로세스마다 폴더를 새로 만들고 지우면 이어받기가 늘 거절된다. 2026-12-20~21 운영 로그에서 `session/resume` 과 `session/load` 가 19번 모두 거절됐다. 오류는 `Failed to read session …` 과 `Session not found` 다.
+
+agy 1.6.3 을 직접 띄워 잰 값이다(2026-12-24).
+
+| 두 번째 프로세스 | 이어받기 |
+|---|---|
+| 새 폴더 | 거절. 운영과 같은 오류 |
+| 같은 폴더 | 성공. 앞 대화의 암호를 답함 |
+| 같은 폴더, 첫 프로세스를 SIGKILL 하고 첫 작업 폴더를 지움, `conversations`·`brain` 만 남김 | 성공 |
+| 같은 폴더, 첫 프로세스가 아직 떠 있음 | 성공 |
+
+- Keeper 자기 턴의 host 는 `Keeper_native_cwd.antigravity_dir` 폴더를 쓴다. 검토·fork 같은 한 번 쓰는 host 는 전처럼 새 폴더를 받고, 끝나면 폴더째 지운다.
+- host 가 끝나면 그 두 폴더만 남긴다. MASC 가 쓴 설정, MCP 주소, 로그인 사본은 지운다(`Runtime_antigravity_kept_dir`).
+- 한 폴더에는 host 하나만 돈다. 새 host 를 띄우기 전에 옛 host 를 닫는다. 새 host 가 뜨지 못해도 옛 host 가 비워진 폴더에서 이어 도는 일이 없다. 닫은 host 의 프로세스가 늦게 끝나도 새 host 의 파일은 지우지 않는다.
+- 서버가 강제로 꺼지면 host 가 쓰던 파일이 남는다. 다음 서버가 뜰 때 대화만 남기고 지운다.
+- Keeper 를 지우면 폴더도 지운다. 그 전에는 대화가 쌓인다. 도구를 세 번 부른 짧은 대화 둘이 약 1MB 였다.
+
+### 4.5 큰 도구 결과는 모델이 host 의 파일에서 읽는다
+
+`agy` 는 MCP 결과가 10,240 바이트를 넘으면 내용 대신 `The output was large and was saved to: file://…/output.txt` 만 모델에 준다. 10,240 바이트는 그대로 보였고 11,000 바이트는 이 문장으로 바뀌었다(agy 1.6.3, 2026-12-24).
+
+- 그 파일은 `brain` 안에 있다. `agy` 의 `read_file` 은 묻지 않고 읽는다. MASC 도구는 Keeper 의 폴더 밖이라 거절한다(`path_outside_sandbox`).
+- `keeper.antigravity.native_none` 안내문은 `read_file` 을 쓸 두 곳으로 도구 스키마와 이 파일을 적는다.
+- `brain` 안의 읽기는 host 세션 안의 일(`Saved_result_read`)이다. 도구 스키마 읽기처럼 바깥에 남기는 것이 없으므로, 그 뒤에 실패한 턴도 다시 보낼 수 있다.
 
 ## 5. 단계
 

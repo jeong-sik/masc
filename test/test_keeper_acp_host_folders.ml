@@ -30,6 +30,16 @@ with open(cwd_marker + ".vibe-home", "w") as given:
     given.write(os.environ.get("VIBE_HOME", ""))
 with open(cwd_marker + ".home", "w") as given:
     given.write(os.environ.get("HOME", ""))
+# agy keeps its conversations and its own files in the folder it is given.
+if "--gemini-dir" in sys.argv:
+    gemini_dir = sys.argv[sys.argv.index("--gemini-dir") + 1]
+    with open(cwd_marker + ".gemini-dir", "w") as given:
+        given.write(gemini_dir)
+    for name in ("conversations", "brain", "log"):
+        folder = os.path.join(gemini_dir, "antigravity-cli", name)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "of-a-host"), "a") as written:
+            written.write("host\n")
 
 def stamp(event):
     with open(cwd_marker + ".events", "a") as log:
@@ -472,6 +482,172 @@ let test_only_a_keepers_turn_keeps_its_muse_home host_switch () =
     check bool "the Keeper's home stays" true (exists turn);
     check string "the next turn has the same one" turn
       (home_of (Keeper_history { trace_id = keeper_name })))
+;;
+
+let entries folder = Sys.readdir folder |> Array.to_list |> List.sort String.compare
+
+(* agy finds a conversation only in the folder it was started with. The
+   Keeper's own stays, holding the conversations and nothing else; a review
+   gets one that goes with its host. *)
+let test_only_a_keepers_turn_keeps_its_antigravity_folder host_switch () =
+  let keeper_name = "agy-folder" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    let folder_of input_source =
+      Eio_main.run (fun env ->
+        ignore
+          (run_turn
+             ~input_source
+             ~env
+             ~base_path
+             ~keeper_name
+             ~script
+             ~cwd_marker
+             ~lock:false
+             ~posture:Runtime_native_tools.Native_none
+             ~check_attempt:(fun (_ : Keeper_official_client_attempt.outcome) -> ())
+             host_switch));
+      let given = cwd_marker ^ ".gemini-dir" in
+      let folder = read_file given in
+      Sys.remove given;
+      folder
+    in
+    let open Keeper_request_source in
+    check bool "a review's folder goes with its host" false
+      (exists (folder_of (Sessionless Completion_review)));
+    let turn = folder_of (Keeper_history { trace_id = keeper_name }) in
+    check (list string) "what MASC wrote for the host is gone" [ "antigravity-cli" ]
+      (entries turn);
+    check (list string) "the conversations stay" [ "brain"; "conversations" ]
+      (entries (Filename.concat turn "antigravity-cli"));
+    check string "the next turn has the same folder" turn
+      (folder_of (Keeper_history { trace_id = keeper_name }));
+    check string "with the first host's conversation in it" "host\nhost\n"
+      (read_file (Filename.concat turn "antigravity-cli/conversations/of-a-host")))
+;;
+
+(* Two Antigravity hosts of a Keeper never run in the folder at once: a start
+   that fails would take the files of a host that goes on. A host of another
+   client has no part in the folder and outlives that start. *)
+let test_an_antigravity_start_that_fails ~earlier ~earlier_stays () =
+  let keeper_name = "agy-one-at-a-time" in
+  with_keeper keeper_name (fun ~config_dir ~base_path ~script ~cwd_marker ->
+    let kept_home =
+      match
+        Keeper_native_cwd.antigravity_dir ~config_dir:(Some config_dir) ~base_path ~keeper_name
+      with
+      | Ok folder -> folder
+      | Error detail -> fail detail
+    in
+    let snapshot = Eio_context.snapshot_state () in
+    Fun.protect ~finally:(fun () -> Eio_context.restore_state snapshot) @@ fun () ->
+    Eio_main.run (fun env ->
+      Eio_context.set_env env;
+      Eio.Switch.run (fun sw ->
+        let acquire ~runtime_id ~kept_home driver cli_path =
+          let config : Runtime_execution.acp_client =
+            { driver
+            ; cli_path
+            ; args = [ script; cwd_marker; "keep"; "answer" ]
+            ; strip_env = []
+            ; skills_dirs = []
+            ; model = Runtime_acp_client.keep_cli_default
+            ; effort = None
+            ; mode = None
+            ; contributor_mode = Runtime_acp_client.default_contributor_mode
+            ; oauth_source = None
+            }
+          in
+          let key : Keeper_acp_pool.key =
+            { keeper_name
+            ; runtime_id
+            ; tool_surface_sha256 = "tools"
+            ; process_config_sha256 = "config"
+            ; cwd = Keeper_acp_pool.Isolated_per_spawn
+            ; dangerously_skip_permissions = false
+            }
+          in
+          Keeper_acp_host.acquire_persistent_entry
+            ~on_initialize_error:(fun (_ : Runtime_acp_client.error) -> ())
+            ~root_sw:sw
+            ~env
+            ~proc_mgr:(Eio.Stdenv.process_mgr env)
+            ~clock:(Eio.Stdenv.clock env)
+            ~key
+            ~native_posture:Runtime_native_tools.Native_none
+            ~skills_dirs:[]
+            ~pinned_tool_specs:[]
+            ~agent_compaction:None
+            ~git_author_environment:[]
+            ~kept_home
+            ~keeps_session:(Option.is_some kept_home)
+            ~config
+        in
+        let kept_by driver =
+          if driver = Runtime_acp_client.Antigravity then Some kept_home else None
+        in
+        match acquire ~runtime_id:"first" ~kept_home:(kept_by earlier) earlier "python3" with
+        | Error error -> failf "the first host: %s" (Runtime_acp_client.error_to_string error)
+        | Ok (first : Keeper_acp_host.pool_entry) ->
+          check bool "the first host runs" true (Runtime_acp_client.is_alive first.client);
+          (match
+             acquire
+               ~runtime_id:"second"
+               ~kept_home:(Some kept_home)
+               Runtime_acp_client.Antigravity
+               (Filename.concat base_path "no-such-client")
+           with
+           | Ok (_ : Keeper_acp_host.pool_entry) -> fail "a missing client started"
+           | Error (_ : Runtime_acp_client.error) -> ());
+          check bool "it runs on after the start that failed" earlier_stays
+            (Runtime_acp_client.is_alive first.client));
+      (* The switch ends after both hosts have cleaned up. *)
+      check (list string) "only conversations are left"
+        (if earlier_stays then [] else [ "brain"; "conversations" ])
+        (entries (Filename.concat kept_home "antigravity-cli"))))
+;;
+
+(* A host whose child was not reaped in time ends while the folder holds the
+   next one's files. *)
+let test_a_replaced_host_leaves_the_files_of_the_next () =
+  let module Kept = Runtime_antigravity_kept_dir in
+  let folder = Filename.temp_dir "masc-agy-kept-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree folder) @@ fun () ->
+  Eio_main.run (fun _env ->
+    let left_by host =
+      Kept.leave host (List.map Filename.basename) |> List.sort String.compare
+    in
+    let first = Kept.take folder in
+    let second = Kept.take folder in
+    Unix.mkdir (Filename.concat folder "config") 0o700;
+    Unix.mkdir (Filename.concat folder "antigravity-cli/conversations") 0o700;
+    Unix.mkdir (Filename.concat folder "antigravity-cli/mcp") 0o700;
+    check (list string) "the replaced host takes nothing away" [] (left_by first);
+    check int "a sweep fails on nothing" 0 (List.length (Kept.sweep folder));
+    check bool "a sweep leaves the files of a host that runs" true
+      (exists (Filename.concat folder "config"));
+    check (list string) "the last one takes all but the conversations" [ "config"; "mcp" ]
+      (left_by second);
+    check (list string) "once" [] (left_by second))
+;;
+
+(* The folder's [antigravity-cli] led to the operator's own agy folder. *)
+let test_a_linked_antigravity_folder_is_refused_and_left () =
+  let module Kept = Runtime_antigravity_kept_dir in
+  let root = Filename.temp_dir "masc-agy-linked-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let folder = Filename.concat root "keeper" in
+  let operator = Filename.concat root "operator" in
+  let login = Filename.concat operator "antigravity-oauth-token" in
+  Unix.mkdir folder 0o700;
+  Unix.mkdir operator 0o700;
+  Out_channel.with_open_bin login (fun output -> output_string output "login");
+  Unix.symlink operator (Filename.concat folder "antigravity-cli");
+  Eio_main.run (fun _env ->
+    (match Kept.take folder with
+     | (_ : Kept.t) -> fail "a host took a folder that leads elsewhere"
+     | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+    check int "a sweep fails on nothing" 0 (List.length (Kept.sweep folder)));
+  check bool "the operator's login stays" true (exists login)
 ;;
 
 (* A [Native_none] host's folder that its removal cannot empty is what the
@@ -1317,6 +1493,8 @@ let () =
                 (test_a_sessionless_run_saves_in_a_home_of_its_own host_switch)
             ; test_case "only a Keeper's turn keeps its Muse Code home" `Quick
                 (test_only_a_keepers_turn_keeps_its_muse_home host_switch)
+            ; test_case "only a Keeper's turn keeps its Antigravity folder" `Quick
+                (test_only_a_keepers_turn_keeps_its_antigravity_folder host_switch)
             ; test_case "a sessionless run continues no session" `Quick
                 (test_a_sessionless_run_continues_no_session host_switch)
             ; test_case "the Keeper's folder stays" `Quick
@@ -1358,6 +1536,20 @@ let () =
      @ [ "declared folders"
          , [ test_case "declared folders stay out of private folders" `Quick
                test_declared_folders_stay_out_of_private_folders
+           ] ]
+     @ [ "an Antigravity folder"
+         , [ test_case "the earlier host ends before the next one starts" `Quick
+               (test_an_antigravity_start_that_fails
+                  ~earlier:Runtime_acp_client.Antigravity
+                  ~earlier_stays:false)
+           ; test_case "a host of another client outlives a start that fails" `Quick
+               (test_an_antigravity_start_that_fails
+                  ~earlier:Runtime_acp_client.Mistral_vibe
+                  ~earlier_stays:true)
+           ; test_case "a replaced host leaves the files of the next" `Quick
+               test_a_replaced_host_leaves_the_files_of_the_next
+           ; test_case "a link to another folder is refused and left" `Quick
+               test_a_linked_antigravity_folder_is_refused_and_left
            ] ]
      @ [ "handoff list"
          , [ test_case "a fresh start sends every turn Memory has not read" `Quick

@@ -1615,6 +1615,31 @@ let test_sweep_stale_current_tasks_aborts_on_mid_sweep_change () =
   Alcotest.(check bool) "part C pointer preserved on backlog failure" true
     (Sys.file_exists ptr_c)
 
+(* A server that is killed removes nothing, so the copy of the login its
+   Antigravity hosts used stays until the next server starts. *)
+let test_sweep_antigravity_folders_keeps_the_conversations () =
+  let base_path = fresh_dir "masc_agy_sweep_base" in
+  let config_dir = Some (fresh_dir "masc_agy_sweep_config") in
+  let folder =
+    match Masc.Keeper_native_cwd.antigravity_dir ~config_dir ~base_path ~keeper_name:"keeper" with
+    | Ok folder -> folder
+    | Error detail -> Alcotest.fail detail
+  in
+  let file name = Filename.concat folder name in
+  let login = file "antigravity-cli/antigravity-oauth-token" in
+  let address = file "config/mcp_config.json" in
+  let conversation = file "antigravity-cli/conversations/c.db" in
+  List.iter
+    (fun path ->
+       Fs_compat.mkdir_p (Filename.dirname path);
+       Fs_compat.save_file path "left")
+    [ login; address; conversation ];
+  Eio_main.run (fun _env -> SM.sweep_antigravity_folders ~config_dir ~base_path);
+  Alcotest.(check (list bool)) "the login copy and the MCP address are gone" [ false; false ]
+    (List.map Sys.file_exists [ login; address ]);
+  Alcotest.(check bool) "the conversation stays" true (Sys.file_exists conversation)
+;;
+
 let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   let temp_dir = fresh_dir "masc_temp_sweep" in
   let outside = fresh_dir "masc_temp_outside" in
@@ -2102,6 +2127,8 @@ let () =
             test_sweep_stale_current_tasks_handles_concurrent_atomic_backlog_replace;
           Alcotest.test_case "stale current_tasks sweep aborts unlink when pointer or backlog changes mid-sweep" `Quick
             test_sweep_stale_current_tasks_aborts_on_mid_sweep_change;
+          Alcotest.test_case "Antigravity folders keep only the conversations" `Quick
+            test_sweep_antigravity_folders_keeps_the_conversations;
           Alcotest.test_case "stale temp orphans respect live pids, age barrier, and symlinks" `Quick
             test_sweep_stale_temp_orphans_pid_and_age_safety;
           Alcotest.test_case "startup_sweep_orphan_hygiene completes inside Systhread_host.run without Eio effects" `Quick

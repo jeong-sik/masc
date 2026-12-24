@@ -318,12 +318,12 @@ let run_without_lifecycle
   (* As on Claude Code and Codex, a sessionless input starts a session of its
      own whatever the store holds, and settles none. Its host saves in a
      folder that goes with it, so no later host could load the session. *)
-  let* claim_session, keeps_session, muse_home =
+  let* claim_session, keeps_session, kept_home =
     match input_source with
     | Keeper_request_source.Sessionless _ -> Ok (Claim.Unsaved, false, None)
     | Keeper_request_source.Keeper_history _ ->
-      let* muse_home = Keeper_acp_host.muse_home_of_driver ~base_path ~keeper_name config.driver in
-      Ok (Claim.Saved, true, muse_home)
+      let* kept_home = Keeper_acp_host.kept_home_of_driver ~base_path ~keeper_name config.driver in
+      Ok (Claim.Saved, true, kept_home)
   in
   let* posture_notes =
     native_posture_note ~driver:config.driver native_posture
@@ -1399,7 +1399,7 @@ let run_without_lifecycle
           ~agent_compaction
           ~pinned_tool_specs
           ~git_author_environment
-          ~muse_home
+          ~kept_home
           ~keeps_session
           ~config
         |> Result.map_error start_failure
@@ -1455,7 +1455,7 @@ let run_without_lifecycle
             ~config:acp_config
             ~mcp_server
             ~native_posture
-            ?muse_home
+            ?kept_home
             ~keeps_session
             ~remove_with_host:(Keeper_acp_host.folders_made_for_host key.cwd acp_cwd)
             ~on_host_event:(Keeper_acp_host.observe_host ~keeper_name)

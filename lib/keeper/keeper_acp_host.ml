@@ -412,7 +412,7 @@ let spawn_persistent_entry
       ~pinned_tool_specs
       ~agent_compaction
       ~git_author_environment
-      ~muse_home
+      ~kept_home
       ~keeps_session
       ~(config : Runtime_execution.acp_client)
   : (pool_entry, Acp.error) result
@@ -478,7 +478,7 @@ let spawn_persistent_entry
                    ~config:acp_config
                    ~mcp_server
                    ~native_posture
-                   ?muse_home
+                   ?kept_home
                    ~keeps_session
                    ~remove_with_host:(folders_made_for_host key.cwd acp_cwd)
                    ~on_host_event:(observe_host ~keeper_name:key.keeper_name)
@@ -545,7 +545,7 @@ let acquire_persistent_entry
       ~pinned_tool_specs
       ~agent_compaction
       ~git_author_environment
-      ~muse_home
+      ~kept_home
       ~keeps_session
       ~(config : Runtime_execution.acp_client)
   : (pool_entry, Acp.error) result
@@ -562,6 +562,20 @@ let acquire_persistent_entry
   | Some entry when Acp.is_alive entry.client -> Ok entry
   | previous ->
     Option.iter (evict_entry_if_same key) previous;
+    (match config.driver, kept_home with
+     | Acp.Antigravity, Some _ ->
+       (* The next host starts in the folder an earlier Antigravity host runs in
+          and replaces its files, so that one is closed first. Its conversation
+          stays there for the next host to resume. Another client's host stays
+          until the next one has started. *)
+       Keeper_acp_pool.evict_keeper_if
+         pool
+         ~keeper_name:key.keeper_name
+         ~matches:(fun (entry : pool_entry) -> Acp.driver entry.client = Acp.Antigravity)
+         ~close:release_pool_entry
+     | Acp.Antigravity, None
+     | (Acp.Kimi_code | Acp.Mistral_vibe | Acp.Muse_code | Acp.Grok_build), (Some _ | None) ->
+       ());
     let* fresh =
       spawn_persistent_entry
         ~on_initialize_error
@@ -575,7 +589,7 @@ let acquire_persistent_entry
         ~pinned_tool_specs
         ~agent_compaction
         ~git_author_environment
-        ~muse_home
+        ~kept_home
         ~keeps_session
         ~config
     in
@@ -621,17 +635,17 @@ let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox
          Keeper_native_cwd.Acp)
 ;;
 
-(* A Muse Code Keeper's host starts with the Keeper's own HOME, kept across
-   starts so the sessions it resumes are still there ({!Keeper_native_cwd}).
-   Other drivers take none. *)
-let muse_home_of_driver ~base_path ~keeper_name (driver : Acp.driver) =
-  match driver with
-  | Acp.Muse_code ->
-    Keeper_native_cwd.muse_home
-      ~config_dir:(Env_config_core.masc_config_dir_opt ())
-      ~base_path
-      ~keeper_name
+(* A Muse Code or Antigravity Keeper's host starts with the Keeper's own
+   folder, kept across starts so the sessions it resumes are still there
+   ({!Keeper_native_cwd}). Other drivers take none. *)
+let kept_home_of_driver ~base_path ~keeper_name (driver : Acp.driver) =
+  let kept ~field make =
+    make ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~base_path ~keeper_name
     |> Result.map Option.some
-    |> Result.map_error (Keeper_acp_error.config_error ~field:"acp.muse_home")
-  | Acp.Antigravity | Acp.Kimi_code | Acp.Mistral_vibe | Acp.Grok_build -> Ok None
+    |> Result.map_error (Keeper_acp_error.config_error ~field)
+  in
+  match driver with
+  | Acp.Muse_code -> kept ~field:"acp.muse_home" Keeper_native_cwd.muse_home
+  | Acp.Antigravity -> kept ~field:"acp.antigravity_dir" Keeper_native_cwd.antigravity_dir
+  | Acp.Kimi_code | Acp.Mistral_vibe | Acp.Grok_build -> Ok None
 ;;

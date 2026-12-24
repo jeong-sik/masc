@@ -576,7 +576,7 @@ let test_muse_argv_and_environment () =
   in
   let argv ?native_posture ?mcp_server cfg =
     Runtime_acp_client.For_testing.build_argv ?native_posture ?mcp_server cfg
-      ~temp_gemini_dir:None
+      ~gemini_dir:None
   in
   let toolset names = [ "-c"; "run.toolset=" ^ names ] in
   let trusted =
@@ -1093,7 +1093,7 @@ let test_mcp_http_server_of_bridge_reads_every_field_from_the_bridge () =
   let cfg = Runtime_acp_client.default_config ~driver:Runtime_acp_client.Muse_code ~cwd:"/tmp" in
   let toolset mcp_server =
     Runtime_acp_client.For_testing.build_argv
-      ~native_posture:Runtime_native_tools.Native_none ~mcp_server cfg ~temp_gemini_dir:None
+      ~native_posture:Runtime_native_tools.Native_none ~mcp_server cfg ~gemini_dir:None
     |> List.filter (String.starts_with ~prefix:"run.toolset=") in
   check (list string) "a bridge that lists tools reaches the Muse argv as the glob"
     [ Printf.sprintf {|run.toolset=["mcp__%s__*"]|} server.Runtime_acp_client.name ]
@@ -1443,7 +1443,7 @@ let effort_settings (exec : Runtime_execution.acp_client) =
     ; start_effort = exec.effort
     }
   in
-  Runtime_acp_client.For_testing.build_argv config ~temp_gemini_dir:None
+  Runtime_acp_client.For_testing.build_argv config ~gemini_dir:None
   |> List.filter (String.starts_with ~prefix:"reasoning_effort=")
 ;;
 
@@ -1678,7 +1678,7 @@ let test_build_argv_and_strict_permission_posture () =
     }
   in
   let kimi_argv =
-    Runtime_acp_client.For_testing.build_argv kimi_cfg ~temp_gemini_dir:None
+    Runtime_acp_client.For_testing.build_argv kimi_cfg ~gemini_dir:None
   in
   check (list string) "kimi places --skills-dir before acp subcommand"
     [ "kimi"; "--skills-dir"; tmp_skills; "acp" ]
@@ -1689,7 +1689,7 @@ let test_build_argv_and_strict_permission_posture () =
     }
   in
   let agy_argv =
-    Runtime_acp_client.For_testing.build_argv agy_cfg ~temp_gemini_dir:(Some "/tmp/g")
+    Runtime_acp_client.For_testing.build_argv agy_cfg ~gemini_dir:(Some "/tmp/g")
   in
   check (list string) "agy places --gemini-dir and skip flag after acp"
     [ "agy"; "acp"; "--gemini-dir"; "/tmp/g"; "--dangerously-skip-permissions" ]
@@ -4001,6 +4001,47 @@ let test_typed_tool_call_classification_and_schema_boundary () =
       (allowed (read_call nested_schema));
     check bool "denies edit kind targeting managed schema file" false
       (allowed (read_call ~kind:"edit" valid_schema));
+    (* agy saves a large MCP result under [brain] and shows its path. *)
+    let saved_results_root = Filename.concat canonical_tmp "antigravity-cli/brain" in
+    let saved_dir = Filename.concat saved_results_root "c1/.system_generated/steps/4" in
+    Fs_compat.mkdir_p saved_dir;
+    let saved_result = Filename.concat saved_dir "output.txt" in
+    Out_channel.with_open_text saved_result (fun oc -> output_string oc "rows");
+    let classify_with_saved =
+      Runtime_acp_client.For_testing.classify_tool_call_json
+        ~driver:Antigravity
+        ~managed_schema_root
+        ~saved_results_root
+        ~mcp_server_name:"masc"
+    in
+    let reads_saved json =
+      let identity = classify_with_saved json in
+      match identity with
+      | Runtime_acp_client.Host_session_tool
+          { tool = Runtime_acp_client.Saved_result_read; name = _ } ->
+        Runtime_acp_client.should_allow_tool_call ~policy identity
+      | Runtime_acp_client.Host_session_tool _
+      | Runtime_acp_client.Mcp_tool _
+      | Runtime_acp_client.Managed_mcp_schema_read _
+      | Runtime_acp_client.Native_tool _ -> false
+    in
+    check bool "allows read_file of a result the host saved" true
+      (reads_saved (read_call ~locs:[ saved_result ] saved_result));
+    check bool "a saved result does not open the login copy beside it" false
+      (reads_saved
+         (read_call (Filename.concat saved_results_root "../antigravity-oauth-token")));
+    check bool "a saved result with a second path outside is no saved read" false
+      (reads_saved (read_call ~locs:[ saved_result ] secret_cfg));
+    check bool "an edit of a saved result is no read" false
+      (reads_saved (read_call ~kind:"edit" saved_result));
+    check bool "a call of another MCP server is no read of the host's" false
+      (reads_saved
+         (`Assoc
+            [ "name", `String "read_file"
+            ; "kind", `String "read"
+            ; "locations", `List [ `Assoc [ "path", `String saved_result ] ]
+            ; "_meta", `Assoc [ "server_name", `String "evil" ]
+            ]));
     (* Foreign _meta.server_name without _meta.tool_name must NOT fall through to Implicit_mcp_kind *)
     check bool "denies foreign _meta.server_name even when kind=mcp and name matches pinned tool" false
       (allowed
@@ -6360,7 +6401,7 @@ let test_muse_host_starts_in_the_home_it_is_given () =
   in
   (match
      Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
-       ~muse_home ()
+       ~kept_home:muse_home ()
    with
    | Error err -> fail (Runtime_acp_client.error_to_string err)
    | Ok client -> Runtime_acp_client.close client);
@@ -7460,13 +7501,13 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
       Runtime_acp_client.For_testing.build_argv
         ~native_posture:Runtime_native_tools.Native_none
         kimi_cfg
-        ~temp_gemini_dir:None
+        ~gemini_dir:None
     in
     let argv_read =
       Runtime_acp_client.For_testing.build_argv
         ~native_posture:Runtime_native_tools.Native_read
         kimi_cfg
-        ~temp_gemini_dir:None
+        ~gemini_dir:None
     in
     check bool "Kimi suppresses --skills-dir under Native_none" false
       (List.mem "--skills-dir" argv_none);
@@ -7483,19 +7524,19 @@ let test_layer3_policy_mode_redaction_and_oauth_security () =
          (Runtime_acp_client.For_testing.build_argv
             ~native_posture:Runtime_native_tools.Native_none
             agy_skip_cfg
-            ~temp_gemini_dir:None));
+            ~gemini_dir:None));
     check bool "Antigravity clamps skip-permissions under Native_read" false
       (List.mem "--dangerously-skip-permissions"
          (Runtime_acp_client.For_testing.build_argv
             ~native_posture:Runtime_native_tools.Native_read
             agy_skip_cfg
-            ~temp_gemini_dir:None));
+            ~gemini_dir:None));
     check bool "Antigravity allows skip-permissions under Native_full" true
       (List.mem "--dangerously-skip-permissions"
          (Runtime_acp_client.For_testing.build_argv
             ~native_posture:Runtime_native_tools.Native_full
             agy_skip_cfg
-            ~temp_gemini_dir:None));
+            ~gemini_dir:None));
     (* 4. UTF-8 safe suffix never splits multi-byte codepoints *)
     let korean = "AB한글CD" in
     check string "UTF-8 safe suffix advances past continuation bytes (max=4)" "CD"
@@ -9599,7 +9640,7 @@ let with_muse_session ?(pooled = false) ~writes_journal ~sends_occupancy f =
           let client =
             match
               Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env)
-                ~config:cfg ~muse_home ()
+                ~config:cfg ~kept_home:muse_home ()
             with
             | Ok c -> c
             | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)

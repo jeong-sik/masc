@@ -139,6 +139,12 @@ val sweep_stale_temp_orphans :
     [min_age_seconds] (default 24h). Symlinks and unrelated entries are never
     touched. *)
 
+val sweep_antigravity_folders : config_dir:string option -> base_path:string -> unit
+(** Removes what the Antigravity hosts of a server that was killed left in
+    their Keepers' folders, the copy of the login among it, and keeps the
+    conversations ({!Runtime_antigravity_kept_dir.sweep}). A folder that cannot
+    be cleaned is logged. Runs in a fiber. *)
+
 val startup_sweep_orphan_hygiene : Mcp_server.server_state -> unit
 (** Run boot-time orphan hygiene (atomic staging orphans, stale durable locks,
     stale current-task pointers, settled shutdown-operation directories,

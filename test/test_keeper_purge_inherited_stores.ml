@@ -119,6 +119,29 @@ let test_purge_removes_the_stores_a_successor_would_read () =
   purge_exn config purged
 ;;
 
+(* The Antigravity conversations are in the user's config directory. *)
+let test_purge_removes_the_antigravity_conversations () =
+  with_base_path @@ fun config base_path ->
+  Masc_test_deps.with_user_config_dir @@ fun config_dir ->
+  let conversation_of keeper_name =
+    match
+      Masc.Keeper_native_cwd.antigravity_dir ~config_dir:(Some config_dir) ~base_path
+        ~keeper_name
+    with
+    | Error detail -> failf "the Antigravity folder of %s: %s" keeper_name detail
+    | Ok folder ->
+      let conversation = Filename.concat folder "antigravity-cli/conversations/c.db" in
+      write conversation "words";
+      conversation
+  in
+  let purged_conversation = conversation_of purged in
+  let kept_conversation = conversation_of kept in
+  purge_exn config purged;
+  check bool "the purged Keeper's conversation is gone" false
+    (Sys.file_exists purged_conversation);
+  check bool "another Keeper's stays" true (Sys.file_exists kept_conversation)
+;;
+
 let approval_mode =
   testable
     (fun formatter mode -> Format.pp_print_string formatter (Approval.mode_to_string mode))
@@ -785,6 +808,10 @@ let () =
             "stops on an unreadable identity switch store"
             `Quick
             test_purge_stops_on_an_unreadable_identity_switch_store
+        ; test_case
+            "removes the Antigravity conversations"
+            `Quick
+            test_purge_removes_the_antigravity_conversations
         ; test_case
             "preserves shared base secrets"
             `Quick

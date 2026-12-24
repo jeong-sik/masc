@@ -57,6 +57,26 @@ val muse_home
     The host's start places the links to the operator's sign-in in it
     ({!Runtime_muse_home.prepare}). *)
 
+val antigravity_dir
+  :  config_dir:string option
+  -> base_path:string
+  -> keeper_name:string
+  -> (string, string) result
+(** The [--gemini-dir] an Antigravity Keeper's hosts start with:
+    [<config_dir>/official-clients/<sha256 of the canonical base path>/antigravity-dirs/<sha256 of the Keeper name>],
+    made as {!resolve} makes a private cwd and refused for the same reasons,
+    whatever the Keeper's sandbox. agy finds a conversation only in the folder
+    it was started with, so the Keeper's hosts share one
+    ({!Runtime_antigravity_kept_dir}). *)
+
+val antigravity_dir_path
+  :  config_dir:string option
+  -> canonical_base:string
+  -> keeper_name:string
+  -> (string option, string) result
+(** Where {!antigravity_dir} makes that folder, with nothing created or
+    checked. [Ok None] and [Error] as for {!base_folder}. *)
+
 val muse_empty_workspace
   :  temp_dir:string
   -> base_path:string
@@ -76,10 +96,17 @@ val base_folder
   -> canonical_base:string
   -> (string option, string) result
 (** [<config_dir>/official-clients/<sha256 of canonical_base>]: the folder
-    that holds every private workspace and HOME {!resolve}, {!codex_home} and
-    {!muse_home} make for that base path, whatever the Keeper. It does not
+    that holds every private folder {!resolve}, {!codex_home}, {!muse_home}
+    and {!antigravity_dir} make for that base path, whatever the Keeper. It does not
     hold the host tree {!resolve} makes under the base path for a Keeper
     whose sandbox mounts one. [canonical_base] is the [Unix.realpath] of an
     existing base path. [Ok None] when those folders are never made in
     [config_dir]: it is [None] or lies inside the base path. [Error] names a
     relative [config_dir]. Creates, checks and removes nothing. *)
+
+val antigravity_dirs_made
+  :  config_dir:string option
+  -> canonical_base:string
+  -> (string list, string) result
+(** Every folder {!antigravity_dir} has made for that base path. [Error] when
+    they cannot be listed, and as for {!base_folder}. *)

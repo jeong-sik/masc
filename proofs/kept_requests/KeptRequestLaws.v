@@ -14,32 +14,33 @@ Import ListNotations.
 
 (** ---- What is kept ---- *)
 
-(** [mark]: the digest of everything the server sent with the request. *)
-Inductive kept (mark judgment : Type) :=
-  | Never_asked
-  | Waiting (input : mark)
-  | Judged (input : mark) (its : judgment).
-Arguments Never_asked {mark judgment}. Arguments Waiting {mark judgment}. Arguments Judged {mark judgment}.
+(** A judged request keeps only the mark of what was sent, the digest of all of
+    it. A waiting one is kept whole. *)
+Inductive held (request mark judgment : Type) :=
+  | Waiting (sent : request)
+  | Judged (its_mark : mark) (its : judgment).
+Arguments Waiting {request mark judgment}. Arguments Judged {request mark judgment}.
 
-(** What the worker knows of its records. [Unsure]: one of them could not be
-    read, or a write ended and nobody knows how. *)
-Inductive sight (mark judgment : Type) :=
-  | Sees (what : kept mark judgment)
+(** What the worker knows of one id. [Sees None]: this was never asked.
+    [Unsure]: a record could not be read, or a write ended and nobody knows
+    how. *)
+Inductive sight (request mark judgment : Type) :=
+  | Sees (what : option (held request mark judgment))
   | Unsure.
-Arguments Sees {mark judgment}. Arguments Unsure {mark judgment}.
+Arguments Sees {request mark judgment}. Arguments Unsure {request mark judgment}.
 
 Inductive caller := The_operator | Somebody_else.
 
-(** A call about one request. Sizes are bytes of a reply: [alone] of the page
-    that lists only this request, [told] of the answer that carries the
-    judgment. [limit] is the most that one reply holds. [too_large] is the
-    judgment of a request that no page can carry. *)
-Inductive call (mark judgment : Type) :=
-  | Judge_this (who : caller) (input : mark) (alone limit : nat) (too_large : judgment) (told : nat)
+(** A call about one id. Sizes are bytes of a reply: [alone] of the page that
+    lists only this request, [told] of the answer that carries the judgment.
+    [limit] is the most that one reply holds. [too_large] is the judgment of a
+    request that no page can carry. *)
+Inductive call (request judgment : Type) :=
+  | Judge_this (who : caller) (sent : request) (alone limit : nat) (too_large : judgment) (told : nat)
   | What_came_of_it
   | Here_is_the_judgment (its : judgment) (told limit : nat).
-Arguments Judge_this {mark judgment}. Arguments What_came_of_it {mark judgment}.
-Arguments Here_is_the_judgment {mark judgment}.
+Arguments Judge_this {request judgment}. Arguments What_came_of_it {request judgment}.
+Arguments Here_is_the_judgment {request judgment}.
 
 Inductive refusal :=
   | Only_the_operator_asks
@@ -49,68 +50,74 @@ Inductive refusal :=
   | Too_large_to_tell
   | Cannot_tell.
 
-Inductive step (mark judgment : Type) :=
-  | Say (what : kept mark judgment)
-  | Write (what : kept mark judgment)
+Inductive step (request mark judgment : Type) :=
+  | Say (what : option (held request mark judgment))
+  | Write (what : held request mark judgment)
   | Refuse (why : refusal).
-Arguments Say {mark judgment}. Arguments Write {mark judgment}. Arguments Refuse {mark judgment}.
+Arguments Say {request mark judgment}. Arguments Write {request mark judgment}.
+Arguments Refuse {request mark judgment}.
 
 (** How a write ended. *)
 Inductive written := Safely_on_disk | In_doubt.
 
-Inductive reply (mark judgment : Type) :=
-  | Says (what : kept mark judgment)
+Inductive reply (request mark judgment : Type) :=
+  | Says (what : option (held request mark judgment))
   | Refuses (why : refusal).
-Arguments Says {mark judgment}. Arguments Refuses {mark judgment}.
+Arguments Says {request mark judgment}. Arguments Refuses {request mark judgment}.
 
 Section Keeping.
-Context {mark judgment : Type}.
+Context {request mark judgment : Type}.
+Variable mark_of : request -> mark.
 Variable same_mark : mark -> mark -> bool.
 Variable same_judgment : judgment -> judgment -> bool.
 
 (** The first step of a call. *)
-Definition first_step (seen : sight mark judgment) (asked : call mark judgment) : step mark judgment :=
+Definition first_step (seen : sight request mark judgment) (asked : call request judgment)
+    : step request mark judgment :=
   match seen with
   | Unsure => Refuse Cannot_tell
   | Sees now =>
     match asked with
     | What_came_of_it => Say now
     | Judge_this Somebody_else _ _ _ _ _ => Refuse Only_the_operator_asks
-    | Judge_this The_operator input alone limit too_large told =>
+    | Judge_this The_operator sent alone limit too_large told =>
       match now with
-      | Never_asked =>
-        if alone <=? limit then Write (Waiting input)
-        else if told <=? limit then Write (Judged input too_large)
+      | None =>
+        if alone <=? limit then Write (Waiting sent)
+        else if told <=? limit then Write (Judged (mark_of sent) too_large)
         else Refuse Too_large_to_tell
-      | Waiting before | Judged before _ => if same_mark before input then Say now else Refuse Another_input
+      | Some (Waiting before) => if same_mark (mark_of before) (mark_of sent) then Say now else Refuse Another_input
+      | Some (Judged before _) => if same_mark before (mark_of sent) then Say now else Refuse Another_input
       end
     | Here_is_the_judgment its told limit =>
       match now with
-      | Never_asked => Refuse Nobody_asked
-      | Waiting input => if told <=? limit then Write (Judged input its) else Refuse Too_large_to_tell
-      | Judged _ before => if same_judgment before its then Say now else Refuse Another_judgment
+      | None => Refuse Nobody_asked
+      | Some (Waiting sent) =>
+        if told <=? limit then Write (Judged (mark_of sent) its) else Refuse Too_large_to_tell
+      | Some (Judged _ before) => if same_judgment before its then Say now else Refuse Another_judgment
       end
     end
   end.
 
 (** Then, for a [Write]: what is answered, and what the worker knows. *)
-Definition after_write (how : written) (what : kept mark judgment) : reply mark judgment * sight mark judgment :=
+Definition after_write (how : written) (what : held request mark judgment)
+    : reply request mark judgment * sight request mark judgment :=
   match how with
-  | Safely_on_disk => (Says what, Sees what)
+  | Safely_on_disk => (Says (Some what), Sees (Some what))
   | In_doubt => (Refuses Cannot_tell, Unsure)
   end.
 
 (** ---- The request over time ---- *)
 
 (** The disk, and what the running worker knows of it. *)
-Definition world : Type := (kept mark judgment * sight mark judgment)%type.
+Definition world : Type := (option (held request mark judgment) * sight request mark judgment)%type.
 
 (** [landed]: whether a write that ended in doubt reached the disk after all. *)
 Inductive event :=
-  | Called (asked : call mark judgment) (how : written) (landed : bool)
+  | Called (asked : call request judgment) (how : written) (landed : bool)
   | Started_again.
 
-Definition happens (w : world) (what : event) : world * option (reply mark judgment) :=
+Definition happens (w : world) (what : event) : world * option (reply request mark judgment) :=
   let (disk, seen) := w in
   match what with
   | Started_again => ((disk, Sees disk), None)
@@ -121,8 +128,8 @@ Definition happens (w : world) (what : event) : world * option (reply mark judgm
     | Write next =>
       let (said, knows) := after_write how next in
       ((match how with
-        | Safely_on_disk => next
-        | In_doubt => if landed then next else disk
+        | Safely_on_disk => Some next
+        | In_doubt => if landed then Some next else disk
         end, knows), Some said)
     end
   end.
@@ -133,7 +140,7 @@ Fixpoint afterwards (w : world) (events : list event) : world :=
   | first :: rest => afterwards (fst (happens w first)) rest
   end.
 
-Fixpoint replies (w : world) (events : list event) : list (reply mark judgment) :=
+Fixpoint replies (w : world) (events : list event) : list (reply request mark judgment) :=
   match events with
   | [] => []
   | first :: rest =>
@@ -143,7 +150,7 @@ Fixpoint replies (w : world) (events : list event) : list (reply mark judgment) 
     end
   end.
 
-Definition nothing_yet : world := (Never_asked, Sees Never_asked).
+Definition nothing_yet : world := (None, Sees None).
 
 End Keeping.
 Arguments event : clear implicits.
@@ -208,72 +215,74 @@ End Listing.
 (** ---- What the server can count on ---- *)
 
 Section What_holds.
-Context {mark judgment : Type}.
+Context {request mark judgment : Type}.
+Variable mark_of : request -> mark.
 Variable same_mark : mark -> mark -> bool.
 Variable same_judgment : judgment -> judgment -> bool.
 Hypothesis mark_is_equal : forall a b, same_mark a b = true <-> a = b.
 Hypothesis judgment_is_equal : forall a b, same_judgment a b = true <-> a = b.
 
-Abbreviation state := (kept mark judgment).
-Abbreviation first := (@first_step mark judgment same_mark same_judgment).
-Abbreviation one_event := (@happens mark judgment same_mark same_judgment).
-Abbreviation after := (@afterwards mark judgment same_mark same_judgment).
-Abbreviation said_in := (@replies mark judgment same_mark same_judgment).
-Abbreviation empty_disk := (@nothing_yet mark judgment).
+Abbreviation state := (option (held request mark judgment)).
+Abbreviation next_step := (@first_step request mark judgment mark_of same_mark same_judgment).
+Abbreviation one_event := (@happens request mark judgment mark_of same_mark same_judgment).
+Abbreviation after := (@afterwards request mark judgment mark_of same_mark same_judgment).
+Abbreviation said_in := (@replies request mark judgment mark_of same_mark same_judgment).
+Abbreviation empty_disk := (@nothing_yet request mark judgment).
 
 (** The worker is unsure, or it knows what is on the disk. *)
-Definition honest (w : world mark judgment) : Prop :=
+Definition honest (w : world request mark judgment) : Prop :=
   match snd w with Sees what => what = fst w | Unsure => True end.
 
 (** How one state can follow another. *)
 Inductive leads_to : state -> state -> Prop :=
   | It_stays what : leads_to what what
-  | It_is_taken input : leads_to Never_asked (Waiting input)
-  | It_is_too_large input its : leads_to Never_asked (Judged input its)
-  | It_is_judged input its : leads_to (Waiting input) (Judged input its).
+  | It_is_taken sent : leads_to None (Some (Waiting sent))
+  | It_is_too_large its_mark its : leads_to None (Some (Judged its_mark its))
+  | It_is_judged sent its : leads_to (Some (Waiting sent)) (Some (Judged (mark_of sent) its)).
 
 Lemma leads_on : forall a b c, leads_to a b -> leads_to b c -> leads_to a c.
 Proof.
   intros a b c H. revert c. destruct H; intros c K; [exact K | | | ]; inversion K; subst; constructor.
 Qed.
 
-Lemma a_judgment_stays : forall input its b, leads_to (Judged input its) b -> b = Judged input its.
-Proof. intros input its b H. inversion H; subst; reflexivity. Qed.
+Lemma a_judgment_stays :
+  forall its_mark its b, leads_to (Some (Judged its_mark its)) b -> b = Some (Judged its_mark its).
+Proof. intros its_mark its b H. inversion H; subst; reflexivity. Qed.
 
 Lemma a_write_leads_on :
-  forall now asked next, first (Sees now) asked = Write next -> leads_to now next.
+  forall now asked next, next_step (Sees now) asked = Write next -> leads_to now (Some next).
 Proof.
   intros now asked next H. cbn [first_step] in H.
-  destruct asked as [who input alone limit too_large told| |its told limit].
-  - destruct who; [|discriminate H]. destruct now as [|before|before its].
+  destruct asked as [who sent alone limit too_large told| |its told limit].
+  - destruct who; [|discriminate H]. destruct now as [[before|before its]|].
+    + destruct (same_mark (mark_of before) (mark_of sent)); discriminate H.
+    + destruct (same_mark before (mark_of sent)); discriminate H.
     + destruct (alone <=? limit); [injection H as <-; constructor|].
       destruct (told <=? limit); [injection H as <-; constructor | discriminate H].
-    + destruct (same_mark before input); discriminate H.
-    + destruct (same_mark before input); discriminate H.
   - discriminate H.
-  - destruct now as [|input|input before].
-    + discriminate H.
+  - destruct now as [[sent|its_mark before]|].
     + destruct (told <=? limit); [injection H as <-; constructor | discriminate H].
     + destruct (same_judgment before its); discriminate H.
+    + discriminate H.
 Qed.
 
 Lemma what_is_said_is_known :
-  forall seen asked what, first seen asked = Say what -> seen = Sees what.
+  forall seen asked what, next_step seen asked = Say what -> seen = Sees what.
 Proof.
   intros seen asked what H. destruct seen as [now|]; [|discriminate H]. cbn [first_step] in H.
-  destruct asked as [who input alone limit too_large told| |its told limit].
-  - destruct who; [|discriminate H]. destruct now as [|before|before its].
+  destruct asked as [who sent alone limit too_large told| |its told limit].
+  - destruct who; [|discriminate H]. destruct now as [[before|before its]|].
+    + destruct (same_mark (mark_of before) (mark_of sent)); [injection H as <-; reflexivity | discriminate H].
+    + destruct (same_mark before (mark_of sent)); [injection H as <-; reflexivity | discriminate H].
     + destruct (alone <=? limit); [discriminate H|]. destruct (told <=? limit); discriminate H.
-    + destruct (same_mark before input); [injection H as <-; reflexivity | discriminate H].
-    + destruct (same_mark before input); [injection H as <-; reflexivity | discriminate H].
   - injection H as <-. reflexivity.
-  - destruct now as [|input|input before].
-    + discriminate H.
+  - destruct now as [[sent|its_mark before]|].
     + destruct (told <=? limit); discriminate H.
     + destruct (same_judgment before its); [injection H as <-; reflexivity | discriminate H].
+    + discriminate H.
 Qed.
 
-Lemma unsure_writes_nothing : forall asked next, first Unsure asked <> Write next.
+Lemma unsure_writes_nothing : forall asked next, next_step Unsure asked <> Write next.
 Proof. intros asked next H. discriminate H. Qed.
 
 Lemma one_event_keeps_the_rules :
@@ -283,7 +292,7 @@ Lemma one_event_keeps_the_rules :
     /\ (forall it, snd (one_event w what) = Some (Says it) -> fst (fst (one_event w what)) = it).
 Proof.
   intros [disk seen] what H. destruct what as [asked how landed|]; cbn [happens].
-  - destruct (first seen asked) as [now|next|why] eqn:F.
+  - destruct (next_step seen asked) as [now|next|why] eqn:F.
     + cbn [fst snd]. split; [exact H|]. split; [constructor|].
       intros it E. injection E as <-. apply what_is_said_is_known in F. subst seen. symmetry. exact H.
     + destruct seen as [now|]; [|destruct (unsure_writes_nothing _ _ F)].
@@ -307,14 +316,15 @@ Lemma whatever_is_said_was_on_the_disk :
   forall events w it, honest w -> In (Says it) (said_in w events) ->
     leads_to (fst w) it /\ leads_to it (fst (after w events)).
 Proof.
-  induction events as [|one rest IH]; intros w it H I; [destruct I|]. cbn [replies] in I. cbn [afterwards].
+  induction events as [|one rest IH]; intros w it H Heard; [destruct Heard|]. cbn [replies] in Heard. cbn [afterwards].
   destruct (one_event_keeps_the_rules w one H) as (H1 & L1 & S1).
   destruct (events_keep_the_rules rest _ H1) as (_ & L2).
-  destruct (snd (one_event w one)) as [said|] eqn:E.
-  - destruct I as [-> | I].
-    + specialize (S1 it eq_refl). subst it. split; [exact L1 | exact L2].
-    + destruct (IH _ it H1 I) as (A & B). split; [exact (leads_on _ _ _ L1 A) | exact B].
-  - destruct (IH _ it H1 I) as (A & B). split; [exact (leads_on _ _ _ L1 A) | exact B].
+  assert (Later : In (Says it) (said_in (fst (one_event w one)) rest) ->
+    leads_to (fst w) it /\ leads_to it (fst (after (fst (one_event w one)) rest))).
+  { intros J. destruct (IH _ it H1 J) as (A & B). split; [exact (leads_on _ _ _ L1 A) | exact B]. }
+  destruct (snd (one_event w one)) as [said|]; [|exact (Later Heard)].
+  destruct Heard as [-> | Heard]; [|exact (Later Heard)].
+  specialize (S1 it eq_refl). subst it. split; [exact L1 | exact L2].
 Qed.
 
 Lemma it_starts_honest : honest empty_disk.
@@ -323,12 +333,12 @@ Proof. exact eq_refl. Qed.
 (** One request has one judgment. Whatever stops in between, and whoever asks,
     every answer that tells a judgment of this request tells the same one. *)
 Theorem a_request_has_one_judgment :
-  forall events input its input' its',
-    In (Says (Judged input its)) (said_in empty_disk events) ->
-    In (Says (Judged input' its')) (said_in empty_disk events) ->
-    input = input' /\ its = its'.
+  forall events its_mark its its_mark' its',
+    In (Says (Some (Judged its_mark its))) (said_in empty_disk events) ->
+    In (Says (Some (Judged its_mark' its'))) (said_in empty_disk events) ->
+    its_mark = its_mark' /\ its = its'.
 Proof.
-  intros events input its input' its' A B.
+  intros events its_mark its its_mark' its' A B.
   destruct (whatever_is_said_was_on_the_disk _ _ _ it_starts_honest A) as (_ & A2).
   destruct (whatever_is_said_was_on_the_disk _ _ _ it_starts_honest B) as (_ & B2).
   apply a_judgment_stays in A2. apply a_judgment_stays in B2. rewrite A2 in B2.
@@ -351,65 +361,69 @@ Proof.
   exact (leads_on _ _ _ A2 B1).
 Qed.
 
-(** The operator asked for it, with this input. *)
-Definition was_asked (events : list (event mark judgment)) (input : mark) : Prop :=
+(** The operator sent this request. *)
+Definition was_asked (events : list (event request judgment)) (sent : request) : Prop :=
   exists alone limit too_large told how landed,
-    In (Called (Judge_this The_operator input alone limit too_large told) how landed) events.
+    In (Called (Judge_this The_operator sent alone limit too_large told) how landed) events.
 
-(** The host brought this judgment, or the operator's call said that this is
-    the judgment of a request that no page can carry, and none could. *)
-Definition was_given (events : list (event mark judgment)) (its : judgment) : Prop :=
+(** The host brought this judgment, or it is the one of a request that no page
+    can carry, and none could. *)
+Definition was_given (events : list (event request judgment)) (its : judgment) : Prop :=
   (exists told limit how landed, In (Called (Here_is_the_judgment its told limit) how landed) events)
-  \/ (exists input alone limit told how landed,
-        In (Called (Judge_this The_operator input alone limit its told) how landed) events /\ limit < alone).
+  \/ (exists sent alone limit told how landed,
+        In (Called (Judge_this The_operator sent alone limit its told) how landed) events /\ limit < alone).
 
-Definition is_accounted_for (events : list (event mark judgment)) (what : state) : Prop :=
+Definition is_accounted_for (events : list (event request judgment)) (what : state) : Prop :=
   match what with
-  | Never_asked => True
-  | Waiting input => was_asked events input
-  | Judged input its => was_asked events input /\ was_given events its
+  | None => True
+  | Some (Waiting sent) => was_asked events sent
+  | Some (Judged its_mark its) =>
+    (exists sent, mark_of sent = its_mark /\ was_asked events sent) /\ was_given events its
   end.
 
 Lemma more_events_account_for_more :
   forall events more what, is_accounted_for events what -> is_accounted_for (events ++ more) what.
 Proof.
-  assert (A : forall events more input, was_asked events input -> was_asked (events ++ more) input).
-  { intros events more input (alone & limit & too_large & told & how & landed & I).
-    exists alone, limit, too_large, told, how, landed. apply in_app_iff. left. exact I. }
-  intros events more what H. destruct what as [|input|input its]; cbn [is_accounted_for] in *.
-  - exact I.
+  assert (A : forall events more sent, was_asked events sent -> was_asked (events ++ more) sent).
+  { intros events more sent (alone & limit & too_large & told & how & landed & G).
+    exists alone, limit, too_large, told, how, landed. apply in_app_iff. left. exact G. }
+  intros events more what H. destruct what as [[sent|its_mark its]|]; cbn [is_accounted_for] in *.
   - exact (A _ _ _ H).
-  - destruct H as (H1 & H2). split; [exact (A _ _ _ H1)|]. destruct H2 as [G | G].
+  - destruct H as ((sent & M & H1) & H2).
+    split; [exists sent; split; [exact M | exact (A _ _ _ H1)]|]. destruct H2 as [G | G].
     + left. destruct G as (told & limit & how & landed & G). exists told, limit, how, landed.
       apply in_app_iff. left. exact G.
-    + right. destruct G as (input' & alone & limit & told & how & landed & G & L).
-      exists input', alone, limit, told, how, landed. split; [apply in_app_iff; left; exact G | exact L].
+    + right. destruct G as (other & alone & limit & told & how & landed & G & L).
+      exists other, alone, limit, told, how, landed. split; [apply in_app_iff; left; exact G | exact L].
+  - exact I.
 Qed.
 
 Lemma a_write_is_accounted_for :
   forall events now asked next how landed,
-    first (Sees now) asked = Write next -> is_accounted_for events now ->
-    is_accounted_for (events ++ [Called asked how landed]) next.
+    next_step (Sees now) asked = Write next -> is_accounted_for events now ->
+    is_accounted_for (events ++ [Called asked how landed]) (Some next).
 Proof.
   intros events now asked next how landed F K.
   assert (Last : In (Called asked how landed) (events ++ [Called asked how landed]))
     by (apply in_app_iff; right; left; reflexivity).
   apply (more_events_account_for_more _ [Called asked how landed]) in K. cbn [first_step] in F.
-  destruct asked as [who input alone limit too_large told| |its told limit].
-  - destruct who; [|discriminate F]. destruct now as [|before|before its].
-    + destruct (alone <=? limit) eqn:A.
-      * injection F as <-. cbn [is_accounted_for]. exists alone, limit, too_large, told, how, landed. exact Last.
+  destruct asked as [who sent alone limit too_large told| |its told limit].
+  - destruct who; [|discriminate F]. destruct now as [[before|before its]|].
+    + destruct (same_mark (mark_of before) (mark_of sent)); discriminate F.
+    + destruct (same_mark before (mark_of sent)); discriminate F.
+    + assert (Asked : was_asked (events ++ [Called (Judge_this The_operator sent alone limit too_large told) how landed]) sent)
+        by (exists alone, limit, too_large, told, how, landed; exact Last).
+      destruct (alone <=? limit) eqn:A.
+      * injection F as <-. exact Asked.
       * destruct (told <=? limit); [|discriminate F]. injection F as <-. cbn [is_accounted_for]. split.
-        -- exists alone, limit, too_large, told, how, landed. exact Last.
-        -- right. exists input, alone, limit, told, how, landed. split; [exact Last | apply Nat.leb_gt; exact A].
-    + destruct (same_mark before input); discriminate F.
-    + destruct (same_mark before input); discriminate F.
+        -- exists sent. split; [reflexivity | exact Asked].
+        -- right. exists sent, alone, limit, told, how, landed. split; [exact Last | apply Nat.leb_gt; exact A].
   - discriminate F.
-  - destruct now as [|input|input before].
-    + discriminate F.
+  - destruct now as [[sent|its_mark before]|].
     + destruct (told <=? limit); [|discriminate F]. injection F as <-. cbn [is_accounted_for] in *.
-      split; [exact K|]. left. exists told, limit, how, landed. exact Last.
+      split; [exists sent; split; [reflexivity | exact K]|]. left. exists told, limit, how, landed. exact Last.
     + destruct (same_judgment before its); discriminate F.
+    + discriminate F.
 Qed.
 
 Lemma the_disk_is_accounted_for :
@@ -420,8 +434,8 @@ Proof.
   - rewrite app_nil_r. exact K.
   - destruct (one_event_keeps_the_rules w one H) as (H1 & _ & _).
     replace (sooner ++ one :: rest) with ((sooner ++ [one]) ++ rest) by (rewrite <- app_assoc; reflexivity).
-    apply IH; [exact H1|]. destruct w as [disk seen]. destruct one as [asked how landed|]; cbn [happens].
-    + destruct (first seen asked) as [now|next|why] eqn:F.
+    apply IH; [exact H1|]. clear H1 IH. destruct w as [disk seen]. destruct one as [asked how landed|]; cbn [happens].
+    + destruct (next_step seen asked) as [now|next|why] eqn:F.
       * apply more_events_account_for_more. exact K.
       * destruct seen as [now|]; [|destruct (unsure_writes_nothing _ _ F)].
         unfold honest in H. cbn [fst snd] in H. subst now. cbn [fst] in K.
@@ -432,9 +446,9 @@ Proof.
     + cbn [fst snd]. apply more_events_account_for_more. exact K.
 Qed.
 
-(** The worker makes nothing up. What it tells was asked by the operator with
-    that very input, and a judgment is one that the host brought, or the fixed
-    one for a request too large for any page. *)
+(** The worker makes nothing up. A waiting request is the one that the operator
+    sent. A judged one was sent too, and its judgment is one that the host
+    brought, or the fixed one for a request too large for any page. *)
 Theorem nothing_is_made_up :
   forall events what,
     In (Says what) (said_in empty_disk events) -> is_accounted_for events what.
@@ -459,50 +473,58 @@ Qed.
 (** Asking again is harmless: a request that is kept answers the same call
     with what became of it, and nothing is written. *)
 Theorem asking_again_changes_nothing :
-  forall input alone limit too_large told its,
-    first (Sees (Waiting input)) (Judge_this The_operator input alone limit too_large told) = Say (Waiting input)
-    /\ first (Sees (Judged input its)) (Judge_this The_operator input alone limit too_large told) = Say (Judged input its)
-    /\ first (Sees (Judged input its)) (Here_is_the_judgment its told limit) = Say (Judged input its).
+  forall sent alone limit too_large told its,
+    next_step (Sees (Some (Waiting sent))) (Judge_this The_operator sent alone limit too_large told)
+      = Say (Some (Waiting sent))
+    /\ next_step (Sees (Some (Judged (mark_of sent) its))) (Judge_this The_operator sent alone limit too_large told)
+      = Say (Some (Judged (mark_of sent) its))
+    /\ next_step (Sees (Some (Judged (mark_of sent) its))) (Here_is_the_judgment its told limit)
+      = Say (Some (Judged (mark_of sent) its)).
 Proof.
-  intros input alone limit too_large told its. cbn [first_step].
-  rewrite (proj2 (mark_is_equal input input) eq_refl), (proj2 (judgment_is_equal its its) eq_refl).
+  intros sent alone limit too_large told its. cbn [first_step].
+  rewrite (proj2 (mark_is_equal (mark_of sent) (mark_of sent)) eq_refl), (proj2 (judgment_is_equal its its) eq_refl).
   repeat split.
 Qed.
 
 (** An id keeps its input and its judgment: the same id with something else is
     refused, not overwritten. *)
 Theorem an_id_is_not_used_twice :
-  forall input input' alone limit too_large told its its',
-    (input <> input' ->
-     first (Sees (Waiting input)) (Judge_this The_operator input' alone limit too_large told) = Refuse Another_input
-     /\ first (Sees (Judged input its)) (Judge_this The_operator input' alone limit too_large told) = Refuse Another_input)
-    /\ (its <> its' -> first (Sees (Judged input its)) (Here_is_the_judgment its' told limit) = Refuse Another_judgment).
+  forall sent other alone limit too_large told its its',
+    (mark_of sent <> mark_of other ->
+     next_step (Sees (Some (Waiting sent))) (Judge_this The_operator other alone limit too_large told)
+       = Refuse Another_input
+     /\ next_step (Sees (Some (Judged (mark_of sent) its))) (Judge_this The_operator other alone limit too_large told)
+       = Refuse Another_input)
+    /\ (its <> its' ->
+        next_step (Sees (Some (Judged (mark_of sent) its))) (Here_is_the_judgment its' told limit)
+          = Refuse Another_judgment).
 Proof.
-  intros input input' alone limit too_large told its its'. cbn [first_step]. split.
-  - intros N. destruct (same_mark input input') eqn:E; [apply mark_is_equal in E; destruct (N E)|]. split; reflexivity.
+  intros sent other alone limit too_large told its its'. cbn [first_step]. split.
+  - intros N. destruct (same_mark (mark_of sent) (mark_of other)) eqn:E;
+      [apply mark_is_equal in E; destruct (N E)|]. split; reflexivity.
   - intros N. destruct (same_judgment its its') eqn:E; [apply judgment_is_equal in E; destruct (N E)|]. reflexivity.
 Qed.
 
 (** Once unsure, the worker tells nothing until it is started again. It never
     says that a request was not asked because it could not read a record. *)
 Theorem an_unsure_worker_tells_nothing :
-  forall events disk,
+  forall events (disk : state),
     (forall one, In one events -> one <> Started_again) ->
     forall said, In said (said_in (disk, Unsure) events) -> said = Refuses Cannot_tell.
 Proof.
-  induction events as [|one rest IH]; intros disk N said I; [destruct I|].
+  induction events as [|one rest IH]; intros disk N said Heard; [destruct Heard|].
   destruct one as [asked how landed|]; [|destruct (N Started_again (or_introl eq_refl) eq_refl)].
-  cbn [replies happens first_step fst snd] in I. destruct I as [<- | I]; [reflexivity|].
-  apply (IH disk); [|exact I]. intros other J. apply N. right. exact J.
+  cbn [replies happens first_step fst snd] in Heard. destruct Heard as [<- | Heard]; [reflexivity|].
+  apply (IH disk); [|exact Heard]. intros other J. apply N. right. exact J.
 Qed.
 
 (** A request that waits was measured: a page of its own carries it. *)
 Theorem a_request_that_waits_can_be_listed :
-  forall asked input, first (Sees Never_asked) asked = Write (Waiting input) ->
+  forall asked sent, next_step (Sees None) asked = Write (Waiting sent) ->
     exists alone limit too_large told,
-      asked = Judge_this The_operator input alone limit too_large told /\ alone <= limit.
+      asked = Judge_this The_operator sent alone limit too_large told /\ alone <= limit.
 Proof.
-  intros asked input H. cbn [first_step] in H.
+  intros asked sent H. cbn [first_step] in H.
   destruct asked as [who its alone limit too_large told| |its told limit]; [|discriminate H|discriminate H].
   destruct who; [|discriminate H]. destruct (alone <=? limit) eqn:A.
   - injection H as <-. exists alone, limit, too_large, told. split; [reflexivity | apply Nat.leb_le; exact A].

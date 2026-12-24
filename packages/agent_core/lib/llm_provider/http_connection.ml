@@ -1,3 +1,5 @@
+open Result.Syntax
+
 type connection = Http_client_cache.connection
 
 (* ── Connection cache ──────────────────────────────────────── *)

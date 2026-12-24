@@ -1,3 +1,5 @@
+open Result.Syntax
+
 type http_scheme =
   | Http
   | Https

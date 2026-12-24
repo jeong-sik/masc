@@ -35,6 +35,8 @@
       [docker run token:v1];
     - an object, a list, and a value that starts with [%], or with [-] or [.]
       when it has no quote sign;
+    - a value of more than one part, as in [echo password: 'v1'abc]. Behind a flag or
+      a [=] all parts go: [--password 'v1'"v2"v3];
     - a value in a word that can name another before it, as in
       ['A=a\npassword: run'];
     - a text in [$'x'] that has another escape than [\n], [\t], [\\] and those of

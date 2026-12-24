@@ -561,6 +561,44 @@ let test_what_no_secret_name_gives_is_shown () =
     ]
 ;;
 
+(* A shell joins the parts of a word, and a quote sign in the other one is a character. *)
+let test_a_value_of_more_parts_is_masked () =
+  List.iter
+    (fun (command, expected) ->
+       let shown = Command_secret_mask.redact_command command in
+       check string command expected shown;
+       check string "a second pass changes nothing" shown (Command_secret_mask.redact_command shown))
+    [ "tool --token 'fake1'abc; run2", "tool --token [REDACTED]; run2"
+    ; {|tool --token 'fake1'"fake2"fake3 && run2|}, "tool --token [REDACTED] && run2"
+    ; {|DB_PASSWORD=fake1"abc" run2|}, "DB_PASSWORD=[REDACTED] run2"
+    ; {|tool --password "it'sfake1" run2|}, "tool --password [REDACTED] run2"
+    ; {|sh -c "tool --token 'fake1'abc" run2|}, {|sh -c "tool --token [REDACTED]" run2|}
+    ; {|echo password: "it'sfake1"; run2|}, {|echo password: "[REDACTED]"; run2|}
+    ; {|echo "password: it'sfake1"; run2|}, {|echo "password: [REDACTED]"; run2|}
+    ; ( {|curl -d "{'password':'a\"fake1','x':'y'}"; run2|}
+      , {|curl -d "{'password':'a\"fake1','x':'y'}"; run2|} )
+    ; {|curl -d '{"password":"a|} ^ "`" ^ {|b"}'|}, {|curl -d '{"password":"a|} ^ "`" ^ {|b"}'|}
+    ];
+  let print items = Yojson.Safe.to_string (`Assoc [ "argv", `List (List.map (fun item -> `String item) items) ]) in
+  List.iter
+    (fun (argv, expected) ->
+       check string "an argument is a word already" (print expected)
+         (Yojson.Safe.to_string (Command_secret_mask.redact_json (Yojson.Safe.from_string (print argv)))))
+    [ [ "tool"; "--password"; "it'sfake1"; "run2" ], [ "tool"; "--password"; "[REDACTED]"; "run2" ]
+    ; [ "tool"; "--password=it'sfake1"; "run2" ], [ "tool"; "--password=[REDACTED]"; "run2" ]
+    ; [ "ssh"; "h"; "--password"; "'a; run2'" ], [ "ssh"; "h"; "--password"; "'a; run2'" ]
+    ];
+  (* What a shell runs. *)
+  List.iter
+    (fun command -> check string command command (Command_secret_mask.redact_command command))
+    [ "tool --password 'a; run2'"
+    ; {|tool --password 'a'"b; run2"|}
+    ; "sh -c 'tool --token 'run2"
+    ; {|tool --password 'a'$(run2)|}
+    ; {|x="password: 'a" run2 "b'"|}
+    ; {|echo password: "a'; run2"|}
+    ]
+
 (* The name of a header is no secret, and [redact_text] needs it to find the
    value, here in the next argument. *)
 let test_a_header_name_is_no_value () =
@@ -659,6 +697,7 @@ let () =
         ; test_case "a named value is masked" `Quick test_a_named_value_is_masked
         ; test_case "what no secret name gives is shown" `Quick
             test_what_no_secret_name_gives_is_shown
+        ; test_case "a value of more parts is masked" `Quick test_a_value_of_more_parts_is_masked
         ; test_case "a header name is no value" `Quick test_a_header_name_is_no_value
         ; test_case "the work grows with the text" `Quick test_the_work_grows_with_the_text
         ; test_case "an approval masks a named value" `Quick test_an_approval_masks_a_named_value

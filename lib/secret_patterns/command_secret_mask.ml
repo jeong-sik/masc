@@ -219,6 +219,26 @@ let is_more_than_a_value = function
   | _ -> false
 ;;
 
+(* A value of more than one part, as ['v1'abc], [v1"abc"] and ["it's"]: where it ends
+   when each quote that opens in it closes in it. The quote signs from [last] to [stop]
+   can be those of a text around the value. *)
+let joined_end text ~from ~last ~stop =
+  let rec loop i ~opened ~past =
+    let past = if i >= last && Option.is_none opened then Some i else past in
+    if i >= stop
+    then past
+    else (
+      let opened =
+        match opened, text.[i] with
+        | None, (('"' | '\'') as sign) -> Some sign
+        | Some sign, c when Char.equal sign c -> None
+        | (None | Some _), _ -> opened
+      in
+      loop (i + 1) ~opened ~past)
+  in
+  loop from ~opened:None ~past:None
+;;
+
 (* The part of the word from [from] to [stop] that a mask covers, if one does.
    The word holds no space and no shell sign. A quote that opens in it and does
    not close says that the value goes on behind one, and a [\] at the end says
@@ -248,11 +268,11 @@ let covered text ~cut ~from ~stop =
     let is_whole =
       closes '"' && closes '\'' && count '"' mod 2 = 0 && count '\'' mod 2 = 0
     in
-    if (is_whole || is_cut)
-       && (not goes_on)
-       && not (String.exists is_more_than_a_value core)
+    if goes_on || String.exists is_more_than_a_value core
+    then None
+    else if is_whole || is_cut
     then Some (first, last)
-    else None)
+    else Option.map (fun past -> from, past) (joined_end text ~from ~last ~stop))
 ;;
 
 (* What to show for the value from [first] to [last]. The name of a header stays in
@@ -323,6 +343,8 @@ type reading =
   ; inside : (int, (reading * int array) option) Hashtbl.t
     (* the quoted texts as a shell gets them, by their start *)
   ; texts_followed : (int, bool) Hashtbl.t (* {!follows_a_text}, by the place *)
+  ; double_ends : int array Lazy.t (* {!value_ends} for each quote sign *)
+  ; single_ends : int array Lazy.t
   }
 
 let is_quoted { quoted_from; _ } i = i >= 0 && i < Array.length quoted_from && quoted_from.(i) >= 0
@@ -352,6 +374,21 @@ let read_words text ~is_quoted =
 ;;
 
 let word_at reading i = (Lazy.force reading.words).(i)
+
+(* For each place the next [sign], or the next character that ends a value or says that
+   the text is more than one. *)
+let value_ends text sign =
+  let len = String.length text in
+  let ends = Array.make (len + 1) len in
+  for i = len - 1 downto 0 do
+    let c = text.[i] in
+    ends.(i)
+      <- (if Char.equal c sign || not (is_word_char c) || is_more_than_a_value c
+          then i
+          else ends.(i + 1))
+  done;
+  ends
+;;
 
 (* A [$(], a [${] or a backtick in double quotes and a [<<] have quotes of their
    own, so the reading ends there, and what is behind counts as not quoted. *)
@@ -421,6 +458,8 @@ let read_quotes text =
   ; words = lazy (read_words text ~is_quoted)
   ; inside = Hashtbl.create 1
   ; texts_followed = Hashtbl.create 1
+  ; double_ends = lazy (value_ends text '"')
+  ; single_ends = lazy (value_ends text '\'')
   }
 ;;
 
@@ -477,8 +516,10 @@ type mapped =
        off in it: nothing runs *)
   }
 
-(* The value at [from], when it is one word and all of it. *)
-let mapped_value text ~cut from =
+(* The value at [from], when it is one word and all of it. [around] is the sign of the
+   quoted text that [from] is in. *)
+let mapped_value reading ~cut ~around from =
+  let text = reading.text in
   let len = String.length text in
   let is_end c = is_space c || is_line_end c || is_shell_sign c || is_quote_sign c in
   let rec word_stop i = if i < len && not (is_end text.[i]) then word_stop (i + 1) else i in
@@ -497,30 +538,49 @@ let mapped_value text ~cut from =
     | "bearer" | "basic" when next > stop && word_stop next > next -> next, word_stop next
     | _ -> first, stop
   in
-  let last = if is_quoted then stop else max first (back_while text ends_an_entry stop) in
-  let behind = skip_quote_signs text stop in
+  let last_at stop =
+    if is_quoted then stop else max first (back_while text ends_an_entry stop)
+  in
   (* A [\\] at the end is the first character of a sign. *)
-  let is_cut = cut && back_while text is_quote_sign len <= stop in
-  let ends_entry = last < stop in
-  let is_all =
-    ends_entry
-    || is_cut
-    || behind = len
+  let is_cut_at stop = cut && back_while text is_quote_sign len <= stop in
+  let is_closed_at stop =
+    let behind = skip_quote_signs text stop in
+    behind = len
     ||
     match text.[behind] with
     | '(' -> false
     | '\\' -> is_written_break text behind
     | c -> is_space c || is_line_end c || is_shell_sign c || ends_an_entry c
   in
+  (* In ["it's"] and ["password: it's"] the other quote sign is a character of the
+     value. *)
+  let stop =
+    let closing = if String.equal sign "" then around else sign in
+    if String.length closing <> 1 || last_at stop < stop || is_cut_at stop || is_closed_at stop
+    then stop
+    else (
+      let ends = if String.equal closing "\"" then reading.double_ends else reading.single_ends in
+      let past = (Lazy.force ends).(stop) in
+      let ends_value =
+        past = len
+        || starts_at text past closing
+        || ((not is_quoted) && not (is_more_than_a_value text.[past]))
+      in
+      if ends_value && is_closed_at past then past else stop)
+  in
+  let last = last_at stop in
+  let is_cut = is_cut_at stop in
+  let ends_entry = last < stop in
+  let behind = skip_quote_signs text stop in
+  let is_all = ends_entry || is_cut || is_closed_at stop in
   let is_shown =
     last = first
     || names_a_file text first
+    || (match text.[first] with
+        | '[' | '{' -> true
+        | '-' | '.' | '%' -> not is_quoted
+        | _ -> false)
     || String.exists is_more_than_a_value (String.sub text first (last - first))
-    ||
-    match text.[first] with
-    | '[' | '{' -> true
-    | '-' | '.' | '%' -> not is_quoted
-    | _ -> false
   in
   if (is_cut || starts_at text stop sign) && is_all && not is_shown
   then
@@ -792,16 +852,26 @@ let mapping text ~cut ~reading i =
        || ((not has_closing) && Secret_patterns.is_sensitive_header_name name)
     then None
     else (
-      match mapped_value text ~cut from with
+      let reading = Lazy.force reading in
+      let around =
+        if from < len && is_quoted reading from
+        then (
+          match Hashtbl.find_opt reading.quotes reading.quoted_from.(from) with
+          | Some Double -> "\""
+          | Some Single -> "'"
+          | Some Escaping | None -> "")
+        else ""
+      in
+      match mapped_value reading ~cut ~around from with
       | None -> None
       | Some { value; in_mapping } ->
         let start = back_while text (fun c -> is_name_char c || Char.equal c '.') start in
         let opening = back_quote_signs text start in
         if is_one_word
            || in_mapping
-           || (behind_break && names_a_line (Lazy.force reading) ~start)
+           || (behind_break && names_a_line reading ~start)
            || names_a_text
-                (Lazy.force reading)
+                reading
                 ~start
                 ~before:(String.sub text opening (start - opening))
                 ~after:(String.sub text name_stop (closing_stop - name_stop))
@@ -858,14 +928,14 @@ let mask_command ~cut text =
 
 let redact_command = mask_command ~cut:false
 
-(* An argument is one word already. What is in it may still be read as code
-   ([ssh host deploy --password 'a; run']), so it is masked under the same
-   conditions. *)
-let redact_argument_value ~cut value =
+(* An argument is one word already, and a quote sign in it is a character. What is in
+   it may still be read as code ([ssh host deploy --password 'a; run']), so it is
+   masked under the other conditions. *)
+let redact_argument_value value =
   let stop = word_end value ~divider:None 0 in
   if stop < String.length value || names_a_file value 0 then value
   else (
-    match covered value ~cut ~from:0 ~stop with
+    match covered value ~cut:true ~from:0 ~stop with
     | Some _ -> masked value ~first:0 ~last:stop
     | None -> value)
 ;;
@@ -874,7 +944,7 @@ let redact_argument ~cut arg =
   match String.index_opt arg '=' with
   | Some i when is_secret_flag (String.sub arg 0 i) ->
     String.sub arg 0 (i + 1)
-    ^ redact_argument_value ~cut (String.sub arg (i + 1) (String.length arg - i - 1))
+    ^ redact_argument_value (String.sub arg (i + 1) (String.length arg - i - 1))
   | Some _ | None -> mask_command ~cut arg
 ;;
 
@@ -945,7 +1015,7 @@ and mask_arguments ~cut arguments =
          after_flag := is_secret_flag arg;
          `String
            (if is_value && not (String.starts_with ~prefix:"-" arg)
-            then redact_argument_value ~cut arg
+            then redact_argument_value arg
             else redact_argument ~cut arg)
        | (`Assoc _ | `List _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as other ->
          mask_tree ~cut other)

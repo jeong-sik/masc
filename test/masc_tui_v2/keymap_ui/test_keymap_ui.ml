@@ -1064,14 +1064,10 @@ let test_composer_modes_and_voice () =
   Alcotest.(check bool) "Compact with pending tx stays visible" false
     (Composer.equal_mode Composer.Auto_folded_pill
        (Composer.resolve_mode ~breakpoint:Layout.Compact st_tx));
-  (* UTF-8 editing + kill_word *)
+  let draft = "hello 한글 " in
   let st_edit =
-    { st0 with focused = true }
-    |> Composer.insert_text "hello 한글 world"
-    |> Composer.kill_word
+    { st0 with focused = true; draft; cursor = String.length draft }
   in
-  Alcotest.(check string) "kill_word deletes last word cleanly" "hello 한글 "
-    st_edit.draft;
   (* Voice PTT recording keeps the focused cursor visible *)
   let st_voice =
     {

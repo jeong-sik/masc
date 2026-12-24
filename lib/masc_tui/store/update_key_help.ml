@@ -10,7 +10,7 @@ let dispatch_help_overlay_key ~now (m : Model.t)
   | Keymap.Input.Char "/" when Update_key_text.is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Focus_filter)
   | Keymap.Input.Backspace when (not norm.mods.ctrl) && not norm.mods.alt ->
-      let q = Text_cursor.drop_last_utf8 m.nav.help_filter_query in
+      let q = Masc_tui_core.Text_util.drop_last_utf8 m.nav.help_filter_query in
       Some
         ( {
             m with

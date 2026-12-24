@@ -280,36 +280,6 @@ let folded_footer_pill ~lang (st : state) =
   let hint = Say.resolve lang (Say.make ~ko:"[i] 입력" ~en:"[i] write") in
   Printf.sprintf "%s @%s %s" (Glyph.to_utf8 Glyph.Prompt_caret) st.target_keeper hint
 
-let clamp_cursor = Masc_tui_core.Text_util.clamp_utf8_cursor
-
-let insert_text txt (st : state) =
-  if String.length txt = 0 then st
-  else
-    let cur = clamp_cursor st.draft st.cursor in
-    let before = String.sub st.draft 0 cur in
-    let after = String.sub st.draft cur (String.length st.draft - cur) in
-    let draft = before ^ txt ^ after in
-    { st with draft; cursor = cur + String.length txt }
-
-let is_space_byte c =
-  Char.equal c ' ' || Char.equal c '\t' || Char.equal c '\n'
-
-let kill_word (st : state) =
-  let cur = clamp_cursor st.draft st.cursor in
-  if cur <= 0 then st
-  else
-    let i = ref cur in
-    while !i > 0 && is_space_byte st.draft.[!i - 1] do
-      decr i
-    done;
-    while !i > 0 && not (is_space_byte st.draft.[!i - 1]) do
-      decr i
-    done;
-    let start = clamp_cursor st.draft !i in
-    let before = String.sub st.draft 0 start in
-    let after = String.sub st.draft cur (String.length st.draft - cur) in
-    { st with draft = before ^ after; cursor = start }
-
 (* Braille symmetric waveform masks (0..4 vertical amplitude centered/bottom-up). *)
 let wave_left = [| 0x40; 0x40; 0x44; 0x46; 0x47 |]
 let wave_right = [| 0x80; 0x80; 0xA0; 0xB0; 0xB8 |]
@@ -668,7 +638,7 @@ let draw ?(show_pending_tx = true) ?(terminal_focused = true) grid
               (shown, cursor_dx)
         in
         (* Draw draft text (single line on collapsed bar, multiline on expanded) *)
-        let cur = clamp_cursor st.draft st.cursor in
+        let cur = Masc_tui_core.Text_util.clamp_utf8_cursor st.draft st.cursor in
         if rect.h = 1 || equal_mode mode Collapsed_bar then begin
           if rect.h = 1 && is_voice_active st.voice then Presenter.hidden_cursor
           else begin

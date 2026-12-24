@@ -280,7 +280,6 @@ val append_edit_char : string -> t -> t
 val backspace_edit_buffer : t -> t
 val delete_edit_forward : t -> t
 val kill_edit_line_start : t -> t
-val clamp_edit_cursor : string -> int -> int
 val kill_edit_word : t -> t
 val move_edit_cursor : [ `Left | `Right | `Home | `End ] -> t -> t
 val cancel_edit_field : t -> t

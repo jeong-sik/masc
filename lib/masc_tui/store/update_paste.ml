@@ -104,7 +104,7 @@ let apply_paste ~now (m : Model.t) text =
                     (Int.min (String.length cur_val) m.nav.modal_edit_cursor)
                 in
                 Update_form_edit.edit_modal_field m modal
-                  (Text_cursor.insert_at_cursor ~text:cur_val ~cursor:cur_pos ~insert:text)
+                  (Text_cursor.insert ~text:cur_val ~cursor:cur_pos text)
               in
               if Nav.equal_inline_action_kind modal.kind Nav.Board_new_post then
                 match Wire_attachment.resolve_local_media_file text with

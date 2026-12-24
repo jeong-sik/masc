@@ -16200,29 +16200,29 @@ let test_ux_batch2_modals_settings_overlays () =
   let mid_byte_cursor = 4 in
   (* Byte 4 is inside '글' (bytes 3..5); helpers must align to boundary 3 instead of splitting UTF-8. *)
   let ins_s, ins_c =
-    Text_cursor.insert_at_cursor ~text:ko_str ~cursor:mid_byte_cursor ~insert:"!"
+    Text_cursor.insert ~text:ko_str ~cursor:mid_byte_cursor "!"
   in
-  Alcotest.(check string) "PR54557 insert_at_cursor aligns mid-UTF-8 byte to char start"
+  Alcotest.(check string) "PR54557 insert aligns mid-UTF-8 byte to char start"
     "한!글제목" ins_s;
-  Alcotest.(check int) "PR54557 insert_at_cursor advances past inserted char" 4 ins_c;
+  Alcotest.(check int) "PR54557 insert advances past inserted char" 4 ins_c;
   let bs_s, bs_c =
-    Text_cursor.backspace_at_cursor ~text:ko_str ~cursor:mid_byte_cursor
+    Text_cursor.backspace ~text:ko_str ~cursor:mid_byte_cursor
   in
-  Alcotest.(check string) "PR54557 backspace_at_cursor aligns mid-UTF-8 safely"
+  Alcotest.(check string) "PR54557 backspace aligns mid-UTF-8 safely"
     "글제목" bs_s;
-  Alcotest.(check int) "PR54557 backspace_at_cursor cursor=0" 0 bs_c;
+  Alcotest.(check int) "PR54557 backspace cursor=0" 0 bs_c;
   let del_s, del_c =
-    Text_cursor.delete_at_cursor ~text:ko_str ~cursor:mid_byte_cursor
+    Text_cursor.delete ~text:ko_str ~cursor:mid_byte_cursor
   in
-  Alcotest.(check string) "PR54557 delete_at_cursor aligns mid-UTF-8 safely"
+  Alcotest.(check string) "PR54557 delete aligns mid-UTF-8 safely"
     "한제목" del_s;
-  Alcotest.(check int) "PR54557 delete_at_cursor keeps aligned cursor" 3 del_c;
+  Alcotest.(check int) "PR54557 delete keeps aligned cursor" 3 del_c;
   let kw_s, kw_c =
-    Text_cursor.kill_word_back ~text:"hello 한글 world" ~cursor:12
+    Text_cursor.kill_word ~text:"hello 한글 world" ~cursor:12
   in
-  Alcotest.(check string) "PR54557 kill_word_back deletes Korean word cleanly"
+  Alcotest.(check string) "PR54557 kill_word deletes Korean word cleanly"
     "hello  world" kw_s;
-  Alcotest.(check int) "PR54557 kill_word_back returns word start" 6 kw_c;
+  Alcotest.(check int) "PR54557 kill_word returns word start" 6 kw_c;
 
   (* Config_store UTF-8 mid-cursor editing & Ctrl+W *)
   let cfg_ins =

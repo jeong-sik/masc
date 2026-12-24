@@ -276,7 +276,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               Update_nav_move.apply_move m Keymap.Page_down
           | Keymap.Input.Backspace ->
               let prev_q = Nav_filter.current_filter_query m in
-              let q = Text_cursor.drop_last_utf8 prev_q in
+              let q = Text_util.drop_last_utf8 prev_q in
               with_wiki_search ~prev_q (Nav_filter.set_active_filter_query q m)
           | Keymap.Input.Char s when Update_key_text.is_printable_key norm ->
               let prev_q = Nav_filter.current_filter_query m in
@@ -303,7 +303,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
           | Some Nav.Palette -> (
               match norm.key with
               | Keymap.Input.Backspace ->
-                  let query = Text_cursor.drop_last_utf8 m.palette.query in
+                  let query = Text_util.drop_last_utf8 m.palette.query in
                   ( {
                       m with
                       palette = { m.palette with query; selected = 0 };
@@ -709,8 +709,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     | Some field
                       when editable && Model.modal_field_multiline field ->
                         apply_modal_edit
-                          (Text_cursor.insert_at_cursor ~text:cur_val
-                             ~cursor:cur_pos ~insert:"\n")
+                          (Text_cursor.insert ~text:cur_val
+                             ~cursor:cur_pos "\n")
                     | Some _ | None -> (m, [])
                   in
                   match norm.key with
@@ -724,7 +724,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Some res -> sync_picker_cursor res
                       | None ->
                           let next_cur =
-                            Text_cursor.move_cursor_utf8 `Left ~text:cur_val
+                            Text_cursor.move `Left ~text:cur_val
                               ~cursor:cur_pos
                           in
                           ( { m with nav = { m.nav with modal_edit_cursor = next_cur } }
@@ -734,7 +734,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Some res -> sync_picker_cursor res
                       | None ->
                           let next_cur =
-                            Text_cursor.move_cursor_utf8 `Right ~text:cur_val
+                            Text_cursor.move `Right ~text:cur_val
                               ~cursor:cur_pos
                           in
                           ( { m with nav = { m.nav with modal_edit_cursor = next_cur } }
@@ -876,13 +876,13 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       Discord_reply_draft.remove_from_discord_reply ~now m modal
                   | Keymap.Input.Char "u" when editable && norm.mods.ctrl && not norm.mods.alt ->
                       apply_modal_edit
-                        (Text_cursor.kill_to_start ~text:cur_val ~cursor:cur_pos)
+                        (Text_cursor.kill_line_start ~text:cur_val ~cursor:cur_pos)
                   | Keymap.Input.Char "w" when editable && norm.mods.ctrl && not norm.mods.alt ->
                       apply_modal_edit
-                        (Text_cursor.kill_word_back ~text:cur_val ~cursor:cur_pos)
+                        (Text_cursor.kill_word ~text:cur_val ~cursor:cur_pos)
                   | Keymap.Input.Delete when editable ->
                       apply_modal_edit
-                        (Text_cursor.delete_at_cursor ~text:cur_val ~cursor:cur_pos)
+                        (Text_cursor.delete ~text:cur_val ~cursor:cur_pos)
                   | Keymap.Input.Tab when editable ->
                       let delta = if norm.mods.shift then -1 else 1 in
                       let next_modal = Model.modal_cycle_field ~delta modal in
@@ -897,12 +897,12 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       , [] )
                   | Keymap.Input.Backspace when editable ->
                       apply_modal_edit
-                        (Text_cursor.backspace_at_cursor ~text:cur_val
+                        (Text_cursor.backspace ~text:cur_val
                            ~cursor:cur_pos)
                   | Keymap.Input.Char s when editable && Update_key_text.is_printable_key norm ->
                       apply_modal_edit
-                        (Text_cursor.insert_at_cursor ~text:cur_val ~cursor:cur_pos
-                           ~insert:s)
+                        (Text_cursor.insert ~text:cur_val ~cursor:cur_pos
+                           s)
                   | Keymap.Input.Char "y"
                     when (not editable)
                          && Nav.equal_inline_action_kind modal.kind Nav.Btw_query

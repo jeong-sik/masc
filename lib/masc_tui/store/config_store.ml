@@ -2039,10 +2039,6 @@ let begin_edit_keeper_selected ?lang t =
   | None -> Error "No configuration field selected"
   | Some f -> begin_edit_field ~step_enum:true f t
 
-let clamp_edit_cursor = Masc_tui_core.Text_util.clamp_utf8_cursor
-let prev_utf8_boundary = Masc_tui_core.Text_util.prev_utf8_boundary
-let next_utf8_boundary = Masc_tui_core.Text_util.next_utf8_boundary
-
 let update_edit_buffer editing_buffer t =
   {
     t with
@@ -2051,100 +2047,33 @@ let update_edit_buffer editing_buffer t =
     discard_confirm_armed = false;
   }
 
+let edit_buffer edit t =
+  let text, editing_cursor =
+    edit ~text:t.editing_buffer ~cursor:t.editing_cursor
+  in
+  if String.equal text t.editing_buffer then t
+  else
+    {
+      t with
+      editing_buffer = text;
+      editing_cursor;
+      discard_confirm_armed = false;
+    }
+
 let append_edit_char s t =
-  if String.equal s "" then t
-  else
-    let buf = t.editing_buffer in
-    let c = clamp_edit_cursor buf t.editing_cursor in
-    let before = String.sub buf 0 c in
-    let after = String.sub buf c (String.length buf - c) in
-    {
-      t with
-      editing_buffer = before ^ s ^ after;
-      editing_cursor = c + String.length s;
-      discard_confirm_armed = false;
-    }
+  edit_buffer (fun ~text ~cursor -> Text_cursor.insert ~text ~cursor s) t
 
-let backspace_edit_buffer t =
-  let s = t.editing_buffer in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  if c <= 0 then t
-  else
-    let prev = prev_utf8_boundary s c in
-    let before = String.sub s 0 prev in
-    let after = String.sub s c (String.length s - c) in
-    {
-      t with
-      editing_buffer = before ^ after;
-      editing_cursor = prev;
-      discard_confirm_armed = false;
-    }
-
-let delete_edit_forward t =
-  let s = t.editing_buffer in
-  let len = String.length s in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  if c >= len then t
-  else
-    let nxt = next_utf8_boundary s c in
-    let before = String.sub s 0 c in
-    let after = String.sub s nxt (len - nxt) in
-    {
-      t with
-      editing_buffer = before ^ after;
-      editing_cursor = c;
-      discard_confirm_armed = false;
-    }
-
-let kill_edit_line_start t =
-  let s = t.editing_buffer in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  if c <= 0 then t
-  else
-    let after = String.sub s c (String.length s - c) in
-    {
-      t with
-      editing_buffer = after;
-      editing_cursor = 0;
-      discard_confirm_armed = false;
-    }
-
-let kill_edit_word t =
-  let s = t.editing_buffer in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  if c <= 0 then t
-  else
-    let is_sp ch = Char.equal ch ' ' || Char.equal ch '\t' in
-    let rec skip_sp i =
-      if i <= 0 then 0 else if is_sp s.[i - 1] then skip_sp (i - 1) else i
-    in
-    let rec skip_w i =
-      if i <= 0 then 0
-      else if is_sp s.[i - 1] then i
-      else skip_w (prev_utf8_boundary s i)
-    in
-    let start = skip_w (skip_sp c) in
-    let before = String.sub s 0 start in
-    let after = String.sub s c (String.length s - c) in
-    {
-      t with
-      editing_buffer = before ^ after;
-      editing_cursor = start;
-      discard_confirm_armed = false;
-    }
+let backspace_edit_buffer t = edit_buffer Text_cursor.backspace t
+let delete_edit_forward t = edit_buffer Text_cursor.delete t
+let kill_edit_line_start t = edit_buffer Text_cursor.kill_line_start t
+let kill_edit_word t = edit_buffer Text_cursor.kill_word t
 
 let move_edit_cursor dir t =
-  let s = t.editing_buffer in
-  let len = String.length s in
-  let c = clamp_edit_cursor s t.editing_cursor in
-  let editing_cursor =
-    match dir with
-    | `Left -> prev_utf8_boundary s c
-    | `Right -> next_utf8_boundary s c
-    | `Home -> 0
-    | `End -> len
-  in
-  { t with editing_cursor }
+  {
+    t with
+    editing_cursor =
+      Text_cursor.move dir ~text:t.editing_buffer ~cursor:t.editing_cursor;
+  }
 
 let cancel_edit_field t =
   { t with editing_field_key = None; editing_buffer = ""; editing_cursor = 0 }

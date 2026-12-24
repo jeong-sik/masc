@@ -13,7 +13,7 @@ import { useFocusKept } from './focus-kept'
 import { Foot } from './foot'
 import { Headline } from './headline'
 import { Jobs } from './jobs'
-import { everyStep } from './model-types'
+import { everyStep, haltOf } from './model-types'
 import { useModels } from './models-view'
 import { Orders } from './orders'
 import { ReplaceModel } from './replace-model'
@@ -36,7 +36,7 @@ export function Body() {
   const isFirst = !hasAccounts || first === 'begun'
   return html`
     <${Head} focusKept=${headKept}>
-      ${!isFirst && html`<${Headline} />`}
+      ${(!isFirst || haltOf(stored) !== null) && html`<${Headline} />`}
       ${!isFirst && mayChange && html`
         <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
           <${WayBack} />

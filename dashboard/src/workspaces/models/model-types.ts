@@ -184,9 +184,9 @@ export function followersOf(settings: ModelSettings, order: string): readonly Mo
 /** Why the server answers no Keeper and does no job: it refuses the settings, or has not read them yet. */
 export type Halt = { readonly kind: 'refused'; readonly why: string } | { readonly kind: 'unread' }
 
-/** `null` while the server runs some settings, and before anything is given a model: the page asks for that instead. */
-export function haltOf({ running, refusal, orders, keepers }: ModelSettings): Halt | null {
-  if (running || (orders.length === 0 && !keepers.some(({ outsideOrders }) => outsideOrders))) return null
+/** `null` while the server runs some settings. */
+export function haltOf({ running, refusal }: ModelSettings): Halt | null {
+  if (running) return null
   return typeof refusal === 'string' ? { kind: 'refused', why: refusal } : { kind: 'unread' }
 }
 

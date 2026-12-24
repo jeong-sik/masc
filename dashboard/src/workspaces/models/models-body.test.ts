@@ -415,6 +415,17 @@ it('shows a Keeper once, on its order, when it may call something outside the or
   expect(screen.queryByTestId('models-no-order')).toBeNull()
 })
 
+it.each<[string, Partial<ModelSettings>]>([
+  ['no account', { services: [] }],
+  ['an account', {}],
+])('says why the server refuses a file with no order in it above the offer of a first model: %s', (_, over) => {
+  const refusal = 'runtime.toml: [runtime].default: no order is called "main"; the file declares none'
+  server.begin(at('r1', { running: false, refusal, orders: [], defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true })], ...over }))
+  open()
+  const offer = screen.queryByTestId('models-new-order') ?? screen.getByText('아직 연결한 모델 계정이 없습니다')
+  expect(screen.getByText(refusal).compareDocumentPosition(offer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
 it('has a corrected file read in by a server that waits for it, before the first order too', async () => {
   server.begin(at('r1', { running: false, changedRevision: 'corrected', orders: [], defaultOrder: null }))
   open()

@@ -2,6 +2,7 @@
 
 (test
  (name test_screens_domain)
+ (modules test_screens_domain)
  (libraries
   tui_sandbox_fixture
   tui_tools_fixture
@@ -14,5 +15,18 @@
   masc_tui_screens_core
   masc_tui_screens_domain
   masc.tui_studio
+  yojson
+  alcotest))
+
+(test
+ (name test_models_refused_file)
+ (modules test_models_refused_file)
+ (libraries
+  masc_tui_core
+  masc_tui_term
+  masc_tui_protocol
+  masc_tui_store
+  masc_tui_screens_domain
+  astring
   yojson
   alcotest))

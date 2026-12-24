@@ -98,8 +98,7 @@ type halt =
   | Not_accepted of string  (** In the server's own words. *)
 
 val halt : Wire_models.t -> halt option
-(** [None] too while there is no order and no Keeper on anything else: there is
-    nothing to run yet, and the screen says that there is no order. *)
+(** [None] while the server runs some settings. *)
 
 val answers_in : Wire_models.t -> order -> position option
 (** What answers the turns the order gets now. A turn that comes from another order

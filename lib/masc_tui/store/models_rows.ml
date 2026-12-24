@@ -63,9 +63,6 @@ type halt = Not_read_yet | Not_accepted of string
 let halt (settings : Wire_models.t) =
   match settings.file with
   | Running | Unread { is_running = true; _ } -> None
-  | (Unread { is_running = false; _ } | Rejected _) when Models_edit.answers_everybody settings
-    ->
-      None
   | Unread { is_running = false; _ } -> Some Not_read_yet
   | Rejected why -> Some (Not_accepted why)
 

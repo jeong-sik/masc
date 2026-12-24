@@ -19,12 +19,11 @@ function headlineOf(over: Partial<ModelSettings>): string {
 
 const CANNOT = '지금 답할 수 없습니다'
 
-it('says why nobody is answered while the server refuses the settings, but not before anything is given a model', () => {
+it('says why nobody is answered while the server refuses the settings, whatever orders they hold', () => {
   const refused = { running: false, refusal: why }
   expect(headlineOf(refused)).toContain(why)
   expect(headlineOf(refused)).not.toContain(CANNOT)
-  expect(headlineOf({ ...refused, orders: [], keepers: [makeKeeper('planner', null, { outsideOrders: true })] })).toContain(why)
-  expect(headlineOf({ ...refused, orders: [], keepers: [makeKeeper('planner', null)] })).not.toContain(why)
+  expect(headlineOf({ ...refused, orders: [], keepers: [makeKeeper('planner', null)] })).toContain(why)
 })
 
 it('blames no account while the server has not read a file that is fine', () => {

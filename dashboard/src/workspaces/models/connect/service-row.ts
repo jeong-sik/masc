@@ -7,7 +7,7 @@ import { isDismissEscape } from '../../../lib/keyboard'
 import { ShellIcon } from '../../../shell/icons'
 import { serviceNamed } from '../model-types'
 import { useModels } from '../models-view'
-import { askedOf } from '../standing-words'
+import { askedOf, hasNoProgram } from '../standing-words'
 import { counted, say } from '../words'
 import { keepsOldWays } from '../who-uses-edits'
 import { BusyLine, OutcomeLines, PageLink, Press, TerminalLogin, useFocusAfter } from './connect-parts'
@@ -136,9 +136,9 @@ function OnlyOne({ session, service }: ServiceBodyProps) {
   if (!named || !account) return null
   const asked = askedOf(named.kind, account)
   return html`
-    <p>${asked === null
+    ${!hasNoProgram(account) && html`<p>${asked === null
       ? say('로그인은 하나만 둘 수 있습니다. 바꾸려면 그 계정에서 다시 로그인하세요.', 'It keeps one login. To change it, sign in again to that account.')
-      : waitingWords(stored, named.kind, account, asked)}</p>
+      : waitingWords(stored, named.kind, account, asked)}</p>`}
     <${AccountAgain} flow=${session.flow} service=${named} account=${account} connectable=${service} />
   `
 }

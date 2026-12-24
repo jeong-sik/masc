@@ -4,7 +4,7 @@ import { resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import type { ModelAccount, ModelService, ModelSettings } from '../model-types'
 import { useModels } from '../models-view'
-import { askedOf } from '../standing-words'
+import { askedOf, hasNoProgram, notAtItsCommandWords } from '../standing-words'
 import { accountName, say } from '../words'
 import type { ConnectFlow } from './connect-flow'
 import { OutcomeLines, Press, ProgramKey, TerminalLogin } from './connect-parts'
@@ -45,6 +45,9 @@ export function AccountAgain({ flow, service, account, connectable }: {
   }
   const back = wayBackIn(service, account)
   switch (back.kind) {
+    // Where its service has no program at all, the row says how to install it instead.
+    case 'program':
+      return html`<p>${resolveCopy(notAtItsCommandWords(service.label))}</p>`
     case 'login':
       return html`<${LoginForm}
         login=${phase.kind === 'signing_in' ? phase.login : null} outcome=${outcome} press=${say('다시 로그인', 'Sign in again')}
@@ -70,7 +73,7 @@ export function AccountAgain({ flow, service, account, connectable }: {
   }
 }
 
-/** The accounts of these services that wait for a person, the one the window was opened for, and those that were let in again just now. */
+/** The accounts of these services that wait for a person or have no program, the one the window was opened for, and those that were let in again just now. */
 export function WaitingAccounts({ session, services, connectable }: {
   readonly session: ConnectSession
   readonly services: readonly ModelService[]
@@ -83,7 +86,7 @@ export function WaitingAccounts({ session, services, connectable }: {
   const waiting = services
     .flatMap((service) => service.accounts.flatMap((account) => {
       const asked = askedOf(service.kind, account)
-      return asked !== null || isNamed(account) || rows.has(accountRow(account.name)) ? [{ service, account, asked }] : []
+      return asked !== null || hasNoProgram(account) || isNamed(account) || rows.has(accountRow(account.name)) ? [{ service, account, asked }] : []
     }))
     .sort((a, b) => Number(isNamed(b.account)) - Number(isNamed(a.account)))
   if (waiting.length === 0) return null

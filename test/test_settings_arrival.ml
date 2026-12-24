@@ -128,7 +128,7 @@ default = "calm"
 ;;
 
 (* The file as it ships, comments and arrays included, with one setting more in
-   every table whose names are checked. [transport] is not taken from the file. *)
+   every table whose names are checked. *)
 let test_every_table_of_the_shipped_file () =
   let shipped =
     In_channel.with_open_bin
@@ -137,12 +137,10 @@ let test_every_table_of_the_shipped_file () =
   in
   let table_of line =
     List.find_opt
-      (fun table -> String.equal line ("[" ^ table ^ "]") && not (String.equal table "transport"))
+      (fun table -> String.equal line ("[" ^ table ^ "]"))
       Keeper_runtime_config.owned_namespaces
   in
   let lines = String.split_on_char '\n' shipped in
-  let tables = List.filter_map table_of lines in
-  Alcotest.(check bool) "the shipped file has such tables" true (List.length tables > 1);
   let older =
     List.concat_map
       (fun line ->
@@ -156,13 +154,23 @@ let test_every_table_of_the_shipped_file () =
     arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some shipped) older)
   in
   Alcotest.(check string) "the rest is untouched" shipped arrival.text;
+  (* These two are this server's whatever the file says, so nothing in them is
+     taken out one by one. *)
+  let whole = [ "one_password"; "transport" ] in
+  let one_by_one =
+    List.filter_map table_of lines
+    |> List.filter (fun table -> not (List.mem table whole))
+    |> List.sort String.compare
+  in
+  Alcotest.(check bool) "the shipped file has such tables" true (List.length one_by_one > 1);
   match arrival.changes with
-  | [ Arrival.Settings_left_out settings ] ->
+  | [ Arrival.Tables_of_this_server tables; Arrival.Settings_left_out settings ] ->
+    Alcotest.(check (list string)) "the tables of this server are named" whole tables;
     Alcotest.(check (list string))
-      "every one is named"
-      (List.sort String.compare (List.map (fun table -> table ^ ".gone_here") tables))
+      "and so is every setting that was taken out"
+      (List.map (fun table -> table ^ ".gone_here") one_by_one)
       (List.sort String.compare settings)
-  | _ -> Alcotest.fail "expected only the settings that were taken out"
+  | _ -> Alcotest.fail "expected the tables that stay and the settings that were taken out"
 ;;
 
 let one_password op = Printf.sprintf "[one_password]\nop = %S\n" op

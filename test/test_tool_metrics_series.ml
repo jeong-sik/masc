@@ -1501,6 +1501,63 @@ let test_series_follows_the_table_between_reads () =
     check "an earlier start once its hours were dropped" [ "e"; "g"; "h"; "i"; "older" ] 0.)
 ;;
 
+(* A server that went back to an older version can find a failure class it does
+   not know. Only the reads that select that call may fail, and they must. *)
+let test_an_unreadable_row_fails_only_the_reads_that_select_it () =
+  with_masc_root (fun ~masc_root ->
+    let now = utc_midnight +. (48. *. hour) in
+    let ago hours = now -. (hours *. hour) in
+    let insert ?(tool_name = "other") record_id ts =
+      insert_exn ~masc_root ~record_id ~ts ~tool_name ~disposition:"failed" 1.
+    in
+    let read ?tool_name ~since ~until () =
+      let window = window_exn ~since ~until ~width:S.Hour ~offset:0 in
+      Tool_metrics_store.read_series ~masc_root ~window ?tool_name ()
+    in
+    let check_reads label ~recent =
+      let counts name expected answer =
+        match answer with
+        | Ok (series : S.t) ->
+          Alcotest.(check int) (label ^ ": " ^ name) expected series.total.call_count
+        | Error error -> Alcotest.failf "%s: %s: %s" label name error
+      in
+      let fails name answer =
+        match answer with
+        | Ok (_ : S.t) -> Alcotest.failf "%s: %s left the row out" label name
+        | Error error ->
+          Alcotest.(check string)
+            (label ^ ": " ^ name)
+            "unknown persisted tool metric failure class: from_a_later_version"
+            error
+      in
+      fails "every tool, last day" (read ~since:(ago 24.) ~until:now ());
+      fails "its own tool, last day" (read ~tool_name:"broken" ~since:(ago 24.) ~until:now ());
+      counts "another tool, last day" (1 + recent)
+        (read ~tool_name:"other" ~since:(ago 24.) ~until:now ());
+      counts "a window that ends before it" 1 (read ~since:(ago 30.) ~until:(ago 10.) ());
+      counts "a window that starts after it" recent (read ~since:(ago 2.) ~until:now ())
+    in
+    insert "old" (ago 20.);
+    insert "recent" (ago 1.);
+    (match read ~since:(ago 30.) ~until:now () with
+     | Ok series -> Alcotest.(check int) "before the row comes" 2 series.total.call_count
+     | Error error -> Alcotest.failf "before the row comes: %s" error);
+    insert ~tool_name:"broken" "broken" (ago 5.);
+    exec_exn
+      ~masc_root
+      "INSERT INTO tool_metric_failure_classes (record_id, failure_class) \
+       VALUES ('broken', 'from_a_later_version')";
+    check_reads "added since the last read" ~recent:1;
+    insert "added" (ago 0.5);
+    check_reads "held from an earlier read" ~recent:2;
+    Tool_metrics_store.reset_for_testing ();
+    check_reads "found by a first read" ~recent:2;
+    exec_exn ~masc_root (Printf.sprintf "DELETE FROM tool_metric_events WHERE ts < %f" (ago 4.));
+    match read ~since:(ago 24.) ~until:now () with
+    | Ok series -> Alcotest.(check int) "once the row is deleted by age" 2 series.total.call_count
+    | Error error -> Alcotest.failf "once the row is deleted by age: %s" error)
+;;
+
 let () =
   if Array.length Sys.argv = 3 && String.equal Sys.argv.(1) writer_arg
   then try_writer Sys.argv.(2);
@@ -1622,6 +1679,8 @@ let () =
             test_series_observes_independent_commits
         ; Alcotest.test_case "read_series follows the table between reads" `Quick
             test_series_follows_the_table_between_reads
+        ; Alcotest.test_case "an unreadable row fails only the reads that select it" `Quick
+            test_an_unreadable_row_fails_only_the_reads_that_select_it
         ; Alcotest.test_case "read_series caches within deadline and invalidates on insert" `Quick
             test_read_series_caches_within_deadline_and_invalidates_on_insert
         ] )

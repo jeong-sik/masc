@@ -1836,7 +1836,7 @@ let run_named
              ([Runtime_config_validation.validate_runtime_max_context]), so an
              [Error] here is a runtime that skipped that load. *)
           match
-            Runtime_claude_code.autocompact_window
+            Runtime_claude_command.autocompact_window
               (Runtime_instance.max_context_of_runtime runtime)
           with
           | Error detail ->

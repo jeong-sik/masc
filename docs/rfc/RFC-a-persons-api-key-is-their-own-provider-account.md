@@ -194,7 +194,7 @@ related: []
 - 확인과 턴의 경로는 로그인 계정과 같다. `Server_setup_account_login.person_runtime` 이 계정 종류를 보고, 키 계정이면 template 을 기록에서, 로그인 계정이면 영수증에서 읽는다.
 - 키 파일을 읽지 못하면 CLI 를 띄우지 않고 값으로 답한다. `key_missing`(파일이 없다)과 `key_unreadable`(소유나 권한이 다르다)이다.
 - 확인이나 턴이 `api_error_status = Some 401` 로 끝나고 계정이 키 계정이면 답의 코드는 `key_refused` 다. 문장을 보고 가르지 않는다. 다른 상태 코드는 지금처럼 provider 의 문장을 그대로 싣는다.
-  - 판정은 한 함수(`Runtime_claude_code.key_refused`)가 한다. 읽는 것은 둘이다. 상태 코드가 401 인지, 계정이 파일의 키로 도는지(`Runtime_official_account.key_file`). 그런 계정의 자식에게는 그 키가 유일한 자격이다(§3.4).
+  - 판정은 한 함수(`Runtime_claude_account.key_refused`)가 한다. 읽는 것은 둘이다. 상태 코드가 401 인지, 계정이 파일의 키로 도는지(`Runtime_official_account.key_file`). 그런 계정의 자식에게는 그 키가 유일한 자격이다(§3.4).
   - 확인: 실패 코드가 `key_refused` 다(200, `verification.status = failed`). client 가 재시도하는 동안 알린 401 은 확인을 일찍 끝내지 않는다. 시한의 답은 client 가 마지막으로 알린 것이 정한다. 401 재시도 알림이면 `timed_out` 대신 `key_refused` 다. 403 재시도 알림이면 `provider_auth_refused` 다. 다른 상태 코드의 재시도 알림이나 그 밖의 알림이면 `timed_out` 이다.
   - 턴: 409 `key_refused` 로 답하고, 턴 기록의 `failure` 도 `key_refused` 다. client 는 메시지를 받은 뒤라 `model_may_have_read` 는 true 다.
   - 403 은 키가 받아들여진 뒤에도 나오므로 키 거절로 읽지 않는다. 키 계정의 403 은 확인에서 `provider_auth_refused`, 턴에서 `no_answer` 다.

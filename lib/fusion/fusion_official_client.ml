@@ -79,7 +79,7 @@ let eio_context () =
 
 let claude_config ~base_dir ~system_prompt ~output_schema
   ~autocompact_window (execution : Runtime_execution.claude_code)
-  : Runtime_claude_code.config
+  : Runtime_claude_command.config
   =
   { cli_path = execution.cli_path
   ; cwd = base_dir
@@ -129,7 +129,7 @@ let framed_prompt ~system_prompt ~prompt =
            (Antigravity_input_frame.current_goal_label ()))
 ;;
 
-let claude_usage (usage : Runtime_claude_code.turn_usage) : Fusion_types.usage =
+let claude_usage (usage : Runtime_claude_turn.turn_usage) : Fusion_types.usage =
   { input_tokens = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens;
     output_tokens = usage.output_tokens }
 
@@ -208,8 +208,8 @@ type failure =
   | Missing_reply
   | Setup_failure of string
   | Codex_failure of Runtime_codex_error.error
-  | Claude_failure of Runtime_claude_code.error
-  | Claude_admission_failure of Runtime_claude_code.error
+  | Claude_failure of Runtime_claude_error.error
+  | Claude_admission_failure of Runtime_claude_error.error
   | Acp_failure of Runtime_acp_client.error
 
 let failure_detail ~runtime_id = function
@@ -218,7 +218,7 @@ let failure_detail ~runtime_id = function
   | Codex_failure error ->
     Printf.sprintf "%s: %s" runtime_id (Runtime_codex_error.error_to_string error)
   | Claude_failure error | Claude_admission_failure error ->
-    Printf.sprintf "%s: %s" runtime_id (Runtime_claude_code.error_to_string error)
+    Printf.sprintf "%s: %s" runtime_id (Runtime_claude_error.error_to_string error)
   | Acp_failure error ->
     Printf.sprintf "%s: %s" runtime_id (Runtime_acp_client.error_to_string error)
 ;;
@@ -249,39 +249,39 @@ let panel_failure ~runtime_id = function
        | Runtime_codex_error.Runtime_shutting_down
        | Runtime_codex_error.Process_exited _ ) as error) ->
     provider_error ~runtime_id (Runtime_codex_error.error_to_string error)
-  | Claude_failure (Runtime_claude_code.Timeout _)
-  | Claude_admission_failure (Runtime_claude_code.Timeout _) -> Fusion_types.Timeout
+  | Claude_failure (Runtime_claude_error.Timeout _)
+  | Claude_admission_failure (Runtime_claude_error.Timeout _) -> Fusion_types.Timeout
   | Claude_failure
-      (( Runtime_claude_code.Invalid_config _
-       | Runtime_claude_code.Spawn_refused _
-       | Runtime_claude_code.Protocol_error _
-       | Runtime_claude_code.Subscription_required _
-       | Runtime_claude_code.Unsupported_control_request _
-       | Runtime_claude_code.Turn_transport_interrupted _
-       | Runtime_claude_code.Context_window_exceeded _
-       | Runtime_claude_code.Turn_failed _
-       | Runtime_claude_code.Turn_failed_with_observation _
-       | Runtime_claude_code.Startup_refused _
-       | Runtime_claude_code.Stopped_by_host _
-       | Runtime_claude_code.Quota_blocked _
-       | Runtime_claude_code.Process_exited _
-       | Runtime_claude_code.Unhandled_exception _ ) as error)
+      (( Runtime_claude_error.Invalid_config _
+       | Runtime_claude_error.Spawn_refused _
+       | Runtime_claude_error.Protocol_error _
+       | Runtime_claude_error.Subscription_required _
+       | Runtime_claude_error.Unsupported_control_request _
+       | Runtime_claude_error.Turn_transport_interrupted _
+       | Runtime_claude_error.Context_window_exceeded _
+       | Runtime_claude_error.Turn_failed _
+       | Runtime_claude_error.Turn_failed_with_observation _
+       | Runtime_claude_error.Startup_refused _
+       | Runtime_claude_error.Stopped_by_host _
+       | Runtime_claude_error.Quota_blocked _
+       | Runtime_claude_error.Process_exited _
+       | Runtime_claude_error.Unhandled_exception _ ) as error)
   | Claude_admission_failure
-      (( Runtime_claude_code.Invalid_config _
-       | Runtime_claude_code.Spawn_refused _
-       | Runtime_claude_code.Protocol_error _
-       | Runtime_claude_code.Subscription_required _
-       | Runtime_claude_code.Unsupported_control_request _
-       | Runtime_claude_code.Turn_transport_interrupted _
-       | Runtime_claude_code.Context_window_exceeded _
-       | Runtime_claude_code.Turn_failed _
-       | Runtime_claude_code.Turn_failed_with_observation _
-       | Runtime_claude_code.Startup_refused _
-       | Runtime_claude_code.Stopped_by_host _
-       | Runtime_claude_code.Quota_blocked _
-       | Runtime_claude_code.Process_exited _
-       | Runtime_claude_code.Unhandled_exception _ ) as error) ->
-    provider_error ~runtime_id (Runtime_claude_code.error_to_string error)
+      (( Runtime_claude_error.Invalid_config _
+       | Runtime_claude_error.Spawn_refused _
+       | Runtime_claude_error.Protocol_error _
+       | Runtime_claude_error.Subscription_required _
+       | Runtime_claude_error.Unsupported_control_request _
+       | Runtime_claude_error.Turn_transport_interrupted _
+       | Runtime_claude_error.Context_window_exceeded _
+       | Runtime_claude_error.Turn_failed _
+       | Runtime_claude_error.Turn_failed_with_observation _
+       | Runtime_claude_error.Startup_refused _
+       | Runtime_claude_error.Stopped_by_host _
+       | Runtime_claude_error.Quota_blocked _
+       | Runtime_claude_error.Process_exited _
+       | Runtime_claude_error.Unhandled_exception _ ) as error) ->
+    provider_error ~runtime_id (Runtime_claude_error.error_to_string error)
   | Acp_failure (Runtime_acp_client.Timeout _) -> Fusion_types.Timeout
   | Acp_failure
       (( Runtime_acp_client.Invalid_config _
@@ -322,14 +322,14 @@ let authorize_host ~caller client =
 (* A spent window is the account's, until the reset it states. A throttle
    belongs to the dispatched candidate only, and states no wait, the same
    observation a Codex rate refusal makes. *)
-let claude_quota_standing : Runtime_claude_code.quota_block -> Runtime_candidate_standing.observation
+let claude_quota_standing : Runtime_claude_turn.quota_block -> Runtime_candidate_standing.observation
   = function
-  | Runtime_claude_code.Quota_spent { resets_at; windows = _ } ->
+  | Runtime_claude_turn.Quota_spent { resets_at; windows = _ } ->
     Runtime_candidate_standing.Hard_quota
       { source = Runtime_quota_window.Provider_quota_refused
       ; resets_at = Option.map float_of_int resets_at
       }
-  | Runtime_claude_code.Rate_throttled ->
+  | Runtime_claude_turn.Rate_throttled ->
     Runtime_candidate_standing.Rate_limited { retry_after = None }
 ;;
 
@@ -414,14 +414,14 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
       Log.Runtime_agent.warn "Claude usage observer failed: %s" (Printexc.to_string exn)
   in
   let claude_result = function
-    | Ok (turn : Runtime_claude_code.turn_result) ->
+    | Ok (turn : Runtime_claude_turn.turn_result) ->
       answered ();
       on_usage (optional_usage claude_usage turn.usage.turn_total)
     | Error error ->
       (match error with
-       | Runtime_claude_code.Quota_blocked { block; _ } ->
+       | Runtime_claude_error.Quota_blocked { block; _ } ->
          observe (claude_quota_standing block)
-       | Runtime_claude_code.Turn_failed_with_observation
+       | Runtime_claude_error.Turn_failed_with_observation
            { api_error_status
            ; api_error_cause
            ; tool_effect_attempted
@@ -437,60 +437,60 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
            else (
              match api_error_cause, api_error_status with
              | ( Some
-                   ( Runtime_claude_code.Billing_error
-                   | Runtime_claude_code.Oauth_org_not_allowed )
+                   ( Runtime_claude_turn.Billing_error
+                   | Runtime_claude_turn.Oauth_org_not_allowed )
                , (None | Some _) ) ->
                observe
                  (Runtime_candidate_standing.Hard_quota
                     { source = Runtime_quota_window.Payment_refused; resets_at = None })
              | ( ( Some
-                     ( Runtime_claude_code.Authentication_failed
-                     | Runtime_claude_code.Rate_limit
-                     | Runtime_claude_code.Other_api_error_cause )
+                     ( Runtime_claude_turn.Authentication_failed
+                     | Runtime_claude_turn.Rate_limit
+                     | Runtime_claude_turn.Other_api_error_cause )
                  | None )
                , Some 402 ) ->
                observe
                  (Runtime_candidate_standing.Hard_quota
                     { source = Runtime_quota_window.Payment_refused; resets_at = None })
              | ( ( Some
-                     ( Runtime_claude_code.Authentication_failed
-                     | Runtime_claude_code.Rate_limit
-                     | Runtime_claude_code.Other_api_error_cause )
+                     ( Runtime_claude_turn.Authentication_failed
+                     | Runtime_claude_turn.Rate_limit
+                     | Runtime_claude_turn.Other_api_error_cause )
                  | None )
                , Some 429 ) ->
                observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
-             | Some Runtime_claude_code.Rate_limit, None ->
+             | Some Runtime_claude_turn.Rate_limit, None ->
                observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
-             | Some Runtime_claude_code.Authentication_failed, None ->
+             | Some Runtime_claude_turn.Authentication_failed, None ->
                observe
                  (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
-             | (Some Runtime_claude_code.Other_api_error_cause | None), None -> ()
+             | (Some Runtime_claude_turn.Other_api_error_cause | None), None -> ()
              | ( ( Some
-                     ( Runtime_claude_code.Authentication_failed
-                     | Runtime_claude_code.Rate_limit
-                     | Runtime_claude_code.Other_api_error_cause )
+                     ( Runtime_claude_turn.Authentication_failed
+                     | Runtime_claude_turn.Rate_limit
+                     | Runtime_claude_turn.Other_api_error_cause )
                  | None )
                , Some _ ) -> ())
-       | Runtime_claude_code.Subscription_required _ ->
+       | Runtime_claude_error.Subscription_required _ ->
          observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
-       | Runtime_claude_code.Startup_refused { reason; api_error_status; detail = _ } ->
+       | Runtime_claude_error.Startup_refused { reason; api_error_status; detail = _ } ->
          (match reason with
-          | Runtime_claude_code.Org_config_refused ->
+          | Runtime_claude_error.Org_config_refused ->
             observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
-          | Runtime_claude_code.Org_config_required_unavailable
-          | Runtime_claude_code.Other_startup_failure _ ->
+          | Runtime_claude_error.Org_config_required_unavailable
+          | Runtime_claude_error.Other_startup_failure _ ->
             (match api_error_status with
              | Some 401 ->
                observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
              | None | Some _ -> ()))
-       | Runtime_claude_code.Invalid_config _ | Runtime_claude_code.Spawn_refused _
-       | Runtime_claude_code.Protocol_error _
-       | Runtime_claude_code.Unsupported_control_request _
-       | Runtime_claude_code.Turn_transport_interrupted _
-       | Runtime_claude_code.Context_window_exceeded _ | Runtime_claude_code.Turn_failed _
-       | Runtime_claude_code.Stopped_by_host _
-       | Runtime_claude_code.Process_exited _ | Runtime_claude_code.Unhandled_exception _
-       | Runtime_claude_code.Timeout _ -> ());
+       | Runtime_claude_error.Invalid_config _ | Runtime_claude_error.Spawn_refused _
+       | Runtime_claude_error.Protocol_error _
+       | Runtime_claude_error.Unsupported_control_request _
+       | Runtime_claude_error.Turn_transport_interrupted _
+       | Runtime_claude_error.Context_window_exceeded _ | Runtime_claude_error.Turn_failed _
+       | Runtime_claude_error.Stopped_by_host _
+       | Runtime_claude_error.Process_exited _ | Runtime_claude_error.Unhandled_exception _
+       | Runtime_claude_error.Timeout _ -> ());
       Option.iter report_failed_usage !claude_spend
   in
   let claude_failed ~admission error =
@@ -579,7 +579,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
      | Error refusal -> Error (Setup_failure (Runtime_account_access.refusal_to_string refusal))
      | Ok account ->
     match
-      Runtime_claude_code.autocompact_window
+      Runtime_claude_command.autocompact_window
         (Runtime_instance.max_context_of_runtime runtime)
     with
     | Error detail -> Error (Setup_failure detail)
@@ -594,10 +594,10 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
     within_declared_deadline
       ~expired:(fun secs ->
         claude_failed ~admission:(not !subscription_admitted)
-          (Runtime_claude_code.Timeout (Runtime_timeout_payload.of_seconds secs)))
+          (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds secs)))
     @@ fun () ->
     (match
-       Runtime_claude_code.probe_subscription
+       Runtime_claude_auth_status.probe_subscription
          ~mgr
          ~clock
          ~cwd
@@ -614,23 +614,23 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
        (match
           Runtime_claude_code.run_turn
             ~on_protocol_result:claude_result
-            ?reasoning_effort:(Option.map Runtime_claude_code.cli_admitted_reasoning_effort
+            ?reasoning_effort:(Option.map Runtime_claude_command.cli_admitted_reasoning_effort
               runtime.model.reasoning_effort)
             ~on_stream_event:(function
-              | Runtime_claude_code.Usage_reported {usage; _} ->
+              | Runtime_claude_stream_event.Usage_reported {usage; _} ->
                 claude_spend := Some (claude_usage usage)
-              | Runtime_claude_code.Conversation_compacted | Runtime_claude_code.Turn_started _
-              | Runtime_claude_code.Text_delta _ | Runtime_claude_code.Thinking_delta _
-              | Runtime_claude_code.Child_content_observed _
-              | Runtime_claude_code.Content_block_stopped _
-              | Runtime_claude_code.Dynamic_tool_started _
-              | Runtime_claude_code.Dynamic_tool_finished _
-              | Runtime_claude_code.Native_tool_started _
-              | Runtime_claude_code.Native_tool_finished _
-              | Runtime_claude_code.Native_tool_progress _
-              | Runtime_claude_code.Native_task_observed _
-              | Runtime_claude_code.Usage_windows_reported _
-              | Runtime_claude_code.Provider_retry_observed _ | Runtime_claude_code.Turn_finished _ -> ())
+              | Runtime_claude_stream_event.Conversation_compacted | Runtime_claude_stream_event.Turn_started _
+              | Runtime_claude_stream_event.Text_delta _ | Runtime_claude_stream_event.Thinking_delta _
+              | Runtime_claude_stream_event.Child_content_observed _
+              | Runtime_claude_stream_event.Content_block_stopped _
+              | Runtime_claude_stream_event.Dynamic_tool_started _
+              | Runtime_claude_stream_event.Dynamic_tool_finished _
+              | Runtime_claude_stream_event.Native_tool_started _
+              | Runtime_claude_stream_event.Native_tool_finished _
+              | Runtime_claude_stream_event.Native_tool_progress _
+              | Runtime_claude_stream_event.Native_task_observed _
+              | Runtime_claude_stream_event.Usage_windows_reported _
+              | Runtime_claude_stream_event.Provider_retry_observed _ | Runtime_claude_stream_event.Turn_finished _ -> ())
             ~admitted_subscription
             ~mgr
             ~clock
@@ -640,7 +640,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
             ~prompt
             ~images
         with
-        | Ok (result : Runtime_claude_code.turn_result) ->
+        | Ok (result : Runtime_claude_turn.turn_result) ->
           Ok { text = result.text; model = result.model; usage = optional_usage claude_usage result.usage.turn_total; media_outputs = [] }
         | Error error -> claude_failed ~admission:false error)))
   | Runtime_execution.Codex_app_server execution ->

@@ -40,9 +40,9 @@ let failure_to_string = function
    quota blocked; Codex tags a failed turn with spent usage, session budget,
    rate limit, or server overload; an ACP Rpc_error surfaces classified
    quota / rate-limit refusals. *)
-let claude_error_is_binding_rest : Runtime_claude_code.error -> bool = function
-  | Runtime_claude_code.Quota_blocked _ -> true
-  | Runtime_claude_code.Turn_failed_with_observation
+let claude_error_is_binding_rest : Runtime_claude_error.error -> bool = function
+  | Runtime_claude_error.Quota_blocked _ -> true
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_cause
       ; api_error_status
       ; tool_effect_attempted
@@ -55,29 +55,29 @@ let claude_error_is_binding_rest : Runtime_claude_code.error -> bool = function
     else (
       match api_error_cause with
       | Some
-          ( Runtime_claude_code.Billing_error
-          | Runtime_claude_code.Oauth_org_not_allowed
-          | Runtime_claude_code.Rate_limit ) -> true
+          ( Runtime_claude_turn.Billing_error
+          | Runtime_claude_turn.Oauth_org_not_allowed
+          | Runtime_claude_turn.Rate_limit ) -> true
       | Some
-          ( Runtime_claude_code.Authentication_failed
-          | Runtime_claude_code.Other_api_error_cause )
+          ( Runtime_claude_turn.Authentication_failed
+          | Runtime_claude_turn.Other_api_error_cause )
       | None ->
         (match api_error_status with
          | Some (402 | 429) -> true
          | Some _ | None -> false))
-  | Runtime_claude_code.Invalid_config _
-  | Runtime_claude_code.Spawn_refused _
-  | Runtime_claude_code.Protocol_error _
-  | Runtime_claude_code.Subscription_required _
-  | Runtime_claude_code.Unsupported_control_request _
-  | Runtime_claude_code.Turn_transport_interrupted _
-  | Runtime_claude_code.Context_window_exceeded _
-  | Runtime_claude_code.Turn_failed _
-  | Runtime_claude_code.Startup_refused _
-  | Runtime_claude_code.Stopped_by_host _
-  | Runtime_claude_code.Process_exited _
-  | Runtime_claude_code.Unhandled_exception _
-  | Runtime_claude_code.Timeout _ -> false
+  | Runtime_claude_error.Invalid_config _
+  | Runtime_claude_error.Spawn_refused _
+  | Runtime_claude_error.Protocol_error _
+  | Runtime_claude_error.Subscription_required _
+  | Runtime_claude_error.Unsupported_control_request _
+  | Runtime_claude_error.Turn_transport_interrupted _
+  | Runtime_claude_error.Context_window_exceeded _
+  | Runtime_claude_error.Turn_failed _
+  | Runtime_claude_error.Startup_refused _
+  | Runtime_claude_error.Stopped_by_host _
+  | Runtime_claude_error.Process_exited _
+  | Runtime_claude_error.Unhandled_exception _
+  | Runtime_claude_error.Timeout _ -> false
 ;;
 
 let codex_info_is_binding_rest :
@@ -173,22 +173,22 @@ let refused_for_binding_rest = function
   | Invalid_domain_output _ -> false
 ;;
 
-let claude_error_is_input_size : Runtime_claude_code.error -> bool = function
-  | Runtime_claude_code.Context_window_exceeded _ -> true
-  | Runtime_claude_code.Quota_blocked _
-  | Runtime_claude_code.Invalid_config _
-  | Runtime_claude_code.Spawn_refused _
-  | Runtime_claude_code.Protocol_error _
-  | Runtime_claude_code.Subscription_required _
-  | Runtime_claude_code.Unsupported_control_request _
-  | Runtime_claude_code.Turn_transport_interrupted _
-  | Runtime_claude_code.Turn_failed _
-  | Runtime_claude_code.Turn_failed_with_observation _
-  | Runtime_claude_code.Startup_refused _
-  | Runtime_claude_code.Stopped_by_host _
-  | Runtime_claude_code.Process_exited _
-  | Runtime_claude_code.Unhandled_exception _
-  | Runtime_claude_code.Timeout _ -> false
+let claude_error_is_input_size : Runtime_claude_error.error -> bool = function
+  | Runtime_claude_error.Context_window_exceeded _ -> true
+  | Runtime_claude_error.Quota_blocked _
+  | Runtime_claude_error.Invalid_config _
+  | Runtime_claude_error.Spawn_refused _
+  | Runtime_claude_error.Protocol_error _
+  | Runtime_claude_error.Subscription_required _
+  | Runtime_claude_error.Unsupported_control_request _
+  | Runtime_claude_error.Turn_transport_interrupted _
+  | Runtime_claude_error.Turn_failed _
+  | Runtime_claude_error.Turn_failed_with_observation _
+  | Runtime_claude_error.Startup_refused _
+  | Runtime_claude_error.Stopped_by_host _
+  | Runtime_claude_error.Process_exited _
+  | Runtime_claude_error.Unhandled_exception _
+  | Runtime_claude_error.Timeout _ -> false
 ;;
 
 let codex_error_is_input_size : Runtime_codex_error.error -> bool = function

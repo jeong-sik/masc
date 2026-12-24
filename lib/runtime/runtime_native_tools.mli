@@ -186,7 +186,7 @@ val claude_setting_sources_arg : string
     loads no skills, hooks, subagents, or CLAUDE.md from disk. A loaded layer
     could carry code that runs outside the MASC approval gate. It does not
     close the MCP servers and connectors of the account; [--strict-mcp-config],
-    which [Runtime_claude_code.command] passes on every launch, does. *)
+    which [Runtime_claude_command.command] passes on every launch, does. *)
 
 val claude_code_read_boundary_settings_args : string list
 (** [--settings] with [permissions.blockReadsOutsideWorkingDirectories]: the

@@ -61,9 +61,9 @@ let no_operator_token label environment =
 
 let test_claude_code () =
   on_a_person_home (fun account_home ->
-    match Runtime_claude_code.login_environment ~account_home with
+    match Runtime_claude_auth_status.login_environment ~account_home with
     | Ok environment -> no_operator_token "Claude Code" environment
-    | Error error -> Alcotest.failf "no environment: %s" (Runtime_claude_code.error_to_string error))
+    | Error error -> Alcotest.failf "no environment: %s" (Runtime_claude_error.error_to_string error))
 ;;
 
 (* A key account of Claude Code builds the environment of its child apart

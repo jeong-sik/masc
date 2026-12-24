@@ -937,7 +937,7 @@ let test_dispatch_observer_keeps_actual_runtime () =
     (match Cli_oneshot.run ~observe ~base_dir:dir ~runtime_id:a1 ~system_prompt:""
        ~requirement ~prompt:"Judge this." () with
      | Error (Cli_oneshot.Execution_failed {cause=Masc.Fusion_official_client.Claude_failure
-         (Runtime_claude_code.Quota_blocked _); _}) -> ()
+         (Runtime_claude_error.Quota_blocked _); _}) -> ()
      | Error _ | Ok _ -> fail "default transport must execute the admitted original runtime");
     let replacement = runtime_exn a1 in
     check bool "rebind made a new candidate" false
@@ -1085,7 +1085,7 @@ let test_claude_refusal_usage ~measured ~broken () =
        ~caller:Masc.Fusion_official_client.Operator ~images:[]
        ~base_dir:dir ~runtime ~system_prompt:"" ~prompt:"Judge this." () with
      | Error (Masc.Fusion_official_client.Claude_failure
-                (Runtime_claude_code.Quota_blocked _)) -> ()
+                (Runtime_claude_error.Quota_blocked _)) -> ()
      | Error error -> failf "quota replaced by %s"
          (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error)
      | Ok _ -> fail "a refusal cannot be an answer");
@@ -1177,7 +1177,7 @@ let test_input_size_refusal_classification () =
       { runtime_id = "claude_code.sonnet"
       ; cause =
           Masc.Fusion_official_client.Claude_failure
-            (Runtime_claude_code.Context_window_exceeded
+            (Runtime_claude_error.Context_window_exceeded
                { message = "prompt too long"
                ; tool_effect_attempted = false
                ; response_emitted = false

@@ -316,7 +316,7 @@ let native_cause (cause : Fusion_official_client.failure) =
        tool-effect axis. *)
     Codex_context_refused {message;tool_effect_attempted}
   | Claude_failure
-      (Runtime_claude_code.Context_window_exceeded
+      (Runtime_claude_error.Context_window_exceeded
          { message; tool_effect_attempted; response_emitted }) ->
     Claude_context_refused {message;tool_effect_attempted;response_emitted}
   | Missing_reply | Setup_failure _ -> Native_failed Host
@@ -338,20 +338,20 @@ let native_cause (cause : Fusion_official_client.failure) =
       | Runtime_codex_error.Process_exited _
       | Runtime_codex_error.Timeout _ ) -> Native_failed Codex
   | Claude_failure
-      ( Runtime_claude_code.Invalid_config _
-      | Runtime_claude_code.Spawn_refused _
-      | Runtime_claude_code.Protocol_error _
-      | Runtime_claude_code.Subscription_required _
-      | Runtime_claude_code.Unsupported_control_request _
-      | Runtime_claude_code.Turn_transport_interrupted _
-      | Runtime_claude_code.Turn_failed _
-      | Runtime_claude_code.Turn_failed_with_observation _
-      | Runtime_claude_code.Startup_refused _
-      | Runtime_claude_code.Stopped_by_host _
-      | Runtime_claude_code.Quota_blocked _
-      | Runtime_claude_code.Process_exited _
-      | Runtime_claude_code.Unhandled_exception _
-      | Runtime_claude_code.Timeout _ ) -> Native_failed Claude
+      ( Runtime_claude_error.Invalid_config _
+      | Runtime_claude_error.Spawn_refused _
+      | Runtime_claude_error.Protocol_error _
+      | Runtime_claude_error.Subscription_required _
+      | Runtime_claude_error.Unsupported_control_request _
+      | Runtime_claude_error.Turn_transport_interrupted _
+      | Runtime_claude_error.Turn_failed _
+      | Runtime_claude_error.Turn_failed_with_observation _
+      | Runtime_claude_error.Startup_refused _
+      | Runtime_claude_error.Stopped_by_host _
+      | Runtime_claude_error.Quota_blocked _
+      | Runtime_claude_error.Process_exited _
+      | Runtime_claude_error.Unhandled_exception _
+      | Runtime_claude_error.Timeout _ ) -> Native_failed Claude
   | Claude_admission_failure _ -> Native_failed Claude_admission
   | Acp_failure _ -> Native_failed Antigravity
 ;;

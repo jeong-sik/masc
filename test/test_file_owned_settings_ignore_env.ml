@@ -854,7 +854,7 @@ let test_the_official_client_numbers_come_from_the_file () =
   Fun.protect ~finally:Config_boot_overrides.reset_for_tests @@ fun () ->
   Config_boot_overrides.reset_for_tests ();
   let admission_waits () =
-    [ (Runtime_claude_code.default_config ~cwd:"/tmp").admission_timeout_s
+    [ (Runtime_claude_command.default_config ~cwd:"/tmp").admission_timeout_s
     ; (Runtime_codex_config.default_config ()).admission_timeout_s
     ]
   in

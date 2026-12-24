@@ -57,7 +57,7 @@ let init_default_isolated content =
 ;;
 
 let assert_below_floor ~expected_order ~expected_model ~expected_window content =
-  let floor = Runtime_claude_code.autocompact_window_floor_tokens in
+  let floor = Runtime_claude_command.autocompact_window_floor_tokens in
   let path, loaded = load_typed content in
   match loaded with
   | Error
@@ -133,7 +133,7 @@ let test_protocol_name_is_exact () =
    window test_install_runtime_setup.py used to emit) is refused as a whole:
    even a valid default sibling in the same file must not load. *)
 let test_below_floor_window_rejects_the_whole_file () =
-  let floor = Runtime_claude_code.autocompact_window_floor_tokens in
+  let floor = Runtime_claude_command.autocompact_window_floor_tokens in
   let multi_binding_toml sonnet_window =
     Printf.sprintf
       "[providers.claude_code]\n\
@@ -182,7 +182,7 @@ let test_below_floor_window_rejects_the_whole_file () =
 ;;
 
 let test_window_floor_boundary_accepts_floor_and_rejects_one_below () =
-  let floor = Runtime_claude_code.autocompact_window_floor_tokens in
+  let floor = Runtime_claude_command.autocompact_window_floor_tokens in
   (let path, loaded = load_typed (runtime_toml ~max_context:floor ()) in
    match loaded with
    | Error failure ->

@@ -13,7 +13,7 @@ type cleanup_failure = { operation : string; detail : string }
 type record = { seq : int; recorded_at : float; observation : Child.view }
 type commit = Appended of record | Replayed of record
 type 'a outcome = { result : ('a, error) result; cleanup_failure : cleanup_failure list }
-type issue = { observation_id : string; ordinal : int; channel : Runtime_claude_code.content_channel; error : error option; cleanup_failure : cleanup_failure list }
+type issue = { observation_id : string; ordinal : int; channel : Runtime_claude_stream_event.content_channel; error : error option; cleanup_failure : cleanup_failure list }
 type scope = { base_path : string; keeper_name : string; receiver_generation : string; session_id : string; client_uuid : string }
 type reader = { scope : scope; path : string }
 type t =
@@ -103,7 +103,7 @@ let observation_key (observation : Child.view) =
   Yojson.Safe.to_string (`List [ `String observation.observation_id;
     `Int observation.ordinal;
     `String (match observation.channel with
-      | Runtime_claude_code.Text_content -> "text" | Thinking_content -> "thinking") ])
+      | Runtime_claude_stream_event.Text_content -> "text" | Thinking_content -> "thinking") ])
 
 
 let schema = "masc.child_content_journal.v1"
@@ -379,7 +379,7 @@ let observe t ~attempt decision =
          | Keeper_claude_task_binding.Child_bound bound -> bound.content
          | Child_rejected {content;_} -> content in
        let ordinal = match content.block with
-         | Runtime_claude_code.Assistant_block {ordinal;_} -> ordinal
+         | Runtime_claude_stream_event.Assistant_block {ordinal;_} -> ordinal
          | Partial_block {index;_} -> index in
        let issue = {observation_id=content.observation_id;ordinal;channel=content.channel;
          error;cleanup_failure=outcome.cleanup_failure} in

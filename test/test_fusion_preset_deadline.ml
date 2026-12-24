@@ -127,7 +127,7 @@ let in_eio_context f =
    [turn/start] dispatch fence. *)
 let check_cancelled_after_input ~client failure =
   match client, failure with
-  | Claude, Masc.Fusion_official_client.Claude_failure (Runtime_claude_code.Timeout _) -> ()
+  | Claude, Masc.Fusion_official_client.Claude_failure (Runtime_claude_error.Timeout _) -> ()
   | Codex, Masc.Fusion_official_client.Codex_failure
       (Runtime_codex_error.Timeout
          { Runtime_timeout_payload.turn_accepted = Some true; _ }) -> ()

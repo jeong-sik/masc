@@ -930,7 +930,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ~text:"ok"
       ~turn_total:
         (Some
-           { Runtime_claude_code.input_tokens = 120
+           { Runtime_claude_turn.input_tokens = 120
            ; output_tokens = 30
            ; cache_creation_input_tokens = Option.value cache_creation ~default:0
            ; cache_read_input_tokens = Option.value cache_read ~default:0

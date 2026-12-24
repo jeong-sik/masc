@@ -675,21 +675,21 @@ let official_failure_can_advance : Fusion_official_client.failure -> bool = func
   | Acp_failure
       ( Runtime_acp_client.Rpc_error { refusal; _ }
       | Runtime_acp_client.Host_turn_failed { refusal; _ } ) -> Option.is_some refusal
-  | Claude_admission_failure (Runtime_claude_code.Invalid_config _)
-  | Claude_admission_failure (Runtime_claude_code.Spawn_refused _)
-  | Claude_admission_failure (Runtime_claude_code.Protocol_error _)
-  | Claude_admission_failure (Runtime_claude_code.Subscription_required _)
-  | Claude_admission_failure (Runtime_claude_code.Unsupported_control_request _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_transport_interrupted _)
-  | Claude_admission_failure (Runtime_claude_code.Context_window_exceeded _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_failed _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_failed_with_observation _)
-  | Claude_admission_failure (Runtime_claude_code.Startup_refused _)
-  | Claude_admission_failure (Runtime_claude_code.Stopped_by_host _)
-  | Claude_admission_failure (Runtime_claude_code.Quota_blocked _)
-  | Claude_admission_failure (Runtime_claude_code.Process_exited _)
-  | Claude_admission_failure (Runtime_claude_code.Unhandled_exception _)
-  | Claude_admission_failure (Runtime_claude_code.Timeout _) -> true
+  | Claude_admission_failure (Runtime_claude_error.Invalid_config _)
+  | Claude_admission_failure (Runtime_claude_error.Spawn_refused _)
+  | Claude_admission_failure (Runtime_claude_error.Protocol_error _)
+  | Claude_admission_failure (Runtime_claude_error.Subscription_required _)
+  | Claude_admission_failure (Runtime_claude_error.Unsupported_control_request _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_transport_interrupted _)
+  | Claude_admission_failure (Runtime_claude_error.Context_window_exceeded _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_failed _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_failed_with_observation _)
+  | Claude_admission_failure (Runtime_claude_error.Startup_refused _)
+  | Claude_admission_failure (Runtime_claude_error.Stopped_by_host _)
+  | Claude_admission_failure (Runtime_claude_error.Quota_blocked _)
+  | Claude_admission_failure (Runtime_claude_error.Process_exited _)
+  | Claude_admission_failure (Runtime_claude_error.Unhandled_exception _)
+  | Claude_admission_failure (Runtime_claude_error.Timeout _) -> true
   | Codex_failure error ->
     (match error with
      | Subscription_required _ | Spawn_refused _ | Invalid_config _
@@ -733,21 +733,21 @@ let outcome_of_official_failure ~runtime_id failure =
    Only typed pre-submission or explicit no-effect observations grant that
    receipt. The stateless runner supplies no durable recovery session. *)
 let official_failure_effect : Fusion_official_client.failure -> Tool_result.failure_effect_disposition = function
-  | Setup_failure _ | Claude_admission_failure (Runtime_claude_code.Invalid_config _)
-  | Claude_admission_failure (Runtime_claude_code.Spawn_refused _)
-  | Claude_admission_failure (Runtime_claude_code.Protocol_error _)
-  | Claude_admission_failure (Runtime_claude_code.Subscription_required _)
-  | Claude_admission_failure (Runtime_claude_code.Unsupported_control_request _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_transport_interrupted _)
-  | Claude_admission_failure (Runtime_claude_code.Context_window_exceeded _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_failed _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_failed_with_observation _)
-  | Claude_admission_failure (Runtime_claude_code.Startup_refused _)
-  | Claude_admission_failure (Runtime_claude_code.Stopped_by_host _)
-  | Claude_admission_failure (Runtime_claude_code.Quota_blocked _)
-  | Claude_admission_failure (Runtime_claude_code.Process_exited _)
-  | Claude_admission_failure (Runtime_claude_code.Unhandled_exception _)
-  | Claude_admission_failure (Runtime_claude_code.Timeout _) -> Proven_pre_effect
+  | Setup_failure _ | Claude_admission_failure (Runtime_claude_error.Invalid_config _)
+  | Claude_admission_failure (Runtime_claude_error.Spawn_refused _)
+  | Claude_admission_failure (Runtime_claude_error.Protocol_error _)
+  | Claude_admission_failure (Runtime_claude_error.Subscription_required _)
+  | Claude_admission_failure (Runtime_claude_error.Unsupported_control_request _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_transport_interrupted _)
+  | Claude_admission_failure (Runtime_claude_error.Context_window_exceeded _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_failed _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_failed_with_observation _)
+  | Claude_admission_failure (Runtime_claude_error.Startup_refused _)
+  | Claude_admission_failure (Runtime_claude_error.Stopped_by_host _)
+  | Claude_admission_failure (Runtime_claude_error.Quota_blocked _)
+  | Claude_admission_failure (Runtime_claude_error.Process_exited _)
+  | Claude_admission_failure (Runtime_claude_error.Unhandled_exception _)
+  | Claude_admission_failure (Runtime_claude_error.Timeout _) -> Proven_pre_effect
   | Codex_failure (Invalid_config _ | Subscription_required _ | Spawn_refused _
       | Reasoning_effort_admission_failed _
       | Thread_not_isolated

@@ -626,18 +626,18 @@ let test_client_timeouts_project_to_timeout () =
   check bool "Claude turn timeout" true
     (is_timeout
        (Masc.Fusion_official_client.Claude_failure
-          (Runtime_claude_code.Timeout (Runtime_timeout_payload.of_seconds 3.0))));
+          (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds 3.0))));
   check bool "Claude admission timeout" true
     (is_timeout
        (Masc.Fusion_official_client.Claude_admission_failure
-          (Runtime_claude_code.Timeout (Runtime_timeout_payload.of_seconds 3.0))));
+          (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds 3.0))));
   check bool "Codex timeout" true
     (is_timeout
        (Masc.Fusion_official_client.Codex_failure
           (Runtime_codex_error.Timeout
              (Runtime_timeout_payload.of_codex ~seconds:3.0 ~turn_accepted:false))));
   let turn_failed =
-    Masc.Fusion_official_client.Claude_failure (Runtime_claude_code.Turn_failed "boom")
+    Masc.Fusion_official_client.Claude_failure (Runtime_claude_error.Turn_failed "boom")
   in
   (match project turn_failed with
    | Fusion_types.Provider_error _ -> ()
@@ -647,7 +647,7 @@ let test_client_timeouts_project_to_timeout () =
   let detail =
     Masc.Fusion_official_client.failure_detail ~runtime_id:official_client_runtime
       (Masc.Fusion_official_client.Claude_failure
-         (Runtime_claude_code.Timeout (Runtime_timeout_payload.of_seconds 3.0)))
+         (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds 3.0)))
   in
   check bool "the detail line names the runtime" true
     (String.starts_with ~prefix:(official_client_runtime ^ ": ") detail);
@@ -1152,16 +1152,16 @@ let test_a_claude_throttle_is_not_a_spent_quota () =
   let standing = Masc.Fusion_official_client.For_testing.claude_quota_standing in
   check bool "a spent window is a hard quota until its reset" true
     (standing
-       (Runtime_claude_code.Quota_spent
-          { resets_at = Some 1786356000; windows = [ Runtime_claude_code.Named_window "seven_day" ] })
+       (Runtime_claude_turn.Quota_spent
+          { resets_at = Some 1786356000; windows = [ Runtime_claude_turn.Named_window "seven_day" ] })
      = Runtime_candidate_standing.Hard_quota { source = Runtime_quota_window.Provider_quota_refused; resets_at = Some 1786356000. });
   check bool "a spent window with no reset is a hard quota with no time" true
     (standing
-       (Runtime_claude_code.Quota_spent
-          { resets_at = None; windows = [ Runtime_claude_code.Unnamed_window ] })
+       (Runtime_claude_turn.Quota_spent
+          { resets_at = None; windows = [ Runtime_claude_turn.Unnamed_window ] })
      = Runtime_candidate_standing.Hard_quota { source = Runtime_quota_window.Provider_quota_refused; resets_at = None });
   check bool "a throttle is a rate limit with no stated wait" true
-    (standing Runtime_claude_code.Rate_throttled
+    (standing Runtime_claude_turn.Rate_throttled
      = Runtime_candidate_standing.Rate_limited { retry_after = None })
 ;;
 
@@ -1211,7 +1211,7 @@ let test_a_claude_429_without_events_throttles_only_the_candidate () =
     (match in_eio_context (fun () -> Masc.Fusion_official_client.run_with_images
        ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir ~runtime:selected ~system_prompt:"" ~prompt:"ping" ()) with
      | Error (Masc.Fusion_official_client.Claude_failure
-         (Runtime_claude_code.Quota_blocked { block = Runtime_claude_code.Rate_throttled; _ })) -> ()
+         (Runtime_claude_error.Quota_blocked { block = Runtime_claude_turn.Rate_throttled; _ })) -> ()
      | Error failure -> fail (Masc.Fusion_official_client.failure_detail
          ~runtime_id:official_client_runtime failure)
      | Ok _ -> fail "a 429 completed the panel turn");
@@ -1282,7 +1282,7 @@ let test_claude_cause_priority_standing () =
          ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir ~runtime:selected
          ~system_prompt:"" ~prompt:"ping" ()) with
        | Error (Masc.Fusion_official_client.Claude_failure
-           (Runtime_claude_code.Turn_failed_with_observation
+           (Runtime_claude_error.Turn_failed_with_observation
               { api_error_status; api_error_cause; _ })) ->
          check (option int) (label ^ " status") (Some expected_status) api_error_status;
          check bool (label ^ " cause") true (api_error_cause = Some expected_cause)
@@ -1306,13 +1306,13 @@ let test_claude_cause_priority_standing () =
     ~assistant_json:billing_assistant
     ~result_json:(result_with ~status:400 ~text:"billing refused" ())
     ~expected_status:400
-    ~expected_cause:Runtime_claude_code.Billing_error
+    ~expected_cause:Runtime_claude_turn.Billing_error
     ~check_standing:(check_payment_refused "Billing_error 400");
   run_case ~label:"Billing_error 429"
     ~assistant_json:billing_assistant
     ~result_json:(result_with ~status:429 ~text:"billing refused" ())
     ~expected_status:429
-    ~expected_cause:Runtime_claude_code.Billing_error
+    ~expected_cause:Runtime_claude_turn.Billing_error
     ~check_standing:(fun selected now ->
       check_payment_refused "Billing_error 429" selected now;
       match Runtime_candidate_backpressure.candidate_backpressure ~now
@@ -1324,7 +1324,7 @@ let test_claude_cause_priority_standing () =
     ~assistant_json:billing_assistant
     ~result_json:(result_with ~status:401 ~text:"unauthorized" ())
     ~expected_status:401
-    ~expected_cause:Runtime_claude_code.Billing_error
+    ~expected_cause:Runtime_claude_turn.Billing_error
     ~check_standing:(fun selected now ->
       check bool "Billing_error 401 leaves quota window open" false
         (Window.is_exhausted ~scope:selected.Runtime_instance.quota_scope ~now);
@@ -1339,7 +1339,7 @@ let test_claude_cause_priority_standing () =
                     ~status:403
                     ~text:"Claude Code can't use your Claude subscription" ())
     ~expected_status:403
-    ~expected_cause:Runtime_claude_code.Oauth_org_not_allowed
+    ~expected_cause:Runtime_claude_turn.Oauth_org_not_allowed
     ~check_standing:(check_payment_refused "Oauth_org_not_allowed 403")
 ;;
 
@@ -1385,7 +1385,7 @@ let test_a_signed_out_client_is_noted_on_its_account () =
   write_file ~path:(in_base "claude") ~perm:0o700 signed_out_claude_fixture;
   with_initialized_runtime ~claude_cli:(in_base "claude") (fun () ->
     check_noted ~runtime_id:official_client_runtime ~signed_out:(function
-      | F.Claude_admission_failure (Runtime_claude_code.Subscription_required _) -> true
+      | F.Claude_admission_failure (Runtime_claude_error.Subscription_required _) -> true
       | _ -> false));
   let config_path = in_base "runtime.toml" in
   write_file ~path:config_path ~perm:0o600
@@ -1402,7 +1402,7 @@ let test_a_signed_out_client_is_noted_on_its_account () =
 let test_official_client_usage_preserves_vendor_cache_conventions () =
   let module Usage = Masc.Fusion_official_client.For_testing in
   let claude = Usage.claude_usage
-      { Runtime_claude_code.input_tokens = 100; output_tokens = 7;
+      { Runtime_claude_turn.input_tokens = 100; output_tokens = 7;
         cache_creation_input_tokens = 20; cache_read_input_tokens = 50;
         reported_cache_creation_input_tokens = Some 20;
         reported_cache_read_input_tokens = Some 50 } in

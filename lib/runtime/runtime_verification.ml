@@ -402,14 +402,14 @@ let with_retry_after retry_after detail =
    operator is told the time instead of "hours or days". A spent window can
    be hours or days, so it reads as a used-up quota; a throttle is a short
    rate limit. *)
-let claude_quota_failure (block : Runtime_claude_code.quota_block) detail =
+let claude_quota_failure (block : Runtime_claude_turn.quota_block) detail =
   match block with
-  | Runtime_claude_code.Rate_throttled -> Rate_limited detail
-  | Runtime_claude_code.Quota_spent { resets_at; windows } ->
+  | Runtime_claude_turn.Rate_throttled -> Rate_limited detail
+  | Runtime_claude_turn.Quota_spent { resets_at; windows } ->
     let window =
       match windows with
       | [] -> None
-      | _ :: _ -> Some ("window " ^ Runtime_claude_code.quota_windows_label windows)
+      | _ :: _ -> Some ("window " ^ Runtime_claude_turn.quota_windows_label windows)
     in
     let reopens =
       Option.bind resets_at (fun seconds ->
@@ -446,7 +446,7 @@ let claude_auth_refusal ~account ~named detail =
     match Runtime_official_account.key_file official with
     | Some (_ : string) -> ""
     | None ->
-      if Runtime_claude_code.runs_on_environment_credential
+      if Runtime_claude_account.runs_on_environment_credential
            (Runtime_official_account.Captured official)
       then
         " (this child inherited an environment credential, which Claude Code uses \
@@ -458,9 +458,9 @@ let claude_auth_refusal ~account ~named detail =
 
 (* What a 401 or a 403 of the provider says of the account of the child: on
    an account that runs on a key of a file, a 401 is the refusal of that key
-   ([Runtime_claude_code.key_refused]). *)
+   ([Runtime_claude_account.key_refused]). *)
 let claude_status_refusal ~account ~status detail =
-  if Runtime_claude_code.key_refused account ~api_error_status:(Some status)
+  if Runtime_claude_account.key_refused account ~api_error_status:(Some status)
   then Key_refused (Printf.sprintf "%s: %s" (http_status_name status) detail)
   else claude_auth_refusal ~account ~named:(http_status_name status) detail
 ;;
@@ -888,14 +888,14 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
          | Error failure -> Error failure
          | Ok account ->
         let config =
-          { (Runtime_claude_code.default_config ~cwd:cwd_path) with
+          { (Runtime_claude_command.default_config ~cwd:cwd_path) with
             cli_path = execution.cli_path
           ; model = execution.model
           ; admission_timeout_s = Float.min timeout_s execution.timeout_s
           }
         in
         let reasoning_effort =
-          Option.map Runtime_claude_code.cli_admitted_reasoning_effort
+          Option.map Runtime_claude_command.cli_admitted_reasoning_effort
             runtime.model.reasoning_effort
         in
         (match
@@ -903,7 +903,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
              ~dynamic_tools:[ tool ]
              ?reasoning_effort
              ~on_stream_event:(function
-               | Runtime_claude_code.Provider_retry_observed retry ->
+               | Runtime_claude_stream_event.Provider_retry_observed retry ->
                  refusal_before_deadline :=
                    Option.map
                      (fun status ->
@@ -918,19 +918,19 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                (* Anything else the client reports came from a provider answer or
                   from work after one, so the credential was accepted after the
                   retry that named a refusal. *)
-               | Runtime_claude_code.Conversation_compacted
-               | Runtime_claude_code.Turn_started _ | Runtime_claude_code.Text_delta _
-               | Runtime_claude_code.Thinking_delta _
-               | Runtime_claude_code.Child_content_observed _
-               | Runtime_claude_code.Content_block_stopped _
-               | Runtime_claude_code.Dynamic_tool_started _
-               | Runtime_claude_code.Dynamic_tool_finished _
-               | Runtime_claude_code.Native_tool_started _
-               | Runtime_claude_code.Native_tool_finished _
-               | Runtime_claude_code.Native_tool_progress _
-               | Runtime_claude_code.Native_task_observed _
-               | Runtime_claude_code.Usage_windows_reported _
-               | Runtime_claude_code.Usage_reported _ | Runtime_claude_code.Turn_finished _
+               | Runtime_claude_stream_event.Conversation_compacted
+               | Runtime_claude_stream_event.Turn_started _ | Runtime_claude_stream_event.Text_delta _
+               | Runtime_claude_stream_event.Thinking_delta _
+               | Runtime_claude_stream_event.Child_content_observed _
+               | Runtime_claude_stream_event.Content_block_stopped _
+               | Runtime_claude_stream_event.Dynamic_tool_started _
+               | Runtime_claude_stream_event.Dynamic_tool_finished _
+               | Runtime_claude_stream_event.Native_tool_started _
+               | Runtime_claude_stream_event.Native_tool_finished _
+               | Runtime_claude_stream_event.Native_tool_progress _
+               | Runtime_claude_stream_event.Native_task_observed _
+               | Runtime_claude_stream_event.Usage_windows_reported _
+               | Runtime_claude_stream_event.Usage_reported _ | Runtime_claude_stream_event.Turn_finished _
                  -> refusal_before_deadline := None)
              ~mgr
              ~clock
@@ -941,20 +941,20 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
              ~images:[]
          with
          | Ok result -> Ok { model = Some result.model; text = result.text }
-         | Error (Runtime_claude_code.Subscription_required _ as error) ->
+         | Error (Runtime_claude_error.Subscription_required _ as error) ->
            Error
              (Unavailable
-                (Client_not_authenticated (Runtime_claude_code.error_to_string error)))
-         | Error (Runtime_claude_code.Spawn_refused _ as error) ->
+                (Client_not_authenticated (Runtime_claude_error.error_to_string error)))
+         | Error (Runtime_claude_error.Spawn_refused _ as error) ->
            Error
-             (Unavailable (Client_not_started (Runtime_claude_code.error_to_string error)))
-         | Error (Runtime_claude_code.Invalid_config _ as error) ->
+             (Unavailable (Client_not_started (Runtime_claude_error.error_to_string error)))
+         | Error (Runtime_claude_error.Invalid_config _ as error) ->
            Error
              (Unavailable
-                (Invalid_configuration (Runtime_claude_code.error_to_string error)))
-         | Error (Runtime_claude_code.Timeout _) -> Error (deadline_failure ())
+                (Invalid_configuration (Runtime_claude_error.error_to_string error)))
+         | Error (Runtime_claude_error.Timeout _) -> Error (deadline_failure ())
          | Error
-             (Runtime_claude_code.Turn_failed_with_observation
+             (Runtime_claude_error.Turn_failed_with_observation
                 { api_error_status; api_error_cause; detail; _ } as error) ->
            (* A 401 or 403 names the refusal by itself, whatever cause came
               with it. A turn refused for a login past its time limit has a
@@ -963,50 +963,50 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
            (match claude_auth_status api_error_status, api_error_status, api_error_cause with
             | Some status, (Some _ | None), (Some _ | None) ->
               Error (claude_status_refusal ~account ~status detail)
-            | None, None, Some Runtime_claude_code.Authentication_failed ->
+            | None, None, Some Runtime_claude_turn.Authentication_failed ->
               Error (claude_auth_refusal ~account ~named:"authentication_failed" detail)
-            | None, Some _, Some Runtime_claude_code.Authentication_failed
+            | None, Some _, Some Runtime_claude_turn.Authentication_failed
             | None
               , (Some _ | None)
               , ( Some
-                    ( Runtime_claude_code.Billing_error
-                    | Runtime_claude_code.Oauth_org_not_allowed
-                    | Runtime_claude_code.Rate_limit
-                    | Runtime_claude_code.Other_api_error_cause )
+                    ( Runtime_claude_turn.Billing_error
+                    | Runtime_claude_turn.Oauth_org_not_allowed
+                    | Runtime_claude_turn.Rate_limit
+                    | Runtime_claude_turn.Other_api_error_cause )
                 | None ) ->
-              Error (Provider_rejected (Runtime_claude_code.error_to_string error)))
-         | Error (Runtime_claude_code.Startup_refused { reason; api_error_status; detail } as error) ->
+              Error (Provider_rejected (Runtime_claude_error.error_to_string error)))
+         | Error (Runtime_claude_error.Startup_refused { reason; api_error_status; detail } as error) ->
            (match claude_auth_status api_error_status, api_error_status, reason with
             | ( Some status
               , (Some _ | None)
-              , ( Runtime_claude_code.Org_config_required_unavailable
-                | Runtime_claude_code.Org_config_refused
-                | Runtime_claude_code.Other_startup_failure _ ) ) ->
+              , ( Runtime_claude_error.Org_config_required_unavailable
+                | Runtime_claude_error.Org_config_refused
+                | Runtime_claude_error.Other_startup_failure _ ) ) ->
               Error (claude_status_refusal ~account ~status detail)
-            | None, None, Runtime_claude_code.Org_config_refused ->
+            | None, None, Runtime_claude_error.Org_config_refused ->
               Error (claude_auth_refusal ~account ~named:"org_config_refused" detail)
             | ( None
               , Some _
-              , ( Runtime_claude_code.Org_config_required_unavailable
-                | Runtime_claude_code.Org_config_refused
-                | Runtime_claude_code.Other_startup_failure _ ) )
+              , ( Runtime_claude_error.Org_config_required_unavailable
+                | Runtime_claude_error.Org_config_refused
+                | Runtime_claude_error.Other_startup_failure _ ) )
             | ( None
               , None
-              , ( Runtime_claude_code.Org_config_required_unavailable
-                | Runtime_claude_code.Other_startup_failure _ ) ) ->
-              Error (Provider_rejected (Runtime_claude_code.error_to_string error)))
-         | Error (Runtime_claude_code.Quota_blocked { block; _ } as error) ->
-           Error (claude_quota_failure block (Runtime_claude_code.error_to_string error))
+              , ( Runtime_claude_error.Org_config_required_unavailable
+                | Runtime_claude_error.Other_startup_failure _ ) ) ->
+              Error (Provider_rejected (Runtime_claude_error.error_to_string error)))
+         | Error (Runtime_claude_error.Quota_blocked { block; _ } as error) ->
+           Error (claude_quota_failure block (Runtime_claude_error.error_to_string error))
          | Error
-             (( Runtime_claude_code.Protocol_error _
-              | Runtime_claude_code.Unsupported_control_request _
-              | Runtime_claude_code.Turn_transport_interrupted _
-              | Runtime_claude_code.Context_window_exceeded _
-              | Runtime_claude_code.Turn_failed _
-              | Runtime_claude_code.Stopped_by_host _
-              | Runtime_claude_code.Process_exited _
-              | Runtime_claude_code.Unhandled_exception _ ) as error) ->
-           Error (Provider_rejected (Runtime_claude_code.error_to_string error))))
+             (( Runtime_claude_error.Protocol_error _
+              | Runtime_claude_error.Unsupported_control_request _
+              | Runtime_claude_error.Turn_transport_interrupted _
+              | Runtime_claude_error.Context_window_exceeded _
+              | Runtime_claude_error.Turn_failed _
+              | Runtime_claude_error.Stopped_by_host _
+              | Runtime_claude_error.Process_exited _
+              | Runtime_claude_error.Unhandled_exception _ ) as error) ->
+           Error (Provider_rejected (Runtime_claude_error.error_to_string error))))
       | Runtime_execution.Codex_app_server execution ->
         (match authorize ~account_request execution.account_home with
          | Error failure -> Error failure

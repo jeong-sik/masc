@@ -3780,7 +3780,8 @@ let test_handle_request_routes_task_methods_to_the_store () =
       [ ("taskId", `String task.task_id);
         ( "_meta",
           `Assoc
-            [ ( Mcp_transport_protocol.client_capabilities_meta_key,
+            [ (Mcp_transport_protocol.protocol_version_meta_key, `String "2026-07-28");
+              ( Mcp_transport_protocol.client_capabilities_meta_key,
                 `Assoc
                   [ ("extensions", `Assoc [ (Masc.Mcp_task_methods.extension_id, `Assoc []) ]) ] ) ] ) ]
   in

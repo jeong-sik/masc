@@ -65,6 +65,5 @@ val allows_turn_reset : receipt -> bool
 val history : receipt -> history
 val nothing_left : receipt -> bool
 (** Whether the clear left nothing of the conversation in the saved history:
-    no message was kept. A kept System message can hold retained tool results
-    and summaries. *)
+    no message was kept. A kept System message is text from before the clear. *)
 val error_to_string : error -> string

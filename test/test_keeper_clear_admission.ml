@@ -12,6 +12,7 @@ let with_keeper
       ?(save_checkpoint = true)
       ?(prior_input_unavailable = false)
       ?(official_owner_epoch = Keeper_official_client_session_store.process_epoch ())
+      ?preserve_system_prompt
       ~paused
       ~install_owner
       f
@@ -144,8 +145,11 @@ max-context = 200000
         Keeper_publication_recovery_availability.non_runtime_provider }
   in
   let clear () =
+    let kept = match preserve_system_prompt with
+      | None -> []
+      | Some keep -> [ "preserve_system_prompt", `Bool keep ] in
     match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_clear"
-      ~args:(`Assoc [ "name", `String meta.name; "reason", `String "operator reset" ]) with
+      ~args:(`Assoc ([ "name", `String meta.name; "reason", `String "operator reset" ] @ kept)) with
     | Some result -> result
     | None -> fail "clear tool was not dispatched"
   in
@@ -170,10 +174,8 @@ let check_refused result =
 ;;
 
 let check_empty load =
-  let messages = Context.messages_of_context (load ()) in
-  check bool "conversation is empty" true
-    (List.for_all (fun (message : Agent_core.Types.message) ->
-       message.role = Agent_core.Types.System) messages)
+  check int "conversation is empty" 0
+    (List.length (Context.messages_of_context (load ())))
 ;;
 
 let check_official_session_cleared official_session =
@@ -596,8 +598,8 @@ let test_a_clear_without_a_readable_record_is_a_failure () =
 
 let guest = Outside_text_laws.Slack_account (Some "T1", "U1")
 
-let with_what_a_guest_wrote ?(compacted = false) f =
-  with_keeper ~paused:false ~install_owner:true
+let with_what_a_guest_wrote ?(compacted = false) ?preserve_system_prompt f =
+  with_keeper ?preserve_system_prompt ~paused:false ~install_owner:true
   @@ fun ~config ~meta ~saved ~save ~load:_ ~clear ~official_session:_ ~restart:_ ->
   if compacted then save (Context.append saved (Agent_core.Types.system_msg "a summary"));
   let place = writer_record config meta in
@@ -626,10 +628,15 @@ let test_a_clear_that_leaves_nothing_keeps_nobody () =
   @@ fun ~config:_ ~meta:_ ~place ~clear -> check_kept [] place (clear ())
 ;;
 
-(* A clear keeps the system messages, and one of them can be the summary of what
-   a compaction took out. *)
-let test_a_clear_that_keeps_a_summary_keeps_the_guest () =
+(* A System message of the conversation goes with it, unless the operator asks
+   for it to stay. *)
+let test_a_clear_takes_a_system_message_along () =
   with_what_a_guest_wrote ~compacted:true
+  @@ fun ~config:_ ~meta:_ ~place ~clear -> check_kept [] place (clear ())
+;;
+
+let test_a_clear_that_leaves_a_system_message_keeps_the_guest () =
+  with_what_a_guest_wrote ~compacted:true ~preserve_system_prompt:true
   @@ fun ~config:_ ~meta:_ ~place ~clear -> check_kept [ guest ] place (clear ())
 ;;
 
@@ -1076,8 +1083,10 @@ let () =
                    test_a_clear_without_a_readable_record_is_a_failure
                ; test_case "a clear that leaves nothing keeps nobody" `Quick
                    test_a_clear_that_leaves_nothing_keeps_nobody
-               ; test_case "a clear that keeps a summary keeps the guest" `Quick
-                   test_a_clear_that_keeps_a_summary_keeps_the_guest
+               ; test_case "a clear takes a System message along" `Quick
+                   test_a_clear_takes_a_system_message_along
+               ; test_case "a clear that leaves a System message keeps the guest" `Quick
+                   test_a_clear_that_leaves_a_system_message_keeps_the_guest
                ; test_case "a clear beside an undelivered result keeps the guest" `Quick
                    test_a_clear_beside_an_undelivered_result_keeps_the_guest
                ; test_case "a clear that leaves the stored turns is a failure" `Quick

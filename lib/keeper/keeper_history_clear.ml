@@ -204,7 +204,7 @@ let remove_undecodable ~session_dir ~session_id =
 let confirmed outcome = Store.require_confirmed_installation outcome
   |> Result.map_error (fun outcome -> Installation_unconfirmed outcome)
 
-(* A kept System message can hold retained tool results and summaries. *)
+(* A kept System message is text from before the clear. *)
 let leaves_nothing = function
   | Emptied {kept_message_count;cleared_message_count=(_ : int);checkpoint_found=(_ : bool)} ->
     kept_message_count = 0

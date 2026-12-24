@@ -572,7 +572,7 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
       tool_result_error_data ~class_:Tool_result.Policy_rejection
         (validation_error_data "reason is required for masc_keeper_clear (audit trail)")
     else
-    let preserve_system = get_bool args "preserve_system_prompt" true in
+    let preserve_system = get_bool args "preserve_system_prompt" false in
     let failure ~class_ ~effect_disposition ~code ~message fields =
       keeper_clear_failure ~class_ ~effect_disposition ~code ~message (("name",`String name)::fields) in
     let before_effect ?(class_=Tool_result.Workflow_rejection) ?(code=Tool_args.Precondition_failed) detail fields =

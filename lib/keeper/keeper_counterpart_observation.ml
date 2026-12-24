@@ -8,6 +8,7 @@ type t = {
   user_id : string option;
   user_name : string option;
   authority : Keeper_chat_types.speaker_authority;
+  writer : Outside_text_writer.identity;
   content : string;
 }
 
@@ -32,6 +33,7 @@ let of_external_attention (item : Keeper_external_attention.item) =
   ; user_id = item.actor.actor_id
   ; user_name = item.actor.display_name
   ; authority = item.actor.authority
+  ; writer = Slack_message_admission.writer item
   ; content = item.content_preview
   }
 ;;

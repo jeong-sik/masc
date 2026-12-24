@@ -268,6 +268,21 @@ val observation_current :
 (** Verify an autonomous observation against the same snapshot as the
     reviewer's authority. This never authorizes an ordinary reply. *)
 
+type registered_owner =
+  { user_id : string  (** Their Slack account in the app's workspace. *)
+  ; registration : string
+        (** What {!observation_current} compares an observation's route with. *)
+  }
+
+val registered_owner
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> app_workspace:string
+  -> (registered_owner option, Authz_zone.uncertain) result
+(** The person this Keeper's app is registered to. [None] when nobody is, when
+    their account may not act now, or when the app or the account is of another
+    workspace than [app_workspace]. *)
+
 (** An autonomous observation can authorize a gated operator action, never
     an ordinary reply, approval, question or reader on somebody's behalf. *)
 val may_post_observation

@@ -1,0 +1,76 @@
+type route =
+  | Triggered_route
+  | Ambient_route
+  | Owner_mention_route
+[@@deriving enumerate]
+
+let route_name = function
+  | Triggered_route -> "triggered"
+  | Ambient_route -> "ambient"
+  | Owner_mention_route -> "owner_mention"
+;;
+
+let route (item : Keeper_external_attention.item) =
+  let unknown = Error "original Slack attention has no unique known admission route" in
+  match List.filter (fun (name, _) -> String.equal name "route") item.metadata with
+  | [ (_, name) ] ->
+    List.find_opt (fun route -> String.equal (route_name route) name) all_of_route
+    |> Option.fold ~none:unknown ~some:Result.ok
+  | [] | _ :: _ :: _ -> unknown
+;;
+
+let key = "slack_admission"
+
+let fields metadata =
+  let open Result.Syntax in
+  let invalid = Error "incomplete or invalid Slack message admission" in
+  let read fields =
+    let* () =
+      Json_util.reject_unknown_fields ~surface:key
+        ~allowed:[ "app_team_id"; "sender_team_id"; "channel_type"; "is_app_mention"
+                 ; "viewing_context"; "registration" ] fields
+      |> Result.map_error (fun _ -> "ambiguous Slack message admission")
+    in
+    match List.assoc_opt "registration" fields with
+    | None | Some `Null -> Ok (Some (fields, None))
+    | Some (`String value) when Option.is_some (Authz_record.Hash.of_hex value) ->
+      Ok (Some (fields, Some value))
+    | Some _ -> invalid
+  in
+  match List.filter (fun (name, _) -> String.equal name key) metadata with
+  | [] -> Ok None
+  | [ _, encoded ] ->
+    (match Yojson.Safe.from_string encoded with
+     | `Assoc fields -> read fields
+     | _ | exception Yojson.Json_error _ -> invalid)
+  | _ :: _ :: _ -> invalid
+;;
+
+let writer (item : Keeper_external_attention.item) =
+  match item.conversation.surface, item.external_message with
+  | Surface_ref.Slack _, Some _ ->
+    (match fields item.metadata with
+     | Ok (Some (fields, _)) ->
+       let team_id =
+         match List.assoc_opt "sender_team_id" fields with
+         | Some (`String team_id) -> Some team_id
+         | Some _ | None -> None
+       in
+       Outside_text_writer.slack_writer ~team_id ~user_id:item.actor.actor_id ~bot_id:None
+     | Ok None | Error _ -> Outside_text_laws.Unknown_writer)
+  | Surface_ref.Slack _, None
+  | ( Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
+    | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ), (Some _ | None) ->
+    Outside_text_laws.Unknown_writer
+;;
+
+let owner_mention_channel (item : Keeper_external_attention.item) =
+  match item.conversation.surface with
+  | Surface_ref.Slack { channel_id; _ } ->
+    (match route item with
+     | Ok Owner_mention_route -> Some channel_id
+     | Ok (Triggered_route | Ambient_route) | Error _ -> None)
+  | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
+  | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _ ->
+    None
+;;

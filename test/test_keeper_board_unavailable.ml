@@ -150,6 +150,8 @@ let test_poison_stimulus_intake_does_not_crash_and_stays_dropped () =
    | Keeper_heartbeat_stimulus_intake.Stimulus_board_unavailable _
    | Keeper_heartbeat_stimulus_intake.Stimulus_connector_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_connector_missing _
+   | Keeper_heartbeat_stimulus_intake.Stimulus_owner_mention_withdrawn _
+   | Keeper_heartbeat_stimulus_intake.Stimulus_owner_mention_cable_unread _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_missing _
    | Keeper_heartbeat_stimulus_intake.Stimulus_fork_unavailable _
@@ -174,6 +176,8 @@ let test_poison_stimulus_intake_does_not_crash_and_stays_dropped () =
   | Keeper_heartbeat_stimulus_intake.Stimulus_board_unavailable _
    | Keeper_heartbeat_stimulus_intake.Stimulus_connector_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_connector_missing _
+   | Keeper_heartbeat_stimulus_intake.Stimulus_owner_mention_withdrawn _
+   | Keeper_heartbeat_stimulus_intake.Stimulus_owner_mention_cable_unread _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_missing _
    | Keeper_heartbeat_stimulus_intake.Stimulus_fork_unavailable _
@@ -659,6 +663,7 @@ let test_unread_rejection_authority_retains_source_and_allows_siblings () =
       | Keeper_heartbeat_stimulus_intake.Board_unavailable _
       | Keeper_heartbeat_stimulus_intake.Connector_read_failed _
       | Keeper_heartbeat_stimulus_intake.Connector_item_missing _
+      | Keeper_heartbeat_stimulus_intake.Owner_mention_cable_unread _
       | Keeper_heartbeat_stimulus_intake.Ask_read_failed _
       | Keeper_heartbeat_stimulus_intake.Invalid_verdict _
       | Keeper_heartbeat_stimulus_intake.Fork_result_unavailable _) ->

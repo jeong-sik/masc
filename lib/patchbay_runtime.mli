@@ -416,6 +416,24 @@ val follow_connector_message :
     passes none, since its messages went through when it opened. With no cable
     of an enabled patch there is nothing to write a line on. *)
 
+val owner_mention_cable :
+  config:Workspace.config -> keeper_name:string -> channel_id:string ->
+  (Patchbay_connector_path.owner_mention option, connector_path_shut) result
+(** {!Patchbay_connector_path.read_owner_mention} in this workspace's patches.
+    The only error is [Connector_path_unread]. *)
+
+val owner_mention_withheld :
+  config:Workspace.config -> Patchbay_connector_path.owner_mention ->
+  Patchbay_passage.not_delivered option
+(** Why the cable's gate stops the post now. [None] when it may pass. *)
+
+val record_owner_mention :
+  config:Workspace.config -> keeper_name:string -> channel_id:string ->
+  event_id:string -> Patchbay_connector_path.owner_mention ->
+  Patchbay_passage.outcome -> unit
+(** One line in the cable's passage record. It names the recorded post, and
+    neither its writer nor its text. *)
+
 (** Why an answer did not pass its cable. *)
 type connector_answer_refusal =
   | Review_blocked of Patch_walk_laws.block_reason

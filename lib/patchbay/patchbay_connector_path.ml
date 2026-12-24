@@ -49,8 +49,8 @@ let choose ~required ~writer path =
         match cable.filter with
         | Patchbay_signal.Filter_any -> All_channel_writers
         | Filter_writers writers -> Selected_writers writers
-        | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
-        | Filter_has_ref _ -> Selected_writers [])
+        | Filter_channels _ | Filter_verdict _ | Filter_tool_name _
+        | Filter_goal_id _ | Filter_has_ref _ -> Selected_writers [])
   in
   choose_connector required selection writer
 
@@ -74,8 +74,9 @@ let read ~config_root ~keeper_name ~writer side =
       match filter with
       | Some (Patchbay_signal.Filter_writers writers) ->
           Laws.choose_connector false (Selected_writers writers) writer = Laws.Test_gate
-      | Some (Filter_any | Filter_verdict _ | Filter_tool_name _
-             | Filter_goal_id _ | Filter_has_ref _) | None -> true
+      | Some (Filter_any | Filter_channels _ | Filter_verdict _
+             | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _)
+      | None -> true
     in
     selected &&
     match from_jack, to_jack with
@@ -85,6 +86,48 @@ let read ~config_root ~keeper_name ~writer side =
     | None, None -> true
   in
   Result.map (path ~keeper_name) (Patchbay_toml.scan_for_cable ~config_root ~concerns)
+
+type owner_mention = {
+  patch : Patchbay_toml.patch_doc;
+  cable : Patchbay_signal.cable;
+  channels : string Connector_laws.channel_choice;
+}
+
+let from_owner_mention ~keeper_name (jack : Patchbay_first_class.out_jack) =
+  let open Patchbay_first_class in
+  equal_out_port jack.port Out_owner_mention
+  && equal_module_addr jack.owner (Mod_keeper keeper_name)
+
+let takes_channel ~channel_id = function
+  | Patchbay_signal.Filter_channels channels ->
+      if Connector_laws.channel_chosen String.equal channels channel_id then
+        Some channels
+      else None
+  | Filter_any | Filter_writers _ | Filter_verdict _ | Filter_tool_name _
+  | Filter_goal_id _ | Filter_has_ref _ ->
+      None
+
+let read_owner_mention ~config_root ~keeper_name ~channel_id =
+  let concerns ~from_jack ~to_jack:(_ : Patchbay_first_class.in_jack option) ~filter =
+    Option.fold ~none:true ~some:(from_owner_mention ~keeper_name) from_jack
+    && Option.fold ~none:true
+         ~some:(fun filter -> Option.is_some (takes_channel ~channel_id filter))
+         filter
+  in
+  let carried (patch : Patchbay_toml.patch_doc) =
+    if patch.enabled then
+      List.find_map
+        (fun (cable : Patchbay_signal.cable) ->
+          if from_owner_mention ~keeper_name cable.from_jack then
+            Option.map
+              (fun channels -> { patch; cable; channels })
+              (takes_channel ~channel_id cable.filter)
+          else None)
+        patch.cables
+    else None
+  in
+  Result.map (List.find_map carried)
+    (Patchbay_toml.scan_for_cable ~config_root ~concerns)
 
 let answer_reviewer (patch : Patchbay_toml.patch_doc) (cable : Patchbay_signal.cable) =
   Patchbay_walks.reviewer_named patch.walks
@@ -102,6 +145,10 @@ let event fact ~keeper_name ~operation_id : Patchbay_signal.trigger_envelope =
 
 let message_event ~writer ~keeper_name ~operation_id =
   event (Patchbay_signal.Connector_message writer) ~keeper_name ~operation_id
+
+let owner_mention_event ~keeper_name ~channel_id ~event_id =
+  event (Patchbay_signal.Owner_mentioned { channel_id }) ~keeper_name
+    ~operation_id:event_id
 
 let answer_event ~writer ~keeper_name ~operation_id =
   event (Patchbay_signal.Connector_answer writer) ~keeper_name ~operation_id

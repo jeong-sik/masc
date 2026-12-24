@@ -41,6 +41,11 @@ type stimulus_intake_result =
   | Stimulus_board_unavailable of Keeper_world_observation_board_signal.board_unavailable
   | Stimulus_connector_retry_later of Keeper_external_attention.read_error
   | Stimulus_connector_missing of string (** Missing event ID. *)
+  | Stimulus_owner_mention_withdrawn of string
+      (** Event ID of a post that called the owner. No cable brings posts of
+          its channel any more, so it opens no turn and is acknowledged. *)
+  | Stimulus_owner_mention_cable_unread of string
+      (** The patches could not say. The selection is retained. *)
   | Stimulus_ask_retry_later of Keeper_ask_store.read_error
   | Stimulus_ask_missing of string (** Missing Ask ID. *)
   | Stimulus_ask_not_answered of string (** Open or withdrawn Ask ID. *)
@@ -71,6 +76,7 @@ type event_queue_intake_error =
   | Board_unavailable of Keeper_world_observation_board_signal.board_unavailable
   | Connector_read_failed of Keeper_external_attention.read_error
   | Connector_item_missing of string (** Missing event ID, not a whole-store failure. *)
+  | Owner_mention_cable_unread of string (** Event ID of the retained post. *)
   | Ask_read_failed of Keeper_ask_store.read_error
   | Fork_result_unavailable of string * string
   | Completion_rejection_read_failed of string

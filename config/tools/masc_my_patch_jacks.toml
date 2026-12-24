@@ -38,7 +38,10 @@ A connector path pairs out.connector_message with in.connector_turn and \
 out.connector_answer with in.connector_reply on the same Keeper. Set when \
 to "any" or "writer:guest,linked_person" and optionally add a gate to each \
 cable. The answer needs review = "" or the name of a review walk. A cable \
-does not grant access to the Keeper. \
+does not grant access to the Keeper. out.owner_mention brings the channel \
+posts in which someone calls the owner of the Keeper's Slack app. Its cable \
+goes to the same Keeper's in.inbox with wake = "now" and when = \
+"channel:C0123456789", with commas between channel ids, or "channel:any". \
 A module address that does not parse, or a module the server does not \
 offer you, is an error."""
 defer_loading = true

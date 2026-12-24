@@ -112,6 +112,7 @@ type out_port_kind =
   | Out_check_stopped
   | Out_check_invalid
   | Out_connector_message
+  | Out_owner_mention
   | Out_connector_answer
 [@@deriving enumerate]
 
@@ -161,6 +162,7 @@ let out_port_kind_name = function
   | Out_check_stopped -> "CHECK_STOPPED"
   | Out_check_invalid -> "CHECK_INVALID"
   | Out_connector_message -> "CONNECTOR_MESSAGE"
+  | Out_owner_mention -> "OWNER_MENTION"
   | Out_connector_answer -> "CONNECTOR_ANSWER"
 
 let out_port_kind : FC.out_port -> out_port_kind = function
@@ -209,6 +211,7 @@ let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_check_stopped -> Out_check_stopped
   | FC.Out_check_invalid -> Out_check_invalid
   | FC.Out_connector_message -> Out_connector_message
+  | FC.Out_owner_mention -> Out_owner_mention
   | FC.Out_connector_answer _ -> Out_connector_answer
 
 let out_port_argument : FC.out_port -> string option = function
@@ -232,7 +235,8 @@ let out_port_argument : FC.out_port -> string option = function
   | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed
   | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
-  | FC.Out_check_invalid | FC.Out_connector_message | FC.Out_connector_answer _ ->
+  | FC.Out_check_invalid | FC.Out_connector_message | FC.Out_owner_mention
+  | FC.Out_connector_answer _ ->
       None
 
 type in_port_kind =

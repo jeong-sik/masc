@@ -751,7 +751,7 @@ module FC = Patchbay_first_class
    tick has none: it is queued as the scheduled work it carries, with the
    schedule's own message, and not as a sentence about an event. A guest's
    message and the answer to it have none either: no cable of theirs ends in
-   a Keeper's inbox. *)
+   a Keeper's inbox. A post that calls the owner is queued as the post itself. *)
 let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _
   | S.Turn_closed | S.Approval _ | S.Task_submitted | S.Task_created
@@ -762,7 +762,7 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
   | S.Fusion_settled | S.Fusion_degraded | S.Walk_ended _ | S.Check_ended _
-  | S.Connector_message _ | S.Connector_answer _ ->
+  | S.Connector_message _ | S.Owner_mentioned _ | S.Connector_answer _ ->
       ()
 
 let slug raw =

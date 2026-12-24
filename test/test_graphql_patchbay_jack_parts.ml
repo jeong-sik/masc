@@ -94,6 +94,7 @@ let out_rows =
     out_row "group:builders.out.check_stopped" group "CHECK_STOPPED";
     out_row "keeper:alice.out.check_invalid" keeper "CHECK_INVALID";
     out_row "keeper:alice.out.connector_message" keeper "CONNECTOR_MESSAGE";
+    out_row "keeper:alice.out.owner_mention" keeper "OWNER_MENTION";
     out_row "keeper:alice.out.connector_answer" keeper "CONNECTOR_ANSWER";
   ]
 

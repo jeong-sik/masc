@@ -306,6 +306,7 @@ let walk_end_of_port = function
   | FC.Out_utility_fire
   | FC.Out_switch_branch _
   | FC.Out_connector_message
+  | FC.Out_owner_mention
   | FC.Out_connector_answer _ ->
       None
 

@@ -74,7 +74,7 @@ function options(field: Field, policy: Policy, rule: Rule, change: (rule: Rule) 
 export function approvalProblems(policy: Policy | undefined): readonly string[] {
   if (!policy) return []
   if (!policy.readable) {
-    return ['승인 규칙을 모두 읽지 못했습니다. 다른 사람이 쓴 글이 있는 세션은 외부 작업 전에 승인을 요청합니다. 같은 대화에 올리는 글은 이때 묻지 않습니다.']
+    return ['승인 규칙을 모두 읽지 못했습니다. 다른 사람이 쓴 글이 있는 세션은 외부 작업 전에 승인을 요청합니다. 같은 대화에 올리는 글은 이때 묻지 않습니다. 다만 부름 없이 채널 글을 보고 깬 턴이면 올리지 않습니다.']
   }
   return policy.problems
 }

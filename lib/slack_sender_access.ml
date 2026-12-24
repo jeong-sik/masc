@@ -518,6 +518,33 @@ let observation_current trusted ~keeper (route : Keeper_continuation_channel.t) 
     false
 ;;
 
+type registered_owner =
+  { user_id : string
+  ; registration : string
+  }
+
+let registered_owner environment ~keeper ~app_workspace =
+  match environment with
+  | Runtime_account_access.No_keeper_access | Test_operator_access -> Ok None
+  | Multi_account_zone zone ->
+    Authz_zone.read zone
+    |> Result.map (fun trusted ->
+      let ( let* ) = Option.bind in
+      let* workspace = installed_workspace trusted ~keeper in
+      let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
+      let* binding, owner =
+        Authz_state.slack_owner (trusted :> Authz_zone.snapshot).state engine
+      in
+      if String.equal workspace app_workspace
+         && String.equal workspace (Authz_types.Slack_team_id.to_string owner.team_id)
+      then
+        Some
+          { user_id = Authz_types.Slack_user_id.to_string owner.slack_user_id
+          ; registration = Authz_record.Hash.to_hex binding.owner_link
+          }
+      else None)
+;;
+
 let may_post_observation environment ~keeper route =
   match environment with
   | Runtime_account_access.Multi_account_zone zone ->

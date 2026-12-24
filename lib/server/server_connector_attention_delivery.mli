@@ -5,12 +5,16 @@
     Keeper judge it. Only the channel coordinates differ, so both gateways
     deliver through here. *)
 
+type delivered =
+  | Enqueued
+  | Already_present  (** An earlier delivery put this event in the queue. *)
+
 val deliver :
   base_path:string ->
   keeper_name:string ->
   event_id:string ->
   channel:Keeper_continuation_channel.t ->
-  (unit, string) result
+  (delivered, string) result
 (** Durably enqueue the original [Connector_attention] stimulus once, including
     after consumption or lost producer ACK, then signal the
     Keeper. The wake is a hint: a busy or lifecycle-deferred Keeper still finds

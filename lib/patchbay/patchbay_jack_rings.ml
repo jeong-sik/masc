@@ -13,6 +13,7 @@ type installed_addon = {
 type source =
   | Observer
   | Connector_path
+  | Owner_mention
   | Utility_output
   | Addon_output of string
   | Addon_action of string
@@ -21,6 +22,7 @@ type source =
 let source ({ owner; port } : FC.out_jack) =
   match port with
   | FC.Out_connector_message | FC.Out_connector_answer _ -> Connector_path
+  | FC.Out_owner_mention -> Owner_mention
   | FC.Out_utility_fire | FC.Out_switch_branch _ -> Utility_output
   | FC.Out_addon_output output_id -> Addon_output output_id
   | FC.Out_addon_action_completed action_id -> Addon_action action_id
@@ -133,7 +135,7 @@ let rings ~installed ~kinds ~walks ~asks ~fired (jack : FC.out_jack) =
   &&
   match source jack with
   | Observer -> Patchbay_producer.produces ~walks jack
-  | Connector_path -> true
+  | Connector_path | Owner_mention -> true
   | Utility_output -> fired jack
   | Addon_output output_id ->
       declares ~installed jack (fun addon ->
@@ -194,8 +196,8 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
       match (source cable.from_jack, utility_id_of cable.from_jack.owner) with
       | Utility_output, Some utility_id -> Hashtbl.add outgoing utility_id cable
       | Utility_output, None -> ()
-      | ( ( Observer | Connector_path | Addon_output _ | Addon_action _
-          | Addon_any ),
+      | ( ( Observer | Connector_path | Owner_mention | Addon_output _
+          | Addon_action _ | Addon_any ),
           (Some _ | None) ) ->
           if may_open cable.gate && rings_alone cable.from_jack then
             Queue.add cable walk)

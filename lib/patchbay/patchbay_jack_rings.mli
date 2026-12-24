@@ -46,6 +46,9 @@ type source =
           each connector message or answer and follows its cable itself, routing
           no event (RFC connector-requests-and-human-approval
           §3.1). *)
+  | Owner_mention
+      (** [out.owner_mention]: the host follows its cable itself for each post
+          that calls the Keeper's owner. *)
   | Utility_output  (** What a utility passes on: [out.fire], a branch. *)
   | Addon_output of string  (** The add-on's observer, for this output. *)
   | Addon_action of string
@@ -78,8 +81,8 @@ val can_ring :
     is declared outside a patch.
     - {!Observer}: {!Patchbay_producer.produces}. Whether a cable starts the
       Fusion or the walk whose end the jack is, is not asked.
-    - {!Connector_path}: always. Whether the Keeper has a Slack app, a guest or
-      a turn that answers one is not asked.
+    - {!Connector_path} and {!Owner_mention}: always. Whether the Keeper has a
+      Slack app, a guest or a turn that answers one is not asked.
     - {!Utility_output}: a cable of the patch that rings brings the utility
       something on [in.trigger]. A Gate whose condition is shut by its
       constants never fires, and a cable whose gate is shut by its constants

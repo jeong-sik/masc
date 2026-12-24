@@ -73,6 +73,7 @@ let should_run_turn_after_event_intake
   | None | Some (Stimulus_intake.Board_unavailable _)
   | Some (Stimulus_intake.Connector_read_failed _)
   | Some (Stimulus_intake.Connector_item_missing _)
+  | Some (Stimulus_intake.Owner_mention_cable_unread _)
   | Some (Stimulus_intake.Ask_read_failed _)
   | Some (Stimulus_intake.Invalid_verdict _)
   | Some (Stimulus_intake.Completion_rejection_read_failed _)

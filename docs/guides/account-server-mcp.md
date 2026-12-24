@@ -322,7 +322,9 @@ document, the same document the Patchbay screen edits.
   Set `review = ""` on the answer. A writer filter such as
   `when = "writer:guest,stranger"` selects the authors that use the cable.
   A `gate` can hold their turns. The connector still decides admission.
-  Only an operator can install a review walk or a tool approval rule.
+  Only an operator can install a review walk or a tool approval rule, or
+  wire `out.owner_mention`, the channel posts in which someone calls the
+  owner of the Keeper's Slack app.
 - **One module at a time.** Give `module`, such as `group:<id>` or
   `tool:<name>`, and `out_jacks`, `in_jacks` and `in_jack_forms` hold the
   jacks of that module alone, each written in full. Ask this way for the

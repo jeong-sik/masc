@@ -12,7 +12,7 @@ val preset :
 val declaration :
   now:Clock.Mono.t ->
   file_name:string ->
-  (Wire_lane_addons.addon_declaration_document, Msg.http_error) result ->
+  (Wire_lane_addons.addon_declaration_receipt, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val addon_action :

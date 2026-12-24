@@ -155,6 +155,21 @@ val encode_addon_declaration_save :
 val decode_addon_declaration_document :
   Yojson.Safe.t -> (addon_declaration_document, string) result
 
+type addon_declaration_durability =
+  | Declaration_durable
+  | Declaration_unconfirmed of string
+      (** The file is in place, but the server could not make sure that it
+          outlives a power cut, for this reason. *)
+
+type addon_declaration_receipt = {
+  document : addon_declaration_document;
+  durability : addon_declaration_durability;
+}
+
+val decode_addon_declaration_receipt :
+  Yojson.Safe.t -> (addon_declaration_receipt, string) result
+(** The answer to a declaration save. *)
+
 val encode_addon_evidence :
   instance_id:string ->
   row_ids:string list ->

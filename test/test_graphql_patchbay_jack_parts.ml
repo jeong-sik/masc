@@ -155,7 +155,9 @@ let test_rows_cover_every_constructor () =
     ~all:(List.map Parts.out_port_kind_name Parts.all_of_out_port_kind);
   check_names_cover ~what:"in port"
     ~rows:(List.map (fun r -> r.in_port) in_rows)
-    ~all:(List.map Parts.in_port_kind_name Parts.all_of_in_port_kind);
+    ~all:
+      (List.map Parts.in_port_kind_name
+         Masc.Patchbay_offered_in_jacks.all_of_in_port_kind);
   check_names_cover ~what:"module kind"
     ~rows:
       (List.map (fun r -> r.out_module.kind) out_rows

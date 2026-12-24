@@ -25,6 +25,12 @@ let test_a_mask_ends_with_the_value () =
       , {|ssh h "curl -H \"Authorization: Basic [REDACTED]\" u; run"|} )
     ; ( {|curl -H "Authorization: Custom abc" u|}
       , {|curl -H "Authorization: Custom [REDACTED]" u|} )
+    ; ( {|AUTH="Bearer abcdef123456"; ./evil.sh --all|}
+      , {|AUTH="Bearer [REDACTED]"; ./evil.sh --all|} )
+    ; ( {|export AUTH='Bearer abcdef123456' && curl -H "$AUTH" h; run|}
+      , {|export AUTH='Bearer [REDACTED]' && curl -H "$AUTH" h; run|} )
+    ; ( {|A="x" AUTH="Bearer  abcdef123456; run" u|}
+      , {|A="x" AUTH="Bearer  [REDACTED]; run" u|} )
     ; "curl -H Authorization:abc u", "curl -H Authorization:[REDACTED] u"
     ; ( {|curl -H 'Authorization: OAuth realm="a b", oauth_token="abc"' u; run|}
       , {|curl -H 'Authorization: OAuth realm="a b", oauth_token="[REDACTED]"' u; run|} )
@@ -55,6 +61,16 @@ let test_what_may_run_is_shown () =
     ; {|curl -H "Authorization: Bearer $TOKEN" u|}
     ; "A=cookie: run"
     ; "A=bearer run1"
+    ; {|A=""bearer run1""|}
+    ; {|A="B="bearer run1""|}
+    ; {|echo it\'s; A=""bearer run1|}
+    ; "# \"\nA=\"B=\"bearer run1\"\""
+    ; "cat <<E\n\"\nE\nA=\"B=\"bearer run1"
+    ; {|A="$(echo ")" "bearer run1"|}
+    ; {|AUTH="Bearer $TOKEN"; run|}
+    ; {|AUTH="Bearer ${TOKEN1}"; run|}
+    ; {|AUTH="Bearer $(cat t1)"; run|}
+    ; {|echo "Bearer token"; run1|}
     ; "> cookie: run"
     ; "> \\\n cookie: run"
     ; "A=\\\ncookie: run"
@@ -92,10 +108,15 @@ let test_every_place_shows_the_next_line () =
     {|{"command":"echo Cookie:\nmake\nls"}|}
     (Mask.redact_arguments ~redact_text
        (Yojson.Safe.to_string (`Assoc [ "command", `String "echo Cookie:\nmake\nls" ])));
+  check string "a quoted token with no header name"
+    {|{"command":"AUTH=\"Bearer [REDACTED]\"; ./evil.sh"}|}
+    (Mask.redact_arguments ~redact_text
+       (Yojson.Safe.to_string (`Assoc [ "command", `String {|AUTH="Bearer abcdef123456"; ./evil.sh|} ])));
   let printed command = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
   let shows what command =
     check string what (printed command) (Mask.redact_arguments ~redact_text (printed command))
   in
+  shows "a program behind two empty quotes" {|A=""bearer run1""|};
   shows "a long path behind a key block" (short_key ^ long_path);
   shows "a long path behind an open one" "echo -----BEGIN PRIVATE KEY-----\n/opt/release/current/tools/deploy/bin/startserver";
   check string "the question" "Run Execute on curl -H 'Cookie: [REDACTED]' h; ./run.sh?"

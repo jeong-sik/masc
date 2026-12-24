@@ -245,6 +245,72 @@ let header_values text =
   List.rev spans
 ;;
 
+(* {1 A bearer token with no header name} *)
+
+(* Where the quoted texts of a command start, behind their quote signs. The marks
+   before a [#] of a comment, a [<<], a [$'] or a command inside double quotes
+   say nothing about the ones behind it, so the reading ends there. *)
+let quoted_starts text =
+  let len = String.length text in
+  let starts_word i =
+    i = 0
+    ||
+    match text.[i - 1] with
+    | ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '(' | ')' -> true
+    | _ -> false
+  in
+  let rec outside i starts =
+    if i >= len then starts
+    else (
+      match text.[i] with
+      | '\\' -> outside (i + 2) starts
+      | '"' -> double (i + 1) ((i + 1) :: starts)
+      | '\'' -> single (i + 1) ((i + 1) :: starts)
+      | '#' when starts_word i -> starts
+      | '<' when starts_at text i "<<" -> starts
+      | '$' when starts_at text i "$'" -> starts
+      | _ -> outside (i + 1) starts)
+  and double i starts =
+    if i >= len then starts
+    else (
+      match text.[i] with
+      | '\\' -> double (i + 2) starts
+      | '"' -> outside (i + 1) starts
+      | '`' -> starts
+      | '$' when starts_at text i "$(" || starts_at text i "${" -> starts
+      | _ -> double (i + 1) starts)
+  and single i starts =
+    match String.index_from_opt text i '\'' with
+    | Some closing -> outside (closing + 1) starts
+    | None -> starts
+  in
+  List.rev (outside 0 [])
+;;
+
+(* [AUTH="Bearer x1"]. The scheme has to stand right behind the quote sign: in
+   [A=bearer run1] and [A=""bearer run1] the second word is what runs. A token
+   holds a digit, so [Bearer token] in a sentence stays. *)
+let quoted_bearer_tokens text =
+  let scheme = "bearer" in
+  List.filter_map
+    (fun start ->
+       let past_scheme = start + String.length scheme in
+       if past_scheme < String.length text
+          && String.equal (String.lowercase_ascii (String.sub text start (String.length scheme))) scheme
+       then (
+         let from = skip text past_scheme is_space in
+         match value_at text from with
+         | Some { first; past; behind = _ }
+           when from > past_scheme
+                && String.exists
+                     (function '0' .. '9' -> true | _ -> false)
+                     (String.sub text first (past - first)) ->
+           Some (first, past)
+         | Some _ | None -> None)
+       else None)
+    (quoted_starts text)
+;;
+
 (* {1 Keys and URLs} *)
 
 let offsets re text = List.map (fun found -> Re.Group.offset found 0) (Re.all re text)
@@ -407,7 +473,8 @@ let redact ~redact_text text =
   let text = String.concat "" (List.rev (rest :: reversed)) in
   let text = cover text (offsets plain_url_credential_re text) in
   let text = cover text (key_lines text) in
-  cover text (header_values text)
+  let text = cover text (header_values text) in
+  cover text (quoted_bearer_tokens text)
 ;;
 
 let redact_json ~redact_text json =

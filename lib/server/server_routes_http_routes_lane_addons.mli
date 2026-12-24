@@ -62,13 +62,6 @@ val answer_from_publication :
 (** Both machine kinds use the same rule: [Running] always needs a locked read,
     even when its last published mark equals [since]. *)
 
-val live_json : config:Workspace.config -> Machine_lane.t -> since:since option ->
-  (Yojson.Safe.t, string) result
-(** Last completed shared-worker screen. No worker RPC is issued. Pending
-    observations carry [refreshing=true] and never claim an unchanged frame.
-    No attached shared worker returns [Error]; an attached worker may publish
-    a successful [no_machine] observation when no program is loaded. *)
-
 type stream_sample =
   | No_machine of string
   | Unchanged

@@ -36,11 +36,22 @@ let locked t f =
   Fun.protect ~finally:(fun () -> Stdlib.Mutex.unlock t.lock) f
 ;;
 
+(* Darwin answers EPERM both for a member that refuses the signal and for a
+   group whose members are all on their way out. *)
+let signal_group t signal =
+  match Unix.kill (-t.pid) signal with
+  | () -> Ok ()
+  | exception Unix.Unix_error (Unix.ESRCH, _, _) -> Ok ()
+  | exception (Unix.Unix_error (Unix.EPERM, _, _) as exn) ->
+    Error (exn, Printexc.get_raw_backtrace ())
+;;
+
 let kill_group t signal =
-  try Unix.kill (-t.pid) signal with
-  | Unix.Unix_error (Unix.ESRCH, _, _) -> ()
-  | Unix.Unix_error (Unix.EPERM, _, _)
-    when Process_group_members.group_has_no_live_member t.pid -> ()
+  match signal_group t signal with
+  | Ok () -> ()
+  | Error (exn, bt) ->
+    if not (Process_group_members.group_has_no_live_member t.pid)
+    then Printexc.raise_with_backtrace exn bt
 ;;
 
 let signal t signal =
@@ -109,6 +120,12 @@ let group_has_let_go t =
   && not (Posix_spawn_detached.group_id_has_members t.pid)
 ;;
 
+type final_wait =
+  | Reaped of Unix.process_status
+  | Wait_failed of exn * Printexc.raw_backtrace
+  | Left_unreaped of exn * Printexc.raw_backtrace
+  | Reaped_elsewhere
+
 (* WNOWAIT holds the leader's PID until the last group signal. No numeric
    PGID escapes this owner. Normal completion kills remaining foreground
    descendants before reaping immediately; detached work uses another API. *)
@@ -132,52 +149,73 @@ let rec reap_group t owner set_exit_status =
             (* [Killed] records an already successful whole-group SIGKILL.
                Repeating it after exit can fail on Darwin's zombie-only group.
                Normal completion still kills descendants before PID release. *)
-            (match owner.phase with
-             | Killed | Reaping -> ()
-             | Running | Terminating _ ->
-               kill_group t Sys.sigkill;
-               owner.phase <- Killed);
-            Some `Reap)))) in
+            match owner.phase with
+            | Killed | Reaping -> Some (`Reap (Ok ()))
+            | Running | Terminating _ ->
+              let killed = signal_group t Sys.sigkill in
+              if Result.is_ok killed then owner.phase <- Killed;
+              Some (`Reap killed))))) in
   match next with
   | `Done -> ()
   | `Await -> ignore (Promise.await_exn t.exit_status : Unix.process_status)
   | `Sleep seconds -> owner.sleep seconds; reap_group t owner set_exit_status
-  | `Reap ->
+  | `Reap killed ->
     (* WNOWAIT retains the PID through the final group signal. Finish with a
        blocking wait in a system thread: a WNOHANG zero must neither crash the
        caller nor wait for a second SIGCHLD that may never arrive. *)
     Eio.Cancel.protect (fun () ->
-      let claimed = locked t (fun () ->
-        if Promise.is_resolved t.exit_status || owner.phase = Reaping then false
-        else (owner.phase <- Reaping; true)) in
-      if not claimed then ignore (Promise.await_exn t.exit_status : Unix.process_status)
-      else
-        let rec wait () =
-          try owner.waitpid t.pid with
-          | Unix.Unix_error (Unix.EINTR, _, _) -> wait () in
-        let wait_error = ref None in
-        let settle () =
-          match Systhread_host.run ~label:__FUNCTION__ wait with
-          | reaped, status ->
-            assert (reaped = t.pid);
-            locked t (fun () -> Promise.resolve_ok set_exit_status status)
-          | exception exn ->
-            (* Preserve the failure for a concurrent cleanup waiter as well. *)
-            let bt = Printexc.get_raw_backtrace () in
-            locked t (fun () -> Promise.resolve_error set_exit_status exn);
-            wait_error := Some (exn,bt)
-        in
-        (* Claiming [Reaping] commits us to resolving the owner promise.
-           A diagnostic writer may propagate cancellation, but cannot skip
-           the actual wait or leave cleanup awaiting an unresolved promise. *)
-        Fun.protect ~finally:settle (fun () ->
-          Exec_tap.record_lifecycle ~pid:t.pid ~stage:Waitpid_started ());
-        match !wait_error with
-        | Some (exn,bt) -> Printexc.raise_with_backtrace exn bt
-        | None ->
-          Exec_tap.record_lifecycle ~pid:t.pid ~stage:Waitpid_returned ();
-          Exec_tap.record_lifecycle ~pid:t.pid ~stage:Exit_published ())
-
+      let taken () = Promise.is_resolved t.exit_status || owner.phase = Reaping in
+      let rec wait () =
+        try owner.waitpid t.pid with
+        | Unix.Unix_error (Unix.EINTR, _, _) -> wait () in
+      (* What an EPERM meant is read here too: the kernel looks at every
+         process of the machine to name a group's members, 0.3 ms with 2,000
+         of them, and almost every command that ends on Darwin asks. A member
+         that did refuse leaves the leader unreaped, so its group can still be
+         signalled. Another owner may have reaped it since, and the group then
+         read is not this one. *)
+      let finish () =
+        match killed with
+        | Error (exn, bt)
+          when (not (Process_group_members.group_has_no_live_member t.pid))
+               && not (locked t taken) ->
+          Left_unreaped (exn, bt)
+        | Ok () | Error _ ->
+          let claimed = locked t (fun () ->
+            if taken () then false else (owner.phase <- Reaping; true)) in
+          if not claimed then Reaped_elsewhere
+          else
+            match wait () with
+            | reaped, status ->
+              assert (reaped = t.pid);
+              Reaped status
+            | exception exn -> Wait_failed (exn, Printexc.get_raw_backtrace ())
+      in
+      let outcome = ref Reaped_elsewhere in
+      let settle () =
+        (outcome :=
+           match Systhread_host.run ~label:__FUNCTION__ finish with
+           | outcome -> outcome
+           | exception exn -> Left_unreaped (exn, Printexc.get_raw_backtrace ()));
+        match !outcome with
+        | Reaped status -> locked t (fun () -> Promise.resolve_ok set_exit_status status)
+        | Wait_failed (exn, _) ->
+          (* Preserve the failure for a concurrent cleanup waiter as well. *)
+          locked t (fun () -> Promise.resolve_error set_exit_status exn)
+        | Left_unreaped _ | Reaped_elsewhere -> ()
+      in
+      (* A diagnostic writer may propagate cancellation, but cannot skip the
+         actual wait or leave cleanup awaiting an unresolved promise. *)
+      Fun.protect ~finally:settle (fun () ->
+        Exec_tap.record_lifecycle ~pid:t.pid ~stage:Waitpid_started ());
+      match !outcome with
+      | Wait_failed (exn, bt) | Left_unreaped (exn, bt) ->
+        Printexc.raise_with_backtrace exn bt
+      | Reaped_elsewhere ->
+        ignore (Promise.await_exn t.exit_status : Unix.process_status)
+      | Reaped _ ->
+        Exec_tap.record_lifecycle ~pid:t.pid ~stage:Waitpid_returned ();
+        Exec_tap.record_lifecycle ~pid:t.pid ~stage:Exit_published ())
 ;;
 
 let reap_owned t set_exit_status =

@@ -438,6 +438,66 @@ let test_switch_fanout_raise_does_not_fail_root_switch () =
   check bool "sibling fiber on the root switch not cancelled" true
     !sentinel_finished
 
+(* Pool jobs whose name ends with [suffix], over every lane. Work run in place
+   is not counted. *)
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let json = Pool_wait.to_json () in
+  List.fold_left
+    (fun acc lane ->
+       match member lane json with
+       | `Null -> acc
+       | lane_json ->
+         List.fold_left
+           (fun acc entry ->
+              if String.ends_with ~suffix (to_string (member "name" entry))
+              then acc + to_int (member "count" entry)
+              else acc)
+           acc
+           (to_list (member "by_name" lane_json)))
+    0
+    [ "read"; "background" ]
+
+(* A provider answers with its whole model list, and the probe keeps only its
+   length. The list is parsed on the pool, once per provider. *)
+let test_model_lists_are_counted_on_the_pool () =
+  let runtimes = fanout_runtimes () in
+  let counts, jobs =
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    let saved = Eio_context.snapshot_state () in
+    let previous_pool = Domain_pool_ref.get () in
+    Fun.protect
+      ~finally:(fun () ->
+        Eio_context.restore_state saved;
+        match previous_pool with
+        | None -> Domain_pool_ref.clear_for_tests ()
+        | Some pool -> Domain_pool_ref.set pool)
+    @@ fun () ->
+    Eio_context.set_switch sw;
+    Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    let before = pool_jobs_named "dashboard_runtime_model_count_of_body" in
+    let json =
+      with_provider_http_get
+        (fun ~url ~headers:_ ~timeout_sec:_ ->
+           Ok
+             ( 200
+             , [ "content-type", "application/json" ]
+             , if String.equal url fanout_models_url_a
+               then {|{"data":[{"id":"a"},{"id":"b"}]}|}
+               else {|{"data":[{"id":"c"}]}|} ))
+        (fun () ->
+           Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+             runtimes)
+    in
+    ( Yojson.Safe.Util.(
+        member "providers" json |> to_list
+        |> List.map (fun row -> member "model_count" row |> to_int_option))
+    , pool_jobs_named "dashboard_runtime_model_count_of_body" - before )
+  in
+  check (list (option int)) "each provider's models are counted" [ Some 2; Some 1 ] counts;
+  check int "one pool job per provider" 2 jobs
+
 let () =
   run "dashboard_runtime_probe_nonblocking"
     [ ( "non-blocking",
@@ -459,5 +519,7 @@ let () =
             test_switch_fanout_runs_providers_concurrently_in_order
         ; test_case "fan-out raise does not fail the root switch" `Quick
             test_switch_fanout_raise_does_not_fail_root_switch
+        ; test_case "model lists are counted on the pool" `Quick
+            test_model_lists_are_counted_on_the_pool
         ] )
     ]

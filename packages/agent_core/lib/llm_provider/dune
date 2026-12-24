@@ -72,6 +72,7 @@
   http
   tls
   tls-eio
+  x509
   ca-certs
    masc.agent_core.digest
   cstruct

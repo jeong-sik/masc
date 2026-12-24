@@ -264,7 +264,7 @@ let test_submit_strict_worker_failure_is_not_replayed_inline () =
          (Atomic.get ran_off_caller))
 ;;
 
-let test_startup_installs_pool_before_strict_read () =
+let with_startup_pool f =
   Eio_main.run
   @@ fun env ->
   Eio.Switch.run
@@ -288,19 +288,54 @@ let test_startup_installs_pool_before_strict_read () =
            | None -> Domain_pool_ref.clear_for_tests ()
            | Some previous -> Domain_pool_ref.set previous)
          (fun () ->
-            let caller_domain = Domain.self () in
             Server_runtime_bootstrap.For_testing.install_domain_pool_references pool;
-            match
-              Executor_pool_ref.submit_strict ~name:__FUNCTION__ (fun () ->
-                Domain.self () <> caller_domain)
-            with
-            | Ok ran_off_caller ->
-              check bool "startup-installed pool owns the first strict read" true
-                ran_off_caller
-            | Error error ->
-              fail
-                ("startup did not install the strict executor pool: "
-                 ^ Executor_pool_ref.strict_submit_error_to_string error)))
+            f ()))
+;;
+
+let test_startup_installs_pool_before_strict_read () =
+  with_startup_pool
+  @@ fun () ->
+  let caller_domain = Domain.self () in
+  match
+    Executor_pool_ref.submit_strict ~name:__FUNCTION__ (fun () ->
+      Domain.self () <> caller_domain)
+  with
+  | Ok ran_off_caller ->
+    check bool "startup-installed pool owns the first strict read" true ran_off_caller
+  | Error error ->
+    fail
+      ("startup did not install the strict executor pool: "
+       ^ Executor_pool_ref.strict_submit_error_to_string error)
+;;
+
+let certificate_checks_on_the_pool () =
+  let open Yojson.Safe.Util in
+  let counted = Pool_wait.to_json () in
+  List.concat_map
+    (fun lane -> counted |> member lane |> member "by_name" |> to_list)
+    [ "read"; "background" ]
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:".check_certificate_chain" (job |> member "name" |> to_string))
+  |> List.fold_left (fun sum job -> sum + (job |> member "count" |> to_int)) 0
+;;
+
+(* The check a provider connection makes in the middle of its handshake. *)
+let test_startup_pool_checks_certificate_chains () =
+  with_startup_pool
+  @@ fun () ->
+  match Llm_provider.Api_common.tls_client_config () with
+  | Error error ->
+    Printf.printf
+      "skip: system trust store unavailable: %s\n"
+      (Llm_provider.Api_common.https_init_error_to_string error)
+  | Ok config ->
+    (match (Tls.Config.of_client config).Tls.Config.authenticator with
+     | None -> fail "the client checks no certificate"
+     | Some authenticator ->
+       let before = certificate_checks_on_the_pool () in
+       check bool "an empty chain is refused" true
+         (Result.is_error (authenticator ~host:None []));
+       check int "one pool job checked it" 1 (certificate_checks_on_the_pool () - before))
 ;;
 
 let () =
@@ -322,5 +357,7 @@ let () =
             test_submit_strict_worker_failure_is_not_replayed_inline
         ; test_case "startup installs pool before strict read" `Quick
             test_startup_installs_pool_before_strict_read
+        ; test_case "the startup pool checks certificate chains" `Quick
+            test_startup_pool_checks_certificate_chains
         ] )
     ]

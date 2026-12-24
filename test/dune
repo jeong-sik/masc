@@ -1775,7 +1775,7 @@
 (tests
  (names test_executor_pool_eio_mutex)
  (modules test_executor_pool_eio_mutex)
- (libraries masc_test_deps))
+ (libraries masc_test_deps tls x509))
 
 (test
  (name test_executor_pool_cancellation)

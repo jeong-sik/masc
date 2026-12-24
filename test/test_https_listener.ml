@@ -199,7 +199,12 @@ let h2_request_handler ~trust_policy ~stream_end:_ _addr reqd =
 ;;
 
 let h2_error_handler _addr ?request:_ _error _respond = fail "unexpected h2 server error"
-let authenticator ?ip:_ ~host:_ _chain = Ok None
+(* The check waits in the middle of the handshake, as a provider client's does
+   for the pool. *)
+let authenticator ?ip:_ ~host:_ _chain =
+  Eio.Fiber.yield ();
+  Ok None
+;;
 
 let tls_client ~sw ~net ~port ~alpn =
   let config =

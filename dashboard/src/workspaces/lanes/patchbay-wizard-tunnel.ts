@@ -1,111 +1,11 @@
 /** The public HTTPS tunnel, opened from the last step of the trigger wizard. */
 
-import { useCallback, useEffect, useState } from 'react'
 import { CheckCircle2, Copy, Link2, RefreshCw } from 'lucide-react'
-import type { ApiError } from '../../core'
 import { html } from '../../lib/html'
-import type { Result } from '../../lib/result'
-import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import { copyWithToast } from '../../shell/copy-with-toast'
-import { pushShellToast } from '../../shell/shell-state'
-import {
-  fetchWebhookTunnelStatus,
-  startWebhookTunnel,
-  stopWebhookTunnel,
-  type WebhookTunnelProviderId,
-  type WebhookTunnelStatus,
-} from '../runtime/addon-webhooks'
+import type { WebhookTunnelStatus } from '../runtime/addon-webhooks'
+import { usesConfiguredAddress, type WebhookTunnel } from './patchbay-webhook-tunnel'
 import { ToggleChip } from './patchbay-wizard-parts'
-
-export interface WizardTunnel {
-  readonly status: WebhookTunnelStatus | null
-  /** This server has no tunnel to open. */
-  readonly unsupported: boolean
-  readonly error: string | null
-  readonly provider: WebhookTunnelProviderId
-  readonly pickProvider: (provider: WebhookTunnelProviderId) => void
-  readonly loading: boolean
-  /** A start or a stop is running. */
-  readonly changing: boolean
-  readonly changeInFlight: () => boolean
-  readonly reread: () => void
-  readonly start: () => void
-  readonly stop: () => void
-}
-
-/** The tunnel serves webhooks from outside, so nothing is asked of it for any other trigger. */
-export function useWizardTunnel(receivesWebhook: boolean): WizardTunnel {
-  const [status, setStatus] = useState<WebhookTunnelStatus | null>(null)
-  const [unsupported, setUnsupported] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [provider, setProvider] = useState<WebhookTunnelProviderId>('cloudflared')
-  const { loading, run: read, drop: dropRead } = useLatestRead()
-  const change = useOneWrite<'change'>()
-
-  /** `false` when the server refused. */
-  const take = useCallback((result: Result<WebhookTunnelStatus, ApiError>): boolean => {
-    if (!result.ok) {
-      if (result.error.status === 404) {
-        setUnsupported(true)
-        setStatus(null)
-        return true
-      }
-      setError(result.error.message)
-      return false
-    }
-    const next = result.value
-    setUnsupported(false)
-    setStatus(next)
-    setProvider((current) => {
-      if (next.provider !== null) return next.provider
-      const installed = next.availableProviders.filter((p) => p.installed).map((p) => p.id)
-      return installed.includes(current) ? current : installed[0] ?? current
-    })
-    return true
-  }, [])
-
-  const readStatus = useCallback(() => read(async (signal, wanted) => {
-    const result = await fetchWebhookTunnelStatus(signal)
-    if (wanted()) take(result)
-  }), [read, take])
-
-  useEffect(() => {
-    if (receivesWebhook) void readStatus()
-  }, [receivesWebhook, readStatus])
-
-  const apply = (
-    request: () => ReturnType<typeof stopWebhookTunnel>,
-    onDone: (status: WebhookTunnelStatus) => void,
-  ) => void change.run('change', async (wanted) => {
-    // A status read that started before this change must not overwrite its answer.
-    dropRead()
-    setError(null)
-    const result = await request()
-    if (!wanted()) return
-    // The refusal stays on screen while the state it left behind is read.
-    if (!take(result)) void readStatus()
-    else if (result.ok) onDone(result.value)
-  })
-
-  return {
-    status,
-    unsupported,
-    error,
-    provider,
-    pickProvider: setProvider,
-    loading,
-    changing: change.running !== null,
-    changeInFlight: change.inFlight,
-    reread: () => {
-      setError(null)
-      void readStatus()
-    },
-    start: () => apply(() => startWebhookTunnel(provider), ({ publicOrigin }) => {
-      if (publicOrigin !== null) pushShellToast(`공개 HTTPS 터널을 열었습니다: ${publicOrigin}`, 'success')
-    }),
-    stop: () => apply(stopWebhookTunnel, () => pushShellToast('공개 HTTPS 터널을 닫았습니다.', 'info')),
-  }
-}
 
 /** The command that opens a tunnel by hand to the server this page came from. */
 function TunnelCommand(props: { readonly command: string }) {
@@ -126,14 +26,15 @@ function shellSingleQuote(value: string): string {
 }
 
 export function WizardTunnelPanel(props: {
-  readonly tunnel: WizardTunnel
+  readonly tunnel: WebhookTunnel
   /** The endpoint on this server, before a tunnel is put in front of it. */
   readonly localEndpoint: string
   /** The address shown to the operator is one only this computer can reach. */
   readonly isLocal: boolean
 }) {
   const { tunnel, isLocal } = props
-  const { status, error } = tunnel
+  const { status } = tunnel
+  const problem = tunnel.failure ?? tunnel.readError ?? status?.lastError ?? null
   const command = URL.canParse(props.localEndpoint)
     ? `cloudflared tunnel --url ${shellSingleQuote(new URL(props.localEndpoint).origin)}`
     : null
@@ -145,8 +46,8 @@ export function WizardTunnelPanel(props: {
           <${TunnelCommand} command=${command} />
         </div>
       `}
-      ${!tunnel.unsupported && error !== null && html`
-        <div className="ap-error" role="alert" data-testid="pb-wiz-tunnel-error">${error}</div>
+      ${!tunnel.unsupported && problem !== null && html`
+        <div className="ap-error" role="alert" data-testid="pb-wiz-tunnel-error">${problem}</div>
       `}
     `
   }
@@ -173,7 +74,7 @@ export function WizardTunnelPanel(props: {
           안전 범위: 서명된 Webhook 수신(<code className="mono">${status.scope}</code>)만 허용하며 대시보드·MCP·관리 API는 차단합니다.
         </span>
       `}
-      ${state !== 'running' && status.effectiveSource === 'configured' && status.effectivePublicOrigin !== null && html`
+      ${usesConfiguredAddress(status) && html`
         <div className="pb-wiz-tunnel-head">
           <span className="pb-wiz-tunnel-state" data-tone="ok">
             <${CheckCircle2} size=${13} aria-hidden="true" />
@@ -184,20 +85,20 @@ export function WizardTunnelPanel(props: {
       ${state !== 'running' && status.effectiveSource === 'none' && html`
         <${ClosedTunnel} tunnel=${tunnel} status=${status} command=${command} />
       `}
-      ${(error ?? status.lastError) !== null && html`
-        <div className="ap-error" role="alert" data-testid="pb-wiz-tunnel-error">${error ?? status.lastError}</div>
+      ${problem !== null && html`
+        <div className="ap-error" role="alert" data-testid="pb-wiz-tunnel-error">${problem}</div>
       `}
     </div>
   `
 }
 
 function ClosedTunnel(props: {
-  readonly tunnel: WizardTunnel
+  readonly tunnel: WebhookTunnel
   readonly status: WebhookTunnelStatus
   readonly command: string | null
 }) {
   const { tunnel, status, command } = props
-  const installed = status.availableProviders.filter((p) => p.installed)
+  const { installed } = tunnel
   const starting = status.state === 'starting'
   const reread = (label: string, disabled: boolean) => html`
     <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" disabled=${disabled} onClick=${tunnel.reread}>
@@ -234,7 +135,7 @@ function ClosedTunnel(props: {
             ${tunnel.changing || starting ? 'HTTPS 터널 여는 중...' : '공개 HTTPS 터널 열기'}
           </button>
           ${starting && html`
-            ${reread('다시 확인', tunnel.loading || tunnel.changing)}
+            ${reread('다시 확인', tunnel.rereading || tunnel.changing)}
             <button
               type="button"
               className="pb-btn pb-btn--sm pb-btn--quiet"
@@ -257,7 +158,7 @@ function ClosedTunnel(props: {
             <span>호스트 PATH에 터널 도구가 아직 없습니다. 설치 후 다시 확인하면 1클릭으로 열 수 있습니다:</span>
             <div className="pb-wiz-tunnel-row">
               ${status.availableProviders.map((p) => html`<code key=${p.id} className="mono">${p.installHint}</code>`)}
-              ${reread(tunnel.loading ? '확인 중...' : '다시 확인', tunnel.loading)}
+              ${reread(tunnel.rereading ? '확인 중...' : '다시 확인', tunnel.rereading)}
             </div>
             ${command !== null && html`<${TunnelCommand} command=${command} />`}
           </div>

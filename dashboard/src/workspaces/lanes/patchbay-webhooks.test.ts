@@ -171,6 +171,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     vi.restoreAllMocks()
     globalThis.fetch = originalFetch
     resetAuthStateForTests()
@@ -2232,6 +2233,18 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('does not carry the delivery of one trigger over to the next', () => {
+    const view = render(html`
+      <${PatchbayTriggerWizard} declarations=${[multiPortWebhookDecl]} keepers=${[]} groups=${[{ id: 'ops', name: 'ops' }]}
+        initialChoiceId="wh-github" onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `)
+    fireEvent.click(view.getByRole('button', { name: /broadcast/ }))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('group:ops.in.broadcast')
+    fireEvent.click(view.getByRole('button', { name: /다른 트리거 고르기/ }))
+    fireEvent.click(view.getByTestId('pb-wiz-choice-wh-github'))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('group:ops.in.dispatch_one')
+  })
+
   function coldGithubWizard(loading: boolean) {
     const declarations = loading ? [] : [{ ...multiPortWebhookDecl, installationId: 'tenant-a' }]
     return html`
@@ -3677,6 +3690,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     }
     let tunnelStarted = false
     let statusUnavailable = false
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
@@ -3738,6 +3752,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-endpoint-url').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/webhook/')
     expect(view.getByTestId('pb-wiz-command').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/webhook/')
     expect(view.getByTestId('pb-wiz-tunnel-panel').textContent).toContain('대시보드·MCP·관리 API는 차단')
+
+    // The tunnel process dies. Nobody presses a button.
+    tunnelStarted = false
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).not.toContain('trycloudflare.com')
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-start')) })
+    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).toContain('trycloudflare.com')
 
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-stop')) })
     expect(view.getByTestId('pb-wiz-endpoint-url').textContent).not.toContain('trycloudflare.com')

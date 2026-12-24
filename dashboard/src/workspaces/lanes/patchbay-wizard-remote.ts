@@ -15,9 +15,9 @@ import {
   type RemoteWebhookRegistrationReceipt,
   type RemoteWebhookTargets,
 } from '../runtime/addon-webhooks'
+import type { WebhookTunnel } from './patchbay-webhook-tunnel'
 import type { WizardCompletion } from './patchbay-wizard-connect'
 import { ToggleChip } from './patchbay-wizard-parts'
-import type { WizardTunnel } from './patchbay-wizard-tunnel'
 
 /** The writes of the last step that change one binding, so only one may run. */
 export type BindingWrite = 'register' | 'replace_key' | 'retry_key'
@@ -89,7 +89,7 @@ export interface RemoteWebhook {
 
 export function useRemoteWebhook(input: {
   readonly completion: WizardCompletion
-  readonly tunnel: WizardTunnel
+  readonly tunnel: WebhookTunnel
   readonly writes: OneWrite<BindingWrite>
   readonly onReplaced: () => void
   readonly onRefresh: () => void

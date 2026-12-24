@@ -36,7 +36,8 @@ import { isUrlTokenOutbound, type WizardInventory } from './patchbay-wizard-draf
 import { UnregisteredKey, WizardKeyBox } from './patchbay-wizard-key'
 import { useForgetOnPageHide, WizardSteps, WizardWireStage } from './patchbay-wizard-parts'
 import { registeredNextStep, RemoteWebhookPanel, useRemoteWebhook, type BindingWrite } from './patchbay-wizard-remote'
-import { useWizardTunnel, WizardTunnelPanel } from './patchbay-wizard-tunnel'
+import { useWebhookTunnel } from './patchbay-webhook-tunnel'
+import { WizardTunnelPanel } from './patchbay-wizard-tunnel'
 import { wireSummary, type WizardPatchActionOutcome, type WizardPatchActionTarget } from './patchbay-wizard-wire'
 
 type PatchAction = ((target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>) | undefined
@@ -85,7 +86,7 @@ export function WizardDone(props: WizardDoneProps) {
   const poke = useOneWrite<'poke'>()
   const [pokeReceipt, setPokeReceipt] = useState<PokeWebhookReceipt | null>(null)
   const [pokeError, setPokeError] = useState<string | null>(null)
-  const tunnel = useWizardTunnel(receivesWebhook)
+  const tunnel = useWebhookTunnel(receivesWebhook)
   const remote = useRemoteWebhook({
     completion,
     tunnel,

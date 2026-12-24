@@ -2,7 +2,7 @@
 
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
-import { seatName, type Caller, type ChainRef, type ModelAccount, type ModelMediaSeat, type ModelSettings, type ModelStep, type SeatName } from './model-types'
+import { seatName, type Caller, type ChainRef, type ModelAccount, type ModelMediaSeat, type ModelOrder, type ModelSettings, type ModelStep, type SeatName } from './model-types'
 import type { PlaceIn } from './parts'
 
 /** A sentence in the language of the screen. A component that calls it follows the language. */
@@ -195,9 +195,19 @@ export function fusionWords(seats: readonly string[]): BilingualCopy {
   return { ko: all.map(({ ko }) => ko).join(', '), en: all.map(({ en }) => en).join(', ') }
 }
 
-/** Said of the order they go by. */
-export function fusionUses(seats: readonly string[]): BilingualCopy {
-  const { ko, en } = fusionWords(seats)
+const presetOf = (seat: string): string => seat.slice(0, Math.max(seat.lastIndexOf('.'), 0))
+
+/** Said of the order the seats go by. A preset with every seat on it is named once; one with a seat on another order says which it has here. */
+export function fusionUses({ name, fusionSeats: seats }: ModelOrder, orders: readonly ModelOrder[]): BilingualCopy {
+  const elsewhere = orders.filter((other) => other.name !== name).flatMap(({ fusionSeats }) => fusionSeats)
+  const split = new Set(['', ...elsewhere.map(presetOf)])
+  const whole = [...new Set(seats.map(presetOf))].filter((preset) => !split.has(preset))
+  const parts = seats.filter((seat) => split.has(presetOf(seat)))
+  const all: readonly BilingualCopy[] = [
+    ...(whole.length > 0 ? [{ ko: `Fusion ${whole.map((preset) => `「${preset}」`).join(', ')}`, en: `Fusion ${whole.map((preset) => `“${preset}”`).join(', ')}` }] : []),
+    ...(parts.length > 0 ? [fusionWords(parts)] : []),
+  ]
+  const [ko, en] = [all.map((copy) => copy.ko).join(', '), all.map((copy) => copy.en).join(', ')]
   return { ko: `${ko}도 이 순서를 씁니다.`, en: `Also used by ${en}.` }
 }
 

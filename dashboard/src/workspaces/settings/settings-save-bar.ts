@@ -10,13 +10,15 @@ export interface EditNotice {
   readonly text: string
 }
 
+const RESTART = '서버를 다시 시작하면 적용됩니다(서버 컴퓨터에서 masc restart)'
+
 /** When the server uses what a save of these fields writes, or null when none of them can be edited here. */
 export function whenASaveApplies(fields: readonly ConfigFieldSpec[]): string | null {
   const scopes = new Set(fields.filter((field) => field.writable).map((field) => field.reload_scope))
   if (scopes.size === 0) return null
   if (!scopes.delete('restart_required')) return '저장하면 적용됩니다.'
   const marks = [...scopes].map((scope) => `「${reloadScopeNotice(scope).label}」`)
-  return `저장하고 서버를 다시 시작하면 적용됩니다.${marks.length > 0 ? ` ${marks.join(', ')} 표시가 있으면 다시 시작하지 않아도 됩니다.` : ''}`
+  return `저장하고 ${RESTART}.${marks.length > 0 ? ` ${marks.join(', ')} 표시가 있으면 다시 시작하지 않아도 됩니다.` : ''}`
 }
 
 interface SaveBarProps {
@@ -61,7 +63,7 @@ export function SettingsSaveBar({
   return html`
     <div className="set-save-bar" role="region" aria-label="설정 저장" data-edited=${count > 0 ? 'true' : undefined} data-testid="settings-save-bar">
       <span className="set-save-bar-text">${count > 0
-        ? `저장하지 않은 변경 ${count}개${needsRestart ? ' · 저장하고 서버를 다시 시작하면 적용됩니다' : ''}`
+        ? `저장하지 않은 변경 ${count}개${needsRestart ? ` · 저장하고 ${RESTART}` : ''}`
         : resting}</span>
       ${notices.length > 0 ? html`
         <ul className="set-save-bar-notices" aria-label="저장하기 전에 볼 것">

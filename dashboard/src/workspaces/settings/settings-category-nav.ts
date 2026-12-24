@@ -7,8 +7,6 @@ export interface CategoryChoice {
   readonly label: string
   /** The hash address of the page. */
   readonly href: string
-  /** Fields that differ from this build's defaults. */
-  readonly changed?: number
   /** Fields with an edit not saved yet. */
   readonly edited?: number
   /** Draws a line before this entry. */
@@ -21,12 +19,9 @@ interface CategoryNavProps {
   readonly onSelect: (id: string) => void
 }
 
-/** What a page's badge says: unsaved edits first, then the fields that
- *  differ from the defaults. A page with neither shows no number. */
+/** What a page's badge says: its edits that are not saved yet. 「한눈에 보기」 lists the values that differ from the defaults. */
 function badge(item: CategoryChoice): { readonly text: string; readonly spoken: string } | null {
-  if (item.edited) return { text: `고침 ${item.edited}`, spoken: `저장하지 않은 변경 ${item.edited}개` }
-  if (item.changed) return { text: String(item.changed), spoken: `기본값과 다른 값 ${item.changed}개` }
-  return null
+  return item.edited ? { text: `고침 ${item.edited}`, spoken: `저장하지 않은 변경 ${item.edited}개` } : null
 }
 
 export function SettingsCategoryNav({ items, current, onSelect }: CategoryNavProps) {
@@ -75,7 +70,7 @@ export function SettingsCategoryNav({ items, current, onSelect }: CategoryNavPro
                 }}>
                 <span>${item.label}</span>
                 ${count && html`
-                  <span className=${`mono tnum set-nav-count${item.edited ? ' is-staged' : ''}`}>
+                  <span className="mono tnum set-nav-count">
                     <span aria-hidden="true">${count.text}</span>
                     <span className="sr-only">${count.spoken}</span>
                   </span>

@@ -273,8 +273,6 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
       <div className="kp-config-tabs" ...${tabs.list} aria-label="설정 카테고리">
         ${categories.map((category) => {
           const edited = category.fields.some((field) => changedKeeperField(field, drafts[field.full_key]))
-          const customizedCount = category.fields.filter((field) =>
-            isKeeperFieldCustomized(field, drafts[field.full_key])).length
           return html`
             <button
               key=${category.id}
@@ -284,7 +282,6 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
               onClick=${() => onSelect(category.id)}
             >
               ${keeperCategoryTitle(category)}
-              ${customizedCount > 0 && html`<span className="kp-config-count">${customizedCount}</span>`}
               ${edited && html`
                 <span className="kp-config-edit" aria-hidden="true" title="저장 전">●</span>
                 <span className="sr-only">저장 전</span>

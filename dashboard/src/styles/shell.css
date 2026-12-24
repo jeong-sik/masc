@@ -1115,11 +1115,21 @@
   right: var(--sp-1);
 }
 
+/* The key that opens the screen. It shows only under the pointer or the focus: at rest a digit at the end of a
+   row reads as a count. */
 .ap-rail-kbd {
+  visibility: hidden;
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xs);
   font-family: var(--font-mono);
   font-size: var(--fs-10);
   color: var(--fg-3);
   flex: none;
+}
+
+.ap-rail-item:is(:hover, :focus-visible) > .ap-rail-kbd {
+  visibility: visible;
 }
 
 /* Main Workspace Canvas */
@@ -1216,7 +1226,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .km-claim,
   .conn-webhook > summary,
   .ap-select,
-  .up-select,
   .ap-viewbtn,
   .kp-mode-btn,
   .kp-companion-tab,
@@ -1230,7 +1239,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .ap-top-btn,
   .ap-win-btn,
   .ap-switcher-trigger,
-  .up-tab,
   .set-nav-btn,
   .set-summary-open,
   .ap-touch-label,

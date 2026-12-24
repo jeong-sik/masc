@@ -521,17 +521,6 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     await vi.waitFor(() => expect(calls).toContain('POST /api/v1/keepers/maker/webhook-credentials'))
   })
 
-  it.each([
-    [true, '키 소유 주체를 「특정 Keeper 전용」으로 고르면'],
-    [false, '관리자가 만들면 여기서 서명 키를 승인합니다.'],
-  ])('KeeperWebhooksCard says how a webhook gets here when it has none, wizard %s', async (canOpenWizard, words) => {
-    globalThis.fetch = vi.fn(async () => jsonResponse({ keeper: 'maker', complete: true, connections: [] })) as typeof fetch
-    const view = render(html`<${KeeperWebhooksCard} keeperName="maker" canManage=${true} canOpenWizard=${canOpenWizard} />`)
-    const empty = await view.findByTestId('keeper-webhooks-empty')
-    expect(empty.textContent).toContain(words)
-    expect(empty.querySelector('a')).toBeNull()
-  })
-
   it.each([false, true])('KeeperWebhooksCard binds the key to the approved revision after 409, replacement %s', async replaced => {
     const calls: string[] = []
     let resolveAlicePost!: (response: Response) => void

@@ -7,10 +7,13 @@
  */
 
 import { currentUiLang, resolveCopy, type BilingualCopy, type UiLang } from '../../lib/copy'
+import { PROMPT_USED_FROM } from '../keepers/keeper-config-copy'
 import type { PromptEntry } from './prompts-wire'
 
 interface PromptGroupSpec {
   readonly title: BilingualCopy
+  /** From when a saved text is used, where every prompt of the group has the same answer. */
+  readonly usedFrom?: string
   /** Key, name, and what the text decides. */
   readonly prompts: readonly (readonly [key: string, name: string, about: string])[]
 }
@@ -18,6 +21,7 @@ interface PromptGroupSpec {
 const GROUPS: readonly PromptGroupSpec[] = [
   {
     title: { ko: '모든 Keeper가 받는 글', en: 'Every Keeper' },
+    usedFrom: PROMPT_USED_FROM,
     prompts: [
       ['keeper.worldview', '이 세계의 가치관', '무엇을 잘한 일로 치는지 적습니다. 처음에는 비어 있습니다.'],
       ['keeper', 'Keeper 공통 지침', '도구를 쓰는 방법과 일을 이어 가는 방법을 적습니다.'],
@@ -130,6 +134,7 @@ export interface NamedPrompt {
   /** Undefined where the key is the only name. */
   readonly name: string | undefined
   readonly about: string
+  readonly usedFrom: string | undefined
 }
 
 export interface PromptGroup {
@@ -144,7 +149,7 @@ export function promptName(key: string, lang: UiLang = currentUiLang()): string 
 
 export function namedPrompt(entry: PromptEntry, lang: UiLang): NamedPrompt {
   const place = lang === 'ko' ? PLACES.get(entry.key) : undefined
-  return { entry, name: place?.name, about: place?.about ?? entry.description }
+  return { entry, name: place?.name, about: place?.about ?? entry.description, usedFrom: place?.group.usedFrom }
 }
 
 /** The prompts under the group of each, in the order of this list. What it leaves out follows, by the server's category. */

@@ -1,11 +1,7 @@
-/**
- * Account → Profile & Sessions tab (`signed_in`).
- * Displays live `/api/v1/auth/whoami`, role badge, session epoch, sign-out,
- * multi-workspace target management (add/switch/remove), and appearance/microphone prefs.
- */
+/** Account → 프로필 · 화면: who is signed in, how this browser shows the dashboard and hears, and the
+ *  workspaces it can switch to. */
 
 import { html } from '../../lib/html'
-import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { type ReactElement, useEffect, useState, type SyntheticEvent } from 'react'
 import {
   activeWorkspaceId,
@@ -24,8 +20,8 @@ import { startObserverStream } from '../../core/observer'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
 import { ROLE_WORDS } from './words'
-import { AppearancePanel } from '../settings/appearance-panel'
-import { MicrophonePrefsPanel } from '../settings/microphone-prefs-panel'
+import { AppearancePanel } from './appearance-panel'
+import { MicrophonePanel } from './microphone-panel'
 import { fetchWhoami, formatIdentityProviderName, postLogout, type WhoamiInfo } from './wire'
 
 const WRONG_ADDRESS = '이 사이트 안의 주소만 넣을 수 있습니다. /workspace-b처럼 적으세요. //와 \\는 쓸 수 없습니다.'
@@ -54,9 +50,6 @@ export function ProfileSessionsTab({
   const [wsLabel, setWsLabel] = useState('')
   const [wsBaseUrl, setWsBaseUrl] = useState('')
   const [wsError, setWsError] = useState<string | null>(null)
-  const [prefsTab, setPrefsTab] = useState<'appearance' | 'microphone'>('appearance')
-  const preferenceTabs = useManualTabs(prefsTab)
-  const [prefsOpen, setPrefsOpen] = useState(true)
   const targets = workspaceTargets.value
   const activeWs = activeWorkspaceId.value
   const epoch = sessionEpoch.value
@@ -163,67 +156,15 @@ export function ProfileSessionsTab({
           <div><dt>로그인 방식</dt><dd data-testid="profile-sign-in">${formatIdentityProviderName(verifiedWhoami?.identityProvider ?? null)}</dd></div>
         </dl>
 
-        <details className="ap-advanced">
-          <summary>브라우저 세션 정보</summary>
-          <p className="ap-card-sub">쿠키로 로그인하며 토큰은 브라우저의 Web Storage에 저장하지 않습니다.</p>
-          <dl className="ap-kv-grid mono">
-            <div><dt>세션 epoch</dt><dd className="tnum">${String(epoch)}</dd></div>
-            <div><dt>CSRF 보호</dt><dd>${session.csrfToken ? '켜짐' : '없음'}</dd></div>
-          </dl>
-        </details>
-
         ${whoamiError && html`
           <div className="ap-inline-alert ap-inline-alert--warn" role="alert">
-            whoami 조회 실패: ${whoamiError}
+            지금 로그인한 계정을 서버에서 확인하지 못했습니다: ${whoamiError}
           </div>
         `}
       </section>
 
-      <section className="ap-card" data-testid="account-user-prefs">
-        <header className="ap-card-head">
-          <h2 className="ap-card-title">이 브라우저의 화면과 마이크</h2>
-          <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-            ${prefsOpen && html`
-              <div className="up-tabs" ...${preferenceTabs.list} aria-label="개인 환경설정 탭">
-                <button
-                  type="button"
-                  ...${preferenceTabs.tab('appearance')}
-                  className=${`up-tab${prefsTab === 'appearance' ? ' is-active' : ''}`}
-                  data-testid="prefs-tab-appearance"
-                  onClick=${() => setPrefsTab('appearance')}
-                >
-                  화면 & 테마
-                </button>
-                <button
-                  type="button"
-                  ...${preferenceTabs.tab('microphone')}
-                  className=${`up-tab${prefsTab === 'microphone' ? ' is-active' : ''}`}
-                  data-testid="prefs-tab-microphone"
-                  onClick=${() => setPrefsTab('microphone')}
-                >
-                  마이크
-                </button>
-              </div>
-            `}
-            <button
-              type="button"
-              className="btn-ghost"
-              aria-expanded=${prefsOpen}
-              onClick=${() => setPrefsOpen((v) => !v)}
-            >
-              ${prefsOpen ? '접기' : '펼치기'}
-            </button>
-          </div>
-        </header>
-
-        ${prefsOpen && html`
-          <div ...${preferenceTabs.panel}>
-            ${prefsTab === 'appearance'
-              ? html`<${AppearancePanel} />`
-              : html`<${MicrophonePrefsPanel} />`}
-          </div>
-        `}
-      </section>
+      <${AppearancePanel} />
+      <${MicrophonePanel} />
 
       <section className="ap-card">
         <header className="ap-card-head">
@@ -240,19 +181,22 @@ export function ProfileSessionsTab({
                   <div className="mono ap-muted">${workspaceAddress(target.baseUrl)}</div>
                 </div>
                 <div className="ap-acct-actions">
-                  <button
-                    type="button"
-                    className=${active ? 'btn-primary' : 'btn-ghost'}
-                    disabled=${active}
-                    onClick=${() => {
-                      if (selectWorkspace(target.id)) {
-                        pushShellToast(`워크스페이스 전환: ${target.label}`, 'info')
-                        void startObserverStream()
-                      }
-                    }}
-                  >
-                    ${active ? '사용 중' : '전환'}
-                  </button>
+                  ${active
+                    ? html`<strong>사용 중</strong>`
+                    : html`
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick=${() => {
+                          if (selectWorkspace(target.id)) {
+                            pushShellToast(`워크스페이스 전환: ${target.label}`, 'info')
+                            void startObserverStream()
+                          }
+                        }}
+                      >
+                        전환
+                      </button>
+                    `}
                   ${targets.length > 1 && target.id !== 'default' && html`
                     <button
                       type="button"

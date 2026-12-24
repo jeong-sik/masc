@@ -1362,65 +1362,59 @@ let test_composer_voice_h2_narrow_and_panning () =
 (* --- 12. v2.5 Visual Design System & Core UI Foundation --- *)
 
 let test_memory_age_ladder_math_and_keymap_bindings () =
-  (* 1. Age Ladder responsive merge_of_width *)
-  Alcotest.(check (option int)) "width 24 -> merge 1" (Some 1)
-    (Memory_charts.merge_of_width 24);
-  Alcotest.(check (option int)) "width 30 -> merge 1" (Some 1)
-    (Memory_charts.merge_of_width 30);
-  Alcotest.(check (option int)) "width 12 -> merge 2" (Some 2)
-    (Memory_charts.merge_of_width 12);
-  Alcotest.(check (option int)) "width 23 -> merge 2" (Some 2)
-    (Memory_charts.merge_of_width 23);
-  Alcotest.(check (option int)) "width 6 -> merge 4" (Some 4)
-    (Memory_charts.merge_of_width 6);
-  Alcotest.(check (option int)) "width 5 -> None" None
-    (Memory_charts.merge_of_width 5);
+  (* 1. The least merging that fits the width *)
+  let merging =
+    Alcotest.testable
+      (fun fmt merge ->
+        Format.pp_print_string fmt
+          (match merge with
+           | Memory_charts.Each_bin -> "each bin"
+           | Memory_charts.Pairs -> "pairs"
+           | Memory_charts.Fours -> "fours"))
+      ( = )
+  in
+  List.iter
+    (fun (width, expected) ->
+      Alcotest.(check (option merging)) (Printf.sprintf "width %d" width) expected
+        (Memory_charts.merge_of_width width))
+    [ 30, Some Memory_charts.Each_bin; 24, Some Memory_charts.Each_bin
+    ; 23, Some Memory_charts.Pairs; 12, Some Memory_charts.Pairs
+    ; 6, Some Memory_charts.Fours; 5, None ];
 
-  (* 2. Exact boundary indices & tier counts *)
-  Alcotest.(check int) "1h edge bin" 1 (Memory_charts.edge_bin Memory_charts.Edge_hour);
-  Alcotest.(check int) "1d edge bin" 9 (Memory_charts.edge_bin Memory_charts.Edge_day);
-  Alcotest.(check int) "7d edge bin" 17 (Memory_charts.edge_bin Memory_charts.Edge_week);
-  Alcotest.(check int) "30d edge bin" 23 (Memory_charts.edge_bin Memory_charts.Edge_month);
-  let bins = Array.init 24 (fun i -> i + 1) in
-  (match Memory_charts.tier_counts bins with
-  | Ok (d, w, p) ->
-      (* bins 0..8 -> 1+..+9 = 45; bins 9..16 -> 10+..+17 = 108; bins 17..23 -> 18+..+24 = 147 *)
-      Alcotest.(check int) "<1d sum" 45 d;
-      Alcotest.(check int) "1-7d sum" 108 w;
-      Alcotest.(check int) ">7d sum" 147 p
-  | Error msg -> Alcotest.fail msg);
+  (* 2. Counts by colour *)
+  let bins =
+    match
+      Keeper_memory_age_bins.of_json
+        (`List (List.init Keeper_memory_age_bins.bin_count (fun i -> `Int (i + 1))))
+    with
+    | Ok bins -> bins
+    | Error detail -> Alcotest.fail detail
+  in
+  Alcotest.(check (triple int int int))
+    "1..9 within a day, 10..17 within a week, 18..24 older" (45, 108, 147)
+    (Memory_charts.tier_counts bins);
 
   (* 3. Folding oldest-left to newest-right + newest-bin tier inheritance *)
-  (match Memory_charts.fold_bins ~merge:1 bins with
-  | Ok cells ->
-      Alcotest.(check int) "24 cells" 24 (List.length cells);
-      let first = List.nth cells 0 in
-      let last = List.nth cells 23 in
-      Alcotest.(check int) "leftmost cell is oldest bin 23 (count 24)" 24 first.count;
-      Alcotest.(check bool) "leftmost tier >7d" true
-        (Memory_charts.equal_age_tier first.tier Memory_charts.Tier_past_week);
-      Alcotest.(check int) "rightmost cell is newest bin 0 (count 1)" 1 last.count;
-      Alcotest.(check bool) "rightmost tier <1d" true
-        (Memory_charts.equal_age_tier last.tier Memory_charts.Tier_within_day)
-  | Error msg -> Alcotest.fail msg);
-  (match Memory_charts.fold_bins ~merge:2 bins with
-  | Ok cells ->
-      Alcotest.(check int) "12 cells" 12 (List.length cells);
-      (* cell 0 merges bin 23 (24) + bin 22 (23) = 47 *)
-      Alcotest.(check int) "merged pair 0 sum" 47 (List.nth cells 0).count;
-      (* cell 7 merges bin 9 (10) + bin 8 (9) -> newest bin is 8 (<1d) *)
-      let boundary_cell = List.nth cells 7 in
-      Alcotest.(check int) "boundary cell newest_bin = 8" 8 boundary_cell.newest_bin;
-      Alcotest.(check bool) "boundary cell inherits newest bin tier (<1d)" true
-        (Memory_charts.equal_age_tier boundary_cell.tier Memory_charts.Tier_within_day)
-  | Error msg -> Alcotest.fail msg);
-  (match Memory_charts.fold_bins ~merge:4 bins with
-  | Ok cells -> Alcotest.(check int) "6 cells" 6 (List.length cells)
-  | Error msg -> Alcotest.fail msg);
-  Alcotest.(check bool) "reject wrong array length" true
-    (Result.is_error (Memory_charts.fold_bins ~merge:1 [| 1; 2; 3 |]));
-  Alcotest.(check bool) "reject invalid merge factor" true
-    (Result.is_error (Memory_charts.fold_bins ~merge:3 bins));
+  let cells = Memory_charts.fold_bins ~merge:Memory_charts.Each_bin bins in
+  Alcotest.(check int) "24 cells" 24 (List.length cells);
+  let first = List.nth cells 0 in
+  let last = List.nth cells 23 in
+  Alcotest.(check int) "leftmost cell is the oldest bin (count 24)" 24 first.count;
+  Alcotest.(check bool) "leftmost tier >7d" true
+    (Memory_charts.equal_age_tier first.tier Memory_charts.Tier_past_week);
+  Alcotest.(check int) "rightmost cell is the newest bin (count 1)" 1 last.count;
+  Alcotest.(check bool) "rightmost tier <1d" true
+    (Memory_charts.equal_age_tier last.tier Memory_charts.Tier_within_day);
+  let pairs = Memory_charts.fold_bins ~merge:Memory_charts.Pairs bins in
+  Alcotest.(check int) "12 cells" 12 (List.length pairs);
+  Alcotest.(check int) "the oldest pair is 24 + 23" 47 (List.nth pairs 0).count;
+  (* The eighth cell joins the first bin past a day with the last one within it. *)
+  let boundary_cell = List.nth pairs 7 in
+  Alcotest.(check int) "boundary pair is 10 + 9" 19 boundary_cell.count;
+  Alcotest.(check bool) "boundary cell takes its newest bin's tier (<1d)" true
+    (Memory_charts.equal_age_tier boundary_cell.tier Memory_charts.Tier_within_day);
+  Alcotest.(check int) "6 cells" 6
+    (List.length (Memory_charts.fold_bins ~merge:Memory_charts.Fours bins));
 
   (* 4. Level glyphs never floor positive counts to empty & tick header exact width *)
   Alcotest.(check string) "0 -> dot" "·"
@@ -1434,14 +1428,7 @@ let test_memory_age_ladder_math_and_keymap_bindings () =
   Alcotest.(check int) "tick_header exact width 12" 12
     (String.length (Memory_charts.tick_header ~width:12));
 
-  (* 5. Fleet age bin aggregation *)
-  Alcotest.(check bool) "empty fleet -> None" true
-    (Option.is_none (Memory_charts.aggregate_fleet_age_bins []));
-  (match Memory_charts.aggregate_fleet_age_bins [ bins; bins ] with
-  | Some sum -> Alcotest.(check int) "doubled bin 0" 2 sum.(0)
-  | None -> Alcotest.fail "expected aggregated fleet bins");
-
-  (* 6. Keymap zero collisions + new t/s bindings + PR 2 reserved keys untouched *)
+  (* 5. Keymap zero collisions + new t/s bindings + PR 2 reserved keys untouched *)
   Alcotest.(check int) "zero keymap collisions" 0 (List.length (Keymap.collisions ()));
   let nav_chain = Keymap.scope_chain_of_focus (Nav.Workspace_focused Nav.Knowledge) in
   let ev_char c =

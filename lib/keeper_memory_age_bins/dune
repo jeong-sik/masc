@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+; The bins a Keeper's facts are counted in by age. Apart from the server
+; library so the terminal reads the same edges and counts.
+
+(library
+ (name keeper_memory_age_bins)
+ (public_name masc.keeper_memory_age_bins)
+ (libraries masc.config yojson))

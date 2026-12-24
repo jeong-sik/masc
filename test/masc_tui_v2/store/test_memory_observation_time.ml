@@ -202,12 +202,12 @@ let coverage () =
     ; source_revision = 0; source_facts = 0; source_invalidations = 0; source_snapshot_bytes = 0
     ; source_snapshot_present = false; source_read_error = None; alerts = [] }
   in
-  let bins n = Some (Array.init 24 (fun i -> if i = 2 then n else 0)) in
+  let bins n = Some (Keeper_memory_age_bins.of_first_seen ~now:100. (List.init n (fun _ -> 0.))) in
   let good = row "alpha" 2 (bins 2) in
   let empty = { (row "empty" 0 None) with snapshot_present = false } in
   let totals second =
     Memory_age_summary.fleet [good; empty; second]
-    |> Option.map (fun (bins, (observed, derived)) -> Array.fold_left (+) 0 bins, observed, derived)
+    |> Option.map (fun (bins, (observed, derived)) -> Keeper_memory_age_bins.total bins, observed, derived)
   in
   let summary = option (triple int int int) in
   check summary "complete" (Some (5, 5, 0)) (totals (row "beta" 3 (bins 3)));

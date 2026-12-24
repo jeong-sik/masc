@@ -34,7 +34,7 @@ type keeper_memory_health_row = {
   added : int;
   removed : int;
   snapshot_present : bool;
-  age_bins : int array option;
+  age_bins : Keeper_memory_age_bins.t option;
   facts_by_hour : (float * int) list;
   librarian_failures : int;
   vision_ingest_errors : int;
@@ -73,23 +73,7 @@ let decode_age_bins_opt json =
   let* raw = required_member json "age_bins" in
   match raw with
   | `Null -> Ok None
-  | `List xs ->
-      if List.length xs <> 24 then
-        Error
-          (Printf.sprintf "field \"age_bins\" must have 24 bins, got %d"
-             (List.length xs))
-      else
-        let* vals =
-          decode_list "age_bins"
-            (function
-              | `Int n when n >= 0 -> Ok n
-              | `Int n ->
-                  Error (Printf.sprintf "age_bins entry must be >= 0, got %d" n)
-              | other -> field_type_error "age_bins" "non-negative int" other)
-            xs
-        in
-        Ok (Some (Array.of_list vals))
-  | other -> field_type_error "age_bins" "array of 24 ints or null" other
+  | bins -> Result.map Option.some (Keeper_memory_age_bins.of_json bins)
 
 let decode_facts_by_hour_point json =
   let* recorded_at = required_finite_float json "recorded_at" in

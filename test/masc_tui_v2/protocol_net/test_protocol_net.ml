@@ -6000,7 +6000,7 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
       : string);
 
-  (* 4. decode_keeper_memory_health_fleet (v19): 24-bin age_bins + facts_by_hour + strict rejections *)
+  (* 4. decode_keeper_memory_health_fleet (v19): age_bins + facts_by_hour + strict rejections *)
   let bins_24_str =
     "[" ^ String.concat "," (List.init 24 (fun i -> string_of_int i)) ^ "]"
   in
@@ -6078,9 +6078,9 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
   Alcotest.(check int) "alpha source_facts" 5 h0.source_facts;
   Alcotest.(check int) "alpha facts_by_hour len" 2 (List.length h0.facts_by_hour);
   (match h0.age_bins with
-  | Some arr ->
-      Alcotest.(check int) "24 age bins" 24 (Array.length arr);
-      Alcotest.(check int) "bin 23 value" 23 arr.(23)
+  | Some bins ->
+      Alcotest.(check int) "facts of 30 days or older" 23
+        Keeper_memory_age_bins.(count bins (edge_bin Month))
   | None -> Alcotest.fail "expected Some age_bins");
   Alcotest.(check bool) "beta absent age_bins is None" true (Option.is_none h1.age_bins);
   ignore

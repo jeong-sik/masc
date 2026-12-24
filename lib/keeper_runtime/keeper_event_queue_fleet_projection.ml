@@ -87,7 +87,8 @@ let queue_residence_of_yojson json =
   | None -> None
   | Some fields ->
     let field name = List.assoc_opt name fields in
-    let exact names = List.sort String.compare (List.map fst fields) = List.sort String.compare names in
+    let exact required =
+      Result.is_ok (Json_decode_fields.object_members ~context:"queue residence" ~required fields) in
     match field "status", field "oldest_age_seconds", field "reason" with
     | Some (`String "empty"), Some `Null, Some `Null
       when exact [ "status"; "oldest_age_seconds"; "reason" ] -> Some Empty

@@ -2729,9 +2729,8 @@ let test_missing_board_policy_never_dispatches () =
 
 (* A rejected batch answer must say which keys it carried. The 53 quarantines
    of 2026-09-29 all read "fields must be exactly ..." and nothing durable
-   separates a missing field from an extra one from a repeated one. The parser
-   stays as strict as before; only the message names the shape, and a value
-   never appears in it. *)
+   separates a missing field from an extra one from a repeated one. The message
+   names the shape, and a value never appears in it. *)
 let test_batch_rejection_names_the_answer_shape () =
   let one_item fields = `Assoc [ "verdicts", `List [ `Assoc fields ] ] in
   let valid =
@@ -2760,7 +2759,7 @@ let test_batch_rejection_names_the_answer_shape () =
   let extra =
     rejected "extra" (one_item (valid @ [ "confidence", `String "SECRET-EXTRA-VALUE" ]))
   in
-  check_names "extra" extra [ "item=0"; "missing=[]"; "extra=[\"confidence\"]"; "repeated=[]" ];
+  check_names "extra" extra [ "item 0"; "(unknown=[confidence])" ];
   Alcotest.(check bool) "an extra field's value stays out" false
     (contains_substring ~needle:"SECRET-EXTRA-VALUE" extra);
   Alcotest.(check bool) "a field's value stays out" false
@@ -2768,7 +2767,7 @@ let test_batch_rejection_names_the_answer_shape () =
   let missing =
     rejected "missing" (one_item [ "candidate_id", `String "c-1"; "decision", `String "relevant" ])
   in
-  check_names "missing" missing [ "missing=[\"rationale\"]"; "extra=[]" ];
+  check_names "missing" missing [ "(missing=[rationale])" ];
   let alias =
     rejected
       "alias"
@@ -2778,7 +2777,7 @@ let test_batch_rejection_names_the_answer_shape () =
          ; "reason", `String "x"
          ])
   in
-  check_names "alias" alias [ "missing=[\"rationale\"]"; "extra=[\"reason\"]" ];
+  check_names "alias" alias [ "missing=[rationale]"; "unknown=[reason]" ];
   let repeated =
     rejected
       "repeated"
@@ -2789,8 +2788,8 @@ let test_batch_rejection_names_the_answer_shape () =
          ; "rationale", `String "x"
          ])
   in
-  check_names "repeated" repeated [ "missing=[]"; "extra=[]"; "repeated=[\"candidate_id\"]" ];
-  let long_key = String.make 40 'k' in
+  check_names "repeated" repeated [ "(repeated=[candidate_id])" ];
+  let long_key = String.make 100 'k' in
   let clipped = rejected "long key" (one_item (valid @ [ long_key, `Null ])) in
   Alcotest.(check bool) "a long key is clipped" false
     (contains_substring ~needle:long_key clipped);
@@ -2805,11 +2804,11 @@ let test_batch_rejection_names_the_answer_shape () =
                 ] )
           ])
   in
-  check_names "second item" second_item [ "item=1"; "missing=[\"rationale\"]" ];
+  check_names "second item" second_item [ "item 1"; "missing=[rationale]" ];
   let envelope =
     rejected "envelope" (`Assoc [ "verdicts", `List []; "note", `String "SECRET-NOTE" ])
   in
-  check_names "envelope" envelope [ "keys=[\"verdicts\"; \"note\"]" ];
+  check_names "envelope" envelope [ "unknown=[note]" ];
   Alcotest.(check bool) "an envelope value stays out" false
     (contains_substring ~needle:"SECRET-NOTE" envelope);
   (* The expected envelope key with the wrong value type must name that
@@ -2895,12 +2894,7 @@ let test_wrong_shape_on_every_slot_ends_domain_invalid_naming_the_shape () =
                (Printf.sprintf "the terminal detail names %s" needle)
                true
                (contains_substring ~needle detail))
-           [ "fields must be exactly"
-           ; "item=0"
-           ; "missing=[\"rationale\"]"
-           ; "extra=[\"reason\"]"
-           ; "repeated=[]"
-           ];
+           [ "item 0"; "missing=[rationale]"; "unknown=[reason]" ];
          List.iter
            (fun secret ->
              Alcotest.(check bool)
@@ -2988,12 +2982,7 @@ let test_wrong_shape_run_record_keeps_the_shape () =
               (Printf.sprintf "the run record detail names %s" needle)
               true
               (contains_substring ~needle detail))
-          [ "fields must be exactly"
-          ; "item=0"
-          ; "missing=[\"rationale\"]"
-          ; "extra=[\"reason\"]"
-          ; "repeated=[]"
-          ];
+          [ "item 0"; "missing=[rationale]"; "unknown=[reason]" ];
         List.iter
           (fun secret ->
             Alcotest.(check bool)

@@ -144,12 +144,16 @@ let snapshot w content =
 let decision text_body =
   let* value = json text_body in
   let* args = fields value in
+  let exact required = Json_decode_fields.object_members ~context:"panel decision" ~required args in
   match List.assoc_opt "decision" args with
-  | Some (`String "accept") when List.length args = 3 && List.assoc_opt "consent" args = Some (`Bool true) ->
+  | Some (`String "accept") ->
+    let* () = exact ["decision"; "consent"; "text"] in
+    let* () = check (List.assoc "consent" args = `Bool true) "panel decision lacks consent" in
     let+ line = text args "text" in Accept line
-  | Some (`String "decline") when List.length args = 2 ->
+  | Some (`String "decline") ->
+    let* () = exact ["decision"; "reason"] in
     let+ reason = text args "reason" in Decline reason
-  | _ -> Error "panel decision lacks consent or contains unsupported arguments"
+  | _ -> Error "panel decision must be accept or decline"
 ;;
 
 let arguments {invitation=p; review; _} choice =
@@ -253,10 +257,11 @@ let closure_evidence w row payload =
          used for either a fresh acceptance or a decline. This does not
          say who submitted the script. *)
       let* script = object_at delivery "reply_script" in
+      let* () = Json_decode_fields.object_members ~context:"panel reply script"
+          ~required:["script_id"; "state"; "revision"] script in
       let* id = text script "script_id" in
       let* status = text script "state" in
-      let* () = check (List.length script = 3
-        && (String.equal status "in_review" || String.equal status "changes_requested"))
+      let* () = check (String.equal status "in_review" || String.equal status "changes_requested")
           "unconfirmed script status" in
       (match List.assoc_opt "revision" script with
        | Some (`Int n) when n > 0 ->
@@ -279,11 +284,15 @@ let disposition (p:Fork.invitation) receipt =
     let* pairs = fields value in
     let* () = matches pairs ["ask_id",p.ask; "webhook_event_id",p.event] in
     let* state = text pairs "state" in
-    match state, List.length pairs with
-    | "declined", 3 -> Ok Declined
-    | "recorded", 4 ->
+    let exact more = Json_decode_fields.object_members ~context:"panel receipt"
+        ~required:(["state"; "ask_id"; "webhook_event_id"] @ more) pairs in
+    match state with
+    | "declined" -> let+ () = exact [] in Declined
+    | "recorded" ->
+      let* () = exact ["segment_id"] in
       let+ _ = text pairs "segment_id" in Recorded
-    | "in_review", 5 ->
+    | "in_review" ->
+      let* () = exact ["script_id"; "revision"] in
       let* _ = text pairs "script_id" in
       (match List.assoc_opt "revision" pairs with
        | Some (`Int n) when n > 0 -> Ok In_review

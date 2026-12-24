@@ -82,10 +82,7 @@ let to_yojson origin =
     ; "turn_ref", (match origin.turn_ref with Some value -> Ids.Turn_ref.to_yojson value | None -> `Null)
     ]
 
-let fields expected = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare expected -> Ok fields
-  | `Assoc _ -> Error "approval origin has missing, duplicate or unexpected fields"
-  | _ -> Error "approval origin must be an object"
+let fields required json = Json_decode_fields.object_fields ~context:"approval origin" ~required json
 
 let string name fields = match List.assoc name fields with
   | `String value -> Ok value

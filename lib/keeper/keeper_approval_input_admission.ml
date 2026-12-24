@@ -54,19 +54,25 @@ let without_marker (message : Agent_core.Types.message) =
   { message with metadata =
       List.filter (fun (key, _) -> not (String.equal key marker_key)) message.metadata }
 
-let decode_marker = function
-  | `Assoc fields when List.length fields = 4 ->
-    let one key =
-      match List.filter (fun (name, _) -> String.equal name key) fields with
-      | [ (_, value) ] -> Some value
-      | _ -> None
-    in
-    (match one "version", (match one "approval_id", one "ask_id" with
+let decode_marker json =
+  match
+    Json_decode_fields.object_fields
+      ~context:marker_key
+      ~required:[ "version"; "evidence_fingerprint"; "message_sha256" ]
+      ~optional:[ "approval_id"; "ask_id" ]
+      json
+  with
+  | Error _ -> Error Malformed_marker
+  | Ok fields ->
+    let source =
+      match List.assoc_opt "approval_id" fields, List.assoc_opt "ask_id" fields with
       | Some (`String id), None -> Some (Approval_evidence id)
       | None, Some (`String id) -> Some (Answered_ask id)
-      | _ -> None), one "evidence_fingerprint", one "message_sha256" with
-     | Some (`Int 1), Some source, Some (`String evidence_fingerprint),
-       Some (`String body_digest) ->
+      | _ -> None
+    in
+    (match List.assoc "version" fields, source, List.assoc "evidence_fingerprint" fields,
+           List.assoc "message_sha256" fields with
+     | `Int 1, Some source, `String evidence_fingerprint, `String body_digest ->
        (match (match source with
                 | Approval_evidence approval_id -> identity ~approval_id ~evidence_fingerprint
                 | Answered_ask ask_id -> answered_ask_identity ~ask_id ~evidence_fingerprint),
@@ -75,7 +81,6 @@ let decode_marker = function
           Ok (identity, body_digest)
         | (Ok _ | Error _), (Some _ | None) -> Error Malformed_marker)
      | _ -> Error Malformed_marker)
-  | _ -> Error Malformed_marker
 
 let contains ~identity:expected ~message messages =
   let expected_digest = digest message in

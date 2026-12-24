@@ -66,23 +66,6 @@ let object_fields ~field = function
   | other -> wrong_type ~field ~expected:"object" ~got:(received_kind other)
 ;;
 
-let exact_fields ~field ~allowed fields =
-  let keys = List.map fst fields in
-  if List.length keys <> List.length (List.sort_uniq String.compare keys)
-  then invalid_wire_value ~field ~expected:"object with unique fields"
-  else
-    match List.find_opt (fun key -> not (List.mem key allowed)) keys with
-    | None -> Ok ()
-    | Some key ->
-      (* [allowed] is the answer the caller is looking for. Without it each
-         retry is a fresh guess at a field name, one guess per call. *)
-      invalid_wire_value
-        ~field:(field ^ "." ^ key)
-        ~expected:
-          (Printf.sprintf "UNKNOWN FIELD (accepted: %s)"
-             (String.concat ", " allowed))
-;;
-
 let required_field ?(kind = "string") ~field name fields =
   match List.assoc_opt name fields with
   | Some value -> Ok value
@@ -229,11 +212,23 @@ let direct_message_supplies_input message ~request_id ~content =
 
 let request_of_json json =
   let* fields = object_fields ~field:"delegate" json in
+  let accepted = [ "target"; "capability"; "prompt"; "artifacts" ] in
   let* () =
-    exact_fields
-      ~field:"delegate"
-      ~allowed:[ "target"; "capability"; "prompt"; "artifacts" ]
-      fields
+    (* A missing field is left to [required_field], which names its type. *)
+    match
+      Json_decode_fields.object_members
+        ~context:"delegate"
+        ~required:[]
+        ~optional:accepted
+        fields
+    with
+    | Ok () -> Ok ()
+    | Error detail ->
+      (* [accepted] is the answer the caller is looking for. Without it each
+         retry is a fresh guess at a field name, one guess per call. *)
+      invalid_wire_value
+        ~field:"delegate"
+        ~expected:(Printf.sprintf "%s, accepted: %s" detail (String.concat ", " accepted))
   in
   let* target_json = required_field ~field:"delegate" "target" fields in
   let* target = target_of_json target_json in

@@ -6,7 +6,7 @@
     air changes. Hours are the station's local hours. Turning an instant into an
     hour is the caller's. *)
 
-From Stdlib Require Import String List Bool Arith Lia.
+From Stdlib Require Import String List Bool Arith Permutation Lia.
 Import ListNotations.
 
 (** ---- The programmes of one channel ---- *)
@@ -87,14 +87,50 @@ Proof.
   - pose proof (find_none (covers h) shows E s Hin) as Hn. congruence.
 Qed.
 
-(** The order in which the settings list the programmes changes nothing. *)
+Lemma all_in_any_order :
+  forall (keep : show -> bool) one other,
+    Permutation one other -> forallb keep one = forallb keep other.
+Proof.
+  intros keep one other Hp.
+  induction Hp as [| s l r _ IH | a b l | l m r _ IH1 _ IH2].
+  - reflexivity.
+  - cbn [forallb]. rewrite IH. reflexivity.
+  - cbn [forallb]. destruct (keep a), (keep b); reflexivity.
+  - congruence.
+Qed.
+
+Lemma any_order_keeps_the_rule :
+  forall one other,
+    Permutation one other -> schedule_ok one = schedule_ok other.
+Proof.
+  intros one other Hp.
+  induction Hp as [| s l r Hp IH | a b l | l m r _ IH1 _ IH2].
+  - reflexivity.
+  - cbn [schedule_ok].
+    rewrite IH, (all_in_any_order (apart s) l r Hp). reflexivity.
+  - cbn [schedule_ok forallb].
+    assert (apart b a = apart a b) as Hs
+      by (unfold apart; apply orb_comm).
+    rewrite Hs.
+    destruct (within_day a), (within_day b), (apart a b),
+      (forallb (apart a) l), (forallb (apart b) l), (schedule_ok l);
+      reflexivity.
+  - congruence.
+Qed.
+
+(** The order in which the settings list the programmes changes nothing: a
+    schedule that was checked in one order answers alike in any other. *)
 Theorem the_listed_order_does_not_matter :
   forall one other h,
-    schedule_ok one = true -> schedule_ok other = true ->
-    (forall s, In s one <-> In s other) ->
+    schedule_ok one = true -> Permutation one other ->
     show_at h one = show_at h other.
 Proof.
-  intros one other h H1 H2 Hsame.
+  intros one other h H1 Hp.
+  assert (schedule_ok other = true) as H2.
+  { rewrite <- (any_order_keeps_the_rule one other Hp). exact H1. }
+  assert (forall s, In s one <-> In s other) as Hsame.
+  { intros s. split; intros Hin; eapply Permutation_in;
+      [exact Hp | exact Hin | apply Permutation_sym; exact Hp | exact Hin]. }
   destruct (show_at h one) as [s |] eqn:E1.
   - unfold show_at in E1. apply find_some in E1. destruct E1 as [Hin Hc].
     symmetry. apply the_covering_show_is_found;

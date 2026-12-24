@@ -542,9 +542,9 @@ jobs:
           python="$RUNNER_TEMP/radio-venv/bin/python"
           "$python" -m pip install --quiet --disable-pip-version-check \
             --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          for tests in test_radio_recording_decider test_radio_canonical_recordings test_radio_station_in_ocaml \
-              test_radio_store_in_ocaml; do
-            "$python" -I scripts/ci/run_tests_without_skips.py "addons/tests/$tests.py"
+          for tests in addons/tests/test_radio_recording_decider.py addons/tests/test_radio_canonical_recordings.py \
+              addons/tests/test_radio_*_in_ocaml.py; do
+            "$python" -I scripts/ci/run_tests_without_skips.py "$tests"
           done
 
   rocq-proofs:

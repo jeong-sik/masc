@@ -28,8 +28,8 @@ add-on's receiver, installer and CLI web tests (`test_radio_web.py`,
 file outside `docs/`, `changelog.d/`, `dashboard/`, `proofs/` (and
 `CHANGELOG.md`) changed, and when `radio_web` is true also builds
 `masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them
-(`test_radio_recording_decider.py`, `test_radio_canonical_recordings.py`,
-`test_radio_station_in_ocaml.py`, `test_radio_store_in_ocaml.py`); a native stack is type-checked once, at its
+(`test_radio_recording_decider.py`, `test_radio_canonical_recordings.py` and
+every `test_radio_*_in_ocaml.py`); a native stack is type-checked once, at its
 top pull request. `rocq-proofs`
 verifies Rocq proofs and extracted OCaml parity when proof inputs, extracted
 `lib/**/*_laws.ml(i)`, `scripts/ci/tests/test_rocq_*.py`, or the

@@ -104,6 +104,8 @@ class RadioWebInputs(unittest.TestCase):
             "lib/radio_store/schema.sql",
             "lib/radio_schedule_laws/radio_schedule_laws.ml",
             "lib/iana_zone/iana_zone.ml",
+            "lib/addon_records/addon_records_json.ml",
+            "lib/otoml_strings/otoml_strings.ml",
             "bin/masc_addon_worker.ml",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",

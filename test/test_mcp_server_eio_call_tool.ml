@@ -884,6 +884,15 @@ let test_activity_payload_sanitizes_invalid_utf8 () =
   check int "numeric field preserved" 15310
     (payload |> U.member "pr_number" |> U.to_int)
 
+let test_activity_payload_masks_the_secrets_of_a_command () =
+  let payload =
+    Masc.Mcp_server_eio_call_tool.For_testing.activity_tool_called_payload
+      ~tool_name:"tool_execute" ~success:true ~duration_ms:1 ~source:"external"
+      (`Assoc [ "cmd", `String "tool --password fakepw99 deploy" ])
+  in
+  check string "the value is masked and the command stays" "tool --password [REDACTED] deploy"
+    (payload |> U.member "cmd" |> U.to_string)
+
 let test_board_activity_has_no_private_request_preview () =
   List.iter (fun board_name ->
     let tool_name = Tool_name.Board_name.to_string board_name in
@@ -1547,6 +1556,8 @@ let () =
           test_case "media MCP cannot carry is named" `Quick test_media_mcp_cannot_carry_is_named;
           test_case "activity payload sanitizes invalid UTF-8" `Quick
             test_activity_payload_sanitizes_invalid_utf8;
+          test_case "activity payload masks the secrets of a command" `Quick
+            test_activity_payload_masks_the_secrets_of_a_command;
           test_case "Board activity exposes no private request preview" `Quick
             test_board_activity_has_no_private_request_preview;
           test_case "failure observation follows typed failed payload" `Quick

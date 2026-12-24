@@ -251,6 +251,46 @@ let test_a_key_name_says_its_value_is_a_secret () =
     ; "{\"db_password\":\n\"run1\"\n}"
     ]
 
+(* The arguments as a reader of the chat gets them. *)
+let test_printed_arguments_hide_more_and_never_less () =
+  let log = Secret_patterns.redact_text in
+  let shown = Command_secret_mask.redact_printed_arguments ~redact_text:log in
+  let print command = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
+  check string "a flag and a variable" (print "tool --password [REDACTED] && DB_PASSWORD=[REDACTED] run1")
+    (shown (print "tool --password fake1 && DB_PASSWORD=fake2 run1"));
+  check string "a list" {|{"argv":["tool","--password","[REDACTED]"]}|}
+    (shown {|{"argv":["tool","--password","fake1"]}|});
+  let hides text value = not (Re.execp (Re.compile (Re.str value)) (shown text)) in
+  let header = "Authorization" in
+  let behind = print ("curl -H '" ^ header ^ ": Bearer abc123fake' && run1") in
+  let front = print ("tool --password fake1 -H '" ^ header ^ ": Bearer abc123fake' && run1") in
+  check string "the log rule alone, as before" (log behind) (shown behind);
+  check bool "a secret in front of a header" true (hides front "fake1");
+  check bool "what the log rule hides stays hidden" true (hides front "run1");
+  List.iter
+    (fun text -> check string "written as before" (log text) (shown text))
+    [ "{ \"command\" : \"ls -la\" }"; {|{"note":"--password is a flag"}|}; {|{"command":"tool --password fa|}; "" ];
+  (* The lines of a private key in more than one string. *)
+  let line word = "-----" ^ word ^ " PRIVATE KEY-----" in
+  let first, last = line "BEGIN", line "END" in
+  let strings items = `List (List.map (fun item -> `String item) items) in
+  let password = "command", `String "tool --password fake1; run1" in
+  List.iter
+    (fun (what, json) ->
+       let text = Yojson.Safe.to_string (`Assoc json) in
+       List.iter
+         (fun value -> check bool (what ^ ": " ^ value) true (hides text value))
+         [ "fake1"; "fakebody"; "424242" ];
+       check bool (what ^ ": what comes behind the key is shown") false (hides text "run2"))
+    [ "a list", [ password; "lines", strings [ first; "fakebody"; last ]; "next", `String "run2" ]
+    ; "the arguments of a command", [ "argv", strings [ "tool"; "--password"; "fake1"; first; "fakebody"; last; "run2" ] ]
+    ; "a key given as a secret", [ "argv", strings [ "SSH_TOKEN=" ^ first; "fakebody"; last; "run2"; "--password"; "fake1" ] ]
+    ; "names and numbers", [ password; first, `Int 424242; "fakebody", `String last; "next", `String "run2" ]
+    ; "two keys", [ password; "lines", strings [ first; last ^ first; "fakebody"; last ^ " run2" ] ]
+    ];
+  let once = shown front in
+  check string "a second pass changes nothing" once (shown once)
+
 let () =
   run "approval_text_mask"
     [ ( "commands"
@@ -263,5 +303,7 @@ let () =
             test_a_command_below_a_sensitive_key_is_shown
         ; test_case "a key name says its value is a secret" `Quick
             test_a_key_name_says_its_value_is_a_secret
+        ; test_case "printed arguments hide more and never less" `Quick
+            test_printed_arguments_hide_more_and_never_less
         ] )
     ]

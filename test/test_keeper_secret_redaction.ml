@@ -1104,6 +1104,26 @@ let test_argument_snapshot_replaces_only_its_pending_channel () =
   Alcotest.(check string) "other channel survived the snapshot" "[REDACTED]" (forwarded_text events);
   Alcotest.(check string) "terminal cannot restore the discarded argument tail" "" (forwarded_tool_arguments events)
 
+let test_argument_snapshot_masks_the_secrets_of_its_command () =
+  with_exact_secret ~keeper_name:"snapshot-command" "exact-private-value-7731" @@ fun redaction ->
+  let shown command =
+    let stream = Stream_text.create redaction in
+    let snapshot = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
+    match without_headers (feed stream [ delta 1 (Agent_core.Types.InputJsonSnapshot snapshot) ]) with
+    | [ Agent_core.Types.ContentBlockDelta { index = 1; delta = InputJsonSnapshot shown } ] -> shown
+    | _ -> Alcotest.fail "one snapshot is published"
+  in
+  let command = "AUTH=\"Bearer abc123fakefake\" tool --password fakepw99 --retry 3 && DB_PASSWORD=fakepw88 deploy" in
+  Alcotest.(check string) "the three values are masked and the command stays"
+    (Yojson.Safe.to_string
+       (`Assoc [ "command", `String "AUTH=\"Bearer [REDACTED]\" tool --password [REDACTED] --retry 3 && DB_PASSWORD=[REDACTED] deploy" ]))
+    (shown command);
+  let before_header =
+    shown "tool --password fakepw99 exact-private-value-7731 -H 'Authorization: Bearer abc123fakefake' && run1" in
+  List.iter (not_contains "a secret in front of a header is masked too" before_header)
+    [ "fakepw99"; "exact-private-value-7731"; "abc123fakefake" ];
+  not_contains "what the log rule hides behind a header stays hidden" before_header "run1"
+
 let test_authored_content_preserves_cross_channel_positions () =
   let secret = "order-sensitive-secret-8204" in
   with_exact_secret ~keeper_name:"ordered-redaction" secret @@ fun redaction ->
@@ -1749,6 +1769,8 @@ let () =
             test_overlapping_content_keeps_its_own_redaction;
           Alcotest.test_case "stream text: snapshot replaces only its pending channel" `Quick
             test_argument_snapshot_replaces_only_its_pending_channel;
+          Alcotest.test_case "argument snapshot masks the secrets of its command" `Quick
+            test_argument_snapshot_masks_the_secrets_of_its_command;
           Alcotest.test_case "stream text: authored interleaving retains source positions" `Quick
             test_authored_content_preserves_cross_channel_positions;
           Alcotest.test_case "stream text: snapshot-only stop retains its position" `Quick

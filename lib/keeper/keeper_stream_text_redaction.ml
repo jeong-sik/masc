@@ -194,6 +194,9 @@ let feed t ~index channel text =
 
 let whole t text = Keeper_secret_redaction.redact_text t.redaction text
 
+let whole_arguments t text =
+  Command_secret_mask.redact_printed_arguments ~redact_text:(whole t) text
+
 let replace_snapshot t ~index channel event =
   (* Snapshot values replace their channel, rather than appending to its
      unpublished partial value. Never publish the superseded tail. *)
@@ -234,7 +237,7 @@ let on_event t (event : Agent_core.Types.sse_event) =
       (ContentBlockDelta { index; delta = TextSnapshot (whole t text) })
   | ContentBlockDelta { index; delta = InputJsonSnapshot text } ->
     replace_snapshot t ~index Tool_arguments
-      (ContentBlockDelta { index; delta = InputJsonSnapshot (whole t text) })
+      (ContentBlockDelta { index; delta = InputJsonSnapshot (whole_arguments t text) })
   | ContentBlockStop { index } ->
     let released = flush_where t (fun held -> Int.equal held.index index) in
     if Indexes.mem index t.authored_indexes then begin

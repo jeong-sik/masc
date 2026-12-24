@@ -755,7 +755,11 @@ let tool_args_event ~redact_text ~stream_scope ~snapshot bridge_state index args
         replace_block bridge_state index
           (Active_tool (append_tool_args ~snapshot tool args))
       in
-      let args = redact_text args in
+      let args =
+        if snapshot
+        then Command_secret_mask.redact_printed_arguments ~redact_text args
+        else redact_text args
+      in
       let chat_event =
         if snapshot then
           Tool_call_args_snapshot

@@ -53,6 +53,38 @@ let test_tool_io_preview_fields_are_redacted () =
     (Yojson.Safe.Util.to_string tool_result)
 ;;
 
+let test_command_secrets_are_masked () =
+  let command =
+    "AUTH=\"Bearer abc123fakefake\" tool --password fakepw99 --retry 3 && DB_PASSWORD=fakepw88 deploy"
+  in
+  List.iter
+    (fun input ->
+       let json =
+         `Assoc
+           (Keeper_tools_agent_core_handler_telemetry.tool_io_preview_fields
+              ~tool_name:"tool_execute" ~input ())
+       in
+       List.iter
+         (fun key ->
+            let shown = Yojson.Safe.to_string (member key json) in
+            List.iter
+              (fun value ->
+                 Alcotest.(check bool) (key ^ " hides " ^ value) false
+                   (String_util.contains_substring shown value))
+              [ "abc123fakefake"; "fakepw99"; "fakepw88" ];
+            Alcotest.(check bool) (key ^ " keeps the rest of the command") true
+              (String_util.contains_substring shown "deploy"))
+         [ "tool_args"; "tool_args_preview" ])
+    [ `Assoc [ "command", `String command ]
+    ; `Assoc
+        [ ( "argv"
+          , `List
+              (List.map (fun arg -> `String arg)
+                 [ "tool"; "--password"; "fakepw99"; "--env=DB_PASSWORD=fakepw88"; "deploy" ]) )
+        ]
+    ]
+;;
+
 let test_sensitive_named_tool_preserves_redacted_io () =
   let fields =
     Keeper_tools_agent_core_handler_telemetry.tool_io_preview_fields
@@ -185,6 +217,10 @@ let () =
             "redacts bounded previews"
             `Quick
             test_tool_io_preview_fields_are_redacted
+        ; Alcotest.test_case
+            "masks the secrets a command is given"
+            `Quick
+            test_command_secrets_are_masked
         ; Alcotest.test_case
             "preserves redacted sensitive-named tool io"
             `Quick

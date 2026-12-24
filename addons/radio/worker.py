@@ -3689,7 +3689,12 @@ async def reading_loop(air: AirEngine, data_dir: Path | None, revision):
         retry_in -= 3
         # Restoring a missing playback copy also remeasures any unfinished book.
         retry = retry_in <= 0 or air.readings_stale
-        updated = await reload_readings(air, data_dir, revision, retry=retry)
+        try:
+            updated = await reload_readings(air, data_dir, revision, retry=retry)
+        except sqlite3.Error as exc:
+            # The list in use did not change. The next pass checks the file again.
+            LOG.warning("Station settings unread (%s). Reading list check waits.", type(exc).__name__)
+            continue
         if updated != revision or retry or not air.readings_error:
             retry_in = 30
         revision = updated
@@ -3731,7 +3736,16 @@ async def station_break_loop(air, data_dir, revision):
             LOG.warning("Station preview unavailable (%s)", type(exc).__name__)
         await asyncio.sleep(30 if air.breaks_error else 3)
         await air.music.refresh()
-        revision = await reload_station_breaks(air, data_dir, revision)
+        try:
+            revision = await reload_station_breaks(air, data_dir, revision)
+        except sqlite3.Error as exc:
+            # The reel in use did not change. The next pass checks the library again.
+            LOG.warning("Station store unread (%s). Station library check waits.", type(exc).__name__)
+
+
+def _log_failed_task(task: asyncio.Task[None]) -> None:
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        LOG.error("A background task of the station ended", exc_info=exc)
 
 
 async def serve(args):
@@ -3946,6 +3960,8 @@ async def run_station(args, sock):
         ]
         if getattr(args, "dialogue_chime", False):
             tasks.append(asyncio.create_task(prepare_handover(air, voice.ffmpeg)))
+        for task in tasks:
+            task.add_done_callback(_log_failed_task)
 
         if sock is None:
             await requests(worker, args.max_reply_bytes, args.installation, version)

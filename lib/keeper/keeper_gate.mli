@@ -83,7 +83,7 @@ val observed_refusal :
 (** What a refused observe run becomes on the approval row and in the
     keeper's deferred receipt: the refusal kind, the status, and the stderr
     tail bounded by
-    [keeper.hitl.observation_stderr_bytes]. The Gate applies it when it
+    [approval.judge_stderr_bytes]. The Gate applies it when it
     defers on {!Observed_refused}; the tool_execute runtime applies the same
     function so the keeper reads the same bytes the judge does. *)
 

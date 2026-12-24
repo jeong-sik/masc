@@ -256,10 +256,10 @@ awk '/^[[:space:]]*\[/ { search = /^[[:space:]]*\[web_search\]/ }
 
 ## 「다시 시작하지 않고 바꾸는 값」에 저장한 설정
 
-0.90.0은 몇몇 설정을 `runtime.toml`과 `.masc/runtime_params.json` 두 곳에 두고, 뒤쪽 값을 썼습니다.
-0.91.0은 아래 설정을 `runtime.toml`에서만 읽습니다 (#62713). **`runtime_params.json`에 저장한 값이
-있으면 0.91.0을 처음 켜기 전에 옮겨 적습니다.** 옮기지 않은 값은 쓰이지 않고, 서버가 켜질 때 로그에
-이름과 값만 남습니다.
+0.90.0은 몇몇 설정을 `.masc/runtime_params.json`에 따로 저장하고 `runtime.toml`보다 앞세웠습니다.
+0.91.0은 아래 설정을 `runtime.toml`에서만 읽습니다 (#62713, #@@). **`runtime_params.json`에 저장한
+값이 있으면 0.91.0을 처음 켜기 전에 옮겨 적습니다.** 옮기지 않은 값은 쓰이지 않고, 서버가 켜질 때
+로그에 이름과 값만 남습니다.
 
 ```sh
 BASE=/path/to/workspace
@@ -272,6 +272,11 @@ jq . "$BASE/.masc/runtime_params.json"
 
 - **`schedule.terminal_retention_days`를 7보다 길게 저장했으면 꼭 먼저 옮깁니다.** 옮기지 않고 켜면
   7일이 지난 끝난 스케줄과 깨움 기록이 바로 지워지고, 되돌릴 수 없습니다.
+- **정리를 끄거나 늦춰 두었으면 꼭 먼저 옮깁니다.** `keeper_remote_workspace_cleanup_enabled`나
+  `keeper_build_cleanup_enabled`를 `false`로 저장한 곳은 옮기지 않고 켜면 정리가 다시 돌아, 오래
+  손대지 않은 원격 작업 폴더와 빌드 폴더를 지웁니다. 두 정리의 `_retention_sec`를 늘려 둔 곳도 같습니다.
+- `keeper.checkpoint_history_retained`를 3보다 크게 저장했으면 먼저 옮깁니다. 옮기지 않으면 다음
+  저장에서 3개만 남습니다.
 - `keeper.keepalive_interval_sec`를 옮기지 않으면 Keeper가 스스로 깨는 간격이 `runtime.toml`의
   값으로 돌아갑니다. 배포본의 값은 300초입니다.
 - 환경 변수 `MASC_KEEPER_HEARTBEAT_INTERVAL_SEC`가 있으면 이제 환경 변수가 이깁니다. 0.90.0에서는
@@ -292,5 +297,28 @@ jq . "$BASE/.masc/runtime_params.json"
 | `keeper.turn.enable_thinking` | `[turn]` `enable_thinking` |
 | `keeper.turn.batch_limit` | `[turn]` `batch_limit` |
 | `dashboard.agent_stuck_threshold_sec` | `[dashboard]` `agent_stuck_threshold_sec` |
+| `keeper.board.own_recent.max` | `[turn]` `own_board_posts_max` |
+| `keeper.fleet.messages.max` | `[turn]` `fleet_messages_max` |
+| `keeper.own_actions.turns.max` | `[turn]` `own_turns_max` |
+| `keeper.checkpoint_save_min_interval_sec` | `[turn]` `checkpoint_save_min_interval_sec` |
+| `keeper.chat_redact_identity_scalars` | `[turn]` `redact_account_names` |
+| `keeper.hitl.tool_approval_timeout_sec` | `[approval]` `wait_sec` |
+| `keeper.hitl.max_concurrent_per_keeper` | `[approval]` `judge_max_concurrent` |
+| `keeper.hitl.thinking_blocks` | `[approval]` `judge_thinking_blocks` |
+| `keeper.hitl.observation_stderr_bytes` | `[approval]` `judge_stderr_bytes` |
+| `keeper.proactive.warmup_sec` | `[bootstrap]` `keeper_warmup_sec` |
+| `keeper.proactive.stagger_step_sec` | `[bootstrap]` `keeper_stagger_sec` |
+| `keeper.bootstrap.retry_interval_sec` | `[bootstrap]` `keeper_retry_sec` |
+| `task.archive_retention_days` | `[maintenance]` `task_archive_retention_days` |
+| `keeper.checkpoint_history_retained` | `[maintenance]` `checkpoint_history_retained` |
+| `keeper_build_cleanup_interval_sec` | `[workspace_cleanup]` `interval_sec` |
+| `keeper_build_cleanup_enabled` | `[workspace_cleanup]` `builds` |
+| `keeper_build_cleanup_retention_sec` | `[workspace_cleanup]` `builds_retention_sec` |
+| `keeper_remote_workspace_cleanup_enabled` | `[workspace_cleanup]` `remote` |
+| `keeper_remote_workspace_cleanup_retention_sec` | `[workspace_cleanup]` `remote_retention_sec` |
+| `keeper_remote_workspace_cleanup_timeout_sec` | `[workspace_cleanup]` `remote_timeout_sec` |
+
+`dashboard.max_path_length`, `dashboard.max_message_length`, `dashboard.max_pending_tasks`,
+`dashboard.max_recent_messages`, `dashboard.min_border_length`는 없어졌습니다. 옮기지 않습니다.
 
 0.90.0에서 내보낸 설정 파일에 이 값들이 들어 있으면 그 줄은 거절됩니다. 들여온 뒤 위 표대로 적습니다.

@@ -111,7 +111,7 @@ let rec claim_auto_judge (entry : Keeper_approval_queue_rules_types.pending_appr
   in
   if Auto_judge_ids.mem entry.id active_ids
      || Auto_judge_ids.cardinal active_ids
-        >= Keeper_config.keeper_hitl_max_concurrent_per_keeper ()
+        >= File_setting.(read judge_max_concurrent)
   then false
   else
     let claimed =
@@ -300,7 +300,7 @@ let ready_auto_judges_for_owner
      | None -> false)
   in
   let available =
-    Keeper_config.keeper_hitl_max_concurrent_per_keeper ()
+    File_setting.(read judge_max_concurrent)
     - List.length (active_auto_judges_for_owner ~base_path ~keeper_name)
     |> max 0
   in

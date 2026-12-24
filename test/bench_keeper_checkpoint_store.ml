@@ -211,7 +211,7 @@ let () =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let history_retained = Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained in
+  let history_retained = File_setting.(read checkpoint_history_retained) in
   Printf.printf "%-10s %8s %7s %8s %9s %9s %14s %8s %9s %8s\n" "case" "messages" "images"
     "file_MiB" "save_ms" "round_ms" "write_B" "disk_MiB" "exact_ms" "cold_ms";
   List.iter (run_case ~history_retained) cases

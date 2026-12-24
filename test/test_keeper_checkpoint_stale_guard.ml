@@ -22,7 +22,7 @@ open Masc
    raises -- so every caller names it. These cases are not about the window and
    pass what production passes. *)
 let history_retained () =
-  Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained
+  File_setting.(read checkpoint_history_retained)
 
 let () =
   Server_startup_state.mark_state_ready ()
@@ -3440,7 +3440,7 @@ let test_history_retention_after_syscall_offload () =
   ensure_fs env;
   let session_dir = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
-  let retained = (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained) in
+  let retained = File_setting.(read checkpoint_history_retained) in
   let checkpoint turn_count =
     { (make_checkpoint ~session_id:"history-retention" ~turn_count ~marker:"history")
       with created_at = 1000. +. float_of_int turn_count }
@@ -3466,21 +3466,16 @@ let test_history_window_follows_the_runtime_setting () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   let session_dir = temp_dir () in
+  let store_name = File_setting.checkpoint_history_retained.store_name in
   Fun.protect
     ~finally:(fun () ->
-      Runtime_params.clear Runtime_settings.keeper_checkpoint_history_retained;
+      Config_boot_overrides.clear store_name;
       cleanup_dir session_dir)
   @@ fun () ->
   let default_window =
-    Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained
+    File_setting.(read checkpoint_history_retained)
   in
-  let set_window window =
-    match
-      Runtime_params.set Runtime_settings.keeper_checkpoint_history_retained window
-    with
-    | Ok () -> ()
-    | Error detail -> fail ("setting the history window failed: " ^ detail)
-  in
+  let set_window window = Config_boot_overrides.set_typed store_name (Int window) in
   let retained_files () =
     List.length (Keeper_checkpoint_store.list_agent_core_history_files ~session_dir)
   in
@@ -3501,9 +3496,9 @@ let test_history_window_follows_the_runtime_setting () =
   save_one ();
   check int "narrowing it cuts the history down on the very next save"
     narrowed_history_window (retained_files ());
-  Runtime_params.clear Runtime_settings.keeper_checkpoint_history_retained;
+  Config_boot_overrides.clear store_name;
   for _ = 1 to default_window + 1 do save_one () done;
-  check int "clearing the override puts the default window back"
+  check int "a key taken out of the file puts the default window back"
     default_window (retained_files ())
 
 (* ── Head and objects: what a save and a backup can rely on ── *)

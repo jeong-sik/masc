@@ -16,7 +16,7 @@ let keeper = "tail-save-keeper"
 let session_id = "session"
 
 let history_retained () =
-  Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained
+  File_setting.(read checkpoint_history_retained)
 
 let message role body =
   Agent_core.Types.

@@ -103,7 +103,7 @@ let write t ~boundary ~stage_label checkpoint =
   let result =
     Keeper_turn_history.save
       ~keeper_name:t.keeper_name ~session_dir:t.session_dir
-      ~history_retained:(Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
+      ~history_retained:File_setting.(read checkpoint_history_retained)
       ~boundary (Keeper_turn_history.with_checkpoint t.history checkpoint)
   in
   let finished_mono = Mtime_clock.now () in
@@ -166,7 +166,7 @@ let persist t ~stage ~stage_label checkpoint =
   | Error _ as error -> error
 
 let save_stage t ~stage checkpoint =
-  let min_interval_sec = Runtime_params.get Runtime_settings.keeper_checkpoint_save_min_interval_sec in
+  let min_interval_sec = File_setting.(read checkpoint_save_min_interval_sec) in
   let stage_label = Agent_core.Agent.checkpoint_stage_to_string stage in
   match Keeper_checkpoint_cadence.decide t.cadence ~stage ~checkpoint
           ~now_s:(elapsed_s t) ~min_interval_sec with

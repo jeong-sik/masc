@@ -433,7 +433,6 @@ let () =
      lost their choices the TUI would fall back to asking the operator to type
      one of three spellings, and nothing else would notice. *)
   let test_connector_trigger_params_declare_their_choices () =
-    Runtime_settings.ensure_init ();
     let entries = Runtime_params.registry () in
     let choices_of key =
       match List.find_opt (fun (k, _, _, _, _) -> k = key) entries with
@@ -452,13 +451,13 @@ let () =
               (key ^ " choices")
               [ "mention_only"; "mention_or_thread"; "all" ]
               choices)
-      [ "discord.trigger_policy"; "slack.trigger_policy" ]
+      Runtime_params.
+        [ key Connector_trigger_params.discord; key Connector_trigger_params.slack ]
   in
 
   (* The Params screens draw a param's description and type from its meta, and
      the web panel refuses to edit a param whose type it cannot read. *)
   let test_every_param_declares_its_contract () =
-    Runtime_settings.ensure_init ();
     List.iter
       (fun (key, _, _, _, meta) ->
         (* This suite registers its own "test." params to exercise the store. *)
@@ -511,93 +510,6 @@ let () =
       Alcotest.(check int) "override from a raw Domain" 9 (read_in_raw_domain ());
       Runtime_params.clear p;
       Alcotest.(check int) "default again after clear" 7 (read_in_raw_domain ()))
-  in
-
-  (* The bounds are written twice -- [register_int]'s ~min/~max validate, and
-     the [meta] a settings screen draws its picker from -- so a test that read
-     one of them would not notice the other moving. These assert the
-     behaviour: what a fresh process answers, and which values [set] takes. *)
-  let checkpoint_history_default = 3 in
-  let checkpoint_history_smallest = 0 in
-  let checkpoint_history_largest = 12 in
-
-  let test_checkpoint_history_default_and_bounds () =
-    (* An assertion that fails inside this case would otherwise leave its
-       override standing for the rest of the executable. *)
-    Fun.protect
-      ~finally:(fun () ->
-        Runtime_params.clear Runtime_settings.keeper_checkpoint_history_retained)
-    @@ fun () ->
-    Alcotest.(check int) "a process with no override keeps this many past checkpoints"
-      checkpoint_history_default
-      (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained);
-    let refuses count =
-      match
-        Runtime_params.set Runtime_settings.keeper_checkpoint_history_retained count
-      with
-      | Error _ -> ()
-      | Ok () ->
-        Runtime_params.clear Runtime_settings.keeper_checkpoint_history_retained;
-        Alcotest.fail (Printf.sprintf "%d was accepted as a history window" count)
-    in
-    let accepts count =
-      match
-        Runtime_params.set Runtime_settings.keeper_checkpoint_history_retained count
-      with
-      | Ok () ->
-        Alcotest.(check int) "reads back what was set" count
-          (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
-      | Error detail -> Alcotest.fail detail
-    in
-    refuses (checkpoint_history_smallest - 1);
-    (* One dashboard request decodes every retained entry beyond the newest. *)
-    refuses (checkpoint_history_largest + 1);
-    accepts checkpoint_history_smallest;
-    accepts checkpoint_history_largest;
-    Runtime_params.clear Runtime_settings.keeper_checkpoint_history_retained;
-    Alcotest.(check int) "clearing puts the default back"
-      checkpoint_history_default
-      (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
-  in
-
-  let checkpoint_interval_default = 30.0 in
-  let checkpoint_interval_smallest = 0.0 in
-  let checkpoint_interval_largest = 600.0 in
-
-  let test_checkpoint_save_min_interval_default_and_bounds () =
-    Fun.protect
-      ~finally:(fun () ->
-        Runtime_params.clear Runtime_settings.keeper_checkpoint_save_min_interval_sec)
-    @@ fun () ->
-    Alcotest.(check (float 0.001)) "default mid-turn checkpoint save interval"
-      checkpoint_interval_default
-      (Runtime_params.get Runtime_settings.keeper_checkpoint_save_min_interval_sec);
-    let refuses sec =
-      match
-        Runtime_params.set Runtime_settings.keeper_checkpoint_save_min_interval_sec sec
-      with
-      | Error _ -> ()
-      | Ok () ->
-        Runtime_params.clear Runtime_settings.keeper_checkpoint_save_min_interval_sec;
-        Alcotest.fail (Printf.sprintf "%g was accepted as a checkpoint interval" sec)
-    in
-    let accepts sec =
-      match
-        Runtime_params.set Runtime_settings.keeper_checkpoint_save_min_interval_sec sec
-      with
-      | Ok () ->
-        Alcotest.(check (float 0.001)) "reads back what was set" sec
-          (Runtime_params.get Runtime_settings.keeper_checkpoint_save_min_interval_sec)
-      | Error detail -> Alcotest.fail detail
-    in
-    refuses (-0.1);
-    refuses (checkpoint_interval_largest +. 0.1);
-    accepts checkpoint_interval_smallest;
-    accepts checkpoint_interval_largest;
-    Runtime_params.clear Runtime_settings.keeper_checkpoint_save_min_interval_sec;
-    Alcotest.(check (float 0.001)) "clearing puts the default back"
-      checkpoint_interval_default
-      (Runtime_params.get Runtime_settings.keeper_checkpoint_save_min_interval_sec)
   in
 
   let test_crash_persistence_enqueue_read () =
@@ -690,10 +602,6 @@ let () =
             test_connector_trigger_params_declare_their_choices;
           Alcotest.test_case "every param declares its contract" `Quick
             test_every_param_declares_its_contract;
-          Alcotest.test_case "checkpoint history default and bounds" `Quick
-            test_checkpoint_history_default_and_bounds;
-          Alcotest.test_case "checkpoint save min interval default and bounds" `Quick
-            test_checkpoint_save_min_interval_default_and_bounds;
         ] );
       ( "crash_persistence",
         [

@@ -14,6 +14,16 @@ enabled = true
 # Seconds the server's startup watchdog waits without boot progress before it
 # ends the process, from 30 to 600.
 startup_stall_sec = 240.0
+# Seconds a Keeper started with the server waits before its first turn of its
+# own, from 0 to 172800.
+keeper_warmup_sec = 60
+# Seconds between the first turns of two Keepers started with the server, from
+# 0 to 120; 0 starts them together. The whole spread is at most
+# heartbeat.interval_sec.
+keeper_stagger_sec = 15
+# Seconds before a Keeper that did not start with the server is tried again,
+# from 5 to 300.
+keeper_retry_sec = 30
 
 [autonomous]
 # Whether Keepers start on their own and take spontaneous (autonomous and
@@ -98,6 +108,35 @@ admission_max_events = 32
 # smaller, that quarter applies instead. Past it the oldest turns leave the
 # anchor whole. On one live Keeper's anchor, 65536 held its last 26 turns.
 compaction_anchor_max_bytes = 65536
+# A Keeper's own newest Board posts shown to it each turn, from 0 to 1000; 0
+# shows none. Without them a Keeper does not see what it already posted.
+own_board_posts_max = 5
+# Workspace announcements shown to a Keeper each turn, from 0 to 1000; 0 shows
+# none. A person's Keeper is also shown at most this many mentions.
+fleet_messages_max = 10
+# A Keeper's own past turns replayed to it as actions, from 0 to 200; 0
+# replays none.
+own_turns_max = 10
+# Seconds between two checkpoint saves inside a turn, from 0 to 600; 0 saves at
+# every step. The end of a turn and a model's answer are always saved.
+checkpoint_save_min_interval_sec = 30.0
+# Whether account names found in secret files are masked in chat and tool
+# output. Tokens and passwords are always masked.
+redact_account_names = false
+
+# Tool calls that wait for an answer, and the automatic judge that may give it.
+[approval]
+# Seconds a held tool call waits, from 0 to 3600; 0 waits until someone
+# answers.
+wait_sec = 0.0
+# Judgements that run at once for one Keeper, from 1 to 16.
+judge_max_concurrent = 4
+# The Keeper's newest thinking blocks the judge is given, from 0 to 1000; 0
+# gives none.
+judge_thinking_blocks = 0
+# Bytes of a refused trial run's error output the judge is given, from 0 to
+# 65536. The end of the output is kept.
+judge_stderr_bytes = 4096
 
 [supervisor]
 # Seconds between Keeper supervisor sweeps, from 10 to 120.
@@ -347,6 +386,33 @@ runtime_manifest_retention_days = 0
 # Days a finished schedule stays in the schedule ledger after the wake that
 # ended it, at least 1. A save takes effect at the next schedule check.
 terminal_schedule_retention_days = 7
+# Days a finished task stays in the live backlog, from 1 to 365. Then it moves
+# to tasks-archive.json. A task that is not finished stays.
+task_archive_retention_days = 30
+# Past checkpoints of a session kept beside the current one, from 0 to 12. Each
+# is a whole copy, 111 MB for a long-lived Keeper.
+checkpoint_history_retained = 3
+
+# Removing what Keepers leave behind in their sandboxes.
+[workspace_cleanup]
+# Seconds between two passes, above 0.
+interval_sec = 3600.0
+# Whether Dune build folders (_build) nobody used for a while are removed
+# inside the running microVM of a resting Keeper. A .masc-keep-build file
+# beside one keeps it.
+builds = true
+# Seconds the newest entry of a build folder may be old, above 0.
+builds_retention_sec = 86400.0
+# Whether entries under a remote_ssh Keeper's work root that nobody touched for
+# a while are removed there. An entry with a commit the remote does not have or
+# a stash, one whose name starts with a dot and one a live process uses are
+# kept. Uncommitted and untracked files are not.
+remote = true
+# Seconds the newest file of an entry may be old, above 0.
+remote_retention_sec = 172800.0
+# Seconds one Keeper's pass may run on its endpoint, above 0. The rest waits for
+# the next pass.
+remote_timeout_sec = 300.0
 
 # Operator tuning.
 [operator]

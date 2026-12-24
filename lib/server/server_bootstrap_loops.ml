@@ -30,7 +30,7 @@ let stable_keeper_name_hash name =
 ;;
 
 (* Scale the deterministic jitter window with the number of keepers being
-   booted so [keeper.proactive.stagger_step_sec] acts as the average spacing
+   booted so [bootstrap.keeper_stagger_sec] acts as the average spacing
    between keepers rather than a fixed fleet-wide ceiling (e.g. 40 keepers
    with step=15s spread across 585s instead of colliding inside 15s), while
    staying bounded by one heartbeat cadence ([max_window_sec]) and keeping
@@ -2031,8 +2031,8 @@ let start_keeper_loops_owned
           "autoboot: excluded %d configured keeper(s): [%s]"
           (List.length exclusions)
           rendered);
-      let base_warmup = Keeper_config.keeper_bootstrap_proactive_warmup_sec () in
-      let stagger_step = Keeper_config.keeper_bootstrap_stagger_step_sec () in
+      let base_warmup = File_setting.(read keeper_warmup_sec) in
+      let stagger_step = File_setting.(read keeper_stagger_sec) in
       let keepalive_interval =
         Env_config_keeper.KeeperKeepalive.interval_sec ()
       in
@@ -2214,7 +2214,7 @@ let start_keeper_loops_owned
       if retryable_unbooted <> []
       then (
         let retry_interval_s =
-          Float.of_int (Keeper_config.keeper_bootstrap_retry_interval_sec ())
+          Float.of_int File_setting.(read keeper_retry_sec)
         in
         List.iter
           (fun (idx, name) ->

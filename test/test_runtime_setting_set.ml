@@ -509,6 +509,12 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "shutdown.notify_delay_sec", "0.2234567"
         ; "shutdown.cleanup_timeout_sec", "3.1234567"
         ; "shutdown.force_timeout_sec", "10.1234567"
+        ; "turn.checkpoint_save_min_interval_sec", "30.1234567"
+        ; "approval.wait_sec", "60.1234567"
+        ; "workspace_cleanup.interval_sec", "3600.1234567"
+        ; "workspace_cleanup.builds_retention_sec", "1800.1234567"
+        ; "workspace_cleanup.remote_retention_sec", "2400.1234567"
+        ; "workspace_cleanup.remote_timeout_sec", "300.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -626,7 +632,17 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "shutdown cleanup timeout" 3.1234567
         (Env_config_runtime.Shutdown.cleanup_timeout_sec ());
       exact "shutdown force timeout" 10.1234567
-        (Env_config_runtime.Shutdown.force_timeout_sec ())))
+        (Env_config_runtime.Shutdown.force_timeout_sec ());
+      exact "checkpoint save interval" 30.1234567
+        File_setting.(read checkpoint_save_min_interval_sec);
+      exact "approval wait" 60.1234567 File_setting.(read approval_wait_sec);
+      exact "cleanup interval" 3600.1234567 File_setting.(read cleanup_interval_sec);
+      exact "build folder age" 1800.1234567
+        File_setting.(read cleanup_builds_retention_sec);
+      exact "remote entry age" 2400.1234567
+        File_setting.(read cleanup_remote_retention_sec);
+      exact "remote cleanup time" 300.1234567
+        File_setting.(read cleanup_remote_timeout_sec)))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

@@ -27,6 +27,7 @@ type t =
   | Wire_capture
   | Debug
   | Turn
+  | Approval
   | Supervisor
   | Metrics
   | Wiki_contents
@@ -36,6 +37,7 @@ type t =
   | Result_filter
   | Attachments
   | Maintenance
+  | Workspace_cleanup
   | Operator
   | Host_pressure
   | Transport
@@ -91,6 +93,7 @@ let key = function
   | Wire_capture -> "wire_capture"
   | Debug -> "debug"
   | Turn -> "turn"
+  | Approval -> "approval"
   | Supervisor -> "supervisor"
   | Metrics -> "metrics"
   | Wiki_contents -> "wiki_contents"
@@ -100,6 +103,7 @@ let key = function
   | Result_filter -> "result_filter"
   | Attachments -> "attachments"
   | Maintenance -> "maintenance"
+  | Workspace_cleanup -> "workspace_cleanup"
   | Operator -> "operator"
   | Host_pressure -> "host_pressure"
   | Transport -> "transport"

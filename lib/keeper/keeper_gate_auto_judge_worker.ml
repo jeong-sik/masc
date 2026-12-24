@@ -395,7 +395,7 @@ and drain_auto_judge_owner_queue
          in
          if
            List.length active_ids
-           >= Keeper_config.keeper_hitl_max_concurrent_per_keeper ()
+           >= File_setting.(read judge_max_concurrent)
          then
             { started_ids = List.rev started_ids
             ; failures = List.rev failures
@@ -434,7 +434,7 @@ and drain_auto_judge_owner_queue
     let active_ids = active_auto_judges_for_owner ~base_path ~keeper_name in
     let at_capacity =
       List.length active_ids
-      >= Keeper_config.keeper_hitl_max_concurrent_per_keeper ()
+      >= File_setting.(read judge_max_concurrent)
     in
     let blocker =
       match reserved_id, selected with

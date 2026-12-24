@@ -1,12 +1,4 @@
-(** Keeper configuration — defaults, runtime parameters, profiles. *)
-
-include Keeper_config_rp_helpers
-
-(** Upper bound for keeper time configs expressed in seconds.  Repeated
-    seven times as the bare literal [172800] across this file before
-    the extraction; [Masc_time_constants.day_int * 2] makes the "2 days"
-    intent explicit and satisfies sw-dev §"Magic Number 금지". *)
-let two_days_seconds_int = Masc_time_constants.day_int * 2
+(** Keeper configuration — defaults and the shared readers. *)
 
 let default_runtime_id () = Runtime.get_default_runtime_id ()
 
@@ -22,175 +14,14 @@ let validate_max_context_override_value value =
 
 include Keeper_config_text
 
-
-(* Own-recent-board-posts self-awareness layer. The board-event collector is
-   cursor-based and filters out self-authored posts, so without this layer a
-   keeper never observes its own published posts in-prompt and can repeat the
-   same content every cycle (observed in production: 23 of 26 posts in one
-   hour were near-duplicates). The layer restores raw observation data only —
-   relevance and novelty remain model decisions; there is no dedup gate.
-
-   [max] bounds how many of the keeper's own newest posts the world
-   observation carries per turn. The Board query applies canonical ownership
-   before this result limit, so unrelated traffic cannot hide the keeper's
-   latest post. *)
-(* How many of the Keeper's own newest [thinking] blocks the HITL judgment
-   bundle carries. 0 drops them all, which is what #31172 shipped.
-
-   Not a plain on/off, because the two things at stake pull opposite ways and
-   both live in the same blocks. Size: measured 2026-08-27, thinking was 51%
-   of the bundle's message blocks (23.2 kB of 85.6 kB) while the call being
-   judged was 2.5 kB. Evidence: the judge's own deny rationales that day cited
-   the Keeper's self-imposed constraints -- "the agent's own memory notes ...
-   explicitly state 'Do NOT retry task-366'" -- and those constraints are
-   stated in the newest blocks, not the oldest.
-
-   Newest rather than oldest: a constraint a Keeper set for itself is the one
-   it just wrote down, and the bulk is the reasoning it has since moved past.
-
-   Left at 0 so this knob changes nothing on its own. Raising it is how an
-   operator buys the deny evidence back, and how the two settings can be
-   compared against the same durable queue. *)
-let keeper_hitl_thinking_blocks_rp =
-  _rp_int ~key:"keeper.hitl.thinking_blocks"
-    ~default:(fun () -> 0)
-    ~min_v:0 ~max_v:1000
-    ~description:"Newest keeper thinking blocks kept in the HITL judgment bundle (0 = drop all)" ()
-let keeper_hitl_thinking_blocks () : int =
-  Runtime_params.get keeper_hitl_thinking_blocks_rp
-
-(* What a refused observe run wrote to stderr travels to
-   the judge on the approval row. The tail is what is kept, because the
-   refusal is the last thing a program reports; the bound is there because
-   the row is durable and a program can print megabytes before its first
-   refused write. 4096 holds every line the step-1 measurement produced
-   (45 to 120 bytes each) with room for a Python traceback, and stays well
-   under the roughly 19 KB a request_context snapshot already weighs on the
-   same row. *)
-let keeper_hitl_observation_stderr_bytes_rp =
-  _rp_int ~key:"keeper.hitl.observation_stderr_bytes"
-    ~default:(fun () -> 4096)
-    ~min_v:0 ~max_v:65536
-    ~description:
-      "Bytes of a refused observe run's stderr tail kept on the approval row for the judge"
-    ()
-let keeper_hitl_observation_stderr_bytes () : int =
-  Runtime_params.get keeper_hitl_observation_stderr_bytes_rp
-
-(* Auto Judge work is independent, durable, and nonblocking to the Keeper. A
-   single owner slot turned a burst from one Keeper into a serial queue even
-   while provider capacity sat idle. Four matches the existing completion
-   authority fan-out and remains below the runtime/provider global caps. The
-   runtime parameter keeps the product default observable and operator-tunable
-   without baking deployment policy into the queue algorithm. *)
-let keeper_hitl_max_concurrent_per_keeper_rp =
-  _rp_int ~key:"keeper.hitl.max_concurrent_per_keeper"
-    ~default:(fun () -> 4)
-    ~min_v:1
-    ~max_v:16
-    ~description:"Concurrent Auto Judge workers admitted per Keeper"
-    ()
-
-let keeper_hitl_max_concurrent_per_keeper () : int =
-  Runtime_params.get keeper_hitl_max_concurrent_per_keeper_rp
-
-(* How long a held tool call waits for an operator before the gate times it
-   out (design D3, task-1665). Default is 0.0 (unbounded durable wait — no
-   wall-clock expiry); operators can tune a positive bound in seconds without a
-   rebuild. The [0.0, 3600.0] clamp keeps values non-negative and prevents a
-   typo from pinning an opt-in timed wait arbitrarily long. *)
-let keeper_tool_approval_timeout_sec_rp =
-  _rp_float ~key:"keeper.hitl.tool_approval_timeout_sec"
-    ~default:(fun () -> 0.0)
-    ~min_v:0.0 ~max_v:3600.0
-    ~description:
-      "How long a held tool call waits for an operator before timing out \
-       (seconds; 0 disables wall-clock expiry for durable HITL waits)"
-    ()
-let keeper_tool_approval_timeout_sec () : float =
-  Runtime_params.get keeper_tool_approval_timeout_sec_rp
-
+(* How long a held tool call waits for an operator before the gate times it out
+   (design D3, task-1665); [None] waits without an end. *)
 let keeper_tool_approval_timeout_sec_opt () : float option =
-  let secs = keeper_tool_approval_timeout_sec () in
+  let secs = File_setting.(read approval_wait_sec) in
   if secs > 0.0 then Some secs else None
-
-let keeper_board_own_recent_max_rp =
-  _rp_int ~key:"keeper.board.own_recent.max"
-    ~default:(fun () -> 5)
-    ~min_v:0 ~max_v:1000
-    ~description:"Own recent board posts injected into the world observation per turn (0 = disable)" ()
-let keeper_board_own_recent_max () : int =
-  Runtime_params.get keeper_board_own_recent_max_rp
-
-(* Unaddressed workspace announcements provide standing fleet context.
-   A directed broadcast belongs to its recipients' pending messages.
-
-   [max] bounds how many rows the world observation carries per turn. The
-   layer is cursor-independent standing context, like own recent board posts:
-   there is no acknowledgement watermark, so nothing accumulates for a keeper
-   that never runs an autonomous turn. *)
-let keeper_fleet_messages_max_rp =
-  _rp_int ~key:"keeper.fleet.messages.max"
-    ~default:(fun () -> 10)
-    ~min_v:0 ~max_v:1000
-    ~description:"Fleet messages injected into the world observation per turn (0 = disable). \
-                  A person's Keeper is also shown at most this many mentions" ()
-let keeper_fleet_messages_max () : int =
-  Runtime_params.get keeper_fleet_messages_max_rp
-
-(* How many of the keeper's own past turns are replayed as actions. The default
-   is the depth the product states a keeper must not lose ("10턴 전에 한 자신의
-   발화나 행동"), and it fits the measured fleet distribution: a turn renders
-   at a median 1.6 KB, so ten turns add ~16 KB to a prompt that was assembling
-   5.8 KB against a 131 KB runtime cap. *)
-let keeper_own_recent_turns_max_rp =
-  _rp_int ~key:"keeper.own_actions.turns.max"
-    ~default:(fun () -> 10)
-    ~min_v:0 ~max_v:200
-    ~description:"Past turns of the keeper's own tool calls replayed into the world observation (0 = disable)" ()
-let keeper_own_recent_turns_max () : int =
-  Runtime_params.get keeper_own_recent_turns_max_rp
-
-let keeper_bootstrap_proactive_warmup_sec_rp =
-  _rp_int ~key:"keeper.proactive.warmup_sec"
-    ~default:(fun () -> 60)
-    ~min_v:0 ~max_v:two_days_seconds_int
-    ~description:"Bootstrap proactive warmup delay (seconds)" ()
-let keeper_bootstrap_proactive_warmup_sec () : int =
-  Runtime_params.get keeper_bootstrap_proactive_warmup_sec_rp
-
-let keeper_bootstrap_stagger_step_sec_rp =
-  _rp_int ~key:"keeper.proactive.stagger_step_sec"
-    ~default:(fun () -> 15)
-    ~min_v:0 ~max_v:120
-    ~description:"Per-keeper bootstrap warmup stagger step (seconds); fleet jitter window scales as (keeper_count - 1) * step, capped by keepalive interval (0 = disable)" ()
-let keeper_bootstrap_stagger_step_sec () : int =
-  Runtime_params.get keeper_bootstrap_stagger_step_sec_rp
-
-let keeper_bootstrap_retry_interval_sec_rp =
-  _rp_int ~key:"keeper.bootstrap.retry_interval_sec"
-    ~default:(fun () -> 30)
-    ~min_v:5 ~max_v:300
-    ~description:"Delay between autoboot retry rounds (seconds)" ()
-let keeper_bootstrap_retry_interval_sec () : int =
-  Runtime_params.get keeper_bootstrap_retry_interval_sec_rp
 
 let keeper_batch_limit = Env_config_keeper.KeeperTurn.batch_limit
 
-(* ================================================================ *)
-(* Keeper execution — previously hardcoded magic numbers             *)
-(* ================================================================ *)
-
-(* ================================================================ *)
-(* Unified Keeper Turn parameters                                   *)
-(* ================================================================ *)
-
 let keeper_unified_temperature = Env_config_keeper.KeeperTurn.temperature
-
-(** Force module initialization to guarantee all runtime params are registered
-    before [Runtime_params.restore]. Call from server bootstrap. *)
-let ensure_runtime_params_init () =
-  let (_ : int) = Runtime_params.get keeper_hitl_thinking_blocks_rp in
-  ()
 
 let keeper_enable_thinking = Env_config_keeper.KeeperTurn.enable_thinking

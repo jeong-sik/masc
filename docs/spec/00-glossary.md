@@ -3060,14 +3060,14 @@ status: reference
   [Keeper_approval_queue](../../lib/keeper/keeper_approval_queue.mli)
 
 **Late Tool Approval (늦은 도구 승인)**
-: Human-in-the-Loop (HITL) 실시간 대기(`await`)가 만료(타임아웃, `keeper_tool_approval_timeout_sec`: 180초)된
+: Human-in-the-Loop (HITL) 실시간 대기(`await`)가 만료(타임아웃, `runtime.toml` 의 `[approval] wait_sec`)된
   뒤 뒤늦게 도착한 운영자의 답변을 보존하는 인메모리 저장소(`Keeper_late_approval`). 키퍼가 다음 턴에 동일한
   호출을 재시도할 때 같은 질문을 두 번 묻지 않고 늦은 답변으로 1회 해결한다.
   - **동일 호출 엄격 매칭**: `(keeper_name, tool_name, 인자 지문)`이 정확히 일치하는
     호출에만 매칭된다. 인자가 조금이라도 다르면 매칭되지 않고 다시 묻는다.
   - **1회성 소비(Single-use)**: 한 번 매칭(`take`)되면 메모리에서 즉시 제거된다. 운영자는 해당 단일 호출을
     승인한 것이지, 동일한 형태를 지닌 모든 후속 호출을 영구 승인한 것이 아니다.
-  - **유효 시간 제한(TTL, 900초)**: 실시간 대기 창(180초)을 지나 도착한 결정은 최대 900초(15분) 동안만
+  - **유효 시간 제한(TTL, 900초)**: 실시간 대기 창을 지나 도착한 결정은 최대 900초(15분) 동안만
     유효하며, 초과된 항목은 다음 조회 시 회수(`reap`)되어 부재(`None`) 처리된다. 인간의 결정이 영구적인
     호출 자격 증명으로 오남용되지 않도록 안전 상한을 둔다.
   - **인증된 행위자 기록**: HTTP 경계에서 인증된 호출자(`actor`)를 필수 인자로 받아 기록하며, 클라이언트가

@@ -279,6 +279,16 @@ let oauth_setting ?range ?meaning
     ~category:Transport description
 ;;
 
+(* Each consumer of a {!File_setting} calls its reader at each use, so a row is
+   [On_save] unless what it feeds runs once when the server starts. *)
+let file_setting ?range ?(applies = On_save) ~consumers ~category
+    (field : 'a File_setting.t) value_kind display description =
+  shipped_file_setting ?range ~applies
+    ~effective:(Reader (fun () -> display (File_setting.read field)))
+    ~env_name:field.store_name ~toml_key:field.toml_key ~value_kind
+    ~consumers ~category description
+;;
+
 (* Keep rows grouped by operator-facing category and TOML namespace. A row
    leaves with the contract it described; a key that names a removed row is
    then an unknown key to boot/save validation, like any other. *)
@@ -740,6 +750,51 @@ let all =
       ~consumers:[ "Patch walk answer store" ]
       ~category:Turn
       "Days a patch walk's stored answer is kept"
+  ; file_setting File_setting.own_board_posts_max (Integer Number_unit.Count) display_int
+      ~range:(int_range ~min:0 ~max:1000 ())
+      ~consumers:[ "Keeper_world_observation" ]
+      ~category:Turn
+      "A Keeper's own newest Board posts shown to it each turn; 0 shows none"
+  ; file_setting File_setting.fleet_messages_max (Integer Number_unit.Count) display_int
+      ~range:(int_range ~min:0 ~max:1000 ())
+      ~consumers:[ "Keeper_world_observation" ]
+      ~category:Turn
+      "Workspace announcements shown to a Keeper each turn; 0 shows none"
+  ; file_setting File_setting.own_turns_max (Integer Number_unit.Count) display_int
+      ~range:(int_range ~min:0 ~max:200 ())
+      ~consumers:[ "Keeper_world_observation" ]
+      ~category:Turn
+      "A Keeper's own past turns replayed to it as actions; 0 replays none"
+  ; file_setting File_setting.checkpoint_save_min_interval_sec (Float Number_unit.Seconds)
+      display_file_float
+      ~range:(float_range ~min:0.0 ~max:600.0 ())
+      ~consumers:[ "Keeper_turn_checkpoint" ]
+      ~category:Turn
+      "Seconds between two checkpoint saves inside a turn; 0 saves at every step"
+  ; file_setting File_setting.redact_account_names Boolean display_bool
+      ~consumers:[ "Keeper_tool_execute_runtime"; "Keeper_chat_store_redaction" ]
+      ~category:Turn
+      "Mask account names found in secret files, as tokens and passwords always are"
+  ; file_setting File_setting.approval_wait_sec (Float Number_unit.Seconds) display_file_float
+      ~range:(float_range ~min:0.0 ~max:3600.0 ())
+      ~consumers:[ "Server_keeper_chat_turn" ]
+      ~category:Turn
+      "Seconds a held tool call waits for an answer; 0 waits until someone answers"
+  ; file_setting File_setting.judge_max_concurrent (Integer Number_unit.Count) display_int
+      ~range:(int_range ~min:1 ~max:16 ())
+      ~consumers:[ "Keeper_gate_auto_judge_queue"; "Keeper_gate_auto_judge_worker"; "Keeper_gate_auto_judge_recovery" ]
+      ~category:Turn
+      "Automatic approval judgements that run at once for one Keeper"
+  ; file_setting File_setting.judge_thinking_blocks (Integer Number_unit.Count) display_int
+      ~range:(int_range ~min:0 ~max:1000 ())
+      ~consumers:[ "Hitl_summary_request" ]
+      ~category:Turn
+      "A Keeper's newest thinking blocks given to the automatic approval judge; 0 gives none"
+  ; file_setting File_setting.judge_stderr_bytes (Integer Number_unit.Bytes) display_int
+      ~range:(int_range ~min:0 ~max:65536 ())
+      ~consumers:[ "Keeper_gate_authorization" ]
+      ~category:Turn
+      "Bytes of a refused trial run's error output given to the automatic approval judge"
   ; setting
       ~range:
         (float_range
@@ -1480,6 +1535,47 @@ let all =
       ~consumers:[ "Server_bootstrap_maintenance" ]
       ~category:Maintenance
       "Days a finished schedule stays in the ledger after the wake that ended it"
+  ; file_setting File_setting.task_archive_retention_days (Integer Number_unit.Days) display_int
+      ~range:(int_range ~min:1 ~max:365 ())
+      ~consumers:[ "Server_bootstrap_maintenance" ]
+      ~category:Maintenance
+      "Days a finished task stays in the live backlog before it moves to the archive"
+  ; file_setting File_setting.checkpoint_history_retained (Integer Number_unit.Count) display_int
+      ~range:(int_range ~min:0 ~max:12 ())
+      ~consumers:[ "Keeper_turn_checkpoint"; "Keeper_context_core"; "Keeper_official_client_host" ]
+      ~category:Maintenance
+      "Past checkpoints of a session kept beside the current one; 0 keeps none"
+  ; file_setting File_setting.cleanup_interval_sec (Float Number_unit.Seconds) display_file_float
+      ~range:(float_above 0.0)
+      ~consumers:[ "Server_keeper_build_maintenance" ]
+      ~category:Sandbox
+      "Seconds between two passes that remove old build and remote work folders"
+  ; file_setting File_setting.cleanup_builds Boolean display_bool
+      ~consumers:[ "Keeper_cleanup_attempt" ]
+      ~category:Sandbox
+      "Remove unused Dune build folders inside a resting Keeper's microVM"
+  ; file_setting File_setting.cleanup_builds_retention_sec (Float Number_unit.Seconds)
+      display_file_float
+      ~range:(float_above 0.0)
+      ~consumers:[ "Keeper_cleanup_attempt" ]
+      ~category:Sandbox
+      "Seconds a build folder may go unchanged before it is removed"
+  ; file_setting File_setting.cleanup_remote Boolean display_bool
+      ~consumers:[ "Keeper_cleanup_attempt" ]
+      ~category:Sandbox
+      "Remove untouched entries under a remote_ssh Keeper's work root"
+  ; file_setting File_setting.cleanup_remote_retention_sec (Float Number_unit.Seconds)
+      display_file_float
+      ~range:(float_above 0.0)
+      ~consumers:[ "Keeper_cleanup_attempt" ]
+      ~category:Sandbox
+      "Seconds every file of an entry may go unchanged before the entry is removed"
+  ; file_setting File_setting.cleanup_remote_timeout_sec (Float Number_unit.Seconds)
+      display_file_float
+      ~range:(float_above 0.0)
+      ~consumers:[ "Keeper_cleanup_attempt" ]
+      ~category:Sandbox
+      "Seconds one Keeper's cleanup may run on its remote endpoint"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
@@ -1639,6 +1735,24 @@ let all =
       ~consumers:[ "Server_runtime_bootstrap.start_startup_watchdog"; "Server_startup_state" ]
       ~category:Transport
       "Seconds without boot progress before the startup watchdog ends the process"
+  ; file_setting File_setting.keeper_warmup_sec (Integer Number_unit.Seconds) display_int
+      ~range:(int_range ~min:0 ~max:(2 * Masc_time_constants.day_int) ())
+      ~applies:After_restart
+      ~consumers:[ "Server_bootstrap_loops" ]
+      ~category:Bootstrap
+      "Seconds a Keeper started with the server waits before its first turn of its own"
+  ; file_setting File_setting.keeper_stagger_sec (Integer Number_unit.Seconds) display_int
+      ~range:(int_range ~min:0 ~max:120 ())
+      ~applies:After_restart
+      ~consumers:[ "Server_bootstrap_loops" ]
+      ~category:Bootstrap
+      "Seconds between the first turns of two Keepers started with the server; 0 starts them together"
+  ; file_setting File_setting.keeper_retry_sec (Integer Number_unit.Seconds) display_int
+      ~range:(int_range ~min:5 ~max:300 ())
+      ~applies:After_restart
+      ~consumers:[ "Server_bootstrap_loops" ]
+      ~category:Bootstrap
+      "Seconds before a Keeper that did not start with the server is tried again"
   ; shipped_file_setting
       ~range:(float_above 0.0)
       ~effective:

@@ -51,7 +51,7 @@ let with_gate ?(redact_text = Fun.id) ~timeout_sec f =
         Gate.create ~origin:Gate.Non_slack ~redact_text ~registry
           ~late_approvals:(Masc.Keeper_late_approval.create ())
           ~publish:(Keeper_chat_events_publish.publish events)
-          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some timeout_sec)
+          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> Some timeout_sec)
       in
       f ~clock ~registry ~events ~gate)
 
@@ -313,11 +313,12 @@ let test_unbounded_wait_stays_open_without_timer () =
       let registry = Registry.create () in
       let late = Masc.Keeper_late_approval.create () in
       let events = Events.create () in
+      let wait_sec = ref None in
       let gate =
         Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry
           ~late_approvals:late
           ~publish:(Keeper_chat_events_publish.publish events)
-          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:None
+          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> !wait_sec)
       in
       let outcome = ref None in
       Eio.Fiber.both
@@ -337,7 +338,11 @@ let test_unbounded_wait_stays_open_without_timer () =
                ~tool_call_id:wait.tool_call_id ~approval_id:wait.approval_id
                Registry.Approve));
       check (option approval) "unbounded wait completes with operator approval"
-        (Some Agent_core.Hooks.Approved) !outcome)
+        (Some Agent_core.Hooks.Approved) !outcome;
+      wait_sec := Some 0.01;
+      check approval "the same gate's next wait takes the changed time"
+        Agent_core.Hooks.Timed_out
+        (gate.Gate.tool_approval (request ~tool_name:"Edit" ~input:(`Assoc []))))
 
 let () =
   run "keeper_tool_approval_gate"

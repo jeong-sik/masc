@@ -62,7 +62,7 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
       else
         (* Do not hold the registry or journal while waiting for hello.
            A reload can finish between the first check and this snapshot. *)
-        match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec with
+        match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec:(timeout_sec ()) with
         | Slack_apps.App_ready ->
           if authorize () then Ok ()
           else refused "slack_registration_or_access_changed" Agent_core.Hooks.Denied
@@ -280,7 +280,7 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
                       ?slack_registration ?slack_owner_registration
                       ~base_path ~keeper_name ~tool_call_id ~approval_id
                       ~tool_name:request.tool_name ~args:request.input ())
-                  registry ?timeout_sec ~clock
+                  registry ?timeout_sec:(timeout_sec ()) ~clock
                   ~on_registered:publish_request
                   ~keeper_name ~tool_call_id ~approval_id
                   ~tool_name:request.tool_name

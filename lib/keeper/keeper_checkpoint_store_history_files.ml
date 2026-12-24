@@ -43,8 +43,8 @@ let list_agent_core_history_files ~(session_dir : string) : string list =
    it, so the count is also what that request costs.
 
    Disk and how far back an operator can look pull against each other, and
-   which way to lean is theirs to say, so the window is the runtime setting
-   [keeper.checkpoint_history_retained] rather than a number a deploy fixed.
+   which way to lean is theirs to say, so the window is the runtime.toml key
+   [maintenance.checkpoint_history_retained] rather than a number a deploy fixed.
 
    This store does not read it. A setting read can raise (its default is read
    from the environment), and in here it would raise inside the best-effort

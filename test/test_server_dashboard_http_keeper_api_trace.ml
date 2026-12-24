@@ -11,7 +11,7 @@ module T = Trajectory
    raises -- so every caller names it. These cases are not about the window and
    pass what production passes. *)
 let history_retained () =
-  Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained
+  File_setting.(read checkpoint_history_retained)
 
 let mk_thinking_with_turn ~turn ~block_index ~reasoning_kind =
   T.Withheld_thinking

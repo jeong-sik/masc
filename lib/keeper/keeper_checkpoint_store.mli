@@ -133,10 +133,10 @@ val save_result_log_fields : (save_agent_core_outcome, 'e) result -> string
     [history_retained] is how many past turn checkpoints to leave beside the
     canonical one; rolling snapshots are archived on [Turn_closes] saves only
     (mid-turn [Turn_continues] saves leave existing history snapshots
-    untouched), and zero writes no history at all. The caller reads it from
-    [Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained]
-    and passes it in. The store never reads the setting itself: a failing
-    read there would stop the best-effort history prune without saying so.
+    untouched), and zero writes no history at all. The caller reads
+    {!File_setting.checkpoint_history_retained} and passes it in. The store
+    never reads the setting itself: a failing read there would stop the
+    best-effort history prune without saying so.
 
     Checkpoint watermark: returns [Ok Stale_noop] when
     [ckpt.turn_count] is older than the canonical checkpoint currently on disk.
@@ -465,7 +465,7 @@ val undecodable_removal_error_to_string : undecodable_removal_error -> string
 
     A copy of the bytes survives only as far as the history window keeps
     one: a save hardlinks the canonical it installs into the window, so with
-    [keeper.checkpoint_history_retained] above 0 the entries still in the
+    [maintenance.checkpoint_history_retained] above 0 the entries still in the
     window share the canonical's inode (and so any change made to it in
     place); with 0 nothing is kept, and bytes no save installed were never
     linked. *)

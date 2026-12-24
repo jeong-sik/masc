@@ -3680,7 +3680,7 @@ let test_a_persons_keeper_asks_about_a_held_call () =
         ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name route)
         ~registry ~late_approvals:(Keeper_late_approval.create ()) ~publish
         ~redact_text:Fun.id ~clock:(Eio.Stdenv.clock env) ~base_path:base ~keeper_name
-        ~timeout_sec
+        ~timeout_sec:(fun () -> timeout_sec)
     in
     match
       gate.Keeper_tool_approval_gate.tool_approval

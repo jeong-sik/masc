@@ -185,7 +185,7 @@ let start ~sw ~clock ~config =
         ~first_delay_sec:(Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ())
         (fun () ->
           let interval_sec =
-            Runtime_params.get Runtime_settings.keeper_build_cleanup_interval_sec
+            File_setting.(read cleanup_interval_sec)
           in
           (* One reading of the switches serves the whole pass, so its summary
              and its selection cannot disagree. A pass with every step off

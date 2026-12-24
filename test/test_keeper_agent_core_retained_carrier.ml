@@ -142,7 +142,7 @@ streaming = false
   let progress = Keeper_checkpoint_progress.create () in
   let sink (snapshot : Agent_core.Agent.checkpoint_snapshot) =
     let checkpoint = {snapshot.checkpoint with Agent_core.Checkpoint.session_id=session_id} in
-    let history_retained = Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained in
+    let history_retained = File_setting.(read checkpoint_history_retained) in
     match Keeper_checkpoint_store.save_agent_core_classified
             ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~session_dir ~history_retained checkpoint with
     | Ok (Keeper_checkpoint_store.Saved _) ->

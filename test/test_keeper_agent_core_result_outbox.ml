@@ -92,7 +92,7 @@ streaming = false
     | Save_failed, (Agent_core.Agent.After_input_wait_changed | After_tool_results_appended
        | After_context_injection | After_rejected_response_dropped) ->
       let checkpoint = {snapshot.checkpoint with Agent_core.Checkpoint.session_id=session_id} in
-      let history_retained = Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained in
+      let history_retained = File_setting.(read checkpoint_history_retained) in
       (match scenario, snapshot.stage with
        | Stale_save, Agent_core.Agent.After_assistant_collected ->
          (* Another canonical owner is already one checkpoint ahead. This

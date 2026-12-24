@@ -5113,15 +5113,10 @@ let test_production_tool_result_durable_at_handoff () =
   let trace_id = "checkpoint-handoff" in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) @@ fun () ->
   let with_interval run =
-    let interval = Runtime_settings.keeper_checkpoint_save_min_interval_sec in
-    let previous = Runtime_params.registry () |> List.find_map (fun (key, _, _, set, _) ->
-      if set && key = Runtime_params.key interval then Some (Runtime_params.get interval) else None) in
-    let set_interval value = match Runtime_params.set ~base_path interval value with
-      | Ok () -> () | Error detail -> fail detail in
-    Fun.protect ~finally:(fun () -> match previous with
-      | Some seconds -> set_interval seconds | None -> Runtime_params.clear ~base_path interval) @@ fun () ->
-    set_interval 600.;
-    run ()
+    Masc_test_deps.with_saved_value
+      File_setting.checkpoint_save_min_interval_sec.store_name
+      "600."
+      run
   in
   with_projection_models ["projection-http-fixture"] @@ fun () ->
   let requests = ref 0 in

@@ -51,6 +51,7 @@ let namespace_stays = function
   | Table.Wire_capture
   | Table.Debug
   | Table.Turn
+  | Table.Approval
   | Table.Supervisor
   | Table.Metrics
   | Table.Wiki_contents
@@ -60,6 +61,7 @@ let namespace_stays = function
   | Table.Result_filter
   | Table.Attachments
   | Table.Maintenance
+  | Table.Workspace_cleanup
   | Table.Operator
   | Table.Host_pressure
   | Table.Sandbox

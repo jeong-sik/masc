@@ -53,7 +53,7 @@ let with_gate f =
       let gate =
         Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry ~late_approvals:late
           ~publish:(Events.publish events)
-          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some 0.05)
+          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.05)
       in
       f ~clock ~late ~events ~gate)
 
@@ -278,7 +278,7 @@ let test_slack_answer_requires_the_original_registration_after_restart () =
   let gate store origin =
     Gate.create ~origin ~registry:(Registry.create ()) ~late_approvals:store
       ~redact_text:Fun.id ~publish:(Events.publish events)
-      ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(Some 0.01)
+      ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.01)
   in
   let slack registration = Gate.Slack { registration; authorize = (fun () -> true) } in
   let first = make () in
@@ -424,7 +424,7 @@ let test_spent_decision ~phase ~answer () =
   let origin = Gate.Slack { registration = Some registration; authorize } in
   let gate = Gate.create ~origin ~registry ~late_approvals:late ~redact_text:Fun.id
       ~publish:(Events.publish events) ~clock ~base_path ~keeper_name:keeper
-      ~timeout_sec:(Some 0.05) in
+      ~timeout_sec:(fun () -> Some 0.05) in
   let run () = gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input:args) in
   (match phase with
    | `Changed -> check approval "changed authority" Agent_core.Hooks.Denied (run ())
@@ -485,7 +485,7 @@ let test_slack_permission_changes_during_approval () =
       | _ -> ()
     in
     let gate = Gate.create ~origin ~registry ~late_approvals:late ~redact_text:Fun.id ~publish
-        ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some 0.05) in
+        ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.05) in
     check approval "a revoked approval cannot reach the tool" Agent_core.Hooks.Denied
       (gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input));
     check bool "the revoked decision is never reinserted" true
@@ -614,7 +614,7 @@ let test_a_remembered_answer_does_not_cross_keepers () =
       let other_gate =
         Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
           ~publish:(Events.publish (Events.create ()))
-          ~clock ~base_path:workspace ~keeper_name:"keeper.two" ~timeout_sec:(Some 0.05)
+          ~clock ~base_path:workspace ~keeper_name:"keeper.two" ~timeout_sec:(fun () -> Some 0.05)
       in
       let answer =
         other_gate.Gate.tool_approval
@@ -1272,7 +1272,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
           held_during_publication :=
             List.length (Registry.pending registry) :: !held_during_publication;
           raise Publication_failed)
-        ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some 0.05) in
+        ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.05) in
       let failed =
         try
           ignore (gate.Gate.tool_approval
@@ -1300,7 +1300,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       let events = Events.create () in
       let retry_gate = Gate.create ~origin:Gate.Non_slack ~registry ~late_approvals:restored ~redact_text:Fun.id
         ~publish:(Events.publish events) ~clock ~base_path:workspace ~keeper_name:keeper
-        ~timeout_sec:(Some 0.05) in
+        ~timeout_sec:(fun () -> Some 0.05) in
       let retry = retry_gate.Gate.tool_approval
         (request ~tool_call_id:"after-publication-failure" ~tool_name:"Edit" ~input:args) in
       check approval "a restart cannot reoffer the spent approval or denial"

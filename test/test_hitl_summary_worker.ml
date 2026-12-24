@@ -451,28 +451,13 @@ let test_a_context_of_another_shape_is_carried_through () =
   check yojson "carried through unchanged" foreign
     (bundle |> member "request_context")
 
-(* Through the real knob, so the wiring is covered and not just the trimming.
-   Restored afterwards: a leaked runtime param would decide the next test. *)
-let thinking_blocks_key = "keeper.hitl.thinking_blocks"
-let hitl_concurrency_key = "keeper.hitl.max_concurrent_per_keeper"
+(* Through the real setting, so the wiring is covered and not just the
+   trimming. *)
+let with_saved_int (setting : int File_setting.t) n f =
+  Masc_test_deps.with_saved_value setting.store_name (string_of_int n) f
 
-let with_thinking_blocks_kept n f =
-  let restore () =
-    ignore (Runtime_params.clear_by_key thinking_blocks_key)
-  in
-  (match Runtime_params.set_by_key thinking_blocks_key (`Int n) with
-   | Ok () -> ()
-   | Error detail -> Alcotest.failf "could not set the knob: %s" detail);
-  Fun.protect ~finally:restore f
-
-let with_hitl_concurrency n f =
-  let restore () =
-    ignore (Runtime_params.clear_by_key hitl_concurrency_key)
-  in
-  (match Runtime_params.set_by_key hitl_concurrency_key (`Int n) with
-   | Ok () -> ()
-   | Error detail -> Alcotest.failf "could not set HITL concurrency: %s" detail);
-  Fun.protect ~finally:restore f
+let with_thinking_blocks_kept n f = with_saved_int File_setting.judge_thinking_blocks n f
+let with_hitl_concurrency n f = with_saved_int File_setting.judge_max_concurrent n f
 
 let test_the_newest_reasoning_can_be_kept () =
   (* The knob exists because the two sides pull opposite ways: the bundle is

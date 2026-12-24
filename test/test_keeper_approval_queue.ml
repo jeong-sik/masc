@@ -1572,14 +1572,11 @@ let test_monotonic_sequence_survives_restart () =
          (read_pending_snapshot ~base_path |> member "next_sequence" |> to_int))
 ;;
 
-let hitl_concurrency_key = "keeper.hitl.max_concurrent_per_keeper"
-
 let with_hitl_concurrency n f =
-  let restore () = ignore (Runtime_params.clear_by_key hitl_concurrency_key) in
-  (match Runtime_params.set_by_key hitl_concurrency_key (`Int n) with
-   | Ok () -> ()
-   | Error detail -> Alcotest.failf "could not set HITL concurrency: %s" detail);
-  Fun.protect ~finally:restore f
+  Masc_test_deps.with_saved_value
+    File_setting.judge_max_concurrent.store_name
+    (string_of_int n)
+    f
 ;;
 
 let test_same_owner_drain_uses_sequence_not_wall_clock () =

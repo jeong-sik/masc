@@ -1291,7 +1291,6 @@ let initialize_owner_state_blocking
     | Error detail ->
       raise (Owner_initialization_failed (Runtime_config_read_failed detail))
   in
-  Runtime_settings.ensure_init ();
   Runtime_params.restore ~base_path;
   Log.Server.info "Runtime_params restored from %s" base_path;
   Keeper_crash_persistence.start_drain_fiber ~sw ~clock;

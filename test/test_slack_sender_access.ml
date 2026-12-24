@@ -1214,7 +1214,7 @@ let a_channel_observation_authorizes_the_operator_s_own_post_and_read () =
       (refused (room_route t keeper "U0STRANGER") = Error A.Read_withdrawn);
     check bool "an unknown DM sender reads nothing" true
       (refused (dm_route ~sender_team_id:None t keeper "U0ADMIN1") = Error A.Read_withdrawn);
-    check bool "unreadable accounts are not a refusal" true
+    check bool "unreadable accounts read nothing yet" true
       (F.with_unreadable_zone (fun () -> refused route) = Error A.Read_unavailable);
     check bool "not a direct answer" false
       (A.may_post_reply environment ~keeper ~app_workspace:(Some team) route);

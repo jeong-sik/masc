@@ -550,7 +550,8 @@ let registered_owner environment ~keeper ~app_workspace =
       else None)
 ;;
 
-(* [Error] when the accounts cannot be read now, which refuses nobody. *)
+(* [Error] when the accounts cannot be read now, which says nothing about the
+   route. Each caller refuses on it. *)
 let observation_standing environment ~keeper route =
   match environment with
   | Runtime_account_access.Multi_account_zone zone ->

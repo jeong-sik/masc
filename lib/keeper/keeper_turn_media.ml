@@ -452,7 +452,6 @@ let retained_media_reader ?source_reader ~input_source projector =
         | Document -> Keeper_media_reading.Document in
       match Agent_core.History.stored
         ~sha256:attachment.original.sha256 ~bytes:attachment.original.bytes with
-      | Error error ->
-        Keeper_media_reading.Unavailable (Keeper_media_reading.Invalid_source_reference error)
+      | Error _ -> Keeper_media_reading.Unavailable Keeper_media_reading.Invalid_source_reference
       | Ok stored -> Keeper_media_reading.read_stored ?source_reader projector
           ~kind ~media_type:attachment.media_type stored)

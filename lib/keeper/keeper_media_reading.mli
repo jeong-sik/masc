@@ -116,7 +116,7 @@ val external_failure_to_string : external_failure -> string
     owning producer; arbitrary remote and configuration payloads are not shown. *)
 type failure =
   | Resolution_failed of resolution_failure
-  | Invalid_source_reference of Agent_core.History.stored_error
+  | Invalid_source_reference
   | Source_unavailable of Agent_core.History.media_error
   | Reader_failed of { reader : reader_identity; reason : reader_failure }
   | External_failed of external_failure

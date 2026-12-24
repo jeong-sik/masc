@@ -94,7 +94,7 @@ type external_failure =
 
 type failure =
   | Resolution_failed of resolution_failure
-  | Invalid_source_reference of Agent_core.History.stored_error
+  | Invalid_source_reference
   | Source_unavailable of Agent_core.History.media_error
   | Reader_failed of { reader : reader_identity; reason : reader_failure }
   | External_failed of external_failure
@@ -379,7 +379,7 @@ let failure_to_string = function
   | Resolution_failed (Stt_unavailable error) -> stt_unavailable_reason error
   | Resolution_failed (Document_renderer_unavailable error) ->
     document_unavailable_reason error
-  | Invalid_source_reference _ -> "invalid_source_reference"
+  | Invalid_source_reference -> "invalid_source_reference"
   | Source_unavailable error -> media_error_reason error
   | Reader_failed { reason; _ } ->
     (match reason with

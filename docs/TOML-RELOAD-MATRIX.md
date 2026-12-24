@@ -89,9 +89,10 @@ Operational meaning:
 - TOML parsing lives in
   [`Runtime_toml`](../lib/runtime/runtime_toml.ml) (`parse_file` for the path,
   `parse_string` for text).
-- Parsed TOML is materialized into the typed `Runtime_schema.config` by
-  [`Runtime.materialize_runtime_config_text`](../lib/runtime/runtime.ml); the
-  file path goes through `Runtime.load_list`.
+- The typed `Runtime_schema.config` it gives is checked and turned into the running
+  settings by `materialize_config` in [`runtime.ml`](../lib/runtime/runtime.ml). The
+  server start gets there through `Runtime.init_default_degraded_observation`, and a
+  save through `parse_and_validate_config_text` in the same file.
 - The calls of an order, first to last, are read through
   [`Runtime_lane.ordered_candidates`](../lib/runtime/runtime_lane.ml).
 - The materialized config is held in memory (`Runtime.loaded_state_ref`).
@@ -101,9 +102,9 @@ Operational meaning:
   disk under the config write lock. Full-source editor saves enter through
   `Runtime.save_config_text_if_current`, comparing `expected_source_path` and
   `expected_source_revision` under the config write lock before validating and committing.
-  **Read again** on the Models screen sends the revision of the file on disk and no
-  changes, which commits that file as it is. A hand edit takes effect there or at the
-  next restart.
+  **Read again**, which the Models screen of a running server offers when the file has
+  changed, sends the revision of the file on disk and no changes, which commits that
+  file as it is. A hand edit takes effect there or at the next restart.
 - `[[media_readers]]` follows that same publication path. Captured declaration
   lists remain unchanged after reload, and rejected writes do not publish a
   partial list. Loading these rows does not select or start an external reader;
@@ -128,8 +129,8 @@ Operational meaning:
   next turn.
 - A server that refuses the accounts or the orders of the file runs no Keepers.
   The first committed write starts them, on the Models screen or with
-  `masc models connect` too. After a hand edit, choose **Read it now** on the Models
-  screen, run `masc setup` once, or restart the server.
+  `masc models connect` too. After a hand edit, have the Models screen read the file
+  (`r` in the terminal), run `masc setup` once, or restart the server.
 - `[fusion]` is also read from this file by `Fusion_config_loader.load` when a
   Patchbay cable starts a deliberation. Fusion edits therefore take effect on
   the next deliberation, and invalid `[fusion]` config fails that deliberation

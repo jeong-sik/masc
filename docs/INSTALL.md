@@ -230,14 +230,13 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 | Without a terminal, no login or key, or several that no Keeper calls | Connects none and prints what it found; with `--wizard` the install ends in an error |
 | `--provider <service>` | Connects that service without a screen. In a workspace whose Keepers already call models, it is called after them |
 | `--no-wizard` | Leaves the models alone; cannot be combined with `--provider` |
-| Regular upgrade with existing configuration | Keeps the existing settings. A workspace with a model as its default needs the order migration below before setup. |
+| Regular upgrade with existing configuration | Keeps the existing settings. Older model tables are written anew before the upgrade (below) |
 
-For a workspace from v0.88.0 or earlier, check `[runtime].default` before using
-`--provider`, `--wizard`, or `masc setup`. If it names a model directly, write its
-steps under `[runtime.orders.<name>]` and point `default` to that order name. See
-the [runtime order example](RUNTIME-TOML-REFERENCE.md). Until then,
-setup leaves the model settings unchanged. Once the order is valid, `--provider`
-adds the service after the existing steps without replacing the default.
+A workspace from an earlier version can have older model tables in its `runtime.toml`.
+`v0.90.0` refuses such a file, so write them anew before you install it, with
+[the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md). While such
+a table is there, or `[runtime].default` names no order of the file, `--provider`,
+`--wizard` and `masc setup` change no model setting and say why.
 
 ```bash
 bash /tmp/masc-install.sh --version "$TAG" \
@@ -834,8 +833,11 @@ The keys that can be deleted:
 
 `cache_ttl_sec` in `[web_search]` stays.
 
-What changes in the model settings and the prompt presets is in
-[the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md).
+`v0.90.0` refuses a `runtime.toml` that has older model tables, such as `[models]` or
+`[runtime.lanes]`, and comes up without Keepers. **Before you install it**, write them
+anew with [the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md).
+The guide has the command that says whether there is anything to write anew, and what
+changes in the prompt presets.
 
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,

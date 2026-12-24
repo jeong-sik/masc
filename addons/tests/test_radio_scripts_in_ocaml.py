@@ -711,6 +711,10 @@ class Work(panel.Work):
         if rng.random() < 0.3:
             requests.append(["verdict", name, revision, ["accepts", rng.choice((note, "더 좋아요"))], rng.choice(EDITORS)
                              if not news else "ed", self.event(name, revision), self.now()])
+        if rng.random() < 0.3:
+            for stand_in in (False, True):
+                requests += [["requests kept", channel, copy["request_id"], False, None, stand_in],
+                             ["next song kept", channel, None, stand_in]]
         spoken, voice = self.said(name, revision, channel, author, copy)
         return [*requests, *spoken], voice
 
@@ -758,7 +762,8 @@ class Work(panel.Work):
         requests += [["was accepted", name, reply], *self.looks_back(channel, guest, ["in", thread], ended),
                      *self.looks_back(channel, guest, ["since", start], ended),
                      *self.looks_back(channel, host, ["in", thread], ended)]
-        follow = self.presents(ask_guest=guest, question="그래서요?", thread_id=thread)
+        next_guest = guest if rng.random() < 0.7 else rng.choice(GUESTS)
+        follow = self.presents(ask_guest=next_guest, question="그래서요?", thread_id=thread)
         author = host if rng.random() < 0.8 else rng.choice(panel.HOSTS[channel])
         invited, _ = self.through(self.new_name(), channel, author, follow, False)
         later = f"a{self.asks}"

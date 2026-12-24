@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ConfigEntity, ConfigFieldSpec } from '../../api/config-schema'
 import { SETTINGS_PAGES, type SettingsSectionSpec } from './settings-catalog'
+import { SETTINGS_FIELD_NAMES } from './settings-field-names'
 import { placeSettings } from './settings-places'
 
 const field = (full_key: string, entity: ConfigEntity | null = null): ConfigFieldSpec => ({
@@ -77,5 +78,20 @@ describe('where a setting is listed', () => {
       ]),
       category('economy_connectors', [field('slack.enabled'), field('slack.trigger_policy'), field('slack.ack_timeout_sec'), field('imessage.reply_mode')]),
     )).toEqual([['connectors', 'Slack 연결 시간', true, ['slack.ack_timeout_sec']]])
+  })
+
+  it('names a setting in Korean where it has a name, and as the server does elsewhere', () => {
+    const labelled = (key: string) => ({ ...field(key), label: 'Server label', description: 'Server words' })
+    const words = (lang: 'ko' | 'en', key: string) => placeSettings([category('routing_failover', [labelled(key)])], lang)
+      .flatMap((page) => page.fields.map((entry) => [entry.label, entry.description]))
+    expect(words('ko', 'autonomous.enabled')).toEqual([[...SETTINGS_FIELD_NAMES['autonomous.enabled']!]])
+    expect(words('en', 'autonomous.enabled')).toEqual([['Server label', 'Server words']])
+    expect(words('ko', 'fusion.presets.trio.judge')).toEqual([[...SETTINGS_FIELD_NAMES['fusion.presets.*.judge']!]])
+    expect(words('ko', 'fusion.added_later')).toEqual([['Server label', 'Server words']])
+  })
+
+  it('gives no two settings one Korean name', () => {
+    const names = Object.values(SETTINGS_FIELD_NAMES).map(([name]) => name)
+    expect(names.filter((name, index) => names.indexOf(name) !== index)).toEqual([])
   })
 })

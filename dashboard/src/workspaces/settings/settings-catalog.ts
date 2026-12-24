@@ -45,7 +45,7 @@ export const SETTINGS_PAGES = [
     title: { ko: '웹 검색', en: 'Web search' },
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
     sections: [
-      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['web_search.provider', 'web_search.provider_order', 'web_search.fallbacks'] },
+      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['web_search.provider', 'web_search.fallbacks', 'web_search.provider_order'] },
       { id: 'keys', title: { ko: 'API 키', en: 'API keys' }, holds: ['BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
       { id: 'time', title: { ko: '시간', en: 'Time' }, holds: ['web_search.timeout_sec', 'web_search.cache_ttl_sec'] },
       { id: 'addresses', title: { ko: '서비스 주소', en: 'Service addresses' }, holds: ['web_search'], closed: true },
@@ -58,7 +58,7 @@ export const SETTINGS_PAGES = [
     sections: [
       { id: 'start', title: { ko: '스스로 시작하기', en: 'Starting by itself' }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
       { id: 'stalled', title: { ko: '멈춘 턴', en: 'Stalled turns' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
-      { id: 'turn', title: { ko: '한 턴의 크기', en: 'Size of a turn' }, holds: ['turn.admission_max_events', 'turn.batch_limit', 'turn.compaction_anchor_max_bytes', 'wiki_contents.enabled'] },
+      { id: 'turn', title: { ko: '한 턴의 크기', en: 'Size of a turn' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'wiki_contents.enabled'] },
       { id: 'answers', title: { ko: '모델의 답', en: 'Model answers' }, holds: ['turn.enable_thinking', 'turn.temperature', 'turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec'] },
       { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers'] },
       { id: 'skills', title: { ko: 'Skill', en: 'Skills' }, holds: ['skills'], closed: true },
@@ -72,7 +72,7 @@ export const SETTINGS_PAGES = [
     title: { ko: '게시판 · 기억', en: 'Board & Memory' },
     about: { ko: 'Keeper 기억의 크기와 새 글을 어느 Keeper에게 보일지 정합니다.', en: 'Choose how large Keeper memory is and which Keepers see a new post.' },
     sections: [
-      { id: 'memory', title: { ko: 'Keeper 기억', en: 'Keeper memory' }, holds: ['memory_os'] },
+      { id: 'memory', title: { ko: 'Keeper 기억', en: 'Keeper memory' }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes', 'memory_os.librarian', 'memory_os.read_max_turns', 'memory_os.facts_max_bytes', 'memory_os'] },
       { id: 'typesafeai', title: { ko: 'TypeSafe AI로 고르기', en: 'Choosing with TypeSafe AI' }, holds: ['typesafeai'] },
       { id: 'board', title: { ko: '게시판 저장', en: 'Saving the board' }, holds: ['board'], closed: true },
       { id: 'candle', title: { ko: 'Candle', en: 'Candle' }, holds: ['candle'], closed: true },
@@ -85,7 +85,7 @@ export const SETTINGS_PAGES = [
     sections: [
       { id: 'attachments', title: { ko: '받는 첨부 파일', en: 'Received attachments' }, holds: ['attachments'] },
       { id: 'made', title: { ko: 'Keeper가 만들거나 건네는 파일', en: 'Files a Keeper makes or hands over' }, holds: ['generated_media', 'peer_artifact'] },
-      { id: 'vision', title: { ko: '이미지 읽기', en: 'Reading images' }, holds: ['vision', 'media_readers'] },
+      { id: 'vision', title: { ko: '이미지 읽기', en: 'Reading images' }, holds: ['vision.max_image_bytes', 'vision.max_dimension', 'vision.max_output_tokens', 'vision', 'media_readers'] },
       { id: 'voice', title: { ko: '음성', en: 'Voice' }, holds: ['voice_bridge', 'voice'] },
     ],
   },
@@ -120,7 +120,7 @@ export const SETTINGS_PAGES = [
     title: { ko: '기록 보관', en: 'Records' },
     about: { ko: '기록을 며칠 동안, 얼마나 크게 둘지 정합니다.', en: 'Choose how long records are kept and how large they get.' },
     sections: [
-      { id: 'days', title: { ko: '보관하는 날', en: 'Days kept' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days'] },
+      { id: 'days', title: { ko: '보관하는 기간', en: 'Days kept' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days'] },
       { id: 'wire', title: { ko: '모델과 주고받은 원문', en: 'Raw exchanges with models' }, holds: ['wire_capture'] },
       { id: 'log', title: { ko: '서버 로그', en: 'Server log' }, holds: ['debug', 'process_memory_log'] },
       { id: 'size', title: { ko: '기록 파일의 크기', en: 'Size of record files' }, holds: ['metrics'], closed: true },

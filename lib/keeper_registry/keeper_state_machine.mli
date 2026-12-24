@@ -158,11 +158,3 @@ val can_execute_turn : phase -> bool
      Keeper_state_machine_json.{phase_to_json,
                                 conditions_to_json,
                                 event_to_json} *)
-
-(** {1 Mermaid Visualization} *)
-
-(* Mermaid rendering moved to [Keeper_state_machine_mermaid] (godfile
-   decomp). Use that module directly:
-     Keeper_state_machine_mermaid.phase_to_mermaid_id : phase -> string
-     Keeper_state_machine_mermaid.phase_to_mermaid : current:phase -> string
-   No reverse alias here: wrapped-library cycle blocked the alias. *)

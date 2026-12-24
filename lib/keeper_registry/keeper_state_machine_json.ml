@@ -5,9 +5,8 @@
 
    Extracted from [Keeper_state_machine] (godfile decomp). Pure mapping
    over typed FSM values. No reverse alias in parent - wrapped-library
-   cycle blocked the alias (see PR #16880 keeper_state_machine_mermaid
-   for the same pattern + rationale). External callers reference this
-   module directly. *)
+   cycle blocked the alias. External callers reference this module
+   directly. *)
 
 open Keeper_state_machine
 

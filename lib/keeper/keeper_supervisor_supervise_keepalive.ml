@@ -281,7 +281,7 @@ let supervise_keepalive
            exists here for a keeper that crashed within this same live
            process, and it is retained for the lifecycle sweep, which recovers
            it through the typed [Crashed -> Restarting -> Running] path
-           ([Keeper_state_machine_mermaid], [keeper_supervisor.ml]'s
+           ([keeper_supervisor.ml]'s
            [queue_crashed_entry]/[Supervisor_restart_attempt]), never the
            direct transition the matrix does not contain. Regression guard:
            [test_supervise_keepalive_retains_sweep_owned_entries]. *)

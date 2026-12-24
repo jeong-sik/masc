@@ -15,7 +15,6 @@
   keeper_state_machine
   keeper_state_machine_json
   keeper_state_machine_laws
-  keeper_state_machine_mermaid
   keeper_state_machine_phase
   keeper_state_machine_types)
  (flags

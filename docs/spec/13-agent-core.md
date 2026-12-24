@@ -80,7 +80,6 @@ timestamps. MASC-owned domain events use the process-wide bus in
 ## Required proof
 
 - `@packages/agent_core/test/runtest`
-- `@test/runtest-test_keeper_hooks_agent_core_introspection`
 - `@test/runtest-test_keeper_execution_join`
 - `@test/runtest-test_hitl_summary_worker`
 

@@ -1,4 +1,4 @@
-// Engine Primitives barrel — VirtualList, UPlotChart, DataTable, MasterDetail, QuickPeekDrawer, TargetLockedAction, CommandSearch, PopoverMenu, RefreshButton, SplitHandle, StructuredPayloadView, SegmentedControl, OverflowTabs, SlashCommandMenu.
+// Engine Primitives barrel — VirtualList, UPlotChart, DataTable, MasterDetail, QuickPeekDrawer, TargetLockedAction, CommandSearch, PopoverMenu, RefreshButton, SplitHandle, StructuredPayloadView, SegmentedControl, SlashCommandMenu.
 
 export * from './virtual-list'
 export * from './uplot-chart'
@@ -13,5 +13,4 @@ export * from './refresh-button'
 export * from './split-handle'
 export * from './structured-payload'
 export * from './segmented-control'
-export * from './overflow-tabs'
 export * from './slash-command-menu'

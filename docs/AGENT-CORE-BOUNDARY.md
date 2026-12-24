@@ -44,5 +44,4 @@ usage, error, checkpoint, or tool-schema facade chains.
 ## Enforcement
 
 - CI runs `@packages/agent_core/test/runtest` for the embedded core.
-- `test_keeper_hooks_agent_core_introspection`, `test_keeper_execution_join`,
-  and `test_hitl_summary_worker` check the typed projections consumed by MASC.
+- `test_keeper_execution_join` and `test_hitl_summary_worker` check the typed projections consumed by MASC.

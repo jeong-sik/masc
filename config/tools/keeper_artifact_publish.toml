@@ -62,6 +62,7 @@ name = "format"
 type = "string"
 enum = ["markdown", "html"]
 required = true
+description = "Publish a document that others will edit together as markdown: keeper_artifact_draft cannot open an html artifact as a shared draft."
 
 [[params]]
 name = "content"

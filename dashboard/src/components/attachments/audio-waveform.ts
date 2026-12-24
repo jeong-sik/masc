@@ -1,8 +1,7 @@
 /**
  * Shared Web Audio peak waveform decoder & interactive seek bar for workspace
- * audio attachments and Markdown audio embeds (Chat, Wiki, Artifacts, Tool Inspector).
- *
- * Keeps `board-typed-media.ts` untouched (owned by `task-4163`).
+ * audio attachments, stored Board audio, and Markdown audio embeds (Chat, Wiki,
+ * Artifacts, Tool Inspector).
  */
 
 import { html } from '../../lib/html'
@@ -12,7 +11,9 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 
-// Cap PCM decode memory by both compressed file size and decoded duration.
+// Decoding draws the whole file into PCM memory. That memory and the peak walk grow with the
+// listening time, not with the compressed bytes (a 20 MB MP3 is about twenty minutes, hundreds
+// of MB of PCM), so a file has both a size and a time budget.
 export const WAVEFORM_MAX_FILE_BYTES = 20 * 1024 * 1024
 export const WAVEFORM_MAX_SECONDS = 15 * 60
 export const WAVEFORM_BAR_COUNT = 72
@@ -47,21 +48,6 @@ export function computeWaveformPeaks(
   )
 }
 
-type OfflineAudioCtor = new (
-  numberOfChannels: number,
-  length: number,
-  sampleRate: number,
-) => OfflineAudioContext
-
-function resolveOfflineAudioContextCtor(): OfflineAudioCtor | null {
-  if (typeof window === 'undefined') return null
-  const w = window as unknown as {
-    OfflineAudioContext?: OfflineAudioCtor
-    webkitOfflineAudioContext?: OfflineAudioCtor
-  }
-  return w.OfflineAudioContext ?? w.webkitOfflineAudioContext ?? null
-}
-
 /**
  * Decodes PCM peaks using a throwaway `OfflineAudioContext` (needs no user
  * gesture). Never rejects: returns `null` when unsupported, too long, or unreadable.
@@ -73,10 +59,8 @@ export async function decodeAudioWaveformPeaks(
   if (buffer.byteLength === 0 || buffer.byteLength > WAVEFORM_MAX_FILE_BYTES) {
     return null
   }
-  const Ctor = resolveOfflineAudioContextCtor()
-  if (!Ctor) return null
   try {
-    const context = new Ctor(1, 1, 44100)
+    const context = new OfflineAudioContext(1, 1, 44100)
     const audio = await context.decodeAudioData(buffer)
     if (!(audio.duration > 0) || !(audio.duration <= WAVEFORM_MAX_SECONDS)) {
       return null
@@ -116,6 +100,8 @@ export function AudioWaveform({
   if (peaks.length === 0) return null
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0
   const safeCurrent = Number.isFinite(currentTime) && currentTime > 0 ? Math.min(currentTime, safeDuration || currentTime) : 0
+  // Without a duration there is nowhere to seek to. A slider that cannot move
+  // lies to a screen reader, so until the duration arrives the bars are a picture.
   const seekable = safeDuration > 0
   const progress = seekable ? safeCurrent / safeDuration : 0
 

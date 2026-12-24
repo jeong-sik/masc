@@ -27,6 +27,28 @@ describe('audio-waveform', () => {
     expect(peaks[1]).toBe(1)
   })
 
+  it('buckets samples per bar, skips NaN and clamps', () => {
+    const data = new Float32Array(100)
+    data[50] = 0.25
+    data[51] = Number.NaN
+    data[99] = 2
+    const peaks = computeWaveformPeaks([data], 10)
+    expect(peaks).toHaveLength(10)
+    expect(Math.max(...peaks.slice(0, 5))).toBe(0)
+    expect(peaks[5]).toBeCloseTo(0.25)
+    expect(peaks[9]).toBe(1)
+  })
+
+  it('takes the loudest channel', () => {
+    const peaks = computeWaveformPeaks([new Float32Array(10).fill(0.1), new Float32Array(10).fill(0.9)], 4)
+    expect(peaks.map((peak) => Number(peak.toFixed(4)))).toEqual([0.9, 0.9, 0.9, 0.9])
+  })
+
+  it('returns flat silence for empty input', () => {
+    expect(computeWaveformPeaks([], 8)).toEqual(new Array(8).fill(0))
+    expect(computeWaveformPeaks([new Float32Array(0)], 8)).toEqual(new Array(8).fill(0))
+  })
+
   it('formats audio time safely for negative, NaN, and minute values', () => {
     expect(formatAudioTime(-5)).toBe('0:00')
     expect(formatAudioTime(Number.NaN)).toBe('0:00')

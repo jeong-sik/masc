@@ -1,16 +1,5 @@
 import { userPrefs } from './user-prefs'
 
-type AudioContextCtor = typeof AudioContext
-
-function getAudioContextCtor(): AudioContextCtor | null {
-  if (typeof window === 'undefined') return null
-  const win = window as unknown as {
-    AudioContext?: AudioContextCtor
-    webkitAudioContext?: AudioContextCtor
-  }
-  return win.AudioContext ?? win.webkitAudioContext ?? null
-}
-
 export async function enumerateMicrophones(): Promise<MediaDeviceInfo[]> {
   if (typeof navigator === 'undefined' || typeof navigator.mediaDevices?.enumerateDevices !== 'function') {
     return []
@@ -57,8 +46,7 @@ export async function startMicLevelProbe(
     return null
   }
 
-  const Ctor = getAudioContextCtor()
-  if (!Ctor) {
+  if (typeof AudioContext === 'undefined') {
     options.onError?.('WebAudio AudioContext를 사용할 수 없습니다.')
     return null
   }
@@ -109,7 +97,7 @@ export async function startMicLevelProbe(
     }
     stream = acquiredStream
 
-    ctx = new Ctor()
+    ctx = new AudioContext()
     source = ctx.createMediaStreamSource(stream)
     const analyser = ctx.createAnalyser()
     analyser.fftSize = 256

@@ -789,7 +789,7 @@ function mapRelayBoardReactions(
 }
 
 /** The open post is read without its place in a chain, which only the list folds by. */
-function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostItem | null {
+export function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostItem | null {
   if (!raw) return null
   const id = asNonEmptyString(raw.postId)
   const author = asNonEmptyString(raw.author)
@@ -829,7 +829,6 @@ function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostIte
     commentCount: asFiniteNumber(raw.replyCount) ?? 0,
     createdAt,
     updatedAt,
-    tags: [],
     reactions: mapRelayBoardReactions(raw.reactions),
     supportedReactionEmojis: asNonBlankStrings(raw.supportedReactionEmojis),
     attachments: mapRelayBoardAttachments(raw.attachments),
@@ -841,7 +840,7 @@ function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostIte
   }
 }
 
-function mapRelayBoardComment(
+export function mapRelayBoardComment(
   raw: RelayBoardComment | null | undefined,
 ): BoardCommentItem | null {
   if (!raw) return null

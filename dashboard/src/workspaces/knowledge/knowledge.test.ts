@@ -476,7 +476,7 @@ describe('workspaces/knowledge', () => {
     const p1: BoardPostItem = {
       id: 'p-old', title: 'Old Spec', body: 'v1', author: 'sangsu', originatingTurn: null, keeperAuthored: false, hearth: 'arch', postKind: 'direct',
       visibility: 'internal', pinned: false, votes: 2, currentVote: null, commentCount: 0,
-      createdAt: '2026-11-23T00:00:00Z', updatedAt: '2026-11-23T00:00:00Z', tags: [],
+      createdAt: '2026-11-23T00:00:00Z', updatedAt: '2026-11-23T00:00:00Z',
       reactions: [], supportedReactionEmojis: ['👍', '🔥', '👀'], attachments: [], typedMedia: [],
       closed: { closedBy: 'sangsu', closedAt: '2026-11-24T00:00:00Z', successorId: 'p-new', summary: 'Superseded by v2' },
       successionChainRootId: 'p-old', chainDepth: 0, isSignal: true,

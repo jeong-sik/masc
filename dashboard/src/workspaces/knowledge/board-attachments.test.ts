@@ -4,21 +4,28 @@ import { graphqlOperation } from '../../test-support/graphql-request'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { BoardTabPostQuery } from '../../__generated__/BoardTabPostQuery.graphql'
+import type { BoardTabPostsQuery } from '../../__generated__/BoardTabPostsQuery.graphql'
 import type { AttachmentRef } from '../../api/attachments'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { rereadMountedViews } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import { BoardTab } from './board-tab'
-import { decodeBoardComment, decodeBoardPost } from './types'
+import { BoardTab, mapRelayBoardComment, mapRelayBoardPost } from './board-tab'
+
+type BoardPostRow = BoardTabPostsQuery['response']['boardPosts']['posts'][number]
+type BoardCommentRow = Extract<
+  BoardTabPostQuery['response']['boardPost'],
+  { readonly __typename: 'BoardPostFound' }
+>['comments'][number]
 
 const PNG_BYTES = Uint8Array.from(
   atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII='),
   (c) => c.charCodeAt(0),
 )
 const SHA_POST = 'a'.repeat(64)
-const ATT_POST: AttachmentRef = {
+const ATT_POST = {
   id: `att_${SHA_POST}`,
   attachment_id: `att_${SHA_POST}`,
   sha256: SHA_POST,
@@ -30,24 +37,24 @@ const ATT_POST: AttachmentRef = {
   height: 540,
   filename: 'board-diagram.png',
   origin: 'user_upload',
-}
+} satisfies AttachmentRef
 
-const GQL_ATT_POST = {
+const GQL_ATT_POST: BoardPostRow['attachments'][number] = {
   attachmentId: ATT_POST.attachment_id,
   sha256: ATT_POST.sha256,
   url: ATT_POST.url,
   mimeType: ATT_POST.mime_type,
   kind: 'IMAGE',
   bytes: ATT_POST.bytes,
-  width: ATT_POST.width ?? null,
-  height: ATT_POST.height ?? null,
-  filename: ATT_POST.filename ?? null,
+  width: ATT_POST.width,
+  height: ATT_POST.height,
+  filename: ATT_POST.filename,
   origin: 'USER_UPLOAD',
   createdAtUnix: 1_764_205_200,
   retention: 'permanent',
 }
 
-function gqlBoardPost(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function gqlBoardPost(overrides: Partial<BoardPostRow> = {}): BoardPostRow {
   return {
     postId: 'post-default',
     author: 'keeper-a',
@@ -74,7 +81,7 @@ function gqlBoardPost(overrides: Record<string, unknown> = {}): Record<string, u
   }
 }
 
-function gqlBoardComment(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function gqlBoardComment(overrides: Partial<BoardCommentRow> = {}): BoardCommentRow {
   return {
     commentId: 'comment-default',
     postId: 'post-default',
@@ -153,26 +160,16 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
   })
 
   it('decodes post & comment attachments and drops unsafe external URLs', () => {
-    const post = decodeBoardPost({
-      id: 'post-att-1',
-      title: '디자인 시안',
-      body: '이미지 첨부합니다.',
-      author: 'operator',
+    const post = mapRelayBoardPost(gqlBoardPost({
       attachments: [
-        ATT_POST,
-        { url: 'https://evil.example/a.png', mime_type: 'image/png' },
+        GQL_ATT_POST,
+        { ...GQL_ATT_POST, attachmentId: 'att_evil', url: 'https://evil.example/a.png' },
       ],
-    })
+    }))
     expect(post?.attachments).toHaveLength(1)
     expect(post?.attachments[0]?.attachment_id).toBe(ATT_POST.attachment_id)
 
-    const comment = decodeBoardComment({
-      id: 'c-1',
-      post_id: 'post-att-1',
-      author: 'keeper-a',
-      content: '확인했습니다',
-      attachments: [ATT_POST],
-    })
+    const comment = mapRelayBoardComment(gqlBoardComment({ attachments: [GQL_ATT_POST] }))
     expect(comment?.attachments).toHaveLength(1)
   })
 

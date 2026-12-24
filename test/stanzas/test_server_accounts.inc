@@ -22,6 +22,7 @@
   httpun
   masc
   masc.auth
+  masc.dashboard_link
   masc.config
   masc.config_dir_resolver
   masc.config_journal

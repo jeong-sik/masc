@@ -39,9 +39,7 @@ let extract_media_refs format content =
   | Html -> Media_ref_scan.extract_html_media_refs content
   | Markdown -> Media_ref_scan.extract_markdown_media_refs content
 
-let url ?revision id =
-  "/dashboard/#/knowledge/artifacts/" ^ id
-  ^ Option.fold ~none:"" ~some:(fun n -> "?revision=" ^ string_of_int n) revision
+let url ?revision id = Dashboard_link.(path (Artifact { id; revision }))
 
 let shared_view_prefix = "/shared/artifacts/"
 

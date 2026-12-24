@@ -247,9 +247,9 @@ let activity_entry_of_json json : entry option =
       let mae_route_href =
         if is_webhook then
           Option.map
-            (fun inst -> "#/lanes/addons/" ^ Uri.pct_encode inst)
+            (fun inst -> Dashboard_link.(fragment (Addon inst)))
             installation
-        else Option.map (fun k -> "#/keepers/" ^ Uri.pct_encode k) keeper
+        else Option.map (fun k -> Dashboard_link.(fragment (Keeper k))) keeper
       in
       let fields =
         `Assoc
@@ -302,7 +302,7 @@ let settlement_entry_of_json json : entry option =
         ; mae_title = tool
         ; mae_detail_code = Some outcome
         ; mae_correlation_id = approval_id
-        ; mae_route_href = Some "#/work/inbox"
+        ; mae_route_href = Some Dashboard_link.(fragment Inbox)
         ; mae_fields_json = Yojson.Safe.to_string fields
         }
   | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
@@ -360,7 +360,7 @@ let fork_entry_of_row ~keeper (row : fork_row_view) : entry =
   ; mae_detail_code = row.kfr_result
   ; mae_correlation_id =
       (match row.kfr_task_id with Some _ as t -> t | None -> Some row.kfr_fork_id)
-  ; mae_route_href = Some ("#/keepers/" ^ Uri.pct_encode keeper)
+  ; mae_route_href = Some Dashboard_link.(fragment (Keeper keeper))
   ; mae_fields_json = Yojson.Safe.to_string fields
   }
 

@@ -3,11 +3,8 @@
 module Http = Http_server_eio
 
 let page_path = Account_page.console_path
-let dashboard_path = "/dashboard"
-let dashboard_deep_link_prefix = dashboard_path ^ "/"
-let dashboard_assets_prefix = dashboard_path ^ "/assets/"
-let workshop_frame_path = dashboard_deep_link_prefix ^ "workshop-preview-frame"
-let console_redirect_target = Account_page.dashboard_account_path
+let workshop_frame_path = Dashboard_link.under_root ^ "workshop-preview-frame"
+let console_redirect_target = Dashboard_link.(path Account)
 
 (* The page and the assets of the dashboard inside the dashboard bundle. *)
 let dashboard_bundle_page = Server_dashboard_bundle_health.page
@@ -192,7 +189,7 @@ let asset_unavailable reqd =
    runs on this origin under the same limits as the page. *)
 let dashboard_asset request reqd =
   let path = Http.Request.path request in
-  let prefix_len = String.length dashboard_assets_prefix in
+  let prefix_len = String.length Dashboard_link.assets_prefix in
   let filename = String.sub path prefix_len (String.length path - prefix_len) in
   let relative = dashboard_bundle_assets ^ filename in
   if Web_dashboard.is_public_asset_relative_path filename
@@ -217,9 +214,9 @@ let favicon (_ : Httpun.Request.t) reqd =
 
 let add_routes router =
   router
-  |> Server_route.get Server_route.Always_public dashboard_path dashboard_page
-  |> Server_route.prefix_get Server_route.Always_public dashboard_assets_prefix dashboard_asset
-  |> Server_route.prefix_get Server_route.Always_public dashboard_deep_link_prefix dashboard_deep_link
+  |> Server_route.get Server_route.Always_public Dashboard_link.root dashboard_page
+  |> Server_route.prefix_get Server_route.Always_public Dashboard_link.assets_prefix dashboard_asset
+  |> Server_route.prefix_get Server_route.Always_public Dashboard_link.under_root dashboard_deep_link
   |> Server_route.get Server_route.Always_public "/favicon.ico" favicon
   |> Server_route.get Server_route.Always_public "/favicon.svg" favicon
   |> Server_route.get Server_route.Always_public page_path console_redirect

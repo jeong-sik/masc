@@ -6,7 +6,6 @@ import { fetchRelayQuery } from '../core/relay-environment'
 import { apiMutate, type ApiError } from '../core/transport'
 import type { PublishedArtifactChecksQuery } from '../__generated__/PublishedArtifactChecksQuery.graphql'
 import { ApiRequestError } from './core'
-import type { PublishedArtifact } from './published-artifacts'
 
 const publishedArtifactChecksQuery = graphql`
   query PublishedArtifactChecksQuery {
@@ -58,10 +57,17 @@ function validateCheck(check: ArtifactCheck): void {
   }
 }
 
-export function resolveArtifactCheck(artifact: PublishedArtifact, listing: ArtifactCheckList): ArtifactCheckState {
+/** The revision of a document that a check is of. */
+export interface CheckedRevision {
+  readonly id: string
+  readonly revision: number
+  readonly sha256: string
+}
+
+export function resolveArtifactCheck(artifact: CheckedRevision, listing: ArtifactCheckList): ArtifactCheckState {
   if (listing.diagnostics.length) return { kind: 'unknown', message: '일부 확인 기록을 읽지 못했습니다.' }
   const check = listing.checks.find(check => check.id === artifact.id && check.revision === artifact.revision)
-  if (check && check.body_sha256 !== artifact.body._blob.sha256) {
+  if (check && check.body_sha256 !== artifact.sha256) {
     return { kind: 'unknown', message: '확인 기록의 본문과 문서가 다릅니다.' }
   }
   return { kind: 'known', check: check ?? null }
@@ -150,16 +156,16 @@ export async function fetchArtifactChecks(signal?: AbortSignal): Promise<Artifac
   }
 }
 
-export async function setArtifactCheck(artifact: PublishedArtifact, previous: ArtifactCheck | null, checked: boolean): Promise<ArtifactCheck> {
+export async function setArtifactCheck(artifact: CheckedRevision, previous: ArtifactCheck | null, checked: boolean): Promise<ArtifactCheck> {
   const path = '/api/v1/published-artifact-checks'
   const raw = unwrapTransport('POST', path, await apiMutate<unknown>('POST', path, {
-    id: artifact.id, revision: artifact.revision, body_sha256: artifact.body._blob.sha256,
+    id: artifact.id, revision: artifact.revision, body_sha256: artifact.sha256,
     expected_change_id: previous?.change_id ?? null, checked,
   }))
   const response = Schema.decodeUnknownSync(ChangeSchema)(raw)
   const check = response.check
   validateCheck(check)
-  if (check.id !== artifact.id || check.revision !== artifact.revision || check.body_sha256 !== artifact.body._blob.sha256
+  if (check.id !== artifact.id || check.revision !== artifact.revision || check.body_sha256 !== artifact.sha256
     || check.checked !== checked || check.change_id === previous?.change_id) {
     throw new Error('요청한 문서 버전의 확인 결과와 응답이 다릅니다. 확인 상태를 다시 조회해 주세요.')
   }

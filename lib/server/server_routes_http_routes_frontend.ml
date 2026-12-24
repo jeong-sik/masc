@@ -20,13 +20,14 @@ let canonical_root_dashboard_location ~request_authority =
   else
     Some
       (Printf.sprintf
-         "%s://%s:%d/dashboard"
+         "%s://%s:%d%s"
          (Server_canonical_host.authority_scheme request_authority)
          canonical_host
-         port)
+         port
+         Dashboard_link.root)
 
 let redirect_to_dashboard reqd =
-  respond_redirect ~location:"/dashboard" reqd
+  respond_redirect ~location:Dashboard_link.root reqd
 
 let add_routes router =
   router
@@ -59,10 +60,10 @@ let add_routes router =
          serve_favicon req reqd
        )
   (* Dashboard SPA: static assets — prefix match for /dashboard/assets/* *)
-  |> Server_route.prefix_get Server_route.Always_public "/dashboard/assets/"
+  |> Server_route.prefix_get Server_route.Always_public Dashboard_link.assets_prefix
        (fun request reqd ->
          let req_path = Http.Request.path request in
-         let prefix_len = String.length "/dashboard/assets/" in
+         let prefix_len = String.length Dashboard_link.assets_prefix in
          let filename = String.sub req_path prefix_len (String.length req_path - prefix_len) in
          if Web_dashboard.is_public_asset_relative_path filename then
            serve_dashboard_static ("assets/" ^ filename) request reqd
@@ -83,12 +84,12 @@ let add_routes router =
   |> Server_route.get
        (Server_route.Ready_read_on_canonical_host
           { reader = Route_access.Anyone })
-       "/dashboard"
+       Dashboard_link.root
        (fun _state req reqd -> serve_dashboard_index req reqd)
   |> Server_route.prefix_get
        (Server_route.Ready_read_on_canonical_host
           { reader = Route_access.Anyone })
-       "/dashboard/"
+       Dashboard_link.under_root
        (fun _state req reqd ->
          let req_path = Http.Request.path req in
          if is_dashboard_spa_deep_link req_path then

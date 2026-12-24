@@ -526,7 +526,7 @@ let run
   (match Server_account_console.unreadable () with
    | None -> ()
    | Some reason ->
-     Log.Server.warn "%s answers 503: %s" Server_account_console.dashboard_path reason);
+     Log.Server.warn "%s answers 503: %s" Dashboard_link.root reason);
   (* The probe of readiness is in the table, and the engine starts only once
      the access is published, below. So the probe reads this promise, which
      is resolved when the one of the engine is. *)

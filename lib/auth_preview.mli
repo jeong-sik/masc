@@ -18,9 +18,9 @@
     Accepts strict host-relative paths validated by
     {!Oidc_login_transaction.Local_path.of_string} (starting with [/], never
     [//], no scheme or backslash). The unified dashboard target
-    ["/dashboard#account"] maps to {!Account_page.console_path}, which passes
+    ["/dashboard#/account"] maps to {!Account_page.console_path}, which passes
     {!Oidc_login_transaction.Local_path} and 303-redirects back to
-    ["/dashboard#account"]. Absent or invalid inputs fall back to
+    ["/dashboard#/account"]. Absent or invalid inputs fall back to
     {!Account_page.console_path}. *)
 val resolve_return_to : string option -> string
 
@@ -48,7 +48,7 @@ val invite_page
     login and no answer of a route. When the session routes do not say whether
     a session is open, the page says so in place of that form. A browser with
     a session goes on to the resolved [return_to] target (defaulting to
-    {!Account_page.console_path}, which redirects to [/dashboard#account]),
+    {!Account_page.console_path}, which redirects to [/dashboard#/account]),
     where the person uses their subscriptions, Keepers and tokens, and signs
     out. When the server does not give the console (a 503 while the dashboard
     bundle cannot be read), the page stays, says so, and offers the sign-out

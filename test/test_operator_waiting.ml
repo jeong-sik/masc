@@ -398,7 +398,7 @@ let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
     match started () with
     | [ [ "-title"; "\\MASC"; "-subtitle"; "\\Question from asker"
         ; "-message"; "\\[urgent] Which way? / When  exactly?"; "-group"; group
-        ; "-open"; "http://127.0.0.1:8935/dashboard/#/work/inbox/ask-1"
+        ; "-open"; "http://127.0.0.1:8935/dashboard#/work/inbox/ask-1"
         ; "-sound"; "default" ] ] -> group
     | starts -> failf "the notice: %s" (String.concat " ; " (List.map (String.concat " ") starts))
   in
@@ -417,7 +417,7 @@ let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
       after argv
     | starts -> failf "%d notices" (List.length starts)
   in
-  let inbox = "http://127.0.0.1:8935/dashboard/#/work/inbox/" in
+  let inbox = "http://127.0.0.1:8935/dashboard#/work/inbox/" in
   check string "a held tool call" (inbox ^ "one?source=tool_approval")
     (opened
        (Waiting.Held_tool_call

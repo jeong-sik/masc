@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; The addresses of dashboard screens that the server, the terminal and the
+;; command line hand out. It sits below all three.
+
+(library
+ (name dashboard_link)
+ (public_name masc.dashboard_link)
+ (libraries uri))

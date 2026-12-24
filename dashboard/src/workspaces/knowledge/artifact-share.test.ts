@@ -31,7 +31,7 @@ function revision(number: number, sha256: string) {
 function documentBody(shared: boolean, version: number, latest: { number: number; sha256: string }, omitShare: boolean) {
   const selected = revision(latest.number, latest.sha256)
   return {
-    artifact: { ...selected, id: ID, url: `/dashboard/#/knowledge/artifacts/${ID}` },
+    artifact: { ...selected, id: ID, url: `/dashboard#/knowledge/artifacts/${ID}` },
     content: 'body', revisions: [selected],
     ...(omitShare ? {} : { shared, share_version: version }),
   }

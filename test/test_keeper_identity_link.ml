@@ -5,7 +5,7 @@
 open Masc
 
 let keeper = "vin"
-let public_base path = Some ("https://masc.test/dashboard/#" ^ path)
+let public_base screen = Some ("https://masc.test" ^ Dashboard_link.path screen)
 
 let rec remove_tree path =
   match Unix.lstat path with
@@ -71,14 +71,6 @@ let refused_as_caller_error result =
   | Tool_result.Failed Tool_result.Policy_rejection -> ()
   | _ -> Alcotest.failf "expected a Policy_rejection, got %s" result.Keeper_tool_execution.raw_output
 
-let test_the_route_is_the_dashboards () =
-  Alcotest.(check string) "plain name"
-    "/keepers/vin/config?section=oauth&provider=slack"
-    (Keeper_identity_link.dashboard_path ~keeper_name:"vin" ~provider_id:"slack");
-  Alcotest.(check string) "a name is one path segment"
-    "/keepers/a%20b%2Fc/config?section=oauth&provider=slack"
-    (Keeper_identity_link.dashboard_path ~keeper_name:"a b/c" ~provider_id:"slack")
-
 let test_lists_every_declared_service () =
   with_workspace @@ fun config ->
   let fields = data (call config (`Assoc [])) in
@@ -121,7 +113,7 @@ let test_one_service_says_what_attaching_takes () =
   let slack = service "slack" in
   Alcotest.(check string) "oauth" "browser_login" (string_field "sign_in" slack);
   Alcotest.(check string) "the full link"
-    "https://masc.test/dashboard/#/keepers/vin/config?section=oauth&provider=slack"
+    "https://masc.test/dashboard#/keepers/vin/config?section=oauth&provider=slack"
     (string_field "dashboard_url" slack);
   Alcotest.(check bool) "not attached" true (field "attached" slack = `Bool false);
   Alcotest.(check string) "no credential" "none"
@@ -185,9 +177,7 @@ let test_refuses_unknown_and_malformed () =
 let () =
   Alcotest.run "keeper_identity_link"
     [ ( "link"
-      , [ Alcotest.test_case "the route is the dashboard's keeperToolsPath" `Quick
-            test_the_route_is_the_dashboards
-        ; Alcotest.test_case "lists every declared service in a fresh workspace" `Quick
+      , [ Alcotest.test_case "lists every declared service in a fresh workspace" `Quick
             test_lists_every_declared_service
         ; Alcotest.test_case "an attached catalog and a switch move a service" `Quick
             test_attached_and_turned_off_move_groups

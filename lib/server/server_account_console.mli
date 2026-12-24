@@ -30,17 +30,14 @@
     - [GET /favicon.ico] and [GET /favicon.svg]: {!Server_routes_http_pages.favicon_svg}
       with [content-security-policy: default-src 'none'].
     - [GET /accounts/console]: redirects [303 See Other] to
-      [/dashboard#account] with [cache-control: no-store] and
+      [/dashboard#/account] with [cache-control: no-store] and
       [referrer-policy: same-origin], keeping bookmarked console links working.
       No other path under [/accounts/console/] is registered here. *)
 
 (** [/accounts/console]. Kept for backwards-compatible redirects and callers. *)
 val page_path : string
 
-(** [/dashboard]. *)
-val dashboard_path : string
-
-(** [/dashboard#account], the redirect target of {!page_path}. *)
+(** [/dashboard#/account], the redirect target of {!page_path}. *)
 val console_redirect_target : string
 
 (** Strict zero-inline-script content security policy of the served

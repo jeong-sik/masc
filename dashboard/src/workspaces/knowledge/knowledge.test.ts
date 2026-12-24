@@ -1230,7 +1230,7 @@ describe('workspaces/knowledge', () => {
       counts: [{ kind: 'UNSUPPORTED_LINK', count: 1 }, { kind: 'BROKEN_LINK', count: 1 }],
       duplicateTitleCandidates,
       findings: [
-        { kind: 'UNSUPPORTED_LINK', subject: 'study-rocq', page: 'study-rocq', file: null, line: 5, target: '/dashboard/#/knowledge/artifacts/artifact-5f2b45304b09a29c0148aea108a73d20', form: 'anchor', reason: null },
+        { kind: 'UNSUPPORTED_LINK', subject: 'study-rocq', page: 'study-rocq', file: null, line: 5, target: '/dashboard#/knowledge/artifacts/artifact-5f2b45304b09a29c0148aea108a73d20', form: 'anchor', reason: null },
         { kind: 'BROKEN_LINK', subject: 'page-a', page: 'page-a', file: null, line: 8, target: 'gone.md', form: null, reason: null },
       ],
     })

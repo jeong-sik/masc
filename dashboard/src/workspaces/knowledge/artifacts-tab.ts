@@ -47,7 +47,6 @@ import {
 import {
   fetchPublishedArtifactGql,
   mapPublishedArtifactFormat,
-  type PublishedArtifact,
 } from '../../api/published-artifacts'
 import {
   authSession,
@@ -103,22 +102,6 @@ import {
 import { ROUTE, entityPath } from '../../routes/paths'
 
 import { readPublishedArtifactsList, type ArtifactListBundle } from './artifact-observations'
-
-function toPublishedArtifactWire(item: PublishedArtifactItem): PublishedArtifact {
-  return {
-    id: item.id,
-    revision: item.revision,
-    title: item.title,
-    summary: item.summary,
-    format: item.format,
-    author: item.author,
-    created_at: item.createdAt,
-    task_id: item.taskId,
-    goal_id: item.goalId,
-    url: `/dashboard/#/knowledge/artifacts/${item.id}`,
-    body: { _blob: { sha256: item.sha256 } },
-  }
-}
 
 type HtmlHydrationState =
   | { readonly key: string; readonly kind: 'ready'; readonly result: SandboxedHtmlMediaHydrationResult }
@@ -482,12 +465,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const resolveCheckState = useCallback((item: PublishedArtifactItem): ArtifactCheckState | null => {
     if (!checksList || !item.sha256) return null
-    return resolveArtifactCheck(toPublishedArtifactWire(item), checksList)
+    return resolveArtifactCheck(item, checksList)
   }, [checksList])
 
   const toggleCheck = useCallback(async (item: PublishedArtifactItem) => {
     if (!canManageWorkspaceContent(authSession.peek()) || !checksList || !item.sha256) return
-    const state = resolveArtifactCheck(toPublishedArtifactWire(item), checksList)
+    const state = resolveArtifactCheck(item, checksList)
     if (state.kind !== 'known') {
       pushShellToast(state.message, 'warning')
       return
@@ -495,7 +478,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const nextChecked = !(state.check?.checked ?? false)
     setTogglingCheckId(item.id)
     try {
-      const updated = await setArtifactCheck(toPublishedArtifactWire(item), state.check, nextChecked)
+      const updated = await setArtifactCheck(item, state.check, nextChecked)
       if (!mountedRef.current) return
       setChecksList((prev) => {
         if (!prev) return prev

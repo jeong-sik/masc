@@ -1050,7 +1050,7 @@ describe('ArtifactsTab external sharing', () => {
     revisions: unknown[],
     share = { shared: false, version: 0 },
   ) => ({
-    artifact: { ...artifact, url: `/dashboard/#/knowledge/artifacts/${artifact.id}` },
+    artifact: { ...artifact, url: `/dashboard#/knowledge/artifacts/${artifact.id}` },
     content, revisions, shared: share.shared, share_version: share.version,
   })
 
@@ -1080,7 +1080,7 @@ describe('ArtifactsTab external sharing', () => {
     const newest = revisionOf(artId, 2, NEWEST_SHA)
     const server = { shared: false, version: 4 }
     const document = (selected: typeof older) => ({
-      artifact: { ...selected, url: `/dashboard/#/knowledge/artifacts/${artId}` },
+      artifact: { ...selected, url: `/dashboard#/knowledge/artifacts/${artId}` },
       content: `revision ${selected.revision}`, revisions: [newest, older],
       shared: server.shared, share_version: server.version,
     })
@@ -1130,7 +1130,7 @@ describe('ArtifactsTab external sharing', () => {
     let release = () => {}
     const hold = new Promise<void>((resolve) => { release = resolve })
     const document = (selected: typeof older) => ({
-      artifact: { ...selected, url: `/dashboard/#/knowledge/artifacts/${artId}` },
+      artifact: { ...selected, url: `/dashboard#/knowledge/artifacts/${artId}` },
       content: `revision ${selected.revision}`, revisions: [newest, older],
       shared: server.shared, share_version: server.version,
     })

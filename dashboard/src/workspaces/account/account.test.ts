@@ -169,7 +169,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(gate?.querySelector('form')).toBeNull()
     const link = gate?.querySelector('[data-testid="account-oauth-signin-link"]') as HTMLAnchorElement | null
     expect(link).not.toBeNull()
-    expect(link?.getAttribute('href')).toBe('/?return_to=%2Fdashboard%23account')
+    expect(link?.getAttribute('href')).toBe('/?return_to=%2Fdashboard%23%2Faccount')
     expect(link?.getAttribute('data-oauth-providers')).toBe('google,github')
     // A signed-out session reads no provider accounts.
     expect(container.querySelector('[data-testid="account-provider-accounts"]')).toBeNull()

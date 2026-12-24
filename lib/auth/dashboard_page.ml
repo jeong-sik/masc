@@ -12,11 +12,10 @@ let name = function
 ;;
 
 let query_key = "page"
-let dashboard_path = "/dashboard"
 
 let path = function
-  | Home -> dashboard_path
-  | Patchbay -> dashboard_path ^ "#/lanes?view=patchbay"
+  | Home -> Dashboard_link.root
+  | Patchbay -> Dashboard_link.(path Patchbay)
 ;;
 
 let link_path page ~code =

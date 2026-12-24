@@ -41,7 +41,7 @@ masc dashboard
 - **이 컴퓨터에서만 됩니다.** 링크는 `127.0.0.1`이나 `localhost` 주소에서만
   열립니다. 터널이나 다른 호스트 이름으로 열면 서버가 거절합니다. 그때는 초대로
   로그인합니다.
-- **명령 없이.** `http://127.0.0.1:8935/dashboard#account`를 열고
+- **명령 없이.** `http://127.0.0.1:8935/dashboard#/account`를 열고
   `.masc/auth/local-operator.key`의 내용을 Local operator key 칸에 붙여 넣습니다.
 
 ## 터미널 UI

@@ -4457,25 +4457,34 @@ export type SecretScope = 'keeper' | 'shared'
 export interface SavedSecret {
   readonly scope: SecretScope
   readonly name: string
+  /** A `reference` is a line of the scope's `refs.toml`, and only that file takes it away. */
+  readonly source: 'file' | 'reference'
 }
 
-function decodeSavedSecrets(raw: unknown): readonly SavedSecret[] {
+export interface SavedSecrets {
+  readonly secrets: readonly SavedSecret[]
+  /** Why the server refuses to give the Keeper its secrets now. The names are listed all the same. */
+  readonly refusal: string | null
+}
+
+function decodeSavedSecrets(raw: unknown): SavedSecrets {
   const projection = isRecord(raw) && isRecord(raw.secret_projection) ? raw.secret_projection : null
-  if (projection === null || !Array.isArray(projection.effective_roots)) throw new Error('Expected the saved secrets')
-  if (typeof projection.error === 'string') throw new Error(projection.error)
-  return projection.effective_roots.flatMap((root: unknown): readonly SavedSecret[] => {
-    if (!isRecord(root) || !Array.isArray(root.env_names)) throw new Error('Expected the names of a scope')
-    const { scope } = root
-    if (scope !== 'keeper' && scope !== 'shared') throw new Error('Expected a known scope')
-    return root.env_names.map((name: unknown) => {
+  if (projection === null || !Array.isArray(projection.saved_env)) throw new Error('Expected the saved secrets')
+  return {
+    refusal: typeof projection.error === 'string' ? projection.error : null,
+    secrets: projection.saved_env.map((row: unknown): SavedSecret => {
+      if (!isRecord(row)) throw new Error('Expected a saved secret')
+      const { scope, name, source } = row
+      if (scope !== 'keeper' && scope !== 'shared') throw new Error('Expected a known scope')
+      if (source !== 'file' && source !== 'reference') throw new Error('Expected a known source')
       if (typeof name !== 'string') throw new Error('Expected the name of a secret')
-      return { scope, name }
-    })
-  })
+      return { scope, name, source }
+    }),
+  }
 }
 
-export function fetchKeeperSecretsApi(keeper: string, signal?: AbortSignal): Promise<Result<readonly SavedSecret[], ApiError>> {
-  return apiGet<readonly SavedSecret[]>(`/api/v1/keepers/${encodeURIComponent(keeper)}/composite`, {
+export function fetchKeeperSecretsApi(keeper: string, signal?: AbortSignal): Promise<Result<SavedSecrets, ApiError>> {
+  return apiGet<SavedSecrets>(`/api/v1/keepers/${encodeURIComponent(keeper)}/composite`, {
     signal,
     cache: 'no-store',
     timeoutMs: DEFAULT_GET_TIMEOUT_MS,
@@ -4489,8 +4498,8 @@ export function mutateKeeperSecretApi(
   payload:
     | { readonly action: 'set_env'; readonly scope: SecretScope; readonly name: string; readonly value: string }
     | { readonly action: 'delete_env'; readonly scope: SecretScope; readonly name: string },
-): Promise<Result<readonly SavedSecret[], ApiError>> {
-  return apiMutate<readonly SavedSecret[]>(
+): Promise<Result<SavedSecrets, ApiError>> {
+  return apiMutate<SavedSecrets>(
     'POST',
     `/api/v1/keepers/${encodeURIComponent(keeper)}/secrets`,
     payload,

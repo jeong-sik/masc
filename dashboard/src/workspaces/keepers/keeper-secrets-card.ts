@@ -4,18 +4,18 @@ import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
-import { fetchKeeperSecretsApi, mutateKeeperSecretApi, type SavedSecret, type SecretScope } from './keepers-api'
+import { fetchKeeperSecretsApi, mutateKeeperSecretApi, type SavedSecret, type SavedSecrets, type SecretScope } from './keepers-api'
 
 const SCOPE_NAME: Readonly<Record<SecretScope, string>> = { keeper: '이 Keeper만', shared: '모든 Keeper' }
 
-const rowKey = ({ scope, name }: SavedSecret): string => `${scope}:${name}`
+const rowKey = ({ scope, name, source }: SavedSecret): string => `${source}:${scope}:${name}`
 
 export function KeeperSecretsCard({ keeperName, mayChange }: {
   readonly keeperName: string
   /** Asks the session again at the press: it can change while the card is open. */
   readonly mayChange: () => boolean
 }) {
-  const [saved, setSaved] = useState<readonly SavedSecret[] | null>(null)
+  const [saved, setSaved] = useState<SavedSecrets | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
   /** The server keeps no secret for a Keeper that never ran: it answers 404 to the read and to a save. */
   const [neverRan, setNeverRan] = useState(false)
@@ -43,20 +43,20 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
     }
   }, [keeperName])
 
-  const send = async (key: string, payload: Parameters<typeof mutateKeeperSecretApi>[1]): Promise<readonly SavedSecret[] | null> => {
+  const send = async (key: string, payload: Parameters<typeof mutateKeeperSecretApi>[1]): Promise<boolean> => {
     const startEpoch = currentSessionEpoch()
     setBusy(key)
     setError(null)
     try {
       const res = await mutateKeeperSecretApi(keeperName, payload)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !mayChange()) return null
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !mayChange()) return false
       if (!res.ok) {
         setError(`${payload.name}: ${res.error.message}`)
-        return null
+        return false
       }
       setSaved(res.value)
       setReadError(null)
-      return res.value
+      return true
     } finally {
       if (mountedRef.current) setBusy(null)
     }
@@ -69,18 +69,14 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
       setError('환경변수 이름과 값을 입력하세요.')
       return
     }
-    if (await send('save', { action: 'set_env', scope, name: trimmed, value }) === null) return
+    if (!await send('save', { action: 'set_env', scope, name: trimmed, value })) return
     setName('')
     setValue('')
   }
 
   const remove = async (secret: SavedSecret) => {
     if (busy !== null || !mayChange()) return
-    const left = await send(rowKey(secret), { action: 'delete_env', ...secret })
-    if (left === null) return
-    // The server deletes the saved file. A name that a 1Password reference gives stays.
-    if (left.some((other) => rowKey(other) === rowKey(secret))) setError(`${secret.name}: 1Password 참조로 받는 값이라 서버의 refs.toml에서 지워야 합니다.`)
-    else nameRef.current?.focus()
+    if (await send(rowKey(secret), { action: 'delete_env', scope: secret.scope, name: secret.name })) nameRef.current?.focus()
   }
 
   if (neverRan) {
@@ -94,16 +90,21 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
     <div className="kp-card-head"><h3>시크릿</h3></div>
     <p className="kp-roster-sub kp-wrap-text">환경변수로 넣어 줍니다. 저장한 값은 다시 표시되지 않습니다.</p>
     ${readError !== null && html`<div className="ap-error" role="alert">저장된 이름을 읽지 못했습니다. ${readError}</div>`}
-    ${saved !== null && saved.length > 0 && html`
+    ${saved !== null && saved.refusal !== null && html`<div className="ap-error" role="alert">시크릿을 읽지 못해 이 Keeper의 명령이 실행되지 않습니다. ${saved.refusal}</div>`}
+    ${saved !== null && saved.secrets.length > 0 && html`
       <ul className="kp-secret-list" aria-label="저장된 시크릿">
-        ${saved.map((secret) => html`
+        ${saved.secrets.map((secret) => html`
           <li key=${rowKey(secret)}>
             <code>${secret.name}</code>
             <span className="kp-roster-sub">${SCOPE_NAME[secret.scope]}</span>
-            <button type="button" className="btn-ghost btn-sm" aria-disabled=${busy !== null} aria-label=${`${secret.name} 삭제 (${SCOPE_NAME[secret.scope]})`}
-              onClick=${() => void remove(secret)}>
-              ${busy === rowKey(secret) ? '삭제 중…' : '삭제'}
-            </button>
+            ${secret.source === 'reference'
+              ? html`<span className="kp-roster-sub">1Password · refs.toml에서 관리</span>`
+              : html`
+                <button type="button" className="btn-ghost btn-sm" aria-disabled=${busy !== null} aria-label=${`${secret.name} 삭제 (${SCOPE_NAME[secret.scope]})`}
+                  onClick=${() => void remove(secret)}>
+                  ${busy === rowKey(secret) ? '삭제 중…' : '삭제'}
+                </button>
+              `}
           </li>
         `)}
       </ul>

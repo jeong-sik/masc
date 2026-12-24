@@ -637,17 +637,53 @@ let test_dashboard_status_redacts_values () =
        (json_string "status" base_projection);
      Alcotest.(check int) "base env count" 1
        (json_int "env_count" base_projection);
-     Alcotest.(check (pair string (list string))) "names every Keeper gets"
-       ("shared", [ "SECOND_SERVICE_TOKEN" ])
-       (json_string "scope" base_projection, json_string_list "env_names" base_projection);
-     Alcotest.(check (pair string (list string))) "names this Keeper gets"
-       ("keeper", [ "SERVICE_TOKEN" ])
-       (json_string "scope" keeper_projection, json_string_list "env_names" keeper_projection);
      Alcotest.(check int) "keeper env count" 1
        (json_int "env_count" keeper_projection);
      Alcotest.(check int) "keeper file count" 1
        (json_int "file_count" keeper_projection)
    | _ -> Alcotest.fail "expected exactly base and keeper projections")
+;;
+
+let test_dashboard_status_names_what_is_saved_when_a_value_is_refused () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let shared = base_secret_root_default ~base in
+  let own = secret_root_default ~base ~keeper_name:"acme-sandbox" in
+  let env root name = Filename.concat (Filename.concat root "env") name in
+  write_file (env shared "SERVICE_TOKEN") "from_file";
+  write_file (Filename.concat shared "refs.toml")
+    "[env]\nSERVICE_TOKEN = \"op://vault/item/token\"\n";
+  write_file (env own "OWN_TOKEN") "own";
+  let status () =
+    Keeper_secret_projection.dashboard_status_json ~base_path:base ~keeper_name:"acme-sandbox"
+  in
+  let saved json =
+    json_list "saved_env" json
+    |> List.map (fun row ->
+      json_string "scope" row, json_string "name" row, json_string "source" row)
+  in
+  let rows = Alcotest.(list (triple string string string)) in
+  let refused = status () in
+  Alcotest.(check string) "one name in both places is refused" "error"
+    (json_string "status" refused);
+  Alcotest.check rows "every name is still listed"
+    [ "shared", "SERVICE_TOKEN", "file"
+    ; "shared", "SERVICE_TOKEN", "reference"
+    ; "keeper", "OWN_TOKEN", "file"
+    ]
+    (saved refused);
+  (match
+     Keeper_secret_projection.delete_env_entry
+       ~base_path:base
+       ~keeper_name:"acme-sandbox"
+       ~scope:Keeper_secret_projection.Shared_secret
+       ~name:"SERVICE_TOKEN"
+   with
+   | Ok () -> ()
+   | Error msg -> Alcotest.fail msg);
+  Alcotest.check rows "deleting removes the file and leaves the reference"
+    [ "shared", "SERVICE_TOKEN", "reference"; "keeper", "OWN_TOKEN", "file" ]
+    (saved (status ()))
 ;;
 
 let test_dashboard_status_reports_projection_error () =
@@ -1143,6 +1179,8 @@ let () =
             test_dashboard_status_absent_root
         ; Alcotest.test_case "dashboard status redacts values" `Quick
             test_dashboard_status_redacts_values
+        ; Alcotest.test_case "dashboard status names what is saved when a value is refused" `Quick
+            test_dashboard_status_names_what_is_saved_when_a_value_is_refused
         ; Alcotest.test_case "dashboard status reports projection error" `Quick
             test_dashboard_status_reports_projection_error
         ; Alcotest.test_case "set/delete env entry updates projection" `Quick

@@ -381,27 +381,29 @@ describe('Keeper connections', () => {
     expect(document.activeElement).toBe(save)
   })
 
-  it('deletes a saved secret from its own row, in the scope it is saved in', async () => {
-    const root = (scope: string, env_names: readonly string[]) => ({ scope, env_names })
-    const answer = (shared: readonly string[], own: readonly string[]) => ({
-      secret_projection: { error: null, effective_roots: [root('shared', shared), root('keeper', own)] },
-    })
+  it('deletes a saved secret from its own row, and still can while the server refuses to give the Keeper its secrets', async () => {
+    const row = (scope: string, name: string, source = 'file') => ({ scope, name, source })
+    const reference = row('shared', 'TOKEN', 'reference')
+    const own = row('keeper', 'TOKEN')
+    const answer = (error: string | null, saved_env: readonly unknown[]) => ({ secret_projection: { error, saved_env } })
     const writes: unknown[] = []
     const view = setup((url, init) => {
-      if (url.endsWith('/composite')) return json(answer(['TOKEN', 'FROM_REFERENCE'], ['TOKEN']))
+      if (url.endsWith('/composite')) return json(answer('TOKEN is both a file and a reference', [row('shared', 'TOKEN'), reference, own]))
       if (!url.endsWith('/secrets')) return json({ providers: [] })
       writes.push(JSON.parse(String(init?.body)))
-      return json({ ok: true, ...answer(['FROM_REFERENCE'], ['TOKEN']) })
+      // The delete worked. Another value the server cannot read does not turn it into a failure.
+      return json({ ok: true, ...answer('another value is not read', [reference, own]) })
     })
     const rows = within(await view.findByRole('list', { name: '저장된 시크릿' }))
+    expect(view.getByText(/TOKEN is both a file and a reference/).getAttribute('role')).toBe('alert')
+    // The reference has no delete: only refs.toml takes it away.
+    expect(rows.getAllByRole('listitem')).toHaveLength(3)
+    expect(rows.getAllByRole('button')).toHaveLength(2)
+
     fireEvent.click(rows.getByRole('button', { name: 'TOKEN 삭제 (모든 Keeper)' }))
-    await waitFor(() => expect(rows.queryByRole('button', { name: 'TOKEN 삭제 (모든 Keeper)' })).toBeNull())
+    await waitFor(() => expect(rows.getAllByRole('listitem')).toHaveLength(2))
     expect(writes).toEqual([{ action: 'delete_env', scope: 'shared', name: 'TOKEN' }])
     expect(rows.getByRole('button', { name: 'TOKEN 삭제 (이 Keeper만)' })).toBeTruthy()
-
-    // The server answers ok for a name that a reference gives, and the name stays.
-    fireEvent.click(rows.getByRole('button', { name: 'FROM_REFERENCE 삭제 (모든 Keeper)' }))
-    expect((await view.findByText(/^FROM_REFERENCE: /)).getAttribute('role')).toBe('alert')
   })
 
   it('offers no secret form for a Keeper the server has no record of', async () => {
@@ -421,7 +423,7 @@ describe('Keeper connections', () => {
       }
       // The Slack guests card reads its own list; only the switch is refused.
       if (url.includes('/slack-guests')) return json({ grants: [], invitations: [], owner: { state: 'unregistered' } })
-      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, effective_roots: [] } })
+      if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
       return json({ error: { message: 'switch refused' } }, 400)
     })
     fireEvent.click(await view.findByRole('button', { name: 'GitHub 끄기' }))

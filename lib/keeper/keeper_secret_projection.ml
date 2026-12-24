@@ -522,13 +522,38 @@ let secret_root_json loaded =
   in
   `Assoc
     [ "root", `String loaded.info.root
-    ; "scope", `String (secret_scope_to_string loaded.info.scope)
-    ; "env_names", json_string_list (List.map fst loaded.env_entries)
     ; "status", `String status
     ; "configured", `Bool loaded.configured
     ; "env_count", `Int (List.length loaded.env_entries)
     ; "file_count", `Int (List.length loaded.file_entries)
     ]
+;;
+
+(* The names a scope holds, read without any value. A value that cannot be
+   read must not hide its name: deleting that name is the way out of the
+   failure. What is not listed here is what [load_secret_root] refuses, and
+   that refusal is the [error] beside this list. *)
+let saved_env_json { root; scope } =
+  let ( let* ) = Result.bind in
+  let files =
+    let env_root = Filename.concat root "env" in
+    let* (_ : Unix.stats) = reject_symlink ~kind:File_source root in
+    let* (_ : Unix.stats) = reject_symlink ~kind:Env_source env_root in
+    list_dir_sorted env_root
+  in
+  let references = if path_exists root then load_scope_refs root else Ok [] in
+  let rows source names =
+    List.map
+      (fun name ->
+         `Assoc
+           [ "scope", `String (secret_scope_to_string scope)
+           ; "name", `String name
+           ; "source", `String source
+           ])
+      names
+  in
+  rows "file" (List.filter valid_env_name (Result.value files ~default:[]))
+  @ rows "reference" (List.map fst (Result.value references ~default:[]))
 ;;
 
 type dashboard_secret_status =
@@ -545,6 +570,7 @@ let dashboard_secret_status_to_string = function
 
 let status_json
       ~root
+      ~saved_env
       ~effective_roots
       ~status
       ~configured
@@ -557,6 +583,7 @@ let status_json
     [ "status", `String (dashboard_secret_status_to_string status)
     ; "configured", `Bool configured
     ; "root", `String root
+    ; "saved_env", `List saved_env
     ; "effective_roots", `List (List.map secret_root_json effective_roots)
     ; "env_count", `Int (List.length env_names)
     ; "file_count", `Int (List.length file_entries)
@@ -570,10 +597,12 @@ let status_json
 
 let dashboard_status_json ~base_path ~keeper_name =
   let { root; scope = _ } = secret_root_info ~base_path ~keeper_name in
+  let saved_env = List.concat_map saved_env_json (secret_roots ~base_path ~keeper_name) in
   match load_secret_roots ~base_path ~keeper_name with
   | Error err ->
     status_json
       ~root
+      ~saved_env
       ~effective_roots:[]
       ~status:Read_error
       ~configured:true
@@ -605,6 +634,7 @@ let dashboard_status_json ~base_path ~keeper_name =
     in
     status_json
       ~root
+      ~saved_env
       ~effective_roots:roots
       ~status
       ~configured:(any_configured roots)

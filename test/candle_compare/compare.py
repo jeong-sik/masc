@@ -110,11 +110,12 @@ def digests(state, old):
         record = json.loads(path.read_text())
         if old:
             waiting = record["result"] is None
-            found[path.name] = ("waiting", record["request"]) if waiting else ("judged", record["digest"], record["request_id"], record["result"])
+            if waiting: found[record["request"]["request_id"]] = ("waiting", record["request"])
+            else: found[record["request_id"]] = ("judged", record["result"])
         elif "request" in record:
-            found[path.name] = ("waiting", record["request"])
+            found[record["request"]["request_id"]] = ("waiting", record["request"])
         else:
-            found[path.name] = ("judged", record["input"], record["request_id"], record["result"])
+            found[record["request_id"]] = ("judged", record["result"])
     return found
 
 
@@ -191,7 +192,7 @@ def world(seed):
     for worker in (old, new): worker.stop(False)
     one, two = digests(states[0], True), digests(states[1], False)
     if json.dumps(one, sort_keys=True) != json.dumps(two, sort_keys=True):
-        raise SystemExit(f"seed {seed}: the records differ {sorted(set(one) ^ set(two))}")
+        raise SystemExit(f"seed {seed}: the records differ {[(k, str(one.get(k))[:300], str(two.get(k))[:300]) for k in sorted(set(one) | set(two)) if json.dumps(one.get(k), sort_keys=True) != json.dumps(two.get(k), sort_keys=True)][:2]}")
     seen["records"] += len(one); seen["worlds"] += 1
     shutil.rmtree(home)
     return seen

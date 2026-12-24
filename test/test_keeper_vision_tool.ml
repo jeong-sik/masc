@@ -134,8 +134,10 @@ let store_image meta bytes =
   let store_dir =
     Vt.vision_store_dir ~keeper_name:meta.Masc.Keeper_meta_contract.name ()
   in
-  match Store.store ~auto_prune:false ~dir:store_dir bytes with
-  | Ok handle -> Store.to_string handle
+  let handle = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  Fs_compat.mkdir_p store_dir;
+  match Fs_compat.save_file_atomic (Filename.concat store_dir handle) bytes with
+  | Ok () -> handle
   | Error msg -> failwith msg
 
 let artifact_args ?media_type artifact =

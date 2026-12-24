@@ -20,7 +20,6 @@
   keeper_mcp_image_preview
   keeper_raster_payload
   keeper_message_wire_value
-  keeper_checkpoint_read_observation
   keeper_turn_checkpoint
   hitl_summary_flow_outcome
   hitl_summary_flow_prepare

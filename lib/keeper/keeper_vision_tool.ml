@@ -136,9 +136,6 @@ let vision_store_suffix = ".vision"
 let vision_store_dir ?base_path ~keeper_name () =
   Filename.concat (vision_keepers_dir ?base_path ()) (keeper_name ^ vision_store_suffix)
 
-let frames_dir ?base_path ~keeper_name () =
-  Store.frames_dir ~dir:(vision_store_dir ?base_path ~keeper_name ())
-
 let run_artifact_job ~label f =
   match Domain_pool_ref.get () with
   | None -> Eio_guard.run_in_systhread ~label f

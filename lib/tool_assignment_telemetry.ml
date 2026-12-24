@@ -77,52 +77,6 @@ let event_to_json = function
         ; ("timestamp", `Float timestamp)
         ]
 
-let event_of_json json : (tool_event, string) Result.t =
-  try
-    match Json_util.get_string_with_default json ~key:"event_type" ~default:"" with
-    | "Assigned" ->
-        let string_list field =
-          (match Json_util.get_array json field with
-           | Some (`List items) -> items
-           | _ -> [])
-          |> List.filter_map (function `String s -> Some s | _ -> None)
-        in
-        Ok
-          (Assigned
-             { assignment_id = Json_util.get_string_with_default json ~key:"assignment_id" ~default:""
-             ; agent_id = Json_util.get_string_with_default json ~key:"agent_id" ~default:""
-             ; profile = Json_util.get_string_with_default json ~key:"profile" ~default:""
-             ; tool_list = string_list "tool_list"
-             ; config_hash = Json_util.get_string_with_default json ~key:"config_hash" ~default:""
-             ; reason = Json_util.get_string_with_default json ~key:"reason" ~default:""
-             ; timestamp = Json_util.get_float json "timestamp" |> Option.value ~default:0.0
-             })
-    | "Called" ->
-        let source = Json_util.get_string_with_default json ~key:"source" ~default:"" in
-        Ok
-          (Called
-             { assignment_id = Json_util.get_string_with_default json ~key:"assignment_id" ~default:""
-             ; tool_name = Json_util.get_string_with_default json ~key:"tool_name" ~default:""
-             ; arguments_hash = Json_util.get_string_with_default json ~key:"arguments_hash" ~default:""
-             ; source
-             ; timestamp = Json_util.get_float json "timestamp" |> Option.value ~default:0.0
-             })
-    | "Completed" ->
-        let error_kind =
-          Option.bind (Json_util.get_string json "error_kind") error_kind_of_string
-        in
-        Ok
-          (Completed
-             { assignment_id = Json_util.get_string_with_default json ~key:"assignment_id" ~default:""
-             ; tool_name = Json_util.get_string_with_default json ~key:"tool_name" ~default:""
-             ; success = Json_util.get_bool json "success" |> Option.value ~default:false
-             ; duration_ms = Json_util.get_float json "duration_ms" |> Option.value ~default:0.0
-             ; error_kind
-             ; timestamp = Json_util.get_float json "timestamp" |> Option.value ~default:0.0
-             })
-    | other -> Error (Printf.sprintf "unknown event_type: %s" other)
-  with Yojson.Safe.Util.Type_error (msg, _) -> Error msg
-
 (* ── In-memory state ──────────────────────────────────── *)
 
 module Assignment_by_agent = Set_util.StringMap
@@ -156,39 +110,6 @@ type active_runtime = {
 
 let activate (runtime : runtime_state) store : active_runtime =
   { epoch = runtime.epoch; store; assignments = runtime.assignments }
-
-let record_failure_metric ?(delta = 1.0) ~site () =
-  Otel_metric_store.inc_counter Otel_metric_store.metric_tool_assignment_telemetry_failures
-    ~labels:[ ("site", site) ] ~delta ()
-
-let observe_failure ~site ~error =
-  record_failure_metric ~site ();
-  Log.Telemetry.warn "tool_assignment_telemetry failure: site=%s error=%s"
-    site error
-
-type failure_acc = {
-  count : int;
-  first_error : string option;
-}
-
-let create_failure_acc () = { count = 0; first_error = None }
-
-let add_decode_failure acc error =
-  {
-    count = acc.count + 1;
-    first_error =
-      (match acc.first_error with
-       | Some _ as first_error -> first_error
-       | None -> Some error);
-  }
-
-let observe_decode_failures ~site acc =
-  if acc.count > 0 then (
-    record_failure_metric ~site ~delta:(float_of_int acc.count) ();
-    let first_error = Option.value ~default:"unknown" acc.first_error in
-    Log.Telemetry.warn
-      "tool_assignment_telemetry failures: site=%s count=%d first_error=%s"
-      site acc.count first_error)
 
 (* ── Store lifecycle ──────────────────────────────────── *)
 
@@ -338,69 +259,6 @@ let emit_completed
 
 let find_latest_assignment_id ~agent_id : assignment_id option =
   Assignment_by_agent.find_opt agent_id (Atomic.get runtime_state).assignments
-
-let read_recent ~n : (tool_event list, string) Result.t =
-  try
-    let runtime = get_or_create_runtime () in
-    let jsons = Dated_jsonl.read_recent runtime.store n in
-    let events, decode_failures =
-      List.fold_left
-        (fun (events, failures) json ->
-          match event_of_json json with
-          | Ok event -> event :: events, failures
-          | Error error -> events, add_decode_failure failures error)
-        ([], create_failure_acc ())
-        jsons
-    in
-    observe_decode_failures ~site:"read_recent_decode" decode_failures;
-    (* Dated_jsonl returns oldest-first; consing above produces newest-first. *)
-    Ok events
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn ->
-      let error = Stdlib.Printexc.to_string exn in
-      observe_failure ~site:"read_recent_exception" ~error;
-      Error error
-
-let rebuild_assignment_index store =
-  let rebuilt = ref Assignment_by_agent.empty in
-  let decode_failures = ref (create_failure_acc ()) in
-  Dated_jsonl.iter_all store (fun json ->
-    match event_of_json json with
-    | Ok (Assigned { assignment_id; agent_id; _ }) ->
-      rebuilt := Assignment_by_agent.add agent_id assignment_id !rebuilt
-    | Error error ->
-      decode_failures := add_decode_failure !decode_failures error
-    | Ok (Called _ | Completed _) -> ());
-  !rebuilt, !decode_failures
-
-let rec publish_rebuilt_assignment_index () =
-  let runtime = get_or_create_runtime () in
-  let observed = Atomic.get runtime_state in
-  if observed.epoch <> runtime.epoch
-  then publish_rebuilt_assignment_index ()
-  else (
-    let rebuilt, decode_failures = rebuild_assignment_index runtime.store in
-    let next =
-      {
-        observed with
-        revision = observed.revision + 1;
-        assignments = rebuilt;
-      }
-    in
-    if Atomic.compare_and_set runtime_state observed next
-    then decode_failures
-    else publish_rebuilt_assignment_index ())
-
-let warm_up () : unit =
-  try
-    let decode_failures = publish_rebuilt_assignment_index () in
-    observe_decode_failures ~site:"warm_up_decode" decode_failures
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn ->
-      let error = Stdlib.Printexc.to_string exn in
-      observe_failure ~site:"warm_up_exception" ~error
 
 let reset_for_testing () : unit =
   Cross_context_mutex.with_lock store_lifecycle_lock (fun () ->

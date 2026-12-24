@@ -47,7 +47,7 @@ export function presetRoster(
   return { current, groups, names, canJoin, moves, invalid, creating, reused, unread, label, duty, requires }
 }
 
-type PresetRoster = ReturnType<typeof presetRoster>
+export type PresetRoster = ReturnType<typeof presetRoster>
 
 interface PresetRolesProps {
   roster: PresetRoster

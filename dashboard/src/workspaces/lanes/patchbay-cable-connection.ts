@@ -1,0 +1,149 @@
+/** Plugging a cable from a 내보냄 jack into a 받음 jack, by two presses or by a drag. */
+
+import { useCallback, useMemo, useRef } from 'react'
+import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
+import type { CableFocus } from './patchbay-cable-focus'
+import type { GhostWireState } from './patchbay-cables-svg'
+import { useJackDrag } from './patchbay-jack-drag'
+import {
+  canConnectJacks,
+  createEmptyPatch,
+  newCable,
+  nextUniqueSlug,
+  rejectReasonCode,
+  shortJackLabel,
+  SILENT_JACK_REASON,
+  type GateEvalContext,
+  type PatchbayCable,
+  type PatchbayPatch,
+  type PatchbayUtility,
+} from './patchbay-model'
+import type { RackDraft } from './patchbay-rack-draft'
+import type { RackForms } from './patchbay-rack-forms'
+import { inactiveOutput } from './patchbay-rack-status'
+import type { SignalPreview } from './patchbay-signal-preview'
+
+export interface CableConnectionInput {
+  readonly desk: RackDraft
+  readonly focus: CableFocus
+  readonly forms: RackForms
+  readonly preview: SignalPreview
+  readonly cables: readonly PatchbayCable[]
+  readonly utilities: readonly PatchbayUtility[]
+  readonly gateContext: GateEvalContext
+  readonly isAdmin: boolean
+  readonly peerEnabledPatches: readonly PatchbayPatch[]
+  readonly takenPatchIds: readonly string[]
+  /** Whether something rings each 내보냄 jack, as far as the server says. */
+  readonly producedByJack: ReadonlyMap<string, boolean>
+  /** Why no cable can be started. Null when one can. */
+  readonly blockedReason: string | null
+  readonly groupNameById: ReadonlyMap<string, string>
+  readonly utilById: ReadonlyMap<string, PatchbayUtility>
+  /** Where the shelves are drawn; null while they are not. */
+  readonly chassisEl: HTMLElement | null
+  readonly edit: (updater: (prev: PatchbayPatch) => PatchbayPatch) => void
+  readonly startNew: (patch: PatchbayPatch) => void
+  readonly closePopover: () => void
+  readonly onRefused: (message: string) => void
+}
+
+export function useCableConnection(input: CableConnectionInput) {
+  const {
+    desk, focus, forms, preview, cables, utilities, gateContext, isAdmin, peerEnabledPatches, takenPatchIds,
+    producedByJack, blockedReason, groupNameById, utilById, chassisEl,
+  } = input
+  const { draft } = desk
+  const { armedOutJack, hoveredInJack, pointer, dropCable } = focus
+  const owned = draft?.owned === true
+  const blockedToastRef = useRef<number | null>(null)
+
+  /** Picks up a cable at a 내보냄 jack. Holding a cable changes no patch.
+   *  False when the rack cannot be edited; the reason is then shown. */
+  const begin = (jack: string): boolean => {
+    const reason = inactiveOutput(jack, producedByJack) ? SILENT_JACK_REASON : blockedReason
+    if (reason !== null) {
+      // A toast, and one at a time: the error line above the rack would push
+      // the jacks down under the pointer between two clicks.
+      if (blockedToastRef.current !== null) dismissShellToast(blockedToastRef.current)
+      blockedToastRef.current = pushShellToast(reason, 'info')
+      return false
+    }
+    if (forms.keepBeforeMove()) return false
+    input.closePopover()
+    desk.dropDelete()
+    focus.selectCable(null)
+    forms.setNewPatch(null)
+    forms.putAwayNewGroup()
+    focus.takeCable(jack)
+    return true
+  }
+
+  const check = useCallback(
+    (fromJack: string, toJack: string) => canConnectJacks(fromJack, toJack, utilities, cables, {
+      isAdmin,
+      owned,
+      peerEnabledPatches,
+    }),
+    [utilities, cables, isAdmin, owned, peerEnabledPatches],
+  )
+
+  /** Plugs a cable in. With no patch yet, the cable starts an unsaved one.
+   *  False when the pair is refused; the reason is then shown. */
+  const connect = (fromJack: string, toJack: string): boolean => {
+    if (blockedReason !== null || inactiveOutput(fromJack, producedByJack)) return false
+    const checked = check(fromJack, toJack)
+    if (!checked.ok) {
+      input.onRefused(
+        `${rejectReasonCode(checked.reason)}: ${shortJackLabel(fromJack, groupNameById, utilById)} → ${shortJackLabel(toJack, groupNameById, utilById)}`,
+      )
+      return false
+    }
+    const added = newCable(cables, fromJack, toJack)
+    const patchId = draft?.id ?? nextUniqueSlug('patch', takenPatchIds)
+    if (draft === null) {
+      input.startNew({ ...createEmptyPatch(patchId, patchId), cables: [added] })
+      pushShellToast(`${patchId} 초안을 꺼진 채로 만들었습니다. 패치 활성화 스위치를 켜고 저장하세요.`, 'info')
+    } else {
+      input.edit((prev) => ({ ...prev, cables: [...prev.cables, added] }))
+    }
+    dropCable()
+    focus.selectCable(added.id)
+    preview.flash(added, { id: patchId, cables: [...cables, added], utilities }, gateContext)
+    return true
+  }
+
+  const trackPointer = (clientX: number, clientY: number) => {
+    if (chassisEl === null) return
+    const rect = chassisEl.getBoundingClientRect()
+    focus.setPointer({ x: clientX - rect.left, y: clientY - rect.top })
+  }
+
+  const drag = useJackDrag(armedOutJack, {
+    onStart: (fromJack, clientX, clientY) => {
+      if (!begin(fromJack)) return false
+      trackPointer(clientX, clientY)
+      return true
+    },
+    onMove: trackPointer,
+    onDrop: (fromJack, toJack) => {
+      // A cable released over nothing, or over a jack that refuses it, is put down.
+      if (toJack === null || !connect(fromJack, toJack)) dropCable()
+    },
+    onCancel: dropCable,
+  })
+
+  /** The cable in hand, drawn from its jack to the pointer. */
+  const ghostWire = useMemo<GhostWireState | null>(() => {
+    if (armedOutJack === null) return null
+    const compatible = hoveredInJack === null || check(armedOutJack, hoveredInJack).ok
+    return {
+      fromJack: armedOutJack,
+      pointer,
+      snappedInJack: hoveredInJack !== null && compatible ? hoveredInJack : null,
+      compatible,
+    }
+  }, [armedOutJack, hoveredInJack, pointer, check])
+
+  return { begin, check, connect, trackPointer, drag, ghostWire }
+}

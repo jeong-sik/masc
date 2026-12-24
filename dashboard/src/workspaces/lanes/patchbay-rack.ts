@@ -8,25 +8,11 @@
  * - Distinct A2 receptor (`↓ 받음`) vs emitter (`↑ 내보냄`) sockets + unified bidirectional
  *   Plugin cards (zero duplicate cards, zero cable-over-text overlap inside central corridor).
  * - 1-step Preset Keeper Role Assignment Sheet (`saveKeeperGroup -> setKeeperGroup -> savePatch`).
+ *
+ * The rack puts the pieces together. The patch and its writes live in the `patchbay-rack-*` hooks, what is
+ * drawn of it in the shelves, the bars and the stage view.
  */
 
-import { copyToClipboard } from '../../components/common/copyable-code'
-import { ok } from '../../lib/result'
-import { PopoverMenu, type PopoverMenuControls } from '../../components/primitives/popover-menu'
-import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
-import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
-import { ShellIcon } from '../../shell/icons'
-import { markViewSynced } from '../../core/observer'
-import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { html } from '../../lib/html'
-import { ApprovalRules, approvalSummary, mergeApprovalRules } from './patchbay-approval-rules'
-import { Webhook } from 'lucide-react'
-import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
-import { useCanvasPoke } from './patchbay-canvas-poke'
-import { useWebhookInventory } from './patchbay-webhook-inventory'
-import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
-import type { WizardPatchActionOutcome, WizardPatchActionTarget, WizardPatchTarget, WizardWireOutcome } from './patchbay-trigger-wizard'
-import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import {
   lazy,
   Suspense,
@@ -39,198 +25,117 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type SetStateAction,
-  type SyntheticEvent,
 } from 'react'
-import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
-import type { GoalItem } from '../work/types'
-import { PresetRoles, presetRoster } from './patchbay-preset-roles'
-import { FoldedDiagram, RackDiagram } from './patchbay-diagram-view'
-import { CablePassageLog } from './patchbay-cable-passages'
-import {
-  AI_COVER_EXHAUSTED_NOTE,
-  isAiCoverQuotaExhausted,
-  LaneHeadPopover,
-  LaneHeadTile,
-  tripAiCoverQuotaCircuitBreaker,
-} from './lane-head-tile'
-import {
-  LANE_ARCHETYPE_META,
-  resolvePatchIdentity,
-  type LaneArchetype,
-} from './lane-identity'
-import { PatchbayCablesSvg, type GhostWireState } from './patchbay-cables-svg'
-import type { KeeperNowIndex } from './patchbay-keeper-card'
+import { sessionEpoch } from '../../core/auth'
+import { html } from '../../lib/html'
+import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
+import { pushShellToast } from '../../shell/shell-state'
+import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
-import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
-import { usePatchbayLiveReread } from './patchbay-live'
+import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import type { GoalItem } from '../work/types'
+import { resolvePatchIdentity } from './lane-identity'
+import { addonCard, addonSummary } from './patchbay-addon-strip'
+import { useAiCover } from './patchbay-ai-cover'
+import { ApprovalRules } from './patchbay-approval-rules'
+import { cablesWithActivity, useCableActivity } from './patchbay-cable-activity'
+import { useCableConnection } from './patchbay-cable-connection'
+import { useCableFocus } from './patchbay-cable-focus'
+import { useCableHighlight } from './patchbay-cable-highlight'
+import { CableStrip } from './patchbay-cable-strip'
+import { PatchbayCablesSvg } from './patchbay-cables-svg'
+import { useCanvasPoke } from './patchbay-canvas-poke'
+import { RackDiagram } from './patchbay-diagram-view'
+import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch, type UnsavedPatch } from './patchbay-drafts'
+import { editRights } from './patchbay-edit-rights'
+import { ArmedBar, FlowBar } from './patchbay-flow-bar'
+import { NewGroupBar, NewPatchBar, RenameBar } from './patchbay-form-bars'
+import { memberQualification } from './patchbay-group-qualification'
+import { groupWrites } from './patchbay-group-writes'
+import {
+  DeleteButtons,
+  ModeButton,
+  RackViewButtons,
+  SaveButton,
+  WebhooksButton,
+  type RackView,
+} from './patchbay-header-buttons'
+import { hiddenIn, hiddenModulesByPatch, moduleListItems, withModuleHidden, withoutPatch } from './patchbay-hidden-modules'
+import type { RackJacks } from './patchbay-jack-bay'
+import type { KeeperNowIndex } from './patchbay-keeper-card'
+import {
+  directKeeperNames,
+  inboundCablesTo,
+  keeperCardKeys,
+  seatOccupantsOf,
+  stageRosterOf,
+  wiredKeeperNames,
+  type KeeperCards,
+} from './patchbay-keeper-cards'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
-import { useJackDrag } from './patchbay-jack-drag'
-import { validatePatchSlug } from './patchbay-address'
 import {
   buildFlowSummaryChips,
-  cableFlowStateLabel,
-  formatCableWorkKo,
-  cableTouches,
-  canConnectJacks,
-  createEmptyPatch,
-  describeCableFlow,
-  encodeFilterExpr,
+  cableSignature,
   extractJackModuleKey,
   filterPatchByGoal,
-  cableSignature,
   formatCableRecordKo,
-  humanToolName,
-  isFusionSeat,
-  newCable,
-  nextFreePatchId,
+  formatCableWorkKo,
   nextUniqueSlug,
-  patchFromTemplate,
-  templateDraftId,
-  parseFilterExpr,
-  cableDelivery,
-  bringsOwnerMentions,
-  carriesConnector,
-  parseInJack,
   parseOutJack,
-  patchRequiresOperatorAuthority,
-  rejectReasonCode,
-  removeUtilityFromPatch,
-  removeWalkFromPatch,
   renderPatchToml,
   shortJackLabel,
-  wakeOptionsFor,
   type GateEvalContext,
   type PatchbayAddonPort,
   type PatchbayCable,
-  type PatchbayControlKind,
   type PatchbayGroup,
   type PatchbayPatch,
   type PatchbaySnapshot,
-  type PatchbayTemplate,
-  type PatchbayUtility,
-  type PatchbayWalk,
-  SILENT_JACK_REASON,
 } from './patchbay-model'
-import { usePresetOutputs } from './patchbay-preset-outputs'
-import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
-import {
-  buildPresetPreviewGroups,
-  findPatchbayPreset,
-  PATCHBAY_PRESET_CATEGORIES,
-  resolvePatchbayPresets,
-  type PatchbayPreset,
-} from './patchbay-presets'
-import {
-  applyWalkthroughStepAutofill,
-  BASIC_HANDOFF_TRACK,
-  buildWalkthroughSandboxGroups,
-  createHandoffExample,
-  createWalkthroughSandboxPatch,
-  evaluateWalkthroughProgress,
-  findWalkthroughTrack,
-  HANDOFF_SOURCE,
-  missingWalkthroughGroupIds,
-  PATCHBAY_WALKTHROUGH_TRACKS,
-  type WalkthroughPulseRequest,
-  type WalkthroughTrack,
-  type WalkthroughTrackId,
-  WALKTHROUGH_AI_COVER_NOTE,
-  walkthroughKeepBlockedCopy,
-} from './patchbay-walkthrough'
-import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
-import { defaultRackMode, rackScopeOf, type RackMode } from './patchbay-rack-scope'
-import { parseChannelFilter } from './patchbay-channel-filter'
-import { ConnectorFilter } from './patchbay-connector-filter'
-import { OwnerMentionChannels } from './patchbay-owner-mention'
-import { WALK_CARD_TEXT } from './patchbay-walk-card'
-import type { WalkChange } from './patchbay-walk-form'
-import { walkRefusalsMessage, type WalkRefusal } from './patchbay-walk-law'
-import {
-  hiddenIn,
-  hiddenModulesByPatch,
-  moduleListItems,
-  withModuleHidden,
-  withOnlyWired,
-  withoutPatch,
-} from './patchbay-hidden-modules'
+import { moduleEdits } from './patchbay-module-edits'
 import { ModuleSummaryLayer, useModuleSummary, type ModuleSummaryInput } from './patchbay-module-summary'
+import { LaneHeadMenu, PatchPicker, PatchStatusLine } from './patchbay-patch-bar'
+import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
+import { usePresetApplication, usePresetSheetState } from './patchbay-preset-apply'
+import { PresetSheet } from './patchbay-preset-sheet'
+import { useRackDraft, type PatchOnRack } from './patchbay-rack-draft'
+import { useRackEscape } from './patchbay-rack-escape'
+import { useRackForms } from './patchbay-rack-forms'
+import { useRackGroups } from './patchbay-rack-groups'
+import { addonKey, clonePatch, groupKey, groupNames, memberCardKey, type PendingMove } from './patchbay-rack-helpers'
+import { useSnapshotLanding } from './patchbay-rack-landing'
 import {
-  chipBlockedReasons,
-  chipFlowState,
-  drawnCableStates,
-  inactiveOutput,
-  jackRingsFor,
-  PATCH_STATUS_SEPARATOR,
-  patchStatusSentence,
-  patchStatusTail,
-  patchListLine,
-  readPatchStatus,
-} from './patchbay-rack-status'
-import {
-  traceCablePulse,
-  traceSignalFlow,
-  type SignalWave,
-} from './patchbay-signal-flow'
-import { cablesWithActivity, recordSavedPatch, useCableActivity } from './patchbay-cable-activity'
+  AddMenu,
+  FilterMenu,
+  ModulesMenu,
+  PresetMenu,
+  useOpenMenu,
+  WalkthroughMenu,
+} from './patchbay-rack-menus'
+import { useRackMode } from './patchbay-rack-mode'
+import { rackMoves, useRackExits } from './patchbay-rack-moves'
+import { useRackSandbox } from './patchbay-rack-sandbox'
+import { usePatchSaves, type LatestRack } from './patchbay-rack-save'
+import { rackScopeOf, type RackMode } from './patchbay-rack-scope'
+import { BottomShelf, TopShelf, type BottomShelfProps, type TopShelfProps } from './patchbay-rack-shelves'
+import { useRackSnapshot } from './patchbay-rack-snapshot'
+import { drawnCableStates, jackRingsFor, patchListLines, readPatchStatus } from './patchbay-rack-status'
+import { useRackSync } from './patchbay-rack-sync'
+import { useRackWrites } from './patchbay-rack-writes'
+import { groupCard, groupSeats, groupSummary } from './patchbay-receiver-strips'
+import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { useShelfModules, workspaceKeepers, type ShelfModules } from './patchbay-shelf-modules'
+import { useShelfView, type ShelfView } from './patchbay-shelf-view'
+import { useRequestPreview, useSignalPreview } from './patchbay-signal-preview'
 import { PatchbayStageView } from './patchbay-stage-view'
-import { memberQualification } from './patchbay-group-qualification'
-import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
-import {
-  addonKey,
-  archetypeBadge,
-  CATEGORY_TABS,
-  circledIndex,
-  clonePatch,
-  emptyThroughput,
-  epochSecNow,
-  FILTER_KIND_OPTIONS,
-  formatPartialAppliedSuffix,
-  formatSlugTitle,
-  hasGroupInput,
-  hasNewPatchInput,
-  hideGroupForm,
-  isParsedFilterKind,
-  KEEPER_WITHOUT_PROFILE_NOTE,
-  memberCardKey,
-  mergeGroupAndRoleProgress,
-  moveKeeperBetweenGroups,
-  NO_PULSE,
-  pendingMoveQuestion,
-  REFRESH_KEPT_EDITS_NOTICE,
-  renderPatchbayGateBuilder,
-  SILENT_PULSE_NOTE,
-  storageFailureMessage,
-  templateTile,
-  VIEW_MODE_EDIT_NOTE,
-  VISIBLE_FLOW_CHIPS_DEFAULT,
-  walkKey,
-  groupKey,
-  utilityKey,
-  type GroupForm,
-  type NewPatchForm,
-  type OpenPopover,
-  type PendingMove,
-} from './patchbay-rack-helpers'
-import { addonCard, addonSummary } from './patchbay-addon-strip'
-import { useCableFocus } from './patchbay-cable-focus'
-import type { RackJacks } from './patchbay-jack-bay'
-import {
-  keeperCardKeys,
-  wiredKeeperNames,
-  directKeeperNames,
-  inboundCablesTo,
-  stageRosterOf,
-  seatOccupantsOf,
-  type KeeperCards,
-} from './patchbay-keeper-cards'
-import { TopShelf, BottomShelf, type TopShelfProps, type BottomShelfProps } from './patchbay-rack-shelves'
-import { groupCard, groupSummary, groupSeats } from './patchbay-receiver-strips'
-import { workspaceKeepers, useShelfModules } from './patchbay-shelf-modules'
-import { useShelfView, type ShelfViewSetting } from './patchbay-shelf-view'
+import type { WizardPatchActionTarget } from './patchbay-trigger-wizard'
+import { UnsavedAsk } from './patchbay-unsaved-ask'
+import { BASIC_HANDOFF_TRACK, createHandoffExample, createWalkthroughSandboxPatch, HANDOFF_SOURCE } from './patchbay-walkthrough'
+import { WalkthroughCoach } from './patchbay-walkthrough-coach'
+import { useWalkthroughRun } from './patchbay-walkthrough-run'
+import { useWebhookInventory } from './patchbay-webhook-inventory'
+import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
+import { useWizardWiring } from './patchbay-wizard-wiring'
 import './patchbay.css'
-
-export { storageFailureMessage }
 
 export interface PatchbayRackProps {
   /** The host mounts a separate rack for each practice address. */
@@ -268,158 +173,158 @@ const LazyCreateKeeperModal = lazy(async () => ({
   default: (await import('../keepers/create-keeper-modal')).CreateKeeperModal,
 }))
 
+const NO_GROUPS: readonly PatchbayGroup[] = []
+const NO_PATCHES: readonly PatchbayPatch[] = []
+const NO_CABLES: readonly PatchbayCable[] = []
+const NO_UTILITIES: PatchbayPatch['utilities'] = []
+const NO_NAMES: readonly string[] = []
+const NO_GOALS: readonly GoalItem[] = []
+
+/** What the rack opens with. The rack mounts each time the patchbay view opens, so the patch the address names is
+ *  its first selection. A restored draft keeps the rack. */
+function firstOnRack(
+  { initialSnapshot, requestedPatchId }: PatchbayRackProps,
+  practice: PatchbayPractice | null,
+  restored: UnsavedPatch | undefined,
+): PatchOnRack {
+  const listed = initialSnapshot?.patches ?? NO_PATCHES
+  const drawn = (): PatchbayPatch | null => {
+    switch (practice) {
+      case 'course-1':
+        return createWalkthroughSandboxPatch(BASIC_HANDOFF_TRACK, [])
+      case 'example':
+        return createHandoffExample()
+      case 'it-studio':
+        return null
+      case null: {
+        const patch = restored?.patch ?? listed.find((p) => p.id === requestedPatchId) ?? listed[0]
+        return patch === undefined ? null : clonePatch(patch)
+      }
+    }
+  }
+  return {
+    patchId: restored?.patch.id ?? requestedPatchId ?? listed[0]?.id ?? null,
+    draft: drawn(),
+    dirty: restored !== undefined,
+    isNew: restored?.isNew ?? false,
+  }
+}
+
+/** Changes whenever a card or a jack of the shelves can move, so the cables are measured again. */
+function layoutSignature(input: {
+  readonly mode: RackMode
+  readonly wiredJacks: ReadonlySet<string>
+  readonly shelf: ShelfModules
+  readonly presetId: string | null
+  readonly draft: PatchbayPatch | null
+  readonly view: ShelfView
+  readonly showsAllFlows: boolean
+  readonly armedOutJack: string | null
+  readonly selectedCableId: string | null
+  readonly groups: readonly PatchbayGroup[]
+}): string {
+  const { mode, shelf, draft, view } = input
+  const viewing = mode === 'view'
+  return [
+    mode,
+    // A changed jack can replace a socket without resizing either module.
+    JSON.stringify([...input.wiredJacks]),
+    // In 보기 the shelves hold the modules the cables name; a cable added elsewhere adds a card to measure.
+    viewing ? [...shelf.scope].sort().join(',') : '',
+    input.presetId ?? '',
+    draft?.id ?? '',
+    draft?.archetype ?? '',
+    draft?.cover ?? '',
+    view.category,
+    view.focusedGoalId ?? 'all',
+    [...view.expanded].sort().join(','),
+    viewing ? '' : view.toolFilter,
+    input.showsAllFlows ? '1' : '0',
+    input.armedOutJack ?? '',
+    JSON.stringify((draft?.utilities ?? NO_UTILITIES).map((u) => [u.id, u.branches])),
+    input.groups.map((g) => `${g.id}:${g.members.length}:${view.quorumOf(g.id)}`).join(','),
+    JSON.stringify(shelf.allAddons.map((a) => [a.runId, a.installationId, a.outputs, a.actions])),
+    input.selectedCableId ?? '',
+  ].join('|')
+}
+
 export function PatchbayRack(input: PatchbayRackProps) {
   const practice = input.practice ?? null
   const props = practice === null ? input : { ...input, isAdmin: false, canWrite: false }
+  const { isAdmin, canWrite, goals = NO_GOALS } = props
   const transport = props.transport ?? defaultPatchbayTransport
+  const epoch = sessionEpoch.value
   const [chassisEl, setChassisEl] = useState<HTMLDivElement | null>(null)
   const mountedRef = useRef(true)
-  const waveSeqRef = useRef(0)
-  const waveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const [clockSec, setClockSec] = useState(epochSecNow)
-  const nowSec = props.nowSec ?? clockSec
+  /* ── What the server said, and the patch on the rack ── */
 
-  useEffect(() => {
-    if (props.nowSec !== undefined) return undefined
-    const id = setInterval(() => {
-      if (mountedRef.current) setClockSec(epochSecNow())
-    }, 10_000)
-    return () => clearInterval(id)
-  }, [props.nowSec])
-
-  // Mutation results can update the editor while an observer read is in
-  // flight. They cannot seed a new route or advance a pulse baseline.
-  const [lastRead, setLastRead] = useState(() => ({
-    epoch: currentSessionEpoch(), patches: props.initialSnapshot?.patches,
-  }))
-  const [snapshot, setSnapshotState] = useState<PatchbaySnapshot | null>(props.initialSnapshot ?? null)
-  /** The snapshot changes only with what the server answered: a load, a change it announced, a save. An
-   *  answer can carry a cable that rang after the clock's last tick, so the clock is read again with each
-   *  one, and the rack never judges fresh data by an older now. */
-  const setSnapshot = useCallback((next: SetStateAction<PatchbaySnapshot | null>) => {
-    setClockSec(epochSecNow())
-    if (typeof next !== 'function') setLastRead({ epoch: currentSessionEpoch(), patches: next?.patches })
-    setSnapshotState(next)
-  }, [])
-  const onSnapshotChangeRef = useRef(props.onSnapshotChange)
-  onSnapshotChangeRef.current = props.onSnapshotChange
-  useEffect(() => {
-    if (snapshot !== null) onSnapshotChangeRef.current?.(snapshot)
-  }, [snapshot])
-  const [loading, setLoading] = useState(props.initialSnapshot === undefined)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const store = useRackSnapshot({
+    initial: props.initialSnapshot, nowSec: props.nowSec, onChange: props.onSnapshotChange, mountedRef,
+  })
+  const { snapshot, lastRead, nowSec, loading, loadError } = store
+  const patches = snapshot?.patches ?? NO_PATCHES
+  const liveGroups = snapshot?.groups ?? NO_GROUPS
+  const sandbox = useRackSandbox({
+    templates: snapshot?.templates,
+    initialPresetId: practice === 'it-studio' ? IT_STUDIO_TEMPLATE_ID : null,
+    initialWalkthroughId: practice === 'course-1' || practice === 'example' ? BASIC_HANDOFF_TRACK.id : null,
+  })
+  const { preset, presetId, walkthrough, walkthroughId } = sandbox
+  const inWalkthrough = walkthrough !== null
+  // A practice, preview or template address must not open a live installation, or move its members.
+  const onLivePatch = practice === null && preset === null && !inWalkthrough
+  const canMutateWebhooks = isAdmin && canWrite && onLivePatch
 
   // The patch that was being edited when the rack was last left, read once per mount.
   const [restored] = useState(() => practice === null ? unsavedPatch() : undefined)
-  const [activePresetId, setActivePresetId] = useState<string | null>(
-    practice === 'it-studio' ? IT_STUDIO_TEMPLATE_ID : null,
-  )
-  const serverTemplates = snapshot?.templates ?? []
-  const presets = useMemo(() => resolvePatchbayPresets(snapshot?.templates ?? []), [snapshot?.templates])
-  const activePreset = useMemo<PatchbayPreset | null>(
-    () => (activePresetId !== null ? findPatchbayPreset(presets, activePresetId) : null),
-    [activePresetId, presets],
-  )
-  const [activeWalkthroughId, setActiveWalkthroughId] = useState<WalkthroughTrackId | null>(
-    practice === 'course-1' || practice === 'example' ? BASIC_HANDOFF_TRACK.id : null,
-  )
-  const activeWalkthrough = useMemo<WalkthroughTrack | null>(
-    () => (activeWalkthroughId !== null ? findWalkthroughTrack(activeWalkthroughId) : null),
-    [activeWalkthroughId],
-  )
-  const inWalkthrough = activeWalkthrough !== null
-  const canMutateWebhooks =
-    props.isAdmin && props.canWrite && practice === null && activePreset === null && !inWalkthrough
-  // The rack mounts each time the patchbay view opens, so the patch the address names
-  // (`#/lanes?view=patchbay&patch=<id>`) is its first selection. A restored draft keeps the rack.
   const askedPatchIdRef = useRef(props.initialSnapshot === undefined ? (props.requestedPatchId ?? null) : null)
-  const [selectedPatchId, setSelectedPatchId] = useState<string | null>(
-    restored?.patch.id ?? props.requestedPatchId ?? props.initialSnapshot?.patches[0]?.id ?? null,
+  const desk = useRackDraft(
+    () => firstOnRack(props, practice, restored),
+    // The read-only IT example always follows the server template, including its removal.
+    practice === 'it-studio' ? preset?.patch ?? null : undefined,
   )
-  const [editableDraft, setDraft] = useState<PatchbayPatch | null>(() => {
-    if (practice === 'course-1') return createWalkthroughSandboxPatch(BASIC_HANDOFF_TRACK, [])
-    if (practice === 'example') return createHandoffExample()
-    if (practice === 'it-studio') return null
-    if (restored !== undefined) return clonePatch(restored.patch)
-    const first = props.initialSnapshot?.patches.find((p) => p.id === props.requestedPatchId)
-      ?? props.initialSnapshot?.patches[0]
-    return first ? clonePatch(first) : null
-  })
-  // The read-only IT example always follows the server template, including its removal.
-  const draft = practice === 'it-studio' ? activePreset?.patch ?? null : editableDraft
-  const [startedNew, setIsNewPatch] = useState(restored?.isNew ?? false)
-  const isNewPatch = startedNew && !draft?.editBase?.current
-  const [dirty, setDirty] = useState(restored !== undefined)
-  const [saving, setSaving] = useState(false)
-  const [noticeText, setOpError] = useState<string | null>(null)
-  const blockedToastRef = useRef<number | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<Pick<PatchbayPatch, 'id' | 'revision'> | null>(null)
-  const deleteBase = draft?.editBase?.current
-  const confirmDelete = deleteTarget !== null && deleteTarget.id === draft?.id
-    && deleteTarget.revision === deleteBase?.revision
-  const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
-  const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
-  const popoverProps = (name: NonNullable<OpenPopover>) => ({
-    fitViewport: true,
-    open: openPopover === name,
-    onOpenChange: (open: boolean) =>
-      setOpenPopover((prev) => open ? name : prev === name ? null : prev),
-    triggerIcon: name === 'head' ? undefined : html`<${ShellIcon} name="chevron" size=${12} />`,
-  })
-  const [aiGenerating, setAiGenerating] = useState(false)
-  const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
-  const [aiStatusNote, setAiStatusNote] = useState<string | null>(null)
+  const { draft, dirty } = desk
+  const draftId = draft?.id ?? null
+  const draftEnabled = draft?.enabled ?? false
+  const utilities = draft?.utilities ?? NO_UTILITIES
+  // Edits that a step to another patch would drop. A preset preview and a
+  // walkthrough are sandboxes: the patch they set aside comes back on the way out.
+  const editsOnRack = dirty && draft !== null && preset === null && !inWalkthrough
+  const takenPatchIds = useMemo(
+    () => [
+      ...(snapshot?.patches ?? []).map((p) => p.id),
+      // A patch file that could not be read is not among the patches, and still holds its id.
+      ...(snapshot?.refusedPatches ?? []).map((f) => f.idOrFile),
+    ],
+    [snapshot?.patches, snapshot?.refusedPatches],
+  )
 
-  const [newPatchForm, setNewPatchForm] = useState<NewPatchForm | null>(null)
-  const creatingPatch = newPatchForm !== null
-  // The form owns the fields the user has typed. Untouched fields and wiring
-  // still come from the latest copy of this particular patch.
-  const [renaming, setRenaming] = useState<{
-    readonly initial: Pick<PatchbayPatch, 'id' | 'name' | 'description'>
-    readonly name?: string
-    readonly description?: string
-  } | null>(null)
-  const renameBase = renaming !== null && draft?.id === renaming.initial.id ? draft : renaming?.initial
-  const renameName = renaming?.name ?? renameBase?.name ?? ''
-  const renameDescription = renaming?.description ?? renameBase?.description ?? ''
-  const [showToml, setShowToml] = useState(false)
-  // 'shelf' is the editing surface. 'stage' draws the same patch on the
-  // stages the server laid out, and 'diagram' as a flowchart of those stages.
-  const [rackView, setRackView] = useState<'shelf' | 'stage' | 'diagram'>('shelf')
+  /* ── What the reader has open ── */
+
+  const [rackView, setRackView] = useState<RackView>('shelf')
   // Without a draft there is no view switch. Keep the first cable accessible.
   useLayoutEffect(() => { if (draft === null) setRackView('shelf') }, [draft])
-  // The draft the server sent after a drop on the stages. It carries the
-  // layout of that very document, so the stages draw it without asking again.
-  const laidOutDraftRef = useRef<PatchbayPatch | null>(null)
-
-  const [groupForm, setGroupForm] = useState<GroupForm | null>(null)
-  // The id of the patch whose new-walk form is open. Opening a stored patch, going back to 보기 and Esc close it.
-  const [walkFormFor, setWalkFormFor] = useState<string | null>(null)
-  const [keeperCreateOpen, setKeeperCreateOpen] = useState(false)
-  // A created Keeper replaces the slot whose button had the focus, once the rack reads it.
-  const [focusKeepersCard, setFocusKeepersCard] = useState(false)
-  const keepersTitleRef = useRef<HTMLHeadingElement>(null)
-  const walkFormOpen = draft !== null && walkFormFor === draft.id
-  // The walk laws the last save was refused for, with the draft that was sent. They are about that draft
-  // only: once it is edited or another patch is opened, no strip shows them.
-  const [walkRefusals, setWalkRefusals] = useState<{
-    readonly draft: PatchbayPatch
-    readonly refusals: readonly WalkRefusal[]
-  } | null>(null)
-  const newGroup = groupForm?.open ? groupForm.fields : null
-  const creatingGroup = newGroup !== null
+  const [showToml, setShowToml] = useState(false)
+  const [showAllFlows, setShowAllFlows] = useState(false)
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
   const [fullscreen, setFullscreen] = useState(false)
+  const closeFullscreen = useCallback(() => setFullscreen(false), [])
   // Both rack views show at most one Keeper status card.
   const keeperCardId = useId()
   const [openKeeperKey, setOpenKeeperKey] = useState<string | null>(null)
-
-  const savingInFlightRef = useRef(false)
-
-  const epoch = sessionEpoch.value
+  const closeKeeperCard = useCallback(() => setOpenKeeperKey(null), [])
+  // A created Keeper replaces the slot whose button had the focus, once the rack reads it.
+  const [focusKeepersCard, setFocusKeepersCard] = useState(false)
+  const keepersTitleRef = useRef<HTMLHeadingElement>(null)
+  const applyPresetRef = useRef<HTMLButtonElement>(null)
+  const patchPickerRef = useRef<HTMLSelectElement>(null)
+  const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
+  const menu = useOpenMenu()
+  const writes = useRackWrites()
+  const { saving } = writes
   const webhooks = useWebhookInventory({
-    isAdmin: props.isAdmin,
+    isAdmin,
     practice,
     canMutate: canMutateWebhooks,
     epoch,
@@ -430,625 +335,178 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onConsumeRequested: props.onConsumeRequestedTriggers,
     mountedRef,
   })
-
-  // These fields have not yet reached the patch or its dirty flag. Only the
-  // form's own submit or cancel should decide what happens to typed input.
-  const formInput = useRef<HTMLInputElement>(null)
-  const hasFormInput = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
-    || hasNewPatchInput(newPatchForm)
-    || (props.isAdmin && newGroup !== null && hasGroupInput(newGroup))
-  useEffect(() => {
-    if (props.isAdmin) return
-    setGroupForm(null)
-    setKeeperCreateOpen(false)
-  }, [props.isAdmin])
-  const keepFormBeforeMove = () => {
-    if (!hasFormInput) return false
-    setOpenPopover(null)
-    formInput.current?.focus()
-    const action = creatingPatch ? '만들기' : creatingGroup ? '그룹 저장' : '적용'
-    pushShellToast(`입력한 내용이 있습니다. 먼저 「${action}」 또는 「취소」를 선택해 주세요.`, 'info')
-    return true
-  }
-
+  const forms = useRackForms({ isAdmin, draft, closePopover: menu.close })
   const view = useShelfView()
-  const { category, focusedGoalId } = view
-  const [showAllFlows, setShowAllFlows] = useState(false)
-
-  const focus = useCableFocus([epoch, draft?.id, activePresetId, activeWalkthroughId, rackView].join('|'))
-  const { armedOutJack, hoveredInJack, selectedCableId, hoveredCableId, pinnedFlowId } = focus
+  const focus = useCableFocus([epoch, draft?.id, presetId, walkthroughId, rackView].join('|'))
+  const { armedOutJack, selectedCableId, dropCable, selectCable } = focus
   // A cable in hand hides the module card: it would sit over the jacks being aimed at.
   const moduleSummary = useModuleSummary(armedOutJack !== null)
-  const previewScope = useMemo(
-    () => ({ epoch, practice, activePresetId, activeWalkthroughId }),
-    [epoch, practice, activePresetId, activeWalkthroughId],
-  )
-  const [preview, setPreview] = useState<{
-    readonly scope: typeof previewScope
-    readonly patchId: string | null
-    readonly wave: SignalWave
-  } | null>(null)
-
-  const [presetSheetOpen, setPresetSheetOpen] = useState(false)
-  const presetDialog = useRef<HTMLDialogElement>(null)
-  const presetPanel = useRef<HTMLDivElement>(null)
-  const applyPresetButton = useRef<HTMLButtonElement>(null)
-  const patchPicker = useRef<HTMLSelectElement>(null)
-  const [presetConflictMode, setPresetConflictMode] = useState<'new' | 'overwrite'>('new')
-  const [presetChoices, setPresetChoices] = useState<ReadonlyMap<string, string>>(new Map())
-  const [presetProgress, setPresetProgress] = useState<string | null>(null)
-  const [presetSheetError, setPresetSheetError] = useState<string | null>(null)
-  const savedBeforePresetRef = useRef<{
-    readonly patchId: string | null
-    readonly draft: PatchbayPatch | null
-    readonly dirty: boolean
-    readonly isNew: boolean
-  } | null>(null)
-
-  const [pulsedCableIds, setPulsedCableIds] = useState<readonly string[]>([])
-  const savedBeforeWalkthroughRef = useRef<{
-    readonly patchId: string | null
-    readonly draft: PatchbayPatch | null
-    readonly dirty: boolean
-    readonly isNew: boolean
-    readonly shelf: ShelfViewSetting
-  } | null>(null)
-
   useEffect(() => {
     mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      if (waveTimerRef.current !== null) clearTimeout(waveTimerRef.current)
-    }
+    return () => { mountedRef.current = false }
   }, [])
 
-  const { show: showShelf } = view
-  const { clear: clearCableFocus, dropCable, selectCable, hoverFlow } = focus
-  const clearBar2Modes = useCallback(() => {
-    clearCableFocus()
-    // The server can withdraw a preview while the user is naming a different patch.
-    setNewPatchForm((form) => hasNewPatchInput(form) ? form : null)
-    setGroupForm(hideGroupForm)
-    setPendingMove(null)
-    setRenaming(null)
-  }, [clearCableFocus])
+  /* ── Steps between patches, reads and writes ── */
 
-  // The load that follows a mount fills in the rack around a restored patch; it
-  // does not replace it. A refresh after that reads the saved patches again,
-  // and leaves a patch with unsaved edits as the reader has it.
-  const restoredAwaitsFirstLoadRef = useRef(restored !== undefined && props.initialSnapshot === undefined)
-  const editsOnRackRef = useRef(false)
-  /** A draft the stored copy must not replace: unsaved edits, a patch never
-   *  saved, a preset preview or a walkthrough. */
-  const draftHeldRef = useRef(false)
-  const selectedPatchIdRef = useRef(selectedPatchId)
-  selectedPatchIdRef.current = selectedPatchId
-  const syncFromSnapshot = useCallback((next: PatchbaySnapshot, discard?: PatchbayPatch) => {
-    // A lost first-save response leaves a new draft even if this id is now on disk.
-    const asked = discard?.id ?? askedPatchIdRef.current
-    askedPatchIdRef.current = null
-    if (discard) {
-      forgetUnsavedPatch()
-      restoredAwaitsFirstLoadRef.current = false
-    }
-    if (restoredAwaitsFirstLoadRef.current) {
-      restoredAwaitsFirstLoadRef.current = false
-      setSnapshot(next)
-      setLoadError(null)
-      return
-    }
-    if (!discard && editsOnRackRef.current) {
-      setSnapshot(next)
-      setLoadError(null)
-      pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
-      return
-    }
-    const priorBeforePreset = savedBeforePresetRef.current
-    const priorBeforeWalkthrough = savedBeforeWalkthroughRef.current
-    savedBeforePresetRef.current = null
-    savedBeforeWalkthroughRef.current = null
-    setActivePresetId(null)
-    setActiveWalkthroughId(null)
-    setPulsedCableIds([])
-    setPresetSheetOpen(false)
-    setPresetConflictMode('new')
-    setPresetSheetError(null)
-    setPresetProgress(null)
-    setSnapshot(next)
-    setLoadError(null)
-    const setAside = priorBeforePreset ?? priorBeforeWalkthrough
-    if (setAside !== null && setAside.dirty && setAside.draft !== null) {
-      // The refresh ends the preview. The edited patch it set aside comes back as it was.
-      setSelectedPatchId(setAside.patchId)
-      setDraft(setAside.draft)
-      setIsNewPatch(setAside.isNew)
-      setDirty(true)
-      setDeleteTarget(null)
-      clearBar2Modes()
-      pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
-      return
-    }
-    const targetId =
-      discard?.id ?? priorBeforePreset?.patchId ?? priorBeforeWalkthrough?.patchId ?? selectedPatchId
-    const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
-      ?? next.patches[0]
-      ?? null
-    if (asked !== null && matched?.id !== asked) {
-      pushShellToast(
-        matched
-          ? `목록에 ‘${asked}’ 패치가 없어 첫 패치를 열었습니다 (${matched.id}).`
-          : `목록에 ‘${asked}’ 패치가 없습니다.`,
-        discard ? 'info' : 'error',
-      )
-    } else if (discard) {
-      pushShellToast(`서버에서 ‘${discard.id}’ 패치를 열었습니다. 저장된 내용을 확인하세요.`, 'info')
-    }
-    setSelectedPatchId(matched?.id ?? null)
-    setDraft(matched ? clonePatch(matched) : null)
-    setIsNewPatch(false)
-    setDirty(false)
-    setDeleteTarget(null)
-    clearBar2Modes()
-  }, [selectedPatchId, clearBar2Modes, setSnapshot])
-
-  // A change the server announces is read without a click. Unlike the
-  // button, it leaves the rack as the reader has it and says nothing: a draft
-  // the stored copy would replace stays, and so does what is selected. A saved
-  // patch on the rack takes the stored copy, so its cables show what the
-  // engine did last. A patch removed elsewhere gives way to the first one left.
-  const syncFromAnnouncedChange = useCallback((next: PatchbaySnapshot) => {
-    setSnapshot(next)
-    setLoadError(null)
-    // A first click confirms only the version that was on screen.
-    setDeleteTarget(target => target?.revision && !next.patches.some(
-      p => p.id === target.id && p.revision === target.revision,
-    ) ? null : target)
-    if (restoredAwaitsFirstLoadRef.current || draftHeldRef.current || savingInFlightRef.current) return
-    const shownId = selectedPatchIdRef.current
-    const stored = shownId !== null ? next.patches.find((p) => p.id === shownId) : undefined
-    if (stored !== undefined) {
-      setDraft(clonePatch(stored))
-      setDirty(false)
-      return
-    }
-    const first = next.patches[0] ?? null
-    setSelectedPatchId(first?.id ?? null)
-    setDraft(first ? clonePatch(first) : null)
-    setIsNewPatch(false)
-    setDirty(false)
-    setDeleteTarget(null)
-    // Keep unsubmitted fields, even if a concurrent delete removed their
-    // owner. The rename form will not apply them to the replacement patch.
-    if (!hasFormInput) clearBar2Modes()
-  }, [clearBar2Modes, hasFormInput, setSnapshot])
-
-  // Use one reader for mount, manual refresh and observer frames. Otherwise
-  // Relay can join a read after a receipt to a request sent before it.
-  const requestedRead = useRef<'refresh' | { readonly takenId: string } | { readonly discard: PatchbayPatch } | null>(null)
-  const [refreshAfterWrite, setRefreshAfterWrite] = useState(false)
-  const portsDuringApply = useRef<readonly PatchbayAddonPort[] | undefined>(undefined)
-  const rereads = usePatchbayLiveReread(transport, (res) => {
-    if (!mountedRef.current) return
-    const request = requestedRead.current
-    // Reads supply the port catalogue and templates. They never select a saved patch over a lesson.
-    if (practice !== null) {
-      requestedRead.current = null
-      setLoading(false)
-      setLoadError(res.ok ? null : res.error.message)
-      if (res.ok) {
-        setSnapshot(res.value)
-        if (request === null) markViewSynced()
-      }
-      return
-    }
-    // A read between the group writes and the patch write is partial.
-    // Never let it tear down the sheet and expose a different editable patch.
-    if (presetSheetOpen && saving && (request === null || request === 'refresh')) {
-      // Still honor a port withdrawal before the next write.
-      if (res.ok) portsDuringApply.current = res.value.availableAddons
-      requestedRead.current = null
-      setLoading(false)
-      setRefreshAfterWrite(true)
-      return
-    }
-    // A read that overlaps a write can show a change newer than its
-    // receipt. Resolve that ordering with one fresh read after settlement.
-    if (savingInFlightRef.current && res.ok) setRefreshAfterWrite(true)
-    if (request !== null) {
-      requestedRead.current = null
-      setLoading(false)
-      if (request !== 'refresh' && 'takenId' in request) takeFreeId(request.takenId, res.ok ? res.value : null)
-      else if (!res.ok) setLoadError(res.error.message)
-      else if (hasFormInput || savingInFlightRef.current || (request !== 'refresh' && request.discard !== draft)) {
-        syncFromAnnouncedChange(res.value)
-      } else syncFromSnapshot(res.value, request === 'refresh' ? undefined : request.discard)
-      return
-    }
-    if (res.ok) {
-      syncFromAnnouncedChange(res.value)
-      markViewSynced()
-    } else setLoadError(res.error.message)
-  }, false)
-
-  useEffect(() => {
-    if (saving || !refreshAfterWrite) return
-    setRefreshAfterWrite(false)
-    rereads.restart(0)
-  }, [refreshAfterWrite, rereads, saving])
-
-  const skipInitialFetchRef = useRef(props.initialSnapshot !== undefined)
-  useEffect(() => {
-    if (skipInitialFetchRef.current) {
-      skipInitialFetchRef.current = false
-      return
-    }
-    requestedRead.current ??= 'refresh'
-    setLoading(true)
-    rereads.restart(0)
-  }, [props.refreshToken, transport, rereads])
-
+  const presetSheet = usePresetSheetState(saving)
+  const exits = useRackExits({ desk, sandbox, focus, forms, view, writes, resetPresetSheet: presetSheet.reset })
+  const { pendingMove, dropMove, exitPreset, exitWalkthrough } = exits
+  const latest: LatestRack = { draft, pendingMove, hasFormInput: forms.hasInput, patches }
+  const latestRef = useRef(latest)
+  latestRef.current = latest
+  const landing = useSnapshotLanding({
+    store,
+    desk,
+    sandbox,
+    writes,
+    awaitsFirstLoad: restored !== undefined && props.initialSnapshot === undefined,
+    askedPatchIdRef,
+    editsOnRack,
+    holdsInput: forms.hasInput,
+    takenPatchIds,
+    closePresetSheet: presetSheet.reset,
+    putAwayBars: exits.putAwayBars,
+  })
+  const sync = useRackSync({
+    transport,
+    mountedRef,
+    store,
+    refreshToken: props.refreshToken,
+    startsRead: props.initialSnapshot === undefined,
+    practising: practice !== null,
+    saving,
+    writeInFlightRef: writes.inFlightRef,
+    applyingPreset: presetSheet.opened && saving,
+    holdsInput: forms.hasInput,
+    draft,
+    ...landing,
+  })
   const poke = useCanvasPoke({
     declarations: webhooks.inventory.declarations,
     canMutate: canMutateWebhooks,
-    sandboxed: activePresetId !== null || activeWalkthroughId !== null,
+    sandboxed: sandbox.chosen,
     epoch,
     mountedRef,
-    onDelivered: () => rereads.restart(0),
+    onDelivered: sync.readNow,
   })
 
   useEffect(() => {
     // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
-    if (practice !== null || activePresetId !== null || activeWalkthroughId !== null) return
-    if (draft !== null && dirty) keepUnsavedPatch(draft, isNewPatch)
+    if (practice !== null || sandbox.chosen) return
+    if (draft !== null && dirty) keepUnsavedPatch(draft, desk.isNew)
     else forgetUnsavedPatch()
-  }, [draft, dirty, isNewPatch, activePresetId, activeWalkthroughId, practice])
-
+  }, [draft, dirty, desk.isNew, sandbox.chosen, practice])
   useEffect(() => {
     if (restored === undefined) return
     const asked = askedPatchIdRef.current
+    const name = restored.patch.name || restored.patch.id
     pushShellToast(
       asked !== null && asked !== restored.patch.id
-        ? `저장하지 않은 패치 ${restored.patch.name || restored.patch.id} 을 다시 열었습니다. 고른 패치는 열지 않았습니다. 패치 선택에서 고르면 저장할지 버릴지 묻습니다.`
-        : `저장하지 않은 패치 ${restored.patch.name || restored.patch.id} 을 다시 열었습니다. 저장 버튼으로 반영할 수 있습니다.`,
+        ? `저장하지 않은 패치 ${name} 을 다시 열었습니다. 고른 패치는 열지 않았습니다. 패치 선택에서 고르면 저장할지 버릴지 묻습니다.`
+        : `저장하지 않은 패치 ${name} 을 다시 열었습니다. 저장 버튼으로 반영할 수 있습니다.`,
       'info',
     )
   }, [restored])
-
-  const closePresetSheet = useCallback(() => {
-    if (saving) return
-    setPresetSheetOpen(false)
-    setPresetSheetError(null)
-  }, [saving])
-
-  const exitPresetPreview = useCallback(() => {
-    const prev = savedBeforePresetRef.current
-    savedBeforePresetRef.current = null
-    setActivePresetId(null)
-    setPresetSheetOpen(false)
-    setPresetConflictMode('new')
-    setPresetSheetError(null)
-    setPresetProgress(null)
-    setDeleteTarget(null)
-    hoverFlow(null)
-    setOpError(null)
-    clearBar2Modes()
-    if (prev !== null) {
-      setSelectedPatchId(prev.patchId)
-      setDraft(prev.draft)
-      setDirty(prev.dirty)
-      setIsNewPatch(prev.isNew)
-    }
-  }, [clearBar2Modes, hoverFlow])
-
-  const exitWalkthrough = useCallback(() => {
-    const prev = savedBeforeWalkthroughRef.current
-    savedBeforeWalkthroughRef.current = null
-    setActiveWalkthroughId(null)
-    setPulsedCableIds([])
-    setDeleteTarget(null)
-    hoverFlow(null)
-    setOpError(null)
-    clearBar2Modes()
-    if (prev !== null) {
-      setSelectedPatchId(prev.patchId)
-      setDraft(prev.draft)
-      setDirty(prev.dirty)
-      setIsNewPatch(prev.isNew)
-      showShelf(prev.shelf)
-    }
-  }, [clearBar2Modes, hoverFlow, showShelf])
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      // A key something nearer the reader already handled, such as the module card's Esc, is not the rack's.
-      // The Keeper create dialog closes on its own Escape, so the rack keeps its state while it is open.
-      if (!isDismissEscape(event) || openPopover !== null || keeperCreateOpen) return
-      if (presetSheetOpen) {
-        // Keep Escape in this layer while the save is pending, including
-        // the browser's default cancel action on a held key.
-        event.preventDefault()
-        if (!event.repeat) closePresetSheet()
-        return
-      }
-      if (event.repeat) return
-      if (event.target instanceof Element && event.target.getAttribute('aria-controls') === keeperCardId) {
-        event.preventDefault()
-        setOpenKeeperKey(null)
-      } else if (armedOutJack !== null) {
-        dropCable()
-      } else if (confirmDelete) {
-        setDeleteTarget(null)
-      } else if (openKeeperKey !== null) {
-        setOpenKeeperKey(null)
-      } else if (selectedCableId !== null || pinnedFlowId !== null) {
-        selectCable(null)
-      } else if (renaming !== null) {
-        setRenaming(null)
-      } else if (creatingPatch) {
-        setNewPatchForm(null)
-      } else if (creatingGroup) {
-        setGroupForm(null)
-      } else if (walkFormOpen) {
-        setWalkFormFor(null)
-      } else if (practice !== null) {
-        // Escape dismisses selections. Leaving a practice page is a navigation.
-        return
-      } else if (activePresetId !== null) {
-        exitPresetPreview()
-      } else if (activeWalkthroughId !== null) {
-        exitWalkthrough()
-      } else if (fullscreen) {
-        setFullscreen(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [
-    openPopover,
-    keeperCreateOpen,
-    practice,
-    presetSheetOpen,
-    closePresetSheet,
-    armedOutJack,
-    dropCable,
-    confirmDelete,
-    selectedCableId,
-    pinnedFlowId,
-    selectCable,
-    renaming,
-    creatingPatch,
-    creatingGroup,
+  const walkFormOpen = draft !== null && forms.walkFor === draft.id
+  useRackEscape({
+    yields: menu.name !== null || forms.creatingKeeper,
+    presetSheet,
+    keeperCard: { id: keeperCardId, open: openKeeperKey !== null, close: closeKeeperCard },
+    focus,
+    desk,
+    forms,
     walkFormOpen,
-    activePresetId,
-    exitPresetPreview,
-    activeWalkthroughId,
-    exitWalkthrough,
-    openKeeperKey,
-    keeperCardId,
+    practising: practice !== null,
+    leaveSandbox: presetId !== null ? exitPreset : walkthroughId !== null ? exitWalkthrough : null,
     fullscreen,
-  ])
-
-  const presetIds = new Set(presets.map((preset) => preset.id))
-  const otherTemplates = serverTemplates.filter((template) => !presetIds.has(template.templateId))
-  const showPresetSheet = presetSheetOpen && activePreset !== null
+    closeFullscreen,
+  })
+  const { setNotice } = writes
   useEffect(() => {
-    const dialog = presetDialog.current
-    if (!showPresetSheet || !dialog) return
-    dialog.showModal()
-    return () => {
-      dialog.close()
-      // Success replaces the preview, including the original Apply button.
-      if (document.activeElement === document.body) {
-        const target = applyPresetButton.current ?? patchPicker.current
-        target?.focus({ preventScroll: true })
-      }
+    if (practice === null && presetId !== null && snapshot !== null && preset === null) {
+      exitPreset()
+      setNotice('이 서버가 선택한 프리셋을 더 이상 제공하지 않습니다. 원래 패치로 돌아왔습니다.')
     }
-  }, [showPresetSheet])
-  useFocusScope({ containerRef: presetPanel, active: showPresetSheet, initialFocus: 'container', restoreFocus: false })
-
-  useEffect(() => {
-    if (practice === null && activePresetId !== null && snapshot !== null && activePreset === null) {
-      exitPresetPreview()
-      setOpError('이 서버가 선택한 프리셋을 더 이상 제공하지 않습니다. 원래 패치로 돌아왔습니다.')
-    }
-  }, [practice, activePresetId, snapshot, activePreset, exitPresetPreview, setOpError])
-  // Edits that a step to another patch would drop. A preset preview and a
-  // walkthrough are sandboxes: the patch they set aside comes back on the way out.
-  const editsOnRack = dirty && draft !== null && activePreset === null && !inWalkthrough
-  editsOnRackRef.current = editsOnRack
-  draftHeldRef.current = editsOnRack || isNewPatch || activePreset !== null || inWalkthrough
-  const liveGroups = snapshot?.groups ?? []
+  }, [practice, presetId, snapshot, preset, exitPreset, setNotice])
+  const sheetPreset = presetSheet.opened ? preset : null
   // RFC #59499 D2: a group that names services reads which Keepers hold them, from the read the Keepers
   // roster draws its marks from. A rack whose groups ask for nothing does not ask.
   useKeeperIdentityConnections(
-    liveGroups.some((g) => g.requiredIdentities.length > 0)
-    || (showPresetSheet && activePreset.groups.some((g) => g.requiredIdentities.length > 0)),
+    [...liveGroups, ...(sheetPreset?.groups ?? [])].some((g) => g.requiredIdentities.length > 0),
   )
   const identityRead = readKeeperIdentityConnections()
-  const wizardGroups = useMemo(
-    () => (snapshot?.groups ?? []).map((g) => ({ id: g.id, name: g.name })),
-    [snapshot?.groups],
-  )
-  // A template update changes the practice example immediately. The ordinary
-  // editor keeps its own draft, including the groups that draft still needs.
-  const presetPreview = useMemo(
-    () => (activePreset !== null ? buildPresetPreviewGroups(activePreset, liveGroups, draft?.cables) : null),
-    [activePreset, liveGroups, draft?.cables],
-  )
-  const walkthroughPreview = useMemo(
-    () => (activeWalkthrough !== null ? buildWalkthroughSandboxGroups(activeWalkthrough, liveGroups) : null),
-    [activeWalkthrough, liveGroups],
-  )
-  // 「연습 패치 남기기」 is off while a group is missing: a patch kept without its groups is saved
-  // but reaches no one, and the rack stops drawing cables to a group it does not have.
-  const missingGroupIds = useMemo(
-    () => (activeWalkthrough !== null ? missingWalkthroughGroupIds(draft, liveGroups) : []),
-    [activeWalkthrough, draft, liveGroups],
-  )
-  const groups =
-    presetPreview !== null
-      ? presetPreview.groups
-      : walkthroughPreview !== null
-        ? walkthroughPreview.groups
-        : liveGroups
-  const roleByGroupId = presetPreview?.roleByGroupId ?? walkthroughPreview?.roleByGroupId ?? null
-  const patches = snapshot?.patches ?? []
-  // A save acknowledges one immutable draft and one navigation. The user
-  // can edit or cancel, and the destination can change.
-  const editor = { draft, pendingMove, hasFormInput, patches }
-  const latestEditor = useRef(editor)
-  latestEditor.current = editor
   useEffect(() => {
-    if (pendingMove !== null && hasFormInput) setPendingMove(null)
-  }, [hasFormInput, pendingMove])
-  // A patch file that could not be read is not among `patches`, and still holds its id.
-  const takenPatchIds = useMemo(
-    () => [
-      ...(snapshot?.patches ?? []).map((p) => p.id),
-      ...(snapshot?.refusedPatches ?? []).map((f) => f.idOrFile),
-    ],
-    [snapshot?.patches, snapshot?.refusedPatches],
-  )
-  const throughput = snapshot?.goalThroughput ?? emptyThroughput()
-  const utilities = draft?.utilities ?? []
-  const walks = draft?.walks ?? []
-  const savedPatchId = activePresetId === null && activeWalkthroughId === null && !isNewPatch ? draft?.id ?? null : null
-  const savedShownPatch = savedPatchId === null ? null : patches.find((patch) => patch.id === savedPatchId) ?? null
-  const savedShownCables = useMemo(() => savedShownPatch?.cables ?? [], [savedShownPatch])
-  const cables = useMemo(() => {
-    if (draft === null) return []
-    if (savedPatchId === null) return draft.cables
-    return cablesWithActivity(draft.cables, lastRead.epoch === epoch ? savedShownCables : [])
-  }, [draft, savedPatchId, lastRead.epoch, epoch, savedShownCables])
+    if (pendingMove !== null && forms.hasInput) dropMove()
+  }, [forms.hasInput, pendingMove, dropMove])
 
-  // 보기 shows what the patch does; 편집 shows every module to wire it. Each patch put on the rack
-  // opens in its own default mode, and the reader's choice holds until another one is put there.
-  const shownPatchKey = `${activePresetId ?? ''}|${activeWalkthroughId ?? ''}|${draft?.id ?? ''}`
-  const shownDefaultMode = defaultRackMode({
-    isNew: isNewPatch,
-    sandbox: activePresetId !== null || activeWalkthroughId !== null,
-    cableCount: cables.length,
-    unsaved: dirty,
+  const moves = rackMoves({
+    desk,
+    sandbox,
+    focus,
+    forms,
+    view,
+    writes,
+    sync,
+    exits,
+    resetPresetSheet: presetSheet.reset,
+    editsOnRack,
+    latestRef,
+    takenPatchIds,
   })
-  const [chosenMode, setChosenMode] = useState<{ readonly key: string; readonly mode: RackMode }>(
-    () => ({ key: shownPatchKey, mode: shownDefaultMode }),
-  )
-  if (chosenMode.key !== shownPatchKey) setChosenMode({ key: shownPatchKey, mode: shownDefaultMode })
-  const rackMode = practice === 'example' || practice === 'it-studio'
-    ? 'view' : chosenMode.key === shownPatchKey ? chosenMode.mode : shownDefaultMode
-  const viewing = rackMode === 'view'
+  const edit = (updater: (prev: PatchbayPatch) => PatchbayPatch) => {
+    desk.edit(updater)
+    setNotice(null)
+    sandbox.forgetPulses()
+  }
 
-  const workspaceKeeperNames = useMemo(
-    () => workspaceKeepers(snapshot, props.keeperNames ?? [], liveGroups),
-    [snapshot, props.keeperNames, liveGroups],
-  )
+  /* ── What the patch is made of ── */
 
-  // The server moves a Keeper between groups by writing its profile file, so
-  // only a Keeper that has one can be put in a group. `null` when the snapshot
-  // does not say which Keepers have one: the server then answers for each.
-  const keepersWithProfile = useMemo(
-    () => (snapshot?.configuredKeeperNames === undefined ? null : new Set(snapshot.configuredKeeperNames)),
-    [snapshot?.configuredKeeperNames],
-  )
-  const canJoinGroup = (keeperName: string) => keepersWithProfile === null || keepersWithProfile.has(keeperName)
-
-  const groupNameById = useMemo(
-    () => new Map(groups.map((g) => [g.id, g.name || formatSlugTitle(g.id)])),
-    [groups],
-  )
-  const utilById = useMemo(
-    () => new Map(utilities.map((u) => [u.id, u])),
-    [utilities],
-  )
-
-  const isLocked = Boolean(
-    draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
-  )
-  // For a bound preset the displayed jacks are examples, not an editable draft.
-  const bindingPreview = activePreset !== null && activePreset.outputBinding !== null
-  const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || bindingPreview || draft === null)
-  // With no patch yet, the first cable starts an unsaved one.
-  const canStartDraft = draft === null && props.canWrite && !inWalkthrough && snapshot !== null && !loading
-  const permitsEdit = !isReadOnly || canStartDraft
-  const canBeginCable = permitsEdit && !viewing
-  // 보기 changes neither the patch shape nor the server's groups: cables, modules, their settings and
-  // group members stay as they are. The power switch and the save button still work; they finish what 편집 began.
-  const shapeLocked = isReadOnly || viewing
+  const { groups, roleByGroupId, previewOnlyGroupIds, missingGroupIds } = useRackGroups(sandbox, liveGroups, draft)
+  const savedPatchId = !sandbox.chosen && !desk.isNew ? draftId : null
+  const savedShownPatch = savedPatchId === null ? null : patches.find((patch) => patch.id === savedPatchId) ?? null
+  const savedShownCables = savedShownPatch?.cables ?? NO_CABLES
+  const cables = useMemo(() => {
+    if (draft === null) return NO_CABLES
+    if (savedPatchId === null) return draft.cables
+    return cablesWithActivity(draft.cables, lastRead.epoch === epoch ? savedShownCables : NO_CABLES)
+  }, [draft, savedPatchId, lastRead.epoch, epoch, savedShownCables])
+  const shown = useRackMode({
+    shownKey: `${presetId ?? ''}|${walkthroughId ?? ''}|${draftId ?? ''}`,
+    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty },
+    viewOnly: practice === 'example' || practice === 'it-studio',
+  })
+  const viewing = shown.mode === 'view'
+  const rights = editRights({
+    draft, preset, inWalkthrough, practice, viewing, isAdmin, canWrite, patchesRead: snapshot !== null, loading,
+  })
+  const canBeginCable = rights.blockedReason === null
   // What a walk may hold, when this caller may write one: only an operator saves a patch that declares a walk.
   // Null leaves every walk as a card that shows what it declares.
-  const walkVocabulary = shapeLocked || !props.isAdmin || inWalkthrough ? null : snapshot?.walkVocabulary ?? null
-  const editBlockedReason = canBeginCable
-    ? null
-    : bindingPreview
-      ? '출력 예시입니다. 이 프리셋 적용에서 실제 출력을 고른 뒤 저장한 패치를 편집하세요.'
-    : practice !== null
-      ? '케이블을 선택해 신호 경로를 확인하세요. 코스 1에서 직접 연결할 수 있습니다.'
-    : permitsEdit
-      ? VIEW_MODE_EDIT_NOTE
-      : !props.canWrite && !inWalkthrough
-      ? '읽기 전용입니다. 연결을 바꾸려면 쓰기 권한이 필요합니다.'
-      : isLocked
-        ? '운영자 전용 패치입니다. 관리자만 연결을 바꿀 수 있습니다.'
-        : loading
-          ? '패치를 불러오는 중입니다.'
-          : '패치를 불러오지 못했습니다. 새로고침 뒤 다시 시도해 주세요.'
-
-  const draftId = draft?.id ?? null
-  const draftEnabled = draft?.enabled ?? false
+  const walkVocabulary = rights.shapeLocked || !isAdmin || inWalkthrough ? null : snapshot?.walkVocabulary ?? null
   const peerEnabledPatches = useMemo(
-    () => (draftId !== null && draftEnabled ? patches.filter((p) => p.enabled && p.id !== draftId) : []),
+    () => (draftId !== null && draftEnabled ? patches.filter((p) => p.enabled && p.id !== draftId) : NO_PATCHES),
     [draftId, draftEnabled, patches],
   )
-
   const unsavedCableIds = useMemo<ReadonlySet<string>>(() => {
     if (draft === null) return new Set()
-    if (activePreset !== null) {
-      const baseSigs = new Set(activePreset.patch.cables.map(cableSignature))
-      const out = new Set<string>()
-      for (const c of draft.cables) {
-        if (!baseSigs.has(cableSignature(c))) out.add(c.id)
-      }
-      return out
-    }
-    const persisted = patches.find((p) => p.id === draft.id)
-    if (isNewPatch || persisted === undefined) {
-      return new Set(draft.cables.map((c) => c.id))
-    }
-    const savedSigs = new Set(persisted.cables.map(cableSignature))
-    const out = new Set<string>()
-    for (const c of draft.cables) {
-      if (!savedSigs.has(cableSignature(c))) out.add(c.id)
-    }
-    return out
-  }, [draft, activePreset, patches, isNewPatch])
+    const stored = desk.isNew ? undefined : patches.find((p) => p.id === draft.id)
+    const saved = new Set((preset?.patch ?? stored)?.cables.map(cableSignature))
+    return new Set(draft.cables.filter((c) => !saved.has(cableSignature(c))).map((c) => c.id))
+  }, [draft, preset, patches, desk.isNew])
+  const groupNameById = useMemo(() => groupNames(groups), [groups])
+  const utilById = useMemo(() => new Map(utilities.map((u) => [u.id, u])), [utilities])
 
-  const goalPhases = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const g of props.goals ?? []) map.set(g.id, g.phase)
-    return map
-  }, [props.goals])
-
-  const goalTitleById = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const g of props.goals ?? []) map.set(g.id, g.title)
-    return map
-  }, [props.goals])
-
-  const goalFilterIds = useMemo(() => {
-    const set = new Set<string>()
-    if (activePreset === null) {
-      for (const gid of throughput.linkedGoalIds) set.add(gid)
-    }
-    for (const g of groups) {
-      for (const gid of g.goals) set.add(gid)
-    }
-    for (const g of props.goals ?? []) set.add(g.id)
-    return [...set].sort()
-  }, [activePreset, throughput.linkedGoalIds, groups, props.goals])
-
+  const goalPhases = useMemo(() => new Map(goals.map((g) => [g.id, g.phase])), [goals])
+  const goalTitleById = useMemo(() => new Map(goals.map((g) => [g.id, g.title])), [goals])
+  const linkedGoalIds = snapshot?.goalThroughput.linkedGoalIds ?? NO_NAMES
+  const goalFilterIds = useMemo(() => [...new Set([
+    ...(preset === null ? linkedGoalIds : NO_NAMES),
+    ...groups.flatMap((g) => g.goals),
+    ...goals.map((g) => g.id),
+  ])].sort(), [preset, linkedGoalIds, groups, goals])
+  const gateChoices = { groups, goalFilterIds, goalTitleById }
   // A group a preset preview or a walkthrough draws but the server does not have has no members, so "has an
   // idle member" has no answer for it. Leaving it out of the context makes its gates read as unknown, not closed.
-  const previewOnlyGroupIds = presetPreview?.previewOnlyGroupIds ?? walkthroughPreview?.previewOnlyGroupIds
   const gateContext = useMemo<GateEvalContext>(
     () => ({
       groups: previewOnlyGroupIds === undefined ? groups : groups.filter((g) => !previewOnlyGroupIds.has(g.id)),
@@ -1056,22 +514,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }),
     [groups, goalPhases, previewOnlyGroupIds],
   )
-
   const goalScope = useMemo(
-    () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, focusedGoalId),
-    [draft, cables, groups, focusedGoalId],
+    () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId),
+    [draft, cables, groups, view.focusedGoalId],
   )
-
+  const { visibleCables } = goalScope
   const flowChips = useMemo(
-    () => buildFlowSummaryChips(goalScope.visibleCables, groups, utilities),
-    [goalScope.visibleCables, groups, utilities],
+    () => buildFlowSummaryChips(visibleCables, groups, utilities),
+    [visibleCables, groups, utilities],
   )
 
-  const activeFlowId = focus.hoveredFlowId ?? pinnedFlowId
-  const activeFlowChip = useMemo(
-    () => (activeFlowId !== null ? flowChips.find((c) => c.id === activeFlowId) ?? null : null),
-    [activeFlowId, flowChips],
-  )
+  /* ── Which modules the shelves hold ── */
 
   const wiredModuleKeys = useMemo(() => rackScopeOf(cables), [cables])
   // The modules this reader hid from a saved patch's 보기. A preview, a walkthrough or a new patch opens in 편집.
@@ -1085,54 +538,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     return hidden
   }, [hiddenRecord, savedPatchId, draft, selectedCableId])
-  const hiddenOnShelf = [...hiddenModules].filter((key) => wiredModuleKeys.has(key)).length
   const moduleItems = useMemo(() => moduleListItems(wiredModuleKeys, groupNameById), [wiredModuleKeys, groupNameById])
-
-  const focusedCableIds = useMemo<ReadonlySet<string> | null>(
-    () => (activeFlowChip !== null ? new Set(activeFlowChip.cableIds) : null),
-    [activeFlowChip],
+  const highlight = useCableHighlight({ focus, chips: flowChips, cables, goalScope, hiddenModules })
+  const wiredJacks = useMemo(() => new Set(cables.flatMap((c) => [c.fromJack, c.toJack])), [cables])
+  const workspaceKeeperNames = useMemo(
+    () => workspaceKeepers(snapshot, props.keeperNames ?? NO_NAMES, liveGroups),
+    [snapshot, props.keeperNames, liveGroups],
   )
-
-  const focusedSocketKeys = useMemo<ReadonlySet<string> | null>(() => {
-    const targetIds = new Set<string>()
-    if (activeFlowChip !== null) {
-      for (const id of activeFlowChip.cableIds) targetIds.add(id)
-    }
-    if (hoveredCableId !== null) targetIds.add(hoveredCableId)
-    if (selectedCableId !== null) targetIds.add(selectedCableId)
-    if (targetIds.size === 0) return null
-    const sockets = new Set<string>()
-    for (const c of goalScope.visibleCables) {
-      if (targetIds.has(c.id)) {
-        sockets.add(c.fromJack)
-        sockets.add(c.toJack)
-      }
-    }
-    return sockets
-  }, [activeFlowChip, hoveredCableId, selectedCableId, goalScope.visibleCables])
-
-  // A focus on modules the reader hid from 보기 has nothing drawn to light, so it dims nothing either.
-  const focusedModuleKeys = useMemo<ReadonlySet<string> | null>(() => {
-    if (focusedSocketKeys === null) return null
-    const mods = new Set<string>()
-    for (const jack of focusedSocketKeys) {
-      const k = extractJackModuleKey(jack)
-      if (k !== null && !hiddenModules.has(k)) mods.add(k)
-    }
-    return mods.size === 0 ? null : mods
-  }, [focusedSocketKeys, hiddenModules])
-
-  const wiredJacks = useMemo(() => {
-    const set = new Set<string>()
-    for (const c of cables) {
-      set.add(c.fromJack)
-      set.add(c.toJack)
-    }
-    return set
-  }, [cables])
-
-  const gateChoices = { groups, goalFilterIds, goalTitleById }
-
+  const wizardGroups = useMemo(() => liveGroups.map((g) => ({ id: g.id, name: g.name })), [liveGroups])
+  // The server moves a Keeper between groups by writing its profile file, so
+  // only a Keeper that has one can be put in a group. `null` when the snapshot
+  // does not say which Keepers have one: the server then answers for each.
+  const keepersWithProfile = useMemo(
+    () => (snapshot?.configuredKeeperNames === undefined ? null : new Set(snapshot.configuredKeeperNames)),
+    [snapshot?.configuredKeeperNames],
+  )
+  const canJoinGroup = (keeperName: string) => keepersWithProfile === null || keepersWithProfile.has(keeperName)
   // Only the empty hands-on lesson limits the palette. Worked examples use the
   // normal view shelf so every endpoint named by the server can be drawn.
   const shelf = useShelfModules({
@@ -1143,29 +564,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
     hiddenModules,
     groups,
     keeperNames: workspaceKeeperNames,
-    rackMode,
-    category,
+    rackMode: shown.mode,
+    category: view.category,
     toolFilter: view.toolFilter,
-    walkthrough: activeWalkthrough,
+    walkthrough,
     handoffOnly: practice === 'course-1',
     writesWalks: walkVocabulary !== null,
-    wiredAddonsOnly: activePreset !== null && armedOutJack === null,
+    wiredAddonsOnly: preset !== null && armedOutJack === null,
   })
 
-  const walkthroughProgress = useMemo(
-    () => (activeWalkthrough !== null
-      ? evaluateWalkthroughProgress(activeWalkthrough, {
-          draft,
-          armedOutJack,
-          selectedCableId,
-          openPopover,
-          expandedStrips: view.expanded,
-          pulsedCableIds,
-        })
-      : null),
-    [activeWalkthrough, draft, armedOutJack, selectedCableId, openPopover, view.expanded, pulsedCableIds],
-  )
-  const walkthroughTargetTestId = walkthroughProgress?.targetTestId ?? null
+  /* ── Signals: previews, and the passes the server recorded ── */
+
+  const lesson = useWalkthroughRun({ sandbox, desk, focus, menu, view, writes })
+  const pointedTestId = lesson.progress?.targetTestId ?? null
   // Whether something rings each out jack, as the server answers it. A jack it does not offer stays unknown.
   // The saved patch on the rack answers for its own cables' jacks; a jack it does not name falls back on the snapshot.
   const producedByJack = useMemo(
@@ -1176,20 +587,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
     () => new Set([...producedByJack].filter(([, rings]) => !rings).map(([jack]) => jack)),
     [producedByJack],
   )
-
-  const activeWave = useMemo(() => {
-    if (preview?.scope !== previewScope || preview.patchId !== draftId) return null
-    const routes = new Set(goalScope.visibleCables.map(cableSignature))
-    return preview.wave.hops.every((hop) => routes.has(hop.route)) ? preview.wave : null
-  }, [preview, previewScope, draftId, goalScope.visibleCables])
-  useLayoutEffect(() => {
-    if (preview !== null && activeWave === null) setPreview(null)
-  }, [preview, activeWave])
+  const preview = useSignalPreview({
+    epoch, practice, presetId, walkthroughId, patchId: draftId, cables: visibleCables, mountedRef,
+  })
   const observedPatch = practice === null && savedShownPatch?.enabled && draftEnabled
     && lastRead.epoch === epoch && loadError === null
     ? lastRead.patches?.find((patch) => patch.id === savedPatchId) ?? null : null
-  const activity = useCableActivity(observedPatch, goalScope.visibleCables, epoch, activeWave)
-  const { observedIds } = activity
+  const activity = useCableActivity(observedPatch, visibleCables, epoch, preview.wave)
   // Only the last read says who works now, so a rack that lost the server lights no cable.
   const workByCable = useMemo(() => {
     const said = new Map<string, string>()
@@ -1200,1435 +604,193 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     return said
   }, [observedPatch, cables, nowSec])
-  const blockedUtils = useMemo(() => new Set(activeWave?.blockedUtilities ?? []), [activeWave])
-
-  const triggerWave = useCallback((wave: SignalWave, patchId = draftId) => {
-    setPreview({ scope: previewScope, patchId, wave })
-    if (waveTimerRef.current !== null) clearTimeout(waveTimerRef.current)
-    waveTimerRef.current = setTimeout(() => {
-      if (mountedRef.current) setPreview(null)
-    }, wave.totalDurationMs)
-  }, [previewScope, draftId])
-
-  // A preview counts only when the wave actually traversed a lesson cable. The flash
-  // on connecting a new cable is separate and never completes the preview step.
-  const previewSignal = useCallback((request: WalkthroughPulseRequest, nextDraft?: PatchbayPatch | null) => {
-    const lines = nextDraft?.cables ?? goalScope.visibleCables
-    const modules = nextDraft?.utilities ?? utilities
-    const source = request.kind === 'jack' ? request.fromJack : lines.find((c) => c.id === request.cableId)?.fromJack
-    if (source === undefined) return
-    if (silentJacks.has(source)) {
-      pushShellToast(SILENT_PULSE_NOTE, 'info')
-      return
-    }
-    const options = { waveId: ++waveSeqRef.current, gateContext, silentJacks }
-    const wave = request.kind === 'cable'
-      ? traceCablePulse(request.cableId, lines, modules, options)
-      : traceSignalFlow(source, lines, modules, options)
-    triggerWave(wave, nextDraft?.id ?? draftId)
-    if (walkthroughProgress !== null && !walkthroughProgress.allDone) {
-      const passed = wave.hops.filter((hop) => !hop.blockedByGate)
-      setPulsedCableIds(passed.map((hop) => hop.cableId))
-      if (passed.length !== wave.hops.length) {
-        pushShellToast('통과 조건에서 신호가 멈췄습니다. 케이블의 통과 조건을 확인하세요.', 'info')
-      }
-    }
-  }, [silentJacks, goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress, draftId])
-
-  const handlePulseJack = useCallback((fromJack: string) => {
-    previewSignal({ kind: 'jack', fromJack })
-  }, [previewSignal])
-
+  const requestPreview = useRequestPreview({
+    preview,
+    patchId: draftId,
+    cables: visibleCables,
+    utilities,
+    gateContext,
+    silentJacks,
+    progress: lesson.progress,
+    onPulsed: sandbox.setPulsedCableIds,
+  })
+  const previewJack = useCallback((fromJack: string) => requestPreview({ kind: 'jack', fromJack }), [requestPreview])
   const exampleStarted = useRef(false)
   useEffect(() => {
     if (practice !== 'example' || chassisEl === null || exampleStarted.current) return
     exampleStarted.current = true
-    handlePulseJack(HANDOFF_SOURCE)
-  }, [practice, chassisEl, handlePulseJack])
+    previewJack(HANDOFF_SOURCE)
+  }, [practice, chassisEl, previewJack])
 
-  const mutateDraft = useCallback((updater: (prev: PatchbayPatch) => PatchbayPatch) => {
-    setDraft((prev) => {
-      if (prev === null) return null
-      const next = updater(prev)
-      return { ...next, toml: renderPatchToml(next) }
-    })
-    setDirty(true)
-    setDeleteTarget(null)
-    setOpError(null)
-    setPulsedCableIds([])
-  }, [])
+  /* ── What the reader can do to the patch, the groups and a preset ── */
 
-  const handleStartWalkthrough = (track: WalkthroughTrack) => {
-    if (keepFormBeforeMove()) return
-    if (activeWalkthroughId === track.id) {
-      exitWalkthrough()
-      return
-    }
-    if (activeWalkthroughId === null) {
-      const priorPreset = savedBeforePresetRef.current
-      savedBeforePresetRef.current = null
-      setActivePresetId(null)
-      setPresetSheetOpen(false)
-      setPresetConflictMode('new')
-      setPresetSheetError(null)
-      setPresetProgress(null)
-      savedBeforeWalkthroughRef.current = {
-        patchId: priorPreset !== null ? priorPreset.patchId : selectedPatchId,
-        draft: priorPreset !== null ? priorPreset.draft : (draft ? clonePatch(draft) : null),
-        dirty: priorPreset !== null ? priorPreset.dirty : dirty,
-        isNew: priorPreset !== null ? priorPreset.isNew : isNewPatch,
-        shelf: view,
-      }
-    }
-    const sandbox = createWalkthroughSandboxPatch(track, patches.map((p) => p.id))
-    setActiveWalkthroughId(track.id)
-    setPulsedCableIds([])
-    setSelectedPatchId(sandbox.id)
-    setDraft(sandbox)
-    setIsNewPatch(true)
-    setDirty(false)
-    setDeleteTarget(null)
-    showShelf()
-    hoverFlow(null)
-    setOpError(null)
-    clearBar2Modes()
+  const presetApplication = usePresetApplication({
+    sheet: presetSheet,
+    store,
+    desk,
+    sandbox,
+    writes,
+    sync,
+    transport,
+    mountedRef,
+    epoch,
+    isAdmin,
+    canWrite,
+    keeperNames: workspaceKeeperNames,
+    personalKeepers: props.personalKeepers,
+    canJoinGroup,
+    takenPatchIds,
+    exitPreset,
+  })
+  const saves = usePatchSaves({
+    transport,
+    mountedRef,
+    latestRef,
+    store,
+    desk,
+    focus,
+    forms,
+    writes,
+    sync,
+    exits,
+    canChange: !rights.readOnly,
+    inPreset: preset !== null,
+    inWalkthrough,
+    closePopover: menu.close,
+    startNew: moves.startNew,
+  })
+  const saveThenMove = async (move: PendingMove) => {
+    if (draft !== null && await saves.save(move)) moves.perform(move, [draft.id])
   }
-
-  const handleWalkthroughAutofill = () => {
-    if (activeWalkthrough === null || draft === null) return
-    const res = applyWalkthroughStepAutofill(activeWalkthrough, {
+  const groupChanges = groupWrites({ transport, mountedRef, store, writes, forms, isAdmin, viewing, groupNameById })
+  const modules = moduleEdits({
+    draft,
+    cables,
+    focus,
+    locked: rights.shapeLocked,
+    writesWalks: walkVocabulary !== null,
+    edit,
+    closeWalkForm: forms.closeWalk,
+  })
+  const connection = useCableConnection({
+    desk,
+    focus,
+    forms,
+    preview,
+    cables,
+    utilities,
+    gateContext,
+    isAdmin,
+    peerEnabledPatches,
+    takenPatchIds,
+    producedByJack,
+    blockedReason: rights.blockedReason,
+    groupNameById,
+    utilById,
+    chassisEl,
+    edit,
+    startNew: moves.startNew,
+    closePopover: menu.close,
+    onRefused: setNotice,
+  })
+  const wizard = useWizardWiring({
+    rack: {
+      snapshot,
+      loading,
+      loadError,
       draft,
-      armedOutJack,
-      selectedCableId,
-      openPopover,
-      expandedStrips: view.expanded,
-      pulsedCableIds,
-    })
-    if (res.closePopover) setOpenPopover(null)
-    if (res.expandStripKey !== undefined) view.openCard(res.expandStripKey)
-    if (res.nextDraft !== null) {
-      setDraft(res.nextDraft)
-      setDirty(true)
-      setDeleteTarget(null)
-      setOpError(null)
-      setPulsedCableIds([])
-    }
-    if (res.armedOutJack !== undefined) {
+      dirty,
+      isNew: desk.isNew,
+      saving,
+      hasFormInput: forms.hasInput,
+      cables,
+      utilities,
+      gateContext,
+      peerEnabledPatches,
+      takenPatchIds,
+      isAdmin,
+      inSandbox: preset !== null || inWalkthrough,
+      writable: canMutateWebhooks && !rights.operatorOnly,
+    },
+    transport,
+    mountedRef,
+    store,
+    desk,
+    focus,
+    writes,
+    sync,
+    exits,
+    preview,
+    edit,
+  })
+  const identity = useMemo(() => (draft !== null ? resolvePatchIdentity(draft) : null), [draft])
+  const cover = useAiCover({
+    draft,
+    identity,
+    canEdit: isAdmin && !rights.readOnly,
+    inWalkthrough,
+    available: Boolean(snapshot?.aiCoverAvailable),
+    transport,
+    mountedRef,
+    currentPatchId: () => latestRef.current.draft?.id,
+    onCover: (patchId, url) => edit((prev) => (prev.id === patchId ? { ...prev, cover: url } : prev)),
+  })
+
+  /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder, a pending delete. */
+  const switchMode = (next: RackMode) => {
+    if (next === 'view') {
       dropCable()
-      if (res.armedOutJack !== null) focus.takeCable(res.armedOutJack)
+      menu.close()
+      desk.dropDelete()
+      forms.putAwayNewGroup()
+      forms.closeWalk()
     }
-    if (res.selectedCableId !== undefined) selectCable(res.selectedCableId)
-    if (res.triggerPulse !== undefined) previewSignal(res.triggerPulse, res.nextDraft)
+    shown.choose(next)
   }
-
-  /** Puts a server template on the rack as a patch no one has saved yet. It
-   *  stays off until the reader turns it on: its module names are role seats.
-   *  `alsoTaken` are patch ids taken since this screen was drawn. */
-  const openTemplate = (template: PatchbayTemplate, alsoTaken: readonly string[]) => {
-    const opened = patchFromTemplate(template, [...takenPatchIds, ...alsoTaken])
-    startNewPatch(opened)
-    const hint = opened.utilities.some(isFusionSeat)
-      ? '패널과 심판 배선을 고르고 결과를 받을 잭에 연결하세요.'
-      : '모듈 이름은 역할 자리입니다. 실제 Keeper·그룹으로 바꾸고 켠 뒤 저장하세요.'
-    pushShellToast(
-      `템플릿 「${template.patch.name || template.templateId}」 을 꺼진 초안 ${opened.id} 로 열었습니다. ${hint}`,
-      'info',
-    )
+  const showRackView = (next: RackView) => {
+    // A cable held over the shelf has no socket to land on in the other views.
+    if (next !== 'shelf') dropCable()
+    // The picture marks no cable, so a cable picked elsewhere is put down.
+    if (next === 'diagram') focus.deselectCable()
+    setRackView(next)
   }
-
-  /** The menu item is off for a reader who cannot write. Edits are asked
-   *  about first, as before any other new patch. */
-  const handleOpenTemplate = (template: PatchbayTemplate) => {
-    if (keepFormBeforeMove()) return
-    if (askBeforeReplacing({ kind: 'template', template })) return
-    openTemplate(template, [])
-  }
-
-  const handleTogglePreset = (preset: PatchbayPreset) => {
-    if (keepFormBeforeMove()) return
-    if (activePresetId === preset.id) {
-      exitPresetPreview()
+  const applyRename = () => {
+    const { rename } = forms
+    if (rename === null) return
+    if (draft?.id !== rename.patchId) {
+      setNotice('이름을 바꾸던 패치가 사라졌습니다. 입력을 복사하고 취소해 주세요.')
       return
     }
-    if (activePresetId === null) {
-      const priorWalkthrough = savedBeforeWalkthroughRef.current
-      savedBeforeWalkthroughRef.current = null
-      setActiveWalkthroughId(null)
-      setPulsedCableIds([])
-      savedBeforePresetRef.current = priorWalkthrough !== null
-        ? {
-            patchId: priorWalkthrough.patchId,
-            draft: priorWalkthrough.draft,
-            dirty: priorWalkthrough.dirty,
-            isNew: priorWalkthrough.isNew,
-          }
-        : {
-            patchId: selectedPatchId,
-            draft: draft ? clonePatch(draft) : null,
-            dirty,
-            isNew: isNewPatch,
-          }
-      if (priorWalkthrough !== null) showShelf(priorWalkthrough.shelf)
-    }
-    setActivePresetId(preset.id)
-    setSelectedPatchId(preset.patch.id)
-    const target = patches.find((p) => p.id === preset.patch.id) ?? null
-    // Keep the target's rules and revision together across observer reads.
-    setDraft({ ...clonePatch(preset.patch), editBase: { current: target } })
-    setIsNewPatch(target === null)
-    setDirty(false)
-    setDeleteTarget(null)
-    view.focusGoal(null)
-    hoverFlow(null)
-    setPresetSheetOpen(false)
-    setPresetConflictMode('new')
-    setPresetSheetError(null)
-    setPresetProgress(null)
-    setOpError(null)
-    clearBar2Modes()
-  }
-
-  const openPresetRoleSheet = () => {
-    if (activePreset === null || !props.canWrite || saving) return
-    setPresetChoices(new Map())
-    setPresetConflictMode('new')
-    setPresetSheetError(null)
-    setPresetProgress(null)
-    setPresetSheetOpen(true)
-  }
-
-  const outputs = usePresetOutputs(
-    showPresetSheet && props.isAdmin ? activePreset : null, snapshot?.availableAddons ?? [],
-    epoch, saving, groups => setPresetChoices(previous =>
-      new Map([...previous].filter(([, group]) => groups.has(group)))),
-  )
-  const outputBlocked = bindingPreview && (!outputs?.patch || outputs.stale)
-  const presetTarget = activePreset !== null && draft?.id === activePreset.patch.id ? draft.editBase?.current : null
-  const presetHasConflict = presetTarget != null
-  const priorDraftId = savedBeforePresetRef.current?.dirty ? savedBeforePresetRef.current.draft?.id : undefined
-  const protectsDraftId = activePreset !== null && activePreset.patch.id === priorDraftId
-  const suggestedPresetId = useMemo(() => {
-    if (activePreset === null) return ''
-    const reserved = priorDraftId ? [...takenPatchIds, priorDraftId] : takenPatchIds
-    return nextUniqueSlug(activePreset.patch.id, reserved)
-  }, [activePreset, takenPatchIds, priorDraftId])
-  const isDisabledCopy = protectsDraftId || (presetHasConflict && presetConflictMode === 'new')
-  const retainedRules = isDisabledCopy ? [] : presetTarget?.outsideText ?? []
-  // The sheet and the save share one document. The Add-on jacks of a template that binds its
-  // outputs are examples until the user chooses a running installation and its outputs.
-  const presetPatch = ((): PatchbayPatch | null => {
-    if (activePreset === null || outputBlocked) return null
-    const raw = outputs?.patch ??
-      (draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch)
-    if (!isDisabledCopy) {
-      if (retainedRules.length === 0) return raw
-      return { ...raw, outsideText: mergeApprovalRules(retainedRules, raw.outsideText ?? []) }
-    }
-    const base = raw.name.trim() || activePreset.patch.name || activePreset.patch.id
-    const name = base.endsWith('(사본)') ? base : `${base} (사본)`
-    return { ...raw, id: suggestedPresetId, name, enabled: false, editBase: undefined }
-  })()
-  const presetRules = presetPatch?.outsideText ?? []
-  const personal = (name: string) => bindingPreview && props.personalKeepers?.has(name)
-  const roster = showPresetSheet && props.isAdmin && snapshot !== null
-    ? presetRoster(liveGroups, snapshot.refusedGroups, outputs?.groups ?? activePreset.groups,
-        workspaceKeeperNames, name => canJoinGroup(name) && !personal(name), presetChoices)
-    : null
-  const groupReadBlocked = props.isAdmin && (roster === null || roster.unread.length > 0)
-
-  const applyGroupAndRoleProgressToSnapshot = (
-    createdGroups: readonly PatchbayGroup[],
-    assignedPairs: readonly { readonly keeperName: string; readonly groupId: string }[],
-  ) => {
-    if (createdGroups.length === 0 && assignedPairs.length === 0) return
-    setSnapshot((prev) => (prev === null
-      ? prev
-      : { ...prev, groups: mergeGroupAndRoleProgress(prev.groups, createdGroups, assignedPairs) }))
-  }
-
-  const executeApplyPreset = async (assignKeepers: boolean) => {
-    if (activePreset === null || presetPatch === null || !props.canWrite || saving || groupReadBlocked) return
-    if (assignKeepers && roster?.invalid.length) return
-    const creating = !presetHasConflict || isDisabledCopy
-    const revision = !creating && presetTarget?.id === presetPatch.id ? presetTarget.revision : undefined
-    if (!creating && !revision) {
-      setPresetSheetError('기존 패치의 버전을 읽지 못했습니다. 목록을 새로고침한 뒤 다시 열어 주세요.')
+    const name = rename.name.trim()
+    if (name === '') {
+      setNotice('패치 이름을 적어 주세요')
       return
     }
-    // All the sheet's controls become disabled during a write.
-    presetPanel.current?.focus({ preventScroll: true })
-    setSaving(true)
-    setPresetSheetError(null)
-    setOpError(null)
-    const createdGroups: PatchbayGroup[] = []
-    const assignedPairs: Array<{ readonly keeperName: string; readonly groupId: string }> = []
-
-    const finishPresetApply = () => {
-      // An older read can also finish *after* the write. Invalidate it
-      // synchronously and replay it as a background update after rendering.
-      const request = requestedRead.current
-      if ((request === null || request === 'refresh') && rereads.cancelPending()) {
-        requestedRead.current = null
-        setLoading(false)
-        setRefreshAfterWrite(true)
-      }
-      setSaving(false)
-      setPresetProgress(null)
-    }
-
-    const failPresetApply = (baseMsg: string, toastPrefix?: string) => {
-      applyGroupAndRoleProgressToSnapshot(createdGroups, assignedPairs)
-      // A later external move must not turn an accepted assignment back
-      // into a pending write on retry.
-      if (assignedPairs.length > 0) {
-        setPresetChoices(previous => {
-          const next = new Map(previous)
-          for (const { keeperName, groupId } of assignedPairs) {
-            if (next.get(keeperName) === groupId) next.delete(keeperName)
-          }
-          return next
-        })
-      }
-      finishPresetApply()
-      const fullMsg = `${baseMsg}${formatPartialAppliedSuffix(createdGroups.length, assignedPairs.length)}`
-      setPresetSheetError(fullMsg)
-      setOpError(fullMsg)
-      if (toastPrefix !== undefined) {
-        pushShellToast(toastPrefix ? `${toastPrefix}: ${fullMsg}` : fullMsg, 'error')
-      }
-    }
-
-    portsDuringApply.current = undefined
-    const readyForWrite = () => {
-      if (!outputs || outputs.stillCurrent(portsDuringApply.current)) return true
-      setRefreshAfterWrite(true)
-      failPresetApply('설치 또는 그 출력이 바뀌었거나 확인되지 않아 적용을 멈췄습니다. 연결과 배정을 다시 확인하세요.')
-      return false
-    }
-    if (roster !== null) {
-      const missingSpecs = roster.creating
-      for (let i = 0; i < missingSpecs.length; i += 1) {
-        if (!readyForWrite()) return
-        const spec = missingSpecs[i]!
-        setPresetProgress(`그룹 생성 중 (${i + 1}/${missingSpecs.length})…`)
-        const gRes = await transport.saveGroup({
-          id: spec.id,
-          createOnly: true,
-          name: spec.name,
-          description: spec.description,
-          instructions: spec.instructions,
-          goals: spec.goals,
-          requiredIdentities: spec.requiredIdentities,
-          checks: spec.checks,
-        })
-        if (!mountedRef.current) return
-        if (!gRes.ok) {
-          failPresetApply(`${spec.name}: ${gRes.error.message}`)
-          return
-        }
-        if (gRes.value.kind !== 'saved') {
-          failPresetApply(`${spec.name}: ${gRes.value.reason}`)
-          return
-        }
-        createdGroups.push(gRes.value.group)
-      }
-
-      if (assignKeepers) {
-        const toAssign = roster.moves
-        for (let i = 0; i < toAssign.length; i += 1) {
-          if (!readyForWrite()) return
-          const [keeperName, groupId] = toAssign[i]!
-          if (transport.setKeeperGroup === undefined) {
-            failPresetApply('Keeper 배정 API가 준비되지 않았습니다')
-            return
-          }
-          setPresetProgress(`Keeper 배정 중 (${i + 1}/${toAssign.length})…`)
-          const aRes = await transport.setKeeperGroup(keeperName, groupId)
-          if (!mountedRef.current) return
-          if (!aRes.ok) {
-            failPresetApply(`${keeperName}: ${aRes.error.message}`)
-            return
-          }
-          if (aRes.value.kind !== 'updated') {
-            failPresetApply(`${keeperName}: ${aRes.value.reason}`)
-            return
-          }
-          assignedPairs.push({ keeperName, groupId })
-        }
-      }
-    }
-
-    if (!readyForWrite()) return
-    setPresetProgress('패치 저장 중…')
-    const toml = renderPatchToml(presetPatch)
-    const pRes = await transport.savePatch(presetPatch.id, toml, creating, revision)
-    if (!mountedRef.current) return
-    if (!pRes.ok) {
-      failPresetApply(pRes.error.message, '프리셋 저장 오류')
-      return
-    }
-    const presetSave = pRes.value
-    switch (presetSave.kind) {
-      case 'saved':
-        break
-      case 'already_exists':
-        failPresetApply(
-          `${presetSave.id} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 새로고침으로 목록을 다시 읽은 뒤 적용해 주세요.`,
-          '',
-        )
-        return
-      case 'validation_failure':
-      case 'authority_denied':
-        failPresetApply(presetSave.reason, '')
-        return
-      case 'walk_refused':
-        failPresetApply(walkRefusalsMessage(presetSave.refusals), '')
-        return
-      case 'storage_failure':
-        failPresetApply(storageFailureMessage(presetSave.reason), '')
-        return
-      default: {
-        const unhandled: never = presetSave
-        return unhandled
-      }
-    }
-    finishPresetApply()
-    const savedPatch = presetSave.patch
-    forgetUnwiredHidden(savedPatch)
-    setSnapshot((prev) => {
-      if (prev === null) return prev
-      const updatedGroups = mergeGroupAndRoleProgress(prev.groups, createdGroups, assignedPairs)
-      return { ...prev, groups: updatedGroups, patches: recordSavedPatch(prev.patches, savedPatch) }
-    })
-    if (savedBeforePresetRef.current?.dirty) {
-      exitPresetPreview()
-      pushShellToast(`${activePreset.shortLabel} 적용 완료 · 편집하던 패치로 돌아왔습니다.`, 'success')
-      return
-    }
-    savedBeforePresetRef.current = null
-    setActivePresetId(null)
-    setPresetSheetOpen(false)
-    setPresetConflictMode('new')
-    setSelectedPatchId(savedPatch.id)
-    setDraft(clonePatch(savedPatch))
-    setIsNewPatch(false)
-    setDirty(false)
-    setDeleteTarget(null)
-    pushShellToast(`프리셋 적용됨: ${activePreset.shortLabel}`, 'success')
+    edit((prev) => ({ ...prev, name, description: rename.description.trim() }))
+    forms.closeRename()
   }
-
-  /** Asks before a new patch replaces edits: those on the rack, or those a
-   *  preview or a walkthrough set aside. True when the reader is being asked. */
-  const askBeforeReplacing = (move: PendingMove): boolean => {
-    const setAside = savedBeforePresetRef.current ?? savedBeforeWalkthroughRef.current
-    if (setAside !== null && setAside.dirty && setAside.draft !== null) {
-      // Leaving the preview or the walkthrough puts the edited patch back on
-      // the rack, where it is asked about.
-      if (activePresetId !== null) exitPresetPreview()
-      if (activeWalkthroughId !== null) exitWalkthrough()
-      setPendingMove(move)
-      return true
-    }
-    if (editsOnRack) {
-      setPendingMove(move)
-      return true
-    }
-    return false
-  }
-
-  /** Asks first when opening another patch would drop edits on this one. */
-  const handleSelectPatch = (patchId: string) => {
-    if (keepFormBeforeMove()) return
-    const setAside = savedBeforePresetRef.current ?? savedBeforeWalkthroughRef.current
-    if (setAside !== null && setAside.dirty && setAside.draft !== null) {
-      // Leaving the preview or the walkthrough puts the edited patch back on
-      // the rack. Choosing that patch asks for no more; another one is asked about.
-      const backOnRack = setAside.draft.id
-      if (activePresetId !== null) exitPresetPreview()
-      if (activeWalkthroughId !== null) exitWalkthrough()
-      if (setAside.isNew || patchId !== backOnRack) setPendingMove({ kind: 'open', patchId })
-      return
-    }
-    if (editsOnRack) {
-      if (isNewPatch || patchId !== draft?.id) setPendingMove({ kind: 'open', patchId })
-      return
-    }
-    openStoredPatch(patchId)
-  }
-
-  const openStoredPatch = (patchId: string, stored = latestEditor.current.patches) => {
-    const found = stored.find((p) => p.id === patchId)
-    if (!found) {
-      setOpError('열려던 패치가 목록에서 사라졌습니다. 다른 패치를 선택해 주세요.')
-      return
-    }
-    savedBeforePresetRef.current = null
-    savedBeforeWalkthroughRef.current = null
-    setActivePresetId(null)
-    setActiveWalkthroughId(null)
-    setPulsedCableIds([])
-    setPresetSheetOpen(false)
-    setSelectedPatchId(found.id)
-    setDraft(clonePatch(found))
-    setIsNewPatch(false)
-    setDirty(false)
-    setDeleteTarget(null)
-    setWalkFormFor(null)
-    hoverFlow(null)
-    setOpError(null)
-    clearBar2Modes()
-  }
-
-  /** Opens `patch` as a patch no one has saved yet. */
-  const startNewPatch = (patch: PatchbayPatch) => {
-    savedBeforePresetRef.current = null
-    savedBeforeWalkthroughRef.current = null
-    setActivePresetId(null)
-    setActiveWalkthroughId(null)
-    setPulsedCableIds([])
-    setSelectedPatchId(patch.id)
-    const fresh = { ...patch, revision: undefined, editBase: { current: null }, clearedOutsideText: false }
-    setDraft({ ...fresh, toml: renderPatchToml(fresh) })
-    setIsNewPatch(true)
-    setDirty(true)
-    setDeleteTarget(null)
-    setWalkFormFor(null)
-    setNewPatchForm(null)
-    setOpError(null)
-    clearBar2Modes()
-  }
-
-  const keepWalkthroughPatch = () => {
-    if (!props.canWrite || draft === null) return
-    // The sandbox never replaces the draft set aside without asking.
-    const patch = { ...draft, enabled: false }
-    if (askBeforeReplacing({ kind: 'new', patch })) return
-    startNewPatch(patch)
-    pushShellToast('연습 패치를 초안으로 남겼습니다. 저장 버튼으로 반영할 수 있습니다.', 'success')
-  }
-
-  const handleCreatePatch = (event: SyntheticEvent) => {
-    event.preventDefault()
-    if (newPatchForm === null) return
-    const slug = newPatchForm.slug.trim().toLowerCase()
-    if (!validatePatchSlug(slug)) {
-      setOpError('패치 ID는 영소문자·숫자·하이픈만 가능합니다')
-      return
-    }
-    if (takenPatchIds.includes(slug)) {
-      setOpError(`이미 존재하는 패치: ${slug}`)
-      return
-    }
-    const patch = createEmptyPatch(slug, slug)
-    if (askBeforeReplacing({ kind: 'new', patch })) {
-      setNewPatchForm(null)
-      return
-    }
-    startNewPatch(patch)
-  }
-
-  /** Carries out a step the reader was asked about. The edits on the rack are
-   *  gone after it: saved first by the caller, or dropped. `alsoTaken` are
-   *  patch ids taken since this screen was drawn: the id of a patch the
-   *  caller has just saved. */
-  const performMove = (move: PendingMove, alsoTaken: readonly string[]) => {
-    setPendingMove(null)
-    switch (move.kind) {
-      case 'open':
-        openStoredPatch(move.patchId)
-        return
-      case 'new':
-        startNewPatch(move.patch)
-        return
-      case 'template':
-        openTemplate(move.template, alsoTaken)
-        return
-      case 'revert':
-        if (draft === null) return
-        // The list may predate the failed write. Keep the draft until a
-        // fresh read succeeds, and only discard the exact edit confirmed.
-        requestedRead.current = { discard: draft }
-        setOpError(null)
-        setLoading(true)
-        rereads.restart(0)
-        return
-    }
-  }
-
-  const handleSaveThenMove = async (move: PendingMove) => {
-    if (draft !== null && await handleSavePatch(move)) performMove(move, [draft.id])
-  }
-
   // Hiding a module takes away what the reader had open in it: a member's card under a hidden group, and the
   // selected cable when one of its ends is hidden. Left set, they would come back unseen with the module.
-  const forgetFocusInto = (moduleKey: string) => {
+  const setModuleHidden = (patchId: string, moduleKey: string, hidden: boolean) => {
+    hiddenModulesByPatch.value = withModuleHidden(hiddenModulesByPatch.peek(), patchId, wiredModuleKeys, moduleKey, hidden)
+    if (!hidden) return
     const group = groups.find((g) => groupKey(g.id) === moduleKey)
     if (group !== undefined && group.members.some((m) => memberCardKey(group.id, m.name) === openKeeperKey)) {
-      setOpenKeeperKey(null)
+      closeKeeperCard()
     }
-    const selected = cables.find((c) => c.id === selectedCableId)
-    if (selected !== undefined && [selected.fromJack, selected.toJack].some((jack) => extractJackModuleKey(jack) === moduleKey)) {
+    const selected = highlight.selectedCable
+    if (selected !== null && [selected.fromJack, selected.toJack].some((jack) => extractJackModuleKey(jack) === moduleKey)) {
       focus.deselectCable()
     }
   }
 
-  // A saved patch keeps only the hidden modules its cables still name, so one wired again later is drawn.
-  const forgetUnwiredHidden = (saved: PatchbayPatch) => {
-    hiddenModulesByPatch.value = withOnlyWired(hiddenModulesByPatch.peek(), saved.id, rackScopeOf(saved.cables))
-  }
-
-  function takeFreeId(takenId: string, listed: PatchbaySnapshot | null) {
-    setSaving(false)
-    const usedIds = listed !== null
-      ? [...listed.patches.map((p) => p.id), ...listed.refusedPatches.map((f) => f.idOrFile)]
-      : takenPatchIds
-    if (listed !== null) setSnapshot(listed)
-    const freeId = nextFreePatchId(takenId, usedIds)
-    setDraft((prev) => {
-      if (prev === null) return prev
-      const renamed = { ...prev, id: freeId, editBase: { current: null }, name: prev.name === takenId ? freeId : prev.name }
-      return { ...renamed, toml: renderPatchToml(renamed) }
-    })
-    setSelectedPatchId(freeId)
-    const notice = `${takenId} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID 를 ${freeId} 로 바꿨습니다. 저장을 다시 눌러 주세요.`
-    setOpError(notice)
-    pushShellToast(notice, 'error')
-  }
-
-  // Never rebase an edit on another tab’s update. A successful write can
-  // advance just the draft that submitted it, even while Rack is unmounted.
-  const saveDraft = async (patch: PatchbayPatch, isNew: boolean) => {
-    const source = patch.editBase
-    const base = source?.current
-    const revision = base?.id === patch.id ? base.revision : undefined
-    const creating = isNew && base == null
-    if (!creating && !revision) {
-      return ok({ kind: 'validation_failure' as const, reason: '편집을 시작한 버전을 읽지 못했습니다. 초안을 복사하고 변경을 버린 뒤 다시 읽어 주세요.' })
-    }
-    const startEpoch = currentSessionEpoch()
-    const res = await transport.savePatch(patch.id, renderPatchToml(patch), creating, revision)
-    if (source && source.current === base && isEpochCurrent(startEpoch)
-      && res.ok && res.value.kind === 'saved' && res.value.patch.id === patch.id
-      && res.value.patch.revision !== revision) {
-      source.current = res.value.patch
-    }
-    return res
-  }
-
-  /** A successful write permits leaving only if the same draft and the
-   *  reader's original choice to move are both still current. */
-  const handleSavePatch = async (move?: PendingMove): Promise<boolean> => {
-    if (draft === null || isReadOnly || inWalkthrough || saving || savingInFlightRef.current || keepFormBeforeMove()) return false
-    const unchosen = draft.cables.find((cable) => parseChannelFilter(cable.whenFilter).kind === 'none_yet')
-    if (unchosen !== undefined) {
-      selectCable(unchosen.id)
-      setOpError('저장하지 않았습니다. 주인을 부른 글을 받을 채널을 고르세요. 채널 ID를 적거나 「모든 채널」을 누르면 됩니다.')
-      return false
-    }
-    savingInFlightRef.current = true
-    setOpenPopover(null)
-    setSaving(true)
-    setOpError(null)
-    setWalkRefusals(null)
-    const startEpoch = currentSessionEpoch()
-    let res
-    try {
-      res = await saveDraft(draft, isNewPatch)
-    } finally {
-      savingInFlightRef.current = false
-    }
-    if (!mountedRef.current) return false
-    setSaving(false)
-    if (!isEpochCurrent(startEpoch)) return false
-    if (!res.ok) {
-      setOpError(res.error.message)
-      pushShellToast(`저장 오류: ${res.error.message}`, 'error')
-      return false
-    }
-    switch (res.value.kind) {
-      case 'already_exists': {
-        // The id was taken after this screen last listed the patches, or by a
-        // file it could not read. Nothing was written. The draft stays and
-        // takes a free id, read from a fresh list.
-        setSaving(true)
-        requestedRead.current = { takenId: res.value.id }
-        rereads.restart(0)
-        return false
-      }
-      case 'saved': {
-        const saved = res.value.patch
-        if (rereads.cancelPending()) setRefreshAfterWrite(true)
-        forgetUnwiredHidden(saved)
-        setSnapshot((prev) => {
-          if (prev === null) return prev
-          return { ...prev, patches: recordSavedPatch(prev.patches, saved) }
-        })
-        const current = latestEditor.current
-        if (current.draft !== draft) {
-          // The server owns the submitted version. Keep newer local edits,
-          // including when this was the first save of a newly created patch.
-          if (current.draft?.id === saved.id) {
-            setIsNewPatch(false)
-            pushShellToast('저장 요청 뒤에 바꾼 내용은 초안에 남아 있습니다.', 'info')
-          }
-          if (current.pendingMove === move) setPendingMove(null)
-          return false
-        }
-        setDraft(clonePatch(saved))
-        setSelectedPatchId(saved.id)
-        setIsNewPatch(false)
-        setDirty(false)
-        setDeleteTarget(null)
-        setPendingMove(null)
-        pushShellToast(
-          saved.enabled
-            ? `저장됨: ${saved.name || saved.id}`
-            : `${saved.name || saved.id} 저장됨 · 꺼져 있습니다. 패치 활성화 스위치를 켜고 저장하세요.`,
-          'success',
-        )
-        return move === undefined || (current.pendingMove === move && !current.hasFormInput)
-      }
-      case 'validation_failure':
-      case 'authority_denied':
-        setOpError(res.value.reason)
-        pushShellToast(res.value.reason, 'error')
-        return false
-      case 'walk_refused': {
-        const message = walkRefusalsMessage(res.value.refusals)
-        setWalkRefusals({ draft, refusals: res.value.refusals })
-        setOpError(message)
-        pushShellToast(message, 'error')
-        return false
-      }
-      case 'storage_failure': {
-        const message = storageFailureMessage(res.value.reason)
-        setOpError(message)
-        pushShellToast(message, 'error')
-        return false
-      }
-      default: {
-        const unhandled: never = res.value
-        return unhandled
-      }
-    }
-  }
-
-  const handleDeletePatchClick = async () => {
-    if (draft === null || isReadOnly || saving) return
-    if (activePreset !== null) {
-      exitPresetPreview()
-      return
-    }
-    if (!confirmDelete) {
-      setDeleteTarget({ id: draft.id, revision: deleteBase?.revision })
-      return
-    }
-    setDeleteTarget(null)
-    if (isNewPatch) {
-      const fallback = patches[0] ?? null
-      setSelectedPatchId(fallback?.id ?? null)
-      setDraft(fallback ? clonePatch(fallback) : null)
-      setIsNewPatch(false)
-      setDirty(false)
-      return
-    }
-    if (deleteBase?.id !== draft.id || !deleteTarget.revision) {
-      setOpError('삭제할 패치 버전을 읽지 못했습니다. 변경을 복사하고 다시 읽어 주세요.')
-      return
-    }
-    setSaving(true)
-    setOpError(null)
-    const startEpoch = currentSessionEpoch()
-    savingInFlightRef.current = true
-    let res
-    try {
-      res = await transport.deletePatch(draft.id, deleteTarget.revision)
-    } finally {
-      savingInFlightRef.current = false
-      if (mountedRef.current) setSaving(false)
-    }
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setOpError(res.error.message)
-      return
-    }
-    switch (res.value.kind) {
-      case 'deleted': {
-        const deletedId = res.value.id
-        if (rereads.cancelPending()) setRefreshAfterWrite(true)
-        // A patch saved later under the same id starts with every module shown.
-        hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), deletedId)
-        const current = latestEditor.current
-        const remaining = current.patches.filter((p) => p.id !== deletedId)
-        setSnapshot((prev) => (prev ? { ...prev, patches: remaining } : prev))
-        if (current.draft !== draft) {
-          if (current.draft?.editBase === draft.editBase && current.draft?.id === deletedId) {
-            // The file is gone. Edits after the confirmation can only create
-            // a fresh file, never replace one recreated in another tab.
-            startNewPatch(current.draft)
-            pushShellToast('패치를 삭제했습니다. 삭제를 요청한 뒤 바꾼 내용은 새 초안에 남아 있습니다.', 'info')
-          }
-          return
-        }
-        const next = remaining[0] ?? null
-        setSelectedPatchId(next?.id ?? null)
-        setDraft(next ? clonePatch(next) : null)
-        setDirty(false)
-        clearBar2Modes()
-        pushShellToast(`삭제됨: ${deletedId}`, 'success')
-        return
-      }
-      case 'not_found':
-        setOpError(`찾을 수 없음: ${res.value.id}`)
-        return
-      case 'authority_denied':
-      case 'validation_failure':
-        setOpError(res.value.reason)
-        return
-      case 'storage_failure':
-        setOpError(storageFailureMessage(res.value.reason))
-        return
-      default: {
-        const unhandled: never = res.value
-        return unhandled
-      }
-    }
-  }
-
-  const handleCreateGroup = async (event: SyntheticEvent) => {
-    event.preventDefault()
-    if (!props.isAdmin || saving || newGroup === null) return
-    const gid = newGroup.id.trim().toLowerCase()
-    if (!validatePatchSlug(gid)) {
-      setOpError('그룹 ID는 영소문자·숫자·하이픈만 가능합니다')
-      return
-    }
-    const goalsList = newGroup.goals
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0)
-    setSaving(true)
-    setOpError(null)
-    const res = await transport.saveGroup({
-      id: gid,
-      createOnly: true,
-      name: newGroup.name.trim() || gid,
-      description: '',
-      instructions: '',
-      goals: goalsList,
-    })
-    if (!mountedRef.current) return
-    setSaving(false)
-    if (!res.ok) {
-      setOpError(res.error.message)
-      return
-    }
-    if (res.value.kind === 'saved') {
-      const saved = res.value.group
-      setSnapshot((prev) => {
-        if (!prev) return prev
-        const exists = prev.groups.some((g) => g.id === saved.id)
-        return {
-          ...prev,
-          groups: exists
-            ? prev.groups.map((g) => (g.id === saved.id ? saved : g))
-            : [...prev.groups, saved],
-        }
-      })
-      // Clear only the submitted form. The user may have typed again or
-      // opened another group before this response arrived.
-      setGroupForm((current) => current?.fields === newGroup ? null : current)
-      pushShellToast(`그룹 추가됨: ${saved.name || saved.id}`, 'success')
-    } else {
-      setOpError(res.value.reason)
-    }
-  }
-
-  const handleDeleteGroup = async (groupId: string) => {
-    if (!props.isAdmin || viewing || saving) return
-    setSaving(true)
-    setOpError(null)
-    const res = await transport.deleteGroup(groupId)
-    if (!mountedRef.current) return
-    setSaving(false)
-    if (!res.ok) {
-      setOpError(res.error.message)
-      return
-    }
-    switch (res.value.kind) {
-      case 'deleted':
-        setSnapshot((prev) => (prev ? { ...prev, groups: prev.groups.filter((g) => g.id !== groupId) } : prev))
-        pushShellToast(`그룹 삭제됨: ${groupId}`, 'success')
-        return
-      case 'group_has_members':
-        setOpError(`소속 Keeper가 남아 있습니다: ${res.value.members.join(', ')}`)
-        return
-      case 'not_found':
-        setOpError(`찾을 수 없음: ${res.value.id}`)
-        return
-      case 'validation_failure':
-      case 'authority_denied':
-        setOpError(res.value.reason)
-        return
-    }
-  }
-
-  /** Puts a Keeper in a group, or takes it out of its group when `groupId` is null. */
-  const handleMoveKeeper = async (keeperName: string, groupId: string | null) => {
-    if (!props.isAdmin || viewing || saving || transport.setKeeperGroup === undefined) return
-    setSaving(true)
-    setOpError(null)
-    const res = await transport.setKeeperGroup(keeperName, groupId)
-    if (!mountedRef.current) return
-    setSaving(false)
-    if (!res.ok) {
-      setOpError(res.error.message)
-      return
-    }
-    switch (res.value.kind) {
-      case 'updated':
-        setSnapshot((prev) =>
-          prev ? { ...prev, groups: moveKeeperBetweenGroups(prev.groups, keeperName, groupId) } : prev,
-        )
-        pushShellToast(
-          groupId === null
-            ? `${keeperName} 을 그룹에서 뺐습니다`
-            : `${keeperName} 을 ${groupNameById.get(groupId) ?? groupId} 그룹에 넣었습니다`,
-          'success',
-        )
-        return
-      case 'group_not_found':
-      case 'keeper_not_found':
-      case 'validation_failure':
-        setOpError(res.value.reason)
-        return
-    }
-  }
-
-  const handleAddUtility = (kind: PatchbayControlKind) => {
-    if (shapeLocked || draft === null) return
-    const prefix = kind === 'GATE' ? 'gate' : 'switch'
-    const id = nextUniqueSlug(prefix, draft.utilities.map((u) => u.id))
-    const util: PatchbayUtility = kind === 'GATE'
-      ? { id, kind: 'GATE', gate: 'approval_clear', branches: [] }
-      : { id, kind: 'SWITCH', gate: null, branches: ['ok=verdict:approved', 'fix=verdict:rejected'] }
-    mutateDraft((prev) => ({ ...prev, utilities: [...prev.utilities, util] }))
-  }
-
-  const handleRemoveUtility = (utilityId: string) => {
-    if (shapeLocked) return
-    mutateDraft((prev) => removeUtilityFromPatch(prev, utilityId))
-    if (selectedCableId !== null) {
-      const sel = cables.find((c) => c.id === selectedCableId)
-      if (sel && cableTouches(sel, utilityKey(utilityId))) selectCable(null)
-    }
-  }
-
-  const handleCreateWalk = (walk: PatchbayWalk) => {
-    if (walkVocabulary === null) return
-    mutateDraft((prev) => ({ ...prev, walks: [...prev.walks, walk] }))
-    setWalkFormFor(null)
-  }
-
-  const handleChangeWalk = (walkId: string, change: WalkChange) => {
-    if (walkVocabulary === null) return
-    mutateDraft((prev) => ({ ...prev, walks: prev.walks.map((w) => (w.id === walkId ? { ...w, ...change } : w)) }))
-  }
-
-  const handleRemoveWalk = (walkId: string) => {
-    if (walkVocabulary === null) return
-    mutateDraft((prev) => removeWalkFromPatch(prev, walkId))
-    if (selectedCableId !== null) {
-      const sel = cables.find((c) => c.id === selectedCableId)
-      if (sel && cableTouches(sel, walkKey(walkId))) selectCable(null)
-    }
-  }
-
-  const handleUpdateUtilityGate = (utilityId: string, nextGate: string | null) => {
-    if (shapeLocked) return
-    mutateDraft((prev) => ({
-      ...prev,
-      utilities: prev.utilities.map((u) => (u.id === utilityId ? { ...u, gate: nextGate ?? 'true' } : u)),
-    }))
-  }
-
-  /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder, a pending delete. */
-  const switchRackMode = (next: RackMode) => {
-    if (next === 'view') {
-      dropCable()
-      setOpenPopover(null)
-      setDeleteTarget(null)
-      setGroupForm(hideGroupForm)
-      setWalkFormFor(null)
-    }
-    setChosenMode({ key: shownPatchKey, mode: next })
-  }
-
-  /** Picks up a cable at a 내보냄 jack. Holding a cable changes no patch.
-   *  False when the rack cannot be edited; the reason is then shown. */
-  const beginCable = (jack: string): boolean => {
-    const reason = inactiveOutput(jack, producedByJack) ? SILENT_JACK_REASON : editBlockedReason
-    if (reason !== null) {
-      // A toast, and one at a time: the error line above the rack would push
-      // the jacks down under the pointer between two clicks.
-      if (blockedToastRef.current !== null) dismissShellToast(blockedToastRef.current)
-      blockedToastRef.current = pushShellToast(reason, 'info')
-      return false
-    }
-    if (keepFormBeforeMove()) return false
-    setOpenPopover(null)
-    setDeleteTarget(null)
-    selectCable(null)
-    setNewPatchForm(null)
-    setGroupForm(hideGroupForm)
-    focus.takeCable(jack)
-    return true
-  }
-
-  const handleClickOutJack = (jack: string, shiftKey: boolean) => {
-    if (shiftKey) {
-      handlePulseJack(jack)
-      return
-    }
-    if (armedOutJack === jack) {
-      dropCable()
-      return
-    }
-    beginCable(jack)
-  }
-
-  const checkConnection = useCallback(
-    (fromJack: string, toJack: string) => canConnectJacks(fromJack, toJack, utilities, cables, {
-      isAdmin: props.isAdmin,
-      owned: draft?.owned === true,
-      peerEnabledPatches,
-    }),
-    [utilities, cables, props.isAdmin, draft?.owned, peerEnabledPatches],
-  )
-
-  /** Plugs a cable in. With no patch yet, the cable starts an unsaved one.
-   *  False when the pair is refused; the reason is then shown. */
-  const connectJacks = (fromJack: string, toJack: string): boolean => {
-    if (!canBeginCable || inactiveOutput(fromJack, producedByJack)) return false
-    const check = checkConnection(fromJack, toJack)
-    if (!check.ok) {
-      setOpError(
-        `${rejectReasonCode(check.reason)}: ${shortJackLabel(fromJack, groupNameById, utilById)} → ${shortJackLabel(toJack, groupNameById, utilById)}`,
-      )
-      return false
-    }
-    const added = newCable(cables, fromJack, toJack)
-    const nextCables = [...cables, added]
-    const slug = draft?.id ?? nextUniqueSlug('patch', takenPatchIds)
-    if (draft === null) {
-      startNewPatch({ ...createEmptyPatch(slug, slug), cables: [added] })
-      pushShellToast(`${slug} 초안을 꺼진 채로 만들었습니다. 패치 활성화 스위치를 켜고 저장하세요.`, 'info')
-    } else {
-      mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, added] }))
-    }
-    dropCable()
-    selectCable(added.id)
-    waveSeqRef.current += 1
-    triggerWave(traceCablePulse(added.id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }), slug)
-    return true
-  }
-
-  // Live snapshot of Patchbay state so async wizard wiring never reads stale render closures.
-  const latestWizardWireCtxRef = useRef({
-    draft,
-    dirty,
-    saving,
-    isNewPatch,
-    hasFormInput,
-    takenPatchIds,
-    peerEnabledPatches,
-    utilities,
-    cables,
-    isLocked,
-    inWalkthrough,
-    activePreset,
-    loading,
-    snapshot,
-    canWrite: props.canWrite,
-    isAdmin: props.isAdmin,
-    practice,
-    gateContext,
-  })
-  latestWizardWireCtxRef.current = {
-    draft,
-    dirty,
-    saving,
-    isNewPatch,
-    hasFormInput,
-    takenPatchIds,
-    peerEnabledPatches,
-    utilities,
-    cables,
-    isLocked,
-    inWalkthrough,
-    activePreset,
-    loading,
-    snapshot,
-    canWrite: props.canWrite,
-    isAdmin: props.isAdmin,
-    practice,
-    gateContext,
-  }
-
-  const wizardPatch: WizardPatchTarget = loading ? { kind: 'loading' }
-    : snapshot === null || loadError !== null || (draft === null && hasFormInput) ? { kind: 'unavailable' }
-    : draft === null ? { kind: 'create', id: nextUniqueSlug('trigger-flow', takenPatchIds) }
-    : {
-        kind: dirty || isNewPatch || hasFormInput ? 'draft' : 'saved',
-        id: draft.id, name: draft.name, enabled: draft.enabled,
-      }
-
-  /** Wires a cable created by the guided Trigger Setup Wizard into the live Patchbay patch. */
-  const handleWizardWireCable = async (fromJack: string, toJack: string): Promise<WizardWireOutcome> => {
-    const ctx = latestWizardWireCtxRef.current
-    if (ctx.loading || ctx.snapshot === null) {
-      return { state: 'skipped', reason: 'Patchbay 목록을 아직 불러오는 중이라 자동 케이블 연결을 건너뛰었습니다.' }
-    }
-    if (!ctx.isAdmin || !ctx.canWrite || ctx.isLocked || ctx.inWalkthrough || ctx.activePreset !== null || ctx.practice !== null) {
-      return { state: 'skipped', reason: '읽기 전용 또는 미리보기 상태라 자동 케이블 연결을 건너뛰었습니다.' }
-    }
-    if (ctx.saving || savingInFlightRef.current) {
-      return { state: 'failed', message: '다른 패치 저장이 진행 중입니다. 잠시 뒤 다시 시도해 주세요.' }
-    }
-    if (ctx.draft === null && ctx.hasFormInput) {
-      return { state: 'skipped', reason: '입력 중인 폼이 있어 자동 케이블 연결을 건너뛰었습니다.' }
-    }
-    if (ctx.draft !== null && ctx.cables.some((c) => c.fromJack === fromJack && c.toJack === toJack)) {
-      const savedPatch = ctx.snapshot.patches.find((p) => p.id === ctx.draft!.id)
-      const persisted = !ctx.isNewPatch
-        && Boolean(savedPatch?.cables.some((c) => c.fromJack === fromJack && c.toJack === toJack))
-      return {
-        state: 'already_wired',
-        patchId: ctx.draft.id,
-        patchName: ctx.draft.name || ctx.draft.id,
-        patchEnabled: persisted ? savedPatch!.enabled : ctx.draft.enabled,
-        unsavedDraft: !persisted,
-        fromJack,
-        toJack,
-      }
-    }
-    const check = canConnectJacks(fromJack, toJack, ctx.utilities, ctx.cables, {
-      isAdmin: ctx.isAdmin,
-      owned: ctx.draft?.owned === true,
-      peerEnabledPatches: ctx.peerEnabledPatches,
-    })
-    if (!check.ok) {
-      return { state: 'failed', message: rejectReasonCode(check.reason) }
-    }
-    const added = newCable(ctx.cables, fromJack, toJack)
-    const nextCables = [...ctx.cables, added]
-
-    // Never silently save unrelated unsaved edits.
-    if (ctx.draft !== null && (ctx.dirty || ctx.isNewPatch || ctx.hasFormInput)) {
-      mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, added] }))
-      selectCable(added.id)
-      waveSeqRef.current += 1
-      triggerWave(traceCablePulse(added.id, nextCables, ctx.utilities, { waveId: waveSeqRef.current, gateContext: ctx.gateContext }))
-      return {
-        state: 'draft_added',
-        patchId: ctx.draft.id,
-        patchName: ctx.draft.name || ctx.draft.id,
-        fromJack,
-        toJack,
-      }
-    }
-
-    const creatingNew = ctx.draft === null
-    const baseDraft = ctx.draft
-    const candidate: PatchbayPatch = creatingNew
-      ? (() => {
-          const slug = nextUniqueSlug('trigger-flow', ctx.takenPatchIds)
-          const empty = createEmptyPatch(slug, slug)
-          return {
-            ...empty,
-            enabled: true,
-            cables: [added],
-            operatorAuthority: patchRequiresOperatorAuthority({ ...empty, cables: [added] }),
-          }
-        })()
-      : (() => {
-          const cloned = clonePatch(ctx.draft!)
-          const appended = [...cloned.cables, added]
-          return {
-            ...cloned,
-            cables: appended,
-            operatorAuthority: patchRequiresOperatorAuthority({ ...cloned, cables: appended }),
-          }
-        })()
-
-    savingInFlightRef.current = true
-    const cancelPendingReread = () => {
-      const request = requestedRead.current
-      if ((request === null || request === 'refresh') && rereads.cancelPending()) {
-        requestedRead.current = null
-        setLoading(false)
-      }
-    }
-    cancelPendingReread()
-    const startEpoch = currentSessionEpoch()
-    setSaving(true)
-    setOpError(null)
-    try {
-      const res = await saveDraft(candidate, creatingNew)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) {
-        return { state: 'failed', message: '세션이 변경되어 케이블 저장 결과를 반영하지 않았습니다.' }
-      }
-      if (!res.ok) {
-        return { state: 'failed', message: res.error.message }
-      }
-      switch (res.value.kind) {
-        case 'saved': {
-          // Abort any overlapping pre-save reread before releasing the save guard.
-          cancelPendingReread()
-          const saved = res.value.patch
-          forgetUnwiredHidden(saved)
-          setSnapshot((prev) => {
-            if (prev === null) return prev
-            return { ...prev, patches: recordSavedPatch(prev.patches, saved) }
-          })
-          const cur = latestWizardWireCtxRef.current
-          if (
-            !cur.dirty
-            && !cur.isNewPatch
-            && cur.activePreset === null
-            && !cur.inWalkthrough
-            && (cur.draft === baseDraft || cur.draft?.id === (baseDraft?.id ?? saved.id))
-          ) {
-            const fresh = clonePatch(saved)
-            laidOutDraftRef.current = fresh
-            setDraft(fresh)
-            setSelectedPatchId(saved.id)
-            setIsNewPatch(false)
-            setDirty(false)
-            selectCable(added.id)
-            waveSeqRef.current += 1
-            triggerWave(traceCablePulse(added.id, saved.cables, saved.utilities, {
-              waveId: waveSeqRef.current,
-              gateContext: cur.gateContext,
-            }), saved.id)
-          }
-          return {
-            state: 'saved',
-            patchId: saved.id,
-            patchName: saved.name || saved.id,
-            patchEnabled: saved.enabled,
-            fromJack,
-            toJack,
-          }
-        }
-        case 'already_exists': {
-          rereads.restart(0)
-          return {
-            state: 'failed',
-            message: `패치 ID "${res.value.id}" 가 이미 존재해 목록을 새로고침했습니다. 패치베이에서 직접 연결해 주세요.`,
-          }
-        }
-        case 'validation_failure':
-        case 'authority_denied':
-          return { state: 'failed', message: res.value.reason }
-        case 'walk_refused':
-          return { state: 'failed', message: walkRefusalsMessage(res.value.refusals) }
-        case 'storage_failure':
-          return { state: 'failed', message: storageFailureMessage(res.value.reason) }
-        default: {
-          const unhandled: never = res.value
-          return unhandled
-        }
-      }
-    } finally {
-      savingInFlightRef.current = false
-      if (mountedRef.current) setSaving(false)
-    }
-  }
-
-  /** Saves an unsaved draft or turns on a disabled saved patch directly from Step 3 of the Trigger Wizard. */
-  const handleWizardFinalizePatch = async (
-    mode: 'save_draft' | 'activate',
-    target: WizardPatchActionTarget,
-  ): Promise<WizardPatchActionOutcome> => {
-    const ctx = latestWizardWireCtxRef.current
-    if (!ctx.isAdmin || !ctx.canWrite || ctx.isLocked || ctx.inWalkthrough || ctx.activePreset !== null || ctx.practice !== null) {
-      return { ok: false, message: '읽기 전용 상태에서는 패치를 변경할 수 없습니다.' }
-    }
-    if (ctx.draft === null) {
-      return { ok: false, message: '현재 열린 패치가 없습니다.' }
-    }
-    if (target.patchId !== undefined && ctx.draft.id !== target.patchId) {
-      return { ok: false, message: '패치베이에서 다른 패치로 전환되었습니다. 해당 패치를 연 뒤 저장·활성화해 주세요.' }
-    }
-    if (!ctx.draft.cables.some((c) => c.fromJack === target.fromJack && c.toJack === target.toJack)) {
-      return { ok: false, message: '현재 패치에서 방금 연결한 케이블이 제거되었거나 되돌려졌습니다.' }
-    }
-    if (ctx.hasFormInput) {
-      return { ok: false, message: '열려 있는 패치 이름·그룹 입력 폼을 먼저 적용하거나 취소해 주세요.' }
-    }
-    if (mode === 'activate' && (ctx.dirty || ctx.isNewPatch)) {
-      return { ok: false, message: '저장되지 않은 패치 변경 사항이 있습니다. 먼저 패치를 저장해 주세요.' }
-    }
-    if (ctx.saving || savingInFlightRef.current) {
-      return { ok: false, message: '다른 패치 저장이 진행 중입니다. 잠시 뒤 다시 시도해 주세요.' }
-    }
-    const baseDraft = ctx.draft
-    const creatingNew = mode === 'save_draft' && ctx.isNewPatch
-    const candidate: PatchbayPatch = mode === 'activate'
-      ? { ...clonePatch(baseDraft), enabled: true }
-      : clonePatch(baseDraft)
-    savingInFlightRef.current = true
-    const cancelPendingReread = () => {
-      const request = requestedRead.current
-      if ((request === null || request === 'refresh') && rereads.cancelPending()) {
-        requestedRead.current = null
-        setLoading(false)
-      }
-    }
-    cancelPendingReread()
-    const startEpoch = currentSessionEpoch()
-    setSaving(true)
-    setOpError(null)
-    try {
-      const res = await saveDraft(candidate, creatingNew)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) {
-        return { ok: false, message: '세션이 변경되어 패치 저장 결과를 반영하지 않았습니다.' }
-      }
-      if (!res.ok) {
-        return { ok: false, message: res.error.message }
-      }
-      switch (res.value.kind) {
-        case 'saved': {
-          cancelPendingReread()
-          const saved = res.value.patch
-          forgetUnwiredHidden(saved)
-          setSnapshot((prev) => {
-            if (prev === null) return prev
-            const exists = prev.patches.some((p) => p.id === saved.id)
-            const nextPatches = exists
-              ? prev.patches.map((p) => (p.id === saved.id ? saved : p))
-              : [...prev.patches, saved]
-            return { ...prev, patches: nextPatches }
-          })
-          const cur = latestWizardWireCtxRef.current
-          if (cur.draft === baseDraft && cur.activePreset === null && !cur.inWalkthrough) {
-            const fresh = clonePatch(saved)
-            laidOutDraftRef.current = fresh
-            setDraft(fresh)
-            setSelectedPatchId(saved.id)
-            setIsNewPatch(false)
-            setDirty(false)
-            setDeleteTarget(null)
-            setPendingMove(null)
-          } else if (cur.draft?.id === saved.id) {
-            setIsNewPatch(false)
-          }
-          return { ok: true, patchId: saved.id, patchName: saved.name || saved.id, patchEnabled: saved.enabled }
-        }
-        case 'already_exists':
-          rereads.restart(0)
-          return { ok: false, message: `패치 ID "${res.value.id}" 가 이미 존재해 목록을 새로고침했습니다.` }
-        case 'validation_failure':
-        case 'authority_denied':
-          return { ok: false, message: res.value.reason }
-        case 'walk_refused':
-          return { ok: false, message: walkRefusalsMessage(res.value.refusals) }
-        case 'storage_failure':
-          return { ok: false, message: storageFailureMessage(res.value.reason) }
-        default: {
-          const unhandled: never = res.value
-          return unhandled
-        }
-      }
-    } finally {
-      savingInFlightRef.current = false
-      if (mountedRef.current) setSaving(false)
-    }
-  }
-
-  const handleClickInJack = (toJack: string) => {
-    if (armedOutJack !== null) connectJacks(armedOutJack, toJack)
-  }
-
-  const updateSelectedCable = (patchFields: Partial<PatchbayCable>) => {
-    if (shapeLocked || selectedCableId === null) return
-    mutateDraft((prev) => ({
-      ...prev,
-      cables: prev.cables.map((c) => (c.id === selectedCableId ? { ...c, ...patchFields } : c)),
-    }))
-  }
-
-  const handleUnplugSelected = () => {
-    if (shapeLocked || selectedCableId === null) return
-    const target = selectedCableId
-    mutateDraft((prev) => ({
-      ...prev,
-      cables: prev.cables.filter((c) => c.id !== target),
-    }))
-    selectCable(null)
-  }
-
-  const trackPointer = (clientX: number, clientY: number) => {
-    if (chassisEl === null) return
-    const rect = chassisEl.getBoundingClientRect()
-    focus.setPointer({ x: clientX - rect.left, y: clientY - rect.top })
-  }
-
-  const handleChassisPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (armedOutJack !== null) trackPointer(event.clientX, event.clientY)
-  }
-
-  const jackDrag = useJackDrag(armedOutJack, {
-    onStart: (fromJack, clientX, clientY) => {
-      if (!beginCable(fromJack)) return false
-      trackPointer(clientX, clientY)
-      return true
-    },
-    onMove: trackPointer,
-    onDrop: (fromJack, toJack) => {
-      // A cable released over nothing, or over a jack that refuses it, is put down.
-      if (toJack === null || !connectJacks(fromJack, toJack)) dropCable()
-    },
-    onCancel: dropCable,
-  })
-
-  const selectedCable = selectedCableId !== null
-    ? cables.find((c) => c.id === selectedCableId) ?? null
-    : null
-  // The picked cable as the saved patch has it: its passage lines are read by the saved cable, not the draft's.
-  const savedSelectedCable = selectedCableId !== null
-    ? savedShownCables.find((c) => c.id === selectedCableId)
-    : undefined
-  const hoveredCable = hoveredCableId !== null
-    ? cables.find((c) => c.id === hoveredCableId) ?? null
-    : null
-  const ghostWire = useMemo<GhostWireState | null>(() => {
-    if (armedOutJack === null) return null
-    const compat = hoveredInJack === null || checkConnection(armedOutJack, hoveredInJack).ok
-    return {
-      fromJack: armedOutJack,
-      pointer: focus.pointer,
-      snappedInJack: hoveredInJack !== null && compat ? hoveredInJack : null,
-      compatible: compat,
-    }
-  }, [armedOutJack, hoveredInJack, focus.pointer, checkConnection])
-
-  const stripDimmed = (moduleKeys: readonly string[]): boolean => {
-    if (goalScope.activeModuleKeys !== null && !moduleKeys.some((k) => goalScope.activeModuleKeys!.has(k))) {
-      return true
-    }
-    if (focusedModuleKeys !== null && !moduleKeys.some((k) => focusedModuleKeys.has(k))) {
-      return true
-    }
-    return false
-  }
+  /* ── The cards of the shelves ── */
 
   // With no Keeper anywhere the rack reads one (a declaration, a group, a cable, the roster), the 개인 Keeper card
   // is not drawn, and the shelf offers a place to make the first one. A snapshot not read yet names no Keeper, so
   // the place waits for it. Making a Keeper writes the workspace's configuration: an operator who administers it.
-  const firstKeeperSlot = props.isAdmin && !viewing
-    && (category === 'all' || category === 'groups')
+  const firstKeeperSlot = isAdmin && !viewing
+    && (view.category === 'all' || view.category === 'groups')
     && snapshot !== null && !loading && shelf.directKeepers.length === 0
   const drawsKeepers = shelf.keepers.length > 0
   useEffect(() => {
@@ -2645,7 +807,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const drawnKeeperCards = (() => {
     switch (rackView) {
       case 'stage':
-        return keeperCardKeys(groups, directKeeperNames(groups, draft?.cables ?? []))
+        return keeperCardKeys(groups, directKeeperNames(groups, draft?.cables ?? NO_CABLES))
       case 'shelf':
         return keeperCardKeys(shelf.groups, wiredKeeperNames(shelf.keepers))
       case 'diagram':
@@ -2658,21 +820,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
     armed: armedOutJack,
     wired: wiredJacks,
     reached: activity.reachedJacks,
-    focused: focusedSocketKeys,
+    focused: highlight.jacks,
     producedByJack,
     silent: silentJacks,
     canBeginCable,
     pressPreviews: practice !== null && viewing,
-    walkthroughTarget: walkthroughTargetTestId,
-    checkTarget: (toJack) => (armedOutJack === null ? null : checkConnection(armedOutJack, toJack)),
-    onPressOut: jackDrag.press,
-    onClickOut: handleClickOutJack,
-    onPulse: handlePulseJack,
+    walkthroughTarget: pointedTestId,
+    checkTarget: (toJack) => (armedOutJack === null ? null : connection.check(armedOutJack, toJack)),
+    onPressOut: connection.drag.press,
+    onClickOut: (jack, shiftKey) => {
+      if (shiftKey) previewJack(jack)
+      else if (armedOutJack === jack) dropCable()
+      else connection.begin(jack)
+    },
+    onPulse: previewJack,
     onEnterIn: (jack) => { if (armedOutJack !== null) focus.setHoveredInJack(jack) },
-    onLeaveIn: (jack) => { if (hoveredInJack === jack) focus.setHoveredInJack(null) },
-    onClickIn: handleClickInJack,
+    onLeaveIn: (jack) => { if (focus.hoveredInJack === jack) focus.setHoveredInJack(null) },
+    onClickIn: (jack) => { if (armedOutJack !== null) connection.connect(armedOutJack, jack) },
   }
-
   const keeperCards: KeeperCards = {
     cardId: keeperCardId,
     openKey: openKeeperKey,
@@ -2681,12 +846,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     inboundFor: (moduleKey) => inboundCablesTo(moduleKey, { draft, cables, groupNameById, utilById, nowSec }),
     // A popover is still an outside click for a Keeper chip, so it closes.
     onToggle: (key) => {
-      if (openPopover !== null) setOpenPopover(null)
+      menu.close()
       setOpenKeeperKey((open) => (open === key ? null : key))
     },
-    onClose: () => setOpenKeeperKey(null),
+    onClose: closeKeeperCard,
   }
-
   const addonCardOf = (addon: PatchbayAddonPort) =>
     addonCard(addon, webhooks.byModule.get(addonKey(addon)) ?? null, cables, wiredJacks, view.expanded.has(addonKey(addon)))
   const groupCardOf = (group: PatchbayGroup) =>
@@ -2702,21 +866,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return [card.key, groupSummary(group, card)] as const
     }),
   ])
-  // A practice, preview or template address must not open a live installation, or move its members.
-  const onLivePatch = practice === null && activePreset === null && !inWalkthrough
+  const changesGroups = isAdmin && !viewing && preset === null && !inWalkthrough
   // Only a stored group takes members: a preset preview and a walkthrough show groups that are not there yet.
-  const changesGroup = (group: PatchbayGroup) =>
-    props.isAdmin && !viewing && activePreset === null && !inWalkthrough && liveGroups.some((g) => g.id === group.id)
+  const changesGroup = (group: PatchbayGroup) => changesGroups && liveGroups.some((g) => g.id === group.id)
   const qualificationOf = (required: readonly string[], name: string) => memberQualification(required, identityRead, name)
   const walkFormShown = walkVocabulary !== null && walkFormOpen
-  const canWireChannels = canBeginCable && !inWalkthrough && (props.isAdmin || draft?.owned === true)
+  const canWireChannels = canBeginCable && !inWalkthrough && (isAdmin || draft?.owned === true)
   const shelfCommon = {
     modules: shelf,
     jacks,
     view,
     viewing,
     cables,
-    isDimmed: stripDimmed,
+    isDimmed: highlight.isDimmed,
     reached: activity.reachedModules,
     summaryTriggerFor: moduleSummary.triggerProps,
     addons: {
@@ -2725,7 +887,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       installedOf: (addon: PatchbayAddonPort) => (onLivePatch
         ? snapshot?.availableAddons.find((item) => item.runId === addon.runId && item.installationId === addon.installationId)
         : undefined) ?? null,
-      isAdmin: props.isAdmin,
+      isAdmin,
       webhookControls: canMutateWebhooks
         ? { poke, onManage: (installationId: string) => webhooks.openDrawer(installationId, 'webhooks') }
         : null,
@@ -2735,33 +897,31 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const topShelf: TopShelfProps = {
     ...shelfCommon,
     walks: {
-      all: walks,
+      all: draft?.walks ?? [],
       vocabulary: walkVocabulary,
-      formFor: walkFormShown ? walkFormFor : null,
+      formFor: walkFormShown ? forms.walkFor : null,
       // An operator who edits always has a place on the shelf to start a walk, as the empty 제어 모듈 card shows where a
       // control goes. It stays after the first walk: a channel answer may use another walk for review.
       // With no operator Keeper to borrow, no walk can be made, so the place is not offered.
       offersNew: walkVocabulary !== null && walkVocabulary.hostKeepers.length > 0
         && draft !== null && !viewing && !walkFormShown,
-      refusedFor: (walkId) => (walkRefusals !== null && walkRefusals.draft === draft
-        ? [...new Set(walkRefusals.refusals.flatMap((refusal) =>
-          refusal.about.kind === 'walk' && refusal.about.walk === walkId ? [refusal.law] : []))]
-        : []),
-      onOpenForm: () => setWalkFormFor(draftId),
-      onCloseForm: () => setWalkFormFor(null),
-      onCreate: handleCreateWalk,
-      onChange: handleChangeWalk,
-      onRemove: handleRemoveWalk,
+      refusedFor: (walkId) => [...new Set(saves.walkRefusals.flatMap((refusal) =>
+        refusal.about.kind === 'walk' && refusal.about.walk === walkId ? [refusal.law] : []))],
+      onOpenForm: () => forms.openWalk(draftId),
+      onCloseForm: forms.closeWalk,
+      onCreate: modules.addWalk,
+      onChange: modules.changeWalk,
+      onRemove: modules.removeWalk,
     },
     controls: {
       showsEmpty: practice === null && !viewing,
       gateContext,
       groupNameById,
       utilById,
-      gateChoices: shapeLocked ? null : gateChoices,
-      blocked: blockedUtils,
-      onGate: handleUpdateUtilityGate,
-      onRemove: handleRemoveUtility,
+      gateChoices: rights.shapeLocked ? null : gateChoices,
+      blocked: preview.blockedUtilities,
+      onGate: modules.setControlGate,
+      onRemove: modules.removeControl,
     },
     faultsOf: practice === null ? snapshot : null,
   }
@@ -2775,13 +935,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
       seatsOf: (group) => (transport.setKeeperGroup !== undefined && changesGroup(group)
         ? groupSeats(group, liveGroups, workspaceKeeperNames, canJoinGroup, qualificationOf)
         : null),
-      onMoveKeeper: (keeperName, groupId) => void handleMoveKeeper(keeperName, groupId),
-      onDelete: props.isAdmin && !viewing && activePreset === null && !inWalkthrough
-        ? (groupId) => void handleDeleteGroup(groupId)
-        : null,
+      onMoveKeeper: (keeperName, groupId) => void groupChanges.moveKeeper(keeperName, groupId),
+      onDelete: changesGroups ? (groupId) => void groupChanges.remove(groupId) : null,
       // Stopping a run is the operator's, on a stored group, like moving its members.
       cancelCheckRunOf: (group) => (changesGroup(group) ? transport.cancelCheckRun ?? null : null),
-      stepsQuorum: !shapeLocked,
+      stepsQuorum: !rights.shapeLocked,
     },
     allGroups: groups,
     keeperCards: {
@@ -2791,657 +949,72 @@ export function PatchbayRack(input: PatchbayRackProps) {
         keeperCards.onToggle(key)
       },
     },
-    channelWiring: !canWireChannels ? 'none' : props.isAdmin ? 'operator' : 'owner',
+    channelWiring: !canWireChannels ? 'none' : isAdmin ? 'operator' : 'owner',
     keepersTitleRef,
-    onCreateFirstKeeper: firstKeeperSlot ? () => setKeeperCreateOpen(true) : null,
+    onCreateFirstKeeper: firstKeeperSlot ? () => forms.setCreatingKeeper(true) : null,
   }
 
-  const patchIdentity = useMemo(
-    () => (draft !== null ? resolvePatchIdentity(draft) : null),
-    [draft],
-  )
-  const fullscreenButton = useRef<HTMLButtonElement>(null)
-  const showHead = draft !== null && patchIdentity !== null
-  const showAdd = (props.canWrite || inWalkthrough) && !viewing
+  /* ── The header, and what the address says ── */
+
+  const showAdd = (canWrite || inWalkthrough) && !viewing
   const showModules = viewing && rackView === 'shelf' && savedPatchId !== null && moduleItems.length > 0
   // A live snapshot can remove a trigger while its popup owns focus.
   // Release Escape to the rack without stealing focus from another control.
+  const openMenu = menu.name
+  const closeMenu = menu.close
+  const triggerGone = (openMenu === 'modules' && !showModules)
+    || (openMenu === 'head' && draft === null)
+    || (openMenu === 'add' && !showAdd)
   useLayoutEffect(() => {
-    if ((openPopover === 'modules' && !showModules)
-      || (openPopover === 'head' && !showHead)
-      || (openPopover === 'add' && !showAdd)) {
-      setOpenPopover(null)
-      if (document.activeElement === document.body) fullscreenButton.current?.focus()
-    }
-  }, [openPopover, showModules, showHead, showAdd])
+    if (!triggerGone) return
+    closeMenu()
+    if (document.activeElement === document.body) fullscreenButtonRef.current?.focus()
+  }, [triggerGone, closeMenu])
 
   // The address names the saved patch the rack shows, so back, a reload and a copied link return to it.
   // The browser history is outside the rack, so an effect keeps it in step once the patches are read.
-  const shownSavedPatchId =
-    activePresetId === null && activeWalkthroughId === null && !isNewPatch
-    && selectedPatchId !== null && patches.some((p) => p.id === selectedPatchId)
-      ? selectedPatchId
-      : null
+  const shownSavedPatchId = !sandbox.chosen && !desk.isNew && patches.some((p) => p.id === desk.patchId)
+    ? desk.patchId
+    : null
   const patchesRead = snapshot !== null
   const onShownPatchChangeRef = useRef(props.onShownPatchChange)
   onShownPatchChangeRef.current = props.onShownPatchChange
   useEffect(() => {
     if (patchesRead) onShownPatchChangeRef.current?.(shownSavedPatchId)
   }, [patchesRead, shownSavedPatchId])
+
   // Each cable's state as the overlay draws it. The chips name it, the 상태 sentence and the head tile count it.
   const cableStates = useMemo(
-    () => drawnCableStates(cables, { utilities, gateContext, nowSec, producedByJack }, observedIds),
-    [cables, utilities, gateContext, nowSec, producedByJack, observedIds],
+    () => drawnCableStates(cables, { utilities, gateContext, nowSec, producedByJack }, activity.observedIds),
+    [cables, utilities, gateContext, nowSec, producedByJack, activity.observedIds],
   )
-
   // Each other saved patch's state, said in the patch list the way the 상태 row says it for the open one.
-  const patchListStatus = useMemo(() => {
-    const lines = new Map<string, string>()
-    const outJacks = snapshot?.outJacks ?? []
-    const liveContext: GateEvalContext = { groups: liveGroups, goalPhases }
-    const liveNames = new Map(liveGroups.map((g) => [g.id, g.name || formatSlugTitle(g.id)]))
-    for (const p of patches) {
-      // Each saved patch answers for its own cables' jacks, as the open one does on the rack.
-      const rings = jackRingsFor(outJacks, p.cables)
-      const states = drawnCableStates(
-        p.cables,
-        { utilities: p.utilities, gateContext: liveContext, nowSec, producedByJack: rings },
-        NO_PULSE,
-      )
-      const parts = readPatchStatus({ enabled: p.enabled, cables: p.cables, states, utilities: p.utilities, groupNameById: liveNames, nowSec })
-      lines.set(p.id, patchListLine(parts))
-    }
-    return lines
-  }, [patches, snapshot?.outJacks, liveGroups, goalPhases, nowSec])
-
-  const expandedSig = [...view.expanded].sort().join(',')
-  // A changed jack can replace a socket without resizing either module.
-  const wiredJackSignature = useMemo(() => JSON.stringify([...wiredJacks]), [wiredJacks])
-  const layoutSignature = [
-    rackMode,
-    wiredJackSignature,
-    // In 보기 the shelves hold the modules the cables name; a cable added elsewhere adds a card to measure.
-    viewing ? [...shelf.scope].sort().join(',') : '',
-    activePresetId ?? '',
-    draft?.id ?? '',
-    draft?.archetype ?? '',
-    draft?.cover ?? '',
-    category,
-    focusedGoalId ?? 'all',
-    expandedSig,
-    viewing ? '' : view.toolFilter,
-    showAllFlows ? '1' : '0',
-    armedOutJack ?? '',
-    JSON.stringify(utilities.map((u) => [u.id, u.branches])),
-    groups.map((g) => `${g.id}:${g.members.length}:${view.quorumOf(g.id)}`).join(','),
-    JSON.stringify(shelf.allAddons.map((a) => [a.runId, a.installationId, a.outputs, a.actions])),
-    selectedCableId ?? '',
-  ].join('|')
-
+  const outJacks = snapshot?.outJacks
+  const statusByPatch = useMemo(
+    () => patchListLines({ patches, outJacks: outJacks ?? [], groups: liveGroups }, goalPhases, nowSec),
+    [patches, outJacks, liveGroups, goalPhases, nowSec],
+  )
   // What the patch is doing, in words, from the states the cables are drawn in, a new dispatch included.
   const statusInput = draft === null
     ? null
     : { enabled: draft.enabled, cables, states: cableStates, utilities, groupNameById, nowSec }
   const patchStatus = statusInput === null ? null : readPatchStatus(statusInput)
+  // The document on the rack is one the server has not laid out.
+  const edited = dirty && draft !== desk.laidOutRef.current
   // The loop the server named for the document on the rack. An edit made on this screen is a document the server
   // has not answered for, so the shelf says nothing of it until a save does. The stage view asks the server about
   // each edit and shows the loop of what it draws.
-  const shelfLoop = rackView === 'shelf' && (!dirty || draft === laidOutDraftRef.current) ? loopOf(draft) : null
+  const shelfLoop = rackView === 'shelf' && !edited ? loopOf(draft) : null
 
-  const activeFilterCount = (category !== 'all' ? 1 : 0) + (focusedGoalId !== null ? 1 : 0)
-  const visibleFlowChips = showAllFlows ? flowChips : flowChips.slice(0, VISIBLE_FLOW_CHIPS_DEFAULT)
-  const hiddenFlowCount = Math.max(0, flowChips.length - visibleFlowChips.length)
-
-  const inspectedCableForMeta = activeFlowChip
-    ? cables.find((c) => c.id === activeFlowChip.primaryCableId) ?? null
-    : hoveredCable
-  const hoveredActivity = inspectedCableForMeta ? formatCableRecordKo(inspectedCableForMeta, nowSec) : null
-
-  /* ── Bar 2 (Swapping Context Bar: Flow Chips OR Active Inspector) ── */
-  const handleRename = (event: SyntheticEvent) => {
-    event.preventDefault()
-    if (renaming === null) return
-    if (draft?.id !== renaming.initial.id) {
-      setOpError('이름을 바꾸던 패치가 사라졌습니다. 입력을 복사하고 취소해 주세요.')
-      return
-    }
-    const name = renameName.trim()
-    if (name === '') {
-      setOpError('패치 이름을 적어 주세요')
-      return
-    }
-    const description = renameDescription.trim()
-    mutateDraft((prev) => ({ ...prev, name, description }))
-    setOpError(null)
-    setRenaming(null)
-  }
-
-  const renderBar2 = () => {
-    if (renaming !== null) {
-      return html`
-        <form className="pb-bar2 pb-bar2--active" data-testid="patchbay-rename-form" onKeyDown=${preventRepeatedEnter} onSubmit=${handleRename}>
-          <span className="pb-bar-label">패치 이름</span>
-          <input
-            type="text"
-            className="pb-quiet-input"
-            ref=${formInput}
-            data-testid="patchbay-rename-name"
-            aria-label="패치 이름"
-            value=${renameName}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setRenaming({ ...renaming, name: e.currentTarget.value })}
-          />
-          <input
-            type="text"
-            className="pb-quiet-input"
-            data-testid="patchbay-rename-description"
-            aria-label="패치 설명"
-            placeholder="설명 (선택)"
-            value=${renameDescription}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setRenaming({ ...renaming, description: e.currentTarget.value })}
-          />
-          <span className="pb-route-text mono" title="패치 ID 는 저장한 뒤 바꿀 수 없습니다">ID ${renaming.initial.id}</span>
-          <button type="submit" className="pb-btn pb-btn--primary">적용</button>
-          <button type="button" className="pb-btn" onClick=${() => setRenaming(null)}>취소</button>
-        </form>
-      `
-    }
-    if (newPatchForm !== null) {
-      return html`
-        <form className="pb-bar2 pb-bar2--active" onKeyDown=${preventRepeatedEnter} onSubmit=${handleCreatePatch}>
-          <span className="pb-bar-label">새 패치</span>
-          <input
-            type="text"
-            className="pb-quiet-input mono"
-            ref=${formInput}
-            data-testid="patchbay-new-patch-input"
-            aria-label="패치 ID"
-            value=${newPatchForm.slug}
-            placeholder="build-loop"
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewPatchForm({ ...newPatchForm, slug: e.currentTarget.value })}
-          />
-          <button type="submit" className="pb-btn pb-btn--primary">만들기</button>
-          <button type="button" className="pb-btn" onClick=${() => setNewPatchForm(null)}>취소</button>
-        </form>
-      `
-    }
-
-    if (newGroup !== null && props.isAdmin) {
-      return html`
-        <form className="pb-bar2 pb-bar2--active" data-testid="pb-group-form" onKeyDown=${preventRepeatedEnter} onSubmit=${(e: SyntheticEvent) => void handleCreateGroup(e)}>
-          <span className="pb-bar-label">새 그룹</span>
-          <input
-            type="text"
-            className="pb-quiet-input mono"
-            ref=${formInput}
-            aria-label="그룹 ID"
-            placeholder="reviewers"
-            value=${newGroup.id}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setGroupForm({ open: true, fields: { ...newGroup, id: e.currentTarget.value } })}
-          />
-          <input
-            type="text"
-            className="pb-quiet-input"
-            aria-label="그룹 이름"
-            placeholder="코드 리뷰 그룹"
-            value=${newGroup.name}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setGroupForm({ open: true, fields: { ...newGroup, name: e.currentTarget.value } })}
-          />
-          <input
-            type="text"
-            className="pb-quiet-input mono"
-            aria-label="연결 목표 ID"
-            placeholder="g-1, g-2"
-            value=${newGroup.goals}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setGroupForm({ open: true, fields: { ...newGroup, goals: e.currentTarget.value } })}
-          />
-          <button type="submit" className="pb-btn pb-btn--primary" disabled=${saving}>그룹 저장</button>
-          <button type="button" className="pb-btn" onClick=${() => setGroupForm(null)}>취소</button>
-        </form>
-      `
-    }
-
-    if (armedOutJack !== null) {
-      return html`
-        <div className="pb-bar2 pb-bar2--armed" data-testid="patchbay-armed-strip">
-          <span className="pb-dot" data-state="busy" aria-hidden="true"></span>
-          <span className="pb-bar-label">연결 대상 선택</span>
-          <span className="pb-route-text">
-            ${shortJackLabel(armedOutJack, groupNameById, utilById)}
-            <span aria-hidden="true"> → </span>
-            ${hoveredInJack !== null
-              ? shortJackLabel(hoveredInJack, groupNameById, utilById)
-              : '받음(↓) 잭에 놓거나 클릭하세요'}
-          </span>
-          <div className="pb-bar2-right">
-            <button
-              type="button"
-              className="pb-btn pb-btn--pulse"
-              data-testid="pb-armed-pulse"
-              onClick=${() => handlePulseJack(armedOutJack)}
-            >
-              통과 미리보기
-            </button>
-            <button
-              type="button"
-              className="pb-btn"
-              onClick=${dropCable}
-            >
-              취소
-            </button>
-          </div>
-        </div>
-      `
-    }
-
-    if (selectedCable !== null) {
-      const target = parseInJack(selectedCable.toJack)?.target
-      const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
-      const connector = carriesConnector(selectedCable)
-      const ownerMentions = bringsOwnerMentions(selectedCable)
-      const wakesKeeper = cableDelivery(selectedCable)?.kind === 'keeper'
-      // An undeclared reviewer stays visible until the operator chooses another or none.
-      const answersChannel = parseOutJack(selectedCable.fromJack)?.port.kind === 'connector_answer'
-      const review = selectedCable.review ?? null
-      const reviewUndeclared = review !== null && !walks.some((w) => w.id === review)
-      const parsedFilter = parseFilterExpr(selectedCable.whenFilter)
-      const activityMeta = formatCableRecordKo(selectedCable, nowSec)
-      return html`
-        <div className="pb-bar2 pb-bar2--active pb-cable-strip" data-testid="patchbay-cable-strip"
-          role="region" aria-label="선택한 연결 설정">
-          <span className="pb-route-text" title=${`${selectedCable.fromJack} → ${selectedCable.toJack}`}>
-            ${describeCableFlow(selectedCable, groupNameById, utilById)}
-          </span>
-          ${activityMeta && html`
-            <span className="pb-activity-meta" data-testid="pb-cable-activity">${activityMeta}</span>
-          `}
-          ${wakesKeeper && html`<div className="pb-seg-group" role="group" aria-label="전달 시점">
-            ${wakeOptionsFor(selectedCable).map((opt) => html`
-              <button
-                key=${opt.mode}
-                type="button"
-                className="pb-seg-item"
-                data-testid=${`pb-wake-${opt.mode}`}
-                data-walkthrough-target=${walkthroughTargetTestId === `pb-wake-${opt.mode}` ? 'true' : undefined}
-                disabled=${shapeLocked}
-                aria-pressed=${selectedCable.wake === opt.mode}
-                onClick=${() => updateSelectedCable({ wake: opt.mode })}
-              >
-                ${opt.label}
-              </button>
-            `)}
-          </div>`}
-          ${answersChannel && html`<label className="pb-field">
-            <span>${WALK_CARD_TEXT.reviewer}</span>
-            <select
-              className="pb-dsl-select"
-              data-testid="pb-cable-review"
-              aria-label="채널 답변 검토자"
-              disabled=${shapeLocked}
-              value=${review ?? ''}
-              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-                const v = e.currentTarget.value
-                updateSelectedCable({ review: v === '' ? null : v })
-              }}
-            >
-              <option value="">검토 없음</option>
-              ${walks.map((w) => html`<option key=${w.id} value=${w.id}>${w.id}</option>`)}
-              ${reviewUndeclared && html`<option value=${review}>${review} (패치에 없음)</option>`}
-            </select>
-          </label>`}
-          ${connector && html`
-            <${ConnectorFilter}
-              value=${selectedCable.whenFilter}
-              writers=${snapshot?.outsideTextPolicy?.writers ?? []}
-              disabled=${shapeLocked}
-              onChange=${(whenFilter: string) => updateSelectedCable({ whenFilter })}
-            />
-          `}
-          ${ownerMentions && html`
-            <${OwnerMentionChannels}
-              value=${selectedCable.whenFilter}
-              disabled=${shapeLocked}
-              onChange=${(whenFilter: string) => updateSelectedCable({ whenFilter })}
-            />
-          `}
-          ${!internalSeat && !connector && !ownerMentions && html`<label className="pb-field">
-            <span>필터 조건</span>
-            <select
-              className="pb-dsl-select"
-              data-testid="pb-cable-when-kind"
-              aria-label="필터 조건"
-              disabled=${shapeLocked}
-              value=${parsedFilter.kind}
-              title=${selectedCable.whenFilter}
-              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-                const v = e.currentTarget.value
-                if (!isParsedFilterKind(v)) return
-                const defaultVal = v === 'tool'
-                  ? (shelf.allTools[0]?.toolName ?? '')
-                  : v === 'goal'
-                    ? (goalFilterIds[0] ?? '')
-                    : ''
-                updateSelectedCable({
-                  whenFilter: encodeFilterExpr({ kind: v, value: defaultVal, raw: parsedFilter.raw }),
-                })
-              }}
-            >
-              ${FILTER_KIND_OPTIONS.map((opt) => html`
-                <option key=${opt.kind} value=${opt.kind}>${opt.label}</option>
-              `)}
-              ${parsedFilter.kind === 'custom' && html`
-                <option value="custom">사용자 지정 필터</option>
-              `}
-            </select>
-            ${parsedFilter.kind === 'tool' && html`
-              <select
-                className="pb-dsl-select"
-                data-testid="pb-cable-when-value"
-                aria-label="필터 도구"
-                disabled=${shapeLocked}
-                value=${parsedFilter.value}
-                onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
-                  updateSelectedCable({ whenFilter: encodeFilterExpr({ ...parsedFilter, value: e.currentTarget.value }) })}
-              >
-                ${shelf.allTools.map((t) => html`
-                  <option key=${t.toolName} value=${t.toolName}>${humanToolName(t.toolName)}</option>
-                `)}
-              </select>
-            `}
-            ${parsedFilter.kind === 'goal' && html`
-              <select
-                className="pb-dsl-select"
-                data-testid="pb-cable-when-value"
-                aria-label="필터 목표"
-                disabled=${shapeLocked}
-                value=${parsedFilter.value}
-                onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
-                  updateSelectedCable({ whenFilter: encodeFilterExpr({ ...parsedFilter, value: e.currentTarget.value }) })}
-              >
-                ${goalFilterIds.map((gid) => html`
-                  <option key=${gid} value=${gid}>${goalTitleById.get(gid) ?? gid}</option>
-                `)}
-              </select>
-            `}
-          </label>`}
-          ${!internalSeat && html`<div className="pb-field">
-            <span>통과 조건</span>
-            ${renderPatchbayGateBuilder(
-              selectedCable.gate,
-              (next) => updateSelectedCable({ gate: next }),
-              gateChoices,
-              { idPrefix: 'pb-cable-gate', optional: true, disabled: shapeLocked, compact: true },
-            )}
-          </div>`}
-          ${wakesKeeper && !ownerMentions && html`<button
-            type="button"
-            className="pb-btn pb-btn--sm"
-            data-testid="pb-cable-excl"
-            data-walkthrough-target=${walkthroughTargetTestId === 'pb-cable-excl' ? 'true' : undefined}
-            disabled=${shapeLocked}
-            aria-pressed=${selectedCable.excludeActor}
-            title="작업을 일으킨 Keeper 본인은 대상에서 제외합니다"
-            onClick=${() => updateSelectedCable({ excludeActor: !selectedCable.excludeActor })}
-          >
-            작성자 본인 제외
-          </button>`}
-          ${savedPatchId !== null && savedSelectedCable !== undefined && transport.cablePassages !== undefined && html`
-            <${CablePassageLog}
-              key=${JSON.stringify([savedPatchId, savedSelectedCable.id, savedSelectedCable.fromJack, savedSelectedCable.toJack])}
-              patchId=${savedPatchId}
-              cableId=${savedSelectedCable.id}
-              fromJack=${savedSelectedCable.fromJack}
-              toJack=${savedSelectedCable.toJack}
-              recordOldestAt=${snapshot?.passageOldestAt ?? null}
-              unreadableLines=${snapshot?.passageUnreadableLines ?? null}
-              read=${transport.cablePassages}
-              nowSec=${nowSec}
-            />
-          `}
-          <div className="pb-bar2-right">
-            <button
-              type="button"
-              className="pb-btn pb-btn--sm pb-btn--pulse"
-              data-testid="pb-cable-pulse"
-              data-walkthrough-target=${walkthroughTargetTestId === 'pb-cable-pulse' ? 'true' : undefined}
-              onClick=${() => previewSignal({ kind: 'cable', cableId: selectedCable.id })}
-            >
-              통과 미리보기
-            </button>
-            ${!shapeLocked && html`
-              <button
-                type="button"
-                className="pb-btn pb-btn--sm pb-btn--danger"
-                data-testid="pb-cable-unplug"
-                onClick=${handleUnplugSelected}
-              >
-                연결 해제
-              </button>
-            `}
-            <button
-              type="button"
-              className="pb-icon-x"
-              aria-label="설정 닫기"
-              onClick=${() => selectCable(null)}
-            >×</button>
-          </div>
-        </div>
-      `
-    }
-
-    return html`
-      <div
-        className=${`pb-bar2 pb-bar2--flows ${showAllFlows ? 'pb-bar2--expanded' : ''}`}
-        data-testid="pb-flow-summary"
-        role="region"
-        aria-label="이 패치가 하는 일"
-      >
-        <span className="pb-bar-label">이 패치가 하는 일</span>
-        <div className="pb-flows">
-          ${flowChips.length === 0
-            ? html`<span className="pb-empty-note">아직 연결된 케이블이 없습니다</span>`
-            : visibleFlowChips.map((chip) => {
-                const isPinned = pinnedFlowId === chip.id
-                const isHovered = focus.hoveredFlowId === chip.id
-                const primaryCable = cables.find((c) => c.id === chip.primaryCableId)
-                const actTip = primaryCable ? formatCableRecordKo(primaryCable, nowSec) : null
-                const chipState = chipFlowState(chip.cableIds, cableStates)
-                const chipTip = [
-                  chip.detail,
-                  ...(statusInput === null ? [] : chipBlockedReasons(chip.cableIds, statusInput)),
-                  ...(actTip ? [actTip] : []),
-                ].join(PATCH_STATUS_SEPARATOR)
-                return html`
-                  <button
-                    key=${chip.id}
-                    type="button"
-                    className="pb-flow-btn"
-                    data-testid=${`pb-flow-chip-${chip.index}`}
-                    data-signal=${chip.signal}
-                    data-state=${chipState}
-                    data-active=${isPinned || isHovered ? 'true' : 'false'}
-                    aria-pressed=${isPinned}
-                    title=${chipTip}
-                    onMouseEnter=${() => hoverFlow(chip.id)}
-                    onMouseLeave=${() => focus.leaveFlow(chip.id)}
-                    onClick=${() => {
-                      if (isPinned) selectCable(null)
-                      else focus.pinFlow(chip.id, chip.primaryCableId)
-                    }}
-                  >
-                    <span className="pb-flow-num">${circledIndex(chip.index)}</span>
-                    <span className="pb-flow-text">
-                      <span className="pb-flow-end">${chip.from}</span>
-                      <span className="pb-flow-arrow">${' → '}</span>
-                      <span className="pb-flow-end">${chip.to}</span>
-                    </span>
-                    <span className="pb-flow-state" data-testid=${`pb-flow-chip-state-${chip.index}`}>${cableFlowStateLabel(chipState)}</span>
-                  </button>
-                `
-              })}
-          ${hiddenFlowCount > 0 && !showAllFlows && html`
-            <button
-              type="button"
-              className="pb-flows-toggle"
-              data-testid="pb-flows-more"
-              onClick=${() => setShowAllFlows(true)}
-            >
-              +${hiddenFlowCount} 더보기
-            </button>
-          `}
-          ${showAllFlows && flowChips.length > VISIBLE_FLOW_CHIPS_DEFAULT && html`
-            <button
-              type="button"
-              className="pb-flows-toggle"
-              data-testid="pb-flows-less"
-              onClick=${() => setShowAllFlows(false)}
-            >
-              접기
-            </button>
-          `}
-        </div>
-        <span
-          className="pb-activity-meta pb-flow-activity"
-          data-testid="pb-flow-activity"
-          title=${hoveredActivity ?? undefined}
-        >${hoveredActivity}</span>
-        <div className="pb-bar2-right">
-          ${activePreset !== null && practice === null && html`
-            ${props.canWrite && !viewing && html`
-              <button
-                type="button"
-                className="pb-btn pb-btn--sm pb-btn--primary"
-                ref=${applyPresetButton}
-                data-testid="pb-preset-apply"
-                aria-haspopup="dialog"
-                disabled=${saving}
-                onKeyDown=${preventRepeatedEnter}
-                onClick=${openPresetRoleSheet}
-              >
-                이 프리셋 적용
-              </button>
-            `}
-            <button
-              type="button"
-              className="pb-btn pb-btn--sm"
-              data-testid="pb-preset-exit"
-              disabled=${saving}
-              onClick=${exitPresetPreview}
-            >
-              닫기
-            </button>
-          `}
-        </div>
-      </div>
-    `
-  }
-
-  const handleGeneratePatchAiCover = async () => {
-    if (
-      draft === null
-      || patchIdentity === null
-      || isReadOnly
-      || inWalkthrough
-      || !props.isAdmin
-      || !snapshot?.aiCoverAvailable
-      || aiQuotaExhausted
-      || isAiCoverQuotaExhausted()
-      || aiGenerating
-      || transport.generateLaneCover === undefined
-    ) {
-      return
-    }
-    setAiGenerating(true)
-    setAiStatusNote(null)
-    const targetPatchId = draft.id
-    const res = await transport.generateLaneCover({
-      title: draft.name.trim() || draft.id,
-      archetype: patchIdentity.archetype,
-    })
-    if (!mountedRef.current) return
-    setAiGenerating(false)
-    if (latestEditor.current.draft?.id !== targetPatchId) return
-    if (!res.ok) {
-      const msg = res.error.message.trim() || '일시적 통신 오류로 생성하지 못했습니다. 다시 시도하세요.'
-      setAiStatusNote(msg)
-      return
-    }
-    switch (res.value.kind) {
-      case 'generated': {
-        const nextUrl = res.value.coverUrl
-        mutateDraft((prev) => (prev.id === targetPatchId ? { ...prev, cover: nextUrl } : prev))
-        setAiStatusNote(null)
-        pushShellToast('AI 커버가 생성되었습니다. 저장을 눌러 반영하세요.', 'success')
-        return
-      }
-      case 'unavailable':
-        tripAiCoverQuotaCircuitBreaker()
-        setAiQuotaExhausted(true)
-        setAiStatusNote(`${AI_COVER_EXHAUSTED_NOTE}: ${res.value.reason}`)
-        return
-      case 'validation_failure':
-        setAiStatusNote(res.value.reason)
-        return
-    }
-  }
-
-  // The picker is narrow; its closed face cuts a long name, so the whole name is its tooltip.
-  // A new draft can have the same id as a file created in another tab.
-  // An empty option value cannot name a stored file.
-  const draftChoice = isNewPatch && patches.some(p => p.id === selectedPatchId)
-    ? '' : (selectedPatchId ?? '')
-  const pickedPatchName = activePreset !== null
-    ? `${activePreset.shortLabel} (미리보기)`
-    : draft !== null ? draft.name || draft.id : undefined
-
-  // A new patch starts beside the patch list it adds to, in 보기 too: a saved patch with cables
-  // opens in 보기, where the 추가 menu of 편집 is not drawn.
-  const newPatchControl = props.canWrite && !inWalkthrough && html`
-    <button
-      type="button"
-      className="pb-btn"
-      data-testid="patchbay-new-patch-btn"
-      disabled=${saving}
-      onClick=${() => {
-        setOpenPopover(null)
-        if (keepFormBeforeMove()) return
-        clearBar2Modes()
-        const suggested = nextUniqueSlug('patch', takenPatchIds)
-        setNewPatchForm({ suggestion: suggested, slug: suggested })
-      }}
-    >
-      + 새 패치
-    </button>
-  `
-
-  // The save button sits in 편집, and in 상태 while 보기 holds edits not saved yet.
-
-  const saveControls = draft !== null && html`
-    <button
-      type="button"
-      className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
-      data-testid="patchbay-save-btn"
-      disabled=${inWalkthrough || activePreset !== null || isReadOnly || saving || (!dirty && !isNewPatch)}
-      title=${inWalkthrough
-        ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
-        : activePreset !== null
-          ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
-          : undefined}
-      onClick=${() => void handleSavePatch()}
-    >
-      ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
-    </button>
-  `
-
-  const practiceReady = snapshot !== null && draft !== null
   const practiceBar = practice === null ? null : html`
     <${PatchbayPracticeBar}
       practice=${practice}
       cableCount=${cables.length}
-      ready=${practiceReady}
-      lessonCard=${practice === 'it-studio' ? activePreset : null}
+      ready=${snapshot !== null && draft !== null}
+      lessonCard=${practice === 'it-studio' ? preset : null}
     />
   `
-  if (practice !== null && !practiceReady) {
+  if (practice !== null && (snapshot === null || draft === null)) {
     return html`
       <section className="pb-root" aria-label="패치베이 실습">
         ${practiceBar}
@@ -3454,666 +1027,335 @@ export function PatchbayRack(input: PatchbayRackProps) {
     `
   }
 
+  // The save button sits in 편집, and in 상태 while 보기 holds edits not saved yet.
+  const saveButton = draft !== null && html`
+    <${SaveButton}
+      dirty=${dirty}
+      saving=${saving}
+      disabled=${inWalkthrough || preset !== null || rights.readOnly || saving || (!dirty && !desk.isNew)}
+      note=${inWalkthrough
+        ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
+        : preset !== null
+          ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
+          : undefined}
+      onSave=${() => void saves.save()}
+    />
+  `
+
+  const header = html`
+    <header className="pb-header" data-testid="patchbay-efficiency-strip">
+      <div className="pb-header-state" role="group" aria-label="상태" data-testid="pb-bar-state">
+        <div className="pb-header-line">
+          ${draft !== null && identity !== null && html`
+            <${LaneHeadMenu}
+              menu=${menu}
+              patch=${draft}
+              identity=${identity}
+              status=${patchStatus}
+              readOnly=${rights.readOnly}
+              isAdmin=${isAdmin}
+              cover=${cover}
+              onChange=${(fields: Partial<PatchbayPatch>) => edit((prev) => ({ ...prev, ...fields }))}
+            />
+          `}
+          <${PatchPicker}
+            pickerRef=${patchPickerRef}
+            patches=${patches}
+            draft=${draft}
+            isNew=${desk.isNew}
+            selectedId=${desk.patchId}
+            preset=${preset}
+            statusById=${statusByPatch}
+            saving=${saving}
+            onSelect=${moves.select}
+          />
+          ${canWrite && !inWalkthrough && html`
+            <button
+              type="button"
+              className="pb-btn"
+              data-testid="patchbay-new-patch-btn"
+              disabled=${saving}
+              onClick=${() => {
+                menu.close()
+                if (forms.keepBeforeMove()) return
+                exits.putAwayBars()
+                const suggestion = nextUniqueSlug('patch', takenPatchIds)
+                forms.setNewPatch({ suggestion, slug: suggestion })
+              }}
+            >
+              + 새 패치
+            </button>
+          `}
+          ${patchStatus !== null && html`
+            <${PatchStatusLine}
+              status=${patchStatus}
+              locked=${rights.readOnly || saving}
+              onTogglePower=${() => edit((prev) => ({ ...prev, enabled: !prev.enabled }))}
+              observed=${activity.observedIds.size > 0}
+              previewing=${preview.wave !== null}
+            />
+          `}
+          ${editsOnRack && html`
+            <span className="pb-unsaved-tag" data-testid="patchbay-unsaved-tag" role="status">저장 안 한 변경</span>
+          `}
+          ${viewing && editsOnRack && saveButton}
+          ${rights.operatorOnly && html`
+            <span
+              className="pb-lock-tag"
+              data-testid="patchbay-lock-badge"
+              title="운영자만 편집·저장할 수 있는 패치입니다"
+            >
+              운영자 전용
+            </span>
+          `}
+        </div>
+        ${draft !== null && draft.description.trim() !== '' && html`
+          <p className="pb-patch-desc" data-testid="patchbay-description">${draft.description}</p>
+        `}
+      </div>
+      <div className="pb-header-tools">
+        <div className="pb-tool-group" role="group" aria-label="설정" data-testid="pb-group-settings">
+          ${draft !== null && html`
+            <button
+              type="button"
+              className="pb-btn pb-btn--quiet"
+              data-testid="patchbay-rename-btn"
+              disabled=${rights.readOnly || saving || preset !== null || inWalkthrough}
+              title="패치 이름과 설명을 바꿉니다"
+              onClick=${() => {
+                if (forms.keepBeforeMove()) return
+                exits.putAwayBars()
+                forms.openRename(draft)
+              }}
+            >
+              이름
+            </button>
+          `}
+          <${PresetMenu}
+            menu=${menu}
+            snapshot=${snapshot}
+            loadError=${loadError}
+            presets=${sandbox.presets}
+            activePresetId=${presetId}
+            takenPatchIds=${takenPatchIds}
+            canWrite=${canWrite}
+            saving=${saving}
+            onOpenTemplate=${moves.openTemplate}
+            onTogglePreset=${moves.togglePreset}
+          />
+          ${draft !== null && html`
+            <button
+              type="button"
+              className="pb-btn pb-btn--quiet"
+              data-testid="patchbay-toml-btn"
+              aria-pressed=${showToml}
+              onClick=${() => setShowToml((v) => !v)}
+            >
+              TOML
+            </button>
+          `}
+          <${WalkthroughMenu}
+            menu=${menu}
+            activeId=${walkthroughId}
+            saving=${saving}
+            onStart=${moves.startWalkthrough}
+          />
+        </div>
+        <div className="pb-tool-group" role="group" aria-label="편집" data-testid="pb-group-edit">
+          ${draft !== null && html`
+            <${ModeButton} mode=${shown.mode} inWalkthrough=${inWalkthrough} onSwitch=${switchMode} />
+          `}
+          ${showAdd && html`
+            <${AddMenu}
+              menu=${menu}
+              readOnly=${rights.readOnly}
+              pointedAt=${pointedTestId === 'pb-add-menu-btn'}
+              onAddControl=${modules.addControl}
+              onAddWalk=${walkVocabulary !== null && draft !== null
+                ? () => {
+                    // A walk is written on the shelf, so the form opens there from the other two views as well.
+                    setRackView('shelf')
+                    forms.openWalk(draft.id)
+                  }
+                : null}
+              onAddGroup=${isAdmin && !inWalkthrough
+                ? () => {
+                    if (forms.keepBeforeMove()) return
+                    exits.putAwayBars()
+                    forms.openNewGroup()
+                  }
+                : null}
+              holdsGroupDraft=${forms.holdsGroupDraft}
+            />
+          `}
+          ${editsOnRack && html`
+            <button
+              type="button"
+              className="pb-btn pb-btn--quiet"
+              data-testid="patchbay-revert-btn"
+              disabled=${saving}
+              title="변경을 버리기 전에 초안을 복사할 수 있습니다"
+              onClick=${() => exits.ask({ kind: 'revert' })}
+            >
+              변경 버리기
+            </button>
+          `}
+          ${!viewing && saveButton}
+          ${!viewing && !rights.readOnly && preset === null && !inWalkthrough && html`
+            <${DeleteButtons}
+              confirming=${desk.confirmsDelete}
+              saving=${saving}
+              onPress=${() => void saves.remove()}
+              onCancel=${desk.dropDelete}
+            />
+          `}
+        </div>
+        <div className="pb-tool-group pb-tool-group--view" role="group" aria-label="보기" data-testid="pb-group-view">
+          <${FilterMenu} menu=${menu} view=${view} goalIds=${goalFilterIds} goalTitleById=${goalTitleById} />
+          ${showModules && html`
+            <${ModulesMenu}
+              menu=${menu}
+              items=${moduleItems}
+              hidden=${hiddenModules}
+              hiddenCount=${[...hiddenModules].filter((key) => wiredModuleKeys.has(key)).length}
+              onSetHidden=${(moduleKey: string, hidden: boolean) => setModuleHidden(savedPatchId, moduleKey, hidden)}
+              onShowAll=${() => { hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), savedPatchId) }}
+            />
+          `}
+          ${draft !== null && html`<${RackViewButtons} view=${rackView} onShow=${showRackView} />`}
+          ${canMutateWebhooks && html`<${WebhooksButton} webhooks=${webhooks} />`}
+          <button
+            type="button"
+            className="pb-btn pb-btn--sm pb-btn--quiet pb-fullscreen-btn"
+            ref=${fullscreenButtonRef}
+            data-testid="pb-fullscreen-toggle"
+            aria-pressed=${fullscreen}
+            title=${fullscreen ? '랙 전체화면을 닫습니다 (Esc)' : '랙만 화면 가득 보입니다 (Esc 로 닫습니다)'}
+            onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+              e.stopPropagation()
+              setFullscreen((on) => !on)
+            }}
+          >
+            ${fullscreen ? '전체화면 닫기' : '전체화면'}
+          </button>
+        </div>
+      </div>
+    </header>
+  `
+
+  // The second bar: a form being filled in, the cable in hand, the picked cable, or what the patch does.
+  const secondBar = () => {
+    const { rename, newPatch, newGroup, inputRef } = forms
+    if (rename !== null) {
+      return html`
+        <${RenameBar}
+          inputRef=${inputRef}
+          form=${rename}
+          onName=${(name: string) => forms.typeRename({ name })}
+          onDescription=${(description: string) => forms.typeRename({ description })}
+          onSubmit=${applyRename}
+          onCancel=${forms.closeRename}
+        />
+      `
+    }
+    if (newPatch !== null) {
+      return html`
+        <${NewPatchBar}
+          inputRef=${inputRef}
+          slug=${newPatch.slug}
+          onSlug=${(slug: string) => forms.setNewPatch({ ...newPatch, slug })}
+          onSubmit=${moves.createFromForm}
+          onCancel=${() => forms.setNewPatch(null)}
+        />
+      `
+    }
+    if (newGroup !== null && isAdmin) {
+      return html`
+        <${NewGroupBar}
+          inputRef=${inputRef}
+          fields=${newGroup}
+          saving=${saving}
+          onFields=${forms.typeNewGroup}
+          onSubmit=${() => void groupChanges.create()}
+          onCancel=${forms.closeNewGroup}
+        />
+      `
+    }
+    if (armedOutJack !== null) {
+      return html`
+        <${ArmedBar}
+          from=${shortJackLabel(armedOutJack, groupNameById, utilById)}
+          to=${focus.hoveredInJack === null ? null : shortJackLabel(focus.hoveredInJack, groupNameById, utilById)}
+          onPreview=${() => previewJack(armedOutJack)}
+          onDrop=${dropCable}
+        />
+      `
+    }
+    const { selectedCable, inspectedCable } = highlight
+    if (selectedCable !== null) {
+      const savedCable = savedShownCables.find((c) => c.id === selectedCable.id)
+      return html`
+        <${CableStrip}
+          cable=${selectedCable}
+          locked=${rights.shapeLocked}
+          walks=${draft?.walks ?? []}
+          tools=${shelf.allTools}
+          writers=${snapshot?.outsideTextPolicy?.writers ?? NO_NAMES}
+          gateChoices=${gateChoices}
+          groupNameById=${groupNameById}
+          utilById=${utilById}
+          nowSec=${nowSec}
+          passages=${savedPatchId !== null && savedCable !== undefined && transport.cablePassages !== undefined
+            ? {
+                patchId: savedPatchId,
+                cable: savedCable,
+                oldestAt: snapshot?.passageOldestAt ?? null,
+                unreadableLines: snapshot?.passageUnreadableLines ?? null,
+                read: transport.cablePassages,
+              }
+            : null}
+          walkthroughTarget=${pointedTestId}
+          onChange=${modules.changePickedCable}
+          onPreview=${() => requestPreview({ kind: 'cable', cableId: selectedCable.id })}
+          onUnplug=${modules.unplugPickedCable}
+          onClose=${() => selectCable(null)}
+        />
+      `
+    }
+    return html`
+      <${FlowBar}
+        chips=${flowChips}
+        cables=${cables}
+        states=${cableStates}
+        status=${statusInput}
+        nowSec=${nowSec}
+        focus=${focus}
+        showsAll=${showAllFlows}
+        onShowAll=${setShowAllFlows}
+        record=${inspectedCable !== null ? formatCableRecordKo(inspectedCable, nowSec) : null}
+        preset=${preset !== null && practice === null
+          ? {
+              saving,
+              applyRef: applyPresetRef,
+              onApply: canWrite && !viewing ? () => { if (!saving) presetSheet.open() } : null,
+              onExit: exitPreset,
+            }
+          : null}
+      />
+    `
+  }
+
   return html`
     <section
       className="pb-root"
       data-testid="patchbay-rack-root"
       data-fullscreen=${fullscreen ? 'true' : 'false'}
       aria-label="패치베이"
-      onClick=${() => {
-        if (openPopover !== null) setOpenPopover(null)
-      }}
+      onClick=${menu.close}
     >
-      ${practiceBar ?? html`
-      <header className="pb-header" data-testid="patchbay-efficiency-strip">
-        <div className="pb-header-state" role="group" aria-label="상태" data-testid="pb-bar-state">
-          <div className="pb-header-line">
-            ${showHead && html`
-              <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-                <${PopoverMenu}
-                  ...${popoverProps('head')}
-                  triggerClassName="pb-lane-head"
-                  triggerTestId="pb-lane-head-btn"
-                  popoverClassName="lh-popover"
-                  popoverTestId="pb-lane-head-popover"
-                  role="dialog"
-                  ariaLabel="패치 종류 · 대표 헤드 설정"
-                  triggerTitle=${patchIdentity.archetype !== null ? LANE_ARCHETYPE_META[patchIdentity.archetype].label : '패치 종류 선택'}
-                  triggerData=${{ 'data-archetype': patchIdentity.archetype ?? undefined }}
-                  triggerLabel=${html`
-                    <${LaneHeadTile}
-                      archetype=${patchIdentity.archetype}
-                      seed=${draft.id}
-                      cover=${patchIdentity.cover}
-                      size="pb-flagship"
-                      live=${patchStatus !== null && patchStatus.enabled && patchStatus.flowingCount > 0}
-                      tone=${patchStatus !== null && patchStatus.blockedCount > 0 ? 'warn' : 'idle'}
-                    />
-                    ${patchIdentity.archetype !== null && html`
-                      <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
-                        ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
-                      </span>
-                    `}
-                  `}
-                >
-                  ${({ close }: PopoverMenuControls) => html`
-                    <${LaneHeadPopover}
-                      testId="pb-lane-head-popover"
-                      currentArchetype=${patchIdentity.archetype}
-                      currentCover=${patchIdentity.cover}
-                      seed=${draft.id}
-                      disabled=${isReadOnly}
-                      isAdmin=${props.isAdmin}
-                      aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
-                      aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
-                      aiGenerating=${aiGenerating}
-                      aiStatusNote=${inWalkthrough ? WALKTHROUGH_AI_COVER_NOTE : aiStatusNote}
-                      onGenerateAiCover=${transport.generateLaneCover !== undefined && !inWalkthrough
-                        ? () => { void handleGeneratePatchAiCover() }
-                        : undefined}
-                      onSelectArchetype=${(nextArch: LaneArchetype | null) =>
-                        mutateDraft((prev) => ({ ...prev, archetype: nextArch }))}
-                      onSelectCover=${(nextCover: string | null) =>
-                        mutateDraft((prev) => ({ ...prev, cover: nextCover }))}
-                      onReset=${() =>
-                        mutateDraft((prev) => ({ ...prev, archetype: null, cover: null }))}
-                      onClose=${close}
-                    />
-                  `}
-                <//>
-              </div>
-            `}
+      ${practiceBar ?? header}
 
-            <div className="pb-select-wrap">
-              <select
-                className="pb-select"
-                ref=${patchPicker}
-                data-testid="patchbay-patch-select"
-                aria-label="패치 선택"
-                title=${pickedPatchName}
-                value=${activePreset !== null ? `__preset__:${activePreset.id}` : draftChoice}
-                disabled=${saving || (patches.length === 0 && !isNewPatch && activePreset === null)}
-                onChange=${(e: SyntheticEvent<HTMLSelectElement>) => handleSelectPatch(e.currentTarget.value)}
-              >
-                ${activePreset !== null && html`
-                  <option value=${`__preset__:${activePreset.id}`}>${activePreset.shortLabel} (미리보기)</option>
-                `}
-                ${isNewPatch && activePreset === null && draft !== null && html`
-                  <option value=${draftChoice}>${draft.name || draft.id} *</option>
-                `}
-                ${patches.length === 0 && !isNewPatch && activePreset === null && html`
-                  <option value="">패치 없음</option>
-                `}
-                ${patches.map((p) => {
-                  // The patch on the rack is listed under the name the reader gave it, saved or not.
-                  const onRack = draft !== null && activePreset === null && !isNewPatch && p.id === draft.id
-                  const shown = onRack ? draft : p
-                  // The 상태 row beside the list already says how the open patch is doing.
-                  const status = onRack ? undefined : patchListStatus.get(p.id)
-                  return html`
-                    <option key=${p.id} value=${p.id}>
-                      ${shown.name || shown.id}${patchRequiresOperatorAuthority(p) ? ' (운영자 전용)' : ''}${status === undefined ? '' : `${PATCH_STATUS_SEPARATOR}${status}`}
-                    </option>
-                  `
-                })}
-              </select>
-            </div>
-            ${newPatchControl}
-
-            ${patchStatus !== null && html`
-              <p
-                className="pb-status-line"
-                data-testid="pb-status-line"
-                data-blocked=${patchStatus.blockedCount > 0 ? 'true' : 'false'}
-                title=${patchStatusSentence(patchStatus)}
-              >
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked=${patchStatus.enabled}
-                  aria-label="패치 활성화"
-                  aria-description="저장하면 적용됩니다."
-                  className="pb-btn pb-power-switch"
-                  data-testid="patchbay-toggle-enabled"
-                  data-active=${patchStatus.enabled ? 'true' : 'false'}
-                  disabled=${isReadOnly || saving}
-                  title="활성화 상태는 저장하면 적용됩니다."
-                  onClick=${() => mutateDraft((p) => ({ ...p, enabled: !p.enabled }))}
-                >
-                  <span className="pb-power-track" aria-hidden="true"></span>
-                  <span data-testid="patchbay-power-state">${patchStatus.power}</span>
-                </button>
-                <span className="pb-status-detail">
-                  <span className="pb-status-rest">${`${PATCH_STATUS_SEPARATOR}${patchStatusTail(patchStatus)}`}</span>
-                  <span className="pb-activity-label" role="status" data-testid="pb-activity">
-                    ${observedIds.size > 0 && html`<strong data-activity="observed" title="엔진이 케이블로 신호를 보낸 기록입니다. Keeper의 실행 여부는 별도로 확인하세요.">통과 기록 갱신</strong>`}
-                    ${activeWave !== null && html`<strong data-activity="preview">배선 미리보기</strong>`}
-                  </span>
-                </span>
-              </p>
-            `}
-            ${editsOnRack && html`
-              <span className="pb-unsaved-tag" data-testid="patchbay-unsaved-tag" role="status">저장 안 한 변경</span>
-            `}
-            ${viewing && editsOnRack && saveControls}
-            ${isLocked && html`
-              <span
-                className="pb-lock-tag"
-                data-testid="patchbay-lock-badge"
-                title="운영자만 편집·저장할 수 있는 패치입니다"
-              >
-                운영자 전용
-              </span>
-            `}
-          </div>
-          ${draft !== null && draft.description.trim() !== '' && html`
-            <p className="pb-patch-desc" data-testid="patchbay-description">${draft.description}</p>
-          `}
-        </div>
-        <div className="pb-header-tools">
-          <div className="pb-tool-group" role="group" aria-label="설정" data-testid="pb-group-settings">
-            ${draft !== null && html`
-              <button
-                type="button"
-                className="pb-btn pb-btn--quiet"
-                data-testid="patchbay-rename-btn"
-                disabled=${isReadOnly || saving || activePreset !== null || inWalkthrough}
-                title="패치 이름과 설명을 바꿉니다"
-                onClick=${() => {
-                  if (keepFormBeforeMove()) return
-                  clearBar2Modes()
-                  const { id, name, description } = draft
-                  setRenaming({ initial: { id, name, description } })
-                }}
-              >
-                이름
-              </button>
-            `}
-            <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-              <${PopoverMenu}
-                ...${popoverProps('preset')}
-                triggerClassName="pb-btn"
-                triggerDisabled=${saving}
-                triggerTestId="pb-preset-menu-btn"
-                popoverClassName="pb-popover pb-popover--presets"
-                popoverTestId="pb-preset-deck"
-                triggerLabel="프리셋"
-                ariaLabel="프리셋"
-                triggerPressed=${activePreset !== null}
-              >
-                ${({ close }: PopoverMenuControls) => html`
-                  ${snapshot === null && html`<p role="status">${loadError ?? '서버 템플릿을 불러오는 중입니다.'}</p>`}
-                  ${snapshot !== null && serverTemplates.length === 0 && html`<p data-testid="pb-presets-empty">이 서버가 제공하는 템플릿이 없습니다.</p>`}
-                  ${snapshot?.refusedTemplates.map((file) => html`<p key=${file.idOrFile} role="alert">${file.idOrFile}: ${file.detail}</p>`)}
-                  ${otherTemplates.length > 0 && html`
-                    <div className="pb-preset-cat" data-testid="pb-template-list">
-                      <div className="pb-preset-cat-head">서버 템플릿 · 꺼진 초안</div>
-                      ${otherTemplates.map((template) => html`
-                        <button
-                          key=${template.templateId}
-                          type="button"
-                          role="menuitem"
-                          tabIndex=${-1}
-                          className="pb-pop-item pb-pop-item--preset"
-                          data-testid=${`pb-template-${template.templateId}`}
-                          disabled=${!props.canWrite || saving}
-                          title=${props.canWrite ? undefined : '템플릿을 열려면 쓰기 권한이 필요합니다'}
-                          onClick=${() => { close(); handleOpenTemplate(template) }}
-                        >
-                          ${templateTile({ ...template.patch, id: templateDraftId(template, takenPatchIds) }, 'thumb')}
-                          <span className="pb-pop-preset-copy">
-                            <span className="pb-pop-title-row">
-                              <span className="pb-pop-title">${template.patch.name || template.templateId}</span>
-                              <span className="pb-pop-badge pb-pop-badge--count">${template.patch.cables.length}선</span>
-                              ${archetypeBadge(template.patch)}
-                            </span>
-                            <span className="pb-pop-desc" title=${template.patch.description}>${template.patch.description.split(/(?<=[.!?。])\s+/, 1)[0]}</span>
-                          </span>
-                        </button>
-                      `)}
-                    </div>
-                  `}
-                  ${PATCHBAY_PRESET_CATEGORIES.map((cat) => {
-                    const items = presets.filter((preset) => preset.category === cat.id)
-                    if (items.length === 0) return null
-                    return html`
-                      <div key=${cat.id} className="pb-preset-cat" data-testid=${`pb-preset-cat-${cat.id}`}>
-                        <div className="pb-preset-cat-head">${cat.label}</div>
-                        ${items.map((preset) => {
-                          return html`
-                            <button
-                              key=${preset.id}
-                              type="button"
-                              role="menuitem"
-                              tabIndex=${-1}
-                              className="pb-pop-item pb-pop-item--preset"
-                              data-testid=${`pb-preset-${preset.id}`}
-                              data-selected=${activePresetId === preset.id ? 'true' : 'false'}
-                              onClick=${() => { close(); handleTogglePreset(preset) }}
-                            >
-                              ${templateTile(preset.patch, 'thumb')}
-                              <span className="pb-pop-preset-copy">
-                                <span className="pb-pop-title-row">
-                                  <span className="pb-pop-title">${preset.shortLabel}</span>
-                                  <span className="pb-pop-badge pb-pop-badge--count">${preset.patch.cables.length}선</span>
-                                  ${archetypeBadge(preset.patch)}
-                                </span>
-                                <span className="pb-pop-desc">${preset.summary}</span>
-                              </span>
-                            </button>
-                          `
-                        })}
-                      </div>
-                    `
-                  })}
-                `}
-              <//>
-            </div>
-
-            ${draft !== null && html`
-              <button
-                type="button"
-                className="pb-btn pb-btn--quiet"
-                data-testid="patchbay-toml-btn"
-                aria-pressed=${showToml}
-                onClick=${() => setShowToml((v) => !v)}
-              >
-                TOML
-              </button>
-            `}
-            <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-              <${PopoverMenu}
-                ...${popoverProps('walkthrough')}
-                triggerClassName="pb-btn"
-                triggerDisabled=${saving}
-                triggerTestId="pb-walkthrough-menu-btn"
-                popoverClassName="pb-popover pb-popover--walkthrough"
-                popoverTestId="pb-walkthrough-deck"
-                triggerLabel="따라해보기"
-                ariaLabel="따라해보기"
-                triggerPressed=${inWalkthrough}
-              >
-                ${({ close }: PopoverMenuControls) => html`
-                  <div className="pb-preset-cat-head">연습 중에는 저장되지 않습니다.</div>
-                  ${PATCHBAY_WALKTHROUGH_TRACKS.map((track) => html`
-                    <button
-                      key=${track.id}
-                      type="button"
-                      role="menuitem"
-                      tabIndex=${-1}
-                      className="pb-pop-item pb-pop-item--preset"
-                      data-testid=${`pb-walkthrough-${track.id}`}
-                      data-selected=${activeWalkthroughId === track.id ? 'true' : 'false'}
-                      onClick=${() => { close(); handleStartWalkthrough(track) }}
-                    >
-                      <${LaneHeadTile}
-                        archetype=${track.archetype}
-                        seed=${track.id}
-                        cover=${track.cover}
-                        size="thumb"
-                      />
-                      <span className="pb-pop-preset-copy">
-                        <span className="pb-pop-title-row">
-                          <span className="pb-pop-title">${track.title}</span>
-                          <span className="pb-pop-badge pb-pop-badge--count">${track.durationLabel}</span>
-                        </span>
-                        <span className="pb-pop-desc">${track.summary}</span>
-                      </span>
-                    </button>
-                  `)}
-                `}
-              <//>
-            </div>
-
-          </div>
-          <div className="pb-tool-group" role="group" aria-label="편집" data-testid="pb-group-edit">
-            ${draft !== null && html`
-              <button
-                type="button"
-                className="pb-btn"
-                data-testid="pb-mode-toggle"
-                data-mode=${rackMode}
-                disabled=${inWalkthrough}
-                title=${inWalkthrough
-                  ? '따라해보기는 편집에서 진행합니다'
-                  : viewing
-                    ? '모든 모듈을 펼치고 연결을 바꿉니다'
-                    : '이 패치가 쓰는 모듈만 봅니다'}
-                onClick=${() => switchRackMode(viewing ? 'edit' : 'view')}
-              >
-                ${viewing ? '편집 시작' : '보기로 돌아가기'}
-              </button>
-            `}
-            ${showAdd && html`
-              <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-                <${PopoverMenu}
-                  ...${popoverProps('add')}
-                  triggerClassName="pb-btn"
-                  triggerTestId="pb-add-menu-btn"
-                  popoverClassName="pb-popover"
-                  popoverTestId="pb-add-menu"
-                  triggerLabel="추가"
-                  ariaLabel="추가"
-                  triggerData=${{ 'data-walkthrough-target': walkthroughTargetTestId === 'pb-add-menu-btn' ? 'true' : undefined }}
-                >
-                  ${({ close }: PopoverMenuControls) => html`
-                    <button
-                      type="button"
-                      role="menuitem"
-                      tabIndex=${-1}
-                      className="pb-pop-item"
-                      data-testid="pb-add-gate"
-                      disabled=${isReadOnly}
-                      onClick=${() => { close(); handleAddUtility('GATE') }}
-                    >
-                      <span className="pb-pop-title">통과 조건</span>
-                      <span className="pb-pop-desc">그룹 대기·승인·목표 단계 확인</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      tabIndex=${-1}
-                      className="pb-pop-item"
-                      data-testid="pb-add-switch"
-                      disabled=${isReadOnly}
-                      onClick=${() => { close(); handleAddUtility('SWITCH') }}
-                    >
-                      <span className="pb-pop-title">판정 분기</span>
-                      <span className="pb-pop-desc">승인·반려에 따라 경로 분리</span>
-                    </button>
-                    ${walkVocabulary !== null && draft !== null && html`
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex=${-1}
-                        className="pb-pop-item"
-                        data-testid="pb-add-walk"
-                        onClick=${() => {
-                          close()
-                          // A walk is written on the shelf, so the form opens there from the other two views as well.
-                          setRackView('shelf')
-                          setWalkFormFor(draft.id)
-                        }}
-                      >
-                        <span className="pb-pop-title">walk</span>
-                        <span className="pb-pop-desc">운영 Keeper를 빌려 정해 둔 도구와 지시문으로 답하기</span>
-                      </button>
-                    `}
-                    ${props.isAdmin && !inWalkthrough && html`
-                      <div className="pb-pop-sep" role="separator"></div>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex=${-1}
-                        className="pb-pop-item"
-                        data-testid="pb-add-group"
-                        onClick=${() => {
-                          close()
-                          if (keepFormBeforeMove()) return
-                          clearBar2Modes()
-                          setGroupForm((form) => ({
-                            open: true,
-                            fields: form?.fields ?? { id: '', name: '', goals: '' },
-                          }))
-                        }}
-                      >
-                        <span className="pb-pop-title">${groupForm?.open === false ? '그룹 초안 계속' : '새 그룹'}</span>
-                      </button>
-                    `}
-                  `}
-                <//>
-              </div>
-            `}
-
-            ${editsOnRack && html`
-              <button
-                type="button"
-                className="pb-btn pb-btn--quiet"
-                data-testid="patchbay-revert-btn"
-                disabled=${saving}
-                title="변경을 버리기 전에 초안을 복사할 수 있습니다"
-                onClick=${() => setPendingMove({ kind: 'revert' })}
-              >
-                변경 버리기
-              </button>
-            `}
-            ${!viewing && saveControls}
-            ${!viewing && !isReadOnly && activePreset === null && !inWalkthrough && html`
-              <button
-                type="button"
-                className=${`pb-btn ${confirmDelete ? 'pb-btn--danger-solid' : 'pb-btn--danger pb-btn--quiet'}`}
-                data-testid="patchbay-delete-btn"
-                data-confirm=${confirmDelete ? 'true' : 'false'}
-                disabled=${saving}
-                onClick=${() => void handleDeletePatchClick()}
-              >
-                ${confirmDelete ? '삭제 확인' : '삭제'}
-              </button>
-              ${confirmDelete && html`
-                <button
-                  type="button"
-                  className="pb-btn pb-btn--quiet"
-                  data-testid="patchbay-delete-cancel"
-                  onClick=${() => setDeleteTarget(null)}
-                >
-                  취소
-                </button>
-              `}
-            `}
-          </div>
-          <div className="pb-tool-group pb-tool-group--view" role="group" aria-label="보기" data-testid="pb-group-view">
-            <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-              <${PopoverMenu}
-                ...${popoverProps('filter')}
-                triggerClassName="pb-btn pb-btn--quiet"
-                triggerTestId="pb-filter-menu-btn"
-                popoverClassName="pb-popover pb-popover--wide"
-                triggerLabel=${activeFilterCount > 0 ? `분류 (${activeFilterCount})` : '분류'}
-                ariaLabel=${activeFilterCount > 0 ? `분류 (${activeFilterCount})` : '분류'}
-                role="dialog"
-                align="right"
-                triggerPressed=${activeFilterCount > 0}
-              >
-                ${() => html`
-                  <div className="pb-pop-section">
-                    <span className="pb-bar-label">모듈 분류</span>
-                    <div className="pb-pop-chips">
-                      ${CATEGORY_TABS.map((tab) => html`
-                        <button
-                          key=${tab.id}
-                          type="button"
-                          className="pb-seg-item"
-                          data-testid=${`pb-cat-${tab.id}`}
-                          aria-pressed=${category === tab.id}
-                          onClick=${() => view.setCategory(tab.id)}
-                        >
-                          ${tab.label}
-                        </button>
-                      `)}
-                    </div>
-                  </div>
-                  ${goalFilterIds.length > 0 && html`
-                    <div className="pb-pop-section">
-                      <span className="pb-bar-label">목표별 집중</span>
-                      <div className="pb-pop-chips">
-                        <button
-                          type="button"
-                          className="pb-seg-item"
-                          aria-pressed=${focusedGoalId === null}
-                          onClick=${() => view.focusGoal(null)}
-                        >
-                          모든 목표
-                        </button>
-                        ${goalFilterIds.map((gid) => html`
-                          <button
-                            key=${gid}
-                            type="button"
-                            className="pb-seg-item"
-                            data-testid=${`pb-goal-chip-${gid}`}
-                            aria-pressed=${focusedGoalId === gid}
-                            title=${goalTitleById.get(gid) ?? gid}
-                            onClick=${() => view.toggleGoal(gid)}
-                          >
-                            ${goalTitleById.get(gid) ?? gid}
-                          </button>
-                        `)}
-                      </div>
-                    </div>
-                  `}
-                `}
-              <//>
-            </div>
-
-            ${showModules && html`
-              <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-                <${PopoverMenu}
-                  ...${popoverProps('modules')}
-                  triggerClassName="pb-btn pb-btn--quiet"
-                  triggerTestId="pb-modules-menu-btn"
-                  popoverClassName="pb-popover pb-popover--wide pb-popover--modules"
-                  popoverTestId="pb-modules-menu"
-                  triggerLabel=${hiddenOnShelf > 0 ? `모듈 (숨김 ${hiddenOnShelf})` : '모듈'}
-                  ariaLabel=${hiddenOnShelf > 0 ? `모듈 (숨김 ${hiddenOnShelf})` : '모듈'}
-                  triggerTitle="이 패치에서 표시할 모듈을 선택합니다. 이 브라우저에만 저장됩니다."
-                  align="right"
-                  triggerPressed=${hiddenOnShelf > 0}
-                >
-                  ${({ close }: PopoverMenuControls) => html`
-                    <span className="pb-bar-label">표시할 모듈</span>
-                    ${moduleItems.map((item) => {
-                      const shown = !hiddenModules.has(item.key)
-                      return html`
-                        <button
-                          key=${item.key}
-                          type="button"
-                          role="menuitemcheckbox"
-                          tabIndex=${-1}
-                          className="pb-pop-item pb-pop-item--check"
-                          data-testid=${`pb-module-toggle-${item.key}`}
-                          aria-checked=${shown}
-                          title=${item.label}
-                          onClick=${() => {
-                            hiddenModulesByPatch.value = withModuleHidden(
-                              hiddenModulesByPatch.peek(),
-                              savedPatchId,
-                              wiredModuleKeys,
-                              item.key,
-                              shown,
-                            )
-                            if (shown) forgetFocusInto(item.key)
-                          }}
-                        >
-                          <span className="pb-pop-check-mark" aria-hidden="true">${shown ? '✓' : ''}</span>
-                          <span className="pb-pop-title">${item.label}</span>
-                        </button>
-                      `
-                    })}
-                    ${hiddenOnShelf > 0 && html`
-                      <div className="pb-pop-sep" role="separator"></div>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        tabIndex=${-1}
-                        className="pb-pop-item"
-                        data-testid="pb-modules-show-all"
-                        onClick=${() => {
-                          close()
-                          hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), savedPatchId)
-                        }}
-                      >
-                        <span className="pb-pop-title">모두 보이기</span>
-                      </button>
-                    `}
-                  `}
-                <//>
-              </div>
-            `}
-            ${draft !== null && html`
-              <div className="pb-seg-group" role="group" aria-label="랙 보기" data-testid="pb-view-toggle">
-                <button
-                  type="button"
-                  className="pb-seg-item"
-                  data-testid="pb-view-shelf"
-                  aria-pressed=${rackView === 'shelf'}
-                  title="모듈 선반에서 잭을 잇습니다"
-                  onClick=${() => setRackView('shelf')}
-                >
-                  선반
-                </button>
-                <button
-                  type="button"
-                  className="pb-seg-item"
-                  data-testid="pb-view-stage"
-                  aria-pressed=${rackView === 'stage'}
-                  title="신호가 지나는 순서대로 모듈을 한 장씩 봅니다"
-                  onClick=${() => {
-                    // A cable held over the shelf has no socket to land on here.
-                    dropCable()
-                    setRackView('stage')
-                  }}
-                >
-                  신호 단
-                </button>
-                <button
-                  type="button"
-                  className="pb-seg-item"
-                  data-testid="pb-view-diagram"
-                  aria-pressed=${rackView === 'diagram'}
-                  title="같은 단을 상자와 화살표로 그린 흐름도로 봅니다"
-                  onClick=${() => {
-                    // The picture marks no cable, so a cable picked elsewhere is put down.
-                    dropCable()
-                    focus.deselectCable()
-                    setRackView('diagram')
-                  }}
-                >
-                  그림
-                </button>
-              </div>
-            `}
-            ${canMutateWebhooks && html`
-              <button
-                type="button"
-                className="pb-btn pb-btn--sm pb-btn--quiet pb-webhooks-btn"
-                data-testid="pb-webhooks-btn"
-                aria-expanded=${webhooks.drawer.open}
-                title="Patchbay 안에서 모든 Webhook 수신·발신 연결과 서명 키를 관리합니다"
-                onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-                  e.stopPropagation()
-                  if (webhooks.drawer.open) webhooks.closeDrawer()
-                  else webhooks.openDrawer(undefined, 'wizard')
-                }}
-              >
-                <${Webhook} size=${14} aria-hidden="true" />
-                <span>트리거 · Webhook</span>
-                ${webhooks.counts.bindings > 0 && html`
-                  <span
-                    className="pb-wh-btn-count"
-                    data-tone=${webhooks.counts.unready > 0 ? 'err' : 'ok'}
-                  >${webhooks.counts.bindings}</span>
-                `}
-              </button>
-            `}
-            <button
-              type="button"
-              className="pb-btn pb-btn--sm pb-btn--quiet pb-fullscreen-btn"
-              ref=${fullscreenButton}
-              data-testid="pb-fullscreen-toggle"
-              aria-pressed=${fullscreen}
-              title=${fullscreen ? '랙 전체화면을 닫습니다 (Esc)' : '랙만 화면 가득 보입니다 (Esc 로 닫습니다)'}
-              onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-                e.stopPropagation()
-                setFullscreen((on) => !on)
-              }}
-            >
-              ${fullscreen ? '전체화면 닫기' : '전체화면'}
-            </button>
-          </div>
-        </div>
-      </header>
-      `}
-
-      ${renderBar2()}
+      ${secondBar()}
 
       ${canMutateWebhooks && html`
         <${PatchbayWebhooksDrawer}
@@ -4129,75 +1371,37 @@ export function PatchbayRack(input: PatchbayRackProps) {
           preferredKeeper=${webhooks.drawer.keeper}
           keepers=${workspaceKeeperNames}
           groups=${wizardGroups}
-          wirePatch=${wizardPatch}
+          wirePatch=${wizard.target}
           onSelectInstallation=${webhooks.selectInstallation}
-          onWireCable=${handleWizardWireCable}
-          onSaveDraftPatch=${(target: WizardPatchActionTarget) => handleWizardFinalizePatch('save_draft', target)}
-          onActivatePatch=${(target: WizardPatchActionTarget) => handleWizardFinalizePatch('activate', target)}
+          onWireCable=${wizard.wire}
+          onSaveDraftPatch=${(target: WizardPatchActionTarget) => wizard.finalize('save_draft', target)}
+          onActivatePatch=${(target: WizardPatchActionTarget) => wizard.finalize('activate', target)}
           onClose=${webhooks.closeDrawer}
           onRefreshAll=${() => {
             const readId = webhooks.refresh()
-            rereads.restart(0)
+            sync.readNow()
             return readId
           }}
         />
       `}
 
-      ${pendingMove !== null && editsOnRack && draft !== null && html`
-        <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
-          <span className="pb-bar-label">저장하지 않은 변경</span>
-          <span className="pb-route-text pb-route-text--whole">
-            ${pendingMoveQuestion(pendingMove, draft)}
-          </span>
-          <div className="pb-bar2-right">
-          ${pendingMove.kind !== 'revert' && !isReadOnly && html`
-            <button
-              type="button"
-              className="pb-btn pb-btn--sm pb-btn--primary"
-              data-testid="patchbay-unsaved-save"
-              disabled=${saving}
-              onClick=${() => void handleSaveThenMove(pendingMove)}
-            >
-              ${saving ? '저장 중…' : '저장하고 계속'}
-            </button>
-          `}
-          <button
-            type="button"
-            className="pb-btn pb-btn--sm pb-btn--quiet"
-            data-testid="patchbay-unsaved-copy"
-            onClick=${async () => {
-              const copied = await copyToClipboard(renderPatchToml(draft))
-              pushShellToast(copied ? '초안 TOML을 복사했습니다.' : '초안을 복사하지 못했습니다.', copied ? 'success' : 'error')
-            }}
-          >
-            초안 TOML 복사
-          </button>
-          <button
-            type="button"
-            className="pb-btn pb-btn--sm pb-btn--danger"
-            data-testid="patchbay-unsaved-discard"
-            disabled=${saving}
-            onClick=${() => performMove(pendingMove, [])}
-          >
-            ${pendingMove.kind === 'revert' ? '버리고 다시 읽기' : '버리고 계속'}
-          </button>
-          <button
-            type="button"
-            className="pb-btn pb-btn--sm pb-btn--quiet"
-            data-testid="patchbay-unsaved-cancel"
-            onClick=${() => setPendingMove(null)}
-          >
-            ${saving ? '이동 취소' : '취소'}
-          </button>
-          </div>
-        </div>
+      ${pendingMove !== null && editsOnRack && html`
+        <${UnsavedAsk}
+          move=${pendingMove}
+          patch=${draft}
+          canSave=${!rights.readOnly}
+          saving=${saving}
+          onSave=${() => void saveThenMove(pendingMove)}
+          onDiscard=${() => moves.perform(pendingMove, [])}
+          onCancel=${dropMove}
+        />
       `}
 
-      ${(loadError !== null || noticeText !== null) && !presetSheetOpen && html`
+      ${(loadError !== null || writes.notice !== null) && !presetSheet.opened && html`
         <div className="pb-alert" role="alert" data-testid="patchbay-error">
-          <span>${noticeText ?? loadError}</span>
-          ${noticeText !== null && html`
-            <button type="button" className="pb-icon-x" aria-label="닫기" onClick=${() => setOpError(null)}>×</button>
+          <span>${writes.notice ?? loadError}</span>
+          ${writes.notice !== null && html`
+            <button type="button" className="pb-icon-x" aria-label="닫기" onClick=${() => setNotice(null)}>×</button>
           `}
         </div>
       `}
@@ -4213,11 +1417,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
           policy=${snapshot.outsideTextPolicy}
           keepers=${snapshot.configuredKeeperNames ?? []}
           enabled=${draft.enabled}
-          editable=${props.isAdmin && !shapeLocked && !draft.owned}
+          editable=${isAdmin && !rights.shapeLocked && !draft.owned}
           onChange=${(outsideText: PatchbayPatch['outsideText']) =>
-            mutateDraft((prev) => ({
+            edit((prev) => ({
               ...prev, outsideText,
-              clearedOutsideText: activePreset === null && outsideText?.length === 0 && (prev.outsideText?.length ?? 0) > 0,
+              clearedOutsideText: preset === null && outsideText?.length === 0 && (prev.outsideText?.length ?? 0) > 0,
             }))}
         />
       `}
@@ -4226,324 +1430,45 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
       `}
 
-      ${showPresetSheet && html`
-        <dialog
-          ref=${presetDialog}
-          className="pb-sheet-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="프리셋 적용 및 Keeper 배정"
-          onCancel=${(e: SyntheticEvent) => {
-            e.preventDefault()
-            closePresetSheet()
-          }}
-          onClick=${(e: ReactMouseEvent<HTMLDialogElement>) => {
-            if (e.target === e.currentTarget) closePresetSheet()
-          }}
-        >
-          <div
-            ref=${presetPanel}
-            className="pb-role-sheet"
-            data-testid="pb-preset-sheet"
-            tabIndex=${-1}
-          >
-            <header className="pb-sheet-head">
-              <div className="pb-sheet-head-lead">
-                ${templateTile(activePreset.patch, 'flagship')}
-                <div>
-                  <div className="pb-sheet-title-row">
-                    <h2 className="pb-sheet-title">${activePreset.shortLabel} 적용</h2>
-                    ${groupReadBlocked || (roster && roster.groups.length)
-                      ? html`
-                          <span className="pb-pop-badge">
-                            ${groupReadBlocked
-                              ? '그룹 확인 필요'
-                              : roster && roster.creating.length ? `그룹 ${roster.creating.length}개 생성` : '기존 그룹 사용'}
-                          </span>
-                        `
-                      : archetypeBadge(activePreset.patch)}
-                  </div>
-                  ${!props.isAdmin && html`<p className="pb-sheet-sub">${activePreset.outputBinding !== null
-                    ? '설치의 출력을 연결하려면 관리자 권한이 필요합니다.'
-                    : '운영자만 그룹과 배정을 바꿀 수 있어 패치만 저장합니다.'}</p>`}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="pb-icon-x"
-                disabled=${saving}
-                aria-label="닫기"
-                onClick=${closePresetSheet}
-              >×</button>
-            </header>
-
-            <${FoldedDiagram}
-              name=${activePreset.shortLabel}
-              className="pb-sheet-diagram"
-              testId="pb-preset-diagram"
-              draw=${() => presetPatch === null ? html`
-                <p className="pb-diagram-note" role="status">${outputs?.stale
-                  ? '설치 상태를 다시 읽으면 그림이 보입니다.'
-                  : '설치와 출력 연결을 고르면 그림이 보입니다.'}</p>
-              ` : html`
-                <${RackDiagram}
-                  key=${bindingPreview ? renderPatchToml(presetPatch) : presetPatch.id}
-                  patch=${presetPatch}
-                  edited=${bindingPreview || isDisabledCopy || (dirty && draft !== laidOutDraftRef.current)}
-                  viewDraft=${transport.viewDraft}
-                  groupNameById=${new Map([
-                    ...activePreset.groups.map((g): [string, string] => [g.id, g.name]),
-                    ...groupNameById,
-                  ])}
-                />
-              `}
-            />
-
-            ${protectsDraftId && html`
-              <p className="pb-sheet-conflict">
-                편집 중인 패치를 유지하고 꺼진 사본(${suggestedPresetId})을 저장합니다.
-              </p>
-            `}
-            ${presetHasConflict && !protectsDraftId && html`
-              <div
-                className="pb-sheet-conflict"
-                role="radiogroup"
-                aria-label="기존 패치 ID 충돌 해결"
-                data-testid="pb-preset-conflict-box"
-              >
-                <p className="pb-sheet-conflict-title">
-                  이미 저장된 '${activePreset.patch.id}' 패치가 있습니다.
-                </p>
-                <div className="pb-conflict-options">
-                  <label className="pb-conflict-opt" data-selected=${presetConflictMode === 'new' ? 'true' : 'false'}>
-                    <input
-                      type="radio"
-                      name="pb-preset-conflict-mode"
-                      value="new"
-                      data-testid="pb-preset-mode-new"
-                      checked=${presetConflictMode === 'new'}
-                      disabled=${saving}
-                      onChange=${() => setPresetConflictMode('new')}
-                    />
-                    <span className="pb-conflict-copy">
-                      <span className="pb-conflict-label">
-                        새 패치 ID로 꺼진 사본 저장 (<code className="mono">${suggestedPresetId}</code>)
-                      </span>
-                      <span className="pb-conflict-hint">
-                        사본은 꺼진 채로 저장됩니다. 기존 패치의 승인 규칙은 사본으로 옮기지 않습니다.
-                      </span>
-                    </span>
-                  </label>
-                  <label className="pb-conflict-opt" data-selected=${presetConflictMode === 'overwrite' ? 'true' : 'false'}>
-                    <input
-                      type="radio"
-                      name="pb-preset-conflict-mode"
-                      value="overwrite"
-                      data-testid="pb-preset-mode-overwrite"
-                      checked=${presetConflictMode === 'overwrite'}
-                      disabled=${saving}
-                      onChange=${() => setPresetConflictMode('overwrite')}
-                    />
-                    <span className="pb-conflict-copy">
-                      <span className="pb-conflict-label">
-                        기존 패치(<code className="mono">${activePreset.patch.id}</code>) 덮어쓰기
-                      </span>
-                      <span className="pb-conflict-hint">
-                        기존 승인 규칙은 유지하고 프리셋의 규칙을 추가합니다. 나머지 설정은 프리셋으로 교체합니다.
-                      </span>
-                    </span>
-                  </label>
-                </div>
-              </div>
-            `}
-
-            ${outputs?.controls}
-            ${presetPatch && presetRules.length > 0 && html`
-              <section className="pb-sheet-conflict" aria-label="저장할 승인 규칙" data-testid="pb-preset-approval">
-                <p className="pb-sheet-conflict-title">저장할 승인 규칙 ${presetRules.length}개</p>
-                ${presetRules.map((rule, i) => html`
-                  <span key=${i} className="pb-conflict-label">
-                    ${i < retainedRules.length ? '기존' : '프리셋'} · ${approvalSummary(rule)}
-                  </span>
-                `)}
-                ${!presetPatch.enabled && html`
-                  <strong role="status">${retainedRules.length > 0
-                    ? '꺼진 상태로 덮어씁니다. 이 패치를 다시 켤 때까지 기존 승인 규칙도 적용되지 않습니다.'
-                    : '꺼진 상태로 저장합니다. 이 패치를 켜야 승인 규칙이 적용됩니다.'}</strong>
-                `}
-              </section>
-            `}
-            ${roster !== null && roster.groups.length > 0 && html`
-              <${PresetRoles}
-                roster=${roster}
-                saving=${saving || outputBlocked}
-                disabledNote=${(name: string) => personal(name)
-                  ? '이 일반 패치의 신호는 개인 Keeper에게 가지 않습니다.' : KEEPER_WITHOUT_PROFILE_NOTE}
-                qualificationOf=${(requires: readonly string[], name: string) =>
-                  memberQualification(requires, identityRead, name)}
-                onChange=${setPresetChoices}
-              />
-            `}
-
-            ${presetSheetError !== null && html`
-              <div className="pb-alert" role="alert" data-testid="pb-preset-sheet-error">
-                <span>${presetSheetError}</span>
-              </div>
-            `}
-
-            <footer className="pb-sheet-foot">
-              ${presetProgress && html`<span className="pb-sheet-progress" role="status">${presetProgress}</span>`}
-              <div className="pb-sheet-actions">
-                <button
-                  type="button"
-                  className="pb-btn"
-                  disabled=${saving}
-                  onClick=${closePresetSheet}
-                >
-                  취소
-                </button>
-                ${roster !== null && roster.moves.length > 0 && html`
-                  <button
-                    type="button"
-                    className="pb-btn"
-                    data-testid="pb-preset-sheet-skip"
-                    disabled=${saving || groupReadBlocked || outputBlocked}
-                    onClick=${() => void executeApplyPreset(false)}
-                  >
-                    배정 없이 적용
-                  </button>
-                `}
-                <button
-                  type="button"
-                  className="pb-btn pb-btn--primary"
-                  data-testid="pb-preset-sheet-submit"
-                  disabled=${saving || groupReadBlocked || outputBlocked || (roster !== null && roster.invalid.length > 0)}
-                  onClick=${() => void executeApplyPreset(props.isAdmin)}
-                >
-                  ${saving ? '적용 중…' : (roster !== null && roster.moves.length > 0 ? `${roster.moves.length}명 배정 후 적용` : '패치 적용')}
-                </button>
-              </div>
-            </footer>
-          </div>
-        </dialog>
+      ${sheetPreset !== null && presetApplication.plan !== null && html`
+        <${PresetSheet}
+          preset=${sheetPreset}
+          sheet=${presetSheet}
+          plan=${presetApplication.plan}
+          application=${presetApplication}
+          saving=${saving}
+          isAdmin=${isAdmin}
+          draftEdited=${edited}
+          viewDraft=${transport.viewDraft}
+          groupNameById=${groupNameById}
+          qualificationOf=${qualificationOf}
+          focusAfter=${() => applyPresetRef.current ?? patchPickerRef.current}
+        />
       `}
 
-      ${activeWalkthrough !== null && walkthroughProgress !== null && (() => {
-        const activeStep =
-          walkthroughProgress.activeStepIndex !== null
-            ? activeWalkthrough.steps[walkthroughProgress.activeStepIndex] ?? null
-            : null
-        const doneCount = walkthroughProgress.completedSteps.filter(Boolean).length
-        const replay = practice === 'example' || (practice === 'course-1' && walkthroughProgress.allDone)
-        return html`
-          <section
-            className="pb-walkthrough-coach"
-            data-testid="pb-walkthrough-coach"
-            data-track-id=${activeWalkthrough.id}
-            data-done=${walkthroughProgress.allDone ? 'true' : 'false'}
-            aria-label="패치베이 따라해보기 안내"
-          >
-            <div className="pb-wt-top">
-              <div className="pb-wt-head">
-                ${practice === null && html`<span className="pb-wt-tag">연습 · 미저장</span>`}
-                <strong className="pb-wt-title">${activeWalkthrough.title}</strong>
-                <span className="pb-wt-count mono tnum">${doneCount}/${activeWalkthrough.steps.length}</span>
-              </div>
-              <ol className="pb-wt-pills" aria-label="실습 단계">
-                ${activeWalkthrough.steps.map((step, idx) => {
-                  const isDone = walkthroughProgress.completedSteps[idx] === true
-                  const isCurrent = walkthroughProgress.activeStepIndex === idx
-                  const state = isDone ? 'done' : isCurrent ? 'active' : 'todo'
-                  return html`
-                    <li
-                      key=${step.id}
-                      className="pb-wt-pill"
-                      data-testid=${`pb-wt-step-${idx + 1}`}
-                      data-state=${state}
-                      aria-current=${isCurrent ? 'step' : undefined}
-                    >
-                      <span className="pb-wt-pill-num" aria-hidden="true">${isDone ? '✓' : idx + 1}</span>
-                      <span>${step.title}</span>
-                    </li>
-                  `
-                })}
-              </ol>
-              <div className="pb-wt-actions">
-                ${(replay || !walkthroughProgress.allDone) && html`
-                  <button
-                    type="button"
-                    className=${`pb-btn pb-btn--sm ${replay ? 'pb-btn--pulse' : 'pb-btn--primary'}`}
-                    data-testid=${replay ? 'pb-practice-pulse' : 'pb-walkthrough-autofill'}
-                    onClick=${replay ? () => handlePulseJack(HANDOFF_SOURCE) : handleWalkthroughAutofill}
-                  >
-                    ${replay ? '신호 다시 보기' : '이 단계 자동 실행'}
-                  </button>
-                `}
-                ${walkthroughProgress.allDone && props.canWrite && html`
-                  <button
-                    type="button"
-                    className="pb-btn pb-btn--sm pb-btn--primary"
-                    data-testid="pb-walkthrough-keep"
-                    disabled=${missingGroupIds.length > 0}
-                    onClick=${keepWalkthroughPatch}
-                  >
-                    연습 패치 남기기
-                  </button>
-                `}
-                ${practice === null && html`<button
-                  type="button"
-                  className="pb-btn pb-btn--sm pb-btn--quiet"
-                  data-testid="pb-walkthrough-exit"
-                  onClick=${exitWalkthrough}
-                >
-                  연습 종료
-                </button>`}
-              </div>
-            </div>
-            <div className="pb-wt-copy" role="status" aria-atomic="true">
-              ${practice === 'example'
-                ? html`
-                    <p className="pb-wt-instr" data-testid="pb-wt-instruction">
-                      <strong>완성 예시</strong> 새 작업은 구현 그룹으로 갑니다. 구현자가 결과를 제출하면 작성자를 제외한 리뷰어에게 전달됩니다.
-                    </p>
-                  `
-                : activeStep !== null
-                ? html`
-                    <p className="pb-wt-instr" data-testid="pb-wt-instruction">
-                      <strong>${(walkthroughProgress.activeStepIndex ?? 0) + 1}단계.</strong> ${activeStep.instruction}
-                    </p>
-                    <p className="pb-wt-why">${activeStep.rationale}</p>
-                  `
-                : html`
-                    <p className="pb-wt-instr" data-testid="pb-wt-instruction">
-                      <strong>완료!</strong> ${activeWalkthrough.shortLabel} 배선과 신호 경로를 확인했습니다.
-                    </p>
-                    <p
-                      className="pb-wt-why"
-                      data-testid=${props.canWrite && missingGroupIds.length > 0 ? 'pb-walkthrough-keep-blocked' : undefined}
-                    >
-                      ${practice === 'course-1'
-                        ? '「신호 다시 보기」로 경로를 확인하거나 「서버 템플릿」에서 더 많은 그룹을 잇는 방법을 살펴보세요.'
-                        : props.canWrite
-                        ? missingGroupIds.length > 0
-                          ? walkthroughKeepBlockedCopy(missingGroupIds, props.isAdmin)
-                          : '「연습 패치 남기기」를 누르면 꺼진 채로 저장 전 초안에 남고, 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
-                        : '「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다. 읽기 전용 세션에서는 저장 없이 실습만 진행됩니다.'}
-                    </p>
-                  `}
-            </div>
-          </section>
-        `
-      })()}
+      ${walkthrough !== null && lesson.progress !== null && html`
+        <${WalkthroughCoach}
+          track=${walkthrough}
+          progress=${lesson.progress}
+          practice=${practice}
+          isAdmin=${isAdmin}
+          canWrite=${canWrite}
+          missingGroupIds=${missingGroupIds}
+          onReplay=${() => previewJack(HANDOFF_SOURCE)}
+          onRunStep=${() => lesson.runStep(requestPreview)}
+          onKeep=${() => { if (canWrite && draft !== null) moves.keepLesson(draft) }}
+          onExit=${exitWalkthrough}
+        />
+      `}
 
       ${rackView === 'stage' && html`
         <${PatchbayStageView}
           patch=${draft}
-          edited=${dirty && draft !== laidOutDraftRef.current}
+          edited=${edited}
           viewDraft=${transport.viewDraft}
           groupNameById=${groupNameById}
           selectedCableId=${selectedCableId}
-          hoveredCableId=${hoveredCableId}
+          hoveredCableId=${focus.hoveredCableId}
           onHoverCable=${focus.setHoveredCableId}
           activity=${activity}
           workByCable=${workByCable}
@@ -4552,8 +1477,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
             : undefined}
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
-          roster=${stageRosterOf(groups, draft?.cables ?? [], keeperCards)}
-          fusionAvailable=${props.isAdmin && snapshot?.outJacks.some(({ jack }) => parseOutJack(jack)?.owner.kind === 'fusion')}
+          roster=${stageRosterOf(groups, draft?.cables ?? NO_CABLES, keeperCards)}
+          fusionAvailable=${isAdmin && snapshot?.outJacks.some(({ jack }) => parseOutJack(jack)?.owner.kind === 'fusion')}
           reseat=${transport.reseat}
           seatOccupants=${seatOccupantsOf(groups, keepersWithProfile, groupNameById)}
           webhookByAddress=${webhooks.byModule}
@@ -4564,8 +1489,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           pokingWebhookKey=${poke.busyKey}
           armedPokeWebhookKey=${poke.armedKey}
           onPokeWebhookBlur=${poke.disarm}
-          connectBlockedReason=${editBlockedReason
-            ?? (activePreset !== null
+          connectBlockedReason=${rights.blockedReason
+            ?? (preset !== null
               ? '프리셋 미리보기에서는 선반에서 잇습니다.'
               : inWalkthrough
                 ? '따라해보기에서는 선반에서 잇습니다.'
@@ -4575,15 +1500,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
             const next = clonePatch({
               ...patch, revision: draft.revision, editBase: draft.editBase, clearedOutsideText: draft.clearedOutsideText,
             })
-            laidOutDraftRef.current = next
-            setDraft(next)
-            setDirty(true)
+            desk.laidOutRef.current = next
+            desk.replace(next)
             focus.deselectCable()
-            setOpError(null)
+            setNotice(null)
             pushShellToast(`${what}. 저장 버튼으로 반영할 수 있습니다.`, 'success')
           }}
           onSelectCable=${(id: string) => {
-            setOpenPopover(null)
+            menu.close()
             focus.toggleCable(id)
           }}
         />
@@ -4591,7 +1515,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       ${rackView === 'diagram' && html`
         <${RackDiagram}
           patch=${draft}
-          edited=${dirty && draft !== laidOutDraftRef.current}
+          edited=${edited}
           viewDraft=${transport.viewDraft}
           groupNameById=${groupNameById}
           states=${cableStates}
@@ -4604,23 +1528,25 @@ export function PatchbayRack(input: PatchbayRackProps) {
         data-loading=${loading ? 'true' : 'false'}
         data-patching=${armedOutJack !== null ? 'true' : 'false'}
         ref=${setChassisEl}
-        onPointerMove=${handleChassisPointerMove}
+        onPointerMove=${(e: ReactPointerEvent<HTMLDivElement>) => {
+          if (armedOutJack !== null) connection.trackPointer(e.clientX, e.clientY)
+        }}
         onClickCapture=${(e: ReactMouseEvent<HTMLDivElement>) => {
-          if (jackDrag.isClickAfterDrag()) e.stopPropagation()
+          if (connection.drag.isClickAfterDrag()) e.stopPropagation()
         }}
         onClick=${() => {
-          if (openPopover !== null) setOpenPopover(null)
+          menu.close()
           if (armedOutJack !== null) dropCable()
-          else if (selectedCableId !== null || pinnedFlowId !== null) selectCable(null)
-          if (confirmDelete) setDeleteTarget(null)
+          else if (selectedCableId !== null || focus.pinnedFlowId !== null) selectCable(null)
+          desk.dropDelete()
         }}
       >
         <${TopShelf} ...${topShelf} />
 
         <div className="pb-corridor" data-pb-corridor="true" aria-hidden="true">
-          ${goalScope.visibleCables.length === 0 && html`
+          ${visibleCables.length === 0 && html`
             <span className="pb-corridor-hint" data-testid="pb-corridor-hint">
-              ${editBlockedReason ?? '내보냄(↑) 잭에서 받음(↓) 잭으로 끌어다 놓거나, 차례로 눌러 연결하세요'}
+              ${rights.blockedReason ?? '내보냄(↑) 잭에서 받음(↓) 잭으로 끌어다 놓거나, 차례로 눌러 연결하세요'}
             </span>
           `}
         </div>
@@ -4629,22 +1555,33 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
         <${PatchbayCablesSvg}
           chassisEl=${chassisEl}
-          cables=${goalScope.visibleCables}
+          cables=${visibleCables}
           utilities=${utilities}
           groupNameById=${groupNameById}
           gateContext=${gateContext}
           producedByJack=${producedByJack}
           nowSec=${nowSec}
           selectedCableId=${selectedCableId}
-          hoveredCableId=${hoveredCableId}
-          focusedCableIds=${focusedCableIds}
+          hoveredCableId=${focus.hoveredCableId}
+          focusedCableIds=${highlight.cableIds}
           unsavedCableIds=${unsavedCableIds}
-          ghostWire=${ghostWire}
+          ghostWire=${connection.ghostWire}
           activity=${activity}
           workByCable=${workByCable}
-          layoutSignature=${layoutSignature}
+          layoutSignature=${layoutSignature({
+            mode: shown.mode,
+            wiredJacks,
+            shelf,
+            presetId,
+            draft,
+            view,
+            showsAllFlows: showAllFlows,
+            armedOutJack,
+            selectedCableId,
+            groups,
+          })}
           onSelectCable=${(id: string) => {
-            setOpenPopover(null)
+            menu.close()
             focus.disarm()
             focus.toggleCable(id)
           }}
@@ -4652,12 +1589,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
         />
       </div>
       `}
-      ${keeperCreateOpen && html`
+      ${forms.creatingKeeper && html`
         <${Suspense} fallback=${null}>
           <${LazyCreateKeeperModal}
-            onClose=${() => setKeeperCreateOpen(false)}
+            onClose=${() => forms.setCreatingKeeper(false)}
             onCreated=${() => {
-              setKeeperCreateOpen(false)
+              forms.setCreatingKeeper(false)
               setFocusKeepersCard(true)
             }}
           />

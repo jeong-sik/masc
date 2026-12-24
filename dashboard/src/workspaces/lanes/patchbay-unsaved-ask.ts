@@ -1,0 +1,70 @@
+/** The question the rack asks before a step that would drop unsaved edits. */
+
+import { copyToClipboard } from '../../components/common/copyable-code'
+import { html } from '../../lib/html'
+import { pushShellToast } from '../../shell/shell-state'
+import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
+import { pendingMoveQuestion, type PendingMove } from './patchbay-rack-helpers'
+
+export function UnsavedAsk(props: {
+  readonly move: PendingMove
+  /** The patch whose edits are at stake. */
+  readonly patch: PatchbayPatch
+  readonly canSave: boolean
+  readonly saving: boolean
+  readonly onSave: () => void
+  readonly onDiscard: () => void
+  readonly onCancel: () => void
+}) {
+  const { move, patch, saving } = props
+  const copyDraft = async () => {
+    const copied = await copyToClipboard(renderPatchToml(patch))
+    pushShellToast(copied ? '초안 TOML을 복사했습니다.' : '초안을 복사하지 못했습니다.', copied ? 'success' : 'error')
+  }
+  return html`
+    <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
+      <span className="pb-bar-label">저장하지 않은 변경</span>
+      <span className="pb-route-text pb-route-text--whole">
+        ${pendingMoveQuestion(move, patch)}
+      </span>
+      <div className="pb-bar2-right">
+      ${move.kind !== 'revert' && props.canSave && html`
+        <button
+          type="button"
+          className="pb-btn pb-btn--sm pb-btn--primary"
+          data-testid="patchbay-unsaved-save"
+          disabled=${saving}
+          onClick=${props.onSave}
+        >
+          ${saving ? '저장 중…' : '저장하고 계속'}
+        </button>
+      `}
+      <button
+        type="button"
+        className="pb-btn pb-btn--sm pb-btn--quiet"
+        data-testid="patchbay-unsaved-copy"
+        onClick=${copyDraft}
+      >
+        초안 TOML 복사
+      </button>
+      <button
+        type="button"
+        className="pb-btn pb-btn--sm pb-btn--danger"
+        data-testid="patchbay-unsaved-discard"
+        disabled=${saving}
+        onClick=${props.onDiscard}
+      >
+        ${move.kind === 'revert' ? '버리고 다시 읽기' : '버리고 계속'}
+      </button>
+      <button
+        type="button"
+        className="pb-btn pb-btn--sm pb-btn--quiet"
+        data-testid="patchbay-unsaved-cancel"
+        onClick=${props.onCancel}
+      >
+        ${saving ? '이동 취소' : '취소'}
+      </button>
+      </div>
+    </div>
+  `
+}

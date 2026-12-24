@@ -10,7 +10,8 @@
 
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 import { type ParsedModuleAddr, parseModuleAddr } from './patchbay-address'
-import { humanModuleTitle } from './patchbay-model'
+import { humanModuleTitle, type PatchbayPatch } from './patchbay-model'
+import { rackScopeOf } from './patchbay-rack-scope'
 
 /**
  * Patch id → the module keys (`moduleAddrKey`) hidden from its 보기. A map, not an object: a patch id is any
@@ -78,6 +79,11 @@ export function withOnlyWired(record: HiddenModules, patchId: string, wired: Rea
   const stored = hiddenIn(record, patchId)
   const kept = new Set([...stored].filter((key) => wired.has(key)))
   return kept.size === stored.size ? record : withPatch(record, patchId, kept)
+}
+
+/** A saved patch keeps only the hidden modules its cables still name, so one wired again later is drawn. */
+export function forgetUnwiredHidden(saved: PatchbayPatch): void {
+  hiddenModulesByPatch.value = withOnlyWired(hiddenModulesByPatch.peek(), saved.id, rackScopeOf(saved.cables))
 }
 
 /** The record without the patch: every module shown again, or the patch deleted. */

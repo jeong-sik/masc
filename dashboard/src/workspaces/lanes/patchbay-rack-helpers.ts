@@ -234,6 +234,11 @@ export function formatSlugTitle(slug: string): string {
 }
 
 /** The button that opens or folds the jacks a card keeps behind it. */
+/** Each group's name by its id. A group with no name is called by its id, spaced out. */
+export function groupNames(groups: readonly PatchbayGroup[]): ReadonlyMap<string, string> {
+  return new Map(groups.map((g) => [g.id, g.name || formatSlugTitle(g.id)]))
+}
+
 export function foldLabel(expanded: boolean, hidden: number): string {
   return expanded ? '접기' : `+${hidden} 잭`
 }

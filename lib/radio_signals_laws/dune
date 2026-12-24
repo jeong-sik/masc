@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted radio signal decision laws
+;; (proofs/radio_signals).
+
+(library
+ (name masc_radio_signals_laws)
+ (public_name masc.radio_signals_laws)
+ (wrapped false))

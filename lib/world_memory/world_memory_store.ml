@@ -2493,13 +2493,14 @@ let index_entry_matches_input (existing : index_entry) (input : index_sync_input
   && List.equal String.equal existing.facets (List.sort_uniq String.compare input.facets)
 ;;
 
-let sync_index_batch ~base_path ~now ~actor (inputs : index_sync_input list) =
+let sync_index_batch ~base_path ~now ~actor ~unread (inputs : index_sync_input list) =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     write_transaction ~base_path ~now ~actor (fun db ->
       let* existing_entries = list_index_on_db db in
       let existing_tbl = Hashtbl.create (max 16 (List.length existing_entries)) in
       List.iter (fun (e : index_entry) -> Hashtbl.replace existing_tbl e.entry_id e) existing_entries;
       let seen = Hashtbl.create (max 16 (List.length inputs)) in
+      List.iter (fun entry_id -> Hashtbl.replace seen entry_id ()) unread;
       let upserted = ref 0 in
       let pruned = ref 0 in
       let seq_ref = ref None in

@@ -118,25 +118,32 @@ let builtin_mcp_resource_inputs : Store.index_sync_input list =
 (* Collect all Wiki pages under .masc/wiki/ and explicitly published workspace
    artifacts under .masc/artifacts/ (NEVER internal .masc/tool_blobs/ shards)
    inside ONE off-domain Domain_pool job so zero filesystem I/O runs on the
-   main Eio domain. *)
-let collect_index_inputs_off_domain ~base_path : Store.index_sync_input list =
+   main Eio domain. The sync prunes every row that is not named here, so a
+   folder that does not list is an error, not an empty one, and a file that is
+   there and did not open is answered apart: its entry id and the reason. *)
+let collect_index_inputs_off_domain ~base_path
+  : (Store.index_sync_input list * (string * string) list, string) result
+  =
   Domain_pool_ref.submit_io_or_inline ~name:"world_curator.collect_index_inputs" (fun () ->
-    let wiki_inputs =
-      let paths =
-        try Tool_wiki.list_pages ~base_path with
-        | Sys_error _ -> []
-      in
+    let* paths =
+      match Tool_wiki.list_pages ~base_path with
+      | paths -> Ok paths
+      | exception Sys_error detail -> Error detail
+    in
+    let wiki =
       List.filter_map
         (fun path ->
            let file = Filename.basename path in
            let topic =
              if Filename.check_suffix file ".md" then Filename.chop_suffix file ".md" else file
            in
+           let entry_id = "wiki:" ^ topic in
            (* Re-verify lstat S_REG + O_NOFOLLOW + max_page_bytes at read time so
               a symlink swap between list_pages and read can never disclose host
               files or cause unbounded memory allocation. *)
-           match Tool_wiki.load_regular_page path with
-           | Error _ -> None
+           match Tool_wiki.read_page path with
+           | Error Tool_wiki.Gone -> None
+           | Error (Tool_wiki.Unopened reason) -> Some (Either.Right (entry_id, reason))
            | Ok raw ->
              let sha = Agent_core_sha256.hex raw in
              let title, summary, facets =
@@ -148,65 +155,83 @@ let collect_index_inputs_off_domain ~base_path : Store.index_sync_input list =
                | Error _ -> topic, "Workspace wiki page", [ "wiki" ]
              in
              Some
-               { Store.entry_id = "wiki:" ^ topic
-               ; kind = Wiki_page
-               ; title
-               ; uri = "masc://wiki/" ^ topic
-               ; summary
-               ; facets
-               ; sha256 = Some sha
-               })
+               (Either.Left
+                  { Store.entry_id
+                  ; kind = Wiki_page
+                  ; title
+                  ; uri = "masc://wiki/" ^ topic
+                  ; summary
+                  ; facets
+                  ; sha256 = Some sha
+                  }))
         paths
     in
     let artifacts_dir =
       Filename.concat (Filename.concat base_path Common.masc_dirname) "artifacts"
     in
-    let artifact_inputs =
-      if Sys.file_exists artifacts_dir && Sys.is_directory artifacts_dir
-      then
-        let names =
-          try
-            Sys.readdir artifacts_dir
-            |> Array.to_list
-            |> List.filter (fun name -> not (String.starts_with ~prefix:"." name))
-            |> List.sort String.compare
-          with
-          | Sys_error _ -> []
-        in
-        List.filter_map
-          (fun name ->
-             let full = Filename.concat artifacts_dir name in
-             match Unix.lstat full with
-             | exception (Unix.Unix_error _ | Sys_error _) -> None
-             | { Unix.st_kind = Unix.S_REG; st_size; st_mtime; _ } ->
-               let fingerprint =
-                 Printf.sprintf "%s|%d|%.6f" name st_size st_mtime
-                 |> Agent_core_sha256.digest_string
-                 |> Agent_core_sha256.to_hex
-               in
-               Some
-                 { Store.entry_id = "artifact:" ^ name
-                 ; kind = Artifact
-                 ; title = name
-                 ; uri = "masc://artifacts/" ^ name
-                 ; summary = Printf.sprintf "Published workspace artifact (%d bytes)" st_size
-                 ; facets = [ "artifact"; "published" ]
-                 ; sha256 = Some fingerprint
-                 }
-             | { Unix.st_kind =
-                   (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK)
-               ; _
-               } -> None)
-          names
-      else []
+    let* names =
+      match Unix.lstat artifacts_dir with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+      | exception Unix.Unix_error (error, operation, _) ->
+        Error
+          (Printf.sprintf "%s: %s: %s" artifacts_dir operation (Unix.error_message error))
+      | (_ : Unix.stats) ->
+        (match Sys.readdir artifacts_dir with
+         | names ->
+           Ok
+             (Array.to_list names
+              |> List.filter (fun name -> not (String.starts_with ~prefix:"." name))
+              |> List.sort String.compare)
+         | exception Sys_error detail -> Error detail)
     in
-    wiki_inputs @ artifact_inputs @ builtin_mcp_resource_inputs)
+    let artifacts =
+      List.filter_map
+        (fun name ->
+           let full = Filename.concat artifacts_dir name in
+           let entry_id = "artifact:" ^ name in
+           match Unix.lstat full with
+           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+           | exception Unix.Unix_error (error, operation, _) ->
+             Some
+               (Either.Right
+                  (entry_id, Printf.sprintf "%s: %s" operation (Unix.error_message error)))
+           | { Unix.st_kind = Unix.S_REG; st_size; st_mtime; _ } ->
+             let fingerprint =
+               Printf.sprintf "%s|%d|%.6f" name st_size st_mtime
+               |> Agent_core_sha256.digest_string
+               |> Agent_core_sha256.to_hex
+             in
+             Some
+               (Either.Left
+                  { Store.entry_id
+                  ; kind = Artifact
+                  ; title = name
+                  ; uri = "masc://artifacts/" ^ name
+                  ; summary = Printf.sprintf "Published workspace artifact (%d bytes)" st_size
+                  ; facets = [ "artifact"; "published" ]
+                  ; sha256 = Some fingerprint
+                  })
+           | { Unix.st_kind =
+                 (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK)
+             ; _
+             } -> None)
+        names
+    in
+    let read, unread = List.partition_map Fun.id (wiki @ artifacts) in
+    Ok (read @ builtin_mcp_resource_inputs, unread))
 ;;
 
 let sync_wiki_and_artifacts_sync_detailed ~base_path ~now () =
-  let inputs = collect_index_inputs_off_domain ~base_path in
+  let* inputs, unread = collect_index_inputs_off_domain ~base_path in
+  List.iter
+    (fun (entry_id, reason) ->
+       Log.Server.warn "world_memory curator index sync kept %s, which did not open: %s"
+         entry_id reason)
+    unread;
   let* upserted, pruned, digest, digest_changed =
-    Store.sync_index_batch ~base_path ~now ~actor:"world_curator" inputs
+    Store.sync_index_batch ~base_path ~now ~actor:"world_curator"
+      ~unread:(List.map fst unread) inputs
+    |> Result.map_error Store.error_to_string
   in
   let _ = pruned in
   Ok (upserted, digest, digest_changed)
@@ -260,9 +285,8 @@ let start ~sw ~base_path ~now ~on_updated =
           (match sync_wiki_and_artifacts_sync_detailed ~base_path ~now:(now ()) () with
            | Ok (_, _, true) -> notify ()
            | Ok (_, _, false) -> ()
-           | Error err ->
-             Log.Server.warn "world_memory curator index sync failed: %s"
-               (Store.error_to_string err))
+           | Error detail ->
+             Log.Server.warn "world_memory curator index sync failed: %s" detail)
         | Fold_shared_claims ->
           Atomic.set fold_queued false;
           (match fold_shared_claims_sync ~base_path ~now:(now ()) with

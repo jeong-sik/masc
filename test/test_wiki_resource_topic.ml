@@ -483,11 +483,11 @@ let test_symlinks_and_oversized_pages_are_rejected_across_wiki_and_curator () =
     let listed_paths = Lib.Tool_wiki.list_pages ~base_path in
     check bool "list_pages excludes symlink" false (List.mem link_page listed_paths);
     check bool "list_pages excludes oversized file" false (List.mem oversized_page listed_paths);
-    (* 2. Tool_wiki.load_regular_page rejects symlink and oversized page directly. *)
-    check bool "load_regular_page rejects symlink" true
-      (Result.is_error (Lib.Tool_wiki.load_regular_page link_page));
-    check bool "load_regular_page rejects oversized page" true
-      (Result.is_error (Lib.Tool_wiki.load_regular_page oversized_page));
+    (* 2. Tool_wiki.read_page rejects symlink and oversized page directly. *)
+    check bool "read_page rejects symlink" true
+      (Result.is_error (Lib.Tool_wiki.read_page link_page));
+    check bool "read_page rejects oversized page" true
+      (Result.is_error (Lib.Tool_wiki.read_page oversized_page));
     (* 3. MCP resources refuse masc://wiki/leaked, masc://wiki/leaked.json,
        masc://wiki/huge, and symlinked masc://wiki/log. *)
     List.iter
@@ -512,7 +512,7 @@ let test_symlinks_and_oversized_pages_are_rejected_across_wiki_and_curator () =
       (Option.is_none (find_listed "masc://wiki/log" resources));
     (* 5. World_memory_curator wiki indexing never indexes symlinks or oversized files. *)
     (match Lib.World_memory_curator.sync_wiki_and_artifacts_sync ~base_path ~now:10.0 () with
-     | Error err -> fail (Lib.World_memory_store.error_to_string err)
+     | Error detail -> fail detail
      | Ok _ ->
        (match Lib.World_memory_store.list_index ~kind:Wiki_page ~base_path () with
         | Error err -> fail (Lib.World_memory_store.error_to_string err)
@@ -532,6 +532,40 @@ let test_symlinks_and_oversized_pages_are_rejected_across_wiki_and_curator () =
                (fun (e : Lib.World_memory_types.index_entry) ->
                   String.equal e.entry_id "wiki:alpha")
                entries))))
+;;
+
+(* The curator prunes the entries of pages that are gone. A page that is there
+   and does not open, or a wiki folder that does not list, is not a deleted
+   page. The mode does not stop a superuser, who reads the page anyway. *)
+let test_unreadable_pages_keep_their_index_entries () =
+  with_wiki ~documents:contract_documents (fun state ->
+    let base_path = (Lib.Mcp_server.workspace_config state).Lib.Workspace.base_path in
+    let wiki_dir = Lib.Tool_wiki.wiki_root ~base_path in
+    let sync () =
+      Lib.World_memory_curator.sync_wiki_and_artifacts_sync ~base_path ~now:10.0 ()
+      |> Result.map (fun _ -> ())
+    in
+    let indexed () =
+      match Lib.World_memory_store.list_index ~kind:Wiki_page ~base_path () with
+      | Error err -> fail (Lib.World_memory_store.error_to_string err)
+      | Ok entries ->
+        List.map (fun (e : Lib.World_memory_types.index_entry) -> e.entry_id) entries
+        |> List.sort String.compare
+    in
+    check (result unit string) "the pages are indexed" (Ok ()) (sync ());
+    check (list string) "one entry per page"
+      [ "wiki:alpha"; "wiki:beta"; "wiki:topic" ] (indexed ());
+    Unix.unlink (Filename.concat wiki_dir "topic.md");
+    Unix.chmod (Filename.concat wiki_dir "alpha.md") 0o000;
+    check (result unit string) "the readable pages are indexed" (Ok ()) (sync ());
+    check (list string) "only the deleted page lost its entry"
+      [ "wiki:alpha"; "wiki:beta" ] (indexed ());
+    let moved = wiki_dir ^ "-moved" in
+    Unix.rename wiki_dir moved;
+    Unix.symlink moved wiki_dir;
+    check bool "a folder that does not list is an error" true (Result.is_error (sync ()));
+    check (list string) "and no entry is lost"
+      [ "wiki:alpha"; "wiki:beta" ] (indexed ()))
 ;;
 
 let test_symlinked_wiki_root_and_log_append_are_rejected () =
@@ -1106,6 +1140,10 @@ let () =
             "symlinks and oversized pages are rejected across wiki, MCP, and world curator"
             `Quick
             test_symlinks_and_oversized_pages_are_rejected_across_wiki_and_curator
+        ; test_case
+            "unreadable pages keep their index entries"
+            `Quick
+            test_unreadable_pages_keep_their_index_entries
         ; test_case
             "symlinked wiki root and symlinked log.md append are rejected"
             `Quick

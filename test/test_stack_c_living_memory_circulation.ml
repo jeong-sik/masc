@@ -1169,11 +1169,11 @@ let test_world_memory_red_team_security_hardening () =
   in
   check int "idempotent add_edge does not bump next_seq or append duplicate change_log"
     last_seq_before last_seq_after_edge;
-  ignore (WM_store.sync_index_batch ~base_path:root ~now:22.0 ~actor:"test" [] |> Result.get_ok);
+  ignore (WM_store.sync_index_batch ~base_path:root ~now:22.0 ~actor:"test" ~unread:[] [] |> Result.get_ok);
   let _, seq_after_sync_1 =
     WM_store.read_change_log ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
   in
-  ignore (WM_store.sync_index_batch ~base_path:root ~now:23.0 ~actor:"test" [] |> Result.get_ok);
+  ignore (WM_store.sync_index_batch ~base_path:root ~now:23.0 ~actor:"test" ~unread:[] [] |> Result.get_ok);
   let _, seq_after_sync_2 =
     WM_store.read_change_log ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
   in

@@ -149,14 +149,11 @@ val max_page_bytes : int
 (** Hard upper byte cap (512 KiB) for a single wiki Markdown page read via
     wiki tools, MCP resources, or World Memory indexing. *)
 
-val load_regular_page : string -> (string, string) result
-(** Read a wiki page without following symbolic links ([lstat] [S_REG] +
-    [O_NOFOLLOW] + [fstat] [S_REG]) and enforce {!max_page_bytes}. Returns
-    [Error reason] on symlinks, non-regular files, oversized files, or I/O
-    failures. *)
-
 val read_page : string -> (string, unread) result
-(** {!load_regular_page} for a file {!list_pages} named. *)
+(** Read a wiki page without following symbolic links ([lstat] [S_REG] +
+    [O_NOFOLLOW] + [fstat] [S_REG]) and enforce {!max_page_bytes}. A symlink
+    or another non-regular file is [Gone]; an oversized file and an I/O failure
+    are [Unopened]. *)
 
 val list_pages : base_path:string -> string list
 (** Every regular [.md] file directly under {!wiki_root} (verified via

@@ -119,6 +119,21 @@ let write settings value =
   let now = Models_value.now settings value in
   Value { value; text = now; opened_with = now }
 
+(* By what the settings say. The server names the steps itself once it is asked. *)
+let cost_in (settings : Wire_models.t) account =
+  let steps = Models_edit.lone_steps settings ~account in
+  let is_emptied (o : order) =
+    let is_its = function
+      | In_an_order { order; step = _ } -> String.equal order o.name
+      | In_a_job _ | In_a_seat _ -> false
+    in
+    o.steps <> [] && List.compare_lengths (List.filter is_its steps) o.steps = 0
+  in
+  match List.filter is_emptied settings.orders, steps with
+  | (_ :: _ as orders), _ -> Whole_orders (List.map order_name orders)
+  | [], _ :: _ -> Steps { steps; cursor = 0 }
+  | [], [] -> Not_asked
+
 let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
   let still_there =
     List.filter (fun name ->
@@ -131,11 +146,12 @@ let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
       Keepers { finder with subject = { finder.subject with marked } }
   | Orders ({ subject = Keepers_go names; _ } as finder) ->
       Orders { finder with subject = Keepers_go (still_there names) }
-  (* Other steps can call only this account by now, so the question starts over. *)
-  | Disconnect { account; cost = _ } when not (String.equal before.revision after.revision) ->
-      Disconnect { account; cost = Not_asked }
+  | Disconnect { account; cost = Steps _ | Whole_orders _ } ->
+      let cost = cost_in after account in
+      if cost = cost_in before account then panel else Disconnect { account; cost }
   | Orders { subject = Users_go _; _ }
-  | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _
+  | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _
+  | Disconnect { cost = Not_asked; _ }
   | Remove_login _ ->
       panel
 

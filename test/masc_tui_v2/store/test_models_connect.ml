@@ -859,17 +859,26 @@ let test_an_account_is_taken_out () =
 (* Another step can call the account by the time somebody agrees. *)
 let test_only_what_was_read_goes_along () =
   let main = nobody_answers (In_order "main") (Some 2) in
+  let main_too = In_an_order { order = "main"; step = 2 } in
   let newer = { Fixture.settings with revision = "r9" } in
   let glm = account ~service:"glm-coding" "glm-home" in
   let store = refused [ main ] (fst (press (letters "d" @ [ enter ]) (on glm))) in
-  let changed, sent = read newer store in
+  let same, sent = read newer store in
   Alcotest.check requests "nothing goes out by itself" [] sent;
+  Alcotest.check requests "the question stays while the same steps would go"
+    (takes_out ~on:"r9" "glm-home" ~with_steps:[ main_too ])
+    (snd (press (letters "y") same));
+  let shorter (o : order) =
+    if String.equal o.name "main" then { o with steps = List.take 2 o.steps } else o
+  in
+  let fewer, _ = read { newer with orders = List.map shorter newer.orders } store in
+  Alcotest.(check bool) "and is about other steps once others would go" true
+    (match open_now fewer with
+     | Disconnect { cost = Steps { steps; cursor = _ }; _ } ->
+         steps <> [] && not (List.mem main_too steps)
+     | _ -> false);
   let asks_anew = takes_out ~on:"r9" "glm-home" ~with_steps:[] in
-  Alcotest.check requests "on newer settings the server is asked again what would go"
-    asks_anew
-    (snd (press [ enter ] changed));
   let store, sent = press (letters "y") store in
-  let main_too = In_an_order { order = "main"; step = 2 } in
   Alcotest.check requests "somebody agrees"
     (takes_out "glm-home" ~with_steps:[ main_too ])
     sent;

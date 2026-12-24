@@ -99,7 +99,8 @@ val unread : why:Say.t -> t -> t
 (** What it was about to read does not come. *)
 
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
-(** When the settings are read again. A Keeper that is gone goes nowhere. *)
+(** When the settings are read again. A Keeper that is gone goes nowhere, and what goes
+    with an account is shown anew when it is something else by now. *)
 
 (** {1 What can be set on a line besides its steps} *)
 

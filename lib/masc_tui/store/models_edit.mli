@@ -180,5 +180,9 @@ val asked : service -> string list option -> string list
 val called : service -> string list option -> string list
 (** Those of them that are on. *)
 
+val lone_steps : Wire_models.t -> account:string -> lone_step list
+(** The steps that nobody but the account answers. The server has the last word: it names
+    them when it is asked to disconnect the account. *)
+
 val account_number : Wire_models.t -> service:string -> account:string -> int option
 (** Where the account is in that order, counted from 1. *)

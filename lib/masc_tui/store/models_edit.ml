@@ -204,6 +204,26 @@ let called (s : service) accounts =
 let service_named settings name =
   List.find_opt (fun (s : service) -> String.equal s.name name) settings.services
 
+(* Read off the accounts of the service: the calls of an image seat name just the one
+   it calls now. *)
+let lone_steps settings ~account =
+  let is_alone ({ service; accounts; _ } : spec) =
+    accounts = Some [ account ]
+    || Option.fold ~none:false
+         ~some:(fun service -> called service accounts = [ account ])
+         (service_named settings service)
+  in
+  let place owner step =
+    match owner with
+    | In_order order -> In_an_order { order; step }
+    | In_job job -> In_a_job { job; step }
+    | In_seat seat -> In_a_seat seat
+  in
+  List.filter_map
+    (fun (owner, index, (step : step)) ->
+      if is_alone step.spec then Some (place owner index) else None)
+    (every_step settings)
+
 let account_number settings ~service ~account =
   Option.bind (service_named settings service) (fun s ->
       List.find_index (String.equal account) (account_order s))

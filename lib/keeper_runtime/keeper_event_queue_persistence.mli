@@ -448,7 +448,7 @@ module For_testing : sig
     base_path:string -> keeper_name:string ->
     (Keeper_event_queue_state.t, string) result
   (** Interleave another process's writes with the production validation:
-      [after_read] runs between decoding a snapshot and checking its identity,
+      [after_read] runs between reading a snapshot and checking its identity,
       [before_reread] before each repeated read. *)
 
   val enqueue_stimulus_once_with_confirmation :
@@ -472,7 +472,7 @@ module For_testing : sig
     -> base_path:string
     -> keeper_name:string
     -> (Keeper_event_queue_state.t, string) result
-  (** Call-scoped interleave between decoding bytes and validating their file
+  (** Call-scoped interleave between reading bytes and validating their file
       identity. Exercises the production loader without a global test hook. *)
 
   val observe_state_result_with_interleave :

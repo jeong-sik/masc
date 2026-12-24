@@ -228,6 +228,122 @@ let test_cancelled_switch_releases_protected_writer () =
           after_shutdown
           (Codec.encode_state State.empty))))
 
+(* Long enough for a load that does not wait for the worker to finish first. *)
+let busy_worker_s = 0.2
+
+(* A commit replaces the snapshot, so the next load decodes it again. It does
+   so on the codec worker: while another job holds that worker the load waits. *)
+let test_a_load_decodes_on_the_codec_worker () =
+  with_temp_dir (fun base_path ->
+    in_child "snapshot decode on the codec worker" (fun () ->
+      Eio_main.run (fun env ->
+        let keeper_name = "decode-owner" in
+        Persistence.update_result ~base_path ~keeper_name
+          (fun pending -> Queue.enqueue pending (stimulus "stored"))
+        |> require_ok "seed the durable state";
+        Eio.Switch.run (fun sw ->
+          Codec.install ~sw (Eio.Stdenv.domain_mgr env);
+          let caller = Domain.self () in
+          let released = Atomic.make false in
+          let occupied, resolve_occupied = Eio.Promise.create () in
+          let released_at_answer = ref None in
+          Eio.Fiber.all
+            [ (fun () ->
+                let worker =
+                  Codec.decode
+                    (fun (_ : string) ->
+                      Eio.Promise.resolve resolve_occupied ();
+                      while not (Atomic.get released) do Domain.cpu_relax () done;
+                      Domain.self ())
+                    ""
+                in
+                Alcotest.(check bool) "a decode leaves the calling domain" true
+                  (worker <> caller))
+            ; (fun () ->
+                Eio.Promise.await occupied;
+                let loaded = Persistence.load_state_result ~base_path ~keeper_name in
+                released_at_answer := Some (Atomic.get released);
+                let loaded = require_ok "load behind a busy worker" loaded in
+                Alcotest.(check (list string)) "the load returns the stored queue"
+                  ["stored"] (pending_ids loaded))
+            ; (fun () ->
+                Eio.Promise.await occupied;
+                Eio.Time.sleep (Eio.Stdenv.clock env) busy_worker_s;
+                Atomic.set released true)
+            ];
+          Alcotest.(check (option bool)) "the snapshot was decoded once the worker was free"
+            (Some true) !released_at_answer))))
+
+(* The first load leaves the decoded snapshot in memory, so the second waits
+   for the worker only to decode the transition log. The log's one row is not a
+   transition, so the error shows that it was read. *)
+let test_a_load_replays_the_log_on_the_codec_worker () =
+  with_temp_dir (fun base_path ->
+    in_child "log replay on the codec worker" (fun () ->
+      Eio_main.run (fun env ->
+        let keeper_name = "replay-owner" in
+        Persistence.update_result ~base_path ~keeper_name
+          (fun pending -> Queue.enqueue pending (stimulus "stored"))
+        |> require_ok "seed the durable state";
+        Persistence.load_state_result ~base_path ~keeper_name
+        |> require_ok "decode the snapshot once"
+        |> (ignore : State.t -> unit);
+        let log =
+          Filename.concat
+            (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name)
+            Persistence.transition_wal_filename
+        in
+        Out_channel.with_open_bin log (fun channel -> output_string channel "{}\n");
+        let released_at_answer, loaded =
+          Eio.Switch.run (fun sw ->
+            Codec.install ~sw (Eio.Stdenv.domain_mgr env);
+            let released = Atomic.make false in
+            let occupied, resolve_occupied = Eio.Promise.create () in
+            Eio.Fiber.fork ~sw (fun () ->
+              Codec.decode
+                (fun (_ : string) ->
+                  Eio.Promise.resolve resolve_occupied ();
+                  while not (Atomic.get released) do Domain.cpu_relax () done)
+                "");
+            Eio.Promise.await occupied;
+            Eio.Fiber.fork ~sw (fun () ->
+              Eio.Time.sleep (Eio.Stdenv.clock env) busy_worker_s;
+              Atomic.set released true);
+            let loaded = Persistence.load_state_result ~base_path ~keeper_name in
+            Atomic.get released, loaded)
+        in
+        Alcotest.(check bool) "the log was decoded once the worker was free" true
+          released_at_answer;
+        match loaded with
+        | Error (_ : string) -> ()
+        | Ok (_ : State.t) -> Alcotest.fail "a row that is not a transition was replayed")))
+
+exception Unreadable
+
+let test_decode_propagates_and_outlives_the_worker () =
+  in_child "decode exceptions and shutdown" (fun () ->
+    let check_decode phase =
+      Alcotest.(check int) (phase ^ ": the parse answers") 3 (Codec.decode String.length "abc");
+      match Codec.decode (fun (_ : string) -> raise Unreadable) "" with
+      | () -> Alcotest.fail (phase ^ ": the parse's exception was lost")
+      | exception Unreadable -> ()
+    in
+    check_decode "before Eio installation";
+    Eio_main.run (fun env ->
+      (match
+         Eio.Switch.run (fun sw ->
+           Codec.install ~sw (Eio.Stdenv.domain_mgr env);
+           check_decode "installed codec";
+           Eio.Cancel.protect (fun () ->
+             Eio.Switch.fail sw Shutdown_requested;
+             check_decode "stopping switch";
+             Eio.Fiber.yield ();
+             check_decode "stopped worker"))
+       with
+       | () -> Alcotest.fail "the failed switch returned"
+       | exception Shutdown_requested -> ());
+      check_decode "after switch release"))
+
 let () =
   Alcotest.run "Keeper event queue snapshot codec"
     [ "persistence",
@@ -237,5 +353,11 @@ let () =
           test_encoding_bytes_and_switch_lifetime
       ; Alcotest.test_case "cancelled codec releases the protected owner writer" `Quick
           test_cancelled_switch_releases_protected_writer
+      ; Alcotest.test_case "a load decodes on the codec worker" `Quick
+          test_a_load_decodes_on_the_codec_worker
+      ; Alcotest.test_case "a load replays the log on the codec worker" `Quick
+          test_a_load_replays_the_log_on_the_codec_worker
+      ; Alcotest.test_case "decoding outlives the codec worker" `Quick
+          test_decode_propagates_and_outlives_the_worker
       ]
     ]

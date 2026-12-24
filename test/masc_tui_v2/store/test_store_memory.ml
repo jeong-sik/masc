@@ -467,33 +467,47 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
        (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
           m_health_err.knowledge));
 
-  (* 4. SSE invalidation: Keeper_memory_journal_appended & a memory_health notice refetch scoped keeper *)
-  let m_sse1, cmds_sse1 =
-    Update.step ~now:t0 m_loaded
+  (* 4. SSE invalidation: a memory_health notice for the scoped keeper refetches
+        everything the open memory view draws of it *)
+  let observe (m : Model.t) event =
+    Update.step ~now:t0 m
       (Msg.Sse_event
          {
-           epoch = m_loaded.epoch;
+           epoch = m.epoch;
            event =
              Msg.Sse_observer_delivery
-               {
-                 cursor = Some 10;
-                 decoded =
-                   Wire_observer.Event
-                     (Wire_observer.Keeper_memory_journal_appended
-                        { keeper = "alpha"; at_unix = 1795252050.0 });
-               };
+               { cursor = Some 10; decoded = Wire_observer.Event event };
          })
   in
-  Alcotest.(check bool) "activity marked stale on journal append" true
+  let memory_written keeper =
+    Wire_observer.Dataset_changed
+      { dataset = `Memory_health; keeper = Some keeper }
+  in
+  let m_shown_diff =
+    {
+      m_loaded with
+      knowledge =
+        Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
+          ~window:Knowledge_state.Window_24h
+          (Observed.known ~observed_at:t0 published)
+          m_loaded.knowledge;
+    }
+  in
+  let m_sse1, cmds_sse1 = observe m_shown_diff (memory_written "alpha") in
+  Alcotest.(check bool) "alpha's memory write marks its activity stale" true
     (Observed.is_stale
        (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
           m_sse1.knowledge));
+  Alcotest.(check bool) "alpha's memory write marks its diff stale" true
+    (Observed.is_stale (Knowledge_memory_store.current_memory_diff m_sse1.knowledge));
   let sse_paths = get_paths cmds_sse1 in
-  Alcotest.(check bool) "journal append refetches activity" true
+  Alcotest.(check bool) "alpha's memory write refetches activity" true
     (has_path "/api/v1/keepers/alpha/memory-journal?activity=1&limit=50" sse_paths);
-  Alcotest.(check bool) "journal append refetches facts" true
+  Alcotest.(check bool) "alpha's memory write refetches the diff" true
+    (has_path "/api/v1/memory/diff?scope=keeper&keeper=alpha&window=24h" sse_paths);
+  Alcotest.(check bool) "alpha's memory write refetches facts" true
     (has_path "/api/v1/keepers/alpha/memory-facts" sse_paths);
-  Alcotest.(check bool) "journal append refetches health" true
+  Alcotest.(check bool) "alpha's memory write refetches health" true
     (has_path "/api/v1/dashboard/keeper-memory-health" sse_paths);
 
   (* 5. Keepers Focus Mode Keeper_memory: Enter opens reading without opening an inspector; Esc closes reading first *)
@@ -534,6 +548,19 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   in
   Alcotest.(check bool) "Second Esc exits Keepers Focus Mode" false
     m_dive_esc2.nav.zoomed;
+  let _, cmds_journal_page =
+    observe
+      {
+        m_dive with
+        knowledge =
+          Knowledge_memory_store.set_keeper_memory_subview
+            Knowledge_state.Kmem_journal m_dive.knowledge;
+      }
+      (memory_written "alpha")
+  in
+  Alcotest.(check bool) "alpha's memory write refetches its open journal page" true
+    (has_path "/api/v1/keepers/alpha/memory-journal?limit=50&activity=1"
+       (get_paths cmds_journal_page));
 
   (* 6. Issue #54520: Per-keeper facts/activity maps isolate each keeper's values,
         404s, and errors: late replies for alpha land on alpha's own slot without
@@ -962,50 +989,27 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     | _ -> false);
 
   (* 10. P2 #6: Cross-keeper SSE events do NOT mark alpha's loaded slots stale *)
-  let m_sse_other_health, _ =
-    Update.step ~now:t0 m_loaded
-      (Msg.Sse_event
-         {
-           epoch = m_loaded.epoch;
-           event =
-             Msg.Sse_observer_delivery
-               {
-                 cursor = Some 11;
-                 decoded =
-                   Wire_observer.Event
-                     (Wire_observer.Dataset_changed
-                        { dataset = `Memory_health; keeper = Some "other" });
-               };
-         })
-  in
+  let m_sse_other_health, _ = observe m_loaded (memory_written "other") in
   Alcotest.(check bool) "other-keeper memory_health notice keeps alpha facts fresh" false
     (Observed.is_stale
        (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
           m_sse_other_health.knowledge));
-  let m_sse_other_journal, _ =
-    Update.step ~now:t0 m_loaded
-      (Msg.Sse_event
-         {
-           epoch = m_loaded.epoch;
-           event =
-             Msg.Sse_observer_delivery
-               {
-                 cursor = Some 12;
-                 decoded =
-                   Wire_observer.Event
-                     (Wire_observer.Keeper_memory_journal_appended
-                        { keeper = "other"; at_unix = 1795252060.0 });
-               };
-         })
-  in
-  Alcotest.(check bool) "other-keeper journal append keeps alpha activity fresh" false
+  Alcotest.(check bool) "other-keeper memory_health notice keeps alpha activity fresh" false
     (Observed.is_stale
        (Knowledge_memory_store.keeper_memory_activity_for ~keeper:"alpha"
-          m_sse_other_journal.knowledge));
-  Alcotest.(check bool) "other-keeper journal append keeps alpha facts fresh" false
+          m_sse_other_health.knowledge));
+  (* The server sends this observation beside each memory_health notice. *)
+  let m_sse_observed, cmds_observed =
+    observe m_loaded
+      (Wire_observer.Observation_changed
+         { topic = `Keeper_memory_health; scope = `Keeper "other" })
+  in
+  Alcotest.(check bool) "the observation beside it keeps alpha facts fresh" false
     (Observed.is_stale
        (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
-          m_sse_other_journal.knowledge))
+          m_sse_observed.knowledge));
+  Alcotest.(check (list string)) "the observation beside it reads nothing" []
+    (get_paths cmds_observed)
 
 let test_agent_core_activity_skips_provider_lifecycle () =
   let deliver ?tool kind (m : Model.t) =

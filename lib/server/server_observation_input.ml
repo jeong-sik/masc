@@ -1,7 +1,7 @@
 type keeper_change =
   | Phase of { previous : Keeper_state_machine.phase; current : Keeper_state_machine.phase }
   | Composite | Row | Turn | Turn_preview | Chat | Native_tasks | Child_content
-  | Memory_journal | Async_requests | Asks | Tool_approval_waits
+  | Async_requests | Asks | Tool_approval_waits
   | Tool_approval_mode | Event_queue
   | Waiting_inventory of Keeper_waiting_inventory_broadcast.source
 
@@ -137,7 +137,6 @@ let of_fields fields =
   | "keeper_chat_appended" -> named fields Chat
   | value when String.equal value Keeper_runtime_journal_broadcast.native_tasks_appended_event -> named fields Native_tasks
   | value when String.equal value Keeper_runtime_journal_broadcast.child_content_appended_event -> named fields Child_content
-  | "keeper_memory_journal_appended" -> named fields Memory_journal
   | value when String.equal value Keeper_msg_async_broadcast.requests_changed_event -> named fields Async_requests
   | value when String.equal value Keeper_ask_broadcast.asks_changed_event -> named fields Asks
   | value when String.equal value Keeper_tool_approval_broadcast.waits_changed_event -> named fields Tool_approval_waits

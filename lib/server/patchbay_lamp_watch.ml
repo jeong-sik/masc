@@ -19,7 +19,7 @@ let can_move_a_lamp : Input.t -> bool = function
         keeper = _;
         change =
           ( Turn_preview | Chat | Native_tasks | Child_content
-          | Memory_journal | Async_requests | Asks | Tool_approval_waits
+          | Async_requests | Asks | Tool_approval_waits
           | Tool_approval_mode
           | Waiting_inventory
               Keeper_waiting_inventory_broadcast.(

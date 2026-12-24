@@ -1049,6 +1049,34 @@ let test_stream_text_releases_under_the_scope_it_arrived_in () =
     ] -> ()
   | _ -> Alcotest.fail "held text is released under its own scope before the next one"
 
+(* The parts of a call are held to its stop. When the next attempt starts before
+   it, they go out as a part of the attempt they came from. The value is fake. *)
+let test_held_arguments_go_out_under_the_scope_they_arrived_in () =
+  with_exact_secret ~keeper_name:"arguments-scope" "scope-one-secret" @@ fun redaction ->
+  let stream = Stream_text.Scoped.create redaction in
+  let part text = delta 1 (Agent_core.Types.InputJsonDelta text) in
+  let on_event stream_scope event = Stream_text.Scoped.on_event stream ~stream_scope event in
+  let start id = Agent_core.Types.MessageStart { id; model = "model"; usage = None } in
+  let released = function
+    | [ (1, Agent_core.Types.ContentBlockDelta { index = 1; delta = InputJsonDelta shown })
+      ; (2, Agent_core.Types.MessageStart _)
+      ] -> shown
+    | _ -> Alcotest.fail "the parts go out under their own scope before the next one"
+  in
+  Alcotest.(check int) "the parts of a call are held" 0
+    (List.length
+       (List.concat_map (on_event 1)
+          [ part {|{"command":"tool --pass|}; part {|word 'fakepw|} ]));
+  Alcotest.(check string) "one text, with its value hidden"
+    {|{"command":"tool --password '[REDACTED]|} (released (on_event 2 (start "m2")));
+  Alcotest.(check int) "the next attempt starts its own call" 0
+    (List.length (on_event 2 (part {|{"path":"a.txt"}|})));
+  match on_event 2 (Agent_core.Types.ContentBlockStop { index = 1 }) with
+  | [ (2, Agent_core.Types.ContentBlockDelta { index = 1; delta = InputJsonDelta shown })
+    ; (2, Agent_core.Types.ContentBlockStop { index = 1 })
+    ] -> Alcotest.(check string) "nothing of the first is in it" {|{"path":"a.txt"}|} shown
+  | _ -> Alcotest.fail "the call of the next attempt goes out at its stop"
+
 let test_overlapping_content_keeps_its_own_redaction () =
   let secret = "overlapping-private-value-4850" in
   with_exact_secret ~keeper_name:"overlapping-content" secret @@ fun redaction ->
@@ -1806,6 +1834,8 @@ let () =
             test_stream_text_releases_held_text_in_order;
           Alcotest.test_case "stream text: released under its own scope" `Quick
             test_stream_text_releases_under_the_scope_it_arrived_in;
+          Alcotest.test_case "stream text: held arguments keep their scope" `Quick
+            test_held_arguments_go_out_under_the_scope_they_arrived_in;
           Alcotest.test_case "stream text: overlapping blocks retain their secrets" `Quick
             test_overlapping_content_keeps_its_own_redaction;
           Alcotest.test_case "stream text: snapshot replaces only its pending channel" `Quick

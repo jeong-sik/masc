@@ -222,8 +222,10 @@ let is_more_than_a_value = function
 (* The part of the word from [from] to [stop] that a mask covers, if one does.
    The word holds no space and no shell sign. A quote that opens in it and does
    not close says that the value goes on behind one, and a [\] at the end says
-   the same: such a value is shown. *)
-let covered text ~from ~stop =
+   the same: such a value is shown. A text that is [cut] off ends before the quote
+   does, and no shell runs it. *)
+let covered text ~cut ~from ~stop =
+  let is_cut = cut && stop = String.length text in
   let rec back i = if i > from && is_quote_sign text.[i - 1] then back (i - 1) else i in
   let first = skip_quote_signs text from in
   let last = back stop in
@@ -246,7 +248,7 @@ let covered text ~from ~stop =
     let is_whole =
       closes '"' && closes '\'' && count '"' mod 2 = 0 && count '\'' mod 2 = 0
     in
-    if is_whole
+    if (is_whole || is_cut)
        && (not goes_on)
        && not (String.exists is_more_than_a_value core)
     then Some (first, last)
@@ -470,11 +472,13 @@ let ends_an_entry = function
 
 type mapped =
   { value : int * int
-  ; in_mapping : bool (* a [,], a [}] or a [\]] behind it: no program has such a name *)
+  ; in_mapping : bool
+    (* a [,], a [}] or a [\]] behind it: no program has such a name, or the text is cut
+       off in it: nothing runs *)
   }
 
 (* The value at [from], when it is one word and all of it. *)
-let mapped_value text from =
+let mapped_value text ~cut from =
   let len = String.length text in
   let is_end c = is_space c || is_line_end c || is_shell_sign c || is_quote_sign c in
   let rec word_stop i = if i < len && not (is_end text.[i]) then word_stop (i + 1) else i in
@@ -495,9 +499,12 @@ let mapped_value text from =
   in
   let last = if is_quoted then stop else max first (back_while text ends_an_entry stop) in
   let behind = skip_quote_signs text stop in
+  (* A [\\] at the end is the first character of a sign. *)
+  let is_cut = cut && back_while text is_quote_sign len <= stop in
   let ends_entry = last < stop in
   let is_all =
     ends_entry
+    || is_cut
     || behind = len
     ||
     match text.[behind] with
@@ -515,11 +522,11 @@ let mapped_value text from =
     | '-' | '.' | '%' -> not is_quoted
     | _ -> false
   in
-  if starts_at text stop sign && is_all && not is_shown
+  if (is_cut || starts_at text stop sign) && is_all && not is_shown
   then
     Some
       { value = first, last
-      ; in_mapping = ends_entry || (behind < len && ends_an_entry text.[behind])
+      ; in_mapping = ends_entry || is_cut || (behind < len && ends_an_entry text.[behind])
       }
   else None
 ;;
@@ -716,7 +723,7 @@ let names_a_line reading ~start =
 (* The value in the [name: value] whose [:] is at [i], when the name is one of a
    secret. In [{"password":"x"}] name and value are one word, and it is no program.
    With a space between them the value can be one. *)
-let mapping text ~reading i =
+let mapping text ~cut ~reading i =
   let len = String.length text in
   let closing_stop = back_while text is_space i in
   let name_stop = back_quote_signs text closing_stop in
@@ -737,7 +744,7 @@ let mapping text ~reading i =
        || ((not has_closing) && Secret_patterns.is_sensitive_header_name name)
     then None
     else (
-      match mapped_value text from with
+      match mapped_value text ~cut from with
       | None -> None
       | Some { value; in_mapping } ->
         let start = back_while text (fun c -> is_name_char c || Char.equal c '.') start in
@@ -754,7 +761,7 @@ let mapping text ~reading i =
         else None))
 ;;
 
-let redact_command text =
+let mask_command ~cut text =
   let reading = lazy (read_quotes text) in
   let len = String.length text in
   let first_quote =
@@ -772,7 +779,7 @@ let redact_command text =
       | None ->
         let mapped =
           if Char.equal text.[i] ':'
-          then mapping text ~reading i
+          then mapping text ~cut ~reading i
           else None
         in
         (match mapped with
@@ -789,7 +796,7 @@ let redact_command text =
         then loop from
         else (
           let stop = word_end text ~divider from in
-          (match covered text ~from ~stop with
+          (match covered text ~cut ~from ~stop with
            | Some (first, last) ->
              copy from first;
              Buffer.add_string out (masked text ~first ~last);
@@ -801,24 +808,26 @@ let redact_command text =
   Buffer.contents out
 ;;
 
+let redact_command = mask_command ~cut:false
+
 (* An argument is one word already. What is in it may still be read as code
    ([ssh host deploy --password 'a; run']), so it is masked under the same
    conditions. *)
-let redact_argument_value value =
+let redact_argument_value ~cut value =
   let stop = word_end value ~divider:None 0 in
   if stop < String.length value || names_a_file value 0 then value
   else (
-    match covered value ~from:0 ~stop with
+    match covered value ~cut ~from:0 ~stop with
     | Some _ -> masked value ~first:0 ~last:stop
     | None -> value)
 ;;
 
-let redact_argument arg =
+let redact_argument ~cut arg =
   match String.index_opt arg '=' with
   | Some i when is_secret_flag (String.sub arg 0 i) ->
     String.sub arg 0 (i + 1)
-    ^ redact_argument_value (String.sub arg (i + 1) (String.length arg - i - 1))
-  | Some _ | None -> redact_command arg
+    ^ redact_argument_value ~cut (String.sub arg (i + 1) (String.length arg - i - 1))
+  | Some _ | None -> mask_command ~cut arg
 ;;
 
 let command_keys = [ "argv"; "command"; "cmd"; "args" ]
@@ -855,40 +864,47 @@ let mask_values ~names_secret json =
   mask ~under_secret:false json
 ;;
 
-let rec redact_json = function
-  | `Assoc fields -> `Assoc (List.map redact_field fields)
-  | `List items -> `List (List.map redact_json items)
+(* Of a tree that is [cut] off, only the last text is. *)
+let map_last ~cut f items =
+  let last = List.length items - 1 in
+  List.mapi (fun i item -> f ~cut:(cut && i = last) item) items
+;;
+
+let rec mask_tree ~cut = function
+  | `Assoc fields -> `Assoc (map_last ~cut mask_field fields)
+  | `List items -> `List (map_last ~cut mask_tree items)
   | (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as json -> json
 
-and redact_field (key, value) =
+and mask_field ~cut (key, value) =
   let value =
     match names_command key, value with
-    | true, `String command -> `String (redact_command command)
-    | true, `List arguments -> `List (redact_arguments arguments)
+    | true, `String command -> `String (mask_command ~cut command)
+    | true, `List arguments -> `List (mask_arguments ~cut arguments)
     | true, (`Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _) | false, _ ->
-      redact_json value
+      mask_tree ~cut value
   in
   key, value
 
-and redact_arguments arguments =
-  let _, reversed =
-    List.fold_left
-      (fun (after_flag, reversed) argument ->
-         match argument with
-         | `String arg ->
-           let shown =
-             if after_flag && not (String.starts_with ~prefix:"-" arg)
-             then redact_argument_value arg
-             else redact_argument arg
-           in
-           is_secret_flag arg, `String shown :: reversed
-         | (`Assoc _ | `List _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as other ->
-           false, redact_json other :: reversed)
-      (false, [])
-      arguments
-  in
-  List.rev reversed
+and mask_arguments ~cut arguments =
+  let after_flag = ref false in
+  map_last
+    ~cut
+    (fun ~cut argument ->
+       let is_value = !after_flag in
+       after_flag := false;
+       match argument with
+       | `String arg ->
+         after_flag := is_secret_flag arg;
+         `String
+           (if is_value && not (String.starts_with ~prefix:"-" arg)
+            then redact_argument_value ~cut arg
+            else redact_argument ~cut arg)
+       | (`Assoc _ | `List _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as other ->
+         mask_tree ~cut other)
+    arguments
 ;;
+
+let redact_json json = mask_tree ~cut:false json
 
 (* [redact_text] on each string. A private key can have its lines in more than one
    string. [redact_text] on the printed text hides all from the first line to the
@@ -992,7 +1008,8 @@ let redact_printed_arguments ~redact_text text =
   | None -> redact_text text
   | Some (json, added) ->
     let strings_masked = mask_strings ~redact_text json in
-    let masked = redact_json strings_masked in
+    (* A quote that closes the JSON says that a text of it is cut off. *)
+    let masked = mask_tree ~cut:(String.starts_with ~prefix:"\"" added) strings_masked in
     if Yojson.Safe.equal strings_masked masked
     then redact_text text
     else (

@@ -62,3 +62,12 @@ val mark_starting_check_in_flight : Model.t -> Model.t
 val retry_server_starting : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 (** Dispatch a due health check once. Keep the observed startup step through
     that check and the subsequent identity probe. *)
+
+val start_local_server : Model.t -> Model.t * Cmd.t list
+(** Ask for a server on this machine. While [freshness.server_offline],
+    [server_starting] is that server and not one that answered: the executor
+    waits for it, so no check is scheduled. *)
+
+val forget_local_start : Model.t -> Model.t
+(** The start asked for with {!start_local_server} is over: another server
+    answered, or the started one ended or refused the health check. *)

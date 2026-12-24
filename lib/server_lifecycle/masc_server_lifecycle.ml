@@ -29,18 +29,19 @@ let server_argv ~masc_bin ~flags ~base_path ~host ~port =
   (masc_bin :: "start" :: flags)
   @ [ "--base-path"; base_path; "--host"; host; "--port"; string_of_int port ]
 
-type 'exit health_outcome =
-  | Ready
+type ('answer, 'exit) health_outcome =
+  | Answered of 'answer
   | Server_exited of 'exit
 
-let rec wait_healthy ~health_ok ~child_exit ~sleep =
-  if health_ok () then Ready
-  else
+let rec wait_healthy ~answer ~child_exit ~sleep =
+  match answer () with
+  | Some answer -> Answered answer
+  | None ->
     match child_exit () with
     | Some exit -> Server_exited exit
     | None ->
       sleep ();
-      wait_healthy ~health_ok ~child_exit ~sleep
+      wait_healthy ~answer ~child_exit ~sleep
 
 (* Where the child's stdout and stderr go. The server writes its own logs
    under .masc/logs once it is running, but a server that refuses to start

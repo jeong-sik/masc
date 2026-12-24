@@ -411,6 +411,86 @@ let test_cmd_executor_dispatch_and_cancellation () =
   | () -> Alcotest.fail "expected switch cancellation with Exit"
   | exception Exit -> ())
 
+(* [s] while the automatic start still waits. A second server would be refused
+   the workspace the first one holds. *)
+let test_a_second_start_joins_the_first () =
+  let dir = make_temp_dir () in
+  let starts = Filename.concat dir "starts" in
+  let release = Filename.concat dir "release" in
+  let masc = Filename.concat dir "masc" in
+  let path = Sys.getenv_opt "PATH" in
+  Fun.protect
+    ~finally:(fun () ->
+      (match path with
+       | Some path -> Unix.putenv "PATH" path
+       | None -> Unix.unsetenv "PATH");
+      rm_rf dir)
+  @@ fun () ->
+  Out_channel.with_open_bin masc (fun oc ->
+      Printf.fprintf oc
+        "#!/bin/sh\necho started >> %s\nuntil [ -e %s ]; do /bin/sleep 0.05; done\nexit 3\n"
+        (Filename.quote starts) (Filename.quote release));
+  Unix.chmod masc 0o700;
+  Unix.putenv "PATH" dir;
+  let port =
+    let socket = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Fun.protect ~finally:(fun () -> Unix.close socket) @@ fun () ->
+    Unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+    match Unix.getsockname socket with
+    | Unix.ADDR_INET (_, port) -> port
+    | Unix.ADDR_UNIX _ -> Alcotest.fail "expected a TCP port"
+  in
+  let cli =
+    match
+      Cli_args.parse ~env:empty_env ~cwd:dir
+        [ "--base-path"; dir; "--port"; string_of_int port ]
+    with
+    | Cli_args.Run cli -> cli
+    | _ -> Alcotest.fail "expected a local endpoint"
+  in
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn env#clock 20. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let io = Io_domain.start ~sw ~env in
+  let worker = Worker_pool.create ~sw env#domain_mgr in
+  let bus = Executor_bus.create_bus () in
+  let exec =
+    Executor_state.create ~sw ~io ~worker ~clock:env#clock ~cli ~bus ~bearer_token:None
+      ~on_quit:ignore ~on_restart:ignore ()
+  in
+  Fun.protect ~finally:(fun () -> Cmd_executor.shutdown exec) @@ fun () ->
+  let start () = Cmd_executor.execute exec Cmd.Start_local_server in
+  let started () =
+    match In_channel.with_open_bin starts In_channel.input_lines with
+    | lines -> List.length lines
+    | exception Sys_error _ -> 0
+  in
+  let ended = ref 0 in
+  let count_ends () =
+    List.iter
+      (function
+        | Ui_bus.Stream_event (Msg.Server_start_result (Error _)) -> incr ended
+        | Ui_bus.Stream_event _ | Ui_bus.Snapshot _ | Ui_bus.Stream_gap _ -> ())
+      (Ui_bus.drain bus);
+    !ended
+  in
+  let rec wait_until reached =
+    if not (reached ()) then begin
+      Eio.Time.sleep env#clock 0.01;
+      wait_until reached
+    end
+  in
+  start ();
+  wait_until (fun () -> started () = 1);
+  start ();
+  (* Only now can the server end, so both requests were waiting for it. *)
+  Out_channel.with_open_bin release ignore;
+  wait_until (fun () -> count_ends () = 1);
+  Alcotest.(check int) "both requests started one server" 1 (started ());
+  start ();
+  wait_until (fun () -> count_ends () = 2);
+  Alcotest.(check int) "a request after its end starts another" 2 (started ())
+
 let test_health_anon_fallback_and_explicit_token_override () =
   let module W = Masc_tui_protocol.Wire_common in
   let rec ensure_dir dir =
@@ -1505,6 +1585,8 @@ let suites =
             test_cmd_executor_mappings_and_url_safety
       ; Alcotest.test_case "async dispatch, Ui_bus replies & cancellation"
             `Quick test_cmd_executor_dispatch_and_cancellation
+      ; Alcotest.test_case "a second start joins the one that waits" `Quick
+            test_a_second_start_joins_the_first
       ; Alcotest.test_case
             "GET /health 401/403 anonymous fallback & explicit credential override"
             `Quick test_health_anon_fallback_and_explicit_token_override

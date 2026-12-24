@@ -34,6 +34,7 @@ type t = {
   account : Account_connection.t;
   stream_epoch : Epoch.t Atomic.t;
   owned_server : Masc_server_lifecycle.owned_server option Atomic.t;
+  server_start_in_flight : bool Atomic.t;
   active_memory_diagram_cancel : bool Atomic.t option Atomic.t;
   models_stream_stop : unit Eio.Promise.u option Atomic.t;
       (** Hangs up on the stream the Models screen follows. *)

@@ -629,3 +629,13 @@ let retry_server_starting ~now (m : Model.t) =
   | Some _, _ when Rbac.is_authenticated m.auth_session ->
       ({ m with server_starting = None }, [])
   | (Some _ | None), _ -> (m, [])
+
+let start_local_server (m : Model.t) =
+  ( { m with
+      server_identity = { m.server_identity with autostart_attempted = true };
+      server_starting = Some { Model.step = None; retry_at = None };
+    }
+  , [ Cmd.Start_local_server ] )
+
+let forget_local_start (m : Model.t) =
+  if m.freshness.server_offline then { m with server_starting = None } else m

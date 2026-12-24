@@ -56,7 +56,7 @@ let test_server_argv () =
        ~port:8935)
 
 let outcome_str = function
-  | L.Ready -> "Ready"
+  | L.Answered () -> "Answered"
   | L.Server_exited code -> Printf.sprintf "Server_exited %d" code
 
 let outcome_testable =
@@ -68,11 +68,11 @@ let test_wait_ready_immediately () =
   let slept = ref 0 in
   let o =
     L.wait_healthy
-      ~health_ok:(fun () -> true)
+      ~answer:(fun () -> Some ())
       ~child_exit:(fun () -> None)
       ~sleep:(fun () -> incr slept)
   in
-  Alcotest.check outcome_testable "ready without sleeping" L.Ready o;
+  Alcotest.check outcome_testable "ready without sleeping" (L.Answered ()) o;
   Alcotest.(check int) "never slept" 0 !slept
 
 (* 14 seconds of boot at the TUI's four polls a second, and an hour of it:
@@ -84,20 +84,20 @@ let test_wait_outlasts_a_long_boot () =
       let slept = ref 0 in
       let o =
         L.wait_healthy
-          ~health_ok:(fun () ->
+          ~answer:(fun () ->
             incr n;
-            !n >= polls)
+            if !n >= polls then Some () else None)
           ~child_exit:(fun () -> None)
           ~sleep:(fun () -> incr slept)
       in
-      Alcotest.check outcome_testable "ready once the boot is over" L.Ready o;
+      Alcotest.check outcome_testable "ready once the boot is over" (L.Answered ()) o;
       Alcotest.(check int) "slept between the polls" (polls - 1) !slept)
     [ 3; 56; 14_400 ]
 
 let test_wait_server_exited () =
   let o =
     L.wait_healthy
-      ~health_ok:(fun () -> false)
+      ~answer:(fun () -> None)
       ~child_exit:(fun () -> Some 1)
       ~sleep:(fun () -> ())
   in

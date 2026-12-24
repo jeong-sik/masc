@@ -20,73 +20,88 @@ let stop_owned_server_async owned =
       Eio_unix.run_in_systhread (fun () ->
           Masc_server_lifecycle.stop owned ~grace_sec:5.0))
 
+let start_owned_server t =
+  let cli = t.Executor_state.cli in
+  let discovery =
+    Eio_unix.run_in_systhread (fun () ->
+        Masc_server_lifecycle.discover_server_binary
+          ~tui_exe:Sys.executable_name
+          ~file_exists:Executable_path.regular_file_is_executable
+          ~path_lookup:Executable_path.absolute_on_path
+          ~base_path:cli.base_path ~host:cli.host ~port:cli.port)
+  in
+  match discovery with
+  | Masc_server_lifecycle.Not_found { manual_command } ->
+      Error ("masc binary not found; start manually: " ^ manual_command)
+  | Masc_server_lifecycle.Sibling masc_bin
+  | Masc_server_lifecycle.On_path masc_bin ->
+      Eio_unix.run_in_systhread (fun () ->
+          Masc_server_lifecycle.start ~masc_bin ~flags:[]
+            ~base_path:cli.base_path ~host:cli.host ~port:cli.port
+            ~env:(Unix.environment ()))
+      |> Result.map (fun owned ->
+             (match Atomic.exchange t.Executor_state.owned_server (Some owned) with
+             | Some prev -> stop_owned_server_async prev
+             | None -> ());
+             owned)
+
+let await_ready t owned =
+  let answer () =
+    let ep =
+      Http_client.with_credential (Executor_state.current_endpoint t)
+        Http_client.No_credential
+    in
+    (* The pool turns a host away for seconds after one refused connect, and
+       this one refuses until the server listens. *)
+    Io_domain.run t.Executor_state.io (fun () ->
+        Masc_http_client.forget_connect_failure
+          ~url:(Http_client.build_url ep ~path:Wire_common.health_path));
+    match
+      Http_client.get_raw ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~timeout_sec:1.0
+        ep ~path:Wire_common.health_path
+    with
+    | Ok body -> if is_health_body_ready body then Some (Ok ()) else None
+    | Error error ->
+        (* A server that boots refuses the connection or answers 5xx. One that
+           refuses the request itself refuses the next one too. *)
+        let error = Executor_http.msg_error_of_http error in
+        if Msg.http_error_retryable error then None
+        else Some (Error (Msg.http_error_detail error))
+  in
+  let child_exit () =
+    Eio_unix.run_in_systhread (fun () -> Masc_server_lifecycle.exit_report owned)
+  in
+  let sleep () = Eio.Time.sleep t.Executor_state.clock 0.25 in
+  match Masc_server_lifecycle.wait_healthy ~answer ~child_exit ~sleep with
+  | Masc_server_lifecycle.Answered answer -> answer
+  | Masc_server_lifecycle.Server_exited report ->
+      ignore (Atomic.exchange t.Executor_state.owned_server None : _ option);
+      Error
+        (Printf.sprintf "%s (%s; %s)" report.status
+           (Masc_server_lifecycle.describe_last_line report.last_line)
+           (Masc_server_lifecycle.describe_output report.output))
+
 let execute_start_local_server t =
   if not t.Executor_state.cli.auto_start then
     Ui_bus.publish_stream_receipt t.Executor_state.bus
       (Msg.Server_start_result (Error "auto-start disabled (--no-auto-start)"))
   else
     Executor_state.fork_safe t (fun () ->
-        let discovery =
-          Eio_unix.run_in_systhread (fun () ->
-              Masc_server_lifecycle.discover_server_binary
-                ~tui_exe:Sys.executable_name
-                ~file_exists:Executable_path.regular_file_is_executable
-                ~path_lookup:Executable_path.absolute_on_path
-                ~base_path:t.Executor_state.cli.base_path ~host:t.Executor_state.cli.host ~port:t.Executor_state.cli.port)
-        in
-        match discovery with
-        | Masc_server_lifecycle.Not_found { manual_command } ->
-            Ui_bus.publish_stream_receipt t.Executor_state.bus
-              (Msg.Server_start_result
-                 (Error
-                    ("masc binary not found; start manually: " ^ manual_command)))
-        | Masc_server_lifecycle.Sibling masc_bin
-        | Masc_server_lifecycle.On_path masc_bin -> (
-            let start_res =
-              Eio_unix.run_in_systhread (fun () ->
-                  Masc_server_lifecycle.start ~masc_bin ~flags:[]
-                    ~base_path:t.Executor_state.cli.base_path ~host:t.Executor_state.cli.host
-                    ~port:t.Executor_state.cli.port ~env:(Unix.environment ()))
-            in
-            match start_res with
-            | Error err ->
-                Ui_bus.publish_stream_receipt t.Executor_state.bus (Msg.Server_start_result (Error err))
-            | Ok owned -> (
-                (match Atomic.exchange t.Executor_state.owned_server (Some owned) with
-                | Some prev -> stop_owned_server_async prev
-                | None -> ());
-                let health_ok () =
-                  let ep =
-                    Http_client.with_credential (Executor_state.current_endpoint t)
-                      Http_client.No_credential
-                  in
-                  (* The pool turns a host away for seconds after one refused
-                     connect, and this one refuses until the server listens. *)
-                  Io_domain.run t.Executor_state.io (fun () ->
-                      Masc_http_client.forget_connect_failure
-                        ~url:(Http_client.build_url ep ~path:Wire_common.health_path));
-                  match
-                    Http_client.get_raw ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~timeout_sec:1.0
-                      ep ~path:Wire_common.health_path
-                  with
-                  | Ok body -> is_health_body_ready body
-                  | Error _ -> false
+        if
+          Atomic.compare_and_set t.Executor_state.server_start_in_flight false true
+        then
+          let result =
+            Fun.protect
+              ~finally:(fun () ->
+                Atomic.set t.Executor_state.server_start_in_flight false)
+              (fun () ->
+                let server =
+                  match Atomic.get t.Executor_state.owned_server with
+                  | Some owned when Masc_server_lifecycle.is_running owned ->
+                      Ok owned
+                  | Some _ | None -> start_owned_server t
                 in
-                let child_exit () =
-                  Eio_unix.run_in_systhread (fun () ->
-                      Masc_server_lifecycle.exit_report owned)
-                in
-                let sleep () = Eio.Time.sleep t.Executor_state.clock 0.25 in
-                match Masc_server_lifecycle.wait_healthy ~health_ok ~child_exit ~sleep with
-                | Masc_server_lifecycle.Ready ->
-                    Ui_bus.publish_stream_receipt t.Executor_state.bus (Msg.Server_start_result (Ok ()))
-                | Masc_server_lifecycle.Server_exited report ->
-                    ignore (Atomic.exchange t.Executor_state.owned_server None : _ option);
-                    let detail =
-                      Printf.sprintf "%s (%s; %s)" report.status
-                        (Masc_server_lifecycle.describe_last_line
-                           report.last_line)
-                        (Masc_server_lifecycle.describe_output report.output)
-                    in
-                    Ui_bus.publish_stream_receipt t.Executor_state.bus
-                      (Msg.Server_start_result (Error detail)))))
+                Result.bind server (await_ready t))
+          in
+          Ui_bus.publish_stream_receipt t.Executor_state.bus
+            (Msg.Server_start_result result))

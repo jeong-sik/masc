@@ -38,21 +38,22 @@ val server_argv :
 (** The exact argv for the child server: [masc_bin start], then [flags] as
     given, then the base path, host and port. No shell interpolation. *)
 
-type 'exit health_outcome =
-  | Ready  (** [/health] answered ok. *)
+type ('answer, 'exit) health_outcome =
+  | Answered of 'answer  (** what [answer] said. *)
   | Server_exited of 'exit
       (** the child died before answering; carries what [child_exit] said. *)
 
 val wait_healthy :
-  health_ok:(unit -> bool) ->
+  answer:(unit -> 'answer option) ->
   child_exit:(unit -> 'exit option) ->
   sleep:(unit -> unit) ->
-  'exit health_outcome
-(** Poll [health_ok], sleeping between tries via [sleep]. Returns [Ready] as
-    soon as [health_ok] holds and [Server_exited] the moment [child_exit]
-    answers. Nothing else ends the wait: a large workspace takes long to boot,
-    and the server ends a boot that stopped making progress itself. Pure over
-    the injected effects, so tests drive it with fakes. *)
+  ('answer, 'exit) health_outcome
+(** Poll [answer], sleeping between tries via [sleep]. [answer] is [None] while
+    asking again can still get another answer. Returns [Answered] with the
+    first one it gives and [Server_exited] the moment [child_exit] answers.
+    Nothing else ends the wait: a large workspace takes long to boot, and the
+    server ends a boot that stopped making progress itself. Pure over the
+    injected effects, so tests drive it with fakes. *)
 
 type owned_server
 (** A background server started by this process. *)

@@ -231,6 +231,7 @@ let apply_server_health ~now (m : Model.t)
     (result : (Wire_common.server_health, Msg.startup_probe_error) result) =
   match result with
   | Ok health ->
+      let m = Update_session.forget_local_start m in
       let workspace =
         match health.scope with
         | Wire_common.Public_health -> None
@@ -295,7 +296,11 @@ let apply_server_health ~now (m : Model.t)
       Update_incident.handle_workspace_mismatch ~now ~expected:expected_instance
         ~observed:observed_instance ~message m
   | Error { error = Msg.Transport Health.Connect_refused as err; _ } ->
-      let m = { m with server_starting = None } in
+      (* A server that said it was starting is gone. The one this TUI starts
+         refuses until it listens. *)
+      let m =
+        if m.freshness.server_offline then m else { m with server_starting = None }
+      in
       let freshness = { m.freshness with server_offline = true } in
       let nav =
         {
@@ -310,10 +315,7 @@ let apply_server_health ~now (m : Model.t)
           err { m with freshness; nav; inline_modal = None; ask_modal = None }
       in
       if not m1.server_identity.autostart_attempted then
-        let server_identity =
-          { m1.server_identity with autostart_attempted = true }
-        in
-        ({ m1 with server_identity }, [ Cmd.Start_local_server ])
+        Update_session.start_local_server m1
       else (m1, [])
   | Error { error = Msg.Http_error { status = (401 | 403); _ } as err; _ } ->
       let detail = Msg.http_error_detail err in
@@ -562,6 +564,7 @@ let step_raw ~now (m : Model.t) = function
       in
       let next =
         { m with incidents }
+        |> Update_session.forget_local_start
         |> Model.with_toast ~now ~level:Model.Toast_error
              (Say.make ~ko:("서버 시작 실패: " ^ reason) ~en:("Server start failed: " ^ reason))
       in

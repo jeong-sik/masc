@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { entityPath, KEEPER_ENTITY_TABS, keeperPath, patchbayPath, patchbayTriggersOf, patchbayTriggersPath, ROUTE, settingsSectionPath } from './paths'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { entityPath, inboxItemPath, KEEPER_ENTITY_TABS, keeperPath, keeperToolsPath, patchbayPath, patchbayTriggersOf, patchbayTriggersPath, ROUTE, settingsSectionPath } from './paths'
 import { resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from './router'
 
 describe('routes/paths', () => {
@@ -12,6 +14,33 @@ describe('routes/paths', () => {
     })
     expect(patchbayTriggersOf(query(patchbayPath(undefined, { ...selected, tab: 'logs' })))).toEqual({
       tab: 'logs', installationId: 'acme', keeper: 'bob',
+    })
+  })
+
+  // The same file as test/test_dashboard_link.ml: the server, the terminal and
+  // the command line hand these links out.
+  it('opens the links the other programs hand out', () => {
+    const links = JSON.parse(readFileSync(resolve(__dirname, '../../../test/fixtures/dashboard-links.json'), 'utf8'))
+    const keeper = 'kim lee/1'
+    const artifact = entityPath(ROUTE.knowledgeArtifacts, 'artifact-1')
+    expect(links).toEqual({
+      account: ROUTE.account,
+      account_slack: ROUTE.accountSlack,
+      models: ROUTE.models,
+      patchbay: patchbayPath(),
+      addon: entityPath(ROUTE.lanesAddons, 'radio/1'),
+      inbox: ROUTE.workInbox,
+      inbox_question: inboxItemPath('keeper_ask', 'ask-1'),
+      inbox_tool_approval: inboxItemPath('tool_approval', 'ap 1'),
+      inbox_channel_gate: inboxItemPath('channel_gate', 'gate-1'),
+      inbox_goal_confirmation: inboxItemPath('goal_confirmation', 'goal-1'),
+      artifact,
+      artifact_revision: `${artifact}?revision=3`,
+      keeper: entityPath(ROUTE.keepers, keeper),
+      keeper_connections: `${keeperPath(keeper, 'config')}?section=connections`,
+      keeper_service: keeperToolsPath(keeper, 'slack'),
+      keeper_gift_windows: `${keeperPath(keeper, 'portrait-candle')}?gift-windows=1`,
+      keeper_postcard: `${keeperPath(keeper, 'memory')}?postcard=memory-1`,
     })
   })
 

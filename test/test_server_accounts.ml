@@ -1534,10 +1534,10 @@ let test_serves_its_table_alone () =
       (* The unified dashboard SPA and the /accounts/console redirect. A
          bundle that does not hold index.html answers 503 on /dashboard and
          runs nothing, while /accounts/console redirects cleanly to
-         /dashboard#account. *)
+         /dashboard#/account. *)
       with_bundle [] (fun () ->
         let status, headers, body =
-          exchange ~net ~port ~meth:"GET" Server_account_console.dashboard_path
+          exchange ~net ~port ~meth:"GET" Dashboard_link.root
         in
         Alcotest.(check int) "the dashboard of a bundle that does not hold it" 503 status;
         (* The reason goes to the log of the server, not to whoever reaches
@@ -1572,7 +1572,7 @@ let test_serves_its_table_alone () =
         in
         Alcotest.(check int) "legacy /accounts/console redirects 303" 303 redir_status;
         Alcotest.(check (option string))
-          "legacy /accounts/console redirects to /dashboard#account"
+          "legacy /accounts/console redirects to /dashboard#/account"
           (Some Server_account_console.console_redirect_target)
           (header "location" redir_headers);
         Alcotest.(check (option string))
@@ -1582,7 +1582,7 @@ let test_serves_its_table_alone () =
         Alcotest.(check int)
           "a dashboard asset the bundle does not hold"
           404
-          (fst (request ~net ~port ~meth:"GET" (Server_account_console.dashboard_path ^ "/assets/app.js")));
+          (fst (request ~net ~port ~meth:"GET" (Dashboard_link.root ^ "/assets/app.js")));
         Alcotest.(check int)
           "the home page of a server whose bundle holds no dashboard"
           200
@@ -1598,15 +1598,15 @@ let test_serves_its_table_alone () =
               ("the answer of " ^ path ^ " names no directory of the server")
               false
               (holds ~part:root body))
-          [ Server_account_console.dashboard_path
-          ; Server_account_console.dashboard_path ^ "/assets/app.js"
+          [ Dashboard_link.root
+          ; Dashboard_link.root ^ "/assets/app.js"
           ]);
       (* A bundle that holds the unified dashboard SPA. *)
       with_bundle
         [ "index.html", operator_page; "assets/operator.js", operator_script ]
         (fun () ->
           let status, headers, body =
-            exchange ~net ~port ~meth:"GET" Server_account_console.dashboard_path
+            exchange ~net ~port ~meth:"GET" Dashboard_link.root
           in
           Alcotest.(check int) "the unified dashboard" 200 status;
           let policy = Option.value ~default:"" (header "content-security-policy" headers) in
@@ -1633,7 +1633,7 @@ let test_serves_its_table_alone () =
            let _, with_query = request ~net ~port ~meth:"GET" (route ^ "?page=private") in
            Alcotest.(check string) "preview frame never embeds request data" document with_query);
           (let (_ : int), headers_again, (_ : string) =
-             exchange ~net ~port ~meth:"GET" Server_account_console.dashboard_path
+             exchange ~net ~port ~meth:"GET" Dashboard_link.root
            in
            match style_nonce policy, Option.bind (header "content-security-policy" headers_again) style_nonce with
            | Some first, Some second ->
@@ -1648,7 +1648,7 @@ let test_serves_its_table_alone () =
             (Some "same-origin")
             (header "referrer-policy" headers);
           (let status, headers, body =
-             exchange ~net ~port ~meth:"GET" (Server_account_console.dashboard_path ^ "/settings")
+             exchange ~net ~port ~meth:"GET" (Dashboard_link.root ^ "/settings")
            in
            Alcotest.(check int) "a dashboard SPA deep link" 200 status;
            let policy = Option.value ~default:"" (header "content-security-policy" headers) in
@@ -1661,7 +1661,7 @@ let test_serves_its_table_alone () =
              (dashboard_page_directives port)
              (directives policy));
           (let status, headers, body =
-             exchange ~net ~port ~meth:"GET" (Server_account_console.dashboard_path ^ "/assets/operator.js")
+             exchange ~net ~port ~meth:"GET" (Dashboard_link.root ^ "/assets/operator.js")
            in
            Alcotest.(check int) "a dashboard asset" 200 status;
            Alcotest.(check string) "it is the dashboard asset, byte for byte" operator_script body;
@@ -1679,7 +1679,7 @@ let test_serves_its_table_alone () =
              (header "cache-control" headers));
           (* A query names no other file: the page and assets with one are the
              same bytes as without. *)
-          (let path = Server_account_console.dashboard_path ^ "?from=home" in
+          (let path = Dashboard_link.root ^ "?from=home" in
            let status, headers, body = exchange ~net ~port ~meth:"GET" path in
            Alcotest.(check int) ("GET " ^ path) 200 status;
            Alcotest.(check string)
@@ -1687,7 +1687,7 @@ let test_serves_its_table_alone () =
              (operator_page_answered
                 (Option.value ~default:"" (header "content-security-policy" headers)))
              body);
-          (let path = Server_account_console.dashboard_path ^ "/assets/operator.js?v=1" in
+          (let path = Dashboard_link.root ^ "/assets/operator.js?v=1" in
            let status, body = request ~net ~port ~meth:"GET" path in
            Alcotest.(check int) ("GET " ^ path) 200 status;
            Alcotest.(check string) ("the answer of " ^ path ^ " is the same bytes") operator_script body);
@@ -1702,13 +1702,13 @@ let test_serves_its_table_alone () =
                 (List.exists
                    (fun part -> holds ~part body)
                    [ operator_head; operator_script ]))
-            [ Server_account_console.dashboard_path ^ "/assets/"
-            ; Server_account_console.dashboard_path ^ "/assets//operator.js"
-            ; Server_account_console.dashboard_path ^ "/assets/../index.html"
-            ; Server_account_console.dashboard_path ^ "/assets/../../index.html"
-            ; Server_account_console.dashboard_path ^ "/assets/..%2findex.html"
-            ; Server_account_console.dashboard_path ^ "/assets/%2e%2e/index.html"
-            ; Server_account_console.dashboard_path ^ "/assets/missing.js"
+            [ Dashboard_link.root ^ "/assets/"
+            ; Dashboard_link.root ^ "/assets//operator.js"
+            ; Dashboard_link.root ^ "/assets/../index.html"
+            ; Dashboard_link.root ^ "/assets/../../index.html"
+            ; Dashboard_link.root ^ "/assets/..%2findex.html"
+            ; Dashboard_link.root ^ "/assets/%2e%2e/index.html"
+            ; Dashboard_link.root ^ "/assets/missing.js"
             ]);
       (* SVG favicons must carry default-src 'none' CSP so direct SVG navigation cannot script. *)
       List.iter

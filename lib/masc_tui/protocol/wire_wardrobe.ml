@@ -86,9 +86,6 @@ let decode_scene json =
   | "outcome_unknown" -> edition (fun r -> Scene_unknown r)
   | _ -> Error "unknown memory scene state"
 
-let gift_windows_dashboard_path ~keeper =
-  "/dashboard#/keepers/" ^ percent_encode keeper ^ "/portrait-candle?gift-windows=1"
-
 let item id =
   Option.to_result ~none:("unknown portrait item: " ^ id) (Keeper_portrait_item.of_id id)
 

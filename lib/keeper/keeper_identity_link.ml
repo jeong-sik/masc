@@ -9,18 +9,6 @@ let request = function
   | `Assoc [ ("provider", `String provider_id) ] -> Ok (One_service provider_id)
   | _ -> Error "keeper_identity_link takes no argument, or one string provider"
 
-(* ocaml-uri has no path-segment component: [`Path] leaves "/" alone, so
-   it is added to the unsafe characters to keep a name one segment. *)
-let path_segment = `Custom (`Path, "", "/")
-
-(* The same route the dashboard's keeperToolsPath builds: the Keeper's
-   config tab, its OAuth section, this provider in focus. *)
-let dashboard_path ~keeper_name ~provider_id =
-  "/keepers/"
-  ^ Uri.pct_encode ~component:path_segment keeper_name
-  ^ "/config?"
-  ^ Uri.encoded_of_query [ ("section", [ "oauth" ]); ("provider", [ provider_id ]) ]
-
 let failure ~class_ message =
   Keeper_tool_execution.failure ~class_ ~effect_disposition:Tool_result.Proven_pre_effect
     message
@@ -76,8 +64,8 @@ let one_service ~base_path ~keeper_name ~dashboard_url ~off_rows (provider : Pro
       (Printf.sprintf "cannot tell whether %s holds %s: %s" keeper_name id problem)
   | Ok is_attached ->
     let turned_off = Keeper_identity_switch.is_off off_rows ~keeper_name ~provider_id:id in
-    let path = dashboard_path ~keeper_name ~provider_id:id in
-    let url = dashboard_url path in
+    let screen = Dashboard_link.Keeper_service { keeper = keeper_name; provider_id = id } in
+    let url = dashboard_url screen in
     let sign_in = sign_in_of provider in
     let sentences =
       (if is_attached then
@@ -104,7 +92,7 @@ let one_service ~base_path ~keeper_name ~dashboard_url ~off_rows (provider : Pro
           ; ("turned_off", `Bool turned_off)
           ]
           @ sign_in_fields sign_in
-          @ [ ("dashboard_path", `String path) ]
+          @ [ ("dashboard_path", `String (Dashboard_link.route screen)) ]
           @ (match url with
              | Some url -> [ ("dashboard_url", `String url) ]
              | None -> [])

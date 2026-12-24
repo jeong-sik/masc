@@ -513,7 +513,7 @@ let group alert =
 (* The dashboard screen that shows every subject, an account or what calls one:
    the one its browser notification opens
    (dashboard/src/shell/notifications/diff.ts). *)
-let dashboard_path = "/models"
+let screen = Dashboard_link.Models
 
 let tell_operator = function
   | Open_at_start alerts ->
@@ -521,16 +521,16 @@ let tell_operator = function
        place. They arrive together: the first one sounds. *)
     List.iteri
       (fun index alert ->
-         Notify.notify_operator ~group:(group alert) ~dashboard_path
+         Notify.notify_operator ~group:(group alert) ~screen
            ~subtitle:("Open at server start: " ^ headline alert)
            ~message:(describe alert) ~sound:(index = 0))
       alerts
   | Raised alert ->
-    Notify.notify_operator ~group:(group alert) ~dashboard_path
+    Notify.notify_operator ~group:(group alert) ~screen
       ~subtitle:(headline alert) ~message:(describe alert) ~sound:true
   | Cleared alert ->
     (* Only the subject: the read does not say what cleared it, a candidate
        that came back or Keepers that moved or stopped. *)
-    Notify.notify_operator ~group:(group alert) ~dashboard_path
+    Notify.notify_operator ~group:(group alert) ~screen
       ~subtitle:("Cleared: " ^ headline alert) ~message:(subject_text alert) ~sound:false
 ;;

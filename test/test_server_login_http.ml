@@ -5948,10 +5948,10 @@ let preview_return_to_and_http_diagnostic () =
       true
       (contains ~sub:{|data-cookie-transport="loopback_http_cookies"|} dashboard_home.body);
     let dashboard_account =
-      send browser router ~meth:"GET" ~path:"/?return_to=%2Fdashboard%23account"
+      send browser router ~meth:"GET" ~path:"/?return_to=%2Fdashboard%23%2Faccount"
     in
     Alcotest.(check (list string))
-      "maps /dashboard#account to console path that passes Local_path and redirects to /dashboard#account"
+      "maps /dashboard#/account to console path that passes Local_path and redirects to /dashboard#/account"
       [ Account_page.console_path ]
       (return_to_of dashboard_account.body);
     List.iter

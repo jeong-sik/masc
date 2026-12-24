@@ -48,5 +48,4 @@ val scene_image_path : scene_request -> string -> string
 val decode_scene : Yojson.Safe.t -> (scene_status, string) result
 
 val path : target -> string
-val gift_windows_dashboard_path : keeper:string -> string
 val decode : target -> Yojson.Safe.t -> (t, string) result

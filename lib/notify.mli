@@ -10,14 +10,13 @@ val notifier_timeout_sec : float
     take under half a second; the bound exists for the notifier that never
     returns, such as one blocked on a permission dialog. *)
 
-val dashboard_url : string -> string option
-(** The full URL of a dashboard route such as ["/keepers/x/config"]: the
-    server's public base URL, then ["/dashboard/#"], then the route. [None]
-    in a process that serves no HTTP. *)
+val dashboard_url : Dashboard_link.screen -> string option
+(** The full URL of a dashboard screen, under the server's public base URL.
+    [None] in a process that serves no HTTP. *)
 
 val notify_operator :
   group:string ->
-  dashboard_path:string ->
+  screen:Dashboard_link.screen ->
   subtitle:string ->
   message:string ->
   sound:bool ->
@@ -26,9 +25,8 @@ val notify_operator :
     terminal-notifier replaces an earlier notice in the same group; osascript
     keeps both.
 
-    A click on a terminal-notifier notice opens [dashboard_path], a dashboard
-    route such as ["/work/inbox"], at the server's base URL in the default
-    browser. An osascript notice has no click action.
+    A click on a terminal-notifier notice opens [screen] at the server's base
+    URL in the default browser. An osascript notice has no click action.
 
     Returns when the notifier has exited or its bound has passed. A notifier
     still running at the bound is stopped with SIGTERM, then SIGKILL after

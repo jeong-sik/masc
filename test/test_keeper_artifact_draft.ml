@@ -263,7 +263,7 @@ let test_links_on_the_public_address () =
   let published ~public_base =
     call ~public_base (`Assoc [ "action", `String "published"; "artifact_id", `String id ])
   in
-  let dashboard_page = public_base ^ "/dashboard/#/knowledge/artifacts/" ^ id in
+  let dashboard_page = public_base ^ "/dashboard#/knowledge/artifacts/" ^ id in
   Alcotest.(check string) "find gives the dashboard page on the public address"
     dashboard_page (member "public_url" (found ~public_base:(Some public_base)) |> text);
   let private_read = published ~public_base:(Some public_base) in

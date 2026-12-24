@@ -118,7 +118,8 @@ describe('published artifact native wire contract', () => {
     const artifact = (await fetchPublishedArtifacts()).artifacts[0]!
     const check = { id: artifact.id, revision: artifact.revision, body_sha256: artifact.body._blob.sha256,
       checked: true, change_id: `check-${'c'.repeat(32)}`, changed_by: 'second-client', changed_at: '2026-10-21T08:44:18Z' }
-    expect(resolveArtifactCheck(artifact, { checks: [check], diagnostics: [] })).toEqual({ kind: 'known', check })
+    const reading = { id: artifact.id, revision: artifact.revision, sha256: artifact.body._blob.sha256 }
+    expect(resolveArtifactCheck(reading, { checks: [check], diagnostics: [] })).toEqual({ kind: 'known', check })
 
     authSession.value = makeSignedInSession({ csrfToken: 'csrf-artifact-check' })
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -164,10 +165,10 @@ describe('published artifact native wire contract', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     expect(await fetchArtifactChecks()).toEqual({ checks: [check], diagnostics: [] })
-    expect(await setArtifactCheck(artifact, null, true)).toEqual(check)
+    expect(await setArtifactCheck(reading, null, true)).toEqual(check)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(post).not.toHaveBeenCalled()
-    expect(resolveArtifactCheck(artifact, { checks: [{ ...check, body_sha256: '0'.repeat(64) }], diagnostics: [] }).kind).toBe('unknown')
+    expect(resolveArtifactCheck(reading, { checks: [{ ...check, body_sha256: '0'.repeat(64) }], diagnostics: [] }).kind).toBe('unknown')
   })
 
   it('preserves multiple revisions of the same artifact without Relay store id collisions and surfaces ArtifactChecksUnavailable', async () => {

@@ -104,7 +104,7 @@ A token with `read_state` calls the tools that need only `read_state`, such as
 ## Connect a client
 
 1. Sign in at `/` on the account server. The browser goes on to the
-   dashboard at `/dashboard#account`.
+   dashboard at `/dashboard#/account`.
 2. Connect a subscription in **Account → My Model Accounts**
    (`/dashboard#/account/providers`). The endpoint has no tool for this
    step: the login of a CLI needs the browser.

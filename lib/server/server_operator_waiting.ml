@@ -140,19 +140,18 @@ let current ~(config : Workspace.config) source =
   | Goal_confirmations -> goal_confirmations ~config
 ;;
 
-(* The item's address in the dashboard: [inboxItemPath] in
-   dashboard/src/routes/paths.ts. It names the wait as well, because an id does
-   not say which list it is from. *)
-let inbox_path item =
-  let at id = "/work/inbox/" ^ Uri.pct_encode ~component:`Path id in
-  match item with
-  | Question { ask_id; keeper_name = (_ : string); prompts = (_ : string list) } -> at ask_id
+let screen = function
+  | Question { ask_id; keeper_name = (_ : string); prompts = (_ : string list) } ->
+    Dashboard_link.(Inbox_item (Questions, ask_id))
   | Held_tool_call { approval_id; keeper_name = (_ : string); tool_name = (_ : string) } ->
-    at approval_id ^ "?source=tool_approval"
+    Dashboard_link.(Inbox_item (Tool_approvals, approval_id))
   | Gate_request { approval_id; keeper_name = (_ : string); tool_name = (_ : string) } ->
-    at approval_id ^ "?source=channel_gate"
-  | Goal_confirmation { goal_id; title = (_ : string) } -> at goal_id ^ "?source=goal_confirmation"
+    Dashboard_link.(Inbox_item (Channel_gate, approval_id))
+  | Goal_confirmation { goal_id; title = (_ : string) } ->
+    Dashboard_link.(Inbox_item (Goal_confirmations, goal_id))
 ;;
+
+let inbox_path item = Dashboard_link.route (screen item)
 
 type change =
   | Began of item
@@ -221,8 +220,8 @@ let notice item =
 
 let tell_operator = function
   | Began item ->
-    let { path; title; body; topic = (_ : string) } = notice item in
-    Notify.notify_operator ~group:(group item) ~dashboard_path:path ~subtitle:title ~message:body
+    let { title; body; path = (_ : string); topic = (_ : string) } = notice item in
+    Notify.notify_operator ~group:(group item) ~screen:(screen item) ~subtitle:title ~message:body
       ~sound:true
   | Ended item -> Notify.withdraw_operator_notice ~group:(group item)
 ;;

@@ -44,7 +44,7 @@ on this computer. After two minutes, run `masc dashboard` again.
 - **Only from this computer.** The link works on `127.0.0.1` or `localhost`.
   Through a tunnel or another host name the server refuses it; sign in with an
   invitation there.
-- **Without the command.** Open `http://127.0.0.1:8935/dashboard#account` and
+- **Without the command.** Open `http://127.0.0.1:8935/dashboard#/account` and
   paste the contents of `.masc/auth/local-operator.key` into the Local operator key field.
 
 ## The terminal UI

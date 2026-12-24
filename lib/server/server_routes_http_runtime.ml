@@ -7,8 +7,8 @@ open Server_routes_http_common
 module Http = Http_server_eio
 
 let is_dashboard_spa_deep_link path =
-  String.starts_with ~prefix:"/dashboard/" path
-  && not (String.starts_with ~prefix:"/dashboard/assets/" path)
+  String.starts_with ~prefix:Dashboard_link.under_root path
+  && not (String.starts_with ~prefix:Dashboard_link.assets_prefix path)
 
 (** JSON-RPC error response helper *)
 let json_rpc_error (code : Mcp_error_code.t) message =
@@ -92,7 +92,7 @@ let agent_card_json ~request_authority request =
           [
             ("mcp", `String (base_url ^ "/mcp"));
             ("health", `String (base_url ^ Server_health_paths.health));
-            ("dashboard", `String (base_url ^ "/dashboard/"));
+            ("dashboard", `String (base_url ^ Dashboard_link.under_root));
           ] );
       ("transport", Transport_read_model.agent_card_transports_json ~host ~port);
       ( "capabilities",

@@ -180,8 +180,7 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
 
   it('opens the artifact detail from the links the server returns for a published artifact', () => {
     const id = `artifact-${'a'.repeat(32)}`
-    // The strings lib/published_artifact.ml `url` returns; test/test_published_artifact.ml spells them too.
-    const links = [`/dashboard/#/knowledge/artifacts/${id}`, `/dashboard/#/knowledge/artifacts/${id}?revision=3`]
+    const links = [`/dashboard#/knowledge/artifacts/${id}`, `/dashboard#/knowledge/artifacts/${id}?revision=3`]
     const [open, fixed] = links.map((link) => resolveRoute(link.slice(link.indexOf('#'))))
     expect(open).toMatchObject({ workspace: 'knowledge', subroute: 'artifacts', entityId: id, access: 'member', query: {} })
     expect(fixed).toMatchObject({ workspace: 'knowledge', subroute: 'artifacts', entityId: id, access: 'member', query: { revision: '3' } })

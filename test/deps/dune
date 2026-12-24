@@ -86,6 +86,7 @@
   (re_export cstruct)
   (re_export dated_jsonl)
   (re_export  masc.agent_core.digest)
+  (re_export masc.dashboard_link)
   (re_export eio)
   (re_export eio.mock)
   (re_export eio_main)

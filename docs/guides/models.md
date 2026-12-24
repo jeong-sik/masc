@@ -23,8 +23,9 @@ however many accounts call it.
 1. **Connect an account.** `masc setup` lists the logins, API keys and local
    model servers this computer already has and connects the ones you mark. Later,
    use **Connect a model account** on the Models screen.
-2. **Put models in order.** Setup writes an order named `main`. Change its steps
-   on the Models screen, or make another order and move Keepers to it.
+2. **Put models in order.** A new workspace has an order named `main`, and setup puts
+   what you connect into it. Change its steps on the Models screen, or make another
+   order and move Keepers to it.
 3. **Look at who answers.** The same screen marks the step and the account each
    Keeper's next turn is answered by, and says why it passes over the ones before.
 
@@ -382,16 +383,19 @@ comment inside a part they rewrite can be lost, and the answer says so.
 
 You can edit the same file by hand. A running server reads your edit when it
 restarts, or when you choose **Read again**, which the Models screen offers when
-the file has changed. A key that none of these tables has is an error and not a
-warning. A running server then goes on with the settings it has, and says where the
-key is.
+the file has changed. A key that none of these tables has, and a table that nothing
+reads, are errors and not warnings. A running server then goes on with the settings it
+has, and says where the key or the table is.
 
 A server that refuses the accounts or the orders of its file comes up without Keepers.
 Its log and the dashboard say why. Correct the settings and save them, and the server
 starts the Keepers at once. The dashboard has the whole file under
-**Settings → Settings file**. When you corrected it in an editor of your
-own, choose **Read it now** on the Models screen, run `masc setup` once or restart the
-server. Any save does it too, on the Models screen or with `masc models connect`.
+**Settings → Settings file**. When you corrected it in an editor of your own, choose
+**Read the settings file again once you have corrected it**, which stands beside the
+reason on the Models screen. The button is called **Read it now** when the screen has
+seen the corrected file already, and it is `r` in the terminal. You can also run
+`masc setup` once or restart the server. Any save does it too, on the Models screen or
+with `masc models connect`.
 
 A file that MASC cannot open, that is no TOML, or that has a wrong value in another
 setting keeps the server from starting, and the last lines it prints say why. A server

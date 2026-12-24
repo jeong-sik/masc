@@ -94,9 +94,9 @@ workspace and its port. It comes up without Keepers and logs why, and `/health` 
 `setup_required` in `startup.model_runtime` to a signed-in caller. The owner can sign
 in and change the settings. The first save the server accepts starts the Keepers at
 once: a change on the Models screen or with `masc models connect`, a connected account,
-or the whole file from the dashboard. When the file was corrected in an editor, choose
-**Read it now** on the Models screen, run `masc setup` once, or
-restart the server. What each table takes is in the
+or the whole file from the dashboard. When the file was corrected in an editor, have the
+Models screen read it (`r` in the terminal), run `masc setup` once, or restart the
+server. What each table takes is in the
 [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md).
 
 A file that cannot be opened, that is no TOML, or that has a wrong value in another

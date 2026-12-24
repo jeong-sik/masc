@@ -33,7 +33,6 @@ let copied copy =
 
 type lead = {
   story : string;
-  title : string;
   piece : string option;
   own : Laws.credit;
   standing : Laws.standing;
@@ -64,7 +63,7 @@ let lead_of db ~channel ~url =
     let* published = Db.real_at row 6 in
     let* sd_state = state_at row 7 in
     let* sd_held = Column.flag_at row 8 in
-    Ok { story; title; piece; own;
+    Ok { story; piece; own;
          standing =
            { sd_state; sd_held; sd_title = as_words title; sd_until = own.cr_until;
              sd_published = Instant.parts published; sd_former = former } } in

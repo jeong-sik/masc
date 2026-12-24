@@ -101,7 +101,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperGatewaySpend", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)
-  ; ("Query", "runtimeProbe", Holds Masc_domain.CanReadState)
   ; ("Query", "toolSeries", Holds Masc_domain.CanReadState)
   ; ("Query", "modelsMetrics", Holds Masc_domain.CanReadState)
   ; ("Query", "tasks", Holds Masc_domain.CanReadState)

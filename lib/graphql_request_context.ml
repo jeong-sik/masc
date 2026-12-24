@@ -99,10 +99,6 @@ type sources = {
   (* The cost window over the workspace's Keepers, for a window the caller
      named in minutes. The reader refuses a window outside its range. *)
   keeper_costs : window_minutes:int -> (Keeper_cost_view.t, string) result;
-  (* The runtime reachability probe the server's probe loop last found, and how
-     a read stands against it. [force] asks the loop for a new probe and still
-     answers the value it has. *)
-  runtime_probe : force:bool -> Runtime_probe_view.envelope;
   (* The tool-call series for the last [since_hours] hours in buckets of
      [width], optionally shifted to [utc_offset_min] and filtered to
      [tool_name]. *)

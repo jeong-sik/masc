@@ -21,18 +21,14 @@ let of_string_opt raw =
      [Unknown], and the fleet health reader counts [Unknown] as unreachable, so
      a quiet fleet reported its event-queue storage and work as unavailable
      (#27560). *)
-  (* [reachable] is what the dashboard runtime probe emits when every runtime
-     it probed answered. Absent here it fell to [Unknown], which ranks 2 — the
-     same rung as [Degraded] — so a fully reachable fleet read as a troubled
-     one (#27560). *)
-  | "ok" | "good" | "healthy" | "empty" | "reachable" -> Some Ok
+  | "ok" | "good" | "healthy" | "empty" -> Some Ok
   (* [idle] is what a section emits when nothing was asked of it, as the
      TypeSafeAI checks do before their first request. It is not [Ok]: nothing
      succeeded, there was simply nothing to do, and an operator wants that
      difference. Absent here it fell to [Unknown], which ranks 2 — the same
      rung as [Degraded] — so a quiet section read as a troubled one
      (#27560). *)
-  | "idle" | "no_http_runtimes" -> Some Idle
+  | "idle" -> Some Idle
   (* [initializing] is what the dashboard core and the operator digest emit for
      a workspace that has not finished starting. It was absent here, so it fell
      to [Unknown], which ranks 2 — the same rung as [Degraded] and [Stale] — so
@@ -43,10 +39,7 @@ let of_string_opt raw =
   | "degraded" | "interrupted" -> Some Degraded
   | "stale" -> Some Stale
   | "warning" | "warn" | "watch" | "risk" -> Some Warning
-  (* [unreachable] is the same probe's worst rung: nothing answered. It fell
-     to [Unknown] too, so "none answered" and "some answered" arrived at the
-     same severity (#27560). *)
-  | "unavailable" | "unreachable" -> Some Unavailable
+  | "unavailable" -> Some Unavailable
   | "blocked" -> Some Blocked
   | "error" | "bad" | "critical" -> Some Error
   | "timeout" -> Some Timeout

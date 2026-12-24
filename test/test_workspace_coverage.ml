@@ -103,11 +103,20 @@ let _contains_cancel result =
   String.length result >= 4 && String.sub result 0 4 = "\xF0\x9F\x9A\xAB"  (* 🚫 *)
 
 (** Create fresh test environment with cleanup.
-    Wrapped in Eio_main.run because Workspace.init uses Eio.Mutex internally. *)
-let with_test_env f =
+    Wrapped in Eio_main.run because Workspace.init uses Eio.Mutex internally.
+    [pooled] gives the test a worker domain. *)
+let with_test_env ?(pooled = false) f =
   Eio_main.run
   @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
+  if pooled
+  then
+    Domain_pool_ref.set
+      (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
   let tmp_dir =
     Filename.concat
       (Filename.get_temp_dir_name ())
@@ -2900,6 +2909,40 @@ let test_archive_lookup_refuses_hidden_alias () =
       ; `Assoc ["id", `String "another"; "id", `String task_id] ])
 ;;
 
+let allocation_pool_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:"Workspace_task_id.allocate_reserved"
+      (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* The history a number is checked against is read on a worker, and an
+   unreadable history still comes back as the [Error] it is without one. *)
+let test_task_number_is_allocated_on_the_pool () =
+  with_test_env ~pooled:true (fun config ->
+    let month_dir =
+      Filename.concat (Filename.concat (Workspace.masc_dir config) "events") "2026-08" in
+    Fs_compat.mkdir_p month_dir;
+    let path = Filename.concat month_dir "26.jsonl" in
+    let record id =
+      Fs_compat.save_file path
+        (Yojson.Safe.to_string (`Assoc [ "type", `String "task_transition"; "task", `String id ])
+         ^ "\n") in
+    let next () =
+      Workspace_task_id.next_task_number_r config (Workspace.read_backlog config) ~count:1 in
+    let before = allocation_pool_jobs () in
+    record "task-537";
+    Alcotest.(check (result int string)) "after the newest event" (Ok 538) (next ());
+    Alcotest.(check int) "one pool job" 1 (allocation_pool_jobs () - before);
+    record (Printf.sprintf "task-%d0" max_int);
+    Alcotest.(check bool) "a number past the range is an error" true
+      (Result.is_error (next ())))
+;;
+
 let test_task_number_reserves_aliases_and_entire_batch () =
   with_test_env (fun config ->
     let next count =
@@ -3756,6 +3799,8 @@ let () =
             "durable history high-water mark"
             `Quick
             test_next_task_number_includes_durable_event_history
+        ; Alcotest.test_case "allocated on the pool" `Quick
+            test_task_number_is_allocated_on_the_pool
         ; Alcotest.test_case "reserves padded ids and the whole batch" `Quick
             test_task_number_reserves_aliases_and_entire_batch
         ; Alcotest.test_case "archive read rejects a hidden id alias" `Quick

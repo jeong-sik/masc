@@ -286,7 +286,7 @@ let link_by_code
     -> text:string option
     -> sender_team_id:string option
     -> user_id:string
-    -> (Authz_types.User_id.t * (Authz_types.Slack_link_id.t, Authz_slack_link.error) result) option
+    -> (Authz_types.User_id.t * (Authz_types.Slack_link_id.t, Authz_write.error) result) option
   =
   fun path environment decision ~place ~text ~sender_team_id ~user_id ->
   let ( let* ) = Option.bind in
@@ -387,11 +387,11 @@ let owner_by_code
 (* Why a spent code let nobody in. *)
 type not_let_in =
   | Path_not_open of Slack_guest_routes.path_refusal
-  | Not_granted of Authz_slack_guest.error
+  | Not_granted of Authz_write.error
 
 let not_let_in_to_string = function
   | Path_not_open refusal -> Slack_guest_routes.path_refusal_to_string refusal
-  | Not_granted error -> Authz_slack_guest.error_to_string error
+  | Not_granted error -> Authz_write.error_to_string error
 ;;
 
 (* [Some] when [text] was a live guest code of [keeper_name]: the code is
@@ -649,7 +649,7 @@ let handle_codes
           keeper_name channel_id user_id
           (Option.value sender_team_id ~default:"(none)")
           (Authz_types.User_id.to_string person)
-          event_id (Authz_slack_link.error_to_string error);
+          event_id (Authz_write.error_to_string error);
         Information code_link_failed_notice
     in
     code_sent ~tell notice Gw.Link_code_sent

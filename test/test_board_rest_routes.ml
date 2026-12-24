@@ -371,7 +371,7 @@ let admit_extra_worker_pat
       ~expires_at_ms:(Some (fx.now_ms () + (24 * 60 * 60 * 1000)))
   with
   | Ok pat -> Masc_test_rbac_fixture.pat_headers pat
-  | Error err -> fail (Authz_pat.error_to_string err)
+  | Error err -> fail (Authz_write.error_to_string err)
 ;;
 
 let test_schedule_cancel_actor_is_the_authenticated_caller () =
@@ -609,7 +609,7 @@ let test_schedule_create_with_unreadable_credential_answers_503 () =
        ~scope:Authz_types.Authorization_scope.all
        ~expires_at_ms:None
    with
-   | Error (_ : Authz_pat.error) -> ()
+   | Error (_ : Authz_write.error) -> ()
    | Ok (_ : Authz_credential_token.Pat.t) ->
      fail "expected authz zone to stop after external log mutation");
   let status, _ =

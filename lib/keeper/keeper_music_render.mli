@@ -36,6 +36,10 @@ val request_of_args : Yojson.Safe.t -> (request, string) result
     at most {!source_max_bytes}. [outputs] defaults to score and midi; an
     empty list, an unknown name, a repeat or a non-string is an error. *)
 
+val configured_soundfont : base_path:string -> string option
+(** The file that [\[tui\] midi_soundfont] names in the workspace's
+    runtime.toml. The page's player gets its instruments from it too. *)
+
 val handle :
   base_path:string ->
   keeper_name:string ->

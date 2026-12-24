@@ -22,6 +22,7 @@
   masc.exec_ssh_protocol
   masc.keeper_registry
   masc.fs_compat
+  masc.resource_requirement
   masc.masc_eio_context
   yojson
   unix))

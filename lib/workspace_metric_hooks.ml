@@ -43,10 +43,10 @@ let merge_detail_fields fields details =
 let observe_agent_lifecycle
       config
       ~agent_id
-      ~(event : Workspace_hooks.agent_lifecycle_event)
+      ~(event : Agent_session_event.t)
       ~details
   =
-  let event_kind = Workspace_hooks.agent_lifecycle_event_to_string event in
+  let event_kind = Agent_session_event.to_string event in
   let details =
     merge_detail_fields
       [ "event_family", `String "agent_lifecycle"
@@ -94,13 +94,7 @@ let observe_agent_lifecycle
        Telemetry_eio.track_agent_session_bound config ~agent_id ())
   with
   | Stdlib.Effect.Unhandled _ as exn ->
-    let lifecycle_kind : Workspace_telemetry_drop_event.lifecycle_kind =
-      match event with
-      | Workspace_hooks.Session_bound -> Session_bound
-      | Workspace_hooks.Session_rebound -> Session_rebound
-      | Workspace_hooks.Session_ended -> Session_ended
-    in
-    warn_telemetry_drop ~event:(Agent_lifecycle lifecycle_kind) exn
+    warn_telemetry_drop ~event:(Agent_lifecycle event) exn
 ;;
 
 let observe_task_transition_event config (observation : Workspace_hooks.task_observation) =

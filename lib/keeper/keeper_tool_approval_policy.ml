@@ -140,6 +140,10 @@ let redact_input ~redact_text input =
   |> Command_secret_mask.redact_json
 ;;
 
+let printed_input ~redact_text input =
+  redact_input ~redact_text input |> Yojson.Safe.to_string |> redact_text
+;;
+
 (* The question is one line. With a space for a line end, the command on the next
    line reads as an argument of this one, and a later mask takes its first word
    for the value of a header that ends the line. No mask takes a backslash for

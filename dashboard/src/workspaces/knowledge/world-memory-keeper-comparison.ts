@@ -167,8 +167,8 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
           access=${props.directRequestAccess} refreshVersion=${props.directRequestRefreshVersion} />
       ` : !evidence ? html`
         <p className="wk-comparison-empty" role="status">${participation.keepers.length < 2
-          ? '공개 기억을 비교할 Keeper가 두 명 이상 필요합니다.'
-          : '공개 기억을 비교할 Keeper 두 명을 선택하세요.'}</p>
+          ? '공유 기억을 비교할 Keeper가 두 명 이상 필요합니다.'
+          : '공유 기억을 비교할 Keeper 두 명을 선택하세요.'}</p>
       ` : html`
         ${records === 0 ? html`<p className="wk-comparison-empty" role="status">
           ${activeView === 'shared' ? '이 범위에서 두 Keeper가 함께 기여한 기억이 없습니다.' : '이 범위에서 두 Keeper의 기억 사이에 기록된 관계가 없습니다.'}

@@ -59,13 +59,6 @@ type refusal =
   | Not_a_human of Principal.t
   | Not_a_pat_author of Author.t
 
-let author_label : Author.t -> string = function
-  | Author.Authenticated principal -> "the principal " ^ Principal.to_string principal
-  | Author.Local_operator -> "the local operator"
-  | Author.System_cron -> "the system cron"
-  | Author.System_maintenance -> "the system maintenance"
-;;
-
 let refusal_to_string = function
   | Already_issued id -> Printf.sprintf "the PAT %s was issued before" (Pat_id.to_string id)
   | Issued_for_another { author; user_id } ->
@@ -84,7 +77,7 @@ let refusal_to_string = function
       (Pat_id.to_string pat_id)
   | Not_a_human principal ->
     Printf.sprintf "the principal %s is a service and has no PAT" (Principal.to_string principal)
-  | Not_a_pat_author author -> author_label author ^ " writes no PAT"
+  | Not_a_pat_author author -> Author.label author ^ " writes no PAT"
 ;;
 
 let issue t ~author ~at_ms ~is_active ~pat_id ~user_id ~secret_digest ~scope ~expires_at_ms =

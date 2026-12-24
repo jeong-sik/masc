@@ -139,17 +139,6 @@ let working_state : Librarian_log.line -> string option = function
 
 (* {1 Units} *)
 
-let outcome_token : Turn_log.outcome -> string = function
-  | Completed -> "completed"
-  | Errored -> "errored"
-  | Cancelled -> "cancelled"
-  | Save_failed -> "save_failed"
-  | Stale_save -> "stale_save"
-  | Close_missing -> "close_missing"
-  | Process_exited -> "process_exited"
-  | Rolled_over -> "rolled_over"
-;;
-
 (* RFC §5.3: a turn the next admission or the next process closed did not
    close its own items. They were closed after it was admitted. *)
 let own_field : Turn_log.outcome -> string = function
@@ -377,7 +366,7 @@ let unit_json index ({ line = _; at; kind; missing } : Read_unit.t) =
       ; f_closed_at, time at
       ; f_turn, `Int turn
       ; f_runtime, `String opened.runtime
-      ; f_outcome, `String (outcome_token outcome)
+      ; f_outcome, `String (Keeper_turn_log_codec.outcome_token outcome)
       ; f_task, task_json opened.task
       ; f_stimuli, `List (List.map Keeper_turn_log_stimulus_codec.to_json opened.stimuli)
       ; f_unattributed, items_json unattributed
@@ -388,7 +377,7 @@ let unit_json index ({ line = _; at; kind; missing } : Read_unit.t) =
       ; f_closed_at, time at
       ; f_turn, `Int turn
       ; f_opened, `String opened_unreadable
-      ; f_outcome, `String (outcome_token outcome)
+      ; f_outcome, `String (Keeper_turn_log_codec.outcome_token outcome)
       ; f_unattributed, items_json unattributed
       ; own_field outcome, items_json own
       ]

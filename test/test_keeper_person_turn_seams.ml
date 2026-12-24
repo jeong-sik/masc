@@ -110,7 +110,7 @@ let setup_person zone ~name ~hex =
        ~draw:(fun () -> "grant-" ^ name)
    with
    | Ok (_ : Grant_id.t) -> ()
-   | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+   | Error error -> Alcotest.fail (Authz_write.error_detail error));
   let keeper_id = get (Keeper_id.of_string ("keeper-" ^ name)) in
   let engine_name = "kp-" ^ name in
   let turn_scope =
@@ -1110,7 +1110,7 @@ let test_a2_2_person_turn_seams () =
                      ~draw:(fun () -> "grant-" ^ acct_name)
                  with
                  | Ok (_ : Grant_id.t) -> ()
-                 | Error e -> Alcotest.fail (Authz_runtime.error_detail e));
+                 | Error e -> Alcotest.fail (Authz_write.error_detail e));
                 let kp_id = get (Keeper_id.of_string keeper_name_str) in
                 (match
                    Authz_keeper.make

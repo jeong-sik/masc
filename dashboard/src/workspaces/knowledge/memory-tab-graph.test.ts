@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as clipboard from '../../components/common/copyable-code'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
-import { resetTimeWindowForTests, setTimeWindow, timeWindow } from '../../core/time-window'
+import { resetTimeWindowForTests, setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
@@ -86,8 +86,11 @@ function stubDirectPicker(
   return { requests, roster }
 }
 
+/** The period is picked in the top bar, for every screen at once. */
+const pickPeriod = (window: TimeWindow) => act(() => setTimeWindow(window))
+
 async function openDive(container: HTMLDivElement) {
-  fireEvent.click(await within(container).findByRole('button', { name: 'Dive · 관계와 상세' }))
+  fireEvent.click(await within(container).findByRole('button', { name: '관계와 상세' }))
 }
 
 async function renderDive(container: HTMLDivElement) {
@@ -163,15 +166,15 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
     render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
-    const reading = within(await view.findByRole('region', { name: '세계 기억 읽기' }))
-    const titles = () => reading.getAllByRole('heading', { level: 4 }).map(h => h.textContent)
+    const reading = within(await view.findByRole('region', { name: '공유 기억 읽기' }))
+    const titles = () => reading.getAllByRole('heading', { level: 2 }).map(h => h.textContent)
     await reading.findByRole('heading', { name: 'Latest revision' })
     expect(titles()).toEqual(['Withdrawn claim', 'Latest revision', 'Active shared text'])
     expect(prepareGraph).not.toHaveBeenCalled()
     const withdrawn = reading.getByRole('heading', { name: 'Withdrawn claim' }).closest('li')!
     expect(within(withdrawn).queryByRole('button', { name: '이 기억의 관계' })).toBeNull()
     fireEvent.click(within(withdrawn).getByRole('button', { name: '변경 원문' }))
-    const history = await view.findByRole('region', { name: '월드 메모리 연대기' })
+    const history = await view.findByRole('region', { name: '공유 기억 연대기' })
     await vi.waitFor(() => expect(history.querySelector('[aria-current="true"]')?.textContent).toContain('Withdrawn claim'))
     fireEvent.click(view.getByRole('button', { name: '← 기억 목록으로' }))
     fireEvent.click(reading.getByRole('button', { name: '변화가 잦은 기억' }))
@@ -211,7 +214,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
     render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
-    const reading = within(await view.findByRole('region', { name: '세계 기억 읽기' }))
+    const reading = within(await view.findByRole('region', { name: '공유 기억 읽기' }))
     await reading.findByRole('heading', { name: '처음 등록한 문장' })
     fireEvent.click(reading.getByRole('button', { name: '변화가 잦은 기억' }))
     expect(reading.queryByRole('heading', { name: '처음 등록한 문장' })).toBeNull()
@@ -221,7 +224,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     fireEvent.click(row.getByRole('button', { name: /기록 2건/ }))
     const previous = row.getByText(/지지 감소/).closest('li')!
     fireEvent.click(within(previous).getByRole('button', { name: '변경 원문' }))
-    const chronology = await view.findByRole('region', { name: '월드 메모리 연대기' })
+    const chronology = await view.findByRole('region', { name: '공유 기억 연대기' })
     await vi.waitFor(() => expect(chronology.querySelector('[aria-current="true"]')?.textContent).toContain('지지 감소'))
   })
 
@@ -248,7 +251,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       return jsonResponse({ ...envelope, data: { ...diff, range: { window: period }, added } })
     })
     render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const reading = within(await within(container).findByRole('region', { name: '세계 기억 읽기' }))
+    const reading = within(await within(container).findByRole('region', { name: '공유 기억 읽기' }))
     await reading.findByText(notice)
     expect(reading.getByText('확인 가능한 변경 기록에서 이 조건에 맞는 기억을 찾지 못했습니다.')).toBeTruthy()
     expect(reading.queryByText(/공유 기억의 변화가 없습니다/)).toBeNull()
@@ -256,7 +259,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(reading.getByText(notice)).toBeTruthy()
     expect(reading.queryByText(/공개 관계 추가가 없습니다/)).toBeNull()
     fireEvent.click(reading.getByRole('button', { name: '최근 변화' }))
-    fireEvent.click(reading.getByRole('button', { name: '7일' }))
+    pickPeriod('7d')
     await reading.findByRole('heading', { name: '지난주에 기록한 문장' })
     expect(reading.getByText(notice)).toBeTruthy()
     expect(container.textContent).not.toContain('retired-endpoint-id')
@@ -290,7 +293,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     navigate('/knowledge/memory?claim=wf-linked&claim_revision=2&claim_seq=37')
     const view = within(container)
-    const link = () => within(view.getByRole('region', { name: '연결된 월드 메모리' }))
+    const link = () => within(view.getByRole('region', { name: '연결된 공유 기억' }))
     expect(await vi.waitFor(() => link().getByText('현재 지도 · 버전 3'))).toBeDefined()
     expect(link().getByText('링크 버전 2')).toBeDefined()
     expect(request.mock.calls.some(([url]) => String(url).includes('from_rev'))).toBe(false)
@@ -301,16 +304,15 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const exactReads = () => request.mock.calls.filter(([url]) => String(url).includes('from_rev')).map(([url]) => url)
     expect(exactReads()).toEqual([])
 
-    const periodPicker = within(view.getByRole('group', { name: '조회 기간' }))
-    fireEvent.click(periodPicker.getByRole('button', { name: '7일' }))
+    pickPeriod('7d')
     // The reading list stays in the DOM while the dive is open; read the dive's chronology.
-    const mismatchedRow = await within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
+    const mismatchedRow = await within(await view.findByRole('region', { name: '공유 기억 연대기' }))
       .findByText(differentWindowText)
     expect(mismatchedRow.closest('.wc-entry')?.getAttribute('aria-current')).toBeNull()
     expect(within(record).getByText(historical).closest('.wc-entry')?.getAttribute('aria-current')).toBe('true')
     expect(within(record).getByText(historical)).toBeDefined()
     expect(within(record).queryByText(differentWindowText)).toBeNull()
-    fireEvent.click(periodPicker.getByRole('button', { name: '24시간' }))
+    pickPeriod('24h')
     await vi.waitFor(() => expect(view.queryByText(differentWindowText)).toBeNull())
 
     resourceCache.invalidateKey(`kn:memory:diff:${timeWindow.peek()}`)
@@ -347,7 +349,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     navigate('/knowledge/memory')
     await vi.waitFor(() => expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull())
-    expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
+    expect(view.queryByRole('region', { name: '연결된 공유 기억' })).toBeNull()
 
     const worldReads = () => request.mock.calls.filter(([url]) => isWorldMemoryGraphql(url)).length
     const previousWorldReads = worldReads()
@@ -359,8 +361,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
     expect(await link().findByText('공개 변경 기록에서 이 버전을 확인할 수 없습니다.')).toBeDefined()
     expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull()
-    fireEvent.click(link().getByRole('button', { name: '연결된 월드 메모리 닫기' }))
-    expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
+    fireEvent.click(link().getByRole('button', { name: '연결된 공유 기억 닫기' }))
+    expect(view.queryByRole('region', { name: '연결된 공유 기억' })).toBeNull()
   })
 
   it('keeps the reply origin independent of the visited memory and its pending history', async () => {
@@ -391,7 +393,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
     render(html`<${RoutedScreen} screen=${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const view = within(container)
-    const rail = await view.findByRole('region', { name: '연결된 월드 메모리' })
+    const rail = await view.findByRole('region', { name: '연결된 공유 기억' })
     const link = within(rail)
     const inspector = () => within(view.getByTestId('mg-inspector'))
     const followNeighbor = () => fireEvent.click(inspector().getByRole('button', { name: /Related observation/ }))
@@ -445,10 +447,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     followNeighbor()
     await inspector().findByRole('heading', { name: neighbor.claim })
 
-    const dismiss = link.getByRole('button', { name: '연결된 월드 메모리 닫기' })
+    const dismiss = link.getByRole('button', { name: '연결된 공유 기억 닫기' })
     dismiss.focus()
     fireEvent.click(dismiss)
-    expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
+    expect(view.queryByRole('region', { name: '연결된 공유 기억' })).toBeNull()
     expect(inspector().getByRole('heading', { name: neighbor.claim })).toBeDefined()
     expect(document.activeElement).toBe(view.getByRole('tab', { name: '관계도', selected: true }))
   })
@@ -479,6 +481,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await view.findByRole('button', { name: /Measured calibration · 관계도에서 보기/ })
     await openTab('관계 행렬')
     await view.findByRole('region', { name: '관계 행렬' })
+    // The top bar picks the period for every view; none has a picker of its own.
+    expect(view.queryAllByRole('button', { name: /^(24시간|7일|30일|24h|7d|30d)$/ })).toEqual([])
     expect(drawMap).not.toHaveBeenCalled()
 
     await openTab('관계도')
@@ -558,7 +562,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
     navigate('/knowledge/memory?keeper=unlisted')
     expect((await view.findByTestId('world-memory-link-unavailable')).textContent)
-      .toContain('공개 월드 메모리 기여가 없습니다')
+      .toContain('공유 기억 기여가 없습니다')
   })
 
   it('pages and searches bundle filters while preserving selections outside the current page', async () => {
@@ -699,13 +703,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     await renderDive(container)
     const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
-    const period = (label: string) => [...(chronology()?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
-      .find((button) => button.textContent?.trim() === label)
 
     await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
-    period('7일')!.click()
+    pickPeriod('7d')
     await vi.waitFor(() => expect(chronology()?.textContent).toContain('변경 기록을 불러오지 못했습니다'))
-    period('24시간')!.click()
+    pickPeriod('24h')
     await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
   })
 
@@ -737,9 +739,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
     expect(chronology()?.textContent).not.toContain('이 기간에 기록된 변경이 없습니다')
 
-    const week = [...chronology()!.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.trim() === '7일')
-    week!.click()
+    pickPeriod('7d')
     await vi.waitFor(() => expect(chronology()?.textContent).toContain(observed.claim_text))
     expect(chronology()?.querySelector('.wc-header-detail')?.textContent).toContain('확인 가능한 변경 기록 1건')
     expect(chronology()?.textContent).toContain('원문 근거가 없는 변경 2건')
@@ -785,14 +785,12 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     await renderDive(container)
     const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
-    const button = (text: string) => [...(chronology()?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
-      .find((candidate) => candidate.textContent?.trim() === text)
     const entry = (text: string) => [...(chronology()?.querySelectorAll('.wc-entry') ?? [])]
       .find((row) => row.querySelector('h6')?.textContent === text)
     const selected = () => chronology()?.querySelector('.wc-entry[aria-current="true"]')
 
     await vi.waitFor(() => expect(entry(newer.claim_text)).toBeDefined())
-    button('7일')!.click()
+    pickPeriod('7d')
     await vi.waitFor(() => expect(entry(older.claim_text)).toBeDefined())
     expect(entry(older.claim_text)?.querySelector('details')?.textContent).toContain(older.before_text)
     expect(entry(newer.claim_text)?.querySelector('details')).toBeNull()
@@ -807,11 +805,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(selected()?.textContent).toContain('r22'))
     expect(entry(newer.claim_text)?.getAttribute('aria-current')).toBeNull()
 
-    button('24시간')!.click()
+    pickPeriod('24h')
     await vi.waitFor(() => expect(chronology()?.textContent).toContain('선택한 변경 (r22)이 현재 조회 결과에 없습니다.'))
     expect(entry(newer.claim_text)).toBeDefined()
     expect(selected()).toBeNull()
-    button('7일')!.click()
+    pickPeriod('7d')
     await vi.waitFor(() => expect(selected()?.textContent).toContain('r22'))
 
     entry(unsequenced.claim_text)!.querySelector<HTMLButtonElement>('button')!.click()
@@ -863,9 +861,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
     await renderDive(container)
     const world = within(container)
-    const chronology = () => within(world.getByRole('region', { name: '월드 메모리 연대기' }))
+    const chronology = () => within(world.getByRole('region', { name: '공유 기억 연대기' }))
     await vi.waitFor(() => expect(chronology().getByText(/최근 24시간/)).toBeDefined())
-    fireEvent.click(chronology().getByRole('button', { name: '7일' }))
+    pickPeriod('7d')
     await vi.waitFor(() => expect(chronology().getByText(/최근 7일/)).toBeDefined())
     const kind = chronology().getByRole('combobox', { name: '변경 유형' }) as HTMLSelectElement
     kind.value = 'added'
@@ -883,7 +881,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(exact.getByText('r10')).toBeDefined()
     expect(exact.queryByText('r99')).toBeNull()
     expect(kind.value).toBe('added')
-    expect(chronology().getByRole('button', { name: '7일' }).getAttribute('aria-pressed')).toBe('true')
+    expect(chronology().getByText(/최근 7일/)).toBeDefined()
     expect(document.activeElement).toBe(world.getByRole('tab', { name: '연대기' }))
 
     kind.value = ''
@@ -955,7 +953,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await renderDive(container)
     const view = within(container)
     const scope = within(await within(await view.findByTestId('world-mg-shell'))
-      .findByRole('region', { name: '월드 메모리 연대기' }))
+      .findByRole('region', { name: '공유 기억 연대기' }))
     const category = await scope.findByRole<HTMLSelectElement>('combobox', { name: '현재 기억의 카테고리' })
     const readPage = (chronology: typeof scope) => within(chronology.getByRole('group', { name: '연대기 페이지' }))
       .getByRole('status').textContent
@@ -968,11 +966,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const [openClaim] = scope.getAllByRole('button', { name: '현재 기억을 지도에서 보기' })
     fireEvent.click(openClaim!)
     await vi.waitFor(() => expect(view.getByTestId('mg-inspector').textContent).toContain('Observed fact'))
-    expect(view.queryByRole('region', { name: '월드 메모리 연대기' })).toBeNull()
+    expect(view.queryByRole('region', { name: '공유 기억 연대기' })).toBeNull()
     expect(view.queryByRole('combobox', { name: '현재 기억의 카테고리' })).toBeNull()
 
     fireEvent.click(view.getByRole('tab', { name: '연대기' }))
-    const reopened = within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
+    const reopened = within(await view.findByRole('region', { name: '공유 기억 연대기' }))
     expect(reopened.getByRole('combobox', { name: '현재 기억의 카테고리' })).toHaveProperty('value', 'fact')
     expect(readPage(reopened)).toBe('13–14 / 14')
 
@@ -980,7 +978,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await openDive(container)
     await vi.waitFor(() => {
       const next = within(within(view.getByTestId('world-mg-shell'))
-        .getByRole('region', { name: '월드 메모리 연대기' }))
+        .getByRole('region', { name: '공유 기억 연대기' }))
       expect(next.getByRole('combobox', { name: '현재 기억의 카테고리' })).toHaveProperty('value', '')
       expect(readPage(next)).toBe('1–12 / 15')
     })
@@ -1273,19 +1271,19 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       await vi.waitFor(() => expect(view.getByTestId('mg-inspector').textContent).toContain('Recorded public source'))
       fireEvent.click(await comparison.findByRole('button', { name: '관계 기록 r12 보기' }))
 
-      let history = within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
+      let history = within(await view.findByRole('region', { name: '공유 기억 연대기' }))
       const unavailable = '관계 기록 r12의 날짜를 확인할 수 없습니다.'
       await history.findByText(unavailable)
-      fireEvent.click(history.getByRole('button', { name: '7일' }))
+      pickPeriod('7d')
       const selected = await history.findByRole('region', { name: '선택한 관계 기록' })
       expect(selected.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-28T04:00:00.000Z')
       expect(selected.textContent).toContain('Explains relation evidence')
       expect(history.queryByText(unavailable)).toBeNull()
 
-      fireEvent.click(history.getByRole('button', { name: '24시간' }))
+      pickPeriod('24h')
       await history.findByRole('heading', { name: '선택한 관계 기록 · 조회 기간 밖' })
       expect(selected.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-28T04:00:00.000Z')
-      fireEvent.click(history.getByRole('button', { name: '7일' }))
+      pickPeriod('7d')
       await history.findByRole('region', { name: '선택한 관계 기록' })
       await vi.waitFor(() => expect(history.getAllByLabelText('리비전 12')).toHaveLength(2))
 
@@ -1296,14 +1294,14 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(view.getByRole('tab', { name: '관계도' }).getAttribute('aria-selected')).toBe('true')
       expect(view.getByRole('group', { name: '현재 선택' }).querySelector('time')?.dateTime).toBe('2026-11-28T04:00:00.000Z')
       fireEvent.click(view.getByRole('tab', { name: '연대기' }))
-      history = within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
+      history = within(await view.findByRole('region', { name: '공유 기억 연대기' }))
 
       resultIsPublic = false
       container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
       await vi.waitFor(() => {
         const pinned = history.getByRole('region', { name: '선택한 관계 기록' })
         expect(pinned.textContent).not.toContain('Explains relation evidence')
-        expect(view.getByRole('region', { name: '월드 메모리 연대기' }).textContent).not.toContain('wf-result')
+        expect(view.getByRole('region', { name: '공유 기억 연대기' }).textContent).not.toContain('wf-result')
         expect(pinned.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-28T04:00:00.000Z')
         expect(within(pinned).queryByRole('button', { name: '현재 기억을 지도에서 보기' })).toBeNull()
         expect(view.getByRole('group', { name: '현재 선택' }).textContent).not.toContain('wf-result')

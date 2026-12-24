@@ -70,7 +70,7 @@ type callback_error =
   | Zone_uncertain of Authz_zone.uncertain
   | Not_bound of unbound
   | Exchange_failed of Oidc_slack_exchange.error
-  | Link_refused of Authz_slack_link.error
+  | Link_refused of Authz_write.error
 
 val callback_error_to_string : callback_error -> string
 

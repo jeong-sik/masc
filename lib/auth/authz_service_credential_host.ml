@@ -12,8 +12,8 @@ type error =
   | Zone_not_opened of Authz_zone.open_error
   | Service_id_invalid of Authz_id.error
   | Credential_id_invalid of Authz_id.error
-  | Not_issued of Authz_service_credential.error
-  | Not_revoked of Authz_service_credential.error
+  | Not_issued of Authz_write.error
+  | Not_revoked of Authz_write.error
 
 let error_to_string = function
   | Not_active error -> Authz_activation.invite_error_to_string error
@@ -23,9 +23,9 @@ let error_to_string = function
   | Credential_id_invalid error ->
     "the credential id is not a credential id: " ^ Authz_id.error_to_string error
   | Not_issued error ->
-    "the credential was not issued: " ^ Authz_service_credential.error_to_string error
+    "the credential was not issued: " ^ Authz_write.error_to_string error
   | Not_revoked error ->
-    "the credential was not revoked: " ^ Authz_service_credential.error_to_string error
+    "the credential was not revoked: " ^ Authz_write.error_to_string error
 ;;
 
 let open_zone ~base_path ~config_dir ~now_ms =

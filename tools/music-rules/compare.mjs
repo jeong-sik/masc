@@ -7,8 +7,6 @@ import { musicRules } from './music-rules.mjs'
 let played = 0
 let refused = 0
 let named = 0
-let changed = 0
-let unchanged = 0
 for (const line of readFileSync(process.argv[2], 'utf8').trimEnd().split('\n')) {
   const { asked, start, answers } = JSON.parse(line)
   const player = musicRules.start(asked, start)
@@ -18,24 +16,7 @@ for (const line of readFileSync(process.argv[2], 'utf8').trimEnd().split('\n')) 
     continue
   }
   assert.equal(player.refused, undefined, line)
-  for (const answer of answers) {
-    if (!Array.isArray(answer)) {
-      const change = player.change(answer.asked)
-      if (answer.place === null) {
-        assert.equal(change.refused, 'the rules do not take this song', line)
-        unchanged += 1
-        continue
-      }
-      // Asking where it would go on changes nothing.
-      const before = player.place()
-      assert.deepEqual(change.place(), answer.place, line)
-      assert.deepEqual(player.place(), before, line)
-      assert.deepEqual(change.follow(), answer.place, line)
-      assert.deepEqual(player.place(), answer.place, line)
-      changed += 1
-      continue
-    }
-    const [frames, pieces, place] = answer
+  for (const [frames, pieces, place] of answers) {
     assert.deepEqual(player.play(frames), pieces, line)
     assert.deepEqual(player.place(), place, line)
     named += pieces.length
@@ -43,8 +24,7 @@ for (const line of readFileSync(process.argv[2], 'utf8').trimEnd().split('\n')) 
   played += 1
 }
 // A comparison of nothing passes as well, so say what was compared.
-const counted = `${played} played, ${refused} refused, ${named} pieces, ${changed} changes, ${unchanged} refused`
-assert.ok(played > 1000 && refused > 100 && named > 1000 && changed > 1000 && unchanged > 100, counted)
+assert.ok(played > 1000 && refused > 100 && named > 1000, `${played} played, ${refused} refused, ${named} pieces`)
 
 const quiet = { time: [], end: 0 }
 for (const [asked, start, reason] of [
@@ -68,4 +48,4 @@ for (const frames of [NaN, -1, 0.5, 2 ** 20 + 1, 2 ** 32]) {
 assert.throws(() => musicRules.start({ repeats: false, speed: 100 }, 0), TypeError)
 assert.equal(musicRules.start({}, 0).refused, 'speed is not a whole number in range')
 assert.deepEqual(song.play(6), [[0, 1, 0, 1], [5, 1, 1, 2]])
-console.log(`${counted}: the same answers`)
+console.log(`${played} songs played, ${refused} refused, ${named} pieces: the same answers`)

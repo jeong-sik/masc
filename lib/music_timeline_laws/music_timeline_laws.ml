@@ -290,10 +290,3 @@ let opening r w =
   if Nat.ltb 0 r.count_in.line_end
   then start_at p Count_in 0
   else start_at p Song (start_of r w)
-
-(** val behind : request -> int -> lane place -> int **)
-
-let behind r w s =
-  match s.on with
-  | Count_in -> first_from (plan_of r w) Song (start_of r w)
-  | Song -> s.next

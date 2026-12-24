@@ -46,7 +46,7 @@ import {
 import { markViewSynced, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
-import { setTimeWindow, TIME_WINDOW_PARAM, timeWindow, type TimeWindow } from '../../core/time-window'
+import { TIME_WINDOW_PARAM, timeWindow, type TimeWindow } from '../../core/time-window'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGetV2, apiMutate, type ApiError } from '../../core/transport'
 import { copyToClipboard } from '../../components/common/copyable-code'
@@ -70,7 +70,7 @@ import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-vi
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
-  WorldMemoryClaimDates, WorldMemoryChronology, WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker,
+  WorldMemoryClaimDates, WorldMemoryChronology, WorldMemoryHistoryCoverage,
   WorldMemoryReplacementRoute, WorldMemorySelectionCaption,
   type WorldMemoryChronologySelection, type WorldMemoryChronologyView, type WorldMemoryRelationLookupStatus,
 } from './world-memory-chronology'
@@ -562,7 +562,6 @@ function mapWorldMemoryData(
   return ok({
     world: {
       ledgerState,
-      ledgerSha256: digest ? asNonEmptyString(digest.sha256) : null,
       claimsCount: claims.length,
       factsCount: claims.length,
       classifiedCount: ledgerState === 'available' ? claims.length : null,
@@ -1231,7 +1230,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
       chronology=${chronology}
       diff=${diffData}
       window=${activeWin}
-      onWindowChange=${setTimeWindow}
       status=${chronologyStatus}
       onOpenEventClaim=${openChronologyClaim}
       view=${chronologyView}
@@ -1411,16 +1409,16 @@ export function MemoryTab(props: WorkspaceViewProps) {
     const diffLoading = diffObs.kind === 'loading'
     const parts: string[] = []
     if (worldLoading && diffLoading) {
-      parts.push('World Memory · Diff 불러오는 중…')
+      parts.push('공유 기억 · Diff 불러오는 중…')
     } else if (worldLoading) {
-      parts.push('World Memory 불러오는 중…')
+      parts.push('공유 기억 불러오는 중…')
     } else if (diffLoading) {
       parts.push(`${activeWin} 메모리 Diff 불러오는 중…`)
     }
     if (worldLate && diffLate) {
       parts.push('마지막 조회')
     } else if (worldLate) {
-      parts.push('World Memory · 마지막 조회')
+      parts.push('공유 기억 · 마지막 조회')
     } else if (diffLate) {
       parts.push(`${activeWin} Diff · 마지막 조회`)
     }
@@ -1452,15 +1450,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
   return html`
     <div ref=${memoryRootRef} className="kn-scroll-body">
-      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
       <div className="kn-toolbar wm-provenance">
-        <div className="kn-chips">
-          ${world?.ledgerSha256 && html`
-            <span className="mono kn-sub-id">
-              sha256:${world.ledgerSha256.slice(0, 12)}
-            </span>
-          `}
-        </div>
+        <h1 className="kn-pane-title">${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
         <div className="kn-toolbar-status-slot">
           ${syncPill && html`
             <span className=${`kn-status-pill kn-status-pill--${syncPill.tone}`} role="status" title=${syncPill.text}>
@@ -1474,13 +1465,13 @@ export function MemoryTab(props: WorkspaceViewProps) {
         </div>
       </div>
 
-      ${worldObs.kind === 'failed' && html`<div className="kn-notice kn-notice--err" role="alert">World Memory 조회 실패. ${worldObs.error.message}</div>`}
-      ${(worldObs.kind === 'absent' || worldObs.kind === 'unreported') && html`<p role="status">서버에서 World Memory를 확인할 수 없습니다.</p>`}
+      ${worldObs.kind === 'failed' && html`<div className="kn-notice kn-notice--err" role="alert">공유 기억 조회 실패. ${worldObs.error.message}</div>`}
+      ${(worldObs.kind === 'absent' || worldObs.kind === 'unreported') && html`<p role="status">서버에서 공유 기억을 확인할 수 없습니다.</p>`}
       ${linkedTargetAvailable === false && html`
         <p className="kn-notice" role="status" data-testid="world-memory-link-unavailable">
           ${linkedKind === 'keeper'
-            ? '이 Keeper의 공개 월드 메모리 기여가 없습니다.'
-            : '현재 공개 월드 메모리에서 링크의 기억을 찾을 수 없습니다.'}
+            ? '이 Keeper의 공유 기억 기여가 없습니다.'
+            : '현재 공유 기억에서 링크의 기억을 찾을 수 없습니다.'}
         </p>
       `}
 
@@ -1489,21 +1480,21 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
       <div ref=${readingRegion} hidden=${diving}>
         <${WorldMemoryReading} key=${epoch} claims=${world?.claims} participation=${worldParticipation?.byClaim}
-          chronology=${chronology} diff=${diffData} window=${activeWin} onWindowChange=${setTimeWindow}
+          chronology=${chronology} diff=${diffData} window=${activeWin}
           historyStatus=${chronologyStatus}
           currentStatus=${worldObs.kind === 'value' ? 'ready' : worldObs.kind === 'loading' ? 'loading'
             : worldObs.kind === 'failed' ? 'failed' : 'unavailable'}
           onDive=${openReadingDive} />
       </div>
       ${diving && html`
-      <button type="button" className="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
+      <button type="button" className="btn-ghost wm-back" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
       ${world && worldGraphLayout && fullWorldGraph && readWorldBundles && worldParticipation && html`
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
           prewarmWorldBundles=${hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? readWorldBundles : undefined}
           worldAtlasSnapshot=${graphProjection === null ? worldAtlasSnapshot : null}
-          overviewSubtitle=${`공개 기억 ${world.claims.length.toLocaleString('ko-KR')}건`}
+          overviewSubtitle=${`기억 ${world.claims.length.toLocaleString('ko-KR')}건`}
           chronologyRequest=${chronologyRequest.sequence}
           focusChronologyRecord=${chronologyRequest.focusRecord ? focusChronologyRecord : undefined}
           onSelectView=${() => { revealLinkedChange.current = false }}
@@ -1517,10 +1508,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
               reveal: () => replyContextRef.current?.focus(),
             } : undefined }}
           matrixPane=${() => html`
-            <div className="wc-matrix-period">
-              <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />
-              <${WorldMemoryPeriodPicker} window=${activeWin} onWindowChange=${setTimeWindow} />
-            </div>
+            <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />
             ${changedClaimIds !== null ? html`
               <${WorldMemoryRelationMatrix} key=${epoch} layout=${fullWorldGraph} changedClaimIds=${changedClaimIds}
                 window=${activeWin} position=${browsePosition.matrix}
@@ -1639,9 +1627,9 @@ export function MemoryTab(props: WorkspaceViewProps) {
       />`}
 
       ${world && html`
-        <section className="kn-section" aria-label="World Briefing">
+        <section className="kn-section" aria-label="브리핑">
           <div className="kn-section-head">
-            <h3 className="kn-section-title">World Briefing</h3>
+            <h3 className="kn-section-title">브리핑</h3>
             <div className="kn-chips">
               <span className=${`kn-badge ${world.briefing.status === 'current' ? 'kn-badge--ok' : world.briefing.status === 'stale' ? 'kn-badge--warn' : 'kn-badge--idle'}`}>
                 ${world.briefing.status}
@@ -1659,12 +1647,12 @@ export function MemoryTab(props: WorkspaceViewProps) {
           ${world.briefing.error && html`<div className="kn-notice kn-notice--err">${world.briefing.error}</div>`}
           ${world.briefing.text
             ? html`<${MarkdownContent} class="kn-body-md" text=${world.briefing.text} />`
-            : html`<span className="dtable-absent">World Briefing 본문이 아직 생성되지 않았습니다.</span>`}
+            : html`<span className="dtable-absent">브리핑이 아직 생성되지 않았습니다.</span>`}
         </section>
       `}
 
       ${(world || diffData) && html`
-        <div className="kn-chips" ...${sectionTabs.list} aria-label="World Memory 상세 섹션">
+        <div className="kn-chips" ...${sectionTabs.list} aria-label="공유 기억 상세 섹션">
           ${world && html`
             <button type="button" ...${sectionTabs.tab('claims')} className="btn-ghost btn-sm" onClick=${() => setSection('claims')}>
               Claims <span className="kn-count">${world.claims.length}</span>
@@ -1713,15 +1701,15 @@ export function MemoryTab(props: WorkspaceViewProps) {
             columns=${claimColumns}
             getRowId=${(r: WorldClaimRow) => r.claimId}
             maxHeight="min(60svh, 34rem)"
-            caption="World Memory Claims 목록"
-            emptyLabel=${claimQuery.trim() !== '' ? '조건에 맞는 World Claim이 없습니다.' : '기록된 World Claim이 없습니다.'}
+            caption="공유 기억 Claims 목록"
+            emptyLabel=${claimQuery.trim() !== '' ? '조건에 맞는 기억이 없습니다.' : '기록된 기억이 없습니다.'}
           />
         `}
 
         ${world && visibleSection === 'conflicts' && html`
           <div className="kn-stack-2" role="region" aria-label="Side-by-Side Active Conflicts Inspector">
             <div className="kn-notice kn-notice--info" role="note">
-              읽기 전용 충돌 검사기 (Read-Only): 현재 서버에는 World Memory 충돌 해소 쓰기 API가 노출되어 있지 않습니다. 허위 해소 버튼을 제공하지 않으며, 각 Keeper의 원천 사실과 경합 주장을 나란히 비교할 수 있습니다.
+              읽기 전용 충돌 검사기 (Read-Only): 현재 서버에는 공유 기억 충돌 해소 쓰기 API가 노출되어 있지 않습니다. 허위 해소 버튼을 제공하지 않으며, 각 Keeper의 원천 사실과 경합 주장을 나란히 비교할 수 있습니다.
             </div>
             ${world.activeConflicts.length === 0
               ? html`<div className="kn-section"><span className="dtable-absent">활성 메모리 충돌이 없습니다 (0).</span></div>`

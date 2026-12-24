@@ -52,7 +52,7 @@ describe('Settings: the one file that moves to another server', () => {
       ok: true,
       bundle,
       secret_places: [{ kind: 'provider_inline_key', provider: 'fixture' }],
-      lock_warnings: [],
+      lock_warnings: ['the lock was not released'],
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input).replace('/api/v1/settings/transfer/', '')
@@ -123,6 +123,7 @@ describe('Settings: the one file that moves to another server', () => {
     expect(readMoveFile(await downloaded[0]!.text())).toEqual({ settings: bundle, secrets: SEALED })
     const openSecrets = [...container.querySelectorAll('details')].find((one) => one.textContent?.includes('runtime.toml 의 fixture 키'))
     expect(openSecrets?.open).toBe(true)
+    expect(container.textContent).toContain('the lock was not released')
     expect(container.textContent).toContain('keepers/someone.toml')
     expect(container.textContent).toContain('gone')
   })

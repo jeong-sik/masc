@@ -1673,7 +1673,7 @@ let test_stdio_forwards_external_credential () =
             ~expires_at_ms:None
         with
         | Ok pat -> Authz_credential_token.Pat.to_string pat
-        | Error err -> Alcotest.fail ("issue read-only PAT failed: " ^ Authz_pat.error_to_string err)
+        | Error err -> Alcotest.fail ("issue read-only PAT failed: " ^ Authz_write.error_to_string err)
       in
       Alcotest.(check bool) "Read_state-only PAT can read resources/list over stdio" true
         (Yojson.Safe.Util.member "result" (execute ~auth_token:read_only_pat ()) <> `Null);

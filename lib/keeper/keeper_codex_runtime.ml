@@ -755,7 +755,7 @@ let turn_failure_to_provider_error error ~detail codex_error_info =
      candidate; the class names why in the candidate evidence. *)
   | Some Runtime_codex_app_server.Codex_error_info.Server_overloaded ->
     Llm_provider.Error.CapacityExhausted
-      { scope = Llm_provider.Error.CapacityProvider
+      { scope = Llm_provider.Http_client.Failure_scope_provider
       ; affected = [ provider ]
       ; retry_after = None
       ; detail

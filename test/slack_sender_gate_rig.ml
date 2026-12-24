@@ -164,7 +164,7 @@ let with_rig ?(on_lookup = fun () -> ()) f =
     (fun (person, account) ->
       match link fixture ~person ~account with
       | Ok (_ : Authz_types.Slack_link_id.t) -> ()
-      | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error))
+      | Error error -> failf "no link was written: %s" (Authz_write.error_to_string error))
     [ fixture.admin_user_id, "U0ADMIN1"; fixture.worker_user_id, "U0MEMBER1" ];
   ignore (F.register_slack_owner ~app_id:"AOWN" fixture ~keeper ~owner:fixture.admin_user_id ~team ~user:"U0ADMIN1");
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
@@ -356,7 +356,7 @@ let stop_the_log (rig : t) =
     (fun () ->
       match link rig.fixture ~person:rig.fixture.player_user_id ~account:"U0PLAYER1" with
       | Ok (_ : Authz_types.Slack_link_id.t) -> fail "the read-only log took the link"
-      | Error (_ : Authz_slack_link.error) -> ());
+      | Error (_ : Authz_write.error) -> ());
   match Authz_zone.read rig.fixture.zone with
   | Error (_ : Authz_zone.uncertain) -> ()
   | Ok (_ : Authz_zone.trusted) -> fail "the zone still trusts its state with the log stopped"
@@ -390,7 +390,7 @@ let grant_guest ?(draw = "guest-grant-1") (rig : t) subject =
       ~subject ~draw:(fun () -> draw)
   with
   | Ok grant_id -> Authz_types.Slack_guest_grant_id.to_string grant_id
-  | Error error -> failf "no grant was written: %s" (Authz_slack_guest.error_to_string error)
+  | Error error -> failf "no grant was written: %s" (Authz_write.error_to_string error)
 ;;
 
 let ignored_label = function

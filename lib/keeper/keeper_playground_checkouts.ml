@@ -60,16 +60,6 @@ let max_scanned_entries = 8_192
    checkout inline on an HTTP path, not this constant. *)
 let max_reported_checkouts = 32
 
-let file_kind_to_string : Unix.file_kind -> string = function
-  | S_REG -> "regular file"
-  | S_DIR -> "directory"
-  | S_CHR -> "character device"
-  | S_BLK -> "block device"
-  | S_LNK -> "symlink"
-  | S_FIFO -> "fifo"
-  | S_SOCK -> "socket"
-;;
-
 let strip_trailing_slash path =
   let n = String.length path in
   if n > 1 && path.[n - 1] = '/' then String.sub path 0 (n - 1) else path
@@ -288,7 +278,7 @@ let discover ~root =
                   }))))
   | Fs_compat.Exact_kind
       (Unix.(S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK) as kind) ->
-    Error (Root_not_directory { root; kind = file_kind_to_string kind })
+    Error (Root_not_directory { root; kind = Resource_requirement.kind_name kind })
 ;;
 
 let found = function

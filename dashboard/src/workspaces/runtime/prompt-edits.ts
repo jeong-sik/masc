@@ -43,11 +43,11 @@ function curatorRefreshNote(refresh: CuratorRefresh | null): string | null {
   if (refresh === null) return null
   switch (refresh.status) {
     case 'queued':
-      return 'Workspace Memory 큐레이터가 새 텍스트로 다시 읽도록 대기열에 넣었습니다.'
+      return '공유 기억 큐레이터가 새 텍스트로 다시 읽도록 대기열에 넣었습니다.'
     case 'no_owner':
-      return 'Workspace Memory 큐레이터를 맡은 Keeper 가 없어서 다시 읽기를 넣지 않았습니다.'
+      return '공유 기억 큐레이터를 맡은 Keeper 가 없어서 다시 읽기를 넣지 않았습니다.'
     case 'unavailable':
-      return `Workspace Memory 큐레이터 다시 읽기를 넣지 못했습니다: ${refresh.detail}`
+      return `공유 기억 큐레이터 다시 읽기를 넣지 못했습니다: ${refresh.detail}`
   }
 }
 

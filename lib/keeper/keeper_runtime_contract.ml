@@ -5,12 +5,6 @@ open Keeper_types_profile
 let current_task_id_opt (meta : keeper_meta) =
   Option.map Keeper_id.Task_id.to_string meta.current_task_id
 
-let backend_of_meta (meta : keeper_meta) =
-  match meta.sandbox_profile with
-  | Docker -> "docker"
-  | Micro_vm -> "microvm"
-  | Remote_ssh -> "remote_ssh"
-
 let string_opt_json = function
   | Some value when String.trim value <> "" -> `String value
   | _ -> `Null
@@ -159,7 +153,7 @@ let action_radius_json ~tool_name ~input ~duration_ms ?error
     ]
 
 let runtime_observability_contract_json (meta : keeper_meta) : Yojson.Safe.t =
-  let sandbox_target = backend_of_meta meta in
+  let sandbox_target = sandbox_profile_to_string meta.sandbox_profile in
   `Assoc
     [
       ("sandbox_profile", `String (sandbox_profile_to_string meta.sandbox_profile));

@@ -78,7 +78,8 @@ Claude Code·Codex 처럼 공식 클라이언트 세션을 이어 쓰는 런타�
 
 | 파일 | 호출하는 곳 | 자리 |
 |---|---|---|
-| `librarian.md` | `keeper_librarian_runtime.ml` — 턴 끝 기억 선별 | user (system 은 빈 문자열) |
+| `librarian.ask.md` | `librarian/librarian_ask.ml` — 대화에서 기억으로 남길 것과 지금 하는 일을 정리하기 | user (system 은 빈 문자열) |
+| `librarian.md` | `keeper_librarian_runtime.ml` — 아직 처리하지 않은 입력을 상황별로 묶기 | user (system 은 빈 문자열) |
 | `workspace_memory_curator.md` | `server/server_workspace_memory_curator.ml` — 공유 작업 공간 기억 합성 | system / user |
 | `workspace_memory_briefing.md` | 공유 기억 브리핑 서식 | 조립용 슬롯 |
 | `verification.md` | `task/anti_rationalization.ml` — Task 완료 검증 | system. 계약·증거·조회도구 슬롯이 본문에 끼워짐 |
@@ -126,7 +127,8 @@ Claude Code·Codex 처럼 공식 클라이언트 세션을 이어 쓰는 런타�
 | 파일 | 운영자용 키 |
 |---|---|
 | `keeper.md` | `keeper`, `keeper.worldview`, `keeper.identity`, `keeper.workspace` |
-| `librarian.md` | `librarian` |
+| `librarian.ask.md` | `librarian.ask` |
+| `librarian.md` | `librarian.working_context` |
 | `workspace_memory_curator.md` | `workspace_memory_curator` |
 | `verification.md` | `verification` |
 | `judge.md` | `judge.board`, `judge.effect` |

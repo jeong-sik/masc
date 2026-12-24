@@ -54,20 +54,6 @@ let parse_error_to_string = function
         (String.concat ", " all_memory_names)
   | Invalid_review reason -> "review: " ^ reason
 
-let value_kind = function
-  | Otoml.TomlString _ -> "string"
-  | Otoml.TomlInteger _ -> "integer"
-  | Otoml.TomlFloat _ -> "float"
-  | Otoml.TomlBoolean _ -> "boolean"
-  | Otoml.TomlOffsetDateTime _ -> "offset datetime"
-  | Otoml.TomlLocalDateTime _ -> "local datetime"
-  | Otoml.TomlLocalDate _ -> "local date"
-  | Otoml.TomlLocalTime _ -> "local time"
-  | Otoml.TomlArray _ -> "array"
-  | Otoml.TomlTable _ -> "table"
-  | Otoml.TomlInlineTable _ -> "inline table"
-  | Otoml.TomlTableArray _ -> "array of tables"
-
 let expect_string ~key = function
   | Otoml.TomlString s -> Ok s
   | ( Otoml.TomlInteger _
@@ -81,7 +67,7 @@ let expect_string ~key = function
     | Otoml.TomlTable _
     | Otoml.TomlInlineTable _
     | Otoml.TomlTableArray _ ) as other ->
-      Error (Not_a_string { key; got = value_kind other })
+      Error (Not_a_string { key; got = Otoml_strings.value_kind other })
 
 let expect_strings ~key = function
   | Otoml.TomlArray items ->
@@ -104,7 +90,7 @@ let expect_strings ~key = function
     | Otoml.TomlTable _
     | Otoml.TomlInlineTable _
     | Otoml.TomlTableArray _ ) as other ->
-      Error (Not_a_string_array { key; got = value_kind other })
+      Error (Not_a_string_array { key; got = Otoml_strings.value_kind other })
 
 let tools_of_names names =
   let rec loop acc = function

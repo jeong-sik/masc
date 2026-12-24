@@ -236,7 +236,7 @@ let issue_multi_account ~zone ~now_ms ~author ~config ~request ~body =
                          | Error err ->
                            refuse
                              Server_refusal.Code.(Play Not_saved)
-                             (Authz_player_credential.error_to_string err)
+                             (Authz_write.error_to_string err)
                          | Ok token ->
                            let raw_tok =
                              Authz_credential_token.Player_credential.to_string token
@@ -347,7 +347,7 @@ let revoke_multi_account ~zone ~author ~config ~by ~raw_name =
                     | Error err ->
                       refuse
                         Server_refusal.Code.(Play Not_deleted)
-                        (Authz_player_credential.error_to_string err)
+                        (Authz_write.error_to_string err)
                     | Ok () ->
                       ( `OK
                       , `Assoc

@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Writes one instrument of a SoundFont as a SoundFont of its own, so that a page
+;; gets a few megabytes and not the whole file.
+
+(library
+ (name masc_soundfont_instrument)
+ (public_name masc.soundfont_instrument)
+ (wrapped false)
+ (libraries masc.soundfont_reading_laws))

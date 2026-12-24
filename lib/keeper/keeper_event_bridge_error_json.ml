@@ -47,12 +47,6 @@ let serving_constraint_source_kind_to_wire = function
   | Llm_provider.Serving_constraint.Probe -> "probe"
 ;;
 
-let serving_constraint_confidence_to_wire = function
-  | Llm_provider.Serving_constraint.Low -> "low"
-  | Llm_provider.Serving_constraint.Medium -> "medium"
-  | Llm_provider.Serving_constraint.High -> "high"
-;;
-
 let serving_constraint_to_json
       (constraint_ : Llm_provider.Serving_constraint.t)
   =
@@ -66,7 +60,7 @@ let serving_constraint_to_json
     ; "source_ref", `String evidence.source_ref
     ; "checked_at_unix_s", `Int evidence.checked_at_unix_s
     ; "confidence",
-      `String (serving_constraint_confidence_to_wire evidence.confidence)
+      `String (Llm_provider.Serving_constraint.confidence_to_string evidence.confidence)
     ; "expires_at_unix_s", Json_util.int_opt_to_json evidence.expires_at_unix_s
     ]
 ;;
@@ -287,12 +281,7 @@ let core_config_error_fields = function
   | Agent_core.Error.CredentialUnavailable { provider_id; carrier } ->
     [ "variant", `String "credential_unavailable"
     ; "provider_id", `String provider_id
-    ; ( "carrier"
-      , `String
-          (match carrier with
-           | Agent_core.Error.InlineCredential -> "inline"
-           | Agent_core.Error.FileCredential -> "file"
-           | Agent_core.Error.UndeclaredCredential -> "undeclared") )
+    ; "carrier", `String (Agent_core.Error.credential_carrier_to_string carrier)
     ]
   | Agent_core.Error.InvalidConfig { field; detail } ->
     [ "variant", `String "invalid_config"
@@ -431,7 +420,7 @@ let core_provider_error_fields error =
       { scope; affected; retry_after; detail } ->
     [ "variant", `String "provider_capacity"
     ; "message", `String message
-    ; "capacity_scope", `String (Llm_provider.Error.capacity_scope_to_string scope)
+    ; "capacity_scope", `String (Llm_provider.Http_client.provider_failure_scope_to_string scope)
     ; "affected", Json_util.json_string_list affected
     ; "retry_after_s", retry_after_json retry_after
     ; "detail", `String detail

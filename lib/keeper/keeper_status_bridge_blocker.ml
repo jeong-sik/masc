@@ -285,7 +285,7 @@ let runtime_blocker_surface_of_failure_reason
          match phase with
          | None -> ""
          | Some phase ->
-           " during " ^ Keeper_provider_runtime_boundary.timeout_phase_label phase
+           " during " ^ Llm_provider.Http_client.timeout_phase_to_label phase
        in
        Some
          { blocker_class = Blocked_by_provider_runtime_error

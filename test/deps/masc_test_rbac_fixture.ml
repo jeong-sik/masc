@@ -135,7 +135,7 @@ let issue_session zone ~user_id ~draw =
     failwith
       (Printf.sprintf
          "Masc_test_rbac_fixture: session issue failed: %s"
-         (Authz_browser_session.error_to_string err))
+         (Authz_write.error_to_string err))
 ;;
 
 let register_operator_keeper_on zone name =
@@ -317,7 +317,7 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
             (Printf.sprintf
                "Masc_test_rbac_fixture: %s pat issue failed: %s"
                label
-               (Authz_pat.error_to_string err))
+               (Authz_write.error_to_string err))
       in
       let admin_pat = issue_pat ~label:"admin" admin_user_id in
       let worker_pat = issue_pat ~label:"worker" worker_user_id in
@@ -333,7 +333,7 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
           failwith
             (Printf.sprintf
                "Masc_test_rbac_fixture: service credential issue failed: %s"
-               (Authz_service_credential.error_to_string err))
+               (Authz_write.error_to_string err))
       in
       let player_credential =
         match
@@ -349,7 +349,7 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
           failwith
             (Printf.sprintf
                "Masc_test_rbac_fixture: player credential issue failed: %s"
-               (Authz_player_credential.error_to_string err))
+               (Authz_write.error_to_string err))
       in
       let unreachable ~url ~headers:_ =
         failwith (Printf.sprintf "Masc_test_rbac_fixture: unexpected network request to %s" url)
@@ -480,5 +480,5 @@ let issue_player_credential t ~player_name =
     failwith
       (Printf.sprintf
          "Masc_test_rbac_fixture: issue_player_credential failed: %s"
-         (Authz_player_credential.error_to_string err))
+         (Authz_write.error_to_string err))
 ;;

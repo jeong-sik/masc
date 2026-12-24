@@ -30,7 +30,7 @@ let class_of (err : Agent_core.Error.t) =
   | Agent_core.Error.Provider (Llm_provider.Error.ProviderUnavailable _) ->
     "provider:unavailable"
   | Agent_core.Error.Provider
-      (Llm_provider.Error.CapacityExhausted { scope = Llm_provider.Error.CapacityProvider; _ }) ->
+      (Llm_provider.Error.CapacityExhausted { scope = Llm_provider.Http_client.Failure_scope_provider; _ }) ->
     "provider:capacity"
   | Agent_core.Error.Provider (Llm_provider.Error.ParseError _) ->
     "provider:parse_error"

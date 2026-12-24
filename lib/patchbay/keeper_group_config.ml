@@ -39,20 +39,6 @@ let resolve_membership ~groups ~raw_group =
           | Some (Ok group) -> Member group
           | Some (Error err) -> Unreadable_group (id, err)))
 
-let toml_value_kind = function
-  | Otoml.TomlString _ -> "string"
-  | Otoml.TomlInteger _ -> "integer"
-  | Otoml.TomlFloat _ -> "float"
-  | Otoml.TomlBoolean _ -> "boolean"
-  | Otoml.TomlOffsetDateTime _ -> "offset datetime"
-  | Otoml.TomlLocalDateTime _ -> "local datetime"
-  | Otoml.TomlLocalDate _ -> "local date"
-  | Otoml.TomlLocalTime _ -> "local time"
-  | Otoml.TomlArray _ -> "array"
-  | Otoml.TomlTable _ -> "table"
-  | Otoml.TomlInlineTable _ -> "inline table"
-  | Otoml.TomlTableArray _ -> "array of tables"
-
 let expect_string ~field = function
   | Otoml.TomlString value -> Ok value
   | ( Otoml.TomlInteger _
@@ -69,7 +55,7 @@ let expect_string ~field = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be a string, got %s" field
-              (toml_value_kind other)))
+              (Otoml_strings.value_kind other)))
 
 let expect_integer ~field = function
   | Otoml.TomlInteger value -> Ok value
@@ -87,7 +73,7 @@ let expect_integer ~field = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be an integer, got %s" field
-              (toml_value_kind other)))
+              (Otoml_strings.value_kind other)))
 
 (* One list of ids, such as [[group].goals]: each entry trimmed, non-blank and
    named once. [field] is the key as a message names it, [noun] one entry. *)
@@ -138,7 +124,7 @@ let expect_id_list ~field ~validate = function
                 Error
                   (Invalid_schema
                      (Printf.sprintf "%s[%d] must be a string, got %s" field
-                        idx (toml_value_kind other))))
+                        idx (Otoml_strings.value_kind other))))
       in
       collect 0 [] items
   | ( Otoml.TomlString _
@@ -155,7 +141,7 @@ let expect_id_list ~field ~validate = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be an array of strings, got %s" field
-              (toml_value_kind other)))
+              (Otoml_strings.value_kind other)))
 
 let expect_table ~what = function
   | Otoml.TomlTable entries -> Ok entries
@@ -173,7 +159,7 @@ let expect_table ~what = function
       Error
         (Invalid_schema
            (Printf.sprintf "%s must be a table, got %s" what
-              (toml_value_kind other)))
+              (Otoml_strings.value_kind other)))
 
 (* RFC production-template D2: [[requires]] names what a member should be
    connected to. It holds [identity] only; an empty table, or no table, asks
@@ -421,7 +407,7 @@ let parse_toml ~id content =
       Error
         (Invalid_schema
            (Printf.sprintf "TOML root must be a table, got %s"
-              (toml_value_kind other)))
+              (Otoml_strings.value_kind other)))
 
 let quote_toml_string s =
   let buf = Buffer.create (String.length s + 2) in

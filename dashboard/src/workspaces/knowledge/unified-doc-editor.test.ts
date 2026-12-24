@@ -7,7 +7,8 @@ import { generateUuidV7 } from '../../api/artifact-drafts'
 import { authSession } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { ArtifactDraftEditor, SlashCommandMenu } from './unified-doc-editor'
+import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
+import { ArtifactDraftEditor, SlashCommandMenu, type DraftDirtyBlockMap } from './unified-doc-editor'
 
 const observerListeners = new Set<(frame: ObserverFrame) => void>()
 
@@ -2495,6 +2496,199 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           draft_revision: 1,
         },
       ])
+    })
+  })
+
+  describe('a save answered after its editor was left', () => {
+    const original = 'initial text'
+    const edited = 'first edit'
+
+    /**
+     * A one-block draft whose first save is taken by the server but answered only on `answer`.
+     * `merged`: the server merged another person's edit into that save.
+     * `conflict`: the first save is refused at once, and the one that resolves it is held.
+     */
+    function heldSaveDraft(kind: 'plain' | 'merged' | 'conflict') {
+      const merged = kind === 'merged'
+      const heldSave = kind === 'conflict' ? 2 : 1
+      const block = generateUuidV7()
+      const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+      const saves: { readonly expected: number; readonly text: string }[] = []
+      let rev = 0
+      let text = original
+      let answer: (() => void) | null = null
+      const full = () => ({
+        mode: 'full',
+        target,
+        base_publication: 1,
+        base_sha256: 'a'.repeat(64),
+        rev,
+        blocks: [{
+          id: block,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text }] },
+          rev,
+          edited_by: 'operator',
+          edited_at: '2026-12-01T10:00:00Z',
+        }],
+        content: text,
+        threads: [],
+        next_request_id: generateUuidV7(),
+      })
+      vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          const body = JSON.parse(String(init?.body)) as { expected: number; ops: { body: { text: string } }[] }
+          saves.push({ expected: body.expected, text: body.ops[0]!.body.text })
+          rev += 1
+          if (saves.length < heldSave) {
+            text = 'peer edit'
+            return Promise.resolve(jsonResponse({
+              status: 'conflict',
+              current_rev: rev,
+              conflicts: [{
+                block,
+                reason: {
+                  kind: 'overlap',
+                  hunks: [{ kind: 'changed', base: [original], ours: [edited], theirs: [text] }],
+                },
+              }],
+              merged: [],
+            }, 409))
+          }
+          const held = saves.length === heldSave
+          text = held && merged ? `${body.ops[0]!.body.text} and a peer` : body.ops[0]!.body.text
+          const response = jsonResponse({
+            status: 'saved',
+            rev,
+            blocks: full().blocks,
+            merged: held && merged ? [block] : [],
+            next_request_id: generateUuidV7(),
+          })
+          return held
+            ? new Promise<Response>((resolve) => { answer = () => resolve(response) })
+            : Promise.resolve(response)
+        }
+        if (url.includes('/api/v1/artifact-drafts')) return Promise.resolve(jsonResponse(full()))
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }))
+      return { block, saves, answer: () => answer!() }
+    }
+
+    function openEditor() {
+      return render(html`
+        <${ArtifactDraftEditor}
+          artifactId=${ART_ID}
+          artifactTitle="Left While Saving"
+          artifactRevision=${1}
+          initialDirtyBlocks=${unsavedArtifactEdits().get(ART_ID)}
+          onDirtyBlocksChange=${(blocks: DraftDirtyBlockMap, id: string) => keepArtifactEdits(id, blocks)}
+          onClose=${vi.fn()}
+          onNavigate=${vi.fn()}
+        />
+      `)
+    }
+
+    type View = ReturnType<typeof openEditor>
+    const input = async (view: View, block: string) =>
+      await view.findByTestId(`draft-block-input-${block}`) as HTMLTextAreaElement
+    const saveButton = (view: View) => view.getByTestId('artifact-draft-save-btn') as HTMLButtonElement
+    const save = async (view: View) => {
+      await waitFor(() => expect(saveButton(view).disabled).toBe(false))
+      fireEvent.click(saveButton(view))
+    }
+    const heldBase = (block: string) => unsavedArtifactEdits().get(ART_ID)?.[block]?.baseRev
+
+    afterEach(() => forgetArtifactEdits(ART_ID))
+
+    it('sends text put back after coming back on top of that save', async () => {
+      const draft = heldSaveDraft('plain')
+      const left = openEditor()
+      fireEvent.input(await input(left, draft.block), { target: { value: edited } })
+      await save(left)
+      await waitFor(() => expect(draft.saves).toHaveLength(1))
+      left.unmount()
+
+      const back = openEditor()
+      fireEvent.input(await input(back, draft.block), { target: { value: original } })
+      // Sent now, it would name the revision before that save and lose to it.
+      expect(saveButton(back).disabled).toBe(true)
+      draft.answer()
+      await waitFor(() => expect(heldBase(draft.block)).toBe(1))
+      await save(back)
+      await waitFor(() => expect(draft.saves).toHaveLength(2))
+      expect(draft.saves[1]).toEqual({ expected: 1, text: original })
+    })
+
+    it('clears the edit in the editor opened since, once its text is the server\'s', async () => {
+      const draft = heldSaveDraft('plain')
+      const left = openEditor()
+      fireEvent.input(await input(left, draft.block), { target: { value: edited } })
+      await save(left)
+      await waitFor(() => expect(draft.saves).toHaveLength(1))
+      left.unmount()
+
+      const back = openEditor()
+      await input(back, draft.block)
+      draft.answer()
+      await waitFor(() => expect(unsavedArtifactEdits().has(ART_ID)).toBe(false))
+      expect((await input(back, draft.block)).value).toBe(edited)
+    })
+
+    it('sends text typed after the save, then left, on top of that save', async () => {
+      const draft = heldSaveDraft('plain')
+      const left = openEditor()
+      const box = await input(left, draft.block)
+      fireEvent.input(box, { target: { value: edited } })
+      await save(left)
+      await waitFor(() => expect(draft.saves).toHaveLength(1))
+      fireEvent.input(box, { target: { value: original } })
+      left.unmount()
+      draft.answer()
+      await waitFor(() => expect(heldBase(draft.block)).toBe(1))
+
+      const back = openEditor()
+      expect((await input(back, draft.block)).value).toBe(original)
+      await save(back)
+      await waitFor(() => expect(draft.saves).toHaveLength(2))
+      expect(draft.saves[1]).toEqual({ expected: 1, text: original })
+    })
+
+    it('sends text put back while a conflict was being resolved on top of that save', async () => {
+      const draft = heldSaveDraft('conflict')
+      const left = openEditor()
+      fireEvent.input(await input(left, draft.block), { target: { value: edited } })
+      await save(left)
+      fireEvent.click(await left.findByTestId('conflict-resolve-retry-btn'))
+      await waitFor(() => expect(draft.saves).toHaveLength(2))
+      expect(draft.saves[1]).toEqual({ expected: 1, text: edited })
+      fireEvent.input(await input(left, draft.block), { target: { value: original } })
+      left.unmount()
+      draft.answer()
+      await waitFor(() => expect(heldBase(draft.block)).toBe(2))
+
+      const back = openEditor()
+      await save(back)
+      await waitFor(() => expect(draft.saves).toHaveLength(3))
+      expect(draft.saves[2]).toEqual({ expected: 2, text: original })
+    })
+
+    it('keeps the revision of a block another person\'s edit was merged into', async () => {
+      const draft = heldSaveDraft('merged')
+      const left = openEditor()
+      fireEvent.input(await input(left, draft.block), { target: { value: edited } })
+      await save(left)
+      await waitFor(() => expect(draft.saves).toHaveLength(1))
+      left.unmount()
+
+      const back = openEditor()
+      fireEvent.input(await input(back, draft.block), { target: { value: `${edited}, longer` } })
+      draft.answer()
+      await back.findByTestId(`remote-edit-banner-${draft.block}`)
+      await save(back)
+      await waitFor(() => expect(draft.saves).toHaveLength(2))
+      expect(draft.saves[1]).toEqual({ expected: 0, text: `${edited}, longer` })
     })
   })
 })

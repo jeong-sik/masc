@@ -22,27 +22,17 @@ export function arithmetic(path) {
 }
 
 export class Player {
-  constructor(module, rate) {
-    this.rules = musicRules.player(rate)
+  constructor(module, bytes, rate) {
+    const font = musicRules.read(bytes)
+    if (font.refused) throw new Error(font.refused)
+    this.rules = font.player(rate)
     if (this.rules.refused) throw new Error(this.rules.refused)
     this.wasm = new WebAssembly.Instance(module).exports
-    this.sound = this.wasm.sound_new(rate)
-  }
-
-  /** Takes all instruments that the messages ask for from one font. */
-  prepare(bytes, messages) {
-    const font = this.rules.read(bytes)
-    if (font.refused) throw new Error(font.refused)
     const samples = this.wasm.samples_new(font.soundSize)
     new Uint8Array(this.wasm.memory.buffer, samples, 2 * font.soundSize).set(
       bytes.subarray(font.soundAt, font.soundAt + 2 * font.soundSize),
     )
-    const sound = this.wasm.sound_add(this.sound, samples, font.soundSize)
-    const uses = musicRules.uses()
-    for (const message of messages) uses.hear(...message)
-    for (const [bank, program] of uses.list()) {
-      for (const step of font.prepare(sound, bank, program)) this.follow(step())
-    }
+    this.sound = this.wasm.sound_new(samples, font.soundSize, rate)
   }
 
   follow(orders) {

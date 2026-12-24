@@ -1,8 +1,7 @@
 //! A sound that is heard again later.
 
-/// The loudest value of a recording is 32768. Below this, 180 dB under it, there
-/// is nothing left to hear.
-const NOTHING: f32 = 32768. * 1e-9;
+/// Below this, 180 dB under full scale, there is nothing left to hear.
+const NOTHING: f32 = 1e-9;
 
 pub struct Line {
     values: Vec<f32>,

@@ -13,8 +13,8 @@ type error =
   | Zone_not_opened of Authz_zone.open_error
   | Service_id_invalid of Authz_id.error
   | Credential_id_invalid of Authz_id.error
-  | Not_issued of Authz_service_credential.error
-  | Not_revoked of Authz_service_credential.error
+  | Not_issued of Authz_write.error
+  | Not_revoked of Authz_write.error
       (** The log has no credential of this id, or it is revoked already. *)
 
 val error_to_string : error -> string

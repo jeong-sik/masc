@@ -72,13 +72,7 @@ let memory_os_dashboard_json ~(config : Workspace.config) ~keeper_id =
       , snapshot.revision
       , Some snapshot.updated_at
       , `Assoc
-          [ ( "kind"
-            , `String
-                (match source.kind with
-                 | Keeper_memory_os_current.Librarian -> "librarian"
-                 | Keeper_memory_os_current.Explicit_write -> "explicit_write"
-                 | Keeper_memory_os_current.Explicit_retract ->
-                   "explicit_retract") )
+          [ "kind", `String (Keeper_memory_os_current.source_kind_to_string source.kind)
           ; "trace_id", `String source.trace_id
           ] )
   in

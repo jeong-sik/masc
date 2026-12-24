@@ -144,7 +144,7 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
         answerEvent.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
       }}>답변 당시 버전으로 이동</button>
     `}
-    <ol className="kpt-formation-timeline" role="list" aria-label="월드 메모리 형성 연대기">
+    <ol className="kpt-formation-timeline" role="list" aria-label="공유 기억 형성 연대기">
       ${read.history.events.map(event => {
         const { seq, revision, instant, action, keeperId, claim, sourceAvailable } = event
         const day = formationDay(instant)
@@ -194,7 +194,7 @@ export function WorldFactActions({ source, claimId }: {
       <button type="button" className="btn-ghost kpt-formation-trigger"
         aria-expanded=${open} aria-controls=${regionId} aria-describedby=${claimId} onClick=${() => setOpen(!open)}
       >${LABEL}</button>
-      <a className="kpt-formation-trigger" href=${href} aria-describedby=${claimId}>현재 월드 메모리에서 같은 기록 보기</a>
+      <a className="kpt-formation-trigger" href=${href} aria-describedby=${claimId}>현재 공유 기억에서 같은 기록 보기</a>
     </div>
     <div id=${regionId} hidden=${!open} role="region" aria-label=${LABEL} aria-describedby=${claimId}>
       ${open && html`<${WorldHistoryReadout} source=${source} />`}

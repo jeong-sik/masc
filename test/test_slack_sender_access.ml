@@ -56,7 +56,7 @@ let proof account =
 let link (t : F.t) ~person ~account =
   match Authz_slack_link.link t.zone ~person ~draw:(fun () -> "link-" ^ String.lowercase_ascii account) (Slack_account.of_id_token (proof account)) with
   | Ok (_ : Authz_types.Slack_link_id.t) -> ()
-  | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error)
+  | Error error -> failf "no link was written: %s" (Authz_write.error_to_string error)
 ;;
 
 let commit (t : F.t) ~author ~kind body =
@@ -260,7 +260,7 @@ let grant ?(generation = "grant-") (t : F.t) ~author ~keeper subject =
       ~subject ~draw:(fun () -> generation ^ keeper)
   with
   | Ok (_ : Authz_types.Slack_guest_grant_id.t) -> ()
-  | Error error -> failf "no grant was written: %s" (Authz_slack_guest.error_to_string error)
+  | Error error -> failf "no grant was written: %s" (Authz_write.error_to_string error)
 ;;
 
 let person_subject account =
@@ -604,7 +604,7 @@ let an_unlink_while_the_message_waits_stops_the_turn () =
          (get (Authz_types.Slack_link_id.of_string "link-u0member1"))
      with
      | Ok () -> ()
-     | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
+     | Error error -> failf "the unlink was refused: %s" (Authz_write.error_to_string error));
     check string "unlinked before it started" "refused" (turn_owner ~route person_keeper))
 ;;
 
@@ -624,7 +624,7 @@ let a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper () =
          (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ person_keeper)))
      with
      | Ok () -> ()
-     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+     | Error error -> failf "the revoke was refused: %s" (Authz_write.error_to_string error));
     check string "the grant revoked before the turn" "refused"
       (turn_owner ~route:initial person_keeper))
 ;;
@@ -649,7 +649,7 @@ let an_operator_keeper_s_turn_reads_its_writer () =
          (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ operator_keeper)))
      with
      | Ok () -> ()
-     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+     | Error error -> failf "the revoke was refused: %s" (Authz_write.error_to_string error));
     check string "the guest's grant revoked before the turn" "refused"
       (turn_owner ~route:initial operator_keeper))
 ;;
@@ -872,7 +872,7 @@ let a_guest_answer_is_bound_to_its_original_grant () =
     (match Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
              (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ keeper))) with
      | Ok () -> ()
-     | Error error -> fail (Authz_slack_guest.error_to_string error));
+     | Error error -> fail (Authz_write.error_to_string error));
     check bool "revoked" false (post route A.may_post_guest_reply);
     check bool "no more stops" false (Option.is_some (stop guest));
     invite "next-";
@@ -1830,6 +1830,38 @@ let the_console_works_for_the_operator_only_without_accounts () =
     check string "accounts off" "operator" (fleet_principal ~input_speaker:dashboard ()))
 ;;
 
+(* A disable the store gave up holds its person: the log still calls them
+   active, and the message they left waiting works for nobody. *)
+let a_held_person_works_for_nobody () =
+  skip_for_superuser ();
+  with_installation (fun t ->
+    let dashboard = Keeper_input_speaker.Person Keeper_input_speaker.Owner in
+    let principal () =
+      fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ()
+    in
+    check string "before the disable" (person t.worker_user_id) (principal ());
+    let t =
+      blocked t (fun t ->
+        Result.is_ok
+          (Authz_zone.commit t.zone
+             { Authz_zone.author =
+                 Authz_records.Author.Authenticated (Authz_types.Principal.Human t.admin_user_id)
+             ; kind = Authz_record.Kind.Principal
+             ; body =
+                 get
+                   (Authz_principal_event.to_body
+                      (Authz_principal_event.Disabled { user_id = t.worker_user_id }))
+             }))
+    in
+    Runtime_account_access.For_testing.with_published
+      (Runtime_account_access.Multi_account
+         { zone = t.zone
+         ; base_path = t.base_path
+         ; now = (fun () -> Float.of_int (t.now_ms ()) /. 1000.)
+         })
+      (fun () -> check string "while the disable is held" "nobody" (principal ())))
+;;
+
 (* The dashboard person rides in the durable operation, so the turn reads
    the person the route verified when it opens, after a restart too. Only a
    dashboard message names one: an agent session's message does not. *)
@@ -1905,7 +1937,7 @@ let a_resume_works_for_the_turn_it_continues () =
          (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))
      with
      | Ok () -> ()
-     | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
+     | Error error -> failf "the unlink was refused: %s" (Authz_write.error_to_string error));
     check string "the Admin unlinked before the resume" "refused" (resume_admin ()))
 ;;
 
@@ -1978,6 +2010,7 @@ let () =
       , [ test_case "who spoke" `Quick the_speaker_decides_the_principal
         ; test_case "a Slack turn" `Quick a_slack_turn_works_for_the_linked_person
         ; test_case "the console" `Quick the_console_works_for_the_operator_only_without_accounts
+        ; test_case "a held person" `Quick a_held_person_works_for_nobody
         ; test_case "the dashboard person in the operation" `Quick
             the_dashboard_sender_travels_with_the_operation
         ; test_case "a resume" `Quick a_resume_works_for_the_turn_it_continues

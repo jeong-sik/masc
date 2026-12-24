@@ -150,24 +150,11 @@ let state_answer ~text = function
 ;;
 
 let error_answer error =
-  let text = Authz_slack_guest.error_to_string error in
-  match error with
-  | Authz_slack_guest.Commit_failed (Authz_zone.Refused refusal) -> state_answer ~text refusal
-  | Authz_slack_guest.Id_not_drawn (_ : Authz_id.error)
-  | Authz_slack_guest.Body_not_built (_ : Authz_body.error)
-  | Authz_slack_guest.Commit_failed (Authz_zone.Record_not_built _ | Authz_zone.Log_holds_records _)
-    -> R.Internal_error_500, text
-  | Authz_slack_guest.Commit_failed
-      ( Authz_zone.Store_stopped _
-      | Authz_zone.Log_stopped _
-      | Authz_zone.Uncertain _
-      | Authz_zone.Store_holds_no_answer
-      | Authz_zone.Store_entry_refused _
-      | Authz_zone.Abort_not_confirmed _
-      | Authz_zone.Settlement_not_written _
-      | Authz_zone.Intent_not_written _
-      | Authz_zone.Record_not_appended _
-      | Authz_zone.Answer_not_written _ ) -> R.Service_unavailable_503, text
+  let text = Authz_write.error_to_string error in
+  match Authz_write.cause error with
+  | Authz_write.State_refused refusal -> state_answer ~text refusal
+  | Authz_write.Not_built -> R.Internal_error_500, text
+  | Authz_write.Zone_unavailable -> R.Service_unavailable_503, text
 ;;
 
 let failed error =
@@ -286,11 +273,7 @@ let connection_name = function
 let listed t state id status (grant_id, { Gs.engine_name; subject }) =
   match subject with
   | E.By_code { team_id; slack_user_id; owner_link } when Authz_record.Hash.equal owner_link id ->
-    let pending =
-      match S.revocation state (Authz_records.Subject.Slack_guest_grant grant_id) with
-      | Authz_records.Revocation_state.Pending -> true
-      | Authz_records.Revocation_state.Not_pending -> false
-    in
+    let pending = S.is_held state (Authz_records.Subject.Slack_guest_grant grant_id) in
     let guest =
       { keeper_name = Engine_name.to_string engine_name; grant_id
       ; sender_team_id = Slack_team_id.to_string team_id

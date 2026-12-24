@@ -5,15 +5,10 @@ use masc_sound::sound::Sound;
 
 const RATE: f32 = 44100.;
 const SAMPLES: usize = 400;
-const SOUND: i32 = 1;
 
 fn sound() -> Sound {
     let wave = |i: usize| (8000. * (i as f32 / 20. * std::f32::consts::TAU).sin()) as i16;
-    let mut sound = Sound::new(RATE);
-    // The recordings here are in the second one.
-    assert_eq!(sound.add(vec![0; 10]), 0);
-    assert_eq!(sound.add((0..SAMPLES).map(wave).collect()), SOUND as usize);
-    sound
+    Sound::new((0..SAMPLES).map(wave).collect(), RATE)
 }
 
 fn order(kind: i32, words: &[i32]) -> Vec<i32> {
@@ -23,25 +18,13 @@ fn order(kind: i32, words: &[i32]) -> Vec<i32> {
 /// Recording `which`, from 0 to `last`, of which the part from 100 to `to` goes
 /// round.
 fn learn(which: i32, last: i32, to: i32) -> Vec<i32> {
-    learn_moved(which, last, to, &[])
-}
-/// The same, with controllers that move its settings.
-fn learn_moved(which: i32, last: i32, to: i32, movers: &[[i32; 5]]) -> Vec<i32> {
-    learn_from(SOUND, which, last, to, movers)
-}
-fn learn_from(sound: i32, which: i32, last: i32, to: i32, movers: &[[i32; 5]]) -> Vec<i32> {
     let mut settings = [0; SETTINGS];
     settings[8] = 13500; // the filter lets everything through
     settings[46] = -1; // the key that was struck is the one that sounds
     settings[56] = 100; // a semitone for each key
     order(
         1,
-        &[
-            &[which, sound, 0, last, 1, 100, to, 44100, 60, 0],
-            &settings[..],
-            &movers.concat(),
-        ]
-        .concat(),
+        &[&[which, 0, last, 1, 100, to, 44100, 60, 0], &settings[..]].concat(),
     )
 }
 fn line(which: i32) -> Vec<i32> {
@@ -90,9 +73,6 @@ fn wrong_orders_stop_the_sound_and_say_why() {
         (learn(1, 0, 400), Trouble::Outside),
         (learn(1, 400, 401), Trouble::Outside),
         (learn(1, 400, 100), Trouble::Outside),
-        (learn_from(0, 1, 400, 400, &[]), Trouble::Outside),
-        (learn_from(2, 1, 400, 400, &[]), Trouble::Outside),
-        (learn_from(-1, 1, 400, 400, &[]), Trouble::NotAnOrder),
         (begin(8, 0, 1), Trouble::NoRecording),
         (begin(8, 1, 0), Trouble::NoLine),
         (begin(7, 0, 0), Trouble::SoundsAlready),
@@ -127,18 +107,11 @@ impl Chance {
 
 #[test]
 fn whatever_is_said_the_sound_stays_a_number() {
-    // The velocity moves the pitch and the volume, and the wheel the cutoff.
-    let movers = [
-        [2, 51, 12, 0, 0],
-        [1282, 48, 960, 0, 0],
-        [129, 8, -2400, 0, 2],
-    ];
     let mut chance = Chance(20261224);
     let mut followed = 0;
     for _ in 0..3000 {
         let mut sound = sound();
-        let learnt = learn_moved(0, 400, 400, &movers);
-        let mut words = [learnt, line(0), begin(1, 0, 0)].concat();
+        let mut words = [learn(0, 400, 400), line(0), begin(1, 0, 0)].concat();
         for _ in 0..chance.below(4) {
             let at = chance.below(words.len() as u32) as usize;
             words[at] = match chance.below(5) {

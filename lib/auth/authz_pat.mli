@@ -10,17 +10,6 @@
     C4-10 call these; the request gate of C4-8 calls {!authenticate}. Whether
     the scope lets a request through is for {!Authz_decision}. *)
 
-type error =
-  | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not a PAT id. *)
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
-
-val error_to_string : error -> string
-
-(** How many ids {!issue} draws before it gives up: an id that the snapshot
-    already names is drawn again. *)
-val attempts : int
-
 (** Issues a PAT for [user_id], who asked for it, with the scope and the expiry
     they chose. [draw ()] gives the PAT id. *)
 val issue
@@ -29,7 +18,7 @@ val issue
   -> draw:(unit -> string)
   -> scope:Authz_types.Authorization_scope.t
   -> expires_at_ms:int option
-  -> (Authz_credential_token.Pat.t, error) result
+  -> (Authz_credential_token.Pat.t, Authz_write.error) result
 
 (** What a PAT acts as. [pat_scope] is the scope of the PAT, with its expiry in
     seconds since the epoch, as {!Authz_decision} reads it. *)
@@ -69,4 +58,4 @@ val revoke
   :  Authz_zone.t
   -> user_id:Authz_types.User_id.t
   -> Authz_types.Pat_id.t
-  -> (unit, error) result
+  -> (unit, Authz_write.error) result

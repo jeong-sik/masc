@@ -6,18 +6,19 @@ module Font = Soundfont_reading_laws
 module Notes = Music_notes_laws
 module Stages = Music_stages_laws
 
-(* Which recordings an instrument has is found before the music that uses it
-   plays. Instruments can come from several fonts. The numbers of their
-   recordings go on from one to the next. *)
+(* Which recordings a channel can play is found once for each preset. Their
+   numbers go on from preset to preset. *)
 type t = {
+  font : Font.font;
   rate : int;
   presets : (int * int, (int * Font.recording) list) Hashtbl.t;
   recordings : (int, Font.recording) Hashtbl.t;
   mutable state : Notes.state;
 }
 
-let make rate =
+let make font rate =
   {
+    font;
     rate;
     presets = Hashtbl.create 16;
     recordings = Hashtbl.create 256;
@@ -43,7 +44,7 @@ let tone t key r = Stages.lengths_of t.rate key (shape r tone_settings)
 
 let order kind words = kind :: List.length words :: words
 
-let learn sound (which, (r : Font.recording)) =
+let learn (which, (r : Font.recording)) =
   let way, turn_from, turn_at =
     match r.around with
     | Font.Never -> (0, 0, 0)
@@ -54,7 +55,7 @@ let learn sound (which, (r : Font.recording)) =
     [ m.source; m.target; m.amount; m.scaled_by; m.transform ]
   in
   order 1
-    ([ which; sound; r.first; r.last; way; turn_from; turn_at; r.rate; r.root_key; r.root_tuning ]
+    ([ which; r.first; r.last; way; turn_from; turn_at; r.rate; r.root_key; r.root_tuning ]
     @ r.values
     @ List.concat_map mover r.moves)
 
@@ -94,56 +95,29 @@ let words t = function
 
 (* ---- What is asked ---- *)
 
-(* The recordings of a preset, each on its own. One comes from a zone of the
-   preset and a zone of the instrument there, so a font with only these two has
-   only that one. *)
-let one_by_one (font : Font.font) (preset : Font.preset) =
-  List.concat_map
-    (fun (which, zone) ->
-      match List.nth_opt font.instruments which with
-      | None -> []
-      | Some instrument ->
-          let parts = { preset.parts with single = [ (0, zone) ] } in
-          List.map
-            (fun recording ->
-              let instruments = [ { instrument with Font.single = [ recording ] } ] in
-              fun () -> Font.recordings { font with instruments } { preset with parts })
-            instrument.single)
-    preset.parts.single
+(* The recordings of a preset, and the orders that teach them, the first time. *)
+let recordings_for t bank program =
+  match Hashtbl.find_opt t.presets (bank, program) with
+  | Some known -> (known, [])
+  | None ->
+      let found =
+        match Font.preset_for t.font bank program with
+        | None -> []
+        | Some preset ->
+            Font.numbered (Hashtbl.length t.recordings)
+              (Font.recordings t.font preset)
+      in
+      List.iter (fun (which, r) -> Hashtbl.replace t.recordings which r) found;
+      Hashtbl.replace t.presets (bank, program) found;
+      (found, List.concat_map learn found)
 
-(* From now on [font] gives the instrument. The arithmetic has the samples of the
-   font as [sound]. Each step gives the orders that teach a recording. They are
-   many, and an audio thread has no time for all of them at once. The instrument
-   is there after the last step. *)
-let prepare t font sound bank program =
-  let found = ref [] in
-  let teach find () =
-    let learned = Font.numbered (Hashtbl.length t.recordings) (find ()) in
-    List.iter (fun (which, r) -> Hashtbl.replace t.recordings which r) learned;
-    found := List.rev_append learned !found;
-    List.concat_map (learn sound) learned
-  in
-  let finish () =
-    Hashtbl.replace t.presets (bank, program) (List.rev !found);
-    []
-  in
-  let all =
-    match Font.preset_for font bank program with
-    | None -> []
-    | Some preset -> List.map teach (one_by_one font preset)
-  in
-  all @ [ finish ]
-
-(* A song asked for an instrument that nobody prepared: its bank and program. *)
-exception Not_prepared of int * int
+let prepare t bank program = snd (recordings_for t bank program)
 
 let hear t port status first second =
+  let learned = ref [] in
   let takes bank program key velocity =
-    let known =
-      match Hashtbl.find_opt t.presets (bank, program) with
-      | Some known -> known
-      | None -> raise (Not_prepared (bank, program))
-    in
+    let known, taught = recordings_for t bank program in
+    learned := taught;
     List.map
       (fun (which, (r : Font.recording)) ->
         {
@@ -163,7 +137,7 @@ let hear t port status first second =
       t.state
   in
   t.state <- state;
-  List.concat_map (words t) orders
+  !learned @ List.concat_map (words t) orders
 
 let told t (orders, state) =
   t.state <- state;
@@ -180,22 +154,6 @@ let hear_silently state port status first second =
     state
 
 let take_up t moment = told t (Notes.take_up moment t.state)
-
-(* The instruments that a song asks for, whatever a font has. No note is kept:
-   which instrument the next one asks for does not depend on them. *)
-let uses seen state port status first second =
-  let takes bank program _ _ =
-    Hashtbl.replace seen (bank, program) ();
-    []
-  in
-  let _, state =
-    Notes.hear
-      { Notes.takes; cut_fades = 0 }
-      (port, status mod channels_of_a_port)
-      (Notes.read (status / channels_of_a_port) first second)
-      state
-  in
-  Notes.without_notes state
 
 (* ---- Fonts ---- *)
 

@@ -128,7 +128,7 @@ let sign_in zone ?invite identity =
 let session_for zone user_id =
   match Bs.issue zone ~user_id ~draw ~replaces:None with
   | Ok cookie -> cookie
-  | Error error -> Alcotest.failf "no session: %s" (Bs.error_to_string error)
+  | Error error -> Alcotest.failf "no session: %s" (Authz_write.error_to_string error)
 ;;
 
 let instant_of_ms ms =
@@ -335,7 +335,7 @@ let sign_out t cookie =
      | Ok { Bs.user_id; session_id; expires_at_ms = _ } ->
        (match Bs.sign_out t.zone ~user_id session_id with
         | Ok () -> ()
-        | Error error -> Alcotest.fail (Bs.error_to_string error)))
+        | Error error -> Alcotest.fail (Authz_write.error_to_string error)))
 ;;
 
 (* ---- the cases ---- *)
@@ -799,7 +799,7 @@ let a_session_whose_revocation_is_pending_links_nothing () =
       (fun () ->
         match Bs.sign_out t.zone ~user_id:t.admin_id (Bs.Cookie.session_id t.admin) with
         | Ok () -> Alcotest.fail "the read-only log took the record"
-        | Error (_ : Bs.error) -> ());
+        | Error (_ : Authz_write.error) -> ());
     let zone =
       match
         Z.open_at_start
@@ -1000,7 +1000,7 @@ let sent_by t ~team_id ~user_id link_code =
   | Some { Slack_account.Link_codes.person; account } ->
     (match Authz_slack_link.link t.zone ~person ~draw:(fun () -> "link-by-code") account with
      | Ok (_ : Slack_link_id.t) -> true
-     | Error error -> Alcotest.failf "the link was refused: %s" (Authz_slack_link.error_to_string error))
+     | Error error -> Alcotest.failf "the link was refused: %s" (Authz_write.error_to_string error))
 ;;
 
 let a_code_links_the_sender_to_the_person_who_took_it () =

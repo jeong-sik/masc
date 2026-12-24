@@ -35,8 +35,5 @@ let method0 f = Js.callback_with_arity 1 (fun () -> answer f)
 let method1 f = Js.callback_with_arity 1 (fun a -> answer (fun () -> f a))
 let method2 f = Js.callback_with_arity 2 (fun a b -> answer (fun () -> f a b))
 
-let method3 f =
-  Js.callback_with_arity 3 (fun a b c -> answer (fun () -> f a b c))
-
 let method4 f =
   Js.callback_with_arity 4 (fun a b c d -> answer (fun () -> f a b c d))

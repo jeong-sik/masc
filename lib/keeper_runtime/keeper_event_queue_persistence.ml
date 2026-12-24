@@ -91,12 +91,20 @@ type transition = State.transition =
 type transition_receipt = State.transition_receipt
 type outbox_entry = State.outbox_entry
 
+type followup_stage = [ `Checkpoint | `Wal_compaction | `Projection ]
+
+let followup_stage_to_string : followup_stage -> string = function
+  | `Checkpoint -> "checkpoint"
+  | `Wal_compaction -> "wal_compaction"
+  | `Projection -> "projection"
+;;
+
 type transition_result =
   | Transition_applied of transition_receipt
   | Transition_already_applied of transition_receipt
   | Transition_committed_followup_failed of
       { receipt : transition_receipt
-      ; stage : [ `Checkpoint | `Wal_compaction | `Projection ]
+      ; stage : followup_stage
       ; detail : string
       }
 

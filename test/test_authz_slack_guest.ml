@@ -51,20 +51,20 @@ let drawing values =
 let grant ?(draw = drawing [ "guest-1" ]) ?(subject = person) (t : F.t) ~author ~keeper =
   match G.grant t.zone ~author ~engine_name:keeper ~subject ~draw with
   | Ok grant_id -> grant_id
-  | Error error -> Alcotest.failf "no grant was written: %s" (G.error_to_string error)
+  | Error error -> Alcotest.failf "no grant was written: %s" (Authz_write.error_to_string error)
 ;;
 
 let revoke (t : F.t) ~author grant_id =
   match G.revoke t.zone ~author grant_id with
   | Ok () -> ()
-  | Error error -> Alcotest.failf "the revocation was refused: %s" (G.error_to_string error)
+  | Error error -> Alcotest.failf "the revocation was refused: %s" (Authz_write.error_to_string error)
 ;;
 
 (* The reason the state gave, or a failure for anything else. *)
 let state_refusal = function
   | Ok (_ : unit) -> Alcotest.fail "the zone took the record"
-  | Error (G.Commit_failed (Z.Refused refusal)) -> Authz_state.refusal_to_string refusal
-  | Error error -> Alcotest.failf "another error: %s" (G.error_to_string error)
+  | Error (Authz_write.Commit_failed (Z.Refused refusal)) -> Authz_state.refusal_to_string refusal
+  | Error error -> Alcotest.failf "another error: %s" (Authz_write.error_to_string error)
 ;;
 
 let granted_refusal result = state_refusal (Result.map (fun (_ : Slack_guest_grant_id.t) -> ()) result)
@@ -306,7 +306,7 @@ let a_held_person_is_no_granter () =
         ~draw:(drawing [ "guest-1" ])
     with
     | Ok (_ : Slack_guest_grant_id.t) -> Alcotest.fail "the zone took a held person's grant"
-    | Error (_ : G.error) -> ())
+    | Error (_ : Authz_write.error) -> ())
 ;;
 
 let a_taken_id_is_drawn_again () =
@@ -326,7 +326,7 @@ let a_taken_id_is_drawn_again () =
             ~subject:channel
             ~draw:(drawing [ "guest-1"; "guest-1"; "guest-1" ])));
     match G.grant t.zone ~author:t.worker_user_id ~engine_name:workers ~subject:channel ~draw:(drawing [ "" ]) with
-    | Error (G.Id_not_drawn Authz_id.Empty) -> ()
+    | Error (Authz_write.Id_not_drawn Authz_id.Empty) -> ()
     | Ok _ | Error _ -> Alcotest.fail "an empty id was not refused")
 ;;
 

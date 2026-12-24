@@ -60,10 +60,7 @@ let dispatch_credential_error_to_string = function
     Printf.sprintf
       "provider %S declares an unavailable %s credential"
       provider_id
-       (match carrier with
-       | Agent_core.Error.InlineCredential -> "inline"
-       | Agent_core.Error.FileCredential -> "file"
-       | Agent_core.Error.UndeclaredCredential -> "undeclared")
+      (Agent_core.Error.credential_carrier_to_string carrier)
   | Undeclared_credential { provider_id } ->
     undeclared_credential_detail ~provider_id
   | Missing_credential_selection {provider_id} ->

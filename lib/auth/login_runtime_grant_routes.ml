@@ -149,25 +149,11 @@ let state_answer ~text = function
 ;;
 
 let error_answer error =
-  let text = Authz_runtime_grant.error_to_string error in
-  match error with
-  | Authz_runtime_grant.Commit_failed (Authz_zone.Refused refusal) -> state_answer ~text refusal
-  | Authz_runtime_grant.Id_not_drawn (_ : Authz_id.error)
-  | Authz_runtime_grant.Body_not_built (_ : Authz_body.error)
-  | Authz_runtime_grant.Commit_failed
-      (Authz_zone.Record_not_built _ | Authz_zone.Log_holds_records _) ->
-    R.Internal_error_500, text
-  | Authz_runtime_grant.Commit_failed
-      ( Authz_zone.Store_stopped _
-      | Authz_zone.Log_stopped _
-      | Authz_zone.Uncertain _
-      | Authz_zone.Store_holds_no_answer
-      | Authz_zone.Store_entry_refused _
-      | Authz_zone.Abort_not_confirmed _
-      | Authz_zone.Settlement_not_written _
-      | Authz_zone.Intent_not_written _
-      | Authz_zone.Record_not_appended _
-      | Authz_zone.Answer_not_written _ ) -> R.Service_unavailable_503, text
+  let text = Authz_write.error_to_string error in
+  match Authz_write.cause error with
+  | Authz_write.State_refused refusal -> state_answer ~text refusal
+  | Authz_write.Not_built -> R.Internal_error_500, text
+  | Authz_write.Zone_unavailable -> R.Service_unavailable_503, text
 ;;
 
 let failed error =

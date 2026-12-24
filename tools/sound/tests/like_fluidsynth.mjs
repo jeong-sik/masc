@@ -84,8 +84,7 @@ function fluidsynth(font, messages, blocks) {
 
 /** FluidSynth takes up messages between blocks, and lets them be heard one later. */
 function ours(module, font, messages, blocks) {
-  const player = new Player(module, RATE)
-  player.prepare(readFileSync(font), messages.map(([, ...message]) => [0, ...message]))
+  const player = new Player(module, readFileSync(font), RATE)
   const out = new Float32Array(2 * BLOCK * blocks)
   let next = 0
   for (let block = 0; block < blocks; block++) {

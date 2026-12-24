@@ -217,7 +217,7 @@ let test_person_side_table () =
              ~draw:(fun () -> "grant-alice")
          with
          | Ok (_ : Grant_id.t) -> ()
-         | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+         | Error error -> Alcotest.fail (Authz_write.error_detail error));
         make_keeper_with_optional_runtime
           zone
           ~user_id

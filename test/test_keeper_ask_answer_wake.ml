@@ -812,7 +812,7 @@ let test_slack_fallback_needs_the_current_owner_and_workspace () =
      | `Unlinked ->
        (match Authz_slack_link.unlink fixture.zone ~person:fixture.admin_user_id link with
         | Ok () -> ()
-        | Error error -> fail (Authz_slack_link.error_to_string error));
+        | Error error -> fail (Authz_write.error_to_string error));
        replay ());
     check int "the question stays open" 1 (Keeper_ask_store.open_ask_count ~base_path ~keeper_name)
   in

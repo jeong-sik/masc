@@ -162,6 +162,8 @@ type provider_failure_scope =
   | Failure_scope_provider
   | Failure_scope_unknown
 
+val provider_failure_scope_to_string : provider_failure_scope -> string
+
 (** Typed managed-CLI startup failure.  Human diagnostics stay in the enclosing
     [ProviderFailure.message]; control flow branches only on this closed type. *)
 type cli_startup_failure_reason =
@@ -417,6 +419,9 @@ val empty_completion_error : stop_reason:Types.stop_reason -> http_error
 val stream_production_to_label : stream_production -> string
 val stream_idle_state_to_label : stream_idle_state -> string
 val timeout_phase_to_label : timeout_phase -> string
+
+(** Strict inverse of {!timeout_phase_to_label}. *)
+val timeout_phase_of_label : string -> timeout_phase option
 
 (** Agent Core contract: the caller-supplied knob a streaming deadline came from. A
     fired timeout names this knob so the operator tunes the budget that

@@ -24,12 +24,12 @@ it('updates dates for the same record in the reader and the chronology when the 
   try {
     updateUserPrefs({ language: 'ko' })
     const view = render(html`<${WorldMemoryChronology} chronology=${chronology} diff=${null} window="24h" status="ready" view="list"
-      onWindowChange=${vi.fn()} onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
+      onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
       selectedChange=${null} selectedClaimId=${null} />`)
     const element = screen.getByLabelText(label('ko'))
     const day = element.getAttribute('datetime')
     const reading = render(html`<${WorldMemoryReading} chronology=${chronology} claims=${[]} diff=${null}
-      historyStatus="ready" currentStatus="ready" window="24h" onWindowChange=${vi.fn()} onDive=${vi.fn()} />`)
+      historyStatus="ready" currentStatus="ready" window="24h" onDive=${vi.fn()} />`)
     const time = reading.container.querySelector('time')!
     expect(time.textContent).toBe(readingLabel('ko'))
     await act(() => { updateUserPrefs({ language: 'en' }) })
@@ -61,7 +61,7 @@ it('pins the exact selected revision on the pooled time axis only while it is av
   const chronology = { rangeStartSec: start, rangeEndSec: end, events: [updated, nearby, selected] }
   const view = (event: WorldMemoryChronicleEvent | null, data: ChronologyData = chronology) => html`
     <${WorldMemoryChronology} chronology=${data} diff=${null} window="24h" status="ready" view="list"
-      onWindowChange=${vi.fn()} onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
+      onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
       selectedChange=${event && { event, snapshot: null, origin: 'relation' }} selectedClaimId="result" />
   `
   const axis = () => screen.getByRole('figure', { name: '기록 시각 분포' })
@@ -106,7 +106,7 @@ it.each(['list', 'lanes'] as const)('keeps keyboard focus attached to the same h
     const chronology = { rangeStartSec: timestampSec - 60, rangeEndSec: timestampSec + 60, events: [event] }
     return html`
       <${WorldMemoryChronology} chronology=${chronology} diff=${snapshot.value} window="24h" status="ready" view=${mode}
-        onWindowChange=${vi.fn()} onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
+        onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
         selectedChange=${null} selectedClaimId=${null} />
     `
   }
@@ -136,8 +136,31 @@ it.each(['list', 'lanes'] as const)('keeps keyboard focus attached to the same h
   expect(action('Replacement evidence')).toBe(original)
   expect(document.activeElement).toBe(heading)
 
-  const period = screen.getByRole('button', { name: '24시간' })
-  period.focus()
+  const kind = screen.getByRole('combobox', { name: '변경 유형' })
+  kind.focus()
   rendered.rerender(view(row))
-  expect(document.activeElement).toBe(period)
+  expect(document.activeElement).toBe(kind)
+})
+
+it('starts another period unfiltered, also when the reader comes back to the first one', () => {
+  const now = Date.parse('2026-12-02T12:00:00Z') / 1000
+  const change = (kind: 'added' | 'updated', seq: number): WorldMemoryChronicleEvent => ({
+    key: `${kind}:seq:${seq}`, kind, seq, timestampSec: now - seq, factId: `fact-${seq}`, currentClaimId: null,
+    claimLabel: `기억 ${seq}`, previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'decision',
+  })
+  const chronology = { rangeStartSec: now - 3600, rangeEndSec: now, events: [change('added', 1), change('updated', 2)] }
+  const view = (window: '24h' | '7d') => html`
+    <${WorldMemoryChronology} chronology=${chronology} diff=${null} window=${window} status="ready" view="list"
+      onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()} selectedChange=${null} selectedClaimId=${null} />
+  `
+  const rendered = render(view('24h'))
+  const kind = () => screen.getByRole<HTMLSelectElement>('combobox', { name: '변경 유형' })
+  fireEvent.change(kind(), { target: { value: 'added' } })
+  expect(kind().value).toBe('added')
+  expect(screen.queryByText('기억 2')).toBeNull()
+  rendered.rerender(view('7d'))
+  expect(kind().value).toBe('')
+  rendered.rerender(view('24h'))
+  expect(kind().value).toBe('')
+  expect(screen.getByText('기억 2')).toBeTruthy()
 })

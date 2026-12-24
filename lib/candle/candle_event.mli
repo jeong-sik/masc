@@ -67,6 +67,9 @@ type unattributed_reason =
     released by decision and the fresh read reproduced the same permanent
     ambiguity, so the payout settled for nobody. *)
 
+val unattributed_reason_text : unattributed_reason -> string
+(** The name of the reason, as the ledger row writes it. *)
+
 type equipment_choice = Default | Item of Keeper_portrait_item.t
 
 type candidate_observation =

@@ -112,6 +112,7 @@ type error =
       }
   | Identity_mismatch
   | Snapshot_changed
+  | Meta_would_not_read_back of string
 
 let create ~keeper_name meta =
   match meta with
@@ -134,10 +135,17 @@ let publish_transition (state : state) persistence =
   }
 ;;
 
-let with_meta (state : state) meta =
-  let state = { state with meta = Some meta } in
-  publish_transition state (Replace_snapshot meta)
+(* Every write starts here, so a meta its own reader refuses fails the command
+   that made it. The file it would replace still reads, and a file that does not
+   read counts as no meta at all. *)
+let publish_meta (state : state) meta persistence =
+  match Keeper_meta_json.current_write_json meta with
+  | Error detail -> Error (Meta_would_not_read_back detail)
+  | Ok (_ : Yojson.Safe.t) ->
+    Ok (publish_transition { state with meta = Some meta } persistence)
 ;;
+
+let with_meta (state : state) meta = publish_meta state meta (Replace_snapshot meta)
 
 let validate_delta delta =
   if delta.turns < 0
@@ -377,15 +385,14 @@ let apply_existing (state : state) meta command =
       Ok (publish_transition state (Remove_snapshot meta))
     else Error Snapshot_changed
   | Pause { reason; updated_at } ->
-    Ok (with_meta state { meta with paused = true; latched_reason = Some reason; updated_at })
+    with_meta state { meta with paused = true; latched_reason = Some reason; updated_at }
   | Resume { updated_at } ->
     let resumed = Keeper_meta_contract.mark_resumed meta in
-    Ok (with_meta state { resumed with updated_at })
+    with_meta state { resumed with updated_at }
   | Reset_latch { updated_at } ->
-    Ok
-      (with_meta
-         state
-         { meta with paused = false; latched_reason = None; updated_at })
+    with_meta
+      state
+      { meta with paused = false; latched_reason = None; updated_at }
   | Retain_shutdown_latch { latch; updated_at } ->
     let (Operator_stopped : shutdown_latch) = latch in
     let latched_reason =
@@ -393,51 +400,48 @@ let apply_existing (state : state) meta command =
         { operator_actor = Keeper_latched_reason.operator_actor_keeper_down }
     in
     let runtime = meta.runtime in
-    Ok
-      (with_meta
-         state
-         { meta with
-           current_task_id = None
-         ; paused = true
-         ; latched_reason = Some latched_reason
-         ; updated_at
-         ; runtime
-         })
+    with_meta
+      state
+      { meta with
+        current_task_id = None
+      ; paused = true
+      ; latched_reason = Some latched_reason
+      ; updated_at
+      ; runtime
+      }
   | Update_profile update ->
-    Ok
-      (with_meta
-         state
-         { meta with
-           instructions = update.instructions
-         ; sandbox_profile = update.sandbox_profile
-         ; sandbox_image = update.sandbox_image
-         ; microvm_backend = update.microvm_backend
-         ; microvm_memory = update.microvm_memory
-         ; microvm_cpus = update.microvm_cpus
-         ; network_mode = update.network_mode
-         ; mention_targets = update.mention_targets
-         ; board_interests = update.board_interests
-         ; max_context_override = update.max_context_override
-         ; activation_mode = update.activation_mode
-         ; telemetry_feedback_enabled = update.telemetry_feedback_enabled
-         ; telemetry_feedback_window_hours = update.telemetry_feedback_window_hours
-         ; always_allow = update.always_allow
-         ; voice_always_allow = update.voice_always_allow
-         ; masc_tools_enabled = update.masc_tools_enabled
-         ; updated_at = update.updated_at
-         })
+    with_meta
+      state
+      { meta with
+        instructions = update.instructions
+      ; sandbox_profile = update.sandbox_profile
+      ; sandbox_image = update.sandbox_image
+      ; microvm_backend = update.microvm_backend
+      ; microvm_memory = update.microvm_memory
+      ; microvm_cpus = update.microvm_cpus
+      ; network_mode = update.network_mode
+      ; mention_targets = update.mention_targets
+      ; board_interests = update.board_interests
+      ; max_context_override = update.max_context_override
+      ; activation_mode = update.activation_mode
+      ; telemetry_feedback_enabled = update.telemetry_feedback_enabled
+      ; telemetry_feedback_window_hours = update.telemetry_feedback_window_hours
+      ; always_allow = update.always_allow
+      ; voice_always_allow = update.voice_always_allow
+      ; masc_tools_enabled = update.masc_tools_enabled
+      ; updated_at = update.updated_at
+      }
   | Commit_turn_runtime delta ->
     (match apply_turn_runtime_delta meta delta with
      | Error _ as error -> error
-     | Ok meta -> Ok (with_meta state meta))
+     | Ok meta -> with_meta state meta)
   | Allocate_turn { updated_at } ->
     let* last_turn_id = checked_add "last_turn_id" meta.runtime.last_turn_id 1 in
-    Ok
-      (with_meta
-         state
-         { meta with runtime = { meta.runtime with last_turn_id }; updated_at })
+    with_meta
+      state
+      { meta with runtime = { meta.runtime with last_turn_id }; updated_at }
   | Set_current_task { task_id; updated_at } ->
-    Ok (with_meta state { meta with current_task_id = task_id; updated_at })
+    with_meta state { meta with current_task_id = task_id; updated_at }
 ;;
 
 let apply_meta (state : state) command =
@@ -446,8 +450,7 @@ let apply_meta (state : state) command =
   else
     match state.meta, command with
     | None, Create meta when String.equal state.keeper_name meta.name ->
-      let state = { state with meta = Some meta } in
-      Ok (publish_transition state (Create_snapshot meta))
+      publish_meta state meta (Create_snapshot meta)
     | None, Create meta ->
       Error
         (Keeper_identity_mismatch
@@ -473,4 +476,6 @@ let error_to_string = function
     Printf.sprintf "Keeper identity mismatch: expected=%s actual=%s" expected actual
   | Identity_mismatch -> "Keeper trace identity changed"
   | Snapshot_changed -> "Keeper metadata changed after cleanup was prepared"
+  | Meta_would_not_read_back detail ->
+    "the new keeper metadata would not read back, so the old one stays: " ^ detail
 ;;

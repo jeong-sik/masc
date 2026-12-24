@@ -26,12 +26,9 @@ exception Removal_refused of R.error
 
 open Result.Syntax
 
-(* An object with exactly [keys], no key twice. *)
-let exactly keys = function
-  | `Assoc fields
-    when List.sort String.compare (List.map fst fields) = List.sort String.compare keys ->
-    Ok fields
-  | _ -> Error Invalid_request
+let exactly required json =
+  Json_decode_fields.object_fields ~context:"account removal request" ~required json
+  |> Result.map_error (fun _ -> Invalid_request)
 ;;
 
 (* A non-empty string on one line. *)

@@ -87,20 +87,20 @@ let resolve ~workspace ~integration_id ~cli_path (Reference reference) = filesys
   let directory_path=Filename.concat root reference in
   let* ()=directory ~create:false directory_path in
   let* contents=owned_read directory_path (manifest directory_path) in
-  let decoded=try Some (Yojson.Safe.from_string contents) with Yojson.Json_error _ -> None in
-  match decoded with
-  | Some (`Assoc fields) when List.sort String.compare (List.map fst fields)=
-      List.sort String.compare ["schema";"workspace";"integration_id";"cli_path";"account_home"] ->
-    let value key=List.assoc key fields in
-    if value "schema"<>`String "masc.setup_native_home_reference.v1" then Error Invalid_reference
-    else if value "workspace"<>`String workspace || value "integration_id"<>`String integration_id
-      || value "cli_path"<>`String cli_path then Error Scope_mismatch
-    else (match value "account_home" with
-      | `String account_home ->
-        let* account_home = validate_native_home account_home in
-        Ok (Native_home {account_home})
-      | _ -> Error Invalid_reference)
-  | _ -> Error Invalid_reference)
+  let* json=try Ok (Yojson.Safe.from_string contents) with Yojson.Json_error _ -> Error Invalid_reference in
+  let* fields=
+    Json_decode_fields.object_fields ~context:"native home reference"
+      ~required:["schema";"workspace";"integration_id";"cli_path";"account_home"] json
+    |> Result.map_error (fun _ -> Invalid_reference) in
+  let value key=List.assoc key fields in
+  if value "schema"<>`String "masc.setup_native_home_reference.v1" then Error Invalid_reference
+  else if value "workspace"<>`String workspace || value "integration_id"<>`String integration_id
+    || value "cli_path"<>`String cli_path then Error Scope_mismatch
+  else match value "account_home" with
+    | `String account_home ->
+      let* account_home = validate_native_home account_home in
+      Ok (Native_home {account_home})
+    | _ -> Error Invalid_reference)
 
 let same_home a b =
   String.equal a b

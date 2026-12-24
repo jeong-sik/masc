@@ -929,9 +929,3 @@ patch target file does not exist. Check the path; to create a new file, call Wri
 This is an incomplete historical excerpt that the runtime read from this Keeper's trace. Host-only attribution is not included in this excerpt.
 When this section carries an artifact marker, read it with the offered artifact reader to recover the recent request, prior conclusion and next step before choosing unrelated work. Use the excerpt together with the ongoing conversation. Check current Task/PR state before repeating effects.
 {{evidence}}
-
-### world.recent_work.preview (vars: evidence)
-### Recent Work — Operator Preview
-This is an inspection of the Keeper's current historical excerpt, not a captured model request. The selected runtime and its callable tool surface have not been determined. A real request includes a larger excerpt by reference only when it offers the canonical artifact reader; otherwise it reports that limitation.
-The reference below retains the excerpt for inspection. It does not grant new authority or establish that quoted work remains open. Included messages retain their source and turn identity; omitted prefixes and unavailable sources remain explicit.
-{{evidence}}

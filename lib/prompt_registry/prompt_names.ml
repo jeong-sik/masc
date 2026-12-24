@@ -837,8 +837,6 @@ let candle_appraiser_weights = "candle_appraiser_weights"
 
 let keeper_world_recent_work = "keeper.world.recent_work"
 
-let keeper_world_recent_work_preview = "keeper.world.recent_work.preview"
-
 (* Managed judgment instructions and model-facing advice. *)
 let judge_board_policy = "judge.board_policy"
 let judge_board_system_one = "judge.board_system_one"

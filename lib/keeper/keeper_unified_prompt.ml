@@ -881,7 +881,7 @@ let autonomous_input_speaker observation =
 ;;
 
 (* The User message below quotes the scheduled requests, the answered Asks and
-   the webhooks these reads select ([prepare_prompt_internal]). An Ask answer's
+   the webhooks these reads select ([prepare_prompt]). An Ask answer's
    [answered_by] is a kind of speaker ({!Keeper_input_speaker.person}), not an
    account anyone verified; a schedule row names no writer at all. The
    connector posts the turn observes stand in the context, whose rows name
@@ -1872,9 +1872,6 @@ let format_recent_work = function
   | Evidence evidence ->
     Some (render_fragment Prompt_names.keeper_world_recent_work
             [ "evidence", evidence ] ^ "\n\n")
-  | Preview evidence ->
-    Some (render_fragment Prompt_names.keeper_world_recent_work_preview
-            [ "evidence", evidence ] ^ "\n\n")
   | Unavailable detail ->
     Some (render_fragment Prompt_names.keeper_world_recent_work
             [ "evidence", Yojson.Safe.to_string (`Assoc ["unavailable", `String detail]) ] ^ "\n\n")
@@ -2016,15 +2013,15 @@ let format_recent_actions_section ~current_task_id own_recent_actions
          ~tail:"\n")
 ;;
 
-let prepare_prompt_internal
-    ~(turn_decision : Keeper_world_observation.keeper_cycle_decision option)
+let prepare_prompt
+    ~(turn_decision : Keeper_world_observation.keeper_cycle_decision)
     ~origin_channel
     ~(current_task : Keeper_world_observation_inputs.current_task_observation)
     ?(active_goal_summaries : (goal_summary list, Goal_store.unavailable) result option)
-    ?(lane_updates = Ok (`List []))
     ?(workspace_memory = Workspace_memory_ledger.Missing)
     ?(wiki_contents = Keeper_wiki_contents.Off)
     ?(shared_storage = Ok [])
+    ?(lane_updates = Ok (`List []))
     ?scheduled_wake_prior_attempts
     ?(continuation = Keeper_turn_log_store.No_rolled_over_turn)
     ~(observation : Keeper_world_observation.world_observation)
@@ -2057,11 +2054,7 @@ let prepare_prompt_internal
       observation.connected_surfaces
   in
   let connector_presence_failures = observation.connected_surface_failures in
-  let autonomous_trigger =
-    (match turn_decision with
-     | Some decision -> autonomous_trigger_lines ~decision
-     | None -> [])
-  in
+  let autonomous_trigger = autonomous_trigger_lines ~decision:turn_decision in
   let current_task_id =
     match current_task with
     | Keeper_world_observation_inputs.No_current_task -> None
@@ -2526,66 +2519,11 @@ let emit_prompt_metrics
     prompt_hash
 ;;
 
-let prepare_prompt
-      ~turn_decision
-      ~origin_channel
-      ~current_task
-        ?active_goal_summaries
-      ?workspace_memory
-      ?wiki_contents
-      ?shared_storage
-      ?lane_updates
-      ?scheduled_wake_prior_attempts
-      ?continuation
-      ~observation
-      ()
-  =
-  prepare_prompt_internal
-    ~turn_decision:(Some turn_decision)
-    ~origin_channel
-    ~current_task
-    ?active_goal_summaries
-    ?workspace_memory
-    ?wiki_contents
-    ?shared_storage
-    ?lane_updates
-    ?scheduled_wake_prior_attempts
-    ?continuation
-    ~observation
-    ()
-;;
-
 let build_prompt ~turn_decision ~origin_channel ~current_task
     ?active_goal_summaries ?workspace_memory ?workspace_memory_access ?wiki_contents
     ?shared_storage ?lane_updates ?scheduled_wake_prior_attempts ?recent_work ~observation () =
   let prepared = prepare_prompt ~turn_decision ~origin_channel ~current_task
     ?active_goal_summaries ?workspace_memory ?wiki_contents ?shared_storage
     ?lane_updates ?scheduled_wake_prior_attempts ~observation () in
-  project_prompt prepared ?workspace_memory_access ?recent_work ()
-;;
-
-let build_prompt_preview
-      ~current_task
-        ?active_goal_summaries
-      ?workspace_memory
-      ?workspace_memory_access
-      ?wiki_contents
-      ?shared_storage
-      ?lane_updates
-      ?recent_work
-      ~observation
-      ()
-  =
-  let prepared = prepare_prompt_internal
-    ~turn_decision:None
-    ~origin_channel:None
-    ~current_task
-    ?active_goal_summaries
-    ?workspace_memory
-    ?wiki_contents
-    ?shared_storage
-    ?lane_updates
-    ~observation
-    () in
   project_prompt prepared ?workspace_memory_access ?recent_work ()
 ;;

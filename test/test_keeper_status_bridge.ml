@@ -169,7 +169,11 @@ let test_shutdown_reading () =
     | Error err -> Alcotest.fail (Keeper_shutdown_store.error_to_string err)
   in
   let check label expected_phase expected_fence =
-    let json = Keeper_status_bridge.runtime_surface_json config meta in
+    let json =
+      Keeper_status_bridge.runtime_surface_of_reading config meta
+        (Keeper_status_bridge.observe_runtime config meta)
+        ~attention_fields:[]
+    in
     let open Yojson.Safe.Util in
     Alcotest.(check (pair (option string) (option bool))) label
       (expected_phase, expected_fence)

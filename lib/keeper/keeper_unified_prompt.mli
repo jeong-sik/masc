@@ -342,21 +342,6 @@ val build_prompt :
     - [?wiki_contents]: the Wiki layer, {!format_wiki_observation} with the
       request's [?workspace_memory_access]. Omitted, the layer is absent. *)
 
-val build_prompt_preview :
-  current_task:Keeper_world_observation_inputs.current_task_observation ->
-  ?active_goal_summaries:(goal_summary list, Goal_store.unavailable) result ->
-  ?workspace_memory:Workspace_memory_ledger.observation ->
-  ?workspace_memory_access:Keeper_request_tool_access.t ->
-  ?wiki_contents:Keeper_wiki_contents.t ->
-  ?shared_storage:((string * Keeper_storage.access) list, Keeper_storage.error) result ->
-  ?lane_updates:(Yojson.Safe.t, string) result ->
-  ?recent_work:Keeper_recent_work.transmission ->
-  observation:Keeper_world_observation.world_observation ->
-  unit ->
-  turn_prompt_parts
-(** Build a dashboard preview from current state without inventing a scheduler
-    decision. Scheduler wake reasons are absent because no turn fired. *)
-
 module For_testing : sig
   val board_event_fields :
     Keeper_world_observation.pending_board_event -> (string * string) list

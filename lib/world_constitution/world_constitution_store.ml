@@ -102,10 +102,6 @@ type line_end =
   | Newline_terminated
   | Unterminated_final_line
 
-let line_end_to_string = function
-  | Newline_terminated -> "newline_terminated"
-  | Unterminated_final_line -> "unterminated_final_line"
-
 type rejected_line = {
   line_number : int;
   line_end : line_end;
@@ -262,19 +258,6 @@ let load_articles ~base_path ~resolve_subject =
   | Error _ as error -> error
   | Ok None -> Ok []
   | Ok (Some contents) -> Ok (parse_with ~keep_history:false ~resolve_subject contents).articles
-
-type diagnostics = {
-  rejected : rejected_line list;
-  isolated : isolated_line list;
-}
-
-let load_diagnostics ~base_path ~resolve_subject =
-  match read_contents ~base_path with
-  | Error _ as error -> error
-  | Ok None -> Ok { rejected = []; isolated = [] }
-  | Ok (Some contents) ->
-    let ledger = parse_with ~keep_history:false ~resolve_subject contents in
-    Ok { rejected = ledger.rejected; isolated = ledger.isolated }
 
 type position = {
   end_offset : int;

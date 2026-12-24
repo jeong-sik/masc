@@ -38,6 +38,8 @@ let undo (store : Models_store.t) =
          else on "u" ~ko:"되돌리기" ~en:"Undo" back);
       ]
 
+let read_in = on "r" ~ko:"다시 읽기" ~en:"Read again" Models_store.read_in
+
 (* A change that was not saved is answered before anything else. *)
 let stopped (store : Models_store.t) (settings : Wire_models.t) =
   let close = on ~key:Escape "Esc" ~ko:"닫기" ~en:"Close" Models_store.let_go in
@@ -80,7 +82,9 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
       match settings.file with
       | Unread { is_running = true; _ } -> read ~ko:"다시 읽기" ~en:"Read again"
       | Unread { is_running = false; _ } -> read ~ko:"지금 읽기" ~en:"Read it now"
-      | Running | Rejected _ -> [])
+      (* The person corrects the file, and has the server read it. *)
+      | Rejected _ -> [ read_in ]
+      | Running -> if Models_store.could_not_read store then [ read_in ] else [])
   | Sending _ | Rereading _ | Settling _ -> []
 
 let connect =
@@ -122,7 +126,13 @@ let all (store : Models_store.t) =
   match Models_store.over store, Observed.to_option store.settings with
   | Some (settings, panel), _ ->
       { on_line = Models_panel_keys.bindings store settings panel; on_screen = [] }
-  | None, None -> { on_line = []; on_screen = [] }
+  | None, None ->
+      let on_line =
+        match store.settings with
+        | Failed _ -> [ read_in ]
+        | Value _ | Loading _ | Absent | Unreported -> []
+      in
+      { on_line; on_screen = [] }
   | None, Some settings ->
       let line =
         match store.place.row with
@@ -199,7 +209,9 @@ let press ~page event (store : Models_store.t) =
   match Models_store.over store, Observed.to_option store.settings with
   | Some (settings, panel), _ -> in_panel ~page event panel settings quiet
   | None, Some _ -> on_lines ~page event quiet
-  | None, None -> None
+  | None, None ->
+      let act = bound quiet (Keymap.replay_ime_event event) in
+      Option.map (fun act -> act quiet) act
 
 let scroll by (store : Models_store.t) =
   match Models_store.over store with

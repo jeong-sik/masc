@@ -23,7 +23,7 @@ const { server } = await vi.hoisted(async () => {
 })
 vi.mock('./models-read', async () => {
   const { createSaveLine } = await import('./save-line')
-  return { modelsLine: createSaveLine(server), modelsRead: { refresh: () => Promise.resolve() } }
+  return { modelsLine: createSaveLine(server), modelsRead: { refresh: () => server.reread() } }
 })
 
 const [sol, terra, luna] = ['sol', 'terra', 'luna'].map((model) => makeStep('codex', model))
@@ -42,8 +42,8 @@ const at = (revision: string, over: Partial<ModelSettings> = {}): ModelSettings 
 })
 const first = at('r1')
 
-function Scene() {
-  const view = useModelsView({ stored: server.held.value, now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
+function Scene({ mayChange = true }: { readonly mayChange?: boolean }) {
+  const view = useModelsView({ stored: server.held.value, now: 0, mayChange, isBehind: false, onNavigate: () => {} })
   return html`<section className="mdl"><${ModelsContext.Provider} value=${view}><${Body} /><//></section>`
 }
 const open = () => render(html`<${Scene} />`)
@@ -421,6 +421,32 @@ it.each<[string, Partial<ModelSettings>]>([
   expect(screen.getByText(refusal)).toBeTruthy()
   expect(screen.queryByTestId('models-new-order')).toBeNull()
   for (const name of ['새 순서', '모델 계정 연결']) expect(screen.getByRole('button', { name })).toBeTruthy()
+})
+
+it('has the file read in with one press, once what the server refused in it is corrected', async () => {
+  server.begin(at('r1', { running: false, refusal: 'no order is called "main"' }))
+  open()
+  server.now = at('r1', { running: false, changedRevision: 'corrected' })
+  server.saves(at('r2'))
+  await press(screen.getByRole('button', { name: /다시 읽기/ }))
+  expect([server.sent, server.held.value.revision]).toEqual([[{ revision: 'corrected', changes: [] }], 'r2'])
+})
+
+it('says with the same press why the server does not take in what was corrected', async () => {
+  server.begin(at('r1', { running: false, refusal: 'no order is called "main"' }))
+  open()
+  server.now = at('r1', { running: false, changedRevision: 'corrected' })
+  server.next(() => ({ kind: 'turned_down', message: 'line 3' }))
+  await press(screen.getByRole('button', { name: /다시 읽기/ }))
+  expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes('line 3'))).toBe(true)
+})
+
+it('only reads again for somebody who may not change the settings', async () => {
+  server.begin(at('r1', { running: false, refusal: 'no order is called "main"' }))
+  render(html`<${Scene} mayChange=${false} />`)
+  server.now = at('r1', { running: false, changedRevision: 'corrected' })
+  await press(screen.getByRole('button', { name: /다시 읽기/ }))
+  expect([server.sent, server.held.value.changedRevision]).toEqual([[], 'corrected'])
 })
 
 it('has a corrected file read in by a server that waits for it, before the first order too', async () => {

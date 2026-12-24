@@ -17,7 +17,7 @@ import { useStoreRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
 import { readInstantMs } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { Banner } from './blocked'
+import { Banner, readAgain } from './blocked'
 import { Body, Head } from './models-body'
 import { followModelSettings, isReadBehind, modelsRead } from './models-read'
 import { ModelsContext, useModelsView } from './models-view'
@@ -227,7 +227,7 @@ function Unread({ reason }: { readonly reason: string }) {
     <${Head} />
     <${Banner}
       text=${`${say('모델 설정을 읽지 못했습니다.', 'Could not read the model settings.')} ${reason}`.trim()}
-      action=${say('다시 읽기', 'Read again')} onAct=${() => { void modelsRead.refresh('manual') }}
+      action=${say('다시 읽기', 'Read again')} onAct=${() => readAgain(canManageWorkspaceContent(authSession.peek()))}
     />
   `
 }

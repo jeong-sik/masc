@@ -196,6 +196,10 @@ let ask_from chosen_in (action : Models_save.action) t =
   in
   sent chosen_in action t
 
+let read_in t =
+  let save, requests = Models_save.read_in t.save in
+  ({ t with save }, to_server requests)
+
 let go_on t = on_settings t Models_save.go_on
 let let_go t = on_settings t Models_save.let_go
 

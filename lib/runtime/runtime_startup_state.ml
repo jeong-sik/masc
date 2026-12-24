@@ -16,8 +16,8 @@ let await_available () =
 let requires_setup () = match get () with Setup_required _ -> true | Not_initialized | Available -> false
 let message = function
   | Config_missing -> "Model setup required: this workspace has no runtime.toml. Run masc setup."
-  | Config_unreadable { detail } -> "Model setup required: runtime.toml could not be read. Give MASC access to it, then save the model settings. Cause: " ^ detail
-  | Config_invalid { detail } -> "Model setup required: the model settings of runtime.toml cannot be used. Correct and save them, and the Keepers start. Cause: " ^ detail
+  | Config_unreadable { detail } -> "Model setup required: runtime.toml could not be read. Give MASC access to it and have the Models screen read it (r in the terminal), and the Keepers start. Cause: " ^ detail
+  | Config_invalid { detail } -> "Model setup required: the model settings of runtime.toml cannot be used. Correct them on the Models screen, or correct the file and have that screen read it (r in the terminal), and the Keepers start. Cause: " ^ detail
 let to_json () =
   let status, reason, detail = match get () with
     | Not_initialized -> "not_initialized", `Null, `Null

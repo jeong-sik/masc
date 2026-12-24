@@ -2,6 +2,7 @@
 
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { readAgain } from './blocked'
 import { openConnect } from './connect/opening'
 import { callAt, haltOf, isAwaited, isInUse, isStuck, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
@@ -89,6 +90,7 @@ export function Headline() {
       ${halt?.kind === 'refused' && html`
         <span data-tone="bad">${say('서버가 이 설정을 받지 않아서 Keeper가 답하지 않습니다.', 'The server refuses these settings, so no Keeper answers.')}</span>
         <span className="mdl-refusal">${halt.why}</span>
+        <button type="button" className="mdl-link" onClick=${() => readAgain(mayChange)}>${say('설정 파일을 고쳤으면 다시 읽기', 'Read the settings file again once you have corrected it')}</button>
       `}
       ${halt?.kind === 'unread' && html`<span data-tone="bad">${say(
         '설정 파일은 괜찮은데 서버가 아직 읽지 않아서 Keeper가 답하지 않습니다.',

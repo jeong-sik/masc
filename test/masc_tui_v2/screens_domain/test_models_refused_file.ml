@@ -3,6 +3,7 @@
 
 open Masc_tui_core
 open Masc_tui_term
+open Masc_tui_keymap
 open Masc_tui_protocol
 open Masc_tui_store
 open Masc_tui_screens_domain
@@ -104,6 +105,50 @@ let test_the_first_order_repairs_the_file () =
   | Ok changes -> Alcotest.(check string) "and with n" (sent repair) (sent changes)
   | Error _ -> Alcotest.fail "the first order cannot be made"
 
+(* The file is corrected on disk after the server refused it. Where it has a table
+   MASC does not read, the settings cannot be read at all. *)
+let test_one_key_has_the_corrected_file_read_in () =
+  let could_not =
+    Models_store.failed
+      (Observed.failure ~reason:"no such table" ~retryable:true ~at:Clock.Mono.zero)
+  in
+  let refused = opened ~services:an_account in
+  let running =
+    let settings = { (read ~services:an_account) with Wire_models.file = Running } in
+    fst (Models_store.arrived ~now:0. ~observed_at:Clock.Mono.zero settings Models_store.empty)
+  in
+  let changed ~is_running : Wire_models.file = Unread { revision = "r2"; is_running } in
+  let press_r store =
+    let key : Keymap.Input.key_event =
+      { key = Char "r"; mods = { ctrl = false; alt = false; shift = false } }
+    in
+    match Models_keys.press ~page:1 key store with
+    | Some (store, [ Models_request.Settings Read ]) -> store
+    | Some _ | None -> Alcotest.fail "r does not read the settings"
+  in
+  let arrives file store =
+    snd
+      (Models_store.arrived ~now:1. ~observed_at:Clock.Mono.zero
+         { (read ~services:an_account) with Wire_models.file }
+         store)
+  in
+  let taken_in : Models_request.t list =
+    [ Settings (Write { expected_revision = "r2"; changes = Edit [] }) ]
+  in
+  List.iter
+    (fun (name, store) ->
+      Alcotest.(check bool) (name ^ ": the server takes it in") true
+        (arrives (changed ~is_running:false) (press_r store) = taken_in);
+      Alcotest.(check bool) (name ^ ": not one that runs") true
+        (arrives (changed ~is_running:true) (press_r store) = []);
+      Alcotest.(check bool) (name ^ ": not by itself, long after that") true
+        (arrives (changed ~is_running:false) (could_not (press_r store)) = []))
+    [
+      ("refused", refused);
+      ("not read", could_not Models_store.empty);
+      ("not read again", could_not running);
+    ]
+
 let () =
   Alcotest.run "Models of a refused file"
     [
@@ -113,5 +158,7 @@ let () =
             test_it_says_why_and_has_the_keys_that_repair_it;
           Alcotest.test_case "the first order repairs the file" `Quick
             test_the_first_order_repairs_the_file;
+          Alcotest.test_case "one key has the corrected file read in" `Quick
+            test_one_key_has_the_corrected_file_read_in;
         ] );
     ]

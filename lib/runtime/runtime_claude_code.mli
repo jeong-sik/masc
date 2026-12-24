@@ -697,6 +697,12 @@ val takes_effort : Llm_provider.Reasoning_effort.t -> bool
 (** Whether the client has a flag for the effort. The model behind it may take
     less. *)
 
+val with_system_prompt_file : string option -> (string option -> 'a) -> 'a
+(** [with_system_prompt_file (Some contents) use] writes [contents] to a new
+    file only its owner can read, calls [use] with the file's absolute path,
+    and removes the file when [use] returns, raises or is cancelled. [None]
+    makes no file. Exposed so a test can hold what stays on disk. *)
+
 val command :
   system_prompt_file:string option ->
   prompt_notations:prompt_notations ->

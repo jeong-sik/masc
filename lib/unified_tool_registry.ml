@@ -100,6 +100,7 @@ let tag_of_runtime_handler
   | Tool_skill_validate
   | Tool_identity_link
   | Tool_identity_resource
+  | Tool_identity_rest
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
   | Tool_skill_update
   | Tool_workspace_memory_read
@@ -174,6 +175,7 @@ let runtime_schema_for_descriptor
     | Keeper_tool_descriptor.Tool_artifact_read | Keeper_tool_descriptor.Tool_skill_validate
     | Keeper_tool_descriptor.Tool_identity_link
     | Keeper_tool_descriptor.Tool_identity_resource
+    | Keeper_tool_descriptor.Tool_identity_rest
     | Keeper_tool_descriptor.Tool_artifact_draft | Keeper_tool_descriptor.Tool_artifact_publish | Keeper_tool_descriptor.Tool_skill_publish
     | Keeper_tool_descriptor.Tool_skill_update
     | Keeper_tool_descriptor.Tool_workspace_memory_read

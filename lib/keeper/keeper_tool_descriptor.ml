@@ -84,6 +84,7 @@ type runtime_handler =
   | Tool_skill_validate
   | Tool_identity_link
   | Tool_identity_resource
+  | Tool_identity_rest
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish
@@ -228,6 +229,7 @@ let runtime_handler_to_string = function
   | Tool_skill_validate -> "tool_skill_validate"
   | Tool_identity_link -> "tool_identity_link"
   | Tool_identity_resource -> "tool_identity_resource"
+  | Tool_identity_rest -> "tool_identity_rest"
   | Tool_artifact_draft -> "tool_artifact_draft"
   | Tool_artifact_publish -> "tool_artifact_publish"
   | Tool_skill_publish -> "tool_skill_publish"
@@ -296,6 +298,7 @@ let lane_addon_export = function
   | Tool_skill_validate
   | Tool_identity_link
   | Tool_identity_resource
+  | Tool_identity_rest
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish
@@ -389,10 +392,11 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
       Some Keeper_tool_reach.Masc_state
   (* Web search runs curl through Tool_local_runtime_http; fetch and the
      browser leave the host, and so does a read of an attached service's
-     documents: the service's own server answers it. *)
+     documents or of a declared service's REST API: the service's own server
+     answers it. *)
   | Tool_web_search | Tool_web_fetch | Tool_browser_tabs | Tool_browser_read
   | Tool_browser_session | Tool_browser_goto | Tool_browser_act | Tool_browser_interact
-  | Tool_identity_resource ->
+  | Tool_identity_resource | Tool_identity_rest ->
       Some Keeper_tool_reach.Network
   (* The listing comes from the provider's Files API
      (Llm_provider.Provider_files): storage, not a model call. *)
@@ -658,6 +662,7 @@ let descriptor
       | Tool_skill_validate
       | Tool_identity_link
       | Tool_identity_resource
+      | Tool_identity_rest
       | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
       | Tool_skill_update
       | Tool_workspace_memory_read
@@ -1951,6 +1956,21 @@ let internal_descriptors : t list =
       ~ordinary_execution_mode:Concurrent
       ~policy:(read_only_in_process_policy ())
       ~handler:Tool_identity_resource
+      ()
+  ; in_process_descriptor_with_schema_source
+      ~capability_identity:Internal_name_identity
+      ~keeper_model_projection:Internal_name
+      ~input_schema_source:Canonical_registry
+      ~id:"keeper.identity.rest"
+      ~name:Keeper_runtime_schemas_toml.identity_rest.name
+      ~description:Keeper_runtime_schemas_toml.identity_rest.description
+      ~input_schema:Keeper_runtime_schemas_toml.identity_rest.input_schema
+      (* Concurrent and read-only for the reasons of keeper.identity.resource:
+         a declared read is a GET, and the only writes are retained artifacts
+         named by the hash of their bytes. *)
+      ~ordinary_execution_mode:Concurrent
+      ~policy:(read_only_in_process_policy ())
+      ~handler:Tool_identity_rest
       ()
   ; in_process_descriptor_with_schema_source
       ~capability_identity:Internal_name_identity

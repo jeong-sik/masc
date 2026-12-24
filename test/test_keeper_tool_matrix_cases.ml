@@ -532,6 +532,11 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
         ; ("action", `String "read")
         ; ("uri", `String "skill://x/guide")
         ]
+  | "keeper_identity_rest" ->
+      (* The Keeper of the matrix is attached to nothing, and the tool is
+         offered to it all the same. The service declares no REST read, so the
+         call reaches the handler and is refused before any request. *)
+      `Assoc [ ("provider", `String "atlassian"); ("action", `String "list") ]
   | "keeper_skill_publish" ->
       (* Empty evidence must be refused before anything reaches the
          publisher, so the matrix never writes a Skill. *)
@@ -683,6 +688,7 @@ let keeper_expectation_for_name name =
   | "keeper_voice_listen" -> Expect_no_audio
   | "keeper_identity_resource" ->
       Expect_refusal_saying "This Keeper can read no attached service right now"
+  | "keeper_identity_rest" -> Expect_refusal_saying "No REST read is declared for atlassian."
   | "keeper_artifact_transfer" | "keeper_constitution_write" | "keeper_constitution_remove"
   | "keeper_constitution_read" | "keeper_identity_link"
   | "tool_execute" | "tool_search_files" | "tool_read_file"

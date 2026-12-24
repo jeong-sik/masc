@@ -97,6 +97,7 @@ type runtime_handler =
   | Tool_skill_validate
   | Tool_identity_link
   | Tool_identity_resource
+  | Tool_identity_rest
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish

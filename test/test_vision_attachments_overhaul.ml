@@ -282,6 +282,17 @@ let test_natural_vision_routing_and_tool_gating () =
   check bool "keeper_identity_resource offered beside an attached service tool" true
     (Keeper_tools_agent_core.descriptor_admitted ~attached_service:true Image_input_unavailable identity_resource);
 
+  (* A REST read needs a key and no attached service, so its tool is offered
+     with one and without *)
+  let identity_rest = desc_of "keeper_identity_rest" in
+  List.iter
+    (fun attached_service ->
+       check bool
+         (Printf.sprintf "keeper_identity_rest offered, attached service tool offered: %b" attached_service)
+         true
+         (Keeper_tools_agent_core.descriptor_admitted ~attached_service Image_input_admitted identity_rest))
+    [ false; true ];
+
   (* PreToolUse admission hook enforces both directions *)
   let check_hook ~accepts_image_input ~tool_name ~expect_skip =
     let dummy_tool =

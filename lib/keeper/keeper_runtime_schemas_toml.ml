@@ -28,6 +28,7 @@ let artifact_publish = schema_of_name "keeper_artifact_publish"
 let skill_validate = schema_of_name "keeper_skill_validate"
 let identity_link = schema_of_name "keeper_identity_link"
 let identity_resource = schema_of_name "keeper_identity_resource"
+let identity_rest = schema_of_name "keeper_identity_rest"
 let skill_publish = schema_of_name "keeper_skill_publish"
 let skill_update = schema_of_name "keeper_skill_update"
 let keeper_analyze_image = schema_of_name "keeper_analyze_image"
@@ -47,6 +48,7 @@ let schemas =
   ; skill_validate
   ; identity_link
   ; identity_resource
+  ; identity_rest
   ; skill_publish
   ; skill_update
   ; file_list

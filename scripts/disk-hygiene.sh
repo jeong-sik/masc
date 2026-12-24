@@ -70,13 +70,21 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
+# du goes on past a file that it cannot read or that has just gone away,
+# prints the total of the rest and ends with a failure. That total is used,
+# and stderr says why it is too small.
 kb_of_path() {
-  local path="$1"
+  local path="$1" out
   if [ ! -e "$path" ]; then
     echo 0
     return 0
   fi
-  du -sk "$path" 2>/dev/null | awk '{print $1}'
+  if ! out="$(du -sk "$path" 2>&1)"; then
+    echo "disk-hygiene: the size of $path is partial: ${out%%$'\n'*}" >&2
+  fi
+  # Not a here-string: bash can put one in a temporary file, and this script is
+  # run when the disk is full.
+  printf '%s\n' "$out" | awk '/^[0-9]+\t/ { kb = $1 } END { print (kb == "" ? 0 : kb) }'
 }
 
 human_kb() {
@@ -178,7 +186,7 @@ collect_metrics() {
   extra_build_count=0
   while IFS= read -r -d '' path; do
     extra_build_count=$((extra_build_count + 1))
-    extra_build_kb=$((extra_build_kb + $(du -sk "$path" 2>/dev/null | awk '{print $1}')))
+    extra_build_kb=$((extra_build_kb + $(kb_of_path "$path")))
   done < <(find "$REPO_ROOT" -maxdepth 1 -type d -name '_build_*' -print0 2>/dev/null)
   extra_build_status="ok"
   if [ $((extra_build_kb / 1024)) -ge "$WARN_EXTRA_BUILD_MB" ] || [ "$extra_build_count" -gt 0 ]; then

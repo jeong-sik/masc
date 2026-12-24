@@ -4451,15 +4451,49 @@ export function fetchKeeperOAuthAttachedToolsApi(
   )
 }
 
+export type SecretScope = 'keeper' | 'shared'
+
+/** An environment variable that is saved. The server never sends its value. */
+export interface SavedSecret {
+  readonly scope: SecretScope
+  readonly name: string
+}
+
+function decodeSavedSecrets(raw: unknown): readonly SavedSecret[] {
+  const projection = isRecord(raw) && isRecord(raw.secret_projection) ? raw.secret_projection : null
+  if (projection === null || !Array.isArray(projection.effective_roots)) throw new Error('Expected the saved secrets')
+  if (typeof projection.error === 'string') throw new Error(projection.error)
+  return projection.effective_roots.flatMap((root: unknown): readonly SavedSecret[] => {
+    if (!isRecord(root) || !Array.isArray(root.env_names)) throw new Error('Expected the names of a scope')
+    const { scope } = root
+    if (scope !== 'keeper' && scope !== 'shared') throw new Error('Expected a known scope')
+    return root.env_names.map((name: unknown) => {
+      if (typeof name !== 'string') throw new Error('Expected the name of a secret')
+      return { scope, name }
+    })
+  })
+}
+
+export function fetchKeeperSecretsApi(keeper: string, signal?: AbortSignal): Promise<Result<readonly SavedSecret[], ApiError>> {
+  return apiGet<readonly SavedSecret[]>(`/api/v1/keepers/${encodeURIComponent(keeper)}/composite`, {
+    signal,
+    cache: 'no-store',
+    timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+    decode: decodeSavedSecrets,
+  })
+}
+
+/** Saves or deletes one, and answers with what is saved after it. */
 export function mutateKeeperSecretApi(
   keeper: string,
   payload:
-    | { readonly action: 'set_env'; readonly scope: 'keeper' | 'shared'; readonly name: string; readonly value: string }
-    | { readonly action: 'delete_env'; readonly scope: 'keeper' | 'shared'; readonly name: string },
-) {
-  return apiMutate<unknown>(
+    | { readonly action: 'set_env'; readonly scope: SecretScope; readonly name: string; readonly value: string }
+    | { readonly action: 'delete_env'; readonly scope: SecretScope; readonly name: string },
+): Promise<Result<readonly SavedSecret[], ApiError>> {
+  return apiMutate<readonly SavedSecret[]>(
     'POST',
     `/api/v1/keepers/${encodeURIComponent(keeper)}/secrets`,
     payload,
+    { decode: decodeSavedSecrets },
   )
 }

@@ -3,11 +3,14 @@ type t =
   ; cleanup : unit -> unit
   }
 
-type secret_root_info = { root : string }
-
 type secret_scope =
   | Shared_secret
   | Keeper_secret
+
+type secret_root_info =
+  { root : string
+  ; scope : secret_scope
+  }
 
 val secret_root : base_path:string -> keeper_name:string -> string
 

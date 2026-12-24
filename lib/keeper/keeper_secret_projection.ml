@@ -7,11 +7,14 @@ type source_kind =
   | Env_source
   | File_source
 
-type secret_root_info = { root : string }
-
 type secret_scope =
   | Shared_secret
   | Keeper_secret
+
+type secret_root_info =
+  { root : string
+  ; scope : secret_scope
+  }
 
 type keeper_secret_purge_target =
   | Workspace_keeper_root of string
@@ -35,7 +38,10 @@ let workspace_secret_root ~base_path ~keeper_dir =
 ;;
 
 let secret_root_info_of_dir ~base_path ~keeper_dir =
-  { root = workspace_secret_root ~base_path ~keeper_dir }
+  { root = workspace_secret_root ~base_path ~keeper_dir
+  ; scope =
+      (if String.equal keeper_dir shared_scope_dirname then Shared_secret else Keeper_secret)
+  }
 ;;
 
 let keeper_secret_dir keeper_name = Workspace_utils.safe_filename keeper_name
@@ -70,6 +76,11 @@ let secret_roots ~base_path ~keeper_name =
 let secret_root_info_for_scope ~base_path ~keeper_name = function
   | Shared_secret -> base_secret_root_info ~base_path
   | Keeper_secret -> secret_root_info ~base_path ~keeper_name
+;;
+
+let secret_scope_to_string = function
+  | Shared_secret -> "shared"
+  | Keeper_secret -> "keeper"
 ;;
 
 let secret_scope_of_string value =
@@ -511,6 +522,8 @@ let secret_root_json loaded =
   in
   `Assoc
     [ "root", `String loaded.info.root
+    ; "scope", `String (secret_scope_to_string loaded.info.scope)
+    ; "env_names", json_string_list (List.map fst loaded.env_entries)
     ; "status", `String status
     ; "configured", `Bool loaded.configured
     ; "env_count", `Int (List.length loaded.env_entries)
@@ -556,7 +569,7 @@ let status_json
 ;;
 
 let dashboard_status_json ~base_path ~keeper_name =
-  let { root } = secret_root_info ~base_path ~keeper_name in
+  let { root; scope = _ } = secret_root_info ~base_path ~keeper_name in
   match load_secret_roots ~base_path ~keeper_name with
   | Error err ->
     status_json

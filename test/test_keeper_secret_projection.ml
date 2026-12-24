@@ -637,6 +637,12 @@ let test_dashboard_status_redacts_values () =
        (json_string "status" base_projection);
      Alcotest.(check int) "base env count" 1
        (json_int "env_count" base_projection);
+     Alcotest.(check (pair string (list string))) "names every Keeper gets"
+       ("shared", [ "SECOND_SERVICE_TOKEN" ])
+       (json_string "scope" base_projection, json_string_list "env_names" base_projection);
+     Alcotest.(check (pair string (list string))) "names this Keeper gets"
+       ("keeper", [ "SERVICE_TOKEN" ])
+       (json_string "scope" keeper_projection, json_string_list "env_names" keeper_projection);
      Alcotest.(check int) "keeper env count" 1
        (json_int "env_count" keeper_projection);
      Alcotest.(check int) "keeper file count" 1

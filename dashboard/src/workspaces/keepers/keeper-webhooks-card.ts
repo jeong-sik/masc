@@ -1,5 +1,5 @@
 /**
- * Keeper Config → Webhook 자격 증명 카드.
+ * Keeper Config → Webhook 서명 키 카드.
  *
  * Reads `GET /api/v1/keepers/:keeper/webhooks` (status only, never key bytes)
  * and lets the Keeper's private owner (owner for Person Keepers, Admin session
@@ -217,7 +217,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
       <div className="kp-card-head">
         <h3 style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
           <${Webhook} size=${16} aria-hidden="true" />
-          웹훅 자격 증명
+          웹훅 서명 키
           ${state === 'ready' && connections.length > 0 && (unreadyCount === 0
             ? html`<span className="rack-wh-pill" data-tone="ok">준비됨 ${connections.length}</span>`
             : html`<span className="rack-wh-pill" data-tone="err">승인 필요 ${unreadyCount}</span>`)}
@@ -231,7 +231,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
             >+ 웹훅 연결</a>
           `}
           <${RefreshButton}
-            targetLabel="웹훅 자격 증명"
+            targetLabel="웹훅 서명 키"
             label="새로고침"
             reading=${state === 'loading'}
             onRefresh=${load}
@@ -251,7 +251,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
       ${state === 'forbidden' && html`
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-forbidden">
-          이 Keeper의 웹훅 자격 증명은 소유자만 조회하고 승인할 수 있습니다.
+          이 Keeper의 웹훅 서명 키는 소유자만 조회하고 승인할 수 있습니다.
         </p>
       `}
 
@@ -261,29 +261,16 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
       ${state === 'ready' && payload !== null && !payload.complete && html`
         <div className="rack-wh-banner" data-tone="warn" role="status">
-          일부 애드온 선언 파일을 읽지 못해 누락된 웹훅 연결이 있을 수 있습니다.
+          일부 Add-on 선언 파일을 읽지 못해 누락된 웹훅 연결이 있을 수 있습니다.
         </div>
       `}
 
       ${state === 'ready' && connections.length === 0 && html`
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-empty">
-          이 Keeper 전용으로 선언된 웹훅 연결이 아직 없습니다.
+          이 Keeper 전용으로 만든 웹훅이 없습니다.
           ${showQuickConnect
-            ? html`
-                <a
-                  href=${`#${patchbayTriggersPath('wizard', null, keeperName)}`}
-                  style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px', marginRight: '4px' }}
-                >+ 웹훅 연결</a>
-                에서 이 Keeper를 수신자로 선택할 수 있습니다. 바로 연결로 만든 웹훅은 설치 모듈에 저장되며 패치베이에서 관리합니다.
-                <a href="#/lanes/addons" style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px' }}>애드온</a>에서
-                <span className="mono"> identity = { kind = "keeper", keeper = "${keeperName}" } </span>
-                연결을 선언하면 이 목록에서 서명 키를 승인할 수 있습니다.
-              `
-            : html`
-                관리자가 애드온에서
-                <span className="mono"> identity = { kind = "keeper", keeper = "${keeperName}" } </span>
-                연결을 선언하면 여기서 서명 키를 승인할 수 있습니다.
-              `}
+            ? ' 「웹훅 연결」의 고급 설정에서 키 소유 주체를 「특정 Keeper 전용」으로 고르면 여기에 나옵니다.'
+            : ' 관리자가 만들면 여기서 서명 키를 승인합니다.'}
         </p>
       `}
 

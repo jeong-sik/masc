@@ -19,6 +19,7 @@ describe('slackGuestStatus', () => {
     const status = slackGuestStatus({ ...base, owner: { state: 'unregistered' }, guestPath: null, formerGuestCount: 3 })
     expect(status.now).toContain('아무에게도')
     expect(status.next).toContain('주인을 등록')
+    expect(status.next).toContain('관리자가 등록한 전용 봇이 먼저')
     expect(status.next).toContain('3명')
   })
 

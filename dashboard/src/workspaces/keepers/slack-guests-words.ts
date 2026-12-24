@@ -2,7 +2,7 @@ import type { ApiError } from '../../core/transport'
 import { SERVER_BOOTING_CODE } from '../../core/server-boot'
 
 export const SLACK_GUEST_WORDS = Object.freeze({
-  title: 'Slack 손님',
+  title: 'Slack에서 말 걸 수 있는 사람',
   invitations: '아직 쓰지 않은 초대',
   invitationId: '초대 관리 ID',
   code: '초대 코드',

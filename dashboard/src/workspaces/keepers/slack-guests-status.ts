@@ -40,7 +40,7 @@ export function slackGuestStatus(guests: SlackGuests): SlackGuestStatus {
   const nobody = '아무에게도 답하지 않습니다.'
   switch (owner.state) {
     case 'unregistered':
-      return { tone: 'warn', now: nobody, next: `아래에서 주인을 등록하세요.${reinvite(former)}` }
+      return { tone: 'warn', now: nobody, next: `아래에서 주인을 등록하세요. 관리자가 등록한 전용 봇이 먼저 연결되어 있어야 합니다.${reinvite(former)}` }
     case 'suspended':
       return { tone: 'warn', now: nobody, next: `처음 등록한 Slack 계정으로 주인을 다시 등록하세요.${reinvite(former)}` }
     case 'app_changed':

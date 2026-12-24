@@ -765,7 +765,9 @@ categorized TOML editor backed by `GET /api/v1/config/schema` and
 - **`Ctrl+E` or `o`**: escape hatch to edit local `runtime.toml` or an
   existing `<keeper>.toml` in `$EDITOR` (pauses and restores the terminal
   cleanly; unavailable for new-keeper creation, which must be submitted in
-  Settings).
+  Settings). If something else changed the file while the editor was open,
+  nothing is written; press the key again to open the current file with your
+  draft beside it.
 - **`n`** (on `2 Keepers & Companies` tab): begins creating a new Keeper TOML.
 
 ## Operator Tips & Practical Recipes

@@ -157,11 +157,9 @@ function toGqlRuntime(
     provider: String(r.provider ?? ''),
     providerId: String(r.providerId ?? r.provider_id ?? r.provider ?? ''),
     model,
-    // Like the other fields, a fixture that leaves the table out gets the
-    // common case: a model no `efforts` list expands is its own table. A test
-    // about expanded ids sets it.
-    // The common case again: an Agent Core runtime is an HTTP slot. A test
-    // about official clients sets `exact_slot_kind: 'cli'`.
+    // Like the other fields, a fixture that leaves the kind out gets the
+    // common case: an Agent Core runtime is an HTTP slot. A test about
+    // official clients sets `exact_slot_kind: 'cli'`.
     exactSlotKind: upperEnum(r.exactSlotKind ?? r.exact_slot_kind, 'HTTP'),
     declaredReasoningEffort,
     exactBodyDeadlineMissing: (r.exactBodyDeadlineMissing ?? r.exact_body_deadline_missing) !== false,

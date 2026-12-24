@@ -861,8 +861,8 @@ let assemble_hooks
                   | None -> turn_system
                   | Some text -> Keeper_turn_system.with_bytes ~issued:turn_system text in
                 let base_system_prompt = system.Keeper_turn_system.text in
-                let extra_system_context_assembly =
-                  Keeper_run_prompt.assemble_request_context
+                let request =
+                  Keeper_run_prompt.request_context
                     ~checkpoint_owner
                     ~system
                     ~post_tool_round
@@ -870,21 +870,20 @@ let assemble_hooks
                     ~dynamic_context_partition:(Some dynamic_context_partition)
                     ~existing_extra_system_context:
                       current_params.extra_system_context
+                    ~memory_block:
+                      (Option.bind !ordinary_recall_evidence
+                         (fun (rendered : Keeper_memory_os_recall.rendered_recall) ->
+                            rendered.memory_block))
                     ~blocks:(List.rev !recorded_blocks)
-                  |> Keeper_context_assembly.with_memory_block
-                       (Option.bind !ordinary_recall_evidence
-                          (fun (rendered : Keeper_memory_os_recall.rendered_recall) ->
-                             rendered.memory_block))
                 in
+                let extra_system_context_assembly = request.assembly in
                 (* The writers of the System's world articles and of every
                    block this request sends go on the
                    session record before it is sent; a request whose writers
                    cannot go on it is not sent (RFC
                    a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
                 match
-                  Keeper_tool_entry.record_input_writers ~config ~meta
-                    (Keeper_request_writers.system_writers system
-                     @ Keeper_request_writers.of_assembly extra_system_context_assembly)
+                  Keeper_tool_entry.record_input_writers ~config ~meta request.input_writers
                 with
                 | Error error ->
                   Agent_core.Hooks.HookFailed
@@ -897,9 +896,6 @@ let assemble_hooks
                 let ctx = extra_system_context_assembly.extra_system_context in
                 let effective_system_prompt = Keeper_context_assembly.effective_system_prompt
                     ~base_text:base_system_prompt extra_system_context_assembly in
-                let recorded_blocks_for_receipt =
-                  Keeper_context_assembly.logical_blocks extra_system_context_assembly
-                in
                 (* The assembled text exists only here. The turn record keeps
                    each block's bytes and digest, which answers "how much" but
                    never "what", so an operator asking what this keeper is being
@@ -916,10 +912,9 @@ let assemble_hooks
                    with the tool loop's remainder (#53551). An empty block list
                    cannot mark that request: the System observations ride it
                    too. *)
-                (if not post_tool_round
-                 then (
-                   let capture_assembly = Keeper_context_assembly.without_connector_personal_memory
-                     extra_system_context_assembly in
+                (match request.captured with
+                 | None -> ()
+                 | Some capture_assembly ->
                    let blocks = Keeper_context_assembly.logical_blocks capture_assembly in
                    let ordinary_memory_ids =
                      match List.assoc_opt Prompt_block_id.Memory_os_recall blocks, !ordinary_recall_evidence with
@@ -944,7 +939,7 @@ let assemble_hooks
                        | Some issued -> (Prompt_block_id.Keeper_instructions, issued.base_text)
                            :: blocks)
                      ~assembled:capture_assembly.extra_system_context
-                     ~system_prompt:capture_assembly.system_prompt));
+                     ~system_prompt:capture_assembly.system_prompt);
                 if consumed_operator_note
                 then
                   Keeper_operator_note.mark_consumed
@@ -1030,28 +1025,7 @@ let assemble_hooks
                    text; Keeper instructions reuse the prompt-metrics fingerprint
                    (sha256 of the sanitized rendered system prompt) —
                    the digest the prompt store already records. *)
-                let sha256_hex text =
-                  Agent_core_sha256.(digest_string text |> to_hex)
-                in
-                let keeper_instruction_blocks =
-                  match Inference_utils.sanitize_text_utf8 base_system_prompt with
-                  | "" -> []
-                  | text ->
-                    [ { Turn_record.block = Prompt_block_id.Keeper_instructions
-                      ; bytes = String.length text
-                      ; digest = sha256_hex text
-                      }
-                    ]
-                in
-                acc.prompt_blocks
-                <- keeper_instruction_blocks
-                   @ List.map
-                       (fun (block, text) ->
-                          { Turn_record.block
-                          ; bytes = String.length text
-                          ; digest = sha256_hex text
-                          })
-                       recorded_blocks_for_receipt;
+                acc.prompt_blocks <- request.prompt_blocks;
                 acc.extra_system_context_assembly <- Some extra_system_context_assembly;
                 let extra_context_receipt = extra_system_context_assembly.receipt in
                 (match runtime_manifest_context, runtime_manifest_append with
@@ -1116,12 +1090,8 @@ let assemble_hooks
                   ());
                 Eio.Fiber.yield ();
                 emit_request_prompt_metrics ();
-                let extra_system_context, extra_outside_context =
-                  match checkpoint_owner with
-                  | Runtime_execution.Masc_agent_core ->
-                    Keeper_context_assembly.split_outside_context
-                      extra_system_context_assembly
-                  | Runtime_execution.Official_client -> ctx, None
+                let { Keeper_run_prompt.extra_system_context; extra_outside_context; _ } =
+                  request
                 in
                 acc.issued_ordinary_digest <-
                   (let ordinary_digest =

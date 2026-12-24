@@ -188,6 +188,56 @@ let assemble_request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) 
   |> Keeper_context_assembly.with_proof_state proof_state
   |> Keeper_context_assembly.with_admitted_source admitted_source
 
+type request_context =
+  { assembly : extra_system_context_assembly
+  ; input_writers : Outside_text_writer.identity list
+  ; prompt_blocks : Turn_record.prompt_block list
+  ; captured : extra_system_context_assembly option
+  ; extra_system_context : string option
+  ; extra_outside_context : string option
+  }
+
+(* The System a request sends is tens of kilobytes, and this hashes it and
+   every block several times over: once for each span of the two partitions,
+   once for each whole, once for the turn record. *)
+let request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_tool_round
+    ~previous_assembly ~dynamic_context_partition ~existing_extra_system_context
+    ~memory_block ~blocks =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let assembly =
+      assemble_request_context ~checkpoint_owner ~system ~post_tool_round ~previous_assembly
+        ~dynamic_context_partition ~existing_extra_system_context ~blocks
+      |> Keeper_context_assembly.with_memory_block memory_block
+    in
+    let keeper_instructions =
+      match Inference_utils.sanitize_text_utf8 system.text with
+      | "" -> []
+      | text -> [ Prompt_block_id.Keeper_instructions, text ]
+    in
+    let extra_system_context, extra_outside_context =
+      match checkpoint_owner with
+      | Runtime_execution.Masc_agent_core -> Keeper_context_assembly.split_outside_context assembly
+      | Runtime_execution.Official_client -> assembly.extra_system_context, None
+    in
+    { assembly
+    ; input_writers =
+        Keeper_request_writers.system_writers system @ Keeper_request_writers.of_assembly assembly
+    ; prompt_blocks =
+        List.map
+          (fun (block, text) ->
+             { Turn_record.block
+             ; bytes = String.length text
+             ; digest = Agent_core_sha256.(digest_string text |> to_hex)
+             })
+          (keeper_instructions @ Keeper_context_assembly.logical_blocks assembly)
+    ; captured =
+        (if post_tool_round
+         then None
+         else Some (Keeper_context_assembly.without_connector_personal_memory assembly))
+    ; extra_system_context
+    ; extra_outside_context
+    })
+
 (* See the mli: a position question about the last message, deliberately not
    [Hooks.last_tool_results], which answers containment over the whole
    history. *)

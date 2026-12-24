@@ -22,8 +22,18 @@ if [[ -n "${MCP_URL:-}" && "${MCP_URL}" != "${LOCAL_MCP_URL}" ]]; then
   echo "FAIL: MCP_URL must match the contract harness's local MCP endpoint" >&2
   exit 2
 fi
-BASE_PATH="${BASE_PATH:-$(harness_mktemp_dir "masc-contract-workspace")}"
-LOG_FILE="${LOG_FILE:-$(harness_mktemp_file "masc-contract-server" ".log")}"
+# `make install` and `make run` read BASE_PATH for a real workspace. cleanup
+# deletes only a MADE_ path, so what the caller named stays.
+MADE_BASE_PATH=""
+if [[ -z "${BASE_PATH:-}" ]]; then
+  MADE_BASE_PATH="$(harness_mktemp_dir "masc-contract-workspace")"
+  BASE_PATH="$MADE_BASE_PATH"
+fi
+MADE_LOG_FILE=""
+if [[ -z "${LOG_FILE:-}" ]]; then
+  MADE_LOG_FILE="$(harness_mktemp_file "masc-contract-server" ".log")"
+  LOG_FILE="$MADE_LOG_FILE"
+fi
 # The contracts call Init and Admin tools (masc_start), which a PAT never
 # reaches, so the harness signs in as the local operator.
 MCP_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-contract-operator" ".headers")"
@@ -45,11 +55,11 @@ SERVER_PID=""
 cleanup() {
   harness_stop_server "$SERVER_PID" "$STOP_WAIT_SEC"
   rm -f "$MCP_SESSION_HEADER_FILE"
-  if [[ "$KEEP_BASE_PATH" != "1" ]]; then
-    rm -rf "$BASE_PATH"
+  if [[ -n "$MADE_BASE_PATH" && "$KEEP_BASE_PATH" != "1" ]]; then
+    rm -rf "$MADE_BASE_PATH"
   fi
-  if [[ "$KEEP_LOG_FILE" != "1" ]]; then
-    rm -f "$LOG_FILE"
+  if [[ -n "$MADE_LOG_FILE" && "$KEEP_LOG_FILE" != "1" ]]; then
+    rm -f "$MADE_LOG_FILE"
   fi
 }
 trap cleanup EXIT

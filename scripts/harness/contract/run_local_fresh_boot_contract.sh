@@ -7,8 +7,18 @@ source "${ROOT_DIR}/scripts/harness/lib/server_bootstrap.sh"
 
 RUN_LOCAL_SCRIPT="${RUN_LOCAL_SCRIPT:-${ROOT_DIR}/scripts/run-local.sh}"
 PORT="${PORT:-$(harness_pick_free_port)}"
-BASE_PATH="${BASE_PATH:-$(mktemp -d "/tmp/masc-run-local-fresh.XXXXXX")}"
-LOG_FILE="${LOG_FILE:-$(harness_mktemp_file "masc-run-local-fresh" ".log")}"
+# `make install` and `make run` read BASE_PATH for a real workspace. cleanup
+# deletes only a MADE_ path, so what the caller named stays.
+MADE_BASE_PATH=""
+if [[ -z "${BASE_PATH:-}" ]]; then
+  MADE_BASE_PATH="$(mktemp -d "/tmp/masc-run-local-fresh.XXXXXX")"
+  BASE_PATH="$MADE_BASE_PATH"
+fi
+MADE_LOG_FILE=""
+if [[ -z "${LOG_FILE:-}" ]]; then
+  MADE_LOG_FILE="$(harness_mktemp_file "masc-run-local-fresh" ".log")"
+  LOG_FILE="$MADE_LOG_FILE"
+fi
 KEEP_BASE_PATH="${KEEP_BASE_PATH:-0}"
 KEEP_LOG_FILE="${KEEP_LOG_FILE:-0}"
 BOOT_WAIT_SEC="${BOOT_WAIT_SEC:-45}"
@@ -134,11 +144,11 @@ cleanup() {
     "${INIT_BODY:-}" "${INIT_JSON:-}" "${NOTIFY_HEADERS:-}" \
     "${NOTIFY_BODY:-}" "${TOOLS_HEADERS:-}" "${TOOLS_BODY:-}" \
     "${TOOLS_JSON:-}" "${AUTH_HEADER_FILE:-}"
-  if [[ "$KEEP_BASE_PATH" != "1" ]]; then
-    rm -rf "$BASE_PATH"
+  if [[ -n "$MADE_BASE_PATH" && "$KEEP_BASE_PATH" != "1" ]]; then
+    rm -rf "$MADE_BASE_PATH"
   fi
-  if [[ "$KEEP_LOG_FILE" != "1" ]]; then
-    rm -f "$LOG_FILE"
+  if [[ -n "$MADE_LOG_FILE" && "$KEEP_LOG_FILE" != "1" ]]; then
+    rm -f "$MADE_LOG_FILE"
   fi
 }
 trap cleanup EXIT

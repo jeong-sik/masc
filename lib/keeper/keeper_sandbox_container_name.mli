@@ -37,13 +37,6 @@ type spec =
       }
       (** The keeper-lifetime Docker container. Stable like the guest, and
           also split by the resolved image reference. *)
-  | Docker_oneshot of
-      { keeper_name : string
-      ; pid : int
-      ; started_ms : int
-      ; seq : int
-      }
-      (** A one-shot Docker container for one command. Unique per run. *)
   | Docker_read of
       { keeper_name : string
       ; pid : int

@@ -225,17 +225,6 @@ let () =
             (fun () ->
               check
                 string
-                "one-shot"
-                "masc-keeper-alpha-4242-1757900000000-7"
-                (spelled
-                   (Name.Docker_oneshot
-                      { keeper_name = "alpha"
-                      ; pid = run_pid
-                      ; started_ms = run_started_ms
-                      ; seq = run_seq
-                      }));
-              check
-                string
                 "read"
                 "masc-keeper-read-alpha-4242-1757900000000"
                 (spelled
@@ -258,10 +247,11 @@ let () =
               check
                 string
                 "a long keeper is not cut"
-                ("masc-keeper-" ^ refused_keeper ^ "-4242-1757900000000-7")
+                ("masc-keeper-managed-" ^ refused_keeper ^ "-inherit-4242-1757900000000-7")
                 (spelled
-                   (Name.Docker_oneshot
+                   (Name.Docker_managed
                       { keeper_name = refused_keeper
+                      ; network_mode = Profile.Network_inherit
                       ; pid = run_pid
                       ; started_ms = run_started_ms
                       ; seq = run_seq

@@ -1,13 +1,9 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let outer_margin_for = function
-  | Model.Wide | Model.Standard -> 1
-  | Model.Compact | Model.Micro -> 0
-
 let full_inset_width m =
   let cols = max 0 m.Model.viewport.Model.cols in
-  let margin = outer_margin_for m.Model.breakpoint in
+  let margin = Masc_tui_ui.Layout.outer_margin m.Model.breakpoint in
   if margin <= 0 || cols <= margin * 2 then cols else cols - (margin * 2)
 
 let inner_body_width m =
@@ -91,7 +87,7 @@ let sidebar_rect m =
   let cols = max 0 m.Model.viewport.Model.cols in
   let top_h = body_top_y m in
   let body_h = inner_body_height m in
-  let margin = outer_margin_for m.Model.breakpoint in
+  let margin = Masc_tui_ui.Layout.outer_margin m.Model.breakpoint in
   let full_w = full_inset_width m in
   let sw = Sidebar_layout.effective_sidebar_width m in
   if body_h <= 0 then None
@@ -106,7 +102,7 @@ let sidebar_rect m =
 let body_rect m =
   let top_h = body_top_y m in
   let body_h = inner_body_height m in
-  let margin = outer_margin_for m.Model.breakpoint in
+  let margin = Masc_tui_ui.Layout.outer_margin m.Model.breakpoint in
   let full_w = full_inset_width m in
   let sw = Sidebar_layout.effective_sidebar_width m in
   if Sidebar_layout.sidebar_docked m && full_w >= sw + 20 then
@@ -119,12 +115,7 @@ let body_rect m =
 
 let work_pipeline_has_linked_card m = Work_panes.has_linked_card (body_rect m) m
 
-let layout_breakpoint m =
-  match m.Model.breakpoint with
-  | Model.Wide -> Masc_tui_ui.Layout.Wide
-  | Model.Standard -> Masc_tui_ui.Layout.Standard
-  | Model.Compact -> Masc_tui_ui.Layout.Compact
-  | Model.Micro -> Masc_tui_ui.Layout.Micro
+let layout_breakpoint m = m.Model.breakpoint
 
 let work_pipeline_verifs_visible m =
   let bp = layout_breakpoint m in

@@ -52,7 +52,7 @@ val focusable_pane_count : Model.t -> int
     data state. Returns [1] when pane cycling is a no-op (never ghost panes). *)
 
 val layout_breakpoint : Model.t -> Masc_tui_ui.Layout.breakpoint
-(** {!breakpoint} as the UI layout reads it. *)
+(** The breakpoint in the model. *)
 
 val card_pad_x : Model.t -> width:int -> int
 (** The horizontal padding a card [width] cells wide gets. Views pad with it,

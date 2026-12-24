@@ -232,7 +232,8 @@ let what_a_retired_key_says =
   | "operator.cache_background_revalidate"
   | "operator.cache_stale_grace_factor"
   | "operator.cache_ttl_sec"
-  | "operator.refresh_interval_sec" -> Some gone
+  | "operator.refresh_interval_sec"
+  | "turn.crash_persist_drain_interval_sec" -> Some gone
   | "memory_os.judge" ->
     Some
       (gone

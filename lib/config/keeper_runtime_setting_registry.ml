@@ -819,18 +819,6 @@ let all =
       ~category:Turn
       "Non-streaming provider response-body deadline"
   ; shipped_file_setting
-      ~range:(float_range ~min:0.1 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float (Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec ())))
-      ~env_name:Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec_env
-      ~toml_key:Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec_toml_key
-      ~value_kind:(Float Number_unit.Seconds_between)
-      ~consumers:[ "Keeper_crash_persistence drain fiber" ]
-      ~category:Turn
-      "Crash persistence drain interval in seconds"
-  ; shipped_file_setting
       ~range:(int_range ~min:10 ~max:1000 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperProactive.stage_timing_ring_size ())))
       ~env_name:Env_config_keeper.KeeperProactive.stage_timing_ring_size_env

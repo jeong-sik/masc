@@ -67,11 +67,6 @@ turn_tick_sec = "300"
 # lanes before it fails with Submit_lane_unavailable, from 0.001 to 600.
 # Without this bound a hung durable write held the lane forever (#25398).
 lane_admission_wait_budget_sec = 60.0
-# Seconds between writes of queued crash records to their day file, at least
-# 0.1. A smaller value writes more and smaller batches; a larger one leaves
-# more records in memory for a hard kill to lose. Stopping the server writes
-# what is queued.
-crash_persist_drain_interval_sec = 2.0
 # Seconds a Keeper waits after a turn failed because its provider stream went
 # silent or its connection dropped, before the input runs again from its
 # start, above 0. A chat operation that saved no tool result before the stall

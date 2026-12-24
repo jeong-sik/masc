@@ -472,7 +472,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "vision.candidate_backoff_base_sec", "0.1234567"
         ; "vision.candidate_backoff_max_sec", "1.1234567"
         ; "heartbeat.rate_limit_backoff_cap_sec", "900.1234567"
-        ; "turn.crash_persist_drain_interval_sec", "2.1234567"
         ; "turn.stall_retry_interval_sec", "10.1234567"
         ; "sandbox.microvm_remove_timeout_sec", "180.1234567"
         ; "bootstrap.startup_stall_sec", "240.1234567"
@@ -568,8 +567,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_keeper.KeeperVision.candidate_backoff_max_sec ());
       exact "rate limit backoff cap" 900.1234567
         (Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ());
-      exact "crash record drain" 2.1234567
-        (Env_config_keeper.KeeperPollIntervals.crash_persistence_drain_sec ());
       exact "stall retry interval" 10.1234567
         (Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ());
       exact "microVM removal timeout" 180.1234567

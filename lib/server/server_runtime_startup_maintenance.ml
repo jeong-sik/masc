@@ -121,7 +121,7 @@ let pruned_store ~masc_root location =
       ( _
       , Store.Keeper.(
           ( Metrics | Execution_receipts | Provider_inputs | Provider_input_message_rows | Prompt_captures
-          | Memory_recall_artifacts | Crash_events )) ) -> ()
+          | Memory_recall_artifacts )) ) -> ()
   | None -> (
     match Store.of_location location with
     | Store.Root Store.Root.Patchbay_passages ->

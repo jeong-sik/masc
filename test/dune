@@ -1840,7 +1840,6 @@
 (tests
  (names
   test_keeper_turn_interrupt
-  test_keeper_crash_persistence
   test_config_dir_resolver
   test_workspace_tasks
   test_dashboard_tool_failure_parity
@@ -1966,7 +1965,6 @@
   test_board_core_payload)
  (modules
   test_keeper_turn_interrupt
-  test_keeper_crash_persistence
   test_config_dir_resolver
   test_workspace_tasks
   test_workspace_tasks_archive
@@ -2934,8 +2932,6 @@
 
 
 
-
-(include stanzas/test_env_config_keeper_poll_intervals.inc)
 
 (include stanzas/test_env_config_keeper_admission_bounds.inc)
 

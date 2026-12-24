@@ -116,15 +116,15 @@ masc dashboard --base-path /path/to/your/workspace
 | 하고 싶은 일 | 여는 곳 |
 | --- | --- |
 | 누가 일하고 있는지, 신호가 어디서 멈췄는지 확인하기 | **Lanes → Workflows**에서 패치를 눌러 연결을 보고 Keeper를 눌러 대화합니다. |
-| 서비스를 연결하고 입출력 살펴보기 | **Lanes → Add-ons** |
-| 대화 읽기, 기억 확인, 모델 바꾸기 | **Keepers → Chat, Memory, Config** |
-| 질문에 답하고 작업 결과와 목표 확인하기 | **Work → Inbox, Tasks, Goals** |
-| 토론과 문서, [게시한 산출물](docs/design/report-artifacts.md#user-flow) 다시 열기 | **Knowledge → Board, Wiki, Artifacts** |
-| 모델 계정을 연결하고 어떤 모델을 어떤 순서로 부를지 정하기 | **Models** |
-| 사용량, 할당량과 로그 확인하기 | **Observability** |
+| 서비스를 연결하고 입출력 살펴보기 | **Lanes → Add-on** |
+| 대화 읽기, 기억 확인, 모델 바꾸기 | **Keepers → 대화, 기억, 설정** |
+| 질문에 답하고 작업 결과와 목표 확인하기 | **Work → 승인 · 질문, Task, Goal** |
+| 토론과 문서, [게시한 산출물](docs/design/report-artifacts.md#user-flow) 다시 열기 | **Knowledge → Board, Wiki, 산출물** |
+| 모델 계정을 연결하고 어떤 모델을 어떤 순서로 부를지 정하기 | **모델** |
+| 사용량, 할당량과 로그 확인하기 | **관측** |
 
-**⌘K** 또는 **Ctrl+K**로 화면을 검색하세요. 작업 공간의 기본값은 **Settings**에서,
-내 모델 계정과 접근 토큰은 **Account**에서 관리합니다.
+**⌘K** 또는 **Ctrl+K**로 화면을 검색하세요. 작업 공간의 기본값은 **설정**에서,
+내 모델 계정과 액세스 토큰은 **계정**에서 관리합니다.
 
 ## 모델
 
@@ -353,7 +353,7 @@ Codex는 클라이언트를 시작할 셸에서 출력된 export도 실행하세
 
 PAT는 `--expiring`(24시간)이나 `--expiry-hours N`을 주지 않으면 만료되지 않습니다.
 실행할 때마다 새 PAT가 발급되고 저장된 파일을 바꿉니다. 이전 PAT는 대시보드의
-Account → Tokens 에서 폐기할 때까지 계속 쓸 수 있습니다.
+계정 → 액세스 토큰에서 폐기할 때까지 계속 쓸 수 있습니다.
 
 <details>
 <summary>Claude Code 설정과 연결 확인</summary>

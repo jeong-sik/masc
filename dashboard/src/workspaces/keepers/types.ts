@@ -363,9 +363,11 @@ export type ChatSurface =
   | { readonly kind: 'webhook'; readonly source: string | null }
   | { readonly kind: 'gate'; readonly label: string; readonly location: ConnectorLocation }
 
+export type KeeperToolApprovalMode = 'auto' | 'yolo'
+
 export interface KeeperToolApprovalModesData {
-  readonly defaultMode: string
-  readonly overrides: Readonly<Record<string, string>>
+  readonly defaultMode: KeeperToolApprovalMode
+  readonly overrides: Readonly<Record<string, KeeperToolApprovalMode>>
   readonly restoreError: string | null
 }
 

@@ -1,6 +1,6 @@
 /**
  * What GET /api/v1/auth/provider-accounts says of one account, read the same
- * way by the two screens that show it: Account → 모델 계정 lists the
+ * way by the two screens that show it: 계정 → 내 모델 계정 lists the
  * accounts, and the personal Keeper's model select names the models on them. Both read a key code and number an account here, so one account reads
  * the same on both.
  */

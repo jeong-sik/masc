@@ -2,7 +2,7 @@ import { html } from '../../lib/html'
 import { Suspense } from 'react'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { authSession } from '../../core/auth'
-import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
+import { NAV_ACCESS_COPY, NAV_TRUNK_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
 import { OBSERVABILITY_SUBROUTES, WORKSPACE_NAV_BY_ID, isRouteLockedForSession, isSubtabActive } from '../../routes/router'
 import { ShellIcon } from '../../shell/icons'
 import '../../shell/shell-ux.css'
@@ -46,7 +46,7 @@ function ObservabilityL2Bar({
   return html`
     <div className="ap-l2-bar" data-testid="observability-l2-bar">
       <${SegmentedControl}
-        ariaLabel=${group?.labelCopy ? resolveCopy(group.labelCopy, lang) : group?.label ?? 'Observability'}
+        ariaLabel=${resolveCopy(group?.labelCopy ?? NAV_TRUNK_COPY.observability, lang)}
         value=${active}
         options=${options}
         onChange=${(nextId: string) => {

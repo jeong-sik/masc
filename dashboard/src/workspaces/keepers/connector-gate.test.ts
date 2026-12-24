@@ -309,6 +309,6 @@ describe('connector timeline Gate decisions', () => {
         freeText: { allowed: true, hint: null }, choices: [] }],
       resolution: { __typename: 'KeeperAskOpen', open: true },
     }] })
-    expect((await view.findByRole('link', { name: 'Inbox' })).getAttribute('href')).toBe('#' + entityPath(ROUTE.workInbox, askId))
+    expect((await view.findByRole('link', { name: '승인 · 질문' })).getAttribute('href')).toBe('#' + entityPath(ROUTE.workInbox, askId))
   })
 })

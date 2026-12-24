@@ -178,7 +178,7 @@ describe('workspaces/pulse waiting decisions', () => {
         gates: [gate({ phase: 'judging' }), gate({ id: 'g-2', phase: 'judging' }), gate({ id: 'g-3' })],
         verifications: [],
       }),
-    ).toBe('목록 밖: 판정 중인 Channel Gate 2건 (Inbox · Tasks 에 있음)')
+    ).toBe('목록 밖: 판정 중인 Channel Gate 2건 (「승인 · 질문」·「Task」에 있음)')
     expect(
       waitingElsewhereNote({
         gates: [gate({ phase: 'judging' })],
@@ -190,7 +190,7 @@ describe('workspaces/pulse waiting decisions', () => {
           verification({ requestId: 'vr-5' }),
         ],
       }),
-    ).toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 4건 (Inbox · Tasks 에 있음)')
+    ).toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 4건 (「승인 · 질문」·「Task」에 있음)')
   })
 
   it('lists a verification request in a review state it does not know', () => {

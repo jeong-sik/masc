@@ -44,7 +44,7 @@ import {
 import { TIME_WINDOWS, setTimeWindow, timeWindow } from '../core/time-window'
 import { apiMutate } from '../core/transport'
 import { focusNavigationControl } from '../lib/keyboard'
-import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../lib/copy'
+import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import {
   KEEPER_NAV_GROUPS,
   WORKSPACE_NAV_BY_ID,
@@ -534,7 +534,7 @@ export function TopBar(): ReactElement {
   const overlay = activeOverlay.value
   const win = timeWindow.value
   const lang = currentUiLang()
-  const navLabel = navDef.labelCopy ? resolveCopy(navDef.labelCopy, lang) : navDef.label
+  const navLabel = resolveCopy(navDef.labelCopy, lang)
 
   // L1 sub-tabs: grouped workspace subtabs OR the 5 Keeper nav groups on `/keepers/:name/*`.
   // Account subtabs only apply when signed in.
@@ -556,7 +556,7 @@ export function TopBar(): ReactElement {
           return {
             id: tab.id,
             preloadId: tab.id,
-            label: tab.labelCopy ? resolveCopy(tab.labelCopy, lang) : tab.label,
+            label: resolveCopy(tab.labelCopy, lang),
             path: tab.path,
             active: isSubtabActive(tab, route.subroute),
             access: tab.access,
@@ -757,14 +757,14 @@ export function TopBar(): ReactElement {
           <button
             type="button"
             className=${`ap-top-btn${pending > 0 || pendingUnchecked ? ' ap-top-btn--warn' : ''}`}
-            aria-label=${`Inbox (${pendingLabel})`}
-            title=${`Inbox (${pendingLabel})`}
+            aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${pendingLabel})`}
+            title=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${pendingLabel})`}
             data-testid="inbox-pill"
             data-zero=${pending === 0 && !pendingUnchecked ? 'true' : undefined}
             onClick=${() => navigate(ROUTE.workInbox)}
           >
             <${ShellIcon} name="inbox" size=${13} />
-            <span className="ap-top-label">Inbox</span>
+            <span className="ap-top-label">${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)}</span>
             <span className="ap-top-count tnum" title=${pendingLabel}>${pendingBadge}</span>
           </button>
 

@@ -41,6 +41,7 @@ import {
   type PendingVerificationItem,
 } from '../../shell/shell-state'
 import type { PulseAttentionItem } from './types'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { ROUTE } from '../../routes/paths'
 
 const MS_PER_SECOND = 1000
@@ -219,7 +220,7 @@ export function waitingElsewhereNote(params: {
   const parts: string[] = []
   if (gatesJudging > 0) parts.push(`판정 중인 Channel Gate ${gatesJudging}건`)
   if (verificationsAwaitingVerdict > 0) parts.push(`판정을 기다리는 검증 ${verificationsAwaitingVerdict}건`)
-  return parts.length === 0 ? null : `목록 밖: ${parts.join(' · ')} (Inbox · Tasks 에 있음)`
+  return parts.length === 0 ? null : `목록 밖: ${parts.join(' · ')} (「${resolveCopy(NAV_SUBTAB_COPY.inbox)}」·「${resolveCopy(NAV_SUBTAB_COPY.tasks)}」에 있음)`
 }
 
 export interface WaitingDecisionSourceNotes {

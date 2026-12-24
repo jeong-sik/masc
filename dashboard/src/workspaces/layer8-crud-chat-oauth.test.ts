@@ -84,7 +84,7 @@ function sseResponse(events: readonly { event: string; data: unknown }[]): Respo
   })
 }
 
-/** The two reads of Account → 모델 계정 for one signed-in Codex account: its row offers to sign in again. */
+/** The two reads of 계정 → 내 모델 계정 for one signed-in Codex account: its row offers to sign in again. */
 function signedInCodexGql(operation: string | null): Response | null {
   if (operation === 'ProviderAccountsReadQuery') {
     return jsonResponse({

@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { isEditableTarget } from '../lib/keyboard'
 import {
   activeWorkspaceId,
@@ -276,7 +277,7 @@ export function FastApprovalStrip(): ReactElement | null {
                   className="btn-ghost ap-fast-btn"
                   onClick=${() => navigate(ROUTE.workInbox)}
                 >
-                  Inbox${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
+                  ${resolveCopy(NAV_SUBTAB_COPY.inbox)}${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
                 </button>
               </div>
             </div>
@@ -334,7 +335,7 @@ export function FastApprovalStrip(): ReactElement | null {
               className="btn-primary ap-fast-btn"
               onClick=${() => navigate(ROUTE.workInbox)}
             >
-              Inbox${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
+              ${resolveCopy(NAV_SUBTAB_COPY.inbox)}${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
             </button>
           </div>
         </div>
@@ -361,7 +362,7 @@ export function FastApprovalStrip(): ReactElement | null {
             className="btn-primary ap-fast-btn"
             onClick=${() => navigate(ROUTE.workInbox)}
           >
-            Inbox${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
+            ${resolveCopy(NAV_SUBTAB_COPY.inbox)}${!mobile && html` <kbd className="ap-kbd">Shift+J</kbd>`}
           </button>
         </div>
       </div>

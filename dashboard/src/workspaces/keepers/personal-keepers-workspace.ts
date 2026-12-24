@@ -14,7 +14,7 @@
 
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
-import { currentUiLang, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
@@ -83,6 +83,10 @@ import {
   type PersonalRuntimeOption,
 } from './personal-keepers-wire'
 import { ROUTE, keeperPath } from '../../routes/paths'
+import { menuPath, openScreenLabel } from '../../routes/screen-name'
+
+/** Where a person keeps their own subscriptions and keys, as the menu says it. */
+const MY_ACCOUNTS = menuPath(ROUTE.accountProviders)
 
 const PERSONAL_QUERY = { scope: 'personal' }
 
@@ -573,7 +577,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
           className="btn-ghost"
           onClick=${() => props.onNavigate(ROUTE.accountProviders)}
         >
-          ${resolveCopy({ ko: 'Account → 모델 계정에서 계정 연결', en: 'Connect an account in Account → Model Accounts' })}
+          ${openScreenLabel(ROUTE.accountProviders)}
         </button>
       `}
       ${held.reason !== null && html`
@@ -661,7 +665,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
             </div>
 
             <button type="button" className="btn-ghost btn-compact"
-              onClick=${() => props.onNavigate(KEEPER_TIMELINE.personal)}>${KEEPER_TIMELINE.label}</button>
+              onClick=${() => props.onNavigate(KEEPER_TIMELINE.personal)}>${resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}</button>
             <div className="kp-roster-note" data-testid="ma-roster-role">
               <span className="kp-pill" data-tone="info">${session.role}</span>
             </div>
@@ -797,7 +801,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                           className="btn-ghost"
                           onClick=${() => props.onNavigate(ROUTE.accountProviders)}
                         >
-                          ${resolveCopy({ ko: 'Account → 모델 계정 →', en: 'Account → Model Accounts →' })}
+                          ${openScreenLabel(ROUTE.accountProviders)}
                         </button>
                       </div>
                       <p className="kp-roster-sub kp-wrap-text">
@@ -857,7 +861,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       <p className="kp-roster-sub kp-wrap-text">
                         Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
                         OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
-                        ${resolveCopy({ ko: '내 구독과 API 키는 Account → 모델 계정에서 관리하세요.', en: 'Your subscriptions and API keys are in Account → Model Accounts.' })}
+                        ${resolveCopy({ ko: `내 구독과 API 키는 「${MY_ACCOUNTS.ko}」에서 관리하세요.`, en: `Your subscriptions and API keys are in ${MY_ACCOUNTS.en}.` })}
                       </p>
                       <div className="kp-lifecycle-bar">
                         <button
@@ -920,19 +924,19 @@ function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandb
       return {
         description:
           '개인 Keeper의 Memory OS는 소유자 전용 개인 컨텍스트로 관리되며, Operator Fleet 메모리 관리(/api/v1/keepers/:k/memory-*)는 Operator Fleet에서 확인할 수 있습니다.',
-        secondary: { label: `${resolveCopy(NAV_SUBTAB_COPY.memory)} →`, path: ROUTE.knowledgeMemory },
+        secondary: { label: openScreenLabel(ROUTE.knowledgeMemory), path: ROUTE.knowledgeMemory },
       }
     case 'portrait-candle':
       return {
         description:
-          '초상화 장신구 상점(/api/v1/keepers/:k/items)은 Operator Fleet Keeper 대상입니다. 워크스페이스 전체 Candle 원장은 Work → Candle에서 볼 수 있습니다.',
-        secondary: { label: 'Work → Candle →', path: ROUTE.workCandle },
+          `초상화 장신구 상점(/api/v1/keepers/:k/items)은 Operator Fleet Keeper 대상입니다. 워크스페이스 전체 Candle 원장은 「${resolveCopy(menuPath(ROUTE.workCandle))}」에서 볼 수 있습니다.`,
+        secondary: { label: openScreenLabel(ROUTE.workCandle), path: ROUTE.workCandle },
       }
     case 'work-sandbox':
       return {
         description:
-          'Operator Fleet 운영자 노트·도구 통계·샌드박스 세부 제어는 Operator Fleet에서 제공합니다. 워크스페이스 작업은 Work → Tasks에서 확인할 수 있습니다.',
-        secondary: { label: 'Work → Tasks →', path: ROUTE.workTasks },
+          `Operator Fleet 운영자 노트·도구 통계·샌드박스 세부 제어는 Operator Fleet에서 제공합니다. 워크스페이스 작업은 「${resolveCopy(menuPath(ROUTE.workTasks))}」에서 확인할 수 있습니다.`,
+        secondary: { label: openScreenLabel(ROUTE.workTasks), path: ROUTE.workTasks },
       }
     case 'files':
       return {
@@ -1191,7 +1195,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           `}
           ${menu.connect && html`
             <div className="kp-notice" data-tone="info" role="note">
-              ${menu.placeholder}. ${resolveCopy({ ko: '만든 뒤 Account → 모델 계정에서 계정을 연결하고 검증하세요.', en: 'After making the Keeper, connect and check an account in Account → Model Accounts.' })}
+              ${menu.placeholder}. ${resolveCopy({ ko: `만든 뒤 「${MY_ACCOUNTS.ko}」에서 계정을 연결하고 검증하세요.`, en: `After making the Keeper, connect and check an account in ${MY_ACCOUNTS.en}.` })}
               <button
                 type="button"
                 className="btn-ghost"
@@ -1200,7 +1204,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
                   props.onNavigate(ROUTE.accountProviders)
                 }}
               >
-                ${resolveCopy({ ko: 'Account → 모델 계정으로 가기', en: 'Go to Account → Model Accounts' })}
+                ${openScreenLabel(ROUTE.accountProviders)}
               </button>
             </div>
           `}

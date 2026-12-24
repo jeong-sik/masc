@@ -7,7 +7,7 @@
 
 import { html } from '../lib/html'
 import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH } from '../routes/paths'
-import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../lib/copy'
+import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type BilingualCopy } from '../lib/copy'
 import { SETTINGS_PAGES } from '../workspaces/settings/settings-catalog'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
@@ -43,8 +43,13 @@ import {
   currentRoute,
   isKeeperTimeline,
   isRouteLockedForSession,
+  isSubtabActive,
   navigate,
+  resolveRoute,
+  type APlusRouteEntry,
 } from '../routes/router'
+import { menuPath, screenName } from '../routes/screen-name'
+import type { WorkspaceId } from '../workspaces/types'
 import { ShellIcon } from './icons'
 import {
   cycleDensityPref,
@@ -84,6 +89,21 @@ export interface PaletteCommand extends CommandSearchItem {
 /** Settings pages with an entry of their own among the routes or below. */
 const PAGES_LISTED_ELSEWHERE: ReadonlySet<string> = new Set([...SETTINGS_MEMBER_PAGES.map((page) => page.subroute), 'storage', 'file'])
 
+/** What a row says it belongs to. A screen says the menu it is under. */
+const GROUP_NAME = {
+  Theme: { ko: '화면 표시', en: 'Appearance' },
+  Action: { ko: '실행', en: 'Action' },
+} as const satisfies Partial<Record<CommandGroup, BilingualCopy>>
+
+const menuName = (workspace: WorkspaceId): string => resolveCopy(WORKSPACE_NAV_BY_ID[workspace].labelCopy)
+
+/** Every name on the menu that leads to a screen, in both languages: the menu, the tab and the screen itself. */
+function menuNames(entry: APlusRouteEntry): readonly string[] {
+  const { ko, en } = menuPath(entry.path)
+  const tab = WORKSPACE_NAV_BY_ID[entry.workspace].subtabs.find((item) => isSubtabActive(item, entry.subroute))
+  return tab ? [ko, en, tab.labelCopy.ko, tab.labelCopy.en] : [ko, en]
+}
+
 export function buildPaletteCommands(session: AuthSession, mobile = false): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
   const adminLocked = isRouteLockedForSession('admin', session)
@@ -92,12 +112,11 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     const locked = isRouteLockedForSession(entry.access, session)
     const group = entry.workspace === 'account' ? 'Account'
       : entry.workspace === 'settings' ? 'Setting' : 'Route'
-    const workspace = WORKSPACE_NAV_BY_ID[entry.workspace].label
     cmds.push({
       id: group === 'Account' ? `account:${entry.subroute}` : `route:${entry.id}`,
-      label: entry.label,
-      category: workspace,
-      keywords: [...entry.keywords, entry.path, `${group}:`],
+      label: screenName(resolveRoute(entry.path)),
+      category: menuName(entry.workspace),
+      keywords: [...entry.keywords, ...menuNames(entry), entry.path, `${group}:`],
       group,
       destination: entry.path,
       locked,
@@ -108,7 +127,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   cmds.push({
     id: 'route:host-storage',
     label: '호스트 스토리지',
-    category: WORKSPACE_NAV_BY_ID.observability.label,
+    category: menuName('observability'),
     keywords: ['host storage', 'disk', 'space', '디스크', '용량', '저장소', '여유 공간'],
     group: 'Route',
     destination: HOST_STORAGE_PATH,
@@ -119,7 +138,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   cmds.push({
     id: 'route:patchbay',
     label: '패치베이',
-    category: 'Lanes',
+    category: menuName('lanes'),
     keywords: ['patchbay', 'patch', 'fusion', '퓨전', 'cable', 'wake', 'trigger', '케이블', '깨우기', '연결', '트리거'],
     group: 'Route',
     destination: rack,
@@ -128,8 +147,8 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   })
   cmds.push({
     id: 'route:keeper-connector-timeline',
-    label: KEEPER_TIMELINE.label,
-    category: WORKSPACE_NAV_BY_ID.keepers.label,
+    label: resolveCopy(NAV_ACCESS_COPY.connectorTimeline),
+    category: menuName('keepers'),
     keywords: ['connector', 'timeline', '커넥터', '타임라인', '피드', '연결', '서비스', '호출', '시간순', 'HITL', 'AskUser', '결정', KEEPER_TIMELINE.path],
     group: 'Route',
     destination: KEEPER_TIMELINE.path,
@@ -139,7 +158,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   cmds.push({
     id: 'route:connector-setup',
     label: '연결 추가',
-    category: WORKSPACE_NAV_BY_ID.keepers.label,
+    category: menuName('keepers'),
     keywords: ['add connection', 'connector', '커넥터', '서비스', '연결 추가', '메신저', '외부 도구', 'Webhook', '기기'],
     group: 'Route',
     destination: connectorSetupPath(),
@@ -155,7 +174,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   cmds.push({
     id: 'route:patchbay-trigger-setup',
     label: 'Webhook·기기 연결',
-    category: 'Lanes',
+    category: menuName('lanes'),
     keywords: ['webhook', 'trigger', 'signal', '웹훅', '트리거', '신호', '기기', '패치베이'],
     group: 'Route',
     destination: patchbayTriggersPath(),
@@ -168,7 +187,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     cmds.push({
       id: `setting:${page.id}`,
       label: resolveCopy(page.title),
-      category: 'Setting',
+      category: menuName('settings'),
       keywords: ['setting:', '설정', page.title.ko, page.title.en, page.about.ko, ...page.sections.flatMap(({ title }) => [title.ko, title.en])],
       group: 'Setting',
       destination: path,
@@ -179,7 +198,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   cmds.push({
     id: 'setting:toml',
     label: 'runtime.toml 편집',
-    category: 'Setting',
+    category: menuName('settings'),
     keywords: ['setting:', 'config', '설정 원문', '고급', '실시간 파라미터', 'parameters'],
     group: 'Setting',
     destination: RUNTIME_TOML_PATH,
@@ -190,7 +209,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   cmds.push({
     id: 'account:reload-session',
     label: '세션 새로고침',
-    category: 'Account',
+    category: menuName('account'),
     keywords: ['account', 'session', 'refresh', 'auth', 'csrf', '재조회'],
     group: 'Account',
     run: async () => {
@@ -204,7 +223,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     cmds.push({
       id: 'account:sign-out',
       label: '로그아웃',
-      category: 'Account',
+      category: menuName('account'),
       keywords: ['account', 'sign out', 'logout', 'signout', '로그아웃'],
       group: 'Account',
       run: async () => {
@@ -235,7 +254,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       label: currentTheme === 'dark'
         ? '밝은 테마로 전환'
         : '어두운 테마로 전환',
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['theme', 'switch', 'dark', 'light', 'paper', 'slate', '테마', '라이트', '다크'],
       group: 'Theme',
       run: () => {
@@ -246,7 +265,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:preset-system',
       label: '시스템 테마 따르기',
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['theme', 'system', 'auto', 'os', '테마', '시스템'],
       group: 'Theme',
       subtitle: currentPrefs.theme === 'system' ? '사용 중' : undefined,
@@ -255,7 +274,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:preset-dark',
       label: 'Dark · Tempered Slate',
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['theme', 'dark', 'slate', 'default', '다크'],
       group: 'Theme',
       subtitle: currentPrefs.theme === 'dark' ? '사용 중' : undefined,
@@ -264,7 +283,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:preset-midnight',
       label: 'Midnight · OLED',
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['theme', 'midnight', 'oled', 'black', '미드나잇'],
       group: 'Theme',
       subtitle: currentPrefs.theme === 'midnight' ? '사용 중' : undefined,
@@ -273,7 +292,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:preset-ash',
       label: 'Ash · Cool Slate',
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['theme', 'ash', 'cool', 'slate', '애쉬'],
       group: 'Theme',
       subtitle: currentPrefs.theme === 'ash' ? '사용 중' : undefined,
@@ -282,7 +301,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:preset-light',
       label: 'Light · Warm Paper',
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['theme', 'light', 'paper', 'archival', '라이트'],
       group: 'Theme',
       subtitle: currentPrefs.theme === 'light' ? '사용 중' : undefined,
@@ -291,7 +310,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:preset-paper-sepia',
       label: 'Paper · Sepia',
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['theme', 'sepia', 'parchment', 'warm', '세피아'],
       group: 'Theme',
       subtitle: currentPrefs.theme === 'paper-sepia' ? '사용 중' : undefined,
@@ -302,7 +321,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       label: currentContrast === 'high'
         ? '고대비 끄기'
         : '고대비 켜기',
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['high-contrast', 'contrast', 'hc', 'high contrast', 'accessibility', 'a11y', '고대비'],
       group: 'Theme',
       run: () => {
@@ -313,7 +332,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:cycle-density',
       label: `화면 밀도 변경 (${currentPrefs.density})`,
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['density', 'compact', 'normal', 'comfortable', 'spacing', '밀도'],
       group: 'Theme',
       subtitle: '좁게 → 기본 → 넓게',
@@ -325,7 +344,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:zoom-in',
       label: `화면 확대 (${Math.round(currentPrefs.uiScale * 100)}%)`,
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['zoom', 'scale', 'font', 'bigger', '확대', '글꼴'],
       group: 'Theme',
       subtitle: '+5% (최대 135%)',
@@ -337,7 +356,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:zoom-out',
       label: `화면 축소 (${Math.round(currentPrefs.uiScale * 100)}%)`,
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['zoom', 'scale', 'font', 'smaller', '축소', '글꼴'],
       group: 'Theme',
       subtitle: '-5% (최소 85%)',
@@ -349,7 +368,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'theme:zoom-reset',
       label: '화면 배율 초기화',
-      category: 'Theme',
+      category: resolveCopy(GROUP_NAME.Theme),
       keywords: ['zoom', 'scale', 'reset', '100%', '초기화'],
       group: 'Theme',
       subtitle: `현재 ${Math.round(currentPrefs.uiScale * 100)}%`,
@@ -365,7 +384,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     cmds.push({
       id: 'action:toggle-rail',
       label: '사이드바 접기·펼치기',
-      category: 'Action',
+      category: resolveCopy(GROUP_NAME.Action),
       keywords: ['toggle navigation rail', 'sidebar', 'collapse', 'expand', '사이드바'],
       group: 'Action',
       shortcut: 'B',
@@ -374,7 +393,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     cmds.push({
       id: 'action:shortcut-help',
       label: resolveCopy(NAV_ACCESS_COPY.shortcutHelp, currentUiLang()),
-      category: 'Action',
+      category: resolveCopy(GROUP_NAME.Action),
       keywords: ['shortcut', 'shortcuts', 'help', 'keymap', '단축키', '도움말', '?'],
       group: 'Action',
       shortcut: '?',
@@ -388,7 +407,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       ? [{
           id: 'action:queue-context',
           label: '대기열과 컨텍스트',
-          category: 'Action',
+          category: resolveCopy(GROUP_NAME.Action),
           keywords: ['quick-peek', 'queue', 'context', 'ctx', 'peek', '큐', '컨텍스트'],
           group: 'Action' as const,
           run: () => {
@@ -400,7 +419,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'action:incidents',
       label: '장애 기록',
-      category: 'Action',
+      category: resolveCopy(GROUP_NAME.Action),
       keywords: ['incidents', 'incident', 'error', 'alert', 'ch3', '장애', '이력'],
       group: 'Action',
       shortcut: 'I',
@@ -410,7 +429,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       ? [{
           id: 'action:refresh-hitl',
           label: '승인과 질문 새로고침',
-          category: 'Action',
+          category: resolveCopy(GROUP_NAME.Action),
           keywords: ['pending', 'refresh', 'approval', 'ask', 'inbox', '승인', '새로고침'],
           group: 'Action' as const,
           run: async () => {
@@ -427,7 +446,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       ? [{
           id: 'action:reconnect-observer',
           label: '실시간 관측 다시 연결',
-          category: 'Action',
+          category: resolveCopy(GROUP_NAME.Action),
           keywords: ['sse', 'observer', 'reconnect', 'live', '재연결'],
           group: 'Action' as const,
           run: () => {
@@ -443,7 +462,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     {
       id: 'action:operator-snapshot-check',
       label: '운영 요약 조회',
-      category: 'Action',
+      category: resolveCopy(GROUP_NAME.Action),
       keywords: ['operator', 'digest', 'probe', 'health', '운영자'],
       group: 'Action',
       locked: adminLocked,
@@ -665,7 +684,7 @@ export function CommandPalette(): ReactElement | null {
                     onClick=${() => execute(item)}
                   >
                     <div className="ap-cmdk-item-main">
-                      <span className="ap-cmdk-group">${item.group === 'Route' ? item.category : item.group}</span>
+                      <span className="ap-cmdk-group">${item.category === item.label ? '' : item.category}</span>
                       <span className="ap-cmdk-label">
                         ${renderHighlightedLabel(item.label, labelRanges)}
                       </span>

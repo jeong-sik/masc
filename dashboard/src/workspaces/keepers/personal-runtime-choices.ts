@@ -13,7 +13,7 @@
  * An option is named by its model, with the effort or the switch a person
  * chose, and its provider. The account's kind, then its
  * number (provider-credentials/account-facts.ts), is added only when two
- * options would read the same; Account → 모델 계정 shows the same number.
+ * options would read the same; 계정 → 내 모델 계정 shows the same number.
  *
  * The list carries no recency: the server records a runtime only after a
  * check of it passed (lib/server/server_setup_account_login.ml), and keeps no

@@ -10,6 +10,7 @@ import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedAbsent, type Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
+import { openScreenLabel } from '../../routes/screen-name'
 import { NO_FLEET_TURN_PREVIEWS } from '../keepers/fleet-turn-previews'
 import type { RuntimeMetrics24hSnapshot } from '../runtime/quota-scope-view'
 import { tokenTotals } from '../runtime/quotas-tokens-model'
@@ -217,7 +218,7 @@ export function PulseQuotasLine(props: {
         `)}
       </span>
       <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
-        Quotas →
+        ${openScreenLabel(ROUTE.runtimeQuotas)} →
       </button>
     </section>
   `

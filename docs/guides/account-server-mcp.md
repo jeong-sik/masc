@@ -105,10 +105,10 @@ A token with `read_state` calls the tools that need only `read_state`, such as
 
 1. Sign in at `/` on the account server. The browser goes on to the
    dashboard at `/dashboard#account`.
-2. Connect a subscription in **Account → 모델 계정**
+2. Connect a subscription in **Account → My Model Accounts**
    (`/dashboard#/account/providers`). The endpoint has no tool for this
    step: the login of a CLI needs the browser.
-3. In **Account → Tokens** (`/dashboard#/account/pats`), pick the
+3. In **Account → Access Tokens** (`/dashboard#/account/pats`), pick the
    **MCP Full** scope preset and press **Issue Token**. The token carries
    this scope, which every tool needs:
 
@@ -137,7 +137,7 @@ A token with `read_state` calls the tools that need only `read_state`, such as
      --header "Authorization: Bearer <token>"
    ```
 
-Revoking the token in Account → Tokens takes effect on the next request: each
+Revoking the token in Account → Access Tokens takes effect on the next request: each
 request is judged by its token before the session is read, so a revoked token
 reaches no session. `DELETE /mcp` with the `Mcp-Session-Id` header ends a
 session (204). `GET /mcp` with the header opens the event stream of the

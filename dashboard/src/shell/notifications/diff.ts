@@ -23,7 +23,7 @@
  * catch it.
  */
 
-import { resolveCopy } from '../../lib/copy'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { ROUTE, entityPath } from '../../routes/paths'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import type { BoardPostItem } from '../../workspaces/knowledge/types'
@@ -498,7 +498,7 @@ export function askSeed(
       id: `ask:settled:${row.askId}`,
       kind: 'ask',
       title: `Ask 처리됨 · ${row.keeper}`,
-      body: `${asked || '(질문 없음)'} — 대기 목록에서 빠졌습니다. 내용은 Inbox에서 확인하세요.`,
+      body: `${asked || '(질문 없음)'} — 대기 목록에서 빠졌습니다. 내용은 「${resolveCopy(NAV_SUBTAB_COPY.inbox)}」에서 확인하세요.`,
       at: observedAt,
       href: ROUTE.workInbox,
     }

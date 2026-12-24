@@ -5,6 +5,7 @@
  * Strictly read-only — links to `/work/inbox` or `/keepers` for actions.
  */
 
+import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { InlineSpinner } from '../components/common/inline-spinner'
@@ -38,6 +39,7 @@ import {
 } from './shell-state'
 import { VerificationMeta } from './verification-meta'
 import { ROUTE } from '../routes/paths'
+import { menuPath, openScreenLabel } from '../routes/screen-name'
 import type { ScheduleRow } from '../workspaces/work/schedule-observation'
 import { fetchScheduledAutomationPage } from '../workspaces/work/schedule-relay'
 
@@ -324,7 +326,7 @@ export function QueueContextOverlayBody(): ReactElement {
                   className="btn-ghost"
                   onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
                 >
-                  Open Inbox →
+                  ${openScreenLabel(ROUTE.workInbox)}
                 </button>
               </header>
               ${sourceStatus.approvals.kind === 'failed' && html`
@@ -360,7 +362,7 @@ export function QueueContextOverlayBody(): ReactElement {
                   className="btn-ghost"
                   onClick=${() => { closeActiveOverlay(); navigate(ROUTE.keepers) }}
                 >
-                  Open Keepers →
+                  ${openScreenLabel(ROUTE.keepers)} →
                 </button>
               </header>
               ${sourceStatus.asks.kind === 'failed' && html`
@@ -396,7 +398,7 @@ export function QueueContextOverlayBody(): ReactElement {
                     className="btn-ghost"
                     onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
                   >
-                    Open Inbox →
+                    ${openScreenLabel(ROUTE.workInbox)}
                   </button>
                 </header>
                 ${sourceStatus.gate.kind === 'failed' && html`
@@ -434,7 +436,7 @@ export function QueueContextOverlayBody(): ReactElement {
                     className="btn-ghost"
                     onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
                   >
-                    Open Inbox →
+                    ${openScreenLabel(ROUTE.workInbox)}
                   </button>
                 </header>
                 ${sourceStatus.planning.kind === 'failed' && html`
@@ -467,7 +469,7 @@ export function QueueContextOverlayBody(): ReactElement {
                     className="btn-ghost"
                     onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workTasks) }}
                   >
-                    Open Tasks →
+                    ${openScreenLabel(ROUTE.workTasks)} →
                   </button>
                 </header>
                 ${sourceStatus.verification.kind === 'failed' && html`
@@ -550,7 +552,7 @@ export function QueueContextOverlayBody(): ReactElement {
                 </ul>
               `}
               ${schedules && (schedules.truncated || scheduleRows.length < schedules.totalCount) && html`
-                <p className="ap-muted">표시 제한으로 일부 예약만 표시됩니다. 전체 목록은 Schedules에서 확인하세요.</p>
+                <p className="ap-muted">표시 제한으로 일부 예약만 표시됩니다. 전체 목록은 「${resolveCopy(menuPath(ROUTE.workSchedules))}」에서 확인하세요.</p>
               `}
             </section>
           `}

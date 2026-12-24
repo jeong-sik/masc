@@ -46,6 +46,7 @@ import {
   type PersonalRuntimeOption,
 } from './personal-keepers-wire'
 import { ROUTE } from '../../routes/paths'
+import { openScreenLabel } from '../../routes/screen-name'
 import { isImeComposing } from '../../lib/keyboard'
 
 export interface PersonalKeeperChatPanelProps {
@@ -754,7 +755,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                   className="btn-ghost kp-toggle-btn"
                   onClick=${() => props.onNavigate(ROUTE.accountProviders)}
                 >
-                  ${resolveCopy({ ko: 'Account → 모델 계정 열기', en: 'Open Account → Model Accounts' })}
+                  ${openScreenLabel(ROUTE.accountProviders)}
                 </button>
               `}
             </div>

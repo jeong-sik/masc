@@ -4416,7 +4416,7 @@ describe('workspaces/runtime', () => {
     expect(requests.some(({ operation }) => operation === 'modelsScreenQuery')).toBe(false)
     expect(requests.some(requestedRawConfig)).toBe(false)
 
-    // A worker's own provider login lives in Account → 모델 계정 (provider-accounts-tab.test.ts):
+    // A worker's own provider login lives in 계정 → 내 모델 계정 (provider-accounts-tab.test.ts):
     // Quotas holds no key form, no login trigger and no inventory.
     expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).toBeNull()
     expect(container.querySelector('[data-testid="setup-login-panel"]')).toBeNull()
@@ -4730,7 +4730,7 @@ describe('workspaces/runtime', () => {
     // Quotas manages no credentials: no personal accounts read.
     expect(requests.some(({ operation }) => operation === 'ProviderAccountsReadQuery')).toBe(false)
 
-    // The Admin's own accounts are in Account → 모델 계정.
+    // The Admin's own accounts are in 계정 → 내 모델 계정.
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
@@ -4816,7 +4816,7 @@ describe('workspaces/runtime', () => {
   })
 
   it('surfaces explicit failures in Tools/Quotas, hides remove on login accounts, and rejects deferred browser tab reads', async () => {
-    // 1. Quotas says its read failed; Account → 모델 계정 hides 제거 on kind=login and keeps 제거 on kind=key
+    // 1. Quotas says its read failed; 계정 → 내 모델 계정 hides 제거 on kind=login and keeps 제거 on kind=key
     authSession.value = makeSignedInSession({
       accountId: 'acc-r5',
       email: 'ops@example.com',

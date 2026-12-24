@@ -27,6 +27,8 @@ import type { ObserverFrame } from '../../core/observer'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import { resolveCopy } from '../../lib/copy'
+import { ROUTE } from '../../routes/paths'
+import { menuPath } from '../../routes/screen-name'
 import { err, ok, type Result } from '../../lib/result'
 import type { KeyState } from '../provider-credentials/account-facts'
 import { isSignedInAccountMember } from './keeper-access'
@@ -39,6 +41,9 @@ import {
   expectWireRecord,
   isJsonRecord,
 } from '../../lib/wire-decode'
+
+/** Where a person keeps their own subscriptions and keys, as the menu says it. */
+const MY_ACCOUNTS = menuPath(ROUTE.accountProviders)
 
 export const PERSONAL_KEEPERS_PATH = '/api/v1/auth/keepers'
 export const PERSONAL_KEEPERS_ASSIGN_PATH = '/api/v1/auth/keepers/assign'
@@ -1121,9 +1126,9 @@ export function formatPersonalTurnFailure(
 ): string {
   switch (failure) {
     case 'not_signed_in':
-      return resolveCopy({ ko: '이 모델의 계정이 로그인되어 있지 않습니다. Account → 모델 계정에서 다시 로그인하세요.', en: 'The account of this model is not signed in. Sign in again in Account → Model Accounts.' })
+      return resolveCopy({ ko: `이 모델의 계정이 로그인되어 있지 않습니다. 「${MY_ACCOUNTS.ko}」에서 다시 로그인하세요.`, en: `The account of this model is not signed in. Sign in again in ${MY_ACCOUNTS.en}.` })
     case 'key_refused':
-      return resolveCopy({ ko: '서비스가 이 계정의 API 키를 거절했습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The service refused the API key of this account. Replace the key in Account → Model Accounts.' })
+      return resolveCopy({ ko: `서비스가 이 계정의 API 키를 거절했습니다. 「${MY_ACCOUNTS.ko}」에서 키를 바꾸세요.`, en: `The service refused the API key of this account. Replace the key in ${MY_ACCOUNTS.en}.` })
     case 'no_quota':
       return resolveCopy({ ko: '이 계정의 한도를 모두 썼습니다. 한도가 다시 차면 시도하세요.', en: 'This account has no quota left. Try again when its limit resets.' })
     case 'silent':
@@ -1158,7 +1163,7 @@ export function formatPersonalKeeperError(
     return `서버 응답 형식이 계약과 다릅니다: ${error.message}`
   }
   if (error.kind === 'unauthorized') {
-    return '세션이 만료되었거나 인증이 필요합니다. Account에서 다시 로그인하세요.'
+    return '세션이 만료되었거나 인증이 필요합니다. 「계정」에서 다시 로그인하세요.'
   }
   if (error.kind === 'csrf_rejected') {
     return 'CSRF 검증이 거부되었습니다. 잠시 뒤 다시 시도하세요.'
@@ -1194,15 +1199,15 @@ export function formatPersonalKeeperError(
     case 'unknown_conversation':
       return '해당 대화를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.'
     case 'unknown_account':
-      return resolveCopy({ ko: '이 모델의 계정을 찾을 수 없습니다. Account → 모델 계정을 확인하세요.', en: 'The account of this model was not found. See Account → Model Accounts.' })
+      return resolveCopy({ ko: `이 모델의 계정을 찾을 수 없습니다. 「${MY_ACCOUNTS.ko}」을 확인하세요.`, en: `The account of this model was not found. See ${MY_ACCOUNTS.en}.` })
     case 'not_signed_in':
-      return resolveCopy({ ko: '이 모델의 계정이 로그인되어 있지 않습니다. Account → 모델 계정에서 연결하세요.', en: 'The account of this model is not signed in. Connect it in Account → Model Accounts.' })
+      return resolveCopy({ ko: `이 모델의 계정이 로그인되어 있지 않습니다. 「${MY_ACCOUNTS.ko}」에서 연결하세요.`, en: `The account of this model is not signed in. Connect it in ${MY_ACCOUNTS.en}.` })
     case 'key_missing':
-      return resolveCopy({ ko: '이 계정의 API 키가 서버에 없습니다. Account → 모델 계정에서 키를 등록하세요.', en: 'The server has no API key of this account. Add the key in Account → Model Accounts.' })
+      return resolveCopy({ ko: `이 계정의 API 키가 서버에 없습니다. 「${MY_ACCOUNTS.ko}」에서 키를 등록하세요.`, en: `The server has no API key of this account. Add the key in ${MY_ACCOUNTS.en}.` })
     case 'key_unreadable':
-      return resolveCopy({ ko: '서버가 이 계정의 API 키를 읽을 수 없습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The server cannot read the API key of this account. Replace the key in Account → Model Accounts.' })
+      return resolveCopy({ ko: `서버가 이 계정의 API 키를 읽을 수 없습니다. 「${MY_ACCOUNTS.ko}」에서 키를 바꾸세요.`, en: `The server cannot read the API key of this account. Replace the key in ${MY_ACCOUNTS.en}.` })
     case 'key_refused':
-      return resolveCopy({ ko: '서비스가 이 계정의 API 키를 거절했습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The service refused the API key of this account. Replace the key in Account → Model Accounts.' })
+      return resolveCopy({ ko: `서비스가 이 계정의 API 키를 거절했습니다. 「${MY_ACCOUNTS.ko}」에서 키를 바꾸세요.`, en: `The service refused the API key of this account. Replace the key in ${MY_ACCOUNTS.en}.` })
     case 'no_quota':
       return resolveCopy({ ko: '이 계정의 한도를 모두 썼습니다.', en: 'This account has no quota left.' })
     case 'silent':

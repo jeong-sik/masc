@@ -15,7 +15,7 @@ import {
 } from 'react'
 import { useFocusScope } from '../../design-system/headless-react/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
-import { currentUiLang, resolveCopy } from '../lib/copy'
+import { NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'
 import {
   WORKSPACE_NAV_BY_ID,
@@ -53,8 +53,8 @@ export function MobileNav(): ReactElement {
   const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
   const workBadge = formatInboxBadge(pending, pendingUnchecked)
   const workBadgeLabel = pendingUnchecked
-    ? `Inbox ${formatInboxPendingCount(pending, true)}`
-    : `Inbox ${pending}건 대기 중`
+    ? `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${formatInboxPendingCount(pending, true)}`
+    : `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${pending}건 대기 중`
   const unreadInc = unreadIncidentCount.value
   const sheetRef = useRef<HTMLDivElement>(null)
 
@@ -127,7 +127,7 @@ export function MobileNav(): ReactElement {
                 }}
               >
                 <${ShellIcon} name=${id as ShellIconName} size=${16} />
-                <span>${def.labelCopy ? resolveCopy(def.labelCopy, lang) : def.label}</span>
+                <span>${resolveCopy(def.labelCopy, lang)}</span>
                 ${locked && html`<${ShellIcon} name="lock" size=${12} />`}
               </button>
             `
@@ -180,7 +180,7 @@ export function MobileNav(): ReactElement {
             href=${`#${path}`}
             className=${`ap-mobile-tab ap-touch-target${active ? ' is-active' : ''}`}
             aria-current=${active ? 'page' : undefined}
-            aria-label=${badge !== null ? `${def.labelCopy ? resolveCopy(def.labelCopy, lang) : def.label} (${workBadgeLabel})` : undefined}
+            aria-label=${badge !== null ? `${resolveCopy(def.labelCopy, lang)} (${workBadgeLabel})` : undefined}
             data-mobile-nav-id=${id}
             onClick=${(event: ReactMouseEvent) => {
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -190,7 +190,7 @@ export function MobileNav(): ReactElement {
             }}
           >
             <${ShellIcon} name=${id as ShellIconName} size=${18} />
-            <span>${def.shortLabelCopy ? resolveCopy(def.shortLabelCopy, lang) : def.shortLabel}</span>
+            <span>${resolveCopy(def.shortLabelCopy, lang)}</span>
             ${badge !== null && html`
               <span className="ap-mobile-count tnum" aria-hidden="true" title=${workBadgeLabel}>${badge}</span>
             `}

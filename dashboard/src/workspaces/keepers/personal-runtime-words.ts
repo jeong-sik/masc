@@ -92,7 +92,7 @@ export function heldWords(held: HeldRuntime): HeldWords {
 export interface MenuWords {
   /** The select's empty option. */
   readonly placeholder: string
-  /** Whether connecting an account in Account → 모델 계정 is the way on. */
+  /** Whether connecting an account in 계정 → 내 모델 계정 is the way on. */
   readonly connect: boolean
 }
 

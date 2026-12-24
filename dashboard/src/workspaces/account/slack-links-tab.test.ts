@@ -98,7 +98,7 @@ describe('Account → Slack (SlackLinksTab)', () => {
     expect(resolveRoute(ROUTE.accountSlack)).toMatchObject({ workspace: 'account', subroute: 'slack', access: 'public' })
     const account = WORKSPACE_NAV.find(workspace => workspace.id === 'account')!
     expect(ACCOUNT_SUBROUTES.find(tab => tab.id === 'slack')).toMatchObject({
-      label: 'Slack',
+      labelCopy: { ko: 'Slack' },
       path: '/account/slack',
       access: 'public',
     })

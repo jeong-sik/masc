@@ -1,6 +1,6 @@
 /**
  * One CLI OAuth login of a person's own account at a time
- * (Account → 모델 계정), over /api/v1/setup/accounts/login*.
+ * (계정 → 내 모델 계정), over /api/v1/setup/accounts/login*.
  *
  * The stream opens the provider's page once, shows its device code, and takes
  * the text or Enter key the CLI asks for. A sign-out, an account switch or a

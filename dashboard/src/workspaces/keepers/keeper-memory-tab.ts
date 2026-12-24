@@ -12,6 +12,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
  */
 
 import { signal } from '@preact/signals-react'
+import { KEEPER_GROUP_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { isDismissEscape } from '../../lib/keyboard'
@@ -106,7 +107,7 @@ export function KeeperMemoryTab(props: KeeperMemoryTabProps) {
       return html`
         <section className="kp-scroll-pane" data-keeper-tab="memory" aria-label="Keeper 메모리">
           <div className="kp-card" data-testid="keeper-memory-owner-only" role="status">
-            <h3>Memory OS · ${props.keeperName}</h3>
+            <h3>${resolveCopy(KEEPER_GROUP_COPY.memory)}</h3>
             <p>개인 Keeper의 메모리 Facts·Journal 조회 및 복구/철회는 소유자 전용입니다.</p>
           </div>
         </section>
@@ -116,7 +117,7 @@ export function KeeperMemoryTab(props: KeeperMemoryTabProps) {
       return html`
         <section className="kp-scroll-pane" data-keeper-tab="memory" aria-label="Keeper 메모리">
           <div className="kp-card" data-testid="keeper-memory-ownership-unknown" role="status">
-            <h3>Memory OS · ${props.keeperName}</h3>
+            <h3>${resolveCopy(KEEPER_GROUP_COPY.memory)}</h3>
             <p>Keeper 소유권을 확인할 수 없어 메모리 Facts·Journal 조회 및 복구/철회가 차단되었습니다.</p>
           </div>
         </section>
@@ -125,7 +126,7 @@ export function KeeperMemoryTab(props: KeeperMemoryTabProps) {
     return html`
       <section className="kp-scroll-pane" data-keeper-tab="memory" aria-label="Keeper 메모리">
         <div className="kp-card" data-testid="keeper-memory-admin-locked" role="status">
-          <h3>Memory OS · ${props.keeperName}</h3>
+          <h3>${resolveCopy(KEEPER_GROUP_COPY.memory)}</h3>
           <p>Keeper 메모리 Facts·Journal 조회 및 복구/철회는 관리자 전용입니다.</p>
         </div>
       </section>
@@ -550,16 +551,16 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   return html`
     <div ref=${memRootRef} className="kp-scroll-pane" data-keeper-tab="memory">
       <div className="kp-card-head">
-        <h3>Memory OS · ${keeperName}</h3>
+        <h3>${resolveCopy(KEEPER_GROUP_COPY.memory)}</h3>
         <div className="kp-pill-row kp-mem-toolbar">
           <button type="button" className="btn-ghost" aria-expanded=${diveOpen}
-            onClick=${() => setDiveOpen(!diveOpen)}>${diveOpen ? '기억 읽기로' : 'Dive · 상세'}</button>
+            onClick=${() => setDiveOpen(!diveOpen)}>${diveOpen ? '기억 읽기로' : '자세히 보기'}</button>
           <input
             type="search"
             className="kp-input kp-mem-search"
             data-shortcut-search="true"
-            placeholder="Claim / Category / Path 필터…"
-            aria-label="메모리 검색"
+            placeholder="기억 찾기"
+            aria-label="기억 찾기"
             value=${diveOpen ? search : readingSearch}
             onInput=${(e: SyntheticEvent) => (diveOpen ? setSearch : setReadingSearch)((e.currentTarget as HTMLInputElement).value)}
             onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {

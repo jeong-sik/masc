@@ -1,5 +1,5 @@
 /**
- * Account → 모델 계정: the subscriptions and API keys a signed-in
+ * 계정 → 내 모델 계정: the subscriptions and API keys a signed-in
  * member connects for their own Keeper turns.
  *
  * - Reads GET /api/v1/auth/provider-accounts (the person's accounts) and
@@ -13,7 +13,7 @@
  * The accounts every Keeper shares are an Admin's, on the Models screen.
  */
 
-import { resolveCopy } from '../../lib/copy'
+import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import {
@@ -316,10 +316,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
       <section ref=${sectionRef} className="ap-card" data-testid="personal-provider-accounts-section">
         <header className="ap-card-head">
           <div>
-            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-              <h2 className="ap-card-title">${resolveCopy({ ko: '내 모델 계정', en: 'My model accounts' })} (${accounts.length})</h2>
-              <span className="ap-badge" data-testid="personal-provider-scope-badge">${resolveCopy({ ko: '내 개인 Keeper만 사용', en: 'Only your personal Keepers use it' })}</span>
-            </div>
+            <h2 className="ap-card-title">${resolveCopy(NAV_L2_SEGMENT_COPY.providers)} (${accounts.length})</h2>
             <p className="ap-card-sub">
               ${resolveCopy({ ko: '내 개인 Keeper가 답할 때만 쓰는 구독과 API 키입니다.', en: 'Subscriptions and API keys that only your personal Keepers answer with.' })}
             </p>

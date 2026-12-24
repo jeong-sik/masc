@@ -181,7 +181,6 @@ val keeper_vision_extraction_query : string
 val keeper_postcard_subject : string
 val keeper_postcard_memory : string
 val keeper_postcard_visit : string
-val keeper_board_context : string
 val patchbay_lane_cover_image : string
 val patchbay_lane_cover_motif_goal : string
 val patchbay_lane_cover_motif_pipeline : string

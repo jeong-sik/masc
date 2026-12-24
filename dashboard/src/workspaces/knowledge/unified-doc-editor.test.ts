@@ -2503,8 +2503,14 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     const original = 'initial text'
     const edited = 'first edit'
 
-    /** A one-block draft whose first save is taken by the server but answered only on `answer`. */
-    function heldSaveDraft(merged: boolean) {
+    /**
+     * A one-block draft whose first save is taken by the server but answered only on `answer`.
+     * `merged`: the server merged another person's edit into that save.
+     * `conflict`: the first save is refused at once, and the one that resolves it is held.
+     */
+    function heldSaveDraft(kind: 'plain' | 'merged' | 'conflict') {
+      const merged = kind === 'merged'
+      const heldSave = kind === 'conflict' ? 2 : 1
       const block = generateUuidV7()
       const target = { artifact_id: ART_ID, generation: generateUuidV7() }
       const saves: { readonly expected: number; readonly text: string }[] = []
@@ -2535,17 +2541,32 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
           const body = JSON.parse(String(init?.body)) as { expected: number; ops: { body: { text: string } }[] }
           saves.push({ expected: body.expected, text: body.ops[0]!.body.text })
-          const first = saves.length === 1
           rev += 1
-          text = first && merged ? `${body.ops[0]!.body.text} and a peer` : body.ops[0]!.body.text
+          if (saves.length < heldSave) {
+            text = 'peer edit'
+            return Promise.resolve(jsonResponse({
+              status: 'conflict',
+              current_rev: rev,
+              conflicts: [{
+                block,
+                reason: {
+                  kind: 'overlap',
+                  hunks: [{ kind: 'changed', base: [original], ours: [edited], theirs: [text] }],
+                },
+              }],
+              merged: [],
+            }, 409))
+          }
+          const held = saves.length === heldSave
+          text = held && merged ? `${body.ops[0]!.body.text} and a peer` : body.ops[0]!.body.text
           const response = jsonResponse({
             status: 'saved',
             rev,
             blocks: full().blocks,
-            merged: first && merged ? [block] : [],
+            merged: held && merged ? [block] : [],
             next_request_id: generateUuidV7(),
           })
-          return first
+          return held
             ? new Promise<Response>((resolve) => { answer = () => resolve(response) })
             : Promise.resolve(response)
         }
@@ -2572,33 +2593,39 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     type View = ReturnType<typeof openEditor>
     const input = async (view: View, block: string) =>
       await view.findByTestId(`draft-block-input-${block}`) as HTMLTextAreaElement
-    const save = (view: View) => fireEvent.click(view.getByTestId('artifact-draft-save-btn'))
+    const saveButton = (view: View) => view.getByTestId('artifact-draft-save-btn') as HTMLButtonElement
+    const save = async (view: View) => {
+      await waitFor(() => expect(saveButton(view).disabled).toBe(false))
+      fireEvent.click(saveButton(view))
+    }
     const heldBase = (block: string) => unsavedArtifactEdits().get(ART_ID)?.[block]?.baseRev
 
     afterEach(() => forgetArtifactEdits(ART_ID))
 
     it('sends text put back after coming back on top of that save', async () => {
-      const draft = heldSaveDraft(false)
+      const draft = heldSaveDraft('plain')
       const left = openEditor()
       fireEvent.input(await input(left, draft.block), { target: { value: edited } })
-      save(left)
+      await save(left)
       await waitFor(() => expect(draft.saves).toHaveLength(1))
       left.unmount()
 
       const back = openEditor()
       fireEvent.input(await input(back, draft.block), { target: { value: original } })
+      // Sent now, it would name the revision before that save and lose to it.
+      expect(saveButton(back).disabled).toBe(true)
       draft.answer()
       await waitFor(() => expect(heldBase(draft.block)).toBe(1))
-      save(back)
+      await save(back)
       await waitFor(() => expect(draft.saves).toHaveLength(2))
       expect(draft.saves[1]).toEqual({ expected: 1, text: original })
     })
 
     it('clears the edit in the editor opened since, once its text is the server\'s', async () => {
-      const draft = heldSaveDraft(false)
+      const draft = heldSaveDraft('plain')
       const left = openEditor()
       fireEvent.input(await input(left, draft.block), { target: { value: edited } })
-      save(left)
+      await save(left)
       await waitFor(() => expect(draft.saves).toHaveLength(1))
       left.unmount()
 
@@ -2610,11 +2637,11 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     })
 
     it('sends text typed after the save, then left, on top of that save', async () => {
-      const draft = heldSaveDraft(false)
+      const draft = heldSaveDraft('plain')
       const left = openEditor()
       const box = await input(left, draft.block)
       fireEvent.input(box, { target: { value: edited } })
-      save(left)
+      await save(left)
       await waitFor(() => expect(draft.saves).toHaveLength(1))
       fireEvent.input(box, { target: { value: original } })
       left.unmount()
@@ -2623,26 +2650,43 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
 
       const back = openEditor()
       expect((await input(back, draft.block)).value).toBe(original)
-      save(back)
+      await save(back)
       await waitFor(() => expect(draft.saves).toHaveLength(2))
       expect(draft.saves[1]).toEqual({ expected: 1, text: original })
     })
 
-    it('keeps the revision of a block another person\'s edit was merged into', async () => {
-      const draft = heldSaveDraft(true)
+    it('sends text put back while a conflict was being resolved on top of that save', async () => {
+      const draft = heldSaveDraft('conflict')
       const left = openEditor()
       fireEvent.input(await input(left, draft.block), { target: { value: edited } })
-      save(left)
+      await save(left)
+      fireEvent.click(await left.findByTestId('conflict-resolve-retry-btn'))
+      await waitFor(() => expect(draft.saves).toHaveLength(2))
+      expect(draft.saves[1]).toEqual({ expected: 1, text: edited })
+      fireEvent.input(await input(left, draft.block), { target: { value: original } })
+      left.unmount()
+      draft.answer()
+      await waitFor(() => expect(heldBase(draft.block)).toBe(2))
+
+      const back = openEditor()
+      await save(back)
+      await waitFor(() => expect(draft.saves).toHaveLength(3))
+      expect(draft.saves[2]).toEqual({ expected: 2, text: original })
+    })
+
+    it('keeps the revision of a block another person\'s edit was merged into', async () => {
+      const draft = heldSaveDraft('merged')
+      const left = openEditor()
+      fireEvent.input(await input(left, draft.block), { target: { value: edited } })
+      await save(left)
       await waitFor(() => expect(draft.saves).toHaveLength(1))
       left.unmount()
 
       const back = openEditor()
       fireEvent.input(await input(back, draft.block), { target: { value: `${edited}, longer` } })
-      const calls = () => vi.mocked(fetch).mock.calls.length
-      const before = calls()
       draft.answer()
-      await waitFor(() => expect(calls()).toBeGreaterThan(before))
-      save(back)
+      await back.findByTestId(`remote-edit-banner-${draft.block}`)
+      await save(back)
       await waitFor(() => expect(draft.saves).toHaveLength(2))
       expect(draft.saves[1]).toEqual({ expected: 0, text: `${edited}, longer` })
     })

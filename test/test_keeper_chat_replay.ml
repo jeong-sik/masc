@@ -762,6 +762,62 @@ let test_handler_replay_matches_the_pure_fold () =
       (replay (from 4) |> List.map frame)
       frames)
 
+let pool_jobs name =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job -> String.ends_with ~suffix:name (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* A turn's journal can be megabytes, and it is read whole when the turn is
+   resumed, when a failure is recorded after it, and when its frames are
+   replayed. Each is one pool job that answers what the calling fiber did. *)
+let test_whole_journal_reads_run_on_the_pool () =
+  Eio_main.run (fun env ->
+    with_base "keeper-chat-replay-pool" (fun base_dir ->
+      ignore (write_journal ~base_dir journaled : string);
+      let journal = L.open_journal ~base_dir ~keeper_name ~operation_id () in
+      let next_sequence () =
+        match L.next_sequence journal with
+        | Ok seq -> seq
+        | Error _ -> Alcotest.fail "the journal gives no next sequence"
+      in
+      let replayed () =
+        Server_routes_http_keeper_stream.For_testing.journal_replay_frames
+          ~base_path:base_dir ~keeper_name ~operation_id ~resume:Replay.Whole_turn
+        |> List.map frame
+      in
+      let record_failure ~operation_id =
+        let cut = L.open_journal ~base_dir ~keeper_name ~operation_id () in
+        L.append_batch cut
+          [ { L.seq = 4; ts = 1.0; event = E.Run_started { run_id = "r"; thread_id = "keeper:r" } } ];
+        match L.record_terminal_error cut ~ts:2.0 ~message:"cut" with
+        | Ok (L.Recorded_terminal_error { seq; _ }) -> seq
+        | Ok (L.Existing_terminal_error _) -> Alcotest.fail "the cut journal has no terminal yet"
+        | Error detail -> Alcotest.fail detail
+      in
+      let inline_sequence = next_sequence () in
+      let inline_frames = replayed () in
+      let inline_failure = record_failure ~operation_id:"cut-inline" in
+      Eio.Switch.run (fun sw ->
+        Domain_pool_ref.set
+          (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+        Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+          let jobs name run =
+            let before = pool_jobs name in
+            let answer = run () in
+            Alcotest.(check int) (name ^ " is one pool job") 1 (pool_jobs name - before);
+            answer
+          in
+          Alcotest.(check int) "the next sequence is the same" inline_sequence
+            (jobs "Keeper_chat_event_log.next_sequence" next_sequence);
+          Alcotest.(check (list string)) "the replayed frames are the same" inline_frames
+            (jobs "Server_keeper_chat_operation_runner.from_journal" replayed);
+          Alcotest.(check int) "the failure takes the same sequence" inline_failure
+            (jobs "Keeper_chat_event_log.record_terminal_error_from_journal" (fun () ->
+               record_failure ~operation_id:"cut-pooled"))))))
+
 let test_handler_replay_degrades_to_nothing () =
   with_base "keeper-chat-replay-degrade" (fun base_dir ->
     let replay_frames () =
@@ -861,6 +917,8 @@ let () =
             test_a_run_end_ends_the_stream
         ; Alcotest.test_case "handler replay matches the pure fold" `Quick
             test_handler_replay_matches_the_pure_fold
+        ; Alcotest.test_case "whole journal reads run on the pool" `Quick
+            test_whole_journal_reads_run_on_the_pool
         ; Alcotest.test_case "handler replay degrades to nothing" `Quick
             test_handler_replay_degrades_to_nothing
         ] )

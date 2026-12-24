@@ -85,6 +85,7 @@ let prepare (operation : Operation.t) =
                       ("Keeper request failed: " ^ message) }))
 
 let journal_trail ~base_path ~keeper_name ~operation_id =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
   match Journal.read_journal_path_result
       (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id) with
   | Ok entries ->

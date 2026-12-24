@@ -106,8 +106,12 @@ let check_eio_cancelled () =
 (* A file that does not read this time keeps what it said before; the reading
    counts it unreadable. A file no longer listed is dropped, and so is a file
    last written before the window starts: it is not opened, and once written
-   again it is read from its start, as the one-pass reader reads it. *)
-let refresh_decisions ~base_path ~since_unix ~can_reuse_pruned kept =
+   again it is read from its start, as the one-pass reader reads it.
+
+   [nothing_expired] says that no kept row left the window since the last
+   refresh. The last value answered is whether the logs still say the same:
+   most rows a log gains are ones the reading does not count. *)
+let refresh_decisions ~base_path ~since_unix ~nothing_expired kept =
   match decision_log_paths ~base_path with
   | Error () -> kept, [], Error Decision_directory_unavailable, false
   | Ok paths ->
@@ -125,12 +129,11 @@ let refresh_decisions ~base_path ~since_unix ~can_reuse_pruned kept =
           match refresh_decision_file ~since_unix path previous with
           | Ok (cursor, rows) ->
             (match previous with
-             | Some prev
-               when can_reuse_pruned
-                    && prev.cursor == cursor
-                    && prev.rows == rows
-                    && Option.equal Float.equal prev.written_at written_at ->
-               String_map.add path prev decisions, unreadable, unreadable_written_at, changed
+             | Some prev when nothing_expired && prev.rows == rows ->
+               ( String_map.add path { cursor; rows; written_at } decisions
+               , unreadable
+               , unreadable_written_at
+               , changed )
              | Some _ | None ->
                ( String_map.add path { cursor; rows = prune ~since_unix rows; written_at } decisions
                , unreadable
@@ -263,11 +266,11 @@ let refresh ~base_path ~now ~window_minutes kept =
     Option.bind kept.cached_reading (fun cached ->
       if stands_at ~window_minutes ~at:now cached then Some cached else None)
   in
-  let decisions, unreadable_written_at, files_read, decisions_unchanged =
+  let decisions, unreadable_written_at, files_read, same_decision_rows =
     refresh_decisions
       ~base_path
       ~since_unix
-      ~can_reuse_pruned:(Option.is_some reusable_cached)
+      ~nothing_expired:(Option.is_some reusable_cached)
       kept.decisions
   in
   check_eio_cancelled ();
@@ -279,9 +282,9 @@ let refresh ~base_path ~now ~window_minutes kept =
       ~f:(take_row ~classify:cost_row_reading ~since_unix ~source:"cost ledger")
       kept.costs
   in
-  match reusable_cached, decisions_unchanged, costs_read with
-  | Some cr, true, Ok costs when costs == kept.costs ->
-    kept, cr.cr_reading
+  match reusable_cached, same_decision_rows, costs_read with
+  | Some cached, true, Ok costs when Dated_jsonl_kept_days.same_values costs kept.costs ->
+    { kept with decisions; costs }, cached.cr_reading
   | (Some _ | None), (true | false), Ok costs ->
     let decision_entries, decision_violations, decision_malformed =
       sum_counted ~since_unix (String_map.fold (fun _ file acc -> file.rows :: acc) decisions [])

@@ -200,6 +200,15 @@ let refresh store ~days ~init ~f kept =
     publish store ~days None files
 ;;
 
+let same_values left right =
+  Array.length left.files = Array.length right.files
+  && Array.for_all2
+       (fun (a : _ file) (b : _ file) ->
+          a.value == b.value && Float.equal a.day.starts_at b.day.starts_at)
+       left.files
+       right.files
+;;
+
 let fold kept ~init ~f =
   Array.fold_left (fun acc (file : _ file) -> f acc file.day file.value) init kept.files
 ;;

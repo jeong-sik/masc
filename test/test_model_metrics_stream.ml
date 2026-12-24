@@ -143,6 +143,39 @@ let test_cached_snapshot_reuses_kept_and_caps_windows () = with_workspace (fun c
     Alcotest.(check int) "stale cached entry refreshes cleanly after TTL expiry" 3 (count refreshed)
   | Error error -> Alcotest.fail error)
 
+(* Most rows the two logs gain are ones the reading does not count: a decision
+   with no telemetry, and a raw provider observation. *)
+let test_an_uncounted_row_keeps_the_answer () = with_workspace (fun config ->
+  let now = Unix.gettimeofday () in
+  let store = Cost_ledger.store_of_base_path ~base_path:config.Masc.Workspace.base_path in
+  let append_raw_cost () =
+    Dated_jsonl.append store
+      (Cost_ledger.to_json
+         { Cost_ledger.agent = "keeper"
+         ; task_id = None
+         ; model = "model"
+         ; usage = Cost_ledger.Usage_missing
+         ; usage_projection = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request
+         ; timestamp = Masc_domain.now_iso ()
+         ; ts_unix = now
+         ; source =
+             Cost_ledger.Auto_trajectory
+               { trace_id = "raw"; keeper_turn_id = 1; agent_core_turn_ordinal = 0 }
+         })
+  in
+  Fun.protect ~finally:(fun () -> Dated_jsonl.close store) (fun () ->
+    append config (row ~id:"counted" ~at:(now -. 20.));
+    append_raw_cost ();
+    let kept, first = read config ~now Kept.empty in
+    append config (`Assoc [ "ts_unix", `Float now; "trace_id", `String "uncounted" ]);
+    append_raw_cost ();
+    let kept, second = read config ~now:(now +. 1.) kept in
+    Alcotest.(check bool) "the answer is not computed again" true
+      (second.aggregate == first.aggregate);
+    append config (row ~id:"counted-later" ~at:now);
+    let _, third = read config ~now:(now +. 2.) kept in
+    Alcotest.(check int) "a counted row still arrives" 2 (count third)))
+
 let test_observe_cost_24h_preserves_cached_cost_on_transient_failure () =
   with_workspace (fun config ->
     let now = Unix.gettimeofday () in
@@ -631,6 +664,7 @@ let eio_env_test name f = Alcotest.test_case name `Quick (fun () -> Eio_main.run
 let () = Alcotest.run "Native model metrics query"
   ["reader", [eio_test "cold and committed snapshots" test_cold_and_subsequent_direct_reads;
     eio_test "cached snapshot reuses kept and caps windows" test_cached_snapshot_reuses_kept_and_caps_windows;
+    eio_test "an uncounted row keeps the answer" test_an_uncounted_row_keeps_the_answer;
     eio_test "observe_cost_24h preserves cached cost on transient failure"
       test_observe_cost_24h_preserves_cached_cost_on_transient_failure;
     eio_test "query row expiry and empty buckets" test_row_deadline_and_empty_bucket;

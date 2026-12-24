@@ -555,7 +555,7 @@ let test_branch_resumed_retry_and_gate_allow_new_input () = with_path @@ fun pat
   let retry=Semantic.runtime_retry ~not_before:None ~checkpoint:response_candidate
     ~assignment_id:"branch-runtime" ~failed_runtime_id:"old-runtime" ~next_runtime_id:"native.primary" ~later_runtime_ids:[] |> value in
   let obligation=Semantic.gate_obligation ~approval_id:"branch-gate" ~tool_name:"tool_execute"
-    ~input_hash:(Agent_core_sha256.to_hex response_candidate.sha256) |> value in
+    ~input_hash:response_candidate.sha256 |> value in
   let gate=Semantic.gate_wait ~checkpoint:response_candidate ~obligations:[obligation] |> value in
   let resolution={Semantic.obligation;decision=Semantic.Gate_approved} in
   let resumed_retry=transition (Semantic.Suspend_runtime_retry retry) running

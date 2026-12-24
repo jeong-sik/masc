@@ -27,7 +27,7 @@ let checkpoint marker = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "original-trace" |> require)
     ~turn_count:3 ~sha256:(head_plan (fixture_checkpoint marker)).content |> require
 let obligation = Semantic.gate_obligation ~approval_id:"approval-original"
-    ~tool_name:"tool_execute" ~input_hash:(Agent_core_sha256.hex "original tool input") |> require
+    ~tool_name:"tool_execute" ~input_hash:(Agent_core_sha256.digest_string "original tool input") |> require
 let waiting = Semantic.gate_wait ~checkpoint:(checkpoint "input and effect references") ~obligations:[obligation] |> require
 let preparation_source = function
   | Semantic.Agent_core reference -> Semantic.Prepared_agent_core {reference;canonical_checkpoint_bytes=canonical_bytes "input and effect references"}

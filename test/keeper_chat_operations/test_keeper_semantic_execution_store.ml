@@ -16,7 +16,7 @@ let hash text = Agent_core_sha256.hex text
 let source ?(retentions = 0) n =
   Execution.source_member ~post_id:(Printf.sprintf "source-%d" n)
     ~admitted_revision:(Int64.of_int n) ~checkpoint_retentions:retentions
-    ~source_sha256:(hash (string_of_int n)) |> string_ok
+    ~source_sha256:(Agent_core_sha256.digest_string (string_of_int n)) |> string_ok
 let observations (execution : Execution.t) =
   Frame.observations execution.frame ~scope:(Execution.scope execution) |> frame_ok
 let assert_count label expected execution = check int label expected (List.length (observations execution))
@@ -448,7 +448,7 @@ let test_gate_record_with_a_session_scope_is_refused () =
     submit store ~now:1. "gated" (`Assoc ["message", `String "direct work"]);
     let gated = claim store ~now:2. in
     let obligation = Execution.gate_obligation ~approval_id:"approval" ~tool_name:"tool_execute"
-      ~input_hash:(hash "tool input") |> string_ok in
+      ~input_hash:(Agent_core_sha256.digest_string "tool input") |> string_ok in
     let waiting = Execution.gate_wait ~checkpoint:(checkpoint ()) ~obligations:[obligation] |> string_ok in
     ignore (Keeper_chat_gate_wait.defer_direct_gate store ~now:3. ~operation_id:gated.operation_id
       ~execution_digest:gated.execution_digest ~waiting |> store_ok);
@@ -479,7 +479,7 @@ let test_readonly_inventory_includes_every_unsettled_phase () =
     List.iter (fun name -> submit store ~now:1. name input) ["gated"; "cooling"; "first"; "second"];
     let gated = claim store ~now:2. in
     let obligation = Execution.gate_obligation ~approval_id:"approval" ~tool_name:"tool_execute"
-      ~input_hash:(hash "tool input") |> string_ok in
+      ~input_hash:(Agent_core_sha256.digest_string "tool input") |> string_ok in
     let waiting = Execution.gate_wait ~checkpoint:(checkpoint ()) ~obligations:[obligation] |> string_ok in
     ignore (Keeper_chat_gate_wait.defer_direct_gate store ~now:3. ~operation_id:gated.operation_id
       ~execution_digest:gated.execution_digest ~waiting |> store_ok);

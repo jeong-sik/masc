@@ -39,7 +39,7 @@ let observe ~base_path ~keeper_name (obligation : Semantic.gate_obligation) =
   | Some observed ->
     let request = observed.waiting_request in
     if request.keeper_name <> keeper_name || request.tool_name <> obligation.tool_name
-       || request.input_hash <> obligation.input_hash then Ok None
+       || request.input_hash <> Agent_core_sha256.to_hex obligation.input_hash then Ok None
     else Ok (Some observed)
 
 let bind ~base_path ~keeper_name approval_id =
@@ -50,7 +50,10 @@ let bind ~base_path ~keeper_name approval_id =
   | Some observed ->
     let request = observed.waiting_request in
     if request.keeper_name <> keeper_name then Error "Gate request belongs to another Keeper"
-    else Semantic.gate_obligation ~approval_id ~tool_name:request.tool_name ~input_hash:request.input_hash
+    else
+      let* input_hash = Agent_core_sha256.of_hex request.input_hash
+        |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> "Gate input hash is invalid") in
+      Semantic.gate_obligation ~approval_id ~tool_name:request.tool_name ~input_hash
 
 (* A direct operation's session directory is its trace directory directly under
    the session root; the admitted directory must be that one. *)
@@ -309,7 +312,8 @@ let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
 
 let decision_input ~(obligation : Semantic.gate_obligation) ~decided content =
   let encoded = Yojson.Safe.to_string (`Assoc ["approval_id", `String obligation.approval_id;
-    "tool_name", `String obligation.tool_name; "input_hash", `String obligation.input_hash;
+    "tool_name", `String obligation.tool_name;
+    "input_hash", `String (Agent_core_sha256.to_hex obligation.input_hash);
     decided]) in
   let evidence_fingerprint = Agent_core_sha256.hex encoded in
   let* identity = Keeper_approval_input_admission.identity

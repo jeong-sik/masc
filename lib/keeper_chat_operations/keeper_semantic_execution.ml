@@ -6,7 +6,7 @@ type source_member =
   { post_id : string
   ; admitted_revision : int64
   ; checkpoint_retentions : int
-  ; source_sha256 : string
+  ; source_sha256 : Agent_core_sha256.t
   }
 
 let canonical_sha value =
@@ -18,7 +18,6 @@ let source_member ~post_id ~admitted_revision ~checkpoint_retentions ~source_sha
   if String.trim post_id = "" then Error "source post_id must not be blank"
   else if admitted_revision < 0L || checkpoint_retentions < 0 then
     Error "source revision and retention count must not be negative"
-  else if not (canonical_sha source_sha256) then Error "source hash must be canonical SHA-256"
   else Ok { post_id; admitted_revision; checkpoint_retentions; source_sha256 }
 
 let valid_time value = Float.is_finite value && value >= 0.
@@ -68,10 +67,9 @@ let input_restart ~attempt ~earliest_start =
 let equal_input_restart left right = left.attempt = right.attempt
 
 type gate_obligation =
-  { approval_id : string; tool_name : string; input_hash : string }
+  { approval_id : string; tool_name : string; input_hash : Agent_core_sha256.t }
 let gate_obligation ~approval_id ~tool_name ~input_hash =
   if String.trim approval_id = "" || String.trim tool_name = "" then Error "Gate identity is blank"
-  else if not (canonical_sha input_hash) then Error "Gate input hash is invalid"
   else Ok {approval_id; tool_name; input_hash}
 type receipt_resolution = Receipt_in_outbox | Source_lost
 type receipt_state = Pending | Arrived of receipt_resolution
@@ -1054,7 +1052,7 @@ let source_to_json source =
   `Assoc [ "post_id", `String source.post_id
          ; "admitted_revision", `Intlit (Int64.to_string source.admitted_revision)
          ; "checkpoint_retentions", `Int source.checkpoint_retentions
-         ; "source_sha256", `String source.source_sha256 ]
+         ; "source_sha256", `String (Agent_core_sha256.to_hex source.source_sha256) ]
 let terminal_json = function
   | Completed -> `Assoc ["kind", `String "completed"]
   | Handed_over -> `Assoc ["kind", `String "handed_over"]
@@ -1073,7 +1071,8 @@ let runtime_retry_json (retry : runtime_retry) =
              ; "later_runtime_ids", `List (List.map (fun id -> `String id) retry.later_runtime_ids)
              ; "not_before", (match retry.not_before with None -> `Null | Some value -> `Float value) ]
 let gate_obligation_json value = `Assoc ["approval_id", `String value.approval_id;
-  "tool_name", `String value.tool_name; "input_hash", `String value.input_hash]
+  "tool_name", `String value.tool_name;
+  "input_hash", `String (Agent_core_sha256.to_hex value.input_hash)]
 let runtime_suffix_json (suffix : runtime_suffix) = `Assoc [
   "assignment_id", `String suffix.assignment_id; "failed_runtime_id", `String suffix.failed_runtime_id;
   "next_runtime_id", `String suffix.next_runtime_id;
@@ -1186,6 +1185,9 @@ let exact ?optional required json =
   Json_decode_fields.object_fields ~context:"semantic execution" ~required ?optional json
 let field name fields = List.assoc name fields
 let string name fields = match field name fields with `String value -> Ok value | _ -> Error (name ^ " must be a string")
+let sha256 ~invalid name fields =
+  let* text = string name fields in
+  Agent_core_sha256.of_hex text |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> invalid)
 let int64 name fields = match field name fields with
   | `Int n -> Ok (Int64.of_int n)
   | `Intlit value -> (match Int64.of_string_opt value with Some n -> Ok n | None -> Error (name ^ " exceeds int64"))
@@ -1204,7 +1206,7 @@ let source_of_json json =
   let* post_id = string "post_id" fields in
   let* admitted_revision = int64 "admitted_revision" fields in
   let* checkpoint_retentions = int "checkpoint_retentions" fields in
-  let* source_sha256 = string "source_sha256" fields in
+  let* source_sha256 = sha256 ~invalid:"source hash must be canonical SHA-256" "source_sha256" fields in
   source_member ~post_id ~admitted_revision ~checkpoint_retentions ~source_sha256
 let terminal_of_json json =
   let* fields = exact ["kind"] ~optional:["detail"] json in
@@ -1222,10 +1224,10 @@ let checkpoint_of_json json =
   let* trace_id = string "trace_id" checkpoint in
   let* trace_id = Keeper_id.Trace_id.of_string trace_id in
   let* turn_count = int "turn_count" checkpoint in
-  let* sha256 = string "sha256" checkpoint in
-  let invalid _ = "invalid checkpoint identity" in
-  let* sha256 = Agent_core_sha256.of_hex sha256 |> Result.map_error invalid in
-  Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count ~sha256 |> Result.map_error invalid
+  let invalid = "invalid checkpoint identity" in
+  let* sha256 = sha256 ~invalid "sha256" checkpoint in
+  Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count ~sha256
+  |> Result.map_error (fun (Keeper_checkpoint_ref.Negative_turn_count _) -> invalid)
 let kind_of_json json =
   match json with
   | `Assoc fields -> (match List.assoc_opt "kind" fields with
@@ -1235,7 +1237,7 @@ let gate_obligation_of_json json =
   let* fields = exact ["approval_id";"tool_name";"input_hash"] json in
   let* approval_id = string "approval_id" fields in
   let* tool_name = string "tool_name" fields in
-  let* input_hash = string "input_hash" fields in
+  let* input_hash = sha256 ~invalid:"Gate input hash is invalid" "input_hash" fields in
   gate_obligation ~approval_id ~tool_name ~input_hash
 let receipt_state_of_json json =
   let* fields = exact ["kind"] ~optional:["resolution"] json in

@@ -14,7 +14,7 @@ let test_gate_wait_releases_owner_without_repeated_children () =
     ~trace_id:(Keeper_id.Trace_id.of_string "gate-wait-trace" |> Result.get_ok)
     ~turn_count:2 ~sha256:(Agent_core_sha256.digest_string "original Gate checkpoint") |> Result.get_ok in
   let obligation = Keeper_semantic_execution.gate_obligation ~approval_id:"owner-gate-approval"
-    ~tool_name:"tool_execute" ~input_hash:(String.make 64 'a') |> Result.get_ok in
+    ~tool_name:"tool_execute" ~input_hash:(Agent_core_sha256.digest_string "tool input") |> Result.get_ok in
   let waiting = Keeper_semantic_execution.gate_wait ~checkpoint ~obligations:[obligation] |> Result.get_ok in
   let operation_id = operation_id "kmsg-owner-gate-wait" in
   let execute ~sw:_ ~keeper_name:_ ~claim =

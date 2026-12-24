@@ -656,7 +656,7 @@ let gate_waiting_on reference store =
   submit store gate_operation_id "approve first";
   let gate_operation = claim store in
   let obligation = Keeper_semantic_execution.gate_obligation ~approval_id:"approval"
-      ~tool_name:"tool_execute" ~input_hash:(Agent_core_sha256.hex "tool input")
+      ~tool_name:"tool_execute" ~input_hash:(Agent_core_sha256.digest_string "tool input")
     |> value in
   let waiting = Keeper_semantic_execution.gate_wait ~checkpoint:reference ~obligations:[obligation]
     |> value in

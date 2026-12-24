@@ -1010,7 +1010,8 @@ let test_every_approval_wait_gets_its_answer () =
         |> Result.get_ok
       in
       let obligation =
-        get (Semantic.gate_obligation ~approval_id ~tool_name ~input_hash)
+        get (Semantic.gate_obligation ~approval_id ~tool_name
+               ~input_hash:(Agent_core_sha256.of_hex input_hash |> Result.get_ok))
       in
       let waiting =
         get
